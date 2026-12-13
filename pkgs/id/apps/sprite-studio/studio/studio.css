@@ -81,3 +81,11 @@ a{color:var(--green)}
 #home{color:var(--dim);font-size:13px}
 #pilot,#tryPilot{text-align:center}
 @media(max-width:670px){header{justify-content:center}header .grow{display:none}header h1{margin-right:auto}#galleryBtn{flex-basis:auto}#home{font-size:11px}}
+#grid img{width:min(64px,100%);aspect-ratio:1;object-fit:contain;image-rendering:pixelated}
+#assetRef{display:flex;align-items:end;gap:6px;flex-basis:100%;min-width:0}
+#assetRef label{min-width:0;flex:1}
+#assetID{font:12px ui-monospace,monospace}
+#caption,#count{overflow-wrap:anywhere}
+#pageNumber{text-align:center}
+#pages{justify-content:space-between}
+#pages button{min-width:44px}

@@ -1,6 +1,8 @@
+import {kenneyCatalog} from '../../../../id-explorer/graph/kenney/catalog.mjs';
+import {matches,searchWords,createCatalog} from '../../../../id-explorer/graph/sdk.mjs';
 import {discussionURL} from '../../../../id-explorer/community/discussion.mjs';
 import {readShelf,keepDrawing,deleteDrawing} from './shelf.mjs';
-import {spriteLink,loadSprite,listSprites,publishSprite} from '../../../../id-explorer/graph/sprites.mjs';
+import {spriteLink,loadSprite,listSprites,publishSprite,referenceSprite,resolveCatalog} from '../../../../id-explorer/graph/sprites.mjs';
 import {art,palettes} from '../../../packages/id-sprites/web/art.mjs';
 import {Library,validate,readURL,hashOf,diff,fileBytes,encode,frameIndex,sliceSheet,compatible} from '../../../packages/id-sprites/web/assets.mjs';
 import {paint,paintAtlas,shade,effects,fromPixels,decodeImage} from '../../../packages/id-sprites/web/paint.mjs';
@@ -53,12 +55,14 @@ function select(newBase, edited=newBase, indexes, parent=ancestry.get(newBase.na
   if(dirty&&!confirm('Leave this edit? Save a copy first to keep it.'))return;
   base=newBase; sprite=clone(edited);
   parentId=parent;publishedId=shared?parent:null;
+  const implicit=selection===0;
   if(selection++)address(publishedId);
+  pendingParent=null;
   $('gallery').close();
-  $('discuss').hidden=!publishedId;
-  if(publishedId)$('discuss').href=discussionURL(publishedId);
-  $('pilot').hidden=!publishedId || !isPilot(sprite);
-  if(publishedId)$('pilot').href=spriteLink(publishedId,true);
+  showRevision(publishedId);
+  if(!implicit && online && !shared && !parent && stock.includes(newBase)){
+    cacheSelected(newBase,edited===newBase);
+  }
   $('removeLocal').hidden=saved.get(base.name)!==base;
   sources=indexes??sprite.frames.map((_,i)=>i);
   frame=0;before=[];after=[];dirty=false;
@@ -71,30 +75,122 @@ function select(newBase, edited=newBase, indexes, parent=ancestry.get(newBase.na
   if(innerWidth<=670 && scrollY>150)$('title').scrollIntoView({block:'start'});
   say('Ready');
 }
+let indexPromise, page=0, browsing=0, typing;
+const pageSize=24;
+function inventory(){
+  if(!indexPromise)indexPromise=kenneyCatalog().catch(err=>{indexPromise=null;throw err;});
+  return indexPromise;
+}
+function resetCatalog(){page=0;browse();}
 function browse(){
+  const token=++browsing;
   const group=$('group').value,query=$('search').value.trim().toLowerCase();
   const grid=$('grid');grid.replaceChildren();
-  const search=arr=>arr.filter(s=>[s.name,s.slot,s.title,s.category,...(s.tags??[])].join(' ').toLowerCase().includes(query));
+  const words=searchWords(query);
+  const search=arr=>arr.filter(s=>matches(s,words));
   const rows=search(group==='packs'?packs:group==='saved'?[...saved.values()]:
     stock.filter(s=>group==='all'||s.name.startsWith(group+'/')));
+  const include=online&&(group==='external'||group==='all');
+  $('pages').hidden=true;
   $('count').textContent=rows.length+' '+(group==='packs'?'packs':'sprites');
   $('caption').textContent=group==='packs'?'Open a pack page to download it. Import its ZIP to draw.':'Select artwork to start a new edit.';
-  for(const s of rows){
-    if(group==='packs'){
-      const a=el('a',s.title+(s.legacy?' · legacy':''));
-      a.href='https://kenney.nl/assets/'+encodeURIComponent(s.slug);
-      a.target='_blank';a.rel='noopener noreferrer';a.className='button pack';grid.append(a);continue;
+  if(include){
+    $('count').textContent='Searching…';
+    $('caption').textContent='Select a catalog item to open it and get its graph ID.';
+    if(rows.length)cards(rows.slice(0,pageSize));
+    inventory().then(entries=>{
+      if(token!==browsing)return;
+      const extra=words.length?search(entries):entries;
+      const total=rows.length+extra.length;
+      const n=Math.max(1,Math.ceil(total/pageSize));
+      page=Math.min(page,n-1);
+      const offset=page*pageSize;
+      $('count').textContent=total.toLocaleString()+' sprites';
+      $('pages').hidden=n<2;
+      $('catalogPrev').disabled=!page;$('catalogNext').disabled=page+1>=n;
+      $('pageNumber').textContent=(page+1).toLocaleString()+' / '+n.toLocaleString();
+      grid.replaceChildren();
+      const slice=rows.slice(offset,offset+pageSize);
+      const start=Math.max(0,offset-rows.length);
+      cards(slice.concat(extra.slice(start,start+pageSize-slice.length)));
+      grid.scrollTop=0;
+    }).catch(()=>{
+      if(token!==browsing)return;
+      grid.replaceChildren();cards(rows);
+      $('count').textContent=rows.length+' available';
+      $('caption').textContent='Remote catalog unavailable. Try again or use the included artwork.';
+    });
+  }else cards(rows);
+
+  function cards(items){
+    for(const s of items){
+      if(group==='packs'){
+        const a=el('a',s.title+(s.legacy?' · legacy':''));
+        a.href='https://kenney.nl/assets/'+encodeURIComponent(s.slug);
+        a.target='_blank';a.rel='noopener noreferrer';a.className='button pack';grid.append(a);continue;
+      }
+      const b=el('button'),pic=el(s.src?'img':'canvas');
+      b.title=s.name;b.setAttribute('aria-label',s.name);b.classList.toggle('active',s.name===base?.name);
+      if(s.src){
+        pic.alt='';pic.loading='lazy';pic.decoding='async';pic.referrerPolicy='no-referrer';
+        pic.onerror=()=>{pic.hidden=true;b.append(el('small','Retry on open'));};
+        pic.src=s.src;
+      }else paint(pic,s);
+      b.append(pic,el('span',s.title||caption(s.name)));
+      b.onclick=guard(async()=>{
+        if(!s.src){select(s);return;}
+        b.disabled=true;
+        const previous=selection;
+        $('caption').textContent='Opening '+s.name+'…';
+        try{
+          const {sprite:entry,id}=await resolveCatalog(s.name);
+          if(previous!==selection||token!==browsing)return;
+          select(entry,entry,undefined,id,true);
+          $('caption').textContent=s.name;
+        }catch(error){
+          if(token===browsing)$('caption').textContent=error.message;
+          throw error;
+        }finally{b.disabled=false;}
+      });
+      grid.append(b);
     }
-    const b=el('button'), pic=el('canvas');
-    b.title=s.name;b.setAttribute('aria-label',s.name);b.classList.toggle('active',s.name===base?.name);
-    paint(pic,s);
-    b.append(pic,el('span',caption(s.name)));b.onclick=()=>select(s);grid.append(b);
+    if(!items.length)grid.append(el('small',/^(sha256:)?[0-9a-f]{64}$/.test(query)?'Press Enter to look up this hash':'No matches'));
   }
-  if(!rows.length)grid.append(el('small',/^(sha256:)?[0-9a-f]{64}$/.test(query)?'Press Enter to look up this hash':'No matches'));
+}
+on('catalogPrev',()=>{if(page>0)page--;browse();});
+on('catalogNext',()=>{page++;browse();});
+function showRevision(id){
+  $('assetRef').hidden=!id;
+  $('assetID').value=id||'';
+  $('discuss').hidden=!id;
+  $('pilot').hidden=!id||!isPilot(sprite);
+  if(id){
+    $('discuss').href=discussionURL(id);
+    $('pilot').href=spriteLink(id,true);
+  }
+}
+on('copyID',async()=>{
+  $('assetID').select();
+  try{await navigator.clipboard.writeText($('assetID').value);say('Graph ID copied');}
+  catch{say('Select Copy on the highlighted ID.');}
+});
+let pendingParent=null, editGeneration=0;
+function cacheSelected(entry,untouched){
+  const at=selection,version=editGeneration;
+  pendingParent=referenceSprite(entry.name).then(id=>{
+    if(selection!==at)return;
+    parentId=id;
+    if(untouched&&version===editGeneration){
+      publishedId=id;showRevision(id);address(id);
+    }
+  }).catch(error=>{
+    if(selection===at)$('caption').textContent='Editing offline. '+error.message;
+  });
 }
 function snapshot(){return {sprite:clone(sprite),sources:[...sources],frame};}
 function invalidate(){
-  if(publishedId){publishedId=null;$('pilot').hidden=true;$('discuss').hidden=true;address(null);}
+  editGeneration++;
+  if(publishedId){publishedId=null;showRevision(null);address(null);}
   dirty=true;
 }
 function checkpoint(){
@@ -341,6 +437,9 @@ on('save',async()=>{
   const s=validate({...sprite,name:label.trim()});
   if(lib.entries.has(s.name))throw Error('Choose a fresh name');
   const item=JSON.parse(new TextDecoder().decode(encode(s)));
+  const at=selection,edit=editGeneration;
+  await pendingParent;
+  if(selection!==at||edit!==editGeneration)throw Error('Drawing changed. Please save again.');
   await keepDrawing(item,parentId);
   ancestry.set(item.name,parentId);
   saved.set(item.name,await lib.add(item));dirty=false;
@@ -424,12 +523,19 @@ on('use',async()=>{
   if(r!=='')s.name+='/'+r;
   select(await lib.add(s));
 });
-$('group').onchange=()=>{$('search').value='';browse();};
-$('search').oninput=browse;
+$('group').onchange=()=>{$('search').value='';resetCatalog();};
+$('search').oninput=()=>{
+  clearTimeout(typing);
+  typing=setTimeout(resetCatalog,40);
+};
 $('search').onkeydown=guard(async e=>{
   if(e.key!=='Enter')return;
   const value=$('search').value.trim();
-  select(await lib.resolve(/^[\da-f]{64}$/.test(value)?'sha256:'+value:value));
+  if(online&&!lib.entries.has(value)){
+    const previous=selection;
+    const {sprite:entry,id}=await createCatalog().resolve(value);
+    if(selection===previous)select(entry,entry,undefined,id,true);
+  }else select(await lib.resolve(/^[\da-f]{64}$/.test(value)?'sha256:'+value:value));
 });
 // Publication is explicit. A linked drawing stays separate from local names,
 // so opening an untrusted link cannot shadow a built-in or a device save.
@@ -471,13 +577,13 @@ on('publish',async()=>{
   $('sharing').querySelector('[data-close]').disabled=true;
   say('Publishing…');
   try{
+    await pendingParent;
     const id=await publishSprite(item,parentId);
     publishedId=parentId=id;
     sprite.name=item.name;dirty=false;
     address(id);
     $('title').textContent=caption(item.name);
-    $('discuss').hidden=false;$('discuss').href=discussionURL(id);
-    $('pilot').hidden=!isPilot(item);$('pilot').href=spriteLink(id,true);
+    showRevision(id);
     showLink(id,item);
     say('Published. Anyone with the link can open these frames.');
   }catch(error){
@@ -515,7 +621,7 @@ async function gallery(pages){
   const token=++pageToken;
   $('more').disabled=$('backPage').disabled=true;
   const grid=$('community');grid.replaceChildren();say('Loading the public gallery…');
-  const {items,next}=await listSprites(pages.at(-1),fetch,filter);
+  const {items,next}=await listSprites(pages.at(-1),fetch,{origin:filter.sprite?'':'user',...filter});
   if(token!==pageToken)return;
   cursor=next;earlier=pages;
   $('more').disabled=!cursor;$('backPage').disabled=!earlier.length;
@@ -559,7 +665,7 @@ $('findPublic').onsubmit=guard(e=>{
   filter={[key]:value};return gallery([]);
 });
 $('filterBy').onchange=()=>{
-  $('filterText').placeholder={name:'user/sunrise',slot:'hero',sha256:'64 hex digits',sprite:'content/raw-blake3-256.…'}[$('filterBy').value];
+  $('filterText').placeholder={q:'Search names',name:'user/sunrise',slot:'hero',sha256:'64 hex digits',sprite:'content/raw-blake3-256.…'}[$('filterBy').value];
 };
 $('gallery').onclose=()=>pageToken++;
 on('more',()=>gallery([...earlier,cursor]));
@@ -597,6 +703,7 @@ async function start(){
     $('fetch').parentElement.hidden=true;$('owner').closest('details').hidden=true;
     $('load').querySelector('p').textContent+=' Use Public gallery for graph artwork or select a file below.';
   }else if(location.protocol==='file:')$('owner').closest('details').hidden=true;
+  if(online)option('group','Kenney images','external');
   for(const g of new Set(art.map(s=>s.name.split('/')[0])))option('group',caption(g),g);
   for(const slot of new Set(['custom',...art.map(s=>s.slot)]))option('slot',slot);
   const scout=lib.get('hero/scout');
@@ -619,7 +726,7 @@ async function start(){
       stock.push(s);lib.entries.set(s.name,s);
     }
     option('group','Tiny Town · Kenney CC0','kenney');
-    $('group').options[0].text='All artwork';
+    $('group').options[0].text=online?'All catalog artwork':'All artwork';
     browse();
   }catch{issues.push('Kenney sample unavailable');}
   refresh();

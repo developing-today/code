@@ -18,6 +18,7 @@
 <input type="search" placeholder="Search names, tags or hashes" id="search" aria-label="Search artwork">
 <select id="group" aria-label="Collection"><option value="all">Originals</option><option value="saved">My sprites</option><option value="packs">Kenney packs</option></select>
 <div id="grid"></div>
+<div id="pages" class="row" hidden><button id="catalogPrev" aria-label="Previous page">←</button><small class="grow" id="pageNumber"></small><button id="catalogNext" aria-label="Next page">→</button></div>
 <button id="removeLocal" hidden>Delete device copy</button>
 <small id="caption">Choose a sprite to start a new edit.</small>
 </section>
@@ -50,6 +51,7 @@
 <div class="row"><h3 class="grow">Drawing inks</h3><input type="color" value="#ffc94c" id="color" aria-label="Choose custom ink"><small id="hex">#ffc94c</small></div>
 <div id="palette"></div>
 <div class="row controls"><button id="mirror">Flip ↔</button><button id="clear">Clear frame</button></div>
+<div id="assetRef" hidden><label>Graph ID<input id="assetID" type="text" readonly></label> <button id="copyID">Copy ID</button></div>
 <a class="button" id="discuss" target="_blank" rel="noopener noreferrer" hidden>Discuss this sprite ↗</a>
 <a class="button" id="pilot" hidden>Play in Pacifism ↗</a><small id="hint">Draw on the grid. Preview effects leave the base untouched until applied.</small>
 </div>
@@ -74,7 +76,7 @@
 <div class="stack">
 <p class="quiet">Open a drawing to make your own version. Publishing your remix will link it to its source.</p>
 <form class="row" id="findPublic">
-<select id="filterBy" aria-label="Look up by"><option value="name">Exact name</option><option value="slot">Slot</option><option value="sha256">SHA-256</option><option value="sprite">Graph ID</option></select>
+<select id="filterBy" aria-label="Look up by"><option value="q">Search</option><option value="name">Exact name</option><option value="slot">Slot</option><option value="sha256">SHA-256</option><option value="sprite">Graph ID</option></select>
 <input id="filterText" class="grow" placeholder="user/sunrise" aria-label="Search public artwork" type="search">
 <button type="submit">Find</button><button type="button" id="allPublic">All</button></form>
 <div id="community"></div>

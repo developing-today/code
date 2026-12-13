@@ -18,12 +18,16 @@ LayerData : {
     start_ms : U64,
     looping : Bool,
 }
+RequestData : { key : Str, slot : Str, width : U64, height : U64, frames : U64 }
+ReplyData : { key : Str, id : Str, sha256 : Str, asset : AssetData }
 Piece : { text : Str, style : { fg : U8, bg : U8, bold : Bool } }
 
 Sprites := {}.{
     Frame : FrameData
     Asset : AssetData
     Layer : LayerData
+    Request : RequestData
+    Reply : ReplyData
 
     names : List(Str)
     names = Gallery.names
@@ -55,6 +59,34 @@ Sprites := {}.{
     ## The digest covers canonical source JSON, not its on-disk encoding.
     by_hash : Str -> Try(Asset, [Missing])
     by_hash = |digest| lookup(Gallery.by_hash(digest))
+
+    ## Static lookup accepts a name or either spelling of a source hash.
+    ## A graph ID always requires a verified host reply.
+    resolve : Str -> Try(Asset, [Missing])
+    resolve = |key| {
+        if Str.starts_with(key, "content/raw-blake3-256.") { Err(Missing) }
+        else if Str.starts_with(key, "sha256:") {
+            by_hash(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(key), 7)))
+        } else if hex_digest(key) { by_hash(key) }
+        else { lookup(key) }
+    }
+
+    ## Ask the host once per selection. Continue drawing the current asset
+    ## while loading. The host decides whether network access is allowed.
+    request : Asset, Str -> Request
+    request = |base, key| {
+        key, slot: base.slot, width: base.width, height: base.height, frames: List.len(base.frames),
+    }
+
+    ## Check the current selection again after asynchronous completion. The
+    ## source hash can differ from the hash of the indexed representation.
+    ## Cryptographic verification belongs to the host before conversion.
+    bind : Asset, Str, Reply -> Asset
+    bind = |base, key, reply| {
+        if key != reply.key or !matches_ref(key, reply) { base }
+        else if compatible(base, reply.asset) { reply.asset }
+        else { base }
+    }
 
     ## N,E,S,W bits 1,2,4,8 indicate matching neighbors.
     mask : Bool, Bool, Bool, Bool -> U64
@@ -107,7 +139,7 @@ Sprites := {}.{
     ## Skins affect rendering only. An old preference remains safe if a new
     ## game version removes the selected artwork or changes the footprint.
     skin : Asset, Str -> Asset
-    skin = |base, choice| match lookup(choice) {
+    skin = |base, choice| match resolve(choice) {
         Ok(candidate) => if compatible(base, candidate) { candidate } else { base }
         Err(_) => base
     }
@@ -223,6 +255,24 @@ Sprites := {}.{
 
 empty_image : FrameData
 empty_image = { ms: 1, pixels: [] }
+
+hex_digest : Str -> Bool
+hex_digest = |value| Str.count_utf8_bytes(value) == 64 and
+    List.all(Str.to_utf8(value), |b| (b >= 48 and b <= 57) or (b >= 97 and b <= 102))
+
+graph_id : Str -> Bool
+graph_id = |value| Str.starts_with(value, "content/raw-blake3-256.") and
+    hex_digest(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(value), 23)))
+
+matches_ref : Str, ReplyData -> Bool
+matches_ref = |key, reply| {
+    if key == "" or reply.asset.name == "" or !graph_id(reply.id) or
+        !hex_digest(reply.sha256) or !hex_digest(reply.asset.hash) { Bool.False }
+    else if Str.starts_with(key, "content/raw-blake3-256.") { key == reply.id }
+    else if Str.starts_with(key, "sha256:") { key == Str.concat("sha256:", reply.sha256) }
+    else if hex_digest(key) { key == reply.sha256 }
+    else { key == reply.asset.name }
+}
 
 same_size : AssetData, AssetData -> Bool
 same_size = |a, b| a.width == b.width and a.height == b.height

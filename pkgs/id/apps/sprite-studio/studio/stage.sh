@@ -9,6 +9,9 @@ src=../id/apps/sprite-studio/studio
 catalog=../id/packages/id-sprites/tools/kenney
 dest="$1/sprites"
 mkdir -p "$dest/assets/tiny-town"
+bash graph/kenney/stage.sh "$1"
+cp graph/picker.css "$dest/"
+node_modules/.bin/esbuild graph/sdk.mjs --bundle --format=esm --outfile="$dest/sdk.mjs"
 cp "$src/index.html" "$src/studio.css" "$dest/"
 cp "$catalog/catalog.json" "$dest/assets/"
 cp "$catalog/tiny-town/"{town.png,License.txt} "$dest/assets/tiny-town/"

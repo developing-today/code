@@ -7,6 +7,7 @@ import test from "node:test";
 import { build } from "esbuild";
 
 import { descriptor, digest, pack } from "../graph/pack.mjs";
+import { art } from "../../id/packages/id-sprites/web/art.mjs";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
@@ -108,7 +109,7 @@ test("Sprite Studio publishes canonical graph objects, finite gallery pages and 
   assert.equal(page.items[0].id,root);
   assert.equal(page.items[0].actor,actor);
   assert.deepEqual(page.items[0].object,obj);
-  assert.deepEqual(page.items[0].sprite,{parent:null,width:2,height:1,slot:"leaf",frames:2,sha256});
+  assert.deepEqual(page.items[0].sprite,{parent:null,width:2,height:1,slot:"leaf",frames:2,sha256,origin:"user"});
   assert.equal(page.items[0].text,undefined);
   assert.deepEqual(await load(root),raw);
   assert.equal((await post({sprite,parent:root})).status,400);
@@ -164,4 +165,74 @@ test("Sprite Studio publishes canonical graph objects, finite gallery pages and 
   const comment=await (await ok(post({...discussion,text:"Leaf",nonce:crypto.randomUUID()},{},""))).json();
   assert.deepEqual((await read(discussion)).items.map(row=>row.id),[comment.id]);
   assert.deepEqual(await matches({}),[edited.id,id,root]);
+});
+
+test("oracle: only server catalog bytes can acquire catalog IDs, even when a publisher already used the name",async t=>{
+  const mf=await worker(t);
+  const {actor,cookie}=await session(mf);
+  const ref="?room=sprites&reference=1";
+  const post=(body,headers={},query=ref)=>mf.dispatchFetch(api+query,{
+    method:"POST",headers:{origin,"content-type":"application/json",...headers},body:JSON.stringify(body),
+  });
+  const get=params=>ok(mf.dispatchFetch(api+"?"+new URLSearchParams(params)));
+  const list=async filter=>(await (await get({room:"sprites",...filter})).json()).items;
+  const matches=async filter=>(await list(filter)).map(row=>row.id);
+  const name="hero/scout";
+  const {slot,width,height,frames}=art.find(a=>a.name===name);
+  const sprite={name,slot,width,height,frames};
+  const raw=bytes(sprite);
+  const obj={kind:"file",format:"json",label:name,hash:digest(raw),size:raw.length,
+    sources:["id:sprite/v1","id:sprite/v1/catalog"]};
+  const expected=descriptor(obj);
+  const signed=async body=>(await (await ok(post(body,{cookie},"?room=sprites"))).json()).id;
+
+  // Any caller may request materialization of an exact catalog name, but
+  // this narrow capability cannot carry pixels, credentials or remote URLs.
+  const body={reference:name};
+  assert.equal((await post(body,{origin:"https://other.test"})).status,403);
+  assert.equal((await post(body,{"content-type":"text/plain"})).status,415);
+  assert.equal((await post(body,{},"?room=sprites")).status,401);
+  assert.equal((await post(body,{},ref+"&reference=1")).status,400);
+  assert.equal((await post({reference:"x".repeat(1024)})).status,413);
+  for (const invalid of [{},null,{reference:"../bad"},{reference:"https://example.com/image.png"},
+    {reference:name,sprite:{}},{...body,parent:expected},{...body,actor:"id:catalog"}]) {
+    assert.equal((await post(invalid)).status,400);
+  }
+  assert.equal((await post({reference:"user/missing"})).status,404);
+  assert.deepEqual(await list({}),[]);
+
+  const signedCopy=await signed({sprite});
+  assert.notEqual(signedCopy,expected);
+  assert.deepEqual(await matches({origin:"catalog"}),[]);
+  const resolve=async headers=>(await (await ok(post(body,headers))).json()).id;
+  const ids=await Promise.all([resolve(),resolve({cookie}),resolve()]);
+  assert.deepEqual(ids,[expected,expected,expected]);
+  assert.equal(await resolve(),expected);
+  const catalog=await list({origin:"catalog"});
+  assert.equal(catalog.length,1);
+  assert.equal(catalog[0].actor,"id:catalog");
+  assert.equal(catalog[0].sprite.origin,"catalog");
+  assert.deepEqual(catalog[0].object,obj);
+  assert.equal((await (await get({id:expected})).json()).actor,"id:catalog");
+  assert.deepEqual(new Uint8Array(await (await get({blob:expected})).arrayBuffer()),raw);
+  assert.deepEqual(await matches({name}),[expected,signedCopy]);
+  assert.deepEqual(await matches({slot,width,height,frames:frames.length,q:"SCOu",origin:"catalog"}),[expected]);
+  assert.deepEqual(await matches({q:"_"}),[]);
+  assert.deepEqual(await matches({q:"hero",origin:"user"}),[signedCopy]);
+  assert.deepEqual(await matches({frames:frames.length-1}),[]);
+  assert.deepEqual(await matches({height:height+1}),[]);
+  assert.deepEqual(await matches({width:width-1}),[]);
+  assert.equal((await list({origin:"user"}))[0].actor,actor);
+  for (const bad of ["origin=any","q=","q=a&q=b","width=0","height=513","frames=121"]) {
+    assert.equal((await mf.dispatchFetch(api+"?room=sprites&"+bad)).status,400);
+  }
+  // A remix points at a permanent catalog revision. It never changes
+  // either the source identity or the earlier user copy's provenance.
+  const remixed=await signed({sprite:{...sprite,name:"user/firefly"},parent:expected});
+  const [child]=await list({sprite:remixed});
+  assert.equal(child.sprite.parent,expected);
+  assert.equal(child.sprite.origin,"user");
+  assert.equal(child.actor,actor);
+  assert.deepEqual(await matches({origin:"catalog"}),[expected]);
+  assert.deepEqual(await matches({origin:"user"}),[remixed,signedCopy]);
 });

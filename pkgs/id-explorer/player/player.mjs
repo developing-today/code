@@ -66,7 +66,7 @@ const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta, scorebook, cpuTimer, table;
 let player = 1;
-let pilotChoice = 0;
+let pilotChoice = 0, skinPicker;
 let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
@@ -177,7 +177,7 @@ function controls(kind) {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
       const b=document.createElement("button");
       b.textContent=title;
-      b.onclick=()=>{pilotChoice++;update(()=>app.update(player,key));};
+      b.onclick=()=>{if(key==="c"){pilotChoice++;skinPicker?.forget();}update(()=>app.update(player,key));};
       $("keys").append(b);
     }
     const file=document.createElement("input");
@@ -193,6 +193,7 @@ function controls(kind) {
       if (!selected) return;
       try {
         pilotChoice++;
+        skinPicker?.forget();
         if (selected.size>24576) throw Error();
         const raw=await selected.text();
         const patch=JSON.parse(raw);
@@ -209,58 +210,49 @@ function controls(kind) {
       const studio=document.createElement("a");
       studio.href="/try/sprites/";
       studio.textContent="Draw a pilot";
-      const mine=document.createElement("button");
-      mine.textContent="My pilots";
-      const choices=document.createElement("select");
-      choices.setAttribute("aria-label","Saved pilots on this device");
-      choices.hidden=true;
-      mine.onclick=async()=>{
-        mine.disabled=true;
-        try {
-          const url=new URL("/try/sprites/pilot.mjs",location.href);
-          const {savedPilots}=await import(url.href);
-          const pilots=await savedPilots();
-          choices.replaceChildren(new Option("Choose a saved hero",""));
-          pilots.forEach(({name},i)=>choices.add(new Option(name,String(i))));
-          choices.hidden=!pilots.length;
-          if (!pilots.length) $("hint").textContent="Save an eight-frame 24 × 24 hero in Sprite Studio on this device first.";
-          else choices.focus();
-          choices.onchange=async()=>{
-            if (choices.value==="") return;
-            const generation=++pilotChoice;
-            try {
-              const raw=await pilots[Number(choices.value)].patch();
-              if (generation!==pilotChoice || !choices.isConnected) return;
-              update(()=>app.update(player,raw));
-              if (JSON.parse(app.snapshot()).skin_patch!==raw) throw Error();
-              $("hint").textContent="Playing with your saved pilot. No artwork was published.";
-            } catch {
-              $("hint").textContent="Choose a hero with a compatible patch up to 24 KiB.";
-            }
-          };
-        } catch {
-          $("hint").textContent="Unable to read this device’s drawings. You can also load a pilot diff.";
-        } finally { mine.disabled=false; }
-      };
-      $("keys").append(mine,choices,studio);
+      const choose=document.createElement("button");
+      choose.textContent="Customize pilot";
+      choose.className="primary";
+      $("keys").prepend(choose);
+      $("keys").append(studio);
       const revision=new URL(location.href).searchParams.get("sprite");
-      if (revision && !pilotChoice) {
-        const generation=++pilotChoice;
-        (async()=>{
-          try {
-            const url=new URL("/try/sprites/pilot.mjs",location.href);
-            const {sharedPilot}=await import(url.href);
-            const raw=await sharedPilot(revision);
-            if (pilotChoice!==generation || restoring || !load.isConnected) return;
-            update(()=>app.update(player,raw));
-            if (JSON.parse(app.snapshot()).skin_patch!==raw) throw Error();
-            $("hint").textContent="Playing with a shared pilot. Pilot returns to built-in artwork.";
-          } catch {
-            if (pilotChoice===generation)
-              $("hint").textContent="Shared pilot unavailable or incompatible. Choose an eight-frame 24 × 24 hero in Sprite Studio.";
-          }
-        })();
-      }
+      skinPicker?.destroy();
+      skinPicker=null;
+      const first=!pilotChoice;
+      const generation=++pilotChoice;
+      let pausedBefore=false;
+      const notify=text=>{ $("hint").textContent=text; };
+      const apply=raw=>{
+        if (restoring || !choose.isConnected || document.body.dataset.state!=="ready") return false;
+        update(()=>app.update(player,raw));
+        return JSON.parse(app.snapshot()).skin_patch===raw;
+      };
+      choose.disabled=true;
+      (async()=>{
+        const url=new URL("/try/sprites/pilot.mjs",location.href);
+        const {referenceSprite,mountPicker,pilotPatch,sharedPilot}=await import(url.href);
+        if (!choose.isConnected) return;
+        skinPicker=mountPicker(choose,{
+          base:"hero/pilot",key:"pacifism/pilot",label:"pilot",prepare:pilotPatch,
+          apply,reference:referenceSprite,notify,
+          onOpen(){ pilotChoice++;pausedBefore=paused;paused=true;syncClocks(); },
+          onClose(){ paused=pausedBefore;syncClocks(); },
+        });
+        choose.disabled=false;
+        if (!first || generation!==pilotChoice || restoring) return;
+        if (!revision) {
+          if (!JSON.parse(app.snapshot()).skin_patch) await skinPicker.restore();
+          return;
+        }
+        try {
+          const raw=await sharedPilot(revision);
+          if (generation!==pilotChoice || !choose.isConnected) return;
+          if (!apply(raw)) throw Error();
+          notify("Playing with a shared pilot. Customize to choose your own.");
+        } catch {
+          if (pilotChoice===generation) notify("Shared pilot unavailable or incompatible. Choose an eight-frame 24 × 24 hero.");
+        }
+      })().catch(()=>{choose.hidden=true;notify("Pilot gallery unavailable. You can still load a pilot diff.");});
     }
   }
   const note = notebook ? "Ctrl or ⌘ + Enter runs all cells. Save here keeps a copy on this device." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :

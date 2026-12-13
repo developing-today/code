@@ -54,6 +54,52 @@ scene_view = |walk, sparkle, time| {
 
 Use `Sprites.pose(asset, elapsed_ms)` for a single looping sprite or `Sprites.once` to keep its final frame. `Sprites.chain(a, b)` appends two clips with the same footprint. `Sprites.sequence` accepts a list. A composite has an empty hash because it no longer represents its pinned source. A sequence made of different roles gets the slot `clip`. The in-memory clip budget is 256 frames, at most 1,048,576 pixels total, 512 by 512 per frame and 1–60,000 ms per pose. The scene canvas clips at its right and bottom edges and is limited to 1,024 by 1,024. Prefer small viewports and reuse loaded assets.
 
+## Accept a player’s choice from Launchpad
+
+A player can try a skin immediately with `Sprites.skin(base, key)` when the artwork ships with the app. The key may be a name, a bare SHA-256 digest or a digest prefixed with `sha256:`. To look up artwork before picking a fallback, call `Sprites.resolve(key)`. Both functions work offline.
+
+For a public catalog item or remix, ask the host to resolve it **once when the player selects it**. Keep the current sprite on screen until the request returns. Use a graph ID to keep a specific revision across sessions.
+
+```roc
+import sprites.Sprites
+
+choose : Sprites.Asset, Str -> Sprites.Request
+choose = |current, key| Sprites.request(current, key)
+
+accept : Sprites.Asset, Str, Sprites.Reply -> Sprites.Asset
+accept = |current, selected_key, reply|
+    Sprites.bind(current, selected_key, reply)
+```
+
+The host receives a record with `key`, `slot`, `width`, `height` and `frames` (a count). Here is the browser side for an app with a typed host adapter.
+
+```js
+import { createCatalog, bindSprite } from '/try/sprites/sdk.mjs'
+const catalog = createCatalog()
+
+async function loadChoice(request) {
+  try {
+    return await bindSprite(catalog, request)
+  } catch (error) {
+    // Leave the current skin in place. Let the player retry or choose another.
+    console.warn(error.message)
+    return null
+  }
+}
+```
+
+Pass a successful reply through the app's data adapter to `accept`, with the **current** selection key. A late reply for a previous selection leaves the current appearance unchanged. The adapter must transport the typed record. For string-only hosts such as the current ID player, use the [Pacifism IDSP1 example](../../apps/sprite-studio/README.md#launchpad-public-gallery) to deliver a compact patch instead. Do not put an entire indexed asset in a size-limited text event.
+
+| Reply field | Use |
+| --- | --- |
+| `key` | Original request key, checked again at binding time |
+| `id` | Immutable public graph descriptor ID for bookmarks, links and saved preferences |
+| `sha256` | Digest of the canonical source pixels and metadata, before palette conversion |
+| `asset` | Indexed `Sprites.Asset` compatible with the requested slot, dimensions and frame count |
+| `asset.hash` | Digest of the canonical Grove-colored sprite after palette conversion |
+
+The browser verifies the graph bytes and hashes. The pure Roc code checks the returned identity and geometry before using a replacement. A different trusted host must perform the same integrity checks. Only an explicit public reference should trigger catalog caching. Device-only edits stay local until a player publishes them. For exact RGB output use the verified `sprite` from `catalog.resolve(key)` directly in a full-color renderer.
+
 ## Select a representation
 
 | Function | Result |
@@ -88,4 +134,4 @@ The generator accepts the stock palette exactly by default. `--quantize` explici
 
 ## Verification
 
-From the stock package, run `bash ensure-gallery.sh`, `roc test Sprites.roc`, `roc test tests/package.roc` and `node --test web/generate.test.mjs`. The checks cover timeline boundaries, transparency, clipping, slot checks, package import, screen output and source-to-catalog round trips.
+From the stock package, run `bash ensure-gallery.sh`, `roc test Sprites.roc`, `roc test tests/package.roc` and `node --test web/generate.test.mjs web/binding.test.mjs`. The checks cover timeline boundaries, transparency, clipping, slot checks, package import, screen output and source-to-catalog round trips.

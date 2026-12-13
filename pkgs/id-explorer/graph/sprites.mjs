@@ -1,15 +1,15 @@
 // The public ID graph is authoritative. The editor and game player use the
 // same integrity checks, including when a link was sent by an unknown user.
 import { descriptor, digest } from './pack.mjs';
-import { encode } from '../../id/packages/id-sprites/web/codec.mjs';
+import { encode,validName } from '../../id/packages/id-sprites/web/codec.mjs';
 
 const api='/try/graph/api';
 const max=1<<20;
 const valid=/^content\/raw-blake3-256\.[a-f0-9]{64}$/;
 const read={mode:'same-origin',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'};
 function requireValue(ok,reason='Invalid public sprite') { if(!ok)throw Error(reason); }
-function identity(bytes,name) {
-  return descriptor({kind:'file',format:'json',label:name,hash:digest(bytes),size:bytes.length,sources:['id:sprite/v1']});
+function identity(bytes,name,catalog=false) {
+  return descriptor({kind:'file',format:'json',label:name,hash:digest(bytes),size:bytes.length,sources:catalog?['id:sprite/v1','id:sprite/v1/catalog']:['id:sprite/v1']});
 }
 async function request(response) {
   if(response.ok)return response;
@@ -41,13 +41,14 @@ export function spriteEntry(item){
   const obj=item?.object;
   try {
     return Boolean(valid.test(item?.id) && obj?.kind==='file' && obj.format==='json' &&
-      obj.size>0 && obj.size<=max && obj.sources.length===1 &&
+      obj.size>0 && obj.size<=max && (obj.sources.length===1 ||
+      (obj.sources.length===2 && obj.sources[1]==='id:sprite/v1/catalog' && item.actor==='id:catalog')) &&
       obj.sources[0]==='id:sprite/v1' && descriptor(obj)===item.id);
   }catch{return false;}
 }
 export async function listSprites(before,send=fetch,filter={}) {
   const query=new URLSearchParams({room:'sprites',limit:'12'});
-  for(const key of ['name','slot','sha256','sprite']){
+  for(const key of ['name','slot','sha256','sprite','q','width','height','frames','origin']){
     if(filter[key])query.set(key,filter[key]);
   }
   if(before)query.set('before',before);
@@ -73,7 +74,7 @@ export async function loadSprite(id,send=fetch,known){
   }finally{await reader.cancel();}
   requireValue(offset===bytes.length && digest(bytes)===object.hash,'Damaged public sprite');
   const sprite=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-  requireValue(identity(encode(sprite),sprite.name)===id,'Noncanonical public sprite');
+  requireValue(identity(encode(sprite),sprite.name,object.sources.length===2)===id,'Noncanonical public sprite');
   return sprite;
 }
 
@@ -95,4 +96,33 @@ export function publicSprites(send=fetch) {
     }else requireValue(artwork.name===key,'Wrong sprite name');
     return bytes;
   };
+}
+
+// Catalog references carry only validated public identifiers. Never transmit
+// the caller's selected artwork, session, private URL, or a filesystem path.
+const caches=new WeakMap();
+export async function referenceSprite(name,send=fetch) {
+  requireValue(validName(name),'Invalid catalog name');
+  let entries=caches.get(send);
+  if(!entries)caches.set(send,entries=new Map());
+  if(entries.has(name))return entries.get(name);
+  const pending=(async()=>{
+    const response=await request(await send(api+'?room=sprites&reference=1',{
+      ...read,method:'POST',referrerPolicy:'same-origin',headers:{'content-type':'application/json'},
+      body:JSON.stringify({reference:name}),
+    }));
+    const {id}=await response.json();
+    requireValue(valid.test(id),'Invalid catalog response');
+    return id;
+  })();
+  entries.set(name,pending);
+  if(entries.size>512)entries.delete(entries.keys().next().value);
+  try{return await pending;}
+  catch(e){if(entries.get(name)===pending)entries.delete(name);throw e;}
+}
+export async function resolveCatalog(name,send=fetch) {
+  const id=await referenceSprite(name,send);
+  const item=(await listSprites(null,send,{sprite:id,origin:'catalog'})).items[0];
+  requireValue(item?.object?.sources[1]==='id:sprite/v1/catalog' && item.object.label===name,'Catalog entry unavailable');
+  return {id,sprite:await loadSprite(id,send,item)};
 }

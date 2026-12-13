@@ -4,6 +4,7 @@ import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
 import { circleResponse } from "./circles.mjs";
+import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { validClientId } from "./google.mjs";
@@ -82,6 +83,10 @@ export class PublicLaunchpad {
     }
     if (path === "/try/store/auth") return this.accounts.handle(request);
     if (new URL(request.url).pathname === "/try/graph/api") {
+      if (new URL(request.url).searchParams.has("reference")) {
+        return graphResponse(request, this.env, null,
+          () => this.admitGraph("catalog:" + (request.headers.get("x-catalog-bucket") || "anonymous")));
+      }
       return graphResponse(request, this.env, await this.accounts.actor(request), (id: string) => this.admitGraph(id));
     }
     // Explorer can invoke this object over its private binding after verifying
@@ -113,12 +118,16 @@ export default {
           endpoint: new URL("/try/graph/api", url).href,
           rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
           roomQueries: ["topics", "thread", "before", "after", "limit", "details", "target", "category", "images", "quoting"],
-          sprites: { editor: new URL("/try/sprites/", url).href, filters: ["sprite", "name", "slot", "sha256"], maxBytes: 1048576 },
+          sprites: { editor: new URL("/try/sprites/", url).href, sdk: new URL("/try/sprites/sdk.mjs", url).href,
+            reference: new URL("/try/graph/api?room=sprites&reference=1", url).href,
+            filters: ["sprite", "name", "slot", "sha256", "q", "origin", "width", "height", "frames"], maxBytes: 1048576 },
           formats: ["id.graph-pack/v1", "id.graph-pack/v2"],
           publication: "launchpad-session",
         },
         { headers: { "Access-Control-Allow-Origin": "*" } },
       );
+    if (url.pathname === "/try/sprites/kenney.png")
+      return kenneyThumbnail(request, env);
     // Anonymous reads bypass the global catalog actor.
     if (url.pathname === "/try/graph/api" && request.method === "GET" && !request.headers.has("cookie"))
       return graphResponse(request, env);
@@ -135,6 +144,14 @@ export default {
       if ((url.pathname === "/try/realms/api" || url.pathname === "/try/haven/api") && request.method === "GET") {
         const tag = request.headers.get("if-none-match");
         if (tag && tag.length <= 128) headers.set("if-none-match", tag);
+      }
+      if (url.pathname === "/try/graph/api" && url.searchParams.has("reference")) {
+        // Rebuild the private admission key at the trusted edge. Never store
+        // client IPs or accept the caller's forwarding headers.
+        const minute = Math.floor(Date.now()/60000);
+        const key = new TextEncoder().encode(minute + ":" + (request.headers.get("cf-connecting-ip") || "anonymous"));
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", key));
+        headers.set("x-catalog-bucket", Array.from(digest.slice(0,12), b=>b.toString(16).padStart(2,"0")).join(""));
       }
       return env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request, { headers }));
     }
