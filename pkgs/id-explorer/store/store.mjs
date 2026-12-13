@@ -513,7 +513,7 @@ function discussion(room) {
   preview.setAttribute("aria-controls","topics");
   preview.setAttribute("aria-expanded","false");
   bar.append(el("strong","Public discussion"),link("Chat ↗",player("irc")),
-    link("Forum ↗",player("phpbb")),preview);
+    link("Forum ↗",player("phpbb")),link("Activity ↗","/try/store/#activity/room/"+room),preview);
   box.append(bar,list);
   return box;
 }
@@ -807,7 +807,9 @@ function show() {
     const label = el("label","Public room");
     label.htmlFor = input.id;
     const join = el("button","Join room");
-    form.append(label,input,join);
+    const recent = link("Room activity ↗","/try/store/#activity/room/"+input.value);
+    recent.hidden = !validRoom.test(input.value);
+    form.append(label,input,join,recent);
     form.onsubmit = e=>{
       e.preventDefault();
       rooms.set(x.id,input.value);
@@ -815,6 +817,8 @@ function show() {
       launch(x,1).catch(report);
     };
     input.oninput = ()=>{
+      recent.hidden = !validRoom.test(input.value);
+      if (!recent.hidden) recent.href = "/try/store/#activity/room/"+input.value;
       $("#launch").disabled = true;
       names.hidden = social.hidden = true;
     };
