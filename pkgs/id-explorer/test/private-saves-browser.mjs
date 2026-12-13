@@ -103,6 +103,11 @@ try {
   await second.goto(checklist);
   await second.waitForSelector('body[data-state="ready"]');
   await second.click("#autosave summary");
+  second.once("dialog",async d=>{
+    assert.equal(d.type(),"confirm");
+    assert.match(d.message(),/Open this version/);
+    await d.accept();
+  });
   await second.locator("#auto-resume:enabled").filter({hasText:"Open latest backup"}).click();
   await second.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).items===1);
   console.log("Verified a closed offline app is backed up on reopening Launchpad");
