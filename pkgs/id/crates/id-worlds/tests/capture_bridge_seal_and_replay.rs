@@ -24,7 +24,7 @@ use id_core::graph::journal::{
 use id_core::signed_envelope::LogicalGraphId;
 use id_worlds::capture_bridge::{
     CaptureConfig, CaptureError, CaptureRing, ReplayCursor, SealedSegment, SegmentSealer,
-    genesis_state,
+    MAX_FRAME_BYTES, genesis_state,
 };
 
 const MAC_KEY: [u8; 32] = [7u8; 32];
@@ -436,4 +436,31 @@ fn oversize_frames_and_foreign_signers_are_refused() {
     assert_eq!(ring.pending().len(), 1);
     let s = ring.seal(&mut new_sealer(&genesis)).unwrap();
     assert_eq!(s.commit.frame_count, 1);
+}
+
+#[test]
+fn replay_reads_empty_and_full_frames_in_the_same_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let genesis = genesis();
+    let mut journal = new_sealer(&genesis);
+    let mut ring = CaptureRing::create(
+        dir.path().join("ring"),
+        MAC_KEY,
+        CaptureConfig::default(),
+        1,
+        genesis_state(&genesis.id),
+    )
+    .unwrap();
+    let full = (0..MAX_FRAME_BYTES).map(|i| (i % 251) as u8).collect();
+    let expected = vec![Vec::new(), full, vec![1, 2], Vec::new()];
+    for (i, bytes) in expected.iter().enumerate() {
+        let seq = i as u64 + 1;
+        assert_eq!(ring.append(bytes, seq).unwrap(), seq);
+    }
+    let sealed = ring.seal(&mut journal).unwrap();
+    let mut cursor = ReplayCursor::new(&genesis.id);
+    let actual = cursor.apply(&sealed.entry, &sealed.blob, &sealed.bytes).unwrap();
+    assert_eq!(actual.frames, expected);
+    assert_eq!(cursor.next_seq(), 5);
+    assert_eq!(cursor.state(), sealed.commit.state);
 }
