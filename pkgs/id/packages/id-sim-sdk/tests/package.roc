@@ -1,1 +1,1 @@
-package [Consumer, DenseConsumer, FixedConsumer] { sim: "../package.roc" }
+package [Consumer, DenseConsumer, FixedConsumer, SparseConsumer] { sim: "../package.roc" }
