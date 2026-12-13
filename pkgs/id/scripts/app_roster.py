@@ -358,6 +358,7 @@ def load_receipts(path: Path) -> dict:
         raise RosterError(f"{path}: expected a receipt array")
 
     index = {}
+    seen = set()
     for number, record in enumerate(data["receipt"], start=1):
         if (
             not isinstance(record, dict)
@@ -370,10 +371,12 @@ def load_receipts(path: Path) -> dict:
         ):
             raise RosterError(f"{path}: invalid receipt {number}")
         key = (record["app"], record["surface"])
-        items = index.setdefault(key, [])
-        if record in items:
+        # Use the full validated receipt identity, not a partial match on run or task.
+        identity = (*key, record["task"], record["revision"], record["run"])
+        if identity in seen:
             raise RosterError(f"{path}: duplicate receipt {number}")
-        items.append(record)
+        seen.add(identity)
+        index.setdefault(key, []).append(record)
     return index
 
 
