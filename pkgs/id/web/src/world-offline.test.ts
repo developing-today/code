@@ -209,6 +209,30 @@ describe("offline working-set storage (#21852)", () => {
     }))).toBeNull();
   });
 
+  it.each([
+    ["missing", null],
+    ["unchanged", JSON.stringify({
+      version: 1, ids: ["small"], maxObjects: 1, maxBytes: 20,
+      savedRecords: { small: "previous" },
+    })],
+  ] as const)("refuses a working-set save with %s readback", (_case, retained) => {
+    const request = { ids: ["small"], maxObjects: 1, maxBytes: 20 };
+    const key = offlineWorkingSetStoreKey("example.test", "arena");
+    const plan = planOfflineWorkingSet(request, [
+      { id: "small", authorization: "granted", locallyAvailable: true, bytes: 5 },
+    ]);
+    expect(plan.items).toEqual([{ id: "small", status: "ready" }]);
+    const getItem = vi.fn(() => retained);
+    const setItem = vi.fn();
+    const storage = { getItem, setItem } as unknown as Storage;
+
+    expect(saveOfflineWorkingSet(storage, "example.test", "arena", request, plan, { small: "new" })).toBe(false);
+    expect(setItem).toHaveBeenCalledExactlyOnceWith(key, JSON.stringify({
+      version: 1, ...request, savedRecords: { small: "new" },
+    }));
+    expect(getItem).toHaveBeenCalledExactlyOnceWith(key);
+  });
+
   it("does not report a successful save when storage writes fail", () => {
     // Oracle: a failed localStorage write cannot produce a saved-readiness claim.
     const storage = {
