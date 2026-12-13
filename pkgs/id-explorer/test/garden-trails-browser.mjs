@@ -1,15 +1,16 @@
 // Usage on Fleet with Playwright browsers installed: node test/garden-trails-browser.mjs
-// Two isolated browser profiles share a synthetic garden. All URLs are intercepted.
+// Two isolated browser profiles share a synthetic garden on loopback.
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { chromium, firefox, webkit } from "playwright-core";
 import { tendPlot } from "../src/garden.mjs";
 import { checkGarden } from "./garden-browser.mjs";
 
 if (process.argv.length !== 2) throw Error("usage: node test/garden-trails-browser.mjs");
-const origin = "https://garden.test";
-const base = origin + "/try/player/";
-const api = origin + "/try/garden/api";
+const path = "/try/player/";
+const endpoint = "/try/garden/api";
 const html = `<!doctype html><html lang="en"><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,">
   <link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./player.css">
@@ -19,62 +20,78 @@ const html = `<!doctype html><html lang="en"><meta charset="utf-8">
     Object.defineProperty(navigator,"clipboard",{value:{async writeText(text){window.copied=text}}});
     await mountGarden(document.querySelector("main"));
   </script></html>`;
-const assets = new Map([[base + "styles.css", {
+const assets = new Map([[path + "styles.css", {
   contentType:"text/css", body:await readFile("../id/examples/roc-web-wasm/web/styles.css"),
 }]]);
 for (const file of ["player.css", "club/garden.mjs", "club/garden.css"]) {
-  assets.set(base + file, {
+  assets.set(path + file, {
     contentType: file.endsWith(".css") ? "text/css" : "text/javascript",
     body: await readFile("player/" + file),
   });
 }
 
-async function play(browser, engine) {
+async function play(browser, engine, server) {
+  const origin="http://127.0.0.1:"+server.address().port;
+  const base=origin+path, api=origin+endpoint;
   const errors = [], writers = new Set(), plots = new Map();
   let day = "2026-12-12", total = 0, unchanged = 0;
   const read = plot => plots.get(plot) || {
     plot, day, revision:2048, planted:1024, bloomed:1024, nectar:0,
     cells:"5678".repeat(256), harvested:"0".repeat(1024),
   };
-  async function routeRequest(route, name) {
-    const req = route.request(), url = new URL(req.url());
-    if (assets.has(url.href)) return route.fulfill(assets.get(url.href));
-    if (url.origin + url.pathname === base) return route.fulfill({ contentType:"text/html", body:html });
-    assert.equal(url.origin + url.pathname, api, "Unexpected external request");
-    if (req.method() === "POST") {
-      const batch = req.postDataJSON();
+  // WebKit cannot fulfill a synthetic 304 through Playwright routing.
+  // Exercise the browser's actual HTTP stack on all three engines.
+  async function respond(req,res) {
+    const url=new URL(req.url,origin);
+    const asset=assets.get(url.pathname);
+    if(asset) return res.writeHead(200,{"content-type":asset.contentType}).end(asset.body);
+    if(url.pathname===path) return res.writeHead(200,{"content-type":"text/html"}).end(html);
+    if(url.pathname==="/favicon.ico") return res.writeHead(204).end();
+    assert.equal(url.pathname,endpoint);
+    const json=(data,headers={})=>res.writeHead(200,{"content-type":"application/json",...headers}).end(JSON.stringify(data));
+    if (req.method === "POST") {
+      let body="";
+      for await(const chunk of req) body+=chunk;
+      const batch=JSON.parse(body);
       assert.equal(batch.day, day);
       assert.equal(batch.moves.length, 1);
       assert.equal(batch.moves[0][1], 6, "Guide should select Nectar on an open flower");
       const next = tendPlot(read(batch.plot), batch.moves);
       assert.equal(next.collected, 1, "Every guided move must collect a different flower");
       plots.set(batch.plot, next);
-      writers.add(name);
+      writers.add(req.headers["x-test-player"]);
       total++;
-      return route.fulfill({ json:{ ...next, guest:true } });
+      return json({ ...next, guest:true });
     }
     const plot = url.searchParams.get("plot");
     const row = plot === null ? null : read(Number(plot));
     const etag = row ? `W/"${day}-${plot}-${row.revision}"` : `W/"world-${day}-${total}"`;
     const headers = { etag, "cache-control":"no-store" };
-    if (req.headers()["if-none-match"] === etag) {
+    if (req.headers["if-none-match"] === etag) {
       if (row) unchanged++;
-      return route.fulfill({ status:304, headers });
+      return res.writeHead(304,headers).end();
     }
-    if (row) return route.fulfill({ headers, json:row });
+    if (row) return json(row,headers);
     const rows = Array.from({length:1024}, (_, i) => [1024,1024,plots.get(i)?.nectar || 0]);
-    return route.fulfill({ headers, json:{ plots:rows, planted:1048576, bloomed:1048576, nectar:total } });
+    return json({ plots:rows, planted:1048576, bloomed:1048576, nectar:total },headers);
   }
+  server.on("request",(req,res)=>respond(req,res).catch(error=>{
+    console.error(error);
+    errors.push(error.message);
+    res.writeHead(500).end();
+  }));
   async function player(name, width) {
     const page = await browser.newPage({
       hasTouch:true, viewport:{ width, height:840 }, serviceWorkers:"block",
+      extraHTTPHeaders:{"X-Test-Player":name},
       reducedMotion: name === "phone" ? "reduce" : "no-preference",
     });
     page.setDefaultTimeout(10000);
     page.on("pageerror", error => errors.push(error.message));
-    await page.context().route("**/*", async route => {
-      try { await routeRequest(route, name); }
-      catch (error) { console.error(error); errors.push(error.message); await route.abort(); }
+    await page.context().route("**/*", route => {
+      if(new URL(route.request().url()).origin===origin) return route.continue();
+      errors.push("Unexpected external request");
+      return route.abort();
     });
     return page;
   }
@@ -141,7 +158,7 @@ async function play(browser, engine) {
     await page.waitForSelector(`#garden-board[data-revision="${2049+i}"]`);
     await progress(page, i+1);
   }
-  assert.equal(writers.size, 2);
+  assert.deepEqual(writers, new Set(["phone","desktop"]));
   assert.equal(total, target);
   const final = read(Number(params.get("plot")));
   assert.equal(final.nectar, target);
@@ -174,6 +191,13 @@ async function play(browser, engine) {
 
 for (const engine of [chromium, firefox, webkit]) {
   const browser = await engine.launch();
-  try { await play(browser, engine); }
-  finally { await browser.close(); }
+  const server=createServer();
+  try {
+    server.listen(0,"127.0.0.1");
+    await once(server,"listening");
+    await play(browser, engine, server);
+  } finally {
+    await browser.close();
+    server.close();
+  }
 }
