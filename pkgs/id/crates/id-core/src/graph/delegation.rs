@@ -742,6 +742,16 @@ impl GrantV2 {
         parent: &Self,
         parent_id: EnvelopeId,
     ) -> Result<(), DelegationError> {
+        if self.grant.expires < self.grant.not_before
+            || parent.grant.expires < parent.grant.not_before
+        {
+            return Err(DelegationError::Malformed("grant expires before it starts"));
+        }
+        if self.area.time.intersect(&self.area.time).is_none()
+            || parent.area.time.intersect(&parent.area.time).is_none()
+        {
+            return Err(DelegationError::Malformed("empty area time range"));
+        }
         if self.grant.predecessor != Some(parent_id)
             || parent.grant.grantee_key != self.grant.grantor_key
         {
