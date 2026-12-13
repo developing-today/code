@@ -516,6 +516,11 @@ pub struct BundleProvenance {
     /// The server trust-list decision that admitted this installed bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_trust: Option<TrustDecision>,
+    /// Optional local capability audit evidence bound to this release and
+    /// module. This is persisted with the install event but is not an
+    /// admission decision; consumers must revalidate provenance before use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_audit: Option<serde_json::Value>,
     /// How this install follows later versions.
     #[serde(default)]
     pub policy: InstallPolicy,
