@@ -260,7 +260,10 @@ fn lease_remaining_ttl_is_relative_and_safe_at_expiry() {
     assert_eq!(record.remaining_ttl_ms(1_060), Some(0));
     assert_eq!(record.remaining_ttl_ms(u64::MAX), Some(0));
     assert_eq!(
-        LeaseRecord { expires_at: u64::MAX }.remaining_ttl_ms(0),
+        LeaseRecord {
+            expires_at: u64::MAX
+        }
+        .remaining_ttl_ms(0),
         None
     );
 }

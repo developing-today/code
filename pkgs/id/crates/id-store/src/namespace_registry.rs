@@ -566,8 +566,8 @@ impl LeaseRecord {
     /// The remaining term in milliseconds at the grantor's logical clock.
     /// `None` means the duration cannot be represented in milliseconds.
     #[must_use]
-    pub const fn remaining_ttl_ms(self, _now: u64) -> Option<u64> {
-        self.expires_at.checked_mul(1_000)
+    pub const fn remaining_ttl_ms(self, now: u64) -> Option<u64> {
+        self.expires_at.saturating_sub(now).checked_mul(1_000)
     }
 
     fn to_value(self, namespace: &NamespaceId) -> Value {
