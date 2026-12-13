@@ -98,6 +98,7 @@ pub mod registry;
 pub mod rfc7523;
 pub mod rfc8701;
 pub mod rfc9205;
+pub mod rfc9207;
 pub mod rfc9221;
 pub mod sack_scoreboard;
 pub mod saml;
