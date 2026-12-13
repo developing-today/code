@@ -88,6 +88,9 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
     assert.match(tag,/target="_blank"/);
     assert.match(tag,/rel="noopener noreferrer"/);
   }
+  const discovery=JSON.parse(await page("/.well-known/id-graph"));
+  assert.ok(discovery.feeds.includes("recent"));
+  assert.deepEqual(discovery.feedPage,{max:50,cursors:["before","after"],signedIn:["mine"]});
   assert.match(await page("/try/store/"), /graph-links/);
   assert.match(await page("/try/store/"), /data-public-activity/);
   assert.match(await page("/try/player/?app=irc"), /community\/visit\.mjs/);

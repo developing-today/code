@@ -190,8 +190,9 @@ try {
   await once(server, "listening");
   const origin = "http://127.0.0.1:" + server.address().port;
   browser = await chromium.launch({executablePath:process.env.CHROME_BIN, args:["--no-proxy-server"]});
-  const page = await browser.newPage({viewport:{width:360, height:760}, serviceWorkers:"block"});
-  await page.route("**/*", route => {
+  const context = await browser.newContext({viewport:{width:360, height:760}, serviceWorkers:"block"});
+  const page = await context.newPage();
+  await context.route("**/*", route => {
     if (new URL(route.request().url()).origin === origin) return route.continue();
     errors.push("Unexpected external request");
     return route.abort();
