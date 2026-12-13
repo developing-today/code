@@ -250,7 +250,7 @@ const keywords = new Map([
   ["euchre-table","partnership trick taking"], ["quarry-four","alignment"],
   ["compass-flip","disc capture"], ["citadel-race","pawn race"],
   ["coral-casino","blackjack tournament"], ["summit-bluff","liars dice"],
-  ["aurora-reach","animal rescue kraken sailing ships boats multiplayer crew ocean beacons lighthouse shared world cloudflare iroh p2p touch keyboard"],
+  ["aurora-reach","wake rush live arcade rescue kraken sailing ships boats multiplayer crew ocean beacons lighthouse shared world cloudflare iroh p2p touch keyboard"],
   ["harbor-auction","sealed bids"], ["garden","online collective million shared flowers gardening"],
   ["light-trails","arcade multiplayer local 2 3 4 players"],
   ["crown-crossing","board pawns"], ["lantern-boxes","dots boxes"],
@@ -641,9 +641,9 @@ function launchGuide(x) {
   if (presenter && x.degraded) panel.append(el("p",x.degraded));
   const rows = [];
   if (x.id==="aurora-reach") rows.push(
-    ["Play","Rescue castaways solo or choose Free sail for the public Cloudflare ocean and private Iroh crews."],
-    ["Controls","Tap an animal to steer. Jump over danger. Use WASD or the arrow keys."],
-    ["First voyage","Pick up two animals and return to the lighthouse. Each animal gives you a different perk."],
+    ["Play","Play Wake Rush in real time, try turn-based Last Rescue, or choose Free sail for the public Cloudflare ocean and private Iroh crews."],
+    ["Controls","Drag the stick or hold a point on the sea. Use WASD or the arrows and Space to dash."],
+    ["First voyage","Tow the castaways home before time runs out. Dash through krakens, grab pearls and pick upgrades."],
   );
   if (x.id==="garden") rows.push(["Play","Online only · changes are shared with other gardeners."]);
   if (board) rows.push(["Controls","Tap the board"+(["chess","checkers","reversi","connect-four"].includes(x.id)

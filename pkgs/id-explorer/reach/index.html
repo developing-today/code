@@ -4,12 +4,61 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#14132b">
-    <title>Last Rescue · Aurora Reach</title>
+    <title>Wake Rush · Aurora Reach</title>
     <link rel="stylesheet" href="./reach.css">
     <script type="module" src="./app.mjs"></script>
   </head>
-  <body class="campaign">
-    <section id="rescue" aria-label="Last Rescue campaign">
+  <body class="surfing">
+    <section id="surf" aria-label="Wake Rush">
+      <div class="wakeHead">
+        <div class="wakeBrand">
+          <svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="31" cy="29" r="24" fill="#ffbc46"/><circle cx="31" cy="24" r="18" fill="#ffe67a"/><path d="M4 32Q15 38 24 23Q35 5 52 19Q37 17 42 30Q47 39 58 28Q57 51 32 56Q10 55 4 32" fill="#4ee9d8" stroke="#081830" stroke-width="3"/><path d="M8 40Q17 44 26 35L34 30Q35 46 53 39Q44 53 29 51Q15 50 8 40" fill="#237db4"/><path d="M7 31Q15 35 23 23Q36 4 52 19Q42 17 38 22L34 20L31 25L27 24Q14 42 7 31" fill="#fffcec"/><circle fill="white" cx="8" cy="21" r="3"/></svg>
+          <div><span>Aurora Reach</span><h1>Wake <i>Rush</i></h1></div>
+        </div>
+        <div class="wakeTools">
+          <button id="surfSound" aria-label="Sound" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-5v16l-5-5H4Z" fill="currentColor"/><path class="on" d="M16 8q4 4 0 8m3-11q6 7 0 14"/><path class="off" d="M16 9l6 6m0-6-6 6"/></svg></button>
+          <button id="surfHelp" aria-label="How to play">?</button>
+          <button id="surfPause" aria-label="Pause" disabled><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg></button>
+        </div>
+      </div>
+      <div class="wakeGame">
+        <div class="wakeSea">
+          <div class="wakeHud">
+            <b id="surfBay">01 / 03</b>
+            <strong id="surfName">Sunbreak Bay</strong>
+            <span class="wakeTime"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M9 2h6m-3 7v5l3 1"/></svg><b id="surfTime">35.0</b></span>
+          </div>
+          <div class="wakeWater"><canvas id="surfBoard" width="880" height="720" aria-label="Drag to steer. Tow the castaways to the lighthouse."></canvas></div>
+          <div class="wakeInfo"><strong id="surfHearts" aria-label="Hull">♥♥♥</strong><div id="surfCrew"></div><strong class="wakePoints">★ <span id="surfScore">0</span></strong></div>
+        </div>
+        <div class="wakeConsole">
+          <div id="surfMessage" role="status">Fitting the engines…</div>
+          <div id="surfChoice" hidden>
+            <div class="wakeLevel" role="group" aria-label="Difficulty">
+              <button data-surf-level="0">Calm</button><button data-surf-level="1">Arcade</button><button data-surf-level="2">Storm</button>
+            </div>
+            <button id="surfStart" class="wakeGold">▶ &nbsp; Start run</button>
+          </div>
+          <div id="surfLive" hidden>
+            <div class="wakeMeter"><span id="towStatus"></span><b id="bankValue"></b></div>
+            <div class="wakeMeter"><span id="safeStatus"></span><b id="safeCount"></b></div>
+          </div>
+          <div class="wakePad">
+            <div id="stick" aria-label="Drag to steer" role="group">
+              <svg viewBox="0 0 120 120" aria-hidden="true"><path fill="currentColor" d="M60 6 68 16H52ZM60 114 68 104H52ZM6 60 16 52V68ZM114 60 104 52V68Z"/></svg>
+              <div id="nub"></div>
+            </div>
+            <button id="surfDash" aria-label="Dash"><span><svg viewBox="0 0 48 32"><path fill="currentColor" d="M4 2h13l12 14-12 14H4l12-14Zm19 0h12l12 14-12 14H23l12-14Z"/></svg><b id="dashTime">Dash</b></span></button>
+          </div>
+          <div class="wakeKeys">Steer with WASD or arrows <b>·</b> Space to dash</div>
+          <div class="wakeFoot"><span>Best <b id="surfBest">—</b></span><button id="surfRecords">Records &amp; paint</button></div>
+        </div>
+      </div>
+      <nav class="wakeModes" aria-label="Other ways to play"><a href="#rescue">Turn-based rescue</a><a href="#free">Free sail · Multiplayer ↗</a></nav>
+      <dialog id="surfDialog" aria-labelledby="surfCaption"></dialog>
+    </section>
+    <section hidden id="rescue" aria-label="Last Rescue campaign">
+  <a class="wakeReturn" href="#live">‹ Play Wake Rush in real time</a>
   <div class="r-head">
     <div class="r-brand">
       <svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="29" r="24" fill="none" stroke="#d9aa65" stroke-width="2"/><g fill="none" stroke-width="11" transform="rotate(22.5 28 28)"><circle cx="28" cy="29" r="19" stroke="#0b1625"/><circle cx="28" cy="27" r="19" stroke="#fff0c5"/><circle cx="28" cy="27" r="19" stroke="#ff663e" stroke-dasharray="15 14.85"/></g><path fill="#ffcb45" d="m28 18 2.5 6.3 6.5.4-5 4.4 1.7 6.3-5.7-3.6-5.7 3.6 1.7-6.3-5-4.4 6.5-.4z"/></svg>
@@ -64,7 +113,7 @@
   <dialog id="rescueDialog" aria-labelledby="rescueTitle"></dialog>
 </section>
     <div id="sailing" hidden>
-    <a href="#rescue" id="backRescue">‹ Last Rescue</a>
+    <a href="#live" id="backRescue">‹ Wake Rush</a>
     <header>
       <div class="brand">
         <svg class="crest" viewBox="0 0 60 60" aria-hidden="true">

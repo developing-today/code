@@ -472,3 +472,172 @@ body.campaign {
   #crewList canvas {width:30px}
   #crewList small {font-size:9px}
 }
+
+.wakeReturn {display:inline-block;color:var(--mint);margin-bottom:10px}
+
+/* Wake Rush */
+body.surfing {
+  margin:0;
+  padding:max(10px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
+  background:radial-gradient(ellipse at 24% -10%,#123d59,transparent 57%),
+    radial-gradient(ellipse at 85% 95%,#182b4d,transparent 60%),#071429;
+  min-height:100dvh;overscroll-behavior:none;
+}
+#surf {
+  --ice:#78f5e2;--sky:#b5d6ec;--sun:#ffda60;--rim:#38607c;--teal:#124458;
+  width:min(100%,1130px,calc(113dvh + 138px));margin:auto;
+  font:600 15px/1.26 "Trebuchet MS",system-ui,sans-serif;color:#fffaee;
+  font-variant-numeric:tabular-nums;-webkit-user-select:none;user-select:none;
+}
+#surf button,#surf a {touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#surf button {
+  transition:background .15s,transform .1s;
+  background:#193c58;border:1px solid #46738d;border-radius:14px;padding:8px 14px;
+  color:inherit;font-weight:800;box-shadow:0 4px 0 #041225;
+}
+#surf button:active:not(:disabled) {transform:translateY(2px);box-shadow:0 2px 0 #041225}
+#surf button:disabled {opacity:.47}
+#surf button:focus-visible,#surf a:focus-visible {outline:3px solid var(--ice);outline-offset:3px}
+#surf h1,#surf h2 {color:#fff4d8;font:1000 italic 34px/.95 "Arial Black","DejaVu Sans",sans-serif;letter-spacing:-.052em;text-transform:uppercase;text-shadow:1px 3px 0 #081328}
+.wakeHead,.wakeBrand,.wakeTools,.wakeHud,.wakeTime,.wakeInfo,#surfCrew,.wakeFoot,.wakeModes,.wakePad,.wakeMeter,.wakeSplit,.wakePaint,.wakeLevel {
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+}
+.wakeHead {margin-bottom:14px}
+.wakeBrand {gap:8px}
+.wakeBrand svg {width:58px;filter:drop-shadow(0 3px 0 #031126)}
+.wakeBrand span,.wakeKicker {display:block;text-transform:uppercase;font-weight:900;letter-spacing:.22em;font-size:11px;color:var(--ice);margin:0 0 3px 2px}
+.wakeBrand i {color:var(--sun)}
+#surf .wakeTools button {display:grid;place-items:center;width:44px;height:44px;padding:0;font-size:20px}
+.wakeTools svg,.wakeTime svg {width:22px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#surfSound[aria-pressed=true] .off,#surfSound[aria-pressed=false] .on {display:none}
+.wakeGame {display:grid;grid-template-columns:minmax(0,1fr) clamp(285px,29vw,350px);gap:16px}
+.wakeSea,.wakeConsole {
+  border-radius:23px;border:1px solid var(--rim);overflow:hidden;
+  background:linear-gradient(145deg,#153959,#0b223b);box-shadow:0 6px 0 #041329,0 14px 33px #01091442;
+}
+.wakeSea {display:flex;flex-direction:column}
+.wakeHud,.wakeInfo {padding:11px 16px;flex:1;min-height:52px}
+#surfBay {padding:4px 10px;background:#18576b;border-radius:8px;font-size:13px;color:#96ffdf;white-space:nowrap}
+#surfName {margin-right:auto;font-size:17px;font-weight:900;letter-spacing:-.03em}
+.wakeTime {gap:5px;font-size:21px;letter-spacing:-.02em;color:var(--sun)}
+#surf.urgent .wakeTime {color:#ff896c}
+.wakeWater {position:relative}
+.wakeWater:after {content:"";position:absolute;inset:0;box-shadow:inset 0 0 25px #00183158;pointer-events:none}
+#surfBoard {display:block;width:100%;height:auto;aspect-ratio:11/9;touch-action:none;cursor:crosshair}
+.wakeInfo {gap:4px}
+#surfHearts,.wakePoints {flex:1;letter-spacing:.08em;font-size:20px;color:#ff796b}
+.wakePoints {text-align:right;color:var(--sun);letter-spacing:0}
+#surfCrew {gap:7px}
+#surfCrew canvas {width:36px;height:36px;image-rendering:pixelated;border-radius:100%;background:#091b31;border:2px solid #365874;opacity:.78}
+#surfCrew .tow {background:#7f4f18;border-color:var(--sun);opacity:1}
+#surfCrew .safe {background:#087862;border-color:var(--ice);opacity:1}
+.wakeConsole {background:linear-gradient(#143b58,#102841);padding:21px;display:flex;flex-direction:column;justify-content:space-between;gap:18px}
+#surfMessage {min-height:3.8em;line-height:1.32;color:#b4f6ec;font-size:17px;letter-spacing:-.015em;font-weight:750}
+.wakeLevel {background:#071f38;border:1px solid #355b78;border-radius:15px;gap:2px;padding:4px}
+#surf .wakeLevel button {flex:1;color:#b1cee3;background:none;box-shadow:none;border:0;font-size:14px;padding:6px;min-height:36px;border-radius:10px}
+#surf .wakeLevel button[aria-pressed=true] {background:var(--ice);color:#092c3b}
+#surf .wakeGold {color:#17263b;background:linear-gradient(#ffeb93,#ffbf40);border:1px solid #ffe794;box-shadow:0 5px 0 #ba6926;font-size:18px;font-weight:900;letter-spacing:-.02em}
+#surfStart {width:100%;margin:14px 0 5px;min-height:54px}
+.wakeMeter {padding:16px 0;border-top:1px solid var(--rim);font-size:14px}
+.wakeMeter:last-child {border-bottom:1px solid var(--rim)}
+#bankValue {color:var(--sun)}
+#safeCount {color:var(--ice)}
+.wakePad {touch-action:none;justify-content:space-around;gap:8px}
+#stick {position:relative;width:min(54%,160px);aspect-ratio:1;touch-action:none;cursor:grab;
+  color:#81b2c8;border-radius:50%;border:2px solid #355d7c;background:radial-gradient(#183e5d,#091d35 70%);box-shadow:inset 0 4px 8px #03112c}
+#stick svg {position:absolute;inset:0;width:100%}
+#nub {width:53%;height:53%;position:absolute;top:23.5%;left:23.5%;border-radius:50%;background:linear-gradient(#4a87ab,#225179);border:2px solid #71b3ce;box-shadow:inset 0 -5px 0 #102e4f40,0 5px 0 #061734,0 10px 18px #061327b0}
+#nub:after {position:absolute;content:"";inset:30%;border-radius:50%;background:#173e6173;border:1px solid #8ddad452}
+#surf #surfDash {
+  --charge:100%;width:min(42%,118px);border:1px solid #73abc3;border-radius:50%;aspect-ratio:1;
+  padding:6px;background:conic-gradient(var(--ice) var(--charge),#193952 0);touch-action:none;
+}
+#surfDash>span {height:100%;width:100%;border-radius:50%;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;background:linear-gradient(#fb724c,#df3f3d);border:3px solid #0a243c;box-shadow:inset 0 -6px 0 #94243280}
+#surfDash.cool>span {background:#224965;box-shadow:none}
+#surfDash svg {width:40%;color:#fff1b9}
+#surfDash b {font-weight:950;text-transform:uppercase;font-size:15px;margin-top:1px}
+.wakeKeys {text-align:center;color:var(--sky);font-size:12px}
+.wakeFoot {font-size:13px;color:var(--sky);border-top:1px solid var(--rim);padding-top:9px}
+.wakeFoot b {color:var(--sun)}
+#surf #surfRecords {font-size:13px;border:0;box-shadow:none;min-height:34px;padding:1px 0;color:var(--ice);background:transparent}
+.wakeModes {justify-content:center;gap:25px;margin:14px 0 0}
+.wakeModes a {padding:5px;color:#b5d4e5;text-decoration:none;font-size:13px}
+#surfDialog {color:#fff5df;max-width:min(94vw,440px);width:100%;max-height:94dvh;padding:23px;border-radius:24px;border:2px solid #457393;background:linear-gradient(155deg,#1c4a65,#0c213b 76%);box-shadow:0 12px 62px #071225;overscroll-behavior:contain}
+#surfDialog::backdrop {background:#020f26ba;backdrop-filter:blur(3px)}
+#surfDialog h2 {font-size:29px;line-height:1.03;margin:8px 0 17px}
+#surfDialog p {color:#c5e3ee;line-height:1.4;font-size:15px;margin:12px 0;font-weight:500}
+#surfDialog b {color:var(--sun)}
+#surfDialog button {width:100%;margin-top:12px}
+#surfDialog .wakePerk {display:block;text-align:left;padding:12px 15px}
+#surfDialog .wakePerk strong {display:block;color:var(--ice);font-size:17px}
+#surfDialog .wakePerk small {font-weight:550;color:var(--sky);font-size:14px}
+.wakeSplit {padding:8px 0;border-bottom:1px solid #33556b}
+#surfDialog .wakePaint button {min-width:0;padding:2px;min-height:40px}
+.wakePaint {gap:5px}
+.wakePaint canvas {width:100%}
+#surfDialog .wakePaint [aria-pressed=true] {outline:2px solid var(--sun)}
+@media (max-width:970px) {
+  .wakeConsole {padding:15px;gap:12px}
+  .wakeGame {gap:10px}
+  #surfMessage {font-size:15px}
+}
+@media (max-width:800px) and (orientation:portrait), (max-width:630px) {
+  body.surfing {padding:7px max(9px,env(safe-area-inset-right)) 9px max(9px,env(safe-area-inset-left))}
+  #surf {max-width:min(530px,calc(73dvh - 165px))}
+  .wakeHead {margin-bottom:9px}
+  .wakeBrand {gap:4px}
+  .wakeBrand svg {width:40px}
+  .wakeBrand span {font-size:8px;letter-spacing:.16em}
+  #surf h1 {font-size:clamp(18px,5.8vw,26px)}
+  .wakeTools {gap:6px}
+  #surf .wakeTools button {width:37px;height:37px;min-height:37px;border-radius:11px;font-size:17px}
+  .wakeGame {display:flex;flex-direction:column;gap:9px}
+  .wakeHud,.wakeInfo {gap:6px;min-height:37px;padding:5px 11px}
+  .wakeTime {font-size:17px;gap:3px}
+  .wakeTime svg {width:18px}
+  #surfName {font-size:14px}
+  #surfBay {font-size:11px;padding:3px 7px}
+  #surfHearts,.wakePoints {font-size:15px;letter-spacing:0}
+  #surfCrew canvas {width:27px;height:27px}
+  .wakeSea,.wakeConsole {border-radius:17px}
+  .wakeConsole {gap:8px;padding:10px 12px 4px}
+  .wakeKeys {display:none}
+  .wakeFoot {font-size:12px;padding-top:1px}
+  #surfMessage {min-height:2.56em;font-size:14px;line-height:1.28}
+  #surfChoice,#surfLive {display:grid;grid-template-columns:1.5fr 1fr;gap:8px;align-items:center}
+  #surf #surfStart {margin:0 0 3px;font-size:14px;padding:6px;min-height:42px}
+  .wakeLevel {padding:3px}
+  #surf .wakeLevel button {font-size:12px;padding:4px 2px;min-height:34px}
+  #surfLive {grid-template-columns:1fr 1fr;border-block:1px solid var(--rim);min-height:45px;gap:15px}
+  #surfLive .wakeMeter {border:none;padding:0;font-size:13px;gap:5px}
+  #stick {width:min(48%,18dvh,155px)}
+  #surf #surfDash {width:min(37%,14dvh,117px)}
+  .wakeModes {gap:10px;margin-top:8px}
+  .wakeModes a {font-size:12px}
+}
+@media (max-width:630px) {
+  #surf {max-width:min(505px,max(300px,calc(73dvh - 165px)))}
+}
+@media (orientation:landscape) and (min-width:631px) and (max-height:625px) {
+  #surf {width:min(100%,calc(107dvh + 124px))}
+  .wakeGame {grid-template-columns:minmax(0,1fr) min(35vw,280px)}
+  .wakeHead {margin:0 0 5px}
+  .wakeBrand svg {width:34px}
+  .wakeBrand span,.wakeKeys {display:none}
+  #surf h1 {font-size:21px}
+  #surf .wakeTools button {min-height:32px;height:32px;width:37px}
+  .wakeConsole {padding:8px;gap:4px}
+  #surfMessage {font-size:12px;min-height:2.6em}
+  .wakeHud,.wakeInfo {padding:2px 8px;min-height:30px}
+  #surfHearts,#surfName,.wakePoints,.wakeTime {font-size:14px}
+  #surfCrew canvas {width:24px;height:24px}
+  .wakeLevel {padding:1px}
+  #surf .wakeLevel button {min-height:25px;font-size:12px}
+  #surf #surfStart {margin:4px 0;min-height:32px;font-size:14px;padding:3px}
+  .wakeMeter {font-size:12px;padding:6px 0}
+  #stick {width:min(45%,30dvh)}
+  #surf #surfDash {width:min(37%,24dvh)}
+  .wakeFoot {padding:0}
+  .wakeModes {margin:5px 0 0}
+}

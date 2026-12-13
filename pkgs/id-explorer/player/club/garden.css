@@ -19,7 +19,7 @@ main.bc {
 .bc-side {grid-area:tools;display:flex;flex-direction:column;gap:10px}
 .bc-banner {grid-area:art;width:100%;height:auto;border-radius:12px;image-rendering:pixelated}
 .bc-strip {display:flex;align-items:center;gap:6px;margin-bottom:8px;font:600 .92rem ui-monospace,monospace}
-.bc-strip strong {flex:1;color:#a1f7d8}
+.bc-strip strong {flex:1;color:#a1f7d8;overflow-wrap:anywhere}
 .bc-strip span {width:3ch;text-align:center}
 .bc button {min-height:44px}
 .bc-strip button {padding:6px;min-width:44px}
@@ -71,15 +71,23 @@ main.bc {
 .bc-caption p {flex-basis:100%;font-size:.83rem;margin:0;color:#d5e5ef}
 .bc-actions {grid-column:1/-1;display:flex;gap:5px}
 .bc-actions button {flex:1;padding:6px 3px;font-size:.83rem}
+.bc-actions.bc-crossing {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.bc-actions #garden-run:enabled {background:#4a2c45;color:#ffcee2;border-color:#cb759d}
 .bc-actions :is(#garden-guide,#garden-meet):enabled,
-.bc-trail[data-state=complete] #garden-next {color:#122a2b;background:#ffdd8a;border-color:#ffedbf}
-.bc-trail[data-state=complete] #garden-next {background:#a6ffdc}
+.bc-trail[data-state=complete] :is(#garden-next,#garden-swap) {color:#122a2b;background:#ffdd8a;border-color:#ffedbf}
+.bc-trail[data-state=complete] :is(#garden-next,#garden-swap) {background:#a6ffdc}
 .bc-locator {display:grid;grid-template-columns:5.6rem minmax(0,1fr);align-items:center;gap:12px}
 #garden-overview {display:block;width:100%;image-rendering:pixelated;cursor:pointer;outline:1px solid #406a63;border-radius:3px}
 .bc-stats {font-size:.83rem;color:#c3d9e7;margin:0 0 8px;font-variant-numeric:tabular-nums}
 .bc-jump {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:5px}
 .bc-jump button {padding:6px 9px;font-size:.84rem}
 .bc-jump input {font-size:16px;padding:5px}
+.bc-travel {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px}
+.bc-travel strong {color:#ffdf98;font-size:.94rem}
+.bc-travel span {text-align:right;font-size:.8rem;color:#a5e9d1}
+.bc-travel select {width:100%;min-height:44px;font:1rem system-ui;color:#effaff;background:#18314a;border:1px solid #648094;border-radius:9px;padding:7px}
+.bc-travel button {padding:7px 12px}
+.bc-travel button:enabled {color:#163329;background:#a0f2c8;border-color:#c0ffdf}
 .bc-goal {margin-block:4px;padding:10px 14px;background:#192b3a;border:1px solid #344d60;border-radius:12px}
 .bc-summary {font-size:.88rem;margin:0}
 .bc progress {display:block;margin-top:7px;width:100%;height:9px;accent-color:#8afab1}

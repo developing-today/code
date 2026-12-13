@@ -25,7 +25,8 @@ import { installHold } from "./hold.mjs";
 import { installFlight } from "./club/flight.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
-import { installSaves, portable } from "./saves.mjs";
+import { installSaves, portable, stageCopy } from "./saves.mjs";
+import { installProgress } from "./progress.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
@@ -50,7 +51,7 @@ const classic = classics.get(id);
 const playable = game || classic;
 const motion = playable ? createMotion(id) : null;
 const drawClassic = classic ? atlas(id,input) : null;
-let pair, profile, notebook;
+let pair, profile, notebook, progress, checklistFactory;
 let browsing = false;
 function sendKeys(keys) {
   if (!keys || pair?.input([...keys])) return;
@@ -174,7 +175,7 @@ function controls(kind) {
     return b;
   }));
   if (id==="obsidian" || notebook) $("line").hidden=true;
-  const note = notebook ? "Ctrl or ⌘ + Enter runs all cells. Save here keeps a copy on this device." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
+  const note = notebook ? "Ctrl/⌘ + Enter runs all cells. Ctrl/⌘ + S saves a named notebook. Save here keeps one separate checkpoint." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
   if (id !== "chip8") $("hint").textContent = pad?.hint || (table ? note : classic?.hint) || note;
@@ -208,9 +209,9 @@ function fail(error) {
   $("status").textContent = "Unable to run this app. " + error.message;
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
-function update(fn) {
+function update(fn,timer=false) {
   if (restoring || document.body.dataset.state !== "ready") return;
-  try { fn(); paint(); } catch (error) { fail(error); }
+  try { fn(); paint(); if (!pair?.live) progress?.changed(timer); } catch (error) { fail(error); }
 }
 function input(text) {
   if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
@@ -259,7 +260,7 @@ function tick(ms) {
   update(()=>{
     if (pilot) for (const key of pilot.sample()) app.update(player,key);
     app.sendHostEvent({cap:"time.tick",interval:ms,now:Date.now()});
-  });
+  },true);
 }
 // One visible turn per timer lets players watch each opponent. Resume
 // from guest records after a load, tab switch, or return from the shelf.
@@ -437,10 +438,10 @@ function paint(preserve = false) {
   if (notebook) {
     if (!preserve) notebook.refresh();
     surface.dataset.kind="semantic";
-    $("records").textContent=app.recordsRaw();
+    if (!notebook.pending()) $("records").textContent=app.recordsRaw();
     return "semantic";
   }
-  if ((id==="checklist" && renderChecklist(surface,app,input,preserve)) ||
+  if ((id==="checklist" && renderChecklist(surface,app,input,preserve,checklistHost())) ||
       (id==="obsidian" && renderVault(surface,app,input,preserve))) {
     surface.dataset.kind="semantic";
     $("records").textContent=app.recordsRaw();
@@ -674,6 +675,7 @@ function gameShelf(instantiate) {
             $("deal-copy").textContent = "Copy link";
           }
         }
+        progress?.manual();
         status.textContent = "Loaded "+name+"."+(paused ? " Resume when ready." : "");
       }
     } catch {
@@ -779,6 +781,7 @@ function localProgress(instantiate) {
           controls(paint());
           $("seat").value = String(player);
           notebook?.saved();
+          progress?.manual();
           notice.textContent = paused ? "Progress restored. Tap Resume to continue." : "Progress restored.";
         } catch (error) {
           table?.restoreMode(previous.opponent);
@@ -812,6 +815,82 @@ function localProgress(instantiate) {
     } catch {
       notice.textContent = "The saved copy could not be removed.";
     } finally { busy(false); }
+  };
+}
+
+// Only the guest model and numeric seat metadata can cross this boundary.
+// The saved deal link comes from the player, never the current page URL.
+function progressHost(instantiate) {
+  const allowed = !edition && !hasOverride(new URL(location.href).searchParams);
+  return installProgress(meta,{
+    hosted:allowed && document.body.hasAttribute("data-launchpad"),
+    capture() {
+      if (pair?.live) throw Error();
+      return {
+        state:app.snapshot(), player, seats:[...seated], opponent:table?.mode(),
+        seed:game && !$("deal").hidden ? new URL($("deal-url").value).searchParams.get("seed") : undefined,
+        order:scorebook?.seats(),
+      };
+    },
+    async replace(value,unchanged) {
+      if (restoring || pair?.live || notebook?.busy() || (notebook && !notebook.canReplace())) throw Error();
+      const revision = notebook?.revision();
+      cancelHold();
+      restoring = true;
+      syncClocks();
+      try {
+        const candidate = await stageCopy(value.state,instantiate);
+        if (!unchanged() || pair?.live || notebook?.busy() || notebook?.revision() !== revision) throw Error();
+        const previous = {app,player,paused,awaitingStart,seats:[...seated],
+          opponent:table?.mode(),order:scorebook?.seats()};
+        function adopt(next) {
+          motion?.reset();
+          table?.restoreMode(next.opponent);
+          scorebook?.restoreSeats(next.order);
+          ({app,player,paused,awaitingStart} = next);
+          seated.clear();
+          for (const seat of next.seats) seated.add(seat);
+          if (game) paint();
+          else controls(paint());
+          $("seat").value = String(player);
+        }
+        try {
+          adopt({...value,app:candidate,paused:parseTickIntervals(candidate.wants()).length>0,awaitingStart:false});
+        } catch (error) {
+          adopt(previous);
+          throw error;
+        }
+        if (game && $("deal-url").value) {
+          $("deal").hidden = !value.seed;
+          if (value.seed) {
+            const link = new URL($("deal-url").value);
+            link.searchParams.set("seed",value.seed);
+            $("deal-url").value = link.href;
+            $("deal-copy").textContent = "Copy link";
+          }
+        }
+        $("command").value = "";
+        $("status").textContent = paused ? "Restored. Tap Resume to play." : "Restored from autosave.";
+        notebook?.saved();
+      } finally {
+        restoring = false;
+        syncClocks();
+      }
+    },
+  });
+}
+
+function checklistHost() {
+  const original = app;
+  return {
+    instantiate:checklistFactory,meta,player,
+    commit(candidate) {
+      if (restoring || original !== app) throw Error("The list changed. Review the import again.");
+      app = candidate;
+      try { paint(); }
+      catch (error) { app = original; paint(); throw error; }
+      progress?.changed();
+    },
   };
 }
 
@@ -860,12 +939,16 @@ async function start() {
   }
   const instantiate = () => WebWasmApp.instantiate(bytes,seed);
   app = await instantiate();
+  if (id==="checklist") checklistFactory = instantiate;
   if (id==="notebook") {
     notebook = notebookEditor(surface,{
+      onOpen:()=>progress?.manual(),
       current:()=>app, instantiate,
+      showDraft() { $("records").textContent=JSON.stringify({status:"Draft · Run all for results."}); },
       replace(candidate) {
         $("records").textContent=candidate.recordsRaw();
         app=candidate;
+        progress?.changed();
       },
     });
   }
@@ -894,6 +977,7 @@ async function start() {
         try { paint(); }
         catch (error) { app = previous; paint(true); throw error; }
         $("command").value = "";
+        progress?.manual();
       },
     });
   }
@@ -906,7 +990,8 @@ async function start() {
   }
   $("restart").disabled = false;
   $("restart").onclick = ()=>{
-    if(pair?.restart() || (notebook && !notebook.canReplace()))return;
+    if(pair?.restart() || (notebook && (notebook.busy() || !notebook.canReplace())))return;
+    notebook?.discard();
     if (id==="basalt-borough" || id==="cloud-cobbler") {
       if (!confirm("Restart the campaign from the beginning? Your saved copy will stay available.")) return;
     }
@@ -994,16 +1079,18 @@ async function start() {
       surface.focus({preventScroll:true});
     };
   }
+  progress=progressHost(instantiate);
   $("status").textContent = playable
     ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
        challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
-    : notebook ? "Local notebook · Roclet expressions only. No Python kernel." : ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
+    : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
   document.body.dataset.state = "ready";
   if (playable && !edition) {
     pair=installPair({id,game,version:meta.version,name:()=>profile.name(),instantiate,paint,
       busy:()=>restoring,canJoin:!hasOverride(new URL(location.href).searchParams),
       swap(next,seat){
+        progress?.flush();
         table?.cancel();
         cancelHold();motion.reset();
         const previous={app,player,paused,awaitingStart};

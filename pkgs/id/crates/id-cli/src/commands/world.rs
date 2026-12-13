@@ -28,6 +28,7 @@ mod announce;
 mod connection;
 use connection::{client_endpoint, connect};
 mod invitation;
+pub use invitation::{TicketRelease, TicketTarget};
 #[cfg(all(test, feature = "sandbox-exec"))]
 mod invitation_refusal_tests;
 mod join;
