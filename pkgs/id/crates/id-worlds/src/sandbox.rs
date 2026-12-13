@@ -3438,8 +3438,8 @@ mod tests {
         let documented = abi_documented_signatures();
         assert_eq!(
             documented.len(),
-            14,
-            "ABI.md should document 14 plaza_* exports, parsed: {documented:?}"
+            16,
+            "ABI.md should document 16 plaza_* exports, parsed: {documented:?}"
         );
         for (label, wasm) in CONFORMANCE_MODULES {
             let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
