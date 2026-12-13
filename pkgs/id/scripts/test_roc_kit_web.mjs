@@ -90,6 +90,7 @@ async function exercise(browser, device, options) {
     await action("help");
     await contains("120 UTF-8 bytes");
     assert.equal(await entry.inputValue(),"Keep this pending edit");
+    assert.match(await page.locator("#notice").innerText(),/last saved draft is unchanged/);
     assert.equal(await page.evaluate(() => document.activeElement.dataset.action),"help");
     cancelNext = true;
     await action("undo");
@@ -104,6 +105,7 @@ async function exercise(browser, device, options) {
     assert.match(await page.locator("#meter").innerText(), /\b120\b/);
     await submit.click();
     await contains(full);
+    assert.match(await page.locator("#notice").innerText(),/^Saved in this browser/);
     await fit();
     for (const bad of [full + "é", "re\nset"]) {
       await entry.fill(bad);
@@ -218,6 +220,7 @@ const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_C
 try {
   await exercise(browser, "desktop", { viewport: { width: 1280, height: 850 } });
   await exercise(browser, "phone", { viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
+  await exercise(browser, "narrow-dark", { viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, colorScheme: "dark" });
 } finally {
   await browser.close();
 }

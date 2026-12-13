@@ -43,11 +43,13 @@ h2 {font-size:1rem;margin:20px 0 6px}
 .ingredient {border-bottom:1px solid var(--line);padding-block:4px}
 .ingredient span {flex:1;min-width:10ch}
 .ingredient button {font-size:.9rem;padding-inline:10px}
-#rescale {margin-top:14px}
+#rescale {grid-column:1 / -1}
 .sem-alert,.problem {color:var(--error);padding:10px 14px;background:var(--warning);border-radius:9px}
 form {border-top:1px solid var(--line);background:var(--wash)}
 label,#entry-label {font-size:.94rem;font-weight:670}
 #grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:14px;align-items:end}
+#grid.pairs {grid-template-columns:repeat(2,minmax(0,1fr))}
+#grid label {min-width:0}
 textarea,input {display:block;min-width:0;width:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:6px;font-size:1rem;font-weight:440;line-height:1.45}
 textarea {resize:vertical;min-height:74px}
 small,#meter,#notice,#feedback {font-size:.875rem;color:var(--muted)}
@@ -61,8 +63,16 @@ form .row:last-child {margin-top:15px}
   .brand span {font-size:.88rem}
   .sem-doc-actions {display:grid;grid-template-columns:1fr 1fr}
   .sem-button {padding-inline:6px;min-height:48px;height:100%}
+  .sem-button:last-child:nth-child(odd) {grid-column:1 / -1}
   #submit {width:100%}
   nav button {padding-inline:9px}
+}
+@media(min-width:350px) and (max-width:480px) {
+  #grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #grid:not(.pairs)>label:first-child:nth-last-child(odd) {grid-column:1 / -1}
+}
+@media(max-width:349px) {
+  #grid.pairs {grid-template-columns:1fr}
 }
 </style>
 <header>
@@ -200,8 +210,10 @@ async function start() {
   }
   $("single").hidden = Boolean(tool);
   $("grid").hidden = !tool;
+  $("grid").classList.toggle("pairs",fields.length === 4);
   const field = name => form.elements.namedItem(name);
   if (recipe) {
+    field("target").parentElement.after($("rescale"));
     $("rescale").hidden = false;
     $("rescale").onclick = () => {
       if (!field("base").reportValidity() || !field("target").reportValidity()) return;
@@ -295,13 +307,21 @@ async function start() {
     revision++;
     const accepted = app.records().ok;
     paint(accepted && (submitting || text !== "help"));
-    if (accepted && (reset || before !== app.snapshot())) persist(reset);
+    if (accepted && (reset || submitting || before !== app.snapshot())) persist(reset);
     if (!submitting) {
       const button = Array.from($("stage").querySelectorAll("button")).find(b=>b.dataset.action === text);
       button?.focus({preventScroll:true});
     }
   }
-  form.oninput = () => { dirty = true; revision++; meter(); };
+  form.oninput = () => {
+    dirty = true;
+    revision++;
+    if (!$("notice").hasAttribute("data-error")) {
+      notify(stored === null ? "Submit your changes to save them in this browser."
+        : input ? "Your last saved draft is unchanged." : "Your last saved result is unchanged.");
+    }
+    meter();
+  };
   entry.onkeydown = event => {
     if (event.key === "Enter" && !event.isComposing) {
       event.preventDefault();
