@@ -1,7 +1,7 @@
 //! Interchange Markdown/Obsidian export/import and fail-closed native archive
 //! export/import HTTP routes (`/api/interchange/*`).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::{PoisonError, RwLock};
 
@@ -474,6 +474,37 @@ struct NativeExportReq {
     object_ids: Option<Vec<String>>,
 }
 
+// An event connects its object with every reference. Bidirectional adjacency
+// preserves the existing closure even when the seed appears only as a reference.
+// Each event reference is indexed once, rather than rescanning all events per hop.
+fn connected_objects<'a>(
+    seeds: &HashSet<&'a str>,
+    events: &'a [InterchangeSignedEvent],
+) -> HashSet<&'a str> {
+    let mut neighbors = HashMap::<&str, Vec<&str>>::new();
+    for event in events {
+        let object = event.object_id.as_str();
+        for reference in &event.refs {
+            let reference = reference.as_str();
+            neighbors.entry(object).or_default().push(reference);
+            neighbors.entry(reference).or_default().push(object);
+        }
+    }
+
+    let mut reachable = seeds.clone();
+    let mut pending: Vec<&str> = seeds.iter().copied().collect();
+    while let Some(object) = pending.pop() {
+        if let Some(adjacent) = neighbors.get(object) {
+            for &neighbor in adjacent {
+                if reachable.insert(neighbor) {
+                    pending.push(neighbor);
+                }
+            }
+        }
+    }
+    reachable
+}
+
 async fn api_interchange_native_export(
     State(state): State<AppState>,
     Json(req): Json<NativeExportReq>,
@@ -503,27 +534,7 @@ async fn api_interchange_native_export(
 
         // R11 Fail-Closed Transitive Closure Check BEFORE writing ANY file to `out_dir`!
         let export_set: Option<HashSet<&str>> = if let Some(ref seeds) = scope_ids {
-            let mut reachable: HashSet<&str> = seeds.clone();
-            loop {
-                let mut grew = false;
-                for ev in &ic.signed_events {
-                    let touches = reachable.contains(ev.object_id.as_str())
-                        || ev.refs.iter().any(|r| reachable.contains(r.as_str()));
-                    if touches {
-                        if reachable.insert(ev.object_id.as_str()) {
-                            grew = true;
-                        }
-                        for r in &ev.refs {
-                            if reachable.insert(r.as_str()) {
-                                grew = true;
-                            }
-                        }
-                    }
-                }
-                if !grew {
-                    break;
-                }
-            }
+            let reachable = connected_objects(seeds, &ic.signed_events);
             for &oid in &reachable {
                 let Some(obj) = ic.objects.get(oid) else {
                     return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");
@@ -699,4 +710,43 @@ async fn api_interchange_native_import(
             "restored": restored,
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(object_id: &str, refs: &[&str]) -> InterchangeSignedEvent {
+        InterchangeSignedEvent {
+            object_id: object_id.to_owned(),
+            refs: refs
+                .iter()
+                .map(|reference| (*reference).to_owned())
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn connected_export_objects_follow_reverse_cycles_and_duplicate_edges() {
+        let events = vec![
+            event("other", &["another"]),
+            event("last", &["middle", "middle", "first"]),
+            event("first", &["middle"]),
+            event("middle", &["leaf", "middle"]),
+        ];
+        let expected = HashSet::from(["first", "middle", "last", "leaf"]);
+        for seed in ["first", "middle", "last", "leaf"] {
+            assert_eq!(connected_objects(&HashSet::from([seed]), &events), expected);
+        }
+    }
+
+    #[test]
+    fn connected_export_objects_keep_unresolved_and_isolated_ids_for_validation() {
+        let events = vec![event("first", &["unresolved"]), event("alone", &[])];
+        assert_eq!(
+            connected_objects(&HashSet::from(["first", "alone", "unknown"]), &events),
+            HashSet::from(["first", "alone", "unknown", "unresolved"])
+        );
+        assert!(connected_objects(&HashSet::new(), &events).is_empty());
+    }
 }
