@@ -5,7 +5,7 @@ import { commandPad } from "../player/commands.mjs";
 import { boardGames, boardHints } from "../player/boards.mjs";
 import { classics } from "../player/club/classics.mjs";
 import { WebWasmApp } from "./runtime.mjs";
-import { accountDialog, manageIDs, signOut } from "./account.mjs";
+import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
 
@@ -1094,7 +1094,10 @@ async function start() {
   });
   platformOptions();
   browse(id);
-  if (accounts && params.get("account")==="1") {
+  if (accounts && /^[a-f0-9]{64}$/.test(params.get("android") || "")) {
+    if (data.actor.guest) accountDialog();
+    else approveAndroid(params.get("android"),data.actor.id);
+  } else if (accounts && params.get("account")==="1") {
     if (data.actor.guest) accountDialog();
     else manageIDs(data.actor.id);
   } else if (accounts && data.actor.guest && params.get("signin")==="1") {
