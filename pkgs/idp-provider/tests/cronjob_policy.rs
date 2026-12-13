@@ -5,7 +5,7 @@
 //! ceiling), and `concurrencyPolicy` must be an explicit
 //! choice, never the silent `Allow` default.
 
-use idp_provider::cronjob_lint::{evaluate, Finding, Problem};
+use idp_provider::cronjob_lint::{Finding, Problem, evaluate};
 use serde_json::json;
 
 fn cronjob(name: &str, spec: serde_json::Value) -> serde_json::Value {
@@ -53,14 +53,24 @@ fn missing_deadline_and_policy_are_both_reported() {
 
 #[test]
 fn deadline_bounds_are_enforced_inclusively() {
-    for (value, ok) in [(14, false), (15, true), (300, true), (301, false), (0, false)] {
+    for (value, ok) in [
+        (14, false),
+        (15, true),
+        (300, true),
+        (301, false),
+        (0, false),
+    ] {
         let render = json!([cronjob(
             "j",
             json!({"startingDeadlineSeconds": value, "concurrencyPolicy": "Replace"}),
         )]);
         let findings = evaluate(&render);
         if ok {
-            assert_eq!(findings, Vec::<Finding>::new(), "deadline {value} must pass");
+            assert_eq!(
+                findings,
+                Vec::<Finding>::new(),
+                "deadline {value} must pass"
+            );
         } else {
             assert_eq!(
                 findings[0].problems,
@@ -106,7 +116,9 @@ fn unknown_policy_is_reported_with_its_value() {
     )]);
     assert_eq!(
         evaluate(&render)[0].problems,
-        vec![Problem::UnknownConcurrencyPolicy("\"Sometimes\"".to_string())]
+        vec![Problem::UnknownConcurrencyPolicy(
+            "\"Sometimes\"".to_string()
+        )]
     );
 }
 

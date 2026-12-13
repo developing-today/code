@@ -29,7 +29,7 @@ A function is in scope when **all** of the following hold:
    caller-supplied data).
 3. Its callers would be the actionable location — i.e. the panic means
    "the caller violated a precondition", not "the helper's own internal
-   state is corrupt". A helper whose panic indicates its *own* bug should
+   state is corrupt". A helper whose panic indicates its _own_ bug should
    keep pointing at itself; annotating it would misdirect the report.
 
 ## Audit method
@@ -63,7 +63,7 @@ A function is in scope when **all** of the following hold:
 - Add `#[track_caller]` to the function definition, above any other
   attributes that affect codegen ordering conventions in the crate.
 - Generic wrappers and trait-impl methods: the annotation is permitted on
-  trait method *implementations* and on free generic functions; where a
+  trait method _implementations_ and on free generic functions; where a
   trait declaration itself should promise caller-location behaviour,
   annotate the declaration and every impl.
 - `async fn` wrappers: `#[track_caller]` is supported; the location is
@@ -78,9 +78,9 @@ A function is in scope when **all** of the following hold:
 
 ## Findings record
 
-| Crate | Helper | Panicking construct | Classification | Chain annotated? | Probe test |
-|---|---|---|---|---|---|
-| _(fill per helper)_ | | | | | |
+| Crate               | Helper | Panicking construct | Classification | Chain annotated? | Probe test |
+| ------------------- | ------ | ------------------- | -------------- | ---------------- | ---------- |
+| _(fill per helper)_ |        |                     |                |                  |            |
 
 A crate passes the audit when every in-scope helper is classified, every
 `annotate` chain carries the annotation end-to-end, and one probe test per

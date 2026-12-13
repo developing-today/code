@@ -8,7 +8,7 @@
 //! dropping `le`, losing the `+Inf` bucket that carries the total
 //! count, out-of-range / NaN quantiles).
 
-use idp_provider::histogram_rule_lint::{validate_histogram_quantile_rule, Violation};
+use idp_provider::histogram_rule_lint::{Violation, validate_histogram_quantile_rule};
 
 const CANONICAL: &str =
     "histogram_quantile(0.9, sum by (le, job) (rate(http_request_duration_seconds_bucket[10m])))";

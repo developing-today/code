@@ -98,7 +98,8 @@ impl JtiReplayCache {
     /// assertion has not yet expired.
     pub fn is_replay(&mut self, presenter: &str, jti: &str, now: i64) -> bool {
         self.prune(now);
-        self.seen.contains_key(&(presenter.to_owned(), jti.to_owned()))
+        self.seen
+            .contains_key(&(presenter.to_owned(), jti.to_owned()))
     }
 
     /// Record `(presenter, jti)` as used until `exp`. Returns
@@ -114,7 +115,8 @@ impl JtiReplayCache {
         if self.is_replay(presenter, jti, now) {
             return Err(AssertionError::Replay);
         }
-        self.seen.insert((presenter.to_owned(), jti.to_owned()), exp);
+        self.seen
+            .insert((presenter.to_owned(), jti.to_owned()), exp);
         Ok(())
     }
 }
@@ -161,7 +163,10 @@ pub fn validate_client_assertion(
     now: i64,
 ) -> Result<(), AssertionError> {
     let iss = claims.iss.as_deref().ok_or(AssertionError::MissingIssuer)?;
-    let sub = claims.sub.as_deref().ok_or(AssertionError::MissingSubject)?;
+    let sub = claims
+        .sub
+        .as_deref()
+        .ok_or(AssertionError::MissingSubject)?;
     // private_key_jwt: iss == sub == client_id.
     if iss != client_id || sub != client_id {
         return Err(AssertionError::ClientMismatch);

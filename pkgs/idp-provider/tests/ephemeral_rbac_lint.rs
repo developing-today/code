@@ -4,7 +4,7 @@
 //! belongs to named break-glass roles only, with no
 //! wildcard grants.
 
-use idp_provider::ephemeral_rbac_lint::{evaluate, Finding, Problem};
+use idp_provider::ephemeral_rbac_lint::{Finding, Problem, evaluate};
 use serde_json::json;
 
 fn role(name: &str, rules: serde_json::Value) -> serde_json::Value {

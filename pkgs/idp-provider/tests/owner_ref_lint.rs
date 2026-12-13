@@ -4,10 +4,14 @@
 //! stateful dependents require blockOwnerDeletion, and
 //! foreground deletion requires its finalizer.
 
-use idp_provider::owner_ref_lint::{evaluate, Finding, Problem};
+use idp_provider::owner_ref_lint::{Finding, Problem, evaluate};
 use serde_json::json;
 
-fn dependent(kind: &str, metadata_extra: serde_json::Value, owners: serde_json::Value) -> serde_json::Value {
+fn dependent(
+    kind: &str,
+    metadata_extra: serde_json::Value,
+    owners: serde_json::Value,
+) -> serde_json::Value {
     let mut metadata = json!({"name": "dep", "namespace": "prod", "ownerReferences": owners});
     if let (Some(m), Some(e)) = (metadata.as_object_mut(), metadata_extra.as_object()) {
         for (k, v) in e {
@@ -53,9 +57,7 @@ fn cross_namespace_owner_is_flagged() {
             kind: "ConfigMap".to_string(),
             namespace: "prod".to_string(),
             name: "dep".to_string(),
-            problems: vec![Problem::CrossNamespaceOwnerReference(
-                "parent".to_string()
-            )],
+            problems: vec![Problem::CrossNamespaceOwnerReference("parent".to_string())],
         }]
     );
     // Same-namespace and namespace-less (cluster-scoped)
@@ -74,7 +76,11 @@ fn cross_namespace_owner_is_flagged() {
 #[test]
 fn stateful_dependent_requires_block_owner_deletion() {
     for kind in ["StatefulSet", "PersistentVolumeClaim"] {
-        let render = json!([dependent(kind, json!({}), json!([owner("parent", json!({}))]))]);
+        let render = json!([dependent(
+            kind,
+            json!({}),
+            json!([owner("parent", json!({}))])
+        )]);
         let findings = evaluate(&render);
         assert_eq!(findings.len(), 1, "{kind} must be flagged");
         assert_eq!(

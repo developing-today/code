@@ -7,7 +7,7 @@
 //! §4: zone annotation first and at most once, no duplicate keys,
 //! no malformed brackets.
 
-use idp_provider::ixdtf::{parse, IxdtfError};
+use idp_provider::ixdtf::{IxdtfError, parse};
 
 // ---- RFC 9557 examples ----------------------------------------------
 

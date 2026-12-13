@@ -6,7 +6,7 @@
 //! binding's staged rollout must include Warn and Audit
 //! before Deny.
 
-use idp_provider::vap_lint::{evaluate, Finding, Problem};
+use idp_provider::vap_lint::{Finding, Problem, evaluate};
 use serde_json::json;
 
 fn webhook_config(webhooks: serde_json::Value) -> serde_json::Value {
@@ -56,7 +56,9 @@ fn binding(name: &str, policy: &str, actions: serde_json::Value) -> serde_json::
 
 #[test]
 fn stateless_validation_webhook_is_a_migration_candidate() {
-    let render = json!([webhook_config(json!([stateless_webhook("pods.example.com")]))]);
+    let render = json!([webhook_config(json!([stateless_webhook(
+        "pods.example.com"
+    )]))]);
     assert_eq!(
         evaluate(&render),
         vec![Finding {
@@ -129,9 +131,7 @@ fn unbound_policy_and_dangling_binding_are_reported() {
     assert!(findings.contains(&Finding {
         kind: "ValidatingAdmissionPolicyBinding".to_string(),
         name: "dangling".to_string(),
-        problems: vec![Problem::BindingReferencesUnknownPolicy(
-            "ghost".to_string()
-        )],
+        problems: vec![Problem::BindingReferencesUnknownPolicy("ghost".to_string())],
     }));
 }
 

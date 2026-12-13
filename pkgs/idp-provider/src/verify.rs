@@ -77,7 +77,11 @@ impl TokenVerifier {
     /// Build a verifier that also pins the token audience: the
     /// token's `aud` (a string, or one member of an array) must
     /// equal `audience` — this resource server's own identifier.
-    pub fn with_audience(issuer: impl Into<String>, jwks: Jwks, audience: impl Into<String>) -> Self {
+    pub fn with_audience(
+        issuer: impl Into<String>,
+        jwks: Jwks,
+        audience: impl Into<String>,
+    ) -> Self {
         TokenVerifier {
             issuer: issuer.into(),
             jwks,

@@ -45,7 +45,7 @@ conversion.
 ## 2. Audit procedure — niche half
 
 1. Find candidate fields: `grep -rn "Option<u\|Option<i\|Option<usize"
-   --include="*.rs" pkgs/ crates/` and eyeball each hit for "can this be
+--include="*.rs" pkgs/ crates/` and eyeball each hit for "can this be
    zero when present?" — sequence numbers starting at 1, interned IDs,
    ports, file descriptors, generation counters, nonzero-by-protocol
    lengths.
@@ -64,15 +64,15 @@ conversion.
 ## 3. The overflow policy (correctness half)
 
 Every arithmetic operation on a value an attacker, a peer, or a file can
-influence must have an *explicit* overflow decision, visible at the call
+influence must have an _explicit_ overflow decision, visible at the call
 site. The four admissible decisions:
 
-| Method family | Semantics | Admissible when |
-| --- | --- | --- |
-| `checked_*` | `None` on overflow | Default for parsed/protocol values: lengths, counts, offsets, sizes used for allocation or indexing. `None` must become a real error, never an `unwrap_or(0)`. |
-| `saturating_*` | clamps at MIN/MAX | Counters and metrics where "at least MAX" is a truthful value: rate-limit tallies, retry counters displayed to operators, cache sizes. Never for values that index, allocate, or authenticate. |
-| `wrapping_*` | two's-complement wrap | Only where wrap is the specification: hashes, checksums, sequence-number arithmetic defined modulo 2^n (with the comparison logic to match). Requires a comment citing the spec. |
-| plain `+ - *` | panics in debug, wraps in release (default profile) | Only for values provably bounded by construction (loop indices over an in-memory collection, small constants). "Provably" means the bound is visible in the same function or in the type. |
+| Method family  | Semantics                                           | Admissible when                                                                                                                                                                                |
+| -------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checked_*`    | `None` on overflow                                  | Default for parsed/protocol values: lengths, counts, offsets, sizes used for allocation or indexing. `None` must become a real error, never an `unwrap_or(0)`.                                 |
+| `saturating_*` | clamps at MIN/MAX                                   | Counters and metrics where "at least MAX" is a truthful value: rate-limit tallies, retry counters displayed to operators, cache sizes. Never for values that index, allocate, or authenticate. |
+| `wrapping_*`   | two's-complement wrap                               | Only where wrap is the specification: hashes, checksums, sequence-number arithmetic defined modulo 2^n (with the comparison logic to match). Requires a comment citing the spec.               |
+| plain `+ - *`  | panics in debug, wraps in release (default profile) | Only for values provably bounded by construction (loop indices over an in-memory collection, small constants). "Provably" means the bound is visible in the same function or in the type.      |
 
 Audit red flags — each is a finding on sight:
 

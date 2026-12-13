@@ -6,10 +6,7 @@
   "d1_rows": 15289,
   "identity": "checkpoints composite primary key (worker_id, key)",
   "read_only": true,
-  "selected_columns": [
-    "worker_id",
-    "key"
-  ],
+  "selected_columns": ["worker_id", "key"],
   "snapshot_finished_at": "2026-12-13T11:56:07.786765Z",
   "snapshot_started_at": "2026-12-13T11:56:05.657779Z",
   "table": "checkpoints",

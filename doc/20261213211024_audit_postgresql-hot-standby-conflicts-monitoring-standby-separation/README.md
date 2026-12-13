@@ -22,14 +22,14 @@ and bounded `statement_timeout` set per role.
 
 Collect, per standby and per database, at ≤ 1-minute resolution:
 
-| Column | Conflict cause | Typical driver |
-|---|---|---|
-| `confl_tablespace` | dropped tablespace | DDL on primary |
-| `confl_lock` | lock replay vs standby query lock | DDL / `ACCESS EXCLUSIVE` on primary |
-| `confl_snapshot` | snapshot too old (cleanup records) | vacuum on hot tables + long standby queries |
-| `confl_bufferpin` | buffer pin blocks replay | long cursor / pinned buffers |
-| `confl_deadlock` | replay deadlock with standby session | rare; investigate immediately |
-| `conflicts` (total) | sum of the above | — |
+| Column              | Conflict cause                       | Typical driver                              |
+| ------------------- | ------------------------------------ | ------------------------------------------- |
+| `confl_tablespace`  | dropped tablespace                   | DDL on primary                              |
+| `confl_lock`        | lock replay vs standby query lock    | DDL / `ACCESS EXCLUSIVE` on primary         |
+| `confl_snapshot`    | snapshot too old (cleanup records)   | vacuum on hot tables + long standby queries |
+| `confl_bufferpin`   | buffer pin blocks replay             | long cursor / pinned buffers                |
+| `confl_deadlock`    | replay deadlock with standby session | rare; investigate immediately               |
+| `conflicts` (total) | sum of the above                     | —                                           |
 
 Alert rules:
 
@@ -41,11 +41,11 @@ Alert rules:
   7-day baseline by 3× over 1 hour — the signature of a new long-running
   analytics query colliding with primary vacuum.
 - **A3 (ticket):** any conflict class that was zero for 30 days increments —
-  a new conflict *kind* is a change signal even at low volume.
+  a new conflict _kind_ is a change signal even at low volume.
 - **A4 (dashboard):** plot conflicts alongside replay lag
   (`pg_stat_replication.replay_lag` on the primary /
   `pg_last_xact_replay_timestamp()` delay on the standby): conflicts that
-  rise *with* lag point at delay settings; conflicts at flat lag point at
+  rise _with_ lag point at delay settings; conflicts at flat lag point at
   workload.
 
 Reset awareness: counters are cumulative since stats reset; alert on
@@ -57,6 +57,7 @@ annotate dashboards with stats-reset and failover events.
 Two roles, never mixed on one instance:
 
 ### HA failover standby
+
 - Purpose: promotion target. Replication lag minimised; read queries, if
   allowed at all, are short operational checks only.
 - `hot_standby_feedback = off` (default posture): feedback from a failover
@@ -67,6 +68,7 @@ Two roles, never mixed on one instance:
 - `statement_timeout` for any read role: ≤ the streaming delay budget.
 
 ### Analytics standby
+
 - Purpose: reporting / ad-hoc reads isolated from the primary.
 - `hot_standby_feedback = on`: the standby reports its oldest xmin back so
   the primary's vacuum does not remove tuples its long queries still need.
