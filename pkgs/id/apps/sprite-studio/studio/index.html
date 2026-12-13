@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sprite Studio · ID</title>
+<link rel="stylesheet" href="studio.css">
+<header>
+<canvas class="brand" id="mark" width="24" height="24"></canvas>
+<h1>Sprite Studio</h1><div class="grow"></div>
+<button id="new">New</button><button id="import">Import</button><button id="save">Save</button><button id="export" class="primary">Export ↗</button>
+</header>
+<main>
+<section class="panel stack" id="bank">
+<div class="row"><h2 id="bankname">Library</h2><small id="count"></small></div>
+<input type="search" placeholder="Search names, tags or hashes" id="search" aria-label="Search artwork">
+<select id="group" aria-label="Collection"><option value="all">Originals</option><option value="saved">My sprites</option><option value="packs">Kenney packs</option></select>
+<div id="grid"></div>
+<small id="caption">Choose a sprite to start a new edit.</small>
+</section>
+<section class="panel">
+<div class="stack">
+<div class="row"><div class="grow"><h2 id="title">Scout</h2><small id="dim"></small></div><a id="bankjump" class="button" href="#bank" hidden>Browse</a><button id="undo" title="Undo (Ctrl Z)">↶</button><button id="redo" title="Redo (Ctrl Y)">↷</button></div>
+<div class="toolset" id="tools">
+<button data-tool="Pen" aria-pressed="true">Pen</button><button data-tool="Erase">Erase</button><button data-tool="Fill">Fill</button><button data-tool="Pick">Pick</button>
+<div class="grow"></div><button id="onion" aria-pressed="false">Onion</button><button id="linesBtn" aria-pressed="true">Grid</button>
+</div>
+<div id="stage"><canvas id="ghost"></canvas><canvas id="draw" aria-label="Draw on the selected frame"></canvas><div id="lines"></div></div>
+<div class="row"><output id="status" aria-live="polite">Ready</output><div class="grow"></div><output id="xy"></output></div>
+</div>
+<div class="stack">
+<div class="row controls"><button id="play" class="primary">▶ Play</button><small id="pos"></small><div class="grow"></div><input type="number" min="20" max="10000" step="10" id="ms" aria-label="Frame duration in milliseconds">ms</div>
+<div id="film"></div>
+<div class="controls"><button id="copy">Duplicate</button><button id="blank">+ Blank</button><button id="del">Delete</button><div class="grow"></div><button id="left" aria-label="Move frame earlier">←</button><button id="right" aria-label="Move frame later">→</button></div>
+</div>
+</section>
+<aside class="panel">
+<div class="stack">
+<div class="row"><h3 class="grow">Live preview</h3><small id="length"></small></div>
+<canvas id="preview" width="128" height="66" aria-label="Animated preview in a sample scene"></canvas>
+<label>Preview a compatible swap<select id="swap"></select></label><button id="applySwap">Copy swap into edit</button>
+<div class="row"><label class="grow">Theme<select id="theme"></select></label><label class="grow">Shader<select id="effect"></select></label></div>
+<div class="row"><label for="shift">Hue</label><input id="shift" type="range" min="-180" max="180" step="5" value="0"><output id="degrees">0°</output></div>
+<button id="bake">Apply look to frames</button>
+</div>
+<div class="stack">
+<div class="row"><h3 class="grow">Drawing inks</h3><input type="color" value="#ffc94c" id="color" aria-label="Choose custom ink"><small id="hex">#ffc94c</small></div>
+<div id="palette"></div>
+<div class="row controls"><button id="mirror">Flip ↔</button><button id="clear">Clear frame</button></div>
+<small id="hint">Draw on the grid. Preview effects leave the base untouched until applied.</small>
+</div>
+</aside>
+</main>
+<dialog id="load">
+<div class="section"><h2 class="grow">Import artwork</h2><button data-close>Close</button></div>
+<div class="stack">
+<p class="quiet">Open a raster image, sprite JSON, IDSP1 patch or ID graph proposal. Animated images import their first frame. Slice a horizontal or multi-row sheet below.</p>
+<input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.json">
+<div class="row"><input id="tw" type="number" placeholder="Width" min="1" max="512" aria-label="Tile width"> × <input id="th" type="number" placeholder="Height" min="1" max="512" aria-label="Tile height"><button id="slice">Slice current</button></div>
+<label>Use image in a slot<select id="slot"></select></label>
+<input type="text" id="pin" placeholder="Optional SHA-256 of source bytes">
+<div class="row"><input class="grow" type="url" id="url" placeholder="https://…"><button id="fetch">Load URL</button></div>
+<details><summary>Read a public ID graph asset on this host</summary>
+<input type="text" id="owner" placeholder="Graph owner"><input type="text" id="key" placeholder="Name or sha256:…"><button id="read">Read graph</button></details>
+<details id="zipDetails"><summary>Open a Kenney ZIP or asset folder</summary><input id="zip" type="file" accept=".zip">
+<p>Choose a folder containing the manifest.json and blobs created by packs.py.</p>
+<input id="folder" type="file" webkitdirectory multiple><select id="entries" aria-label="Image"></select><select id="regions" aria-label="Region"></select><button id="use">Open region</button>
+</details>
+<output id="loadmsg"></output></div></dialog>
+<dialog id="send"><div class="section"><h2 class="grow">Export artwork</h2><button data-close>Close</button></div>
+<div class="stack">
+<label>Asset name<input id="name" type="text"></label>
+<div class="row"><button id="sheet" class="primary">PNG sheet</button><button id="still">Frame PNG</button><button id="full">Sprite JSON</button></div>
+<div class="row"><button id="patch">Base diff</button><button id="basefile">Original base</button><button id="plan">Graph proposal</button><button id="pack">All originals JSON</button></div>
+<p class="quiet">PNG includes the selected look. Data files contain the editable frames. Apply the look first to include it in the data. A diff needs its original base.</p>
+<details><summary>Texture atlas for a game</summary>
+<p>Download the PNG and its matching region map. Both use your current theme. Select a terrain or path tile to export just that set.</p>
+<select id="atlasGroup" aria-label="Atlas contents"></select>
+<div class="row"><button id="atlasPng">Atlas PNG</button><button id="atlasMap">Region map JSON</button></div>
+</details>
+<small id="hash"></small>
+<output id="sendmsg"></output></div></dialog>
+<script type="module" src="studio.mjs"></script>
+</html>

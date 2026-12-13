@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
+# Usage: build.sh takes no arguments.
 set -euo pipefail
+if (( $# )); then echo "Unexpected argument $1" >&2; exit 2; fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
 source ../../../examples/roc-toolchain.sh
+bash ../../../packages/id-sprites/ensure-gallery.sh
 WASM_TOOLS="${WASM_TOOLS:-wasm-tools}"
 WASM_OPT="${WASM_OPT:-wasm-opt}"
 if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then

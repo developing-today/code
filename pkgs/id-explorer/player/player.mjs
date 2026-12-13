@@ -171,6 +171,38 @@ function controls(kind) {
     return b;
   }));
   if (id==="obsidian") $("line").hidden=true;
+  if (id==="pacifism") {
+    for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
+      const b=document.createElement("button");
+      b.textContent=title;
+      b.onclick=()=>update(()=>app.update(player,key));
+      $("keys").append(b);
+    }
+    const file=document.createElement("input");
+    file.type="file";
+    file.accept=".json";
+    file.hidden=true;
+    const load=document.createElement("button");
+    load.textContent="Load pilot diff";
+    load.onclick=()=>file.click();
+    file.onchange=async()=>{
+      const selected=file.files[0];
+      file.value="";
+      if (!selected) return;
+      try {
+        if (selected.size>24576) throw Error();
+        const raw=await selected.text();
+        const patch=JSON.parse(raw);
+        if (patch.v!=="IDSP1" || Object.hasOwn(patch,"cap")) throw Error();
+        update(()=>app.update(player,raw));
+        if (JSON.parse(app.snapshot()).skin_patch!==raw) throw Error();
+        $("hint").textContent="Custom pilot loaded. Choose Pilot to return to built-in artwork.";
+      } catch {
+        $("hint").textContent="Choose a Sprite Studio hero diff with eight frames and stock inks, up to 24 KiB.";
+      }
+    };
+    $("keys").append(load,file);
+  }
   const note = table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
