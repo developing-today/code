@@ -130,6 +130,29 @@ class AppRosterTests(unittest.TestCase):
         self.assertEqual(find_apps(rows, rev, [], []), find_apps(rows[::-1], rev, [], []))
         self.assertEqual(find_apps(rows, rev, ["unknown"], [])["manifest_sha256"], rev)
 
+    def test_matrix_with_exact_apps_keeps_historical_scope_and_filter_diagnostics(self):
+        rows = [
+            {"id": "alpha", "hosts": ["web"], "interfaces": ["chat"]},
+            {"id": "beta", "hosts": ["web"], "interfaces": []},
+            {"id": "alpha-extra", "hosts": ["web"], "interfaces": ["chat"]},
+        ]
+        witness = {"app": "alpha", "surface": "host:web", "revision": "e" * 40,
+                   "task": "open", "run": "https://github.com/o/r/actions/runs/7"}
+        with patch("app_roster.tracked_manifest_paths"), patch(
+            "app_roster.scan_manifests", return_value=(rows, "d" * 64)
+        ), patch("app_roster.load_receipts", return_value={("alpha", "host:web"): [witness]}), redirect_stdout(io.StringIO()) as stream:
+            self.assertEqual(main(["--matrix", "--app", "alpha", "--app", "beta",
+                                   "--app", "missing", "--interface", "chat"]), 0)
+        result = json.loads(stream.getvalue())
+        self.assertEqual(result["schema"], "id.app-evidence/1")
+        self.assertEqual(result["requires"]["app_ids"], ["alpha", "beta", "missing"])
+        self.assertEqual(result["unknown_app_ids"], ["missing"])
+        self.assertEqual(result["filtered_out_app_ids"], ["beta"])
+        self.assertEqual(result["apps"], [{"id": "alpha", "surfaces": [
+            {"surface": "host:web", "status": "historical-receipt", "receipts": [witness]},
+            {"surface": "interface:chat", "status": "unverified", "receipts": []},
+        ]}])
+
     def test_find_named_apps_distinguishes_unknown_from_filter_mismatch(self):
         rows = [
             {"id": "alpha", "hosts": ["web"], "interfaces": ["chat"]},
