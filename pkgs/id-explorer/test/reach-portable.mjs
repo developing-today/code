@@ -15,7 +15,7 @@ if (process.argv.length !== 3 || process.argv[2] !== "--relay") {
 }
 const { chromium } = await import("playwright-core");
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
-const file = pathToFileURL(resolve("../../fleet-output/ID-Last-Rescue.html")).href;
+const file = pathToFileURL(resolve("../../fleet-output/ID-Wake-Rush.html")).href;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 const players = new Map(), issues = [];
 const redact = text => String(text).replace(/#meet=\S+|ar1\.[a-f0-9.]+|[a-f0-9]{32,}/gi, "[private]").slice(0, 320);

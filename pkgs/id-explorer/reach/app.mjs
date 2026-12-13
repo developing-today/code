@@ -1,3 +1,4 @@
+import {mountSurf} from "./surf.mjs";
 import {mountRescue} from "./rescue.mjs";
 import {WebWasmApp} from "../runtime.mjs";
 import {Water,meeting} from "./world.mjs";
@@ -276,9 +277,13 @@ function controls() {
 }
 const deepLink = new URLSearchParams(location.hash.slice(1));
 const ocean = location.hash==="#free" || meeting(location.hash) || validTicket(deepLink.get("invite"));
-$("rescue").hidden=!!ocean;
+const tactical=location.hash==="#rescue";
+const live=!tactical&&!ocean;
+$("surf").hidden=!live;
+$("rescue").hidden=!tactical;
 $("sailing").hidden=!ocean;
-document.body.classList.toggle("campaign",!ocean);
+document.body.classList.toggle("campaign",tactical);
+document.body.classList.toggle("surfing",live);
 addEventListener("hashchange",()=>location.reload());
 try {
   game=guest ? await WebWasmApp.instantiate(Uint8Array.from(atob(guest),c=>c.charCodeAt(0))) :
@@ -290,8 +295,12 @@ try {
     switchMode("offline");
     controls();
     requestAnimationFrame(render);
-  } else mountRescue(game);
+  } else if(tactical) {
+    document.title="Last Rescue · Aurora Reach";
+    mountRescue(game);
+  } else mountSurf(game);
 } catch (error) {
+  text("surfMessage","Couldn’t load Wake Rush. Reload the game to try again.");
   text("dispatch","Unable to load the rescue boat. Reload to try again.");
   tell("Unable to load the voyage. Reload Aurora Reach to try again.");
   console.error(error);
