@@ -73,6 +73,7 @@ pub mod endpoint_routing;
 pub mod factors;
 pub mod flow;
 pub mod identities;
+pub mod jwks_verify;
 pub mod merge;
 pub mod openmetrics;
 pub mod passkeys;
