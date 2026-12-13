@@ -314,10 +314,18 @@ pub(crate) fn convert_node<'a>(node: &'a AstNode<'a>, active_marks: &[Mark]) -> 
             // atom node carrying the raw tag, so the save direction emits
             // it verbatim (NodeValue::HtmlInline) instead of the comrak
             // text renderer backslash-escaping it as literal text.
-            json!({
+            // #24497: preserve the parser's actual mark membership instead
+            // of guessing it from neighbouring text on save. The flag also
+            // preserves a known-EMPTY set through PM's omission of empty
+            // `marks` arrays. Marks themselves stay native so Rich edits work.
+            let mut atom = json!({
                 "type": "html_inline",
-                "attrs": {"html": html}
-            })
+                "attrs": {"html": html, "markdownMarksKnown": true}
+            });
+            if let Some(marks) = text_node_with_marks("html", active_marks).get("marks") {
+                atom["marks"] = marks.clone();
+            }
+            atom
         }
 
         NodeValue::Table(table) => {
