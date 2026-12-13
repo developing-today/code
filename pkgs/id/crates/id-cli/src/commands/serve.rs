@@ -988,7 +988,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     #[cfg(feature = "web")]
     let gc_store = Arc::new(OnceLock::new());
     #[cfg(feature = "web")]
-    let gc_worlds = Arc::new(OnceLock::<Arc<dyn crate::blob_gate::WorldAccess>>::new());
+    let gc_worlds = Arc::new(OnceLock::<Arc<crate::blob_gate::RefreshingWorlds>>::new());
     #[cfg(feature = "web")]
     let blob_gc = match (ephemeral, blob_cache_max_bytes, blob_lru.as_ref()) {
         (false, Some(max_bytes), Some(lru)) => Some(blob_retention::gc_config(
@@ -1186,12 +1186,11 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             ephemeral,
         ) {
             (Some(_), Some(gate), true, false) => {
-                let worlds: Arc<dyn crate::blob_gate::WorldAccess> = Arc::clone(gate);
-                if gc_worlds.set(worlds).is_err() {
+                if gc_worlds.set(Arc::clone(gate)).is_err() {
                     warn!("blob LRU: could not publish the initial blob-reference snapshot");
                 } else {
                     status!(
-                        "blob cache LRU: enabled (cap {max_bytes} bytes); world-referenced blobs are retained and may exceed the cap"
+                        "blob cache LRU: enabled (untagged fetched-blob cap {max_bytes} bytes); Iroh tags are outside the cap, and world-referenced untagged blobs may be retained over it"
                     );
                 }
             }

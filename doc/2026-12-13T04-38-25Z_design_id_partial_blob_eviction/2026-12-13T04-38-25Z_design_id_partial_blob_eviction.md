@@ -51,3 +51,11 @@ The `ProviderTable`/`HolderAnnouncement` types are present, and #16661 adds held
 ### Verification
 
 A deterministic planner oracle checks the configured byte cap and least-recently-used ordering; an Iroh-store integration oracle confirms eligible untagged blobs are swept, tagged and world-referenced blobs survive, and over-cap world-protected content is reported. A missing reference snapshot must abort rather than sweep.
+
+---
+
+## 2026-12-13T06-20-00Z Clarification: snapshot and accounting boundaries
+
+- Each GC pass takes one immutable `RefreshingWorlds` snapshot before scanning blobs. A concurrent refresh cannot remove a reference between per-hash checks and the sweep.
+- The byte cap applies only to untagged cache candidates. Iroh tags and temporary tags remain roots, and their bytes are intentionally outside this cache-cap accounting; status text says so.
+- The live holder table is not integrated into this serve path. Protecting all world-referenced content (including redundant or private references) is the deliberate conservative fallback until a live provider snapshot can prove a copy redundant.

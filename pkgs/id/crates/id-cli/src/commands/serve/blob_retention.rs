@@ -1,8 +1,9 @@
 //! LRU planning for untagged fetched blobs retained by `id serve`.
 //!
 //! Iroh tags remain store roots. The cache planner only considers blobs that
-//! have no tag; world-referenced blobs are conservatively protected because
-//! the runtime holder table is not yet wired into this server path.
+//! have no tag; the current blob-gate reference snapshot protects every
+//! world-referenced blob. The runtime holder table is not wired into serve,
+//! so this deliberately protects more than the public world's sole copy.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -12,6 +13,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use crate::blob_gate::RefreshingWorlds;
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use id_events::world_access::WorldAccess;
@@ -232,7 +234,7 @@ pub(super) fn gc_config(
     max_bytes: u64,
     lru: BlobLru,
     store: Arc<OnceLock<Store>>,
-    worlds: Arc<OnceLock<Arc<dyn WorldAccess>>>,
+    worlds: Arc<OnceLock<Arc<RefreshingWorlds>>>,
 ) -> GcConfig {
     let add_protected: ProtectCb = Arc::new(move |live| {
         let lru = lru.clone();
@@ -245,7 +247,13 @@ pub(super) fn gc_config(
                 );
                 return ProtectOutcome::Abort;
             };
-            match protect_for_gc(&store, worlds.as_ref(), &lru, max_bytes, live).await {
+            let Some(world_snapshot) = worlds.snapshot() else {
+                tracing::warn!(
+                    "blob LRU: collection skipped; cannot snapshot the world-reference index"
+                );
+                return ProtectOutcome::Abort;
+            };
+            match protect_for_gc(&store, world_snapshot.as_ref(), &lru, max_bytes, live).await {
                 Ok(plan) => {
                     if let Err(error) = lru.retain_existing(&plan.existing) {
                         tracing::warn!(%error, "blob LRU: collection skipped; cannot persist use state");
@@ -334,24 +342,7 @@ async fn protect_for_gc(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use iroh_base::EndpointId;
-
-    #[derive(Default)]
-    struct RefWorlds(HashSet<Hash>);
-
-    impl WorldAccess for RefWorlds {
-        fn is_current_member(&self, _world: &str, _requester: &EndpointId) -> bool {
-            false
-        }
-
-        fn worlds_referencing(&self, hash: &Hash) -> Vec<String> {
-            self.0
-                .contains(hash)
-                .then(|| "public:world".to_owned())
-                .into_iter()
-                .collect()
-        }
-    }
+    use std::collections::BTreeSet;
 
     fn hash(n: u8) -> Hash {
         Hash::from([n; 32])
@@ -459,7 +450,10 @@ mod tests {
         lru.record_at(recent, 2);
         let store_slot = Arc::new(OnceLock::new());
         store_slot.set(store).unwrap();
-        let worlds: Arc<dyn WorldAccess> = Arc::new(RefWorlds(HashSet::from([world])));
+        let worlds = Arc::new(RefreshingWorlds::new(crate::blob_gate::FoldedWorlds::new(
+            crate::groups::worlds::Worlds::empty(),
+            HashMap::from([(world, BTreeSet::from(["public:world".to_owned()]))]),
+        )));
         let worlds_slot = Arc::new(OnceLock::new());
         worlds_slot.set(worlds).unwrap();
         let config = gc_config(14, lru, store_slot, worlds_slot);

@@ -303,7 +303,7 @@ The parser accepts the nine scalar budget keys listed above. The two per-world r
 
 ### Fetched blob retention
 
-`[storage] fetched_blob_cache_bytes` is opt-in: absent means no automatic garbage collection. With a finite cap, `id serve` periodically runs Iroh's mark/sweep GC and retains the most-recently-served untagged blobs within the cap. Iroh tags remain roots. The current blob-gate reference index is also protected conservatively: any world-referenced blob is retained, even if this means the configured cache cap is exceeded. If the reference snapshot is unavailable, the GC pass aborts rather than treating the world as empty. Serve status and warnings report the cap and retained-over-cap references.
+`[storage] fetched_blob_cache_bytes` is opt-in: absent means no automatic garbage collection. With a finite cap, `id serve` periodically runs Iroh's mark/sweep GC and retains the most-recently-served untagged fetched blobs within the cap. Tagged blobs are outside this cache cap and remain Iroh GC roots. The current blob-gate reference index is also protected conservatively: any world-referenced blob is retained, even if this means the configured cache cap is exceeded. Because runtime holder discovery is not wired into `serve`, this protects more than only known public-world copies. If the reference snapshot is unavailable, the GC pass aborts rather than treating the world as empty. Serve status and warnings state that tagged/world-referenced bytes are outside the cap and report retained-over-cap references.
 
 ### Worked example
 
