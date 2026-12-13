@@ -11,53 +11,21 @@
 # other machines pull instead of rebuilding. #14862's three-machine
 # chess/checkers demonstration reuses this artifact pattern.
 #
-# The `board-games` job builds the checkers and chess worlds (#14862)
-# the same way and runs their expects, including the seat and turn
-# enforcement tests of the multiplayer slice (#15111). It publishes both
-# modules in one SHA-named artifact and a separate job verifies that a
-# consumer can download them without rebuilding (#15112, slice 4).
+# The `board-games` job tests checkers, chess, Bridge, and the other
+# deterministic Roc games. It builds the checkers and chess worlds
+# (#14862), publishes both modules in one SHA-named artifact, and a
+# separate job verifies that a consumer can download them without
+# rebuilding (#15112, slice 4).
 #
-# Main tier only (CI policy: pushes to main + manual dispatch).
+# Main tier only: nightly schedule and manual dispatch (CI policy).
 
 name: id roc game
 
 # CI tier policy: see .github/ci-policy.md
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "pkgs/id/apps/tic-tac-toe/**"
-      - "pkgs/id/apps/space-invaders/**"
-      - "pkgs/id/apps/study/**"
-      - "pkgs/id/examples/flock-roc/**"
-      - "pkgs/id/apps/checkers/**"
-      - "pkgs/id/apps/chess/**"
-      - "pkgs/id/apps/checklist/**"
-      - "pkgs/id/apps/connect-four/**"
-      - "pkgs/id/apps/reversi/**"
-      - "pkgs/id/apps/mancala/**"
-      - "pkgs/id/apps/go/**"
-      - "pkgs/id/apps/yacht/**"
-      - "pkgs/id/apps/farkle/**"
-      - "pkgs/id/apps/craps/**"
-      - "pkgs/id/apps/backgammon/**"
-      - "pkgs/id/apps/basalt-borough/**"
-      - "pkgs/id/apps/paddle-ball/**"
-      - "pkgs/id/apps/bricks/**"
-      - "pkgs/id/apps/light-trails/**"
-      - "pkgs/id/apps/trio-drop/**"
-      - "pkgs/id/apps/patience/**"
-      - "pkgs/id/examples/roc-world/**"
-      - "pkgs/id/examples/roc-web-wasm/**"
-      - "pkgs/id/e2e/checklist-resize.*"
-      - ".github/test-suite-registry.json"
-      - "pkgs/id/examples/roc-cap-demo/**"
-      - "pkgs/id/scripts/roc-test.sh"
-      - "pkgs/id/scripts/key-parity-test.sh"
-      - "pkgs/id/scripts/term-parity-test.sh"
-      - ".github/workflows/id-roc-game.yml"
-      - ".github/tests/test_board_games_artifact_reuse.py"
+  schedule:
+    - cron: "17 7 * * *"
   workflow_dispatch:
     inputs:
       source_run_id:
@@ -73,10 +41,9 @@ permissions:
   contents: read
   actions: read
 
-# Push-to-main runs are keyed by run_id so every merged tree gets its
-# own completed run; manual dispatches share a per-ref group.
+# The nightly and manual run share one per-ref group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -195,6 +162,9 @@ jobs:
 
       - name: Chess tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/chess/program/main.roc
+
+      - name: Bridge tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/bridge/program/main.roc
 
       - name: Connect Four tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/program/main.roc

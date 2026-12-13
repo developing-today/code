@@ -109,6 +109,27 @@ fn export_confirmed(
     Ok(())
 }
 
+// Consume the input only if each encoded chunk is its exact next prefix.
+// A final empty remainder distinguishes equality from a correct prefix.
+struct ReportComparison<'a>(Option<&'a [u8]>);
+
+impl ReportComparison<'_> {
+    fn matches(&self) -> bool {
+        self.0.is_some_and(|remaining| remaining.is_empty())
+    }
+}
+
+impl Write for ReportComparison<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.and_then(|remaining| remaining.strip_prefix(bytes));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 // Verify by reconstructing the canonical export from explicitly rebound
 // files. Report paths are labels only and are never used to open files.
 // Canonical comparison also refuses unknown fields, duplicates, reordered
@@ -164,13 +185,13 @@ fn verify_export(report: PathBuf, mut args: impl Iterator<Item = OsString>) -> R
         book.confirm(&entry, filing).ok_or_else(|| invalid("filing revision limit reached"))?;
         entries.push(entry);
     }
-    let mut canonical = Vec::new();
+    let mut canonical = ReportComparison(Some(&bytes));
     book.write_selected_json(&entries, &mut canonical)?;
-    canonical.push(b'\n');
-    if canonical != bytes {
+    writeln!(canonical)?;
+    if !canonical.matches() {
         return Err(invalid("report is not a canonical export of the mapped companions").into());
     }
-    Ok((entries.len(), blake3::hash(&canonical)))
+    Ok((entries.len(), blake3::hash(&bytes)))
 }
 
 // Use a trusted operator-selected directory. A same-directory hard link
@@ -277,6 +298,22 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparison_requires_exact_bytes_across_write_boundaries() {
+        for (report, expected) in [
+            (&b"abc\n"[..], true),
+            (&b"abc"[..], false),
+            (&b"abc\n\n"[..], false),
+            (&b"abC\n"[..], false),
+        ] {
+            let mut comparison = ReportComparison(Some(report));
+            comparison.write_all(b"ab").unwrap();
+            comparison.write_all(b"c").unwrap();
+            writeln!(comparison).unwrap();
+            assert_eq!(comparison.matches(), expected);
+        }
+    }
 
     #[test]
     fn export_honors_the_verifier_limit_including_final_newline() {

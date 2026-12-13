@@ -448,6 +448,10 @@ jobs:
         run: |
           test -f scripts/tests/test_openchamber_start.py
           python3 -m unittest discover -s scripts/tests -p 'test_openchamber_start.py' -v
+      - name: Run Drive Door automatic release contract tests (#14134 U6)
+        run: |
+          test -f scripts/tests/test_drive_door_auto_release.py
+          python3 -m unittest discover -s scripts/tests -p 'test_drive_door_auto_release.py' -v
       - name: Run id Android shell structural tests (#17917)
         run: |
           test -f pkgs/id/android/check-android-shell.sh
