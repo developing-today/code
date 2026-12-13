@@ -281,7 +281,10 @@ async function exercise(page, mf) {
       await tab.getByText("Android connected").waitFor();
       await tab.close();
       await app.click("#android-finish");
-      await app.waitForFunction(async id=>(await (await fetch("/try/store/api")).json()).actor.id===id,actor.id);
+      // The cookie is set before the app confirms the profile and navigates.
+      // Closing Chromium's context mid-navigation can hang its shutdown.
+      await app.locator("#notice").filter({hasText:"Signed in to this app"}).waitFor();
+      assert.equal(await app.evaluate(async()=>(await (await fetch("/try/store/api")).json()).actor.id),actor.id);
       const appCookie=(await androidContext.cookies(origin)).find(c=>c.name==="__Host-launchpad");
       const browserCookie=(await page.context().cookies(origin)).find(c=>c.name==="__Host-launchpad");
       assert.ok(appCookie.httpOnly && appCookie.secure && appCookie.value!==browserCookie.value);
