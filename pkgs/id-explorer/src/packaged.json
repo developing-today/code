@@ -1123,7 +1123,7 @@
     "id": "graph-explorer",
     "title": "Graph Explorer",
     "version": "0.1.0",
-    "description": "Obsidian-style D5 polar radial graph explorer (0..65535 integer angles) with read-authority isolation, permutation invariance, all 5 canonical intents, and §6 plain-text List/Tree floor.",
+    "description": "Explore connected records in a radial graph, a list or a tree.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -1272,9 +1272,9 @@
   },
   {
     "id": "irc",
-    "title": "IRC Chat",
+    "title": "Chat",
     "version": "0.1.0",
-    "description": "Multi-channel IRC chat with D3 links, topics, unread tracking, and composable id-layout.",
+    "description": "Join rooms, catch up on unread messages and reply to a conversation.",
     "service": false,
     "permissions": [
       "chat.say",
@@ -1657,9 +1657,9 @@
   },
   {
     "id": "obsidian",
-    "title": "Obsidian Vault",
+    "title": "Vault",
     "version": "0.1.0",
-    "description": "Zettelkasten vault and wiki with verbatim YAML frontmatter, wikilinks, backlink index, graph view, and composable id-layout.",
+    "description": "Write Markdown notes, connect them with [[links]] and follow backlinks.",
     "service": false,
     "permissions": [
       "notes",
@@ -1851,9 +1851,9 @@
   },
   {
     "id": "phpbb",
-    "title": "phpBB Forums",
+    "title": "Forums",
     "version": "0.1.0",
-    "description": "Forums and bulletin boards with nested sub-boards, threaded replies, polls, data-only themes, moderation audit log, and AppResult stream compatibility.",
+    "description": "Start topics, read discussions and reply to posts on shared boards.",
     "service": false,
     "permissions": [
       "boards",

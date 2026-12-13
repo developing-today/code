@@ -37,6 +37,16 @@ public class CatalogTest {
         assertEquals(Catalog.ORIGIN + "/try/services/atlas-notes/", Catalog.destination(list.getJSONObject(1), null));
     }
 
+    @Test public void packagedAliasesKeepOriginalListingIds() throws JSONException {
+        JSONObject seed = Catalog.bundled(new JSONArray().put(listing("irc"))
+                .put(listing("phpbb")).put(listing("obsidian")));
+        assertEquals("irc", Catalog.shared(seed, Catalog.STORE + "?alias=chat").id);
+        assertEquals("phpbb", Catalog.shared(seed, Catalog.STORE + "?alias=forums").id);
+        assertEquals("obsidian", Catalog.shared(seed, Catalog.STORE + "?alias=vault").id);
+        assertEquals("obsidian", Catalog.shared(seed, Catalog.STORE + "?alias=obsidian").id);
+        assertEquals("Forums", seed.getJSONArray("listings").getJSONObject(1).getString("title"));
+    }
+
     @Test public void searchCombinesTokensAcrossFieldsAndRespectsFilters() throws JSONException {
         JSONObject chess = listing("chess").put("platforms", new JSONArray().put("Roc HTML"))
                 .put("optional", new JSONArray().put("players")).put("featured", true);

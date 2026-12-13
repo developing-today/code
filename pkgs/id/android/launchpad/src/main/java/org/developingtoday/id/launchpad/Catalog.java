@@ -85,6 +85,9 @@ final class Catalog {
                     || x.getString("namespace").isEmpty() || x.optBoolean("hidden")) {
                 throw new JSONException("Invalid catalog entry");
             }
+            // Previously cached listings may still have old display names.
+            String title = productTitle(id);
+            if (title != null && "id".equals(x.getString("namespace"))) x.put("title", title);
         }
         return new JSONObject().put("listings", rows).put("aliases", data.optJSONObject("aliases"))
                 .put("updated", time);
@@ -116,16 +119,31 @@ final class Catalog {
         }
     }
 
+    private static String productTitle(String id) {
+        switch (id) {
+            case "irc": return "Chat";
+            case "phpbb": return "Forums";
+            case "obsidian": return "Vault";
+            default: return null;
+        }
+    }
+
     static JSONObject bundled(JSONArray seed) throws JSONException {
+        JSONObject aliases = new JSONObject();
         for (int i = 0; i < seed.length(); i++) {
             JSONObject x = seed.getJSONObject(i);
             String id = x.getString("id");
+            aliases.put(id, id);
+            String title = productTitle(id);
+            if (title != null && !aliases.has(title.toLowerCase(Locale.ROOT))) {
+                aliases.put(title.toLowerCase(Locale.ROOT), id);
+            }
             x.put("kind", "app").put("namespace", "id").put("name", id)
                     .put("optional", x.optJSONArray("permissions"))
                     .put("launch", x.optBoolean("service")
                             ? "/try/services/" + id + "/" : "/try/player/?app=" + id);
         }
-        return publicSnapshot(new JSONObject().put("listings", seed), 0L);
+        return publicSnapshot(new JSONObject().put("listings", seed).put("aliases", aliases), 0L);
     }
 
     static boolean validId(String id) {
