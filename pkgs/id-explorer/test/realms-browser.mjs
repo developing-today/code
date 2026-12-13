@@ -343,6 +343,19 @@ async function exercise(page, mf) {
     await page.locator("#orders").waitFor();
     await fits();
     await page.locator("#mission").waitFor();
+    // The connected account stays on its public map while previewing.
+    assert.equal(await page.locator("#world option").count(), 64);
+    assert.ok(!await page.isVisible("#partyPanel"));
+    assert.equal(new URL(await page.getAttribute("#privateWorld", "href"), home).href, home + "&party=1");
+    assert.equal(await page.locator("#journeys [data-journey]").count(), 3);
+    const oldRoute = await page.textContent("#route");
+    for (const id of [1,2,3]) {
+      await page.click('#journeys [data-journey="' + id + '"]');
+      const point = await page.locator("#journeyPreview").evaluate(el => [el.dataset.x, el.dataset.y]);
+      await page.click("#journeyPreview");
+      assert.deepEqual([await page.inputValue("#x"), await page.inputValue("#y")], point);
+      assert.equal(await page.textContent("#route"), oldRoute);
+    }
     await page.click("#guilds");
     await page.click("button[data-guild='1']");
     await page.click("#joinGuild");

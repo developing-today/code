@@ -82,9 +82,50 @@ export async function checkPair(page,base) {
         await key(guest,id==="lantern-boxes"?"x":"1");
         await host.waitForFunction(k=>JSON.parse(document.querySelector("#records").textContent)[k]===2,field);
         await agree(host,guest);
+        // Close all boxes in order for a draw, including extra turns after
+        // captures. In Connect Four, X wins vertically on the seventh move.
+        const boxes=id==="lantern-boxes";
+        const moves=boxes
+          ? [host,guest,host,guest,guest,guest,host,guest,host,host]
+          : [host,guest,host,guest,host];
+        for (const [index,side] of moves.entries()) {
+          await key(side,boxes?"x":side===host?"0":"1");
+          await host.waitForFunction(([k,n])=>JSON.parse(document.querySelector("#records").textContent)[k]===n,[field,index+3]);
+          await agree(host,guest);
+        }
+        const finished=await state(host);
+        assert.equal(JSON.parse(finished).app_result.outcome,boxes?"draw":"X");
+        assert.ok((await host.textContent("#pair-box summary")).endsWith(boxes?"Draw.":"You won!"));
+        assert.ok((await guest.textContent("#pair-box summary")).endsWith(boxes?"Draw.":"Your friend won."));
+        assert.match(await host.textContent("#pair-note"),/Tap Restart/);
+        assert.match(await guest.textContent("#pair-note"),/host can restart/);
+        await key(guest,first);
+        await key(host,first);
+        assert.equal(await state(host),finished);
+        if (!boxes) {
+          // Restoring the finished round must not reopen it for another
+          // move. Both guests still agree on the result before a rematch.
+          await guest.tap("#pair-leave");
+          await host.waitForSelector("#pair-resume-local:visible");
+          await host.tap("#pair-resume-local");
+          await host.waitForSelector("#pair-url:visible");
+          await guest.goto(await host.inputValue("#pair-url"));
+          await guest.tap("#pair-join");
+          await guest.waitForSelector("body[data-paired=guest]");
+          await host.waitForSelector("body[data-paired=host]");
+          await agree(host,guest);
+          assert.equal(await state(host),finished);
+          assert.match(await host.textContent("#pair-note"),/Round restored.*You won!/);
+          assert.match(await guest.textContent("#pair-note"),/Round restored.*Your friend won/);
+        }
         await host.tap("#restart");
         await agree(host,guest);
         assert.equal(JSON.parse(await state(guest))[field],0);
+        assert.match(await host.textContent("#pair-box summary"),/Your turn\.$/);
+        assert.match(await guest.textContent("#pair-box summary"),/Friend’s turn\.$/);
+        await key(host,first);
+        await agree(host,guest);
+        assert.equal(JSON.parse(await state(guest))[field],1);
       } else if (id==="fleet-five") {
         const before=await state(host);
         await key(guest,"z");
@@ -104,6 +145,41 @@ export async function checkPair(page,base) {
       await guest.tap("#pair-leave");
       await host.waitForSelector("body:not([data-paired])");
       assert.equal(await state(host),solo,id+" local state");
+      assert.equal(new URL(guest.url()).hash,"");
+      assert.ok(await guest.isVisible("#pair-local"));
+      assert.ok(await guest.isVisible("#pair-host"));
+      assert.equal(await guest.isVisible("#pair-join"),false);
+      if (id==="connect-four") {
+        // A second invite in the same tab must not join by itself. Dismissing
+        // it preserves the original game and unrelated fragment parameters.
+        const parked=await state(guest);
+        await host.tap("#pair-local");
+        await host.waitForSelector("#pair-url:visible");
+        const fresh=await host.inputValue("#pair-url");
+        await guest.goto(fresh+"&view=board");
+        await guest.waitForSelector("#pair-dismiss:visible");
+        assert.ok(await guest.isVisible("#pair-join"));
+        assert.equal(await guest.getAttribute("body","data-paired"),null);
+        await guest.tap("#pair-dismiss");
+        assert.equal(new URL(guest.url()).hash,"#view=board");
+        assert.equal(await state(guest),parked);
+        assert.equal(await guest.isVisible("#pair-join"),false);
+        assert.ok(await guest.isVisible("#pair-host"));
+        await host.tap("#pair-leave");
+        await guest.tap("#pair-local");
+        await guest.waitForSelector("#pair-url:visible");
+        // A new link for the same game can arrive during a pending table.
+        // It should be offered only after that table has closed.
+        await host.tap("#pair-local");
+        await host.waitForSelector("#pair-url:visible");
+        await guest.goto(await host.inputValue("#pair-url"));
+        assert.equal(await guest.isVisible("#pair-join"),false);
+        await guest.tap("#pair-leave");
+        await guest.waitForSelector("#pair-join:visible");
+        assert.equal(await guest.getAttribute("body","data-paired"),null);
+        await guest.tap("#pair-dismiss");
+        await host.tap("#pair-leave");
+      }
       assert.deepEqual(errors,[]);
       console.log("Two-tab game OK",id);
     }

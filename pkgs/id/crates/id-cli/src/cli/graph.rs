@@ -31,6 +31,13 @@ pub enum GraphCommand {
         /// Descriptor ID.
         id: String,
     },
+    /// Create or recover the stable ID of a named graph node.
+    Node {
+        /// Application namespace, independent of signed name authority.
+        namespace: String,
+        /// Stable name within the namespace.
+        name: String,
+    },
     /// Add local bytes and a file descriptor.
     Add {
         /// Source file.
@@ -100,10 +107,29 @@ pub enum GraphCommand {
         #[arg(allow_negative_numbers = true)]
         value: String,
     },
-    /// Run a bounded MATCH with ID projections.
+    /// Match nodes, links and cycles with filters, projections, ordering and aggregates.
     Match {
         /// Query text.
         pattern: String,
+        /// Join another existing local collection, read-only. Repeat up to seven times.
+        #[arg(long)]
+        also: Vec<PathBuf>,
+    },
+    /// Find a shortest path. Set both IDs equal to find a non-empty cycle.
+    Path {
+        /// Starting descriptor ID, including a link or property.
+        from: String,
+        /// Destination descriptor ID.
+        to: String,
+        /// Traverse only these relations. Repeat up to sixteen times.
+        #[arg(long = "relation")]
+        relations: Vec<String>,
+        /// Match the same directions as MATCH.
+        #[arg(long,default_value="out",value_parser=["out","in","either","undirected"])]
+        direction: String,
+        /// Upper bound on path length (1..64).
+        #[arg(long, default_value_t = 16)]
+        max_hops: usize,
         /// Join another existing local collection, read-only. Repeat up to seven times.
         #[arg(long)]
         also: Vec<PathBuf>,
@@ -206,7 +232,7 @@ pub struct Selection {
     /// Select one descriptor. Repeat for multiple roots.
     #[arg(long, required_unless_present_any = ["pattern","owner"], conflicts_with_all = ["pattern","owner"])]
     pub root: Vec<String>,
-    /// Select the IDs returned by this MATCH.
+    /// Select bare IDs returned by a link pattern, without property projections.
     #[arg(long = "match")]
     pub pattern: Option<String>,
     /// Select signed heads from this owner, with --name or --prefix.
