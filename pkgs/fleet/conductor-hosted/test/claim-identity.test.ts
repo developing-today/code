@@ -20,6 +20,27 @@ test("a fresh conductor session gets an identity pair distinct from the prior se
   expect(current.lane).not.toBe(prior.lane);
 });
 
+test("the current session can claim a fresh lane but cannot reuse the stale conductor lane", () => {
+  // Model oracle: claim_preamble auto-registers a missing lane to this
+  // worker, but an existing lane remains owned by its recorded worker.
+  const previousSessionLaneOwner = "conductor-ses_e5df44a0a8af";
+  const owners = new Map([['conductor', previousSessionLaneOwner]]);
+  const claim = (identity: { worker: string; lane: string }): boolean => {
+    const owner = owners.get(identity.lane);
+    if (owner === undefined) {
+      owners.set(identity.lane, identity.worker);
+      return true;
+    }
+    return owner === identity.worker;
+  };
+  const current = resolveConductorClaimIdentity(currentSession);
+
+  expect(claim(current)).toBe(true);
+  expect(owners.get(current.lane)).toBe(current.worker);
+  expect(claim({ ...current, lane: "conductor" })).toBe(false);
+  expect(owners.get("conductor")).toBe(previousSessionLaneOwner);
+});
+
 test("a missing current session id fails closed instead of reusing a shared lane", () => {
   expect(() => resolveConductorClaimIdentity(undefined)).toThrow("OPENCODE_SESSION_ID is required");
   expect(() => resolveConductorClaimIdentity("  ")).toThrow("OPENCODE_SESSION_ID is required");
