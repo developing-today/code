@@ -79,7 +79,9 @@ use iroh_blobs::api::tags::TagInfo;
 
 use crate::{
     FindMatch, META_ALPN, MetaRequest, MetaResponse, TaggedMatch, cmd_get_one, cmd_get_one_remote,
-    create_local_client_endpoint, get_serve_info, helpers::download_output_path, match_kind,
+    create_local_client_endpoint, get_serve_info,
+    helpers::download_output_path,
+    match_kind,
     meta_client::{MetaClient, MetaRequester, expect_ok},
     open_store, print_match_cli, print_matches_cli,
 };
