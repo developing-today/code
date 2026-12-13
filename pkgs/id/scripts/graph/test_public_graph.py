@@ -26,6 +26,36 @@ class ReaderTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def test_activity_preview_boundaries(self):
+        card = dict(id=self.item["id"], seq=8, actor="u-"+"f"*64, room="maps",
+                    created=100, text="Hello", image=self.item["id"])
+        page = dict(items=[card], next=5)
+        with patch("public_graph.fetch", return_value=encode(page)) as get:
+            with redirect_stdout(io.StringIO()) as out:
+                client.main(["feed", "room", "--room=maps", "--before=10", "--limit=4"])
+            get.assert_called_once_with(client.PUBLIC, dict(feed="room", room="maps", before=10, limit=4))
+            self.assertEqual(json.loads(out.getvalue()), page)
+            get.return_value = encode(dict(items=[], next=20))
+            with redirect_stdout(io.StringIO()):
+                client.main(["feed", "recent", "--after=15"])
+            for bad in [dict(card, seq=0), dict(card, seq=True), dict(card, room="forum"),
+                        dict(card, text="x"*322), dict(card, actor="someone"), dict(card, quote="bad")]:
+                get.return_value = encode(dict(items=[bad], next=None))
+                with self.assertRaises(ValueError):
+                    client.main(["feed", "room", "--room=maps"])
+            get.return_value = encode(dict(items=[card], next=8))
+            with self.assertRaises(ValueError):
+                client.main(["feed", "recent", "--after=8"])
+            get.return_value = encode(dict(items=[], next=9))
+            with self.assertRaises(ValueError):
+                client.main(["feed", "recent", "--before=9"])
+        with patch("public_graph.fetch") as get, redirect_stderr(io.StringIO()):
+            for argv in [["feed", "room"], ["feed", "recent", "--limit=51"],
+                         ["feed", "chat", "--room=forum"], ["--peer=", "feed", "recent"]]:
+                with self.assertRaises(SystemExit):
+                    client.main(argv)
+            get.assert_not_called()
+
     def test_destination_and_cursor_oracle(self):
         page = dict(items=[self.item], next=8)
         with patch("public_graph.fetch", return_value=encode(page)) as get:
