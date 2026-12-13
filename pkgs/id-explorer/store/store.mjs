@@ -100,9 +100,27 @@ function roomLink(href, id) {
   if (rooms.has(id)) url.searchParams.set("room",rooms.get(id));
   return url.href;
 }
-const aliases = item => Object.keys(data.aliases).filter(k=>data.aliases[k] === item.id);
+// Alias and version lookups run for every search result and local save.
+let indexed, namesById, versions;
+function indexCatalog() {
+  if (indexed === data) return;
+  indexed = data;
+  namesById = new Map();
+  for (const [name,id] of Object.entries(data.aliases)) {
+    if (!namesById.has(id)) namesById.set(id,[]);
+    namesById.get(id).push(name);
+  }
+  versions = new Map(data.listings.filter(x=>x.namespace==="id").map(x=>[x.id,x.version]));
+}
+function aliases(item) {
+  indexCatalog();
+  return namesById.get(item.id) ?? [];
+}
 const short = id => id.startsWith("u-") ? id.slice(0,10) + "…" : id;
-const selected = () => visible.find(x=>x.id === app.snapshot());
+function selected() {
+  const current = app.snapshot();
+  return visible.find(x=>x.id === current);
+}
 const send = command => app.update(1,command);
 
 // Draw common catalog symbols at both card and banner scale. These
@@ -280,6 +298,7 @@ function directoryAddress() {
 // current browser profile even when the visitor signs out of Launchpad.
 function localCopies() {
   const copies = new Set();
+  indexCatalog();
   try {
     for (const key of Object.keys(localStorage)) {
       const match = /^(?:id\.everyday\.v1\.|id\.player-save\/v1\/)([a-z0-9-]+)$/.exec(key);
@@ -288,7 +307,7 @@ function localCopies() {
       if (legacy) copies.add(legacy[1]);
       if (key.startsWith("id-progress/v1/") || /^id-midway\/v2\/[^/]+\/[^/]+\/[ABC]$/.test(key)) {
         const [, , appId, version] = key.split("/");
-        if (data.listings.some(x=>x.id===appId && x.namespace==="id" && x.version===version))
+        if (version && versions.get(appId) === version)
           copies.add(appId);
       }
     }
@@ -328,7 +347,7 @@ function renderDirectory() {
     row.dataset.id = x.id;
     const label = el("span");
     label.append(el("strong",x.title),el("small",category(x)+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
-    row.append(artwork(x,true),label,el("span",direct ? (isGame(x) ? "Play" : "Open") : "Details","directory-action"));
+    row.append(artwork(x,true),label,el("span",direct ? (x.kind==="platform" ? "Example" : isGame(x) ? "Play" : "Open") : "Details","directory-action"));
     item.append(row);
     if (isGame(x) && direct && group === "Games") {
       const info = el("a","Preview","directory-preview");
@@ -516,7 +535,9 @@ function browse(prefer = app.snapshot()) {
     const b = button("",()=>choose("select\t"+x.id));
     b.dataset.id = x.id;
     const label = el("span");
-    label.append(el("strong",x.title),el("small",short(x.namespace)+" / "+x.name));
+    const source = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
+      x.kind === "platform" ? "Browser example" : "";
+    label.append(el("strong",x.title),el("small",source ? source+" · "+short(x.namespace) : short(x.namespace)+" / "+x.name));
     b.append(artwork(x,true), label);
     if (updated(x)) b.append(el("span","New","star"));
     else if (x.featured) b.append(el("span","★","star"));
@@ -631,7 +652,11 @@ function launchGuide(x) {
 
 function show() {
   const x = selected(), root = $("#detail");
-  for (const b of $("#cards").children) b.setAttribute("aria-current",String(b.dataset.id === x?.id));
+  for (const b of $("#cards").children) {
+    const current = b.dataset.id === x?.id;
+    b.setAttribute("aria-current",String(current));
+    b.tabIndex = current ? 0 : -1;
+  }
   root.replaceChildren();
   if (!x) {
     let message = "No releases match these filters.";
@@ -641,6 +666,13 @@ function show() {
         shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
     }
     root.append(el("p",message,"empty"));
+    if ($("#search").value || $("#platform").value) {
+      root.append(button("Clear filters",()=>{
+        $("#search").value = $("#platform").value = "";
+        browse();
+        $("#search").focus();
+      },"clear-filters"));
+    }
     return;
   }
   const url = new URL(location.href);
@@ -991,6 +1023,26 @@ async function start() {
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
   $("#search").oninput = $("#platform").onchange = ()=>browse();
+  $("#search").onkeydown = event=>{
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !visible.length) return;
+    if (event.key === "ArrowDown" || event.key === "Enter") {
+      event.preventDefault();
+      const card = $("#cards [aria-current=true]");
+      (event.key === "Enter" ? $("#launch") ?? card : card)?.focus();
+    }
+  };
+  // The list is one tab stop. Arrow keys work in both the horizontal
+  // touch layout and the desktop column. Tab reaches the selected action.
+  $("#cards").onkeydown = event=>{
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !visible.length) return;
+    const keys = new Map([["ArrowLeft","prev"],["ArrowUp","prev"],["ArrowRight","next"],["ArrowDown","next"],
+      ["Home","select\t"+visible[0].id],["End","select\t"+visible.at(-1).id]]);
+    if (!keys.has(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    choose(keys.get(event.key));
+    $("#cards [aria-current=true]")?.focus({preventScroll:true});
+  };
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
   for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{

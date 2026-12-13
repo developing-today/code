@@ -95,6 +95,21 @@ async function exercise(browser, width) {
     // All releases remain reachable even from an empty personal library.
     await page.goto(home+"?dns=target.example");
     await page.locator("#title").waitFor();
+    // Oracle: a single tab stop follows the visible release at both widths.
+    await page.press("#search","ArrowDown");
+    assert.equal(await page.locator("#cards button:focus").count(),1);
+    await page.keyboard.press("End");
+    assert.equal(await page.locator("#cards button:last-child:focus").count(),1);
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.locator('#cards button:nth-child(2)[aria-current=true]:focus').count(),1);
+    assert.equal(await page.locator('#cards button[tabindex="0"]').count(),1);
+    await page.fill("#search","missing-app-8451379");
+    await page.click("#clear-filters");
+    assert.equal(await page.inputValue("#search"),"");
+    await page.fill("#search","notebook");
+    await page.press("#search","Enter");
+    assert.equal(await page.locator("#launch:focus").count(),1);
     await page.click('[data-tab="saved"]');
     await page.click("#all-apps");
     const rows = page.locator("#directory-list button");

@@ -244,3 +244,40 @@ test("oracle: publisher follows are private and independent of aliases, versions
   write(alice,{...follow,id:next.id,following:false});
   assert.deepEqual(reopen().read(alice).following,[]);
 });
+
+test("oracle: 4,096 live accounts renew without any occupancy aggregation", t => {
+  const db = catalogDb();
+  t.after(db.close);
+  let aggregates = 0, statements = 0;
+  const catalog = new Catalog({exec(sql,...params) {
+    statements++;
+    if (/count\s*\(|group by/i.test(sql)) aggregates++;
+    return db.sql.exec(sql,...params);
+  }}, seeds);
+  const total = 4096;
+  const ping = (n,now,shard = n%3+1) => db.transactionSync(()=>
+    catalog.write(actor(n),{op:"ping",id:"tool",shard},now));
+  for (let n=0;n<total;n++) ping(n,1000);
+  aggregates = statements = 0;
+  const start = performance.now();
+  for (let n=0;n<total;n++) ping(n,31000);
+  const elapsed = performance.now()-start;
+  t.diagnostic(JSON.stringify({sequentialSqliteRenewals:total,elapsedMs:Math.round(elapsed),statements,aggregates}));
+  assert.equal(aggregates,0);
+  assert.ok(statements <= total*3);
+  const row = now=>new Catalog(db.sql,seeds).read(alice,now).listings[0];
+  const full = row(91000);
+  assert.equal(full.active,total);
+  assert.equal(full.peak,total);
+  assert.equal(full.users,total);
+  assert.equal(full.shardPeak,1366);
+  ping(1,92000,1);
+  assert.equal(row(92000).shardPeak,1367);
+  assert.equal(row(121000).active,1);
+  // At exactly TTL the same shard is a rejoin, not a renewal.
+  aggregates = 0;
+  ping(0,121000);
+  assert.ok(aggregates>0);
+  assert.equal(row(121000).active,2);
+  assert.equal(row(211000).active,0);
+});
