@@ -6,7 +6,7 @@
 //!
 //! # Commands
 //!
-//! - **find**: Search and retrieve matching files (outputs content by default)
+//! - **find**: Retrieve the best match by name, or write to stdout with `--stdout`
 //! - **search**: Search and list matches (metadata only, optionally retrieve)
 //! - **show/view**: Find and output content to stdout (cat over find)
 //! - **peek**: Preview files with head/tail display
@@ -64,7 +64,7 @@
 //!
 //! Search for multiple patterns, output all to a directory:
 //! ```bash
-//! id search "*.json" "*.toml" --all --dir ./configs
+//! id search .json .toml --all --dir ./configs
 //! ```
 //!
 //! Search on a remote node:
@@ -78,8 +78,9 @@ use iroh_base::EndpointId;
 use iroh_blobs::api::tags::TagInfo;
 
 use crate::{
-    CLIENT_KEY_FILE, FindMatch, META_ALPN, MetaRequest, MetaResponse, TaggedMatch, cmd_get_one,
-    cmd_get_one_remote, helpers::download_output_path, load_or_create_keypair, match_kind,
+    FindMatch, META_ALPN, MetaRequest, MetaResponse, TaggedMatch, cmd_get_one, cmd_get_one_remote,
+    create_local_client_endpoint, get_serve_info, helpers::download_output_path, match_kind,
+    meta_client::{MetaClient, MetaRequester, expect_ok},
     open_store, print_match_cli, print_matches_cli,
 };
 
@@ -187,8 +188,8 @@ fn plan_download_paths<'a>(
 /// Find files matching queries and output their content.
 ///
 /// This is the main handler for the `id find` command. It searches for blobs
-/// matching the given queries and outputs their content. By default, it outputs
-/// to stdout; with `--file` or `--dir`, it saves to files.
+/// matching the given queries. By default it saves the first match by name.
+/// Use `--stdout` to print it, or `--all --dir` to save all matches.
 ///
 /// # Behavior
 ///
@@ -210,7 +211,7 @@ fn plan_download_paths<'a>(
 ///
 /// # Errors
 ///
-/// Returns an error if no matches are found for any query.
+/// No matches is an error unless `--count` was requested.
 ///
 
 /// # Example
@@ -218,7 +219,7 @@ fn plan_download_paths<'a>(
 /// ```bash
 /// id find config              # Find and output first match
 /// id find config --all        # Output all matches to stdout
-/// id find "*.json" --dir ./   # Save all JSON files to current directory
+/// id find .json --all --dir ./ # Save matches containing .json
 /// id find --first 3 config    # First 3 matches
 /// id find --count config      # Count matches
 /// ```
@@ -251,14 +252,14 @@ pub async fn cmd_find(
     // Apply filtering and limiting
     let all_matches = options.apply(all_matches);
 
-    if all_matches.is_empty() {
-        bail!("no matches found for: {}", queries.join(", "));
-    }
-
-    // --count mode: just print the count
+    // An empty filtered set is a successful count, even for retrieval commands.
     if options.count {
         println!("{}", all_matches.len());
         return Ok(());
+    }
+
+    if all_matches.is_empty() {
+        bail!("no matches found for: {}", queries.join(", "));
     }
 
     // --all mode: output all matches
@@ -336,8 +337,7 @@ pub async fn cmd_find(
 /// # Behavior
 ///
 /// - **Default**: Lists all matches with hash, name, match type, and query
-/// - **`--all` mode**: Lists matches and also outputs file content
-/// - **`--file`**: After listing, save the first match to a file
+/// - **`--all` mode**: Output content to stdout or save files with `--dir`
 ///
 /// # Arguments
 ///
@@ -354,8 +354,8 @@ pub async fn cmd_find(
 ///
 /// ```bash
 /// id search config            # List all matches
-/// id search config --all      # List and output all matches
-/// id search "*.json" --dir ./ # List and save all JSON files
+/// id search config --all      # Output content of all matches
+/// id search .json --all --dir ./ # Save matches containing .json
 /// id search --count config    # Count matches
 /// ```
 pub async fn cmd_search(
@@ -386,14 +386,14 @@ pub async fn cmd_search(
     // Apply filtering and limiting
     let all_matches = options.apply(all_matches);
 
-    if all_matches.is_empty() {
-        println!("no matches found for: {}", queries.join(", "));
+    // An empty filtered set is a successful count, even for retrieval commands.
+    if options.count {
+        println!("{}", all_matches.len());
         return Ok(());
     }
 
-    // --count mode: just print the count
-    if options.count {
-        println!("{}", all_matches.len());
+    if all_matches.is_empty() {
+        println!("no matches found for: {}", queries.join(", "));
         return Ok(());
     }
 
@@ -918,36 +918,15 @@ pub async fn cmd_find_matches(
     node: Option<String>,
     no_relay: bool,
 ) -> Result<Vec<FindMatch>> {
-    if let Some(node_str) = node {
-        let node_id: EndpointId = node_str.parse()?;
-        let client_key = load_or_create_keypair(CLIENT_KEY_FILE).await?;
-        let endpoint = id_core::connectivity::public_builder(
-            id_core::connectivity::RelayPolicy::from_no_relay(no_relay),
-        )
-        .secret_key(client_key)
-        .bind()
-        .await?;
-
-        let meta_conn = id_core::connectivity::connect(&endpoint, node_id, META_ALPN).await?;
-        let (mut send, mut recv) = meta_conn.open_bi().await?;
-        let req = postcard::to_allocvec(&MetaRequest::Find {
-            query: query.to_owned(),
-            prefer_name,
-        })?;
-        send.write_all(&req).await?;
-        send.finish()?;
-        let resp_buf = crate::meta_client::read_capped_response(&mut recv).await?;
-        let resp: MetaResponse = crate::protocol::decode_meta_exact(&resp_buf)?;
-        meta_conn.close(0u32.into(), b"done");
-
-        let result = match resp {
-            MetaResponse::Find { matches } => Ok(matches),
-            _ => Err(anyhow::anyhow!("unexpected response")),
-        };
-        endpoint.close().await;
-        result
+    let mut client = if let Some(node_str) = node {
+        MetaClient::connect_node(node_str.parse()?, no_relay).await?
+    } else if let Some(info) = get_serve_info().await {
+        // Use the same store as list and put. A running server can hold the
+        // database lock or serve an entirely different, ephemeral collection.
+        let (endpoint, addr) = create_local_client_endpoint(&info).await?;
+        let conn = id_core::connectivity::connect(&endpoint, addr, META_ALPN).await?;
+        MetaClient::Remote { endpoint, conn }
     } else {
-        // Local search
         let store = open_store(false).await?;
         let matches = collect_local_find_matches(
             store
@@ -964,7 +943,25 @@ pub async fn cmd_find_matches(
         let shutdown = store.shutdown().await;
         let matches = matches?;
         shutdown?;
-        Ok(matches)
+        return Ok(matches);
+    };
+
+    let response = client
+        .request(MetaRequest::Find {
+            query: query.to_owned(),
+            prefer_name,
+        })
+        .await;
+    let closed = client.close().await;
+    let matches = find_response(response?)?;
+    closed?;
+    Ok(matches)
+}
+
+fn find_response(response: MetaResponse) -> Result<Vec<FindMatch>> {
+    match expect_ok(response)? {
+        MetaResponse::Find { matches } => Ok(matches),
+        _ => bail!("unexpected response to Find"),
     }
 }
 
@@ -1029,6 +1026,20 @@ mod tests {
             format: iroh_blobs::BlobFormat::Raw,
             hash: Hash::from_bytes([123; 32]),
         }
+    }
+
+    #[test]
+    fn test_find_response_preserves_peer_error_and_distinguishes_empty_results() {
+        // Oracle: only a successful Find frame can mean zero matches.
+        let message = "failed to list file tags for Find";
+        let error = find_response(MetaResponse::Error {
+            message: message.to_owned(),
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), message);
+        assert!(find_response(MetaResponse::List { items: vec![] }).is_err());
+        let empty = find_response(MetaResponse::Find { matches: vec![] }).unwrap();
+        assert!(empty.is_empty());
     }
 
     #[tokio::test]
