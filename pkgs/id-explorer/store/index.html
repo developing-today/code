@@ -32,7 +32,7 @@
         <input
           type="search"
           id="search"
-          placeholder="Search releases"
+          placeholder="Search apps and games"
           aria-label="Search catalog"
         />
         <select id="platform" aria-label="Availability or platform">
@@ -41,7 +41,8 @@
       </div>
       <section id="shelf" aria-label="My library" hidden>
         <div>
-          <button data-shelf="saved">Saved</button>
+          <button data-shelf="saved">Bookmarks</button>
+          <button data-shelf="device">On this device</button>
           <button data-shelf="updates">Updates</button>
           <button data-shelf="following">Following</button>
           <button data-shelf="published">My releases</button>
@@ -85,7 +86,6 @@
       </div>
       <footer>
         <span id="identity"></span><button id="copy" hidden>Copy my ID</button>
-        <span id="engine"></span>
       </footer>
     </main>
     <dialog id="directory" aria-labelledby="directory-title">
@@ -98,7 +98,7 @@
         id="directory-search"
         aria-label="Find apps"
         maxlength="160"
-        placeholder="Find chat, forum, notes…"
+        placeholder="Find Chat, Forums, Vault…"
         autocomplete="off"
       />
       <div class="directory-filters">

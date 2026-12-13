@@ -51,3 +51,11 @@ tbody tr:nth-child(even) { background: #edf2eb; }
   .buttons button { flex: 1 1 40%; }
   #range { flex: 1 0 100%; order: -1; }
 }
+.workspace { margin-block: 0.9rem; }
+.workspace p { font-size: 0.94rem; margin: 0 0 .5rem; }
+.workspace p[data-warning="true"] { color: #80320c; font-weight: 650; }
+#name, #source, .line > div { min-width: 0; max-width: 100%; }
+@media (max-width: 35rem) {
+  .intro { font-size: .95rem; }
+  .workspace .buttons button { flex-basis: 100%; }
+}

@@ -98,6 +98,18 @@ async function exercise(browser, width) {
     // All releases remain reachable even from an empty personal library.
     await page.goto(home+"?dns=target.example");
     await page.locator("#title").waitFor();
+    assert.equal(await page.innerText("#title"),"Chat");
+    for (const [query,id,title] of [["irc chat","irc","Chat"],["phpbb","phpbb","Forums"],["obsidian vault","obsidian","Vault"]]) {
+      await page.fill("#search",query);
+      const card = page.locator('#cards button[data-id="'+id+'"]');
+      await card.click();
+      assert.equal(await card.locator("strong").innerText(),title);
+      assert.equal(await page.innerText("#title"),title);
+      assert.equal(new URL(page.url()).searchParams.get("id"),id);
+      assert.doesNotMatch(await page.innerText("main"),/\b(phpbb|irc|obsidian)\b/i);
+      assert.ok(await page.locator("#detail .specs:not([open])").count());
+    }
+    await page.fill("#search","");
     // Direction follows the scrolling axis, even after rotating a phone.
     for (const w of [width, width > 740 ? 540 : 1000, width]) {
       await page.setViewportSize({width:w, height:860});
@@ -329,17 +341,21 @@ async function exercise(browser, width) {
     // manifest targets and the artwork uses actual opening positions.
     const guide = page.locator("#detail .launch-guide");
     for (const [id,copy] of [
-      ["roc-ssh","Browser example"],
-      ["checklist","Save & move"],
+      ["roc-ssh","Browser platform"],
+      ["checklist","Automatic recovery"],
       ["garden","Online only"],
       ["aurora-reach","Cloudflare ocean"],
       ["chess","Tap the board"],
       ["cloud-cobbler","12 skies"],
-      ["shutter-nine","Three local save slots"],
+      ["shutter-nine","three local save slots"],
     ]) {
       await page.goto(home+"?id="+id);
       await guide.waitFor();
       assert.ok((await guide.innerText()).includes(copy),id);
+      if (["aurora-reach","roc-ssh","shutter-nine"].includes(id)) {
+        assert.equal(await page.locator("#detail .specs[open]").count(),0);
+        await page.click("#detail .specs summary");
+      }
       if (id==="aurora-reach") {
         assert.match(await guide.innerText(),/Iroh/);
         assert.equal(await page.locator("#detail .offline-file").count(),0);
@@ -375,15 +391,18 @@ async function exercise(browser, width) {
     }
     console.log("Verified browser targets, opening boards, controls and offline files",width);
 
-    // Oracle: a built-in Roc app opens and computes its known initial split.
+    // Direct links keep their destination. Discover opens the everyday apps first.
+    await page.goto(home+"?id=flight");
+    await page.locator("#title").filter({hasText:"Flight Recorder"}).waitFor();
     await page.goto(home);
-    await page.locator("#title").filter({ hasText: "Flight Recorder" }).waitFor();
+    await page.locator("#title").filter({hasText:"Chat"}).waitFor();
     await checkView("home");
     await page.click("#next");
-    await page.waitForFunction(() => document.querySelector("#title")?.textContent &&
-      !document.querySelector("#title").textContent.includes("Flight Recorder"));
+    assert.equal(await page.innerText("#title"),"Forums");
+    await page.click("#next");
+    assert.equal(await page.innerText("#title"),"Vault");
     await page.click("#prev");
-    await page.locator("#title").filter({ hasText: "Flight Recorder" }).waitFor();
+    assert.equal(await page.innerText("#title"),"Forums");
     await page.click('[data-tab="platform"]');
     await page.locator("#title").filter({ hasText: "Roc Web Platform" }).waitFor();
     await page.click('[data-tab="all"]');
@@ -400,10 +419,20 @@ async function exercise(browser, width) {
     await billApp.locator("#result").getByText("Total: $11.80").waitFor();
     await command("leave", "#stop");
     await page.locator("iframe#session").waitFor({ state: "hidden" });
-    await page.locator("#title").filter({ hasText: "Bill Split" }).waitFor();
+    // Progress must survive a full reload without a bookmark or manual save.
+    await page.reload();
+    await page.click('[data-tab="saved"]');
+    await page.click('[data-shelf="device"]');
+    await page.click('#cards button[data-id="bill-split"]');
+    assert.match(await page.innerText("#launch"),/Resume/);
+    assert.equal(await page.locator("#bookmark").getAttribute("aria-pressed"),"false");
+    await page.click("#all-apps");
+    await page.selectOption("#directory-category","copies");
+    assert.equal(await page.locator('#directory-list [data-id="bill-split"] .directory-action').innerText(),"Resume");
+    await page.click("#directory-close");
     await command("ping", "#launch");
     const relaunchedBill = page.frameLocator("iframe#session");
-    await relaunchedBill.locator("#result").getByText("2 people pay $16.72").waitFor();
+    await relaunchedBill.locator("#result").getByText("Total: $11.80").waitFor();
     await command("leave", "#stop");
     await page.locator("iframe#session").waitFor({ state: "hidden" });
     const bill = (await read()).listings.find(item => item.id === "bill-split");
@@ -476,6 +505,8 @@ async function exercise(browser, width) {
     await command("feature", "#feature");
     assert.equal((await read()).listings.find(entry => entry.id === item.id).featured, true);
     await page.fill("#alias", "daily");
+    await page.locator("#feature").filter({hasText:"Unfeature"}).waitFor();
+    assert.equal(await page.inputValue("#alias"),"daily");
     await command("alias", "#assign");
     assert.equal((await read()).aliases.daily, item.id);
     for (const query of ["alias=daily", new URLSearchParams({ namespace:group, name }).toString()]) {
@@ -552,6 +583,15 @@ async function exercise(browser, width) {
     await page.goto(home+"?id=irc&room=weekend&unknown=omit#draft");
     await page.click("#share-room");
     assert.equal(await page.evaluate(()=>window.copied),home+"?id=irc&room=weekend");
+    const activity = page.locator(".room a");
+    assert.equal(await activity.getAttribute("href"),"/try/store/#activity/room/weekend");
+    await page.fill("#room","bad room");
+    assert.equal(await activity.isVisible(),false);
+    assert.equal(await activity.getAttribute("href"),null);
+    await page.fill("#room","book-club");
+    assert.equal(await activity.getAttribute("href"),"/try/store/#activity/room/book-club");
+    assert.ok(await page.locator("#launch").isEnabled());
+    await checkView("room");
     await page.goto(home+"?id=chess");
     const chat = page.locator(".conversation a").first();
     await chat.waitFor();

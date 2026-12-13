@@ -875,6 +875,8 @@ export async function graphResponse(request,env,actor=null,admit=null) {
         check(admit && admit("catalog"),"Too many catalog requests. Try again in a minute.",429);
       } else {
         check(viewer && viewer!==CATALOG && admit,"Sign in at Launchpad to publish",401);
+        const expected=request.headers.get("X-ID-Viewer");
+        check(expected===null || expected===viewer,"Account changed. Refresh before posting.",409);
         check(admit(viewer),"Public posting temporarily limited. Try again in a minute.",429);
       }
     }
