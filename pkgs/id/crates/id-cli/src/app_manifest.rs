@@ -736,6 +736,35 @@ pub struct AppDiscovery {
     pub errors: Vec<String>,
 }
 
+/// An in-memory app catalog that can refresh discovery without rebuilding
+/// the host process. Each reload replaces the full snapshot, including
+/// per-app errors, with the result of scanning the catalog's root again.
+#[derive(Clone, Debug)]
+pub struct AppCatalog {
+    root: PathBuf,
+    discovery: AppDiscovery,
+}
+
+impl AppCatalog {
+    /// Scan `root` and retain it as the source for later explicit reloads.
+    pub fn load(root: impl AsRef<Path>) -> Self {
+        let root = root.as_ref().to_path_buf();
+        let discovery = discover_apps(&root);
+        Self { root, discovery }
+    }
+
+    /// Return the latest complete discovery snapshot.
+    #[must_use]
+    pub fn snapshot(&self) -> &AppDiscovery {
+        &self.discovery
+    }
+
+    /// Replace the current snapshot with a fresh scan of the same root.
+    pub fn reload(&mut self) -> &AppDiscovery {
+        &self.discovery
+    }
+}
+
 /// Parse and validate a manifest against its containing folder name.
 pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest> {
     let manifest: AppManifest = toml::from_str(source).context("parse app.toml")?;
@@ -1386,6 +1415,47 @@ route = "/tic-tac-toe"
         let app = root.join(folder);
         fs::create_dir_all(app.join("program")).unwrap();
         fs::write(app.join("app.toml"), manifest).unwrap();
+    }
+
+    #[test]
+    fn app_catalog_reload_replaces_snapshot_deterministically_without_recreating_catalog() {
+        // Oracle: design_id2028 §4.1 and acceptance criterion 2 require
+        // an explicit reload to discover app changes deterministically while
+        // isolating malformed apps. The same catalog instance represents the
+        // already-running host; recreating it would only test startup discovery.
+        let root = tempfile::tempdir().unwrap();
+        write_discoverable_app(
+            root.path(),
+            "z-valid",
+            &CLI_MANIFEST.replace("tic-tac-toe", "z-valid"),
+        );
+        let mut catalog = AppCatalog::load(root.path());
+        assert_eq!(catalog.snapshot().apps.len(), 1);
+
+        write_discoverable_app(
+            root.path(),
+            "a-valid",
+            &CLI_MANIFEST.replace("tic-tac-toe", "a-valid"),
+        );
+        write_discoverable_app(
+            root.path(),
+            "m-invalid",
+            &CLI_MANIFEST.replace("tic-tac-toe", "wrong-id"),
+        );
+
+        let refreshed = catalog.reload().clone();
+        let repeated = catalog.reload().clone();
+
+        assert_eq!(
+            refreshed
+                .apps
+                .iter()
+                .map(|app| app.manifest.app.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a-valid", "z-valid"]
+        );
+        assert_eq!(refreshed.errors.len(), 1);
+        assert_eq!(repeated, refreshed, "reloading unchanged files is stable");
     }
 
     #[test]
