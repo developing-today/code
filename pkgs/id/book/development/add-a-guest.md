@@ -122,7 +122,10 @@ if cargo run --locked --quiet -p id-caps --example roc_cap_decls -- \
 fi
 test ! -s "$work/unsupported-pair.txt"
 
-cargo test --locked -p id-caps --test roc_capreq_compiler -- --ignored
+test "$(roc version)" = "Roc compiler version $(cat nix/roc-version)"
+mkdir "$work/roc-fixtures"
+ID_ROC_PINNED="$(command -v roc)" ID_ROC_FIXTURE_DIR="$work/roc-fixtures" \
+  cargo test --locked -p id-caps --test roc_capreq_compiler -- --ignored
 printf 'Generated declarations: %s\n' "$work"
 ```
 
