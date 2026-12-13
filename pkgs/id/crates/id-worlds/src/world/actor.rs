@@ -196,7 +196,7 @@ pub(crate) struct WorldActor {
     /// world, so this counter is the only place the failure is recorded.
     pub(crate) view_failures: u64,
     pub(crate) compaction_off: bool,
-    pub(crate) event_sender: broadcast::Sender<WorldEvent>,
+    pub(super) event_sender: fanout::EventFanout,
     pub(crate) revocation_sender: broadcast::Sender<u64>,
     pub(crate) records_sender: watch::Sender<(u64, Arc<Records>)>,
     pub(crate) replication_sender: broadcast::Sender<ReplicationUpdate>,
@@ -1238,12 +1238,8 @@ impl WorldActor {
             } => {
                 let _ = reply.send(self.core.events_after(&token, sequence));
             }
-            WorldCommand::ProjectEvent {
-                token,
-                event,
-                reply,
-            } => {
-                let _ = reply.send(self.core.project_for(&token, &event));
+            WorldCommand::ProjectEvent { token, reply } => {
+                let _ = reply.send(self.core.projection_scopes(&token));
             }
             WorldCommand::View {
                 token,
@@ -4839,7 +4835,7 @@ impl WorldActor {
         mut program: Box<dyn WorldProgram>,
         #[allow(unused_mut)] mut journal: Option<Box<dyn WorldJournal>>,
     ) -> Self {
-        let (events, _) = broadcast::channel(256);
+        let events = fanout::EventFanout::new();
         let (revocations, _) = broadcast::channel(256);
         let (replication_sender, _) = broadcast::channel(256);
         let (view_changed, _) = watch::channel(core.sequence);

@@ -17836,13 +17836,19 @@ mod projection_guard_tests {
     #[test]
     fn the_session_serializes_events_only_through_the_projection() {
         let session = include_str!("../world_session/mod.rs");
-        let sites = session.matches("ServerFrame::Event {").count();
-        assert_eq!(sites, 2, "exactly two client event serialization sites");
-        // The live stream projects before it sends.
-        assert!(
-            session.contains("world.project_event(token.clone(), event.clone())"),
-            "the live stream must project via WorldHandle::project_event"
-        );
+        let sends = include_str!("../world_session/session_sends.rs");
+        let site = "ServerFrame::Event {";
+        assert_eq!(session.matches(site).count(), 1, "catch-up serialization");
+        assert_eq!(sends.matches(site).count(), 1, "live serialization");
+        // The live send requires the opaque output of WorldHandle::project_live.
+        let project = session
+            .find("world.project_live(token.clone(), live)")
+            .unwrap();
+        let send = session
+            .find("send_live(service.frame_meter(), io, &shown)")
+            .unwrap();
+        assert!(project < send);
+        assert!(sends.contains("projected: &crate::world::ProjectedLive"));
         // The catch-up path is `events_after`, which projects internally.
         assert!(
             session.contains("events_after"),

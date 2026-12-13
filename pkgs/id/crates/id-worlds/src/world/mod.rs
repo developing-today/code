@@ -36,6 +36,7 @@ pub(crate) mod audit;
 mod clock;
 mod coordinator;
 mod core;
+mod fanout;
 mod handle;
 mod handoff_operations;
 pub mod hotness;
@@ -84,6 +85,8 @@ pub use coordinator::{
 };
 pub(crate) use core::AdminHistoryByteLedger;
 pub use core::WorldCore;
+pub(crate) use fanout::LiveEvent;
+pub(crate) use handle::ProjectedLive;
 pub use handle::WorldHandle;
 pub use handoff_operations::{
     ClientRoute, HandoffOperations, HandoffOpsEntry, HandoffOpsSnapshot, OperationKind, OpsError,
@@ -2211,6 +2214,14 @@ pub(crate) struct AdminEventHistory {
 /// through the journal/admin path.
 #[must_use]
 pub fn project_event_for(scopes: WorldScopes, event: &WorldEvent) -> Option<WorldEvent> {
+    projected_event(scopes, event).map(std::borrow::Cow::into_owned)
+}
+
+// Unchanged payloads can stay shared. A redaction gets its own storage.
+fn projected_event(
+    scopes: WorldScopes,
+    event: &WorldEvent,
+) -> Option<std::borrow::Cow<'_, WorldEvent>> {
     match &event.kind {
         WorldEventKind::Chat(_) if !scopes.reads_chat() => None,
         WorldEventKind::System { .. } => None,
@@ -2221,9 +2232,9 @@ pub fn project_event_for(scopes: WorldScopes, event: &WorldEvent) -> Option<Worl
             if let WorldEventKind::ProgramInstalled { seed, .. } = &mut shown.kind {
                 *seed = 0;
             }
-            Some(shown)
+            Some(std::borrow::Cow::Owned(shown))
         }
-        _ => Some(event.clone()),
+        _ => Some(std::borrow::Cow::Borrowed(event)),
     }
 }
 
