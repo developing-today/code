@@ -770,7 +770,9 @@ impl Schedule {
             return Ok(Vec::new());
         }
 
-        let matching = || self.stop_times.iter().filter(|row| row.stop_id == stop_id);
+        let matching = || {
+            self.stop_times.iter().enumerate().filter(|(_, row)| row.stop_id == stop_id)
+        };
         if matching().next().is_none() {
             return Ok(Vec::new());
         }
@@ -798,8 +800,9 @@ impl Schedule {
             }
         }
 
-        let mut departures = Vec::new();
-        for stop_time in matching() {
+        let mut earliest = std::collections::BinaryHeap::new();
+        let mut service_epoch = None;
+        for (index, stop_time) in matching() {
             let trip = trips.get(stop_time.trip_id.as_str())
                 .ok_or_else(|| ScheduleError::MissingTrip(stop_time.trip_id.clone()))?;
             let active = *services.get(trip.service_id.as_str()).ok_or_else(|| {
@@ -812,52 +815,57 @@ impl Schedule {
                 continue;
             }
 
+            // Validate every candidate even when the result is already full.
             let seconds = parse_gtfs_time(&stop_time.departure_time)?;
-            let noon = service_date.and_hms_opt(12, 0, 0).ok_or_else(|| {
-                ScheduleError::InvalidServiceNoon {
-                    date: service_date,
-                    timezone: self.agency_timezone.to_string(),
-                }
-            })?;
-            let noon_utc = match self.agency_timezone.from_local_datetime(&noon) {
-                LocalResult::Single(value) => value.with_timezone(&Utc),
-                LocalResult::Ambiguous(_, _) | LocalResult::None => {
-                    return Err(ScheduleError::InvalidServiceNoon {
+            let epoch = if let Some(epoch) = service_epoch {
+                epoch
+            } else {
+                let noon = service_date.and_hms_opt(12, 0, 0).ok_or_else(|| {
+                    ScheduleError::InvalidServiceNoon {
                         date: service_date,
                         timezone: self.agency_timezone.to_string(),
-                    });
-                }
+                    }
+                })?;
+                let noon_utc = match self.agency_timezone.from_local_datetime(&noon) {
+                    LocalResult::Single(value) => value.with_timezone(&Utc),
+                    LocalResult::Ambiguous(_, _) | LocalResult::None => {
+                        return Err(ScheduleError::InvalidServiceNoon {
+                            date: service_date,
+                            timezone: self.agency_timezone.to_string(),
+                        });
+                    }
+                };
+                // GTFS measures from local noon minus twelve hours, which
+                // is deliberately not always local midnight on DST days.
+                let epoch = noon_utc - Duration::hours(12);
+                service_epoch = Some(epoch);
+                epoch
             };
-            // GTFS measures stop_times from local noon minus twelve hours,
-            // which is deliberately not always local midnight on DST days.
-            let departure_utc = noon_utc - Duration::hours(12) + Duration::seconds(seconds);
-            departures.push((
-                departure_utc,
-                stop_time.stop_sequence,
-                trip.trip_id.as_str(),
-                Departure {
-                    trip_id: trip.trip_id.clone(),
-                    route_id: trip.route_id.clone(),
-                    headsign: trip.headsign.clone(),
-                    stop_id: stop_time.stop_id.clone(),
-                    service_date,
-                    scheduled_time: stop_time.departure_time.clone(),
-                    departure_utc,
-                },
-            ));
+            let departure_utc = epoch + Duration::seconds(seconds);
+            let candidate = (departure_utc, stop_time.stop_sequence, trip.trip_id.as_str(), index);
+            // Input index preserves stable order for equal public keys.
+            // Keep only the requested winners and clone their fields later.
+            if earliest.len() < limit {
+                earliest.push(candidate);
+            } else if earliest.peek().is_some_and(|latest| candidate < *latest) {
+                earliest.pop();
+                earliest.push(candidate);
+            }
         }
 
-        departures.sort_by(|left, right| {
-            left.0
-                .cmp(&right.0)
-                .then_with(|| left.1.cmp(&right.1))
-                .then_with(|| left.2.cmp(right.2))
-        });
-        Ok(departures
-            .into_iter()
-            .take(limit)
-            .map(|(_, _, _, departure)| departure)
-            .collect())
+        Ok(earliest.into_sorted_vec().into_iter().map(|(departure_utc, _, trip_id, index)| {
+            let trip = trips[trip_id];
+            let stop_time = &self.stop_times[index];
+            Departure {
+                trip_id: trip.trip_id.clone(),
+                route_id: trip.route_id.clone(),
+                headsign: trip.headsign.clone(),
+                stop_id: stop_time.stop_id.clone(),
+                service_date,
+                scheduled_time: stop_time.departure_time.clone(),
+                departure_utc,
+            }
+        }).collect())
     }
 }
 
@@ -966,6 +974,45 @@ mod tests {
                 .collect::<Vec<_>>(),
             oracle
         );
+    }
+
+    #[test]
+    fn bounded_selection_preserves_time_sequence_trip_and_input_ties() {
+        let mut schedule = synthetic_gtfs_feed_with_holiday_and_dst();
+        schedule.stop_times = vec![
+            stop_time("holiday-4", "stop-a", "09:00:00", 1),
+            stop_time("holiday-2", "stop-a", "07:05:00", 1),
+            stop_time("holiday-1", "stop-a", "07:05:00", 2),
+            stop_time("holiday-1", "stop-a", "7:05:00", 2),
+            stop_time("holiday-1", "stop-a", "07:05:00", 1),
+            stop_time("holiday-3", "stop-a", "06:00:00", 4),
+        ];
+        let service_day = date("2024-07-04");
+        let expected = [
+            ("holiday-3", "06:00:00"),
+            ("holiday-1", "07:05:00"),
+            ("holiday-2", "07:05:00"),
+            ("holiday-1", "07:05:00"),
+            ("holiday-1", "7:05:00"),
+            ("holiday-4", "09:00:00"),
+        ];
+        for limit in [0, 1, 4, expected.len(), usize::MAX] {
+            let rows = schedule.next_departures("stop-a", service_day, limit).unwrap();
+            let actual: Vec<_> = rows.iter().map(|row| {
+                (row.trip_id.as_str(), row.scheduled_time.as_str())
+            }).collect();
+            assert_eq!(actual, expected[..limit.min(expected.len())]);
+        }
+    }
+
+    #[test]
+    fn a_full_departure_limit_does_not_hide_a_late_input_error() {
+        let mut schedule = synthetic_gtfs_feed_with_holiday_and_dst();
+        schedule.stop_times.push(stop_time("holiday-1", "stop-a", "bad-time", 99));
+        assert!(matches!(
+            schedule.next_departures("stop-a", date("2024-07-04"), 1),
+            Err(ScheduleError::InvalidDepartureTime(time)) if time == "bad-time"
+        ));
     }
 
     #[test]
