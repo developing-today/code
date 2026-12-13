@@ -37,6 +37,12 @@ export function showFeed({element, url, render, showFailure, isEditing}) {
 }
 ```
 
+The watch also exposes `invalidate()`. Call it on a change hint from a
+WebSocket, local replica or tab switch. An idle watcher advances its deadline.
+A busy watcher schedules one follow-up. Hints cannot bypass Retry-After or
+start reads more often than once per second for intervals longer than that.
+The timer remains a fallback when events are unavailable.
+
 Call `beforeEdit()` before an explicit action. It cancels an active read and
 delays the next automatic read by one normal interval. Use `disconnect()`
 or the returned watch's `stop()` on route, viewer or resource changes.

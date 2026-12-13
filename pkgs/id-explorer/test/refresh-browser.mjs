@@ -93,9 +93,12 @@ try {
   await page.evaluate(()=>{
     const node=document.createElement("id-discussion");
     node.setAttribute("target","id:app/notes");
+    node.hidden=true;
     document.querySelector("main").append(node);
   });
-  await step(100);
+  assert.equal((await step(100)).active,0);
+  await rooms.first().evaluate(el=>{ el.hidden=false; });
+  assert.equal((await step(100)).active,1);
   await page.evaluate(()=>window.release());
   assert.equal((await step(36500)).active,1);
   const input=rooms.locator("textarea").first();

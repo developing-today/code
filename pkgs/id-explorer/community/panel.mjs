@@ -774,6 +774,17 @@ function mount(room,embed) {
     read:reader=>load(null,false,reader),
     onError:error=>{ if (canRead()) status.textContent = readError = error.message; },
   });
+  if (embed && host.parentElement) {
+    // A tab switch in the host app can reveal an initially hidden room.
+    // Keep the draft and viewer attached while its pane is hidden.
+    const pane = host.parentElement;
+    const visibility = new MutationObserver(()=>{
+      if (pane.hidden) updates.defer();
+      else updates.invalidate();
+    });
+    visibility.observe(pane,{attributes:true,attributeFilter:["hidden"]});
+    signal.addEventListener("abort",()=>visibility.disconnect(),{once:true});
+  }
 }
 
 // Importing this module from an embedded app never mounts a second room.

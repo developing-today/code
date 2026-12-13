@@ -92,6 +92,9 @@ export function createReadPool({
   function wakeAt(job) {
     return now()+jitter(Math.min(job.interval,5000));
   }
+  function soon(job) {
+    return Math.max(now(),job.lastStart+Math.min(1000,job.interval));
+  }
   async function run(job) {
     const controller = new AbortController();
     job.active = controller;
@@ -99,6 +102,7 @@ export function createReadPool({
     let timedOut = false, watchdog;
     try {
       if (!job.enabled()) { totals.skipped++; return; }
+      job.lastStart = now();
       totals.started++;
       totals.peak = Math.max(totals.peak,running);
       watchdog = schedule(()=>{
@@ -128,13 +132,13 @@ export function createReadPool({
       if (watchdog !== undefined) clear(watchdog);
       running--;
       job.active = null;
-      enqueue(job,job.waking ? wakeAt(job) : later(job));
-      job.waking = false;
+      enqueue(job,job.waking ? wakeAt(job) : job.dirty ? soon(job) : later(job));
+      job.waking = job.dirty = false;
       arm();
     }
   }
   function cancel(job) {
-    job.waking = false;
+    job.waking = job.dirty = false;
     if (job.active && !job.active.signal.aborted) {
       totals.cancelled++;
       job.active.abort();
@@ -146,7 +150,7 @@ export function createReadPool({
         ![timeout,interval].every(n=>Number.isSafeInteger(n) && n>=1 && n<=maxWait))
       throw new TypeError("Provide a reader and positive timer durations in milliseconds");
     if (jobs.size >= capacity) throw new RangeError("Read pool is full");
-    const job = {read,apply,interval,enabled,onError,timeout,failures:0,notBefore:0,index:-1};
+    const job = {read,apply,interval,enabled,onError,timeout,failures:0,notBefore:0,lastStart:-Infinity,index:-1};
     function stop() {
       if (!jobs.delete(job)) return;
       signal?.removeEventListener("abort",stop);
@@ -165,7 +169,17 @@ export function createReadPool({
       enqueue(job,immediate ? now() : later(job));
       arm();
     }
-    return {stop,defer};
+    // Coalesce hints from a transport, component or another local process.
+    // One active read and at most one follow-up, respecting Retry-After.
+    function invalidate() {
+      if (!jobs.has(job) || paused) return;
+      if (job.active) job.dirty = true;
+      else {
+        const at = Math.max(job.notBefore,soon(job));
+        if (at < job.at) { enqueue(job,at); arm(); }
+      }
+    }
+    return {stop,defer,invalidate};
   }
   function pause(value) {
     if (paused === value) return;

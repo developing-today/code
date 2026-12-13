@@ -194,3 +194,30 @@ test("proxy overload keeps the retry hint even without JSON",async()=>{
   }
   await assert.rejects(readJson(new Response("invalid")),SyntaxError);
 });
+
+test("event bursts request one follow-up and never bypass backoff or disposal",async()=>{
+  const c=clock(),pool=createReadPool({...c,random:()=>0});
+  const starts=[];
+  let release;
+  const sub=pool.watch({interval:30000,read(){
+    starts.push(c.now());
+    if (starts.length===1) return new Promise(r=>{ release=r; });
+    if (starts.length===2) throw Object.assign(Error("busy"),{retryAfterMs:120000});
+  }});
+  const burst=()=>{ for(let i=0;i<10000;i++) sub.invalidate(); };
+  burst();
+  await c.advance(10);
+  burst();
+  release();
+  await c.advance(989);
+  assert.deepEqual(starts,[0]);
+  await c.advance(1);
+  burst();
+  await c.advance(119999);
+  assert.deepEqual(starts,[0,1000]);
+  await c.advance(1);
+  assert.deepEqual(starts,[0,1000,121000]);
+  sub.stop();
+  burst();
+  assert.equal(c.size(),0);
+});
