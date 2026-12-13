@@ -75,6 +75,7 @@ pub mod merge;
 pub mod passkeys;
 pub mod ratelimit;
 pub mod registry;
+pub mod rfc9221;
 pub mod saml;
 pub mod session;
 pub mod signing;
