@@ -217,6 +217,20 @@ out="$("$TOOL" --report --stage-dir "$WORK/empty-stage" --bin-dir "$WORK/empty" 
 rc=$?
 check "report-pending-stage-missing" "binary=bws pin=1.2.3 running=none status=missing pending=none pending_status=missing" "$out" "$rc"
 
+# A stage may contain an executable whose version probe fails or is unknown.
+# It remains visible as unreadable, never as a pending candidate.
+mkdir -p "$WORK/unreadable-stage"
+cat >"$WORK/unreadable-stage/bws" <<'SH'
+#!/bin/sh
+echo 'bws version unavailable'
+exit 1
+SH
+chmod +x "$WORK/unreadable-stage/bws"
+printf '%s\tbws\n' "$(sha256sum "$WORK/unreadable-stage/bws" | awk '{print $1}')" >"$WORK/unreadable-stage/.pinned-binaries.sha256"
+out="$("$TOOL" --report --stage-dir "$WORK/unreadable-stage" --bin-dir "$WORK/empty" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check "report-pending-stage-unreadable" "binary=bws pin=1.2.3 running=none status=missing pending=none pending_status=unreadable" "$out" "$rc"
+
 # A bad artifact leaves no partial stage directory.
 sed "s/$BWS_SHA/$(printf '%064d' 0)/" "$WORK/stage.tsv" >"$WORK/bad-stage.tsv"
 FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" "$TOOL" --stage --stage-dir "$WORK/bad-staged" --table "$WORK/bad-stage.tsv" >/dev/null 2>&1
