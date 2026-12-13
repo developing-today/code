@@ -46,7 +46,7 @@ class LaneEventCoverageTests(unittest.TestCase):
 
     def test_report_is_aggregate_only_and_uses_select_queries(self):
         calls = []
-        d1_values = {"private-d1-only", "private-shared"}
+        d1_values = {"private-d1-only", "private-other-event", "private-shared"}
         turso_values = {"private-shared"}
         event_values = {
             ("private-d1-only", "claimed"),
@@ -79,9 +79,9 @@ class LaneEventCoverageTests(unittest.TestCase):
         self.assertEqual(
             report["event_coverage"],
             {
-                "d1_only": 1,
+                "d1_only": 2,
                 "claimed_event_seen": 1,
-                "other_event_only": 0,
+                "other_event_only": 1,
                 "no_lane_event_seen": 0,
             },
         )
