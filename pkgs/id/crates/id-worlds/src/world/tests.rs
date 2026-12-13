@@ -5693,7 +5693,8 @@ mod tests {
 
     #[test]
     fn restore_rejects_admin_history_over_the_stable_event_bound() {
-        let core = WorldCore::new("admin-history-event-bound", WorldLimits::default()).unwrap();
+        let mut core = WorldCore::new("admin-history-event-bound", WorldLimits::default()).unwrap();
+        core.active_module_hash = Some("h".to_owned());
         let mut checkpoint = core.checkpoint_entries("snapshot".to_owned()).unwrap();
         if let Some(JournalEntry::Checkpoint { admin_history, .. }) = checkpoint.last_mut() {
             *admin_history = Some(JournalAdminHistory {
