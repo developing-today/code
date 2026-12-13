@@ -670,6 +670,9 @@ describe("world page offline read model (#10927)", () => {
     first.deliver(granted(allowed.requestId, 1));
     expect(results.textContent).toBe("small: ready");
 
+    q<HTMLInputElement>("[data-world-working-set-ids]").value = "small";
+    q<HTMLInputElement>("[data-world-working-set-max-objects]").value = "1";
+    q<HTMLInputElement>("[data-world-working-set-max-bytes]").value = "64";
     plan.click();
     const current = first.sent("selected_records").at(-1)!;
     expect(current.requestId).not.toBe(allowed.requestId);
