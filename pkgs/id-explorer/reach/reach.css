@@ -299,3 +299,169 @@ canvas { display: block; touch-action: none; cursor: crosshair; }
   .advice { font-size: .8rem; padding-block: 5px 0; }
   #guide { display: none; }
 }
+
+
+/* Last Rescue • game controls stay under the chart on phones */
+#backRescue {display:inline-block;color:var(--mint);font-weight:650;margin-bottom:10px}
+body.campaign {
+  background:radial-gradient(ellipse at 22% -20%,#144e65,transparent 65%),
+    radial-gradient(ellipse at 96% 98%,#1a334a,transparent 65%),#081728;
+  padding:max(15px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));
+}
+#rescue {
+  --edge:#386279;--paper:#fef5dc;--aqua:#83eedf;--yellow:#ffd065;
+  --face:#194059;--shadow:#081724;
+  margin:auto;width:min(100%,1120px,calc(110dvh + 166px));
+  font:500 15px/1.28 "Trebuchet MS","DejaVu Sans",sans-serif;
+  font-variant-numeric:tabular-nums;color:var(--paper);
+}
+.r-head,.r-brand,.r-head nav,.r-mast,.r-island,.r-points,.r-radio,.r-objective,
+#crewList,#crewList button,.r-gauges,.r-buttons,#hiLine,#rescue .endButtons,#rescue .statLine {
+  display:flex;align-items:center;justify-content:space-between;
+}
+#rescue h1,#rescue h2 {font-family:inherit;line-height:.98;font-weight:1000;letter-spacing:-.055em}
+#rescue h1 {font-style:italic;text-transform:uppercase;font-size:clamp(22px,3vw,35px);text-shadow:1px 3px #021e2c}
+#rescue em {color:var(--yellow)}
+.r-head {margin:0 0 18px}
+.r-head nav,.r-brand,.r-island,.r-points {gap:10px}
+.r-brand svg {width:57px;transform:rotate(-12deg);filter:drop-shadow(0 4px 0 #091d2c)}
+.r-brand small,.r-kicker {
+  display:block;font-size:11px;text-transform:uppercase;letter-spacing:.25em;
+  color:var(--aqua);font-weight:900;margin:0 0 3px 2px;
+}
+#rescue button,#rescue nav a {
+  user-select:none;min-height:42px;min-width:42px;
+  display:flex;align-items:center;justify-content:center;gap:6px;
+  text-decoration:none;color:var(--paper);border:1px solid #54829a;
+  border-radius:12px;background:linear-gradient(#255574,#193d57);
+  box-shadow:0 4px 0 var(--shadow),inset 0 1px #ffffff18;
+  padding:6px 12px;font-weight:800;transition:transform .1s;
+}
+#rescue button:disabled {opacity:.45}
+#rescue nav a {font-size:13px}
+#rescue nav button {padding:0;font-size:19px}
+#rescue nav span {color:var(--aqua)}
+#soundToggle svg {width:21px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round}
+#soundToggle[aria-pressed=true] .soundOff,#soundToggle[aria-pressed=false] .soundOn {display:none}
+.r-game {display:grid;grid-template-columns:minmax(0,1fr) clamp(288px,29vw,344px);gap:18px;align-items:stretch}
+.r-deck,.r-console {
+  overflow:hidden;border-radius:22px;background:#102a40;
+  border:1px solid var(--edge);box-shadow:0 6px 0 #041526,0 14px 35px #00102052;
+}
+.r-mast,.r-radio {padding:12px 16px;gap:10px;background:#122f44}
+.r-island {font-size:17px}
+#legN {font-size:12px;font-weight:900;border-radius:7px;background:#245269;color:#9bf3e7;padding:4px 9px}
+.r-points {font-size:18px;gap:5px;color:#ffe0a7}
+.r-points svg {width:19px}
+#chartBox {position:relative;background:#074860;isolation:isolate}
+#chartBox:after {content:"";position:absolute;pointer-events:none;inset:0;box-shadow:inset 0 0 25px #00172959,inset 0 1px #7ef6ed70;}
+#rescueBoard {width:100%;height:auto;display:block;aspect-ratio:11/9;touch-action:manipulation;cursor:pointer}
+.r-radio {justify-content:flex-start;min-height:58px;background:#102a40;color:#9cf0e2;font-size:14px;font-weight:700}
+.r-radio.warn {color:#ffb18c}
+.radio-icon {display:flex;align-items:center;gap:2px;width:18px;flex-shrink:0}
+.radio-icon i {width:3px;height:7px;background:currentColor;border-radius:2px}
+.radio-icon i:nth-child(2) {height:17px}
+.radio-icon i:nth-child(3) {height:12px}
+.r-console {background:linear-gradient(#14344b,#0e263d);display:flex;flex-direction:column;justify-content:space-between;gap:18px;padding:21px}
+.r-objective small {font-size:16px;font-weight:850;letter-spacing:-.03em}
+#aboard {color:var(--aqua);white-space:nowrap;font-size:13px}
+#crewList {gap:7px}
+#crewList button {padding:10px 0;flex:1;flex-direction:column;gap:1px;border-color:#315e72;background:#0e2538}
+#crewList button.safe {background:#164946;color:var(--aqua);border-color:#52a892;opacity:1}
+#crewList canvas {width:min(100%,59px);aspect-ratio:1;image-rendering:pixelated}
+#crewList small {display:block;color:var(--aqua);font-size:11px;margin-top:3px}
+.r-gauges {gap:12px;border-block:1px solid var(--edge);padding:16px 0}
+.r-gauges div {text-align:center;min-width:21%;font-size:21px;font-weight:900}
+.r-gauges div>span:first-child {display:block;color:#b2cbd8;font-size:11px;text-transform:uppercase;letter-spacing:.12em}
+#rTank {display:grid;grid-template-columns:1fr auto;gap:3px 5px;align-items:center;flex:1;text-align:left}
+#rFuel {color:var(--yellow)}
+#fuelTrack {grid-column:1/3;background:#051c2b;border-radius:3px;height:8px;overflow:hidden}
+#fuelTrack:before {content:"";display:block;background:repeating-linear-gradient(90deg,var(--yellow) 0 9px,#0e263d 9px 11px);height:100%;width:var(--remaining);transition:width .16s}
+#rTank.low {--yellow:#ff866f}
+#hearts {font-size:17px;line-height:1.55;letter-spacing:1px;color:#ff7872;white-space:nowrap}
+#rJumps {color:var(--aqua)}
+.r-buttons {gap:12px;justify-content:center}
+.r-pad {display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:6px;width:57%}
+#rescue .r-pad button {padding:0;min-width:0;width:100%;aspect-ratio:1}
+.r-pad button svg {width:63%}
+.r-pad [data-sail=w] {grid-area:1/2}
+.r-pad [data-sail=a] {grid-area:2/1}
+.r-pad [data-sail=d] {grid-area:2/3}
+.r-pad [data-sail=s] {grid-area:3/2}
+#rescue #rWait {grid-area:2/2;border-radius:50%;font-size:12px;background:#0b2436}
+.r-actions {flex:1;display:grid;gap:9px}
+#rescue .r-actions button {font-size:14px;padding:6px 3px;min-height:44px}
+#rescue #rJump,#rescue .primary {color:#152638;background:linear-gradient(#ffe596,#ffbd50);border-color:#ffe2a1;box-shadow:0 4px 0 #ac6327}
+#rescue #rJump[aria-pressed=true],#rescue #rDock.ready {background:#80f0d9;color:#092c3a;box-shadow:0 4px 0 #387974}
+#rJump svg {width:20px}
+#hiLine {font-size:12px;color:#9ebdce;font-weight:700}
+#hiLine strong {color:var(--yellow)}
+#rescue #logbook {min-height:30px;background:none;box-shadow:none;border:0;color:var(--aqua);padding:2px;text-decoration:underline}
+#rescue button:active:not(:disabled) {transform:translateY(3px);box-shadow:none}
+@media (hover:hover) {
+  #rescue button:hover:not(:disabled),#rescue nav a:hover {filter:brightness(1.22)}
+}
+#rescueDialog {
+  margin:auto;color:var(--paper);padding:24px;max-width:min(425px,94vw);width:100%;max-height:90dvh;
+  background:linear-gradient(165deg,#1b475e,#10283f 70%);border:2px solid #55869a;border-radius:23px;
+  box-shadow:0 12px 55px #010b1cba;overscroll-behavior:contain;
+}
+#rescueDialog::backdrop {background:#020e21b8;backdrop-filter:blur(3px)}
+#rescueDialog h2 {font-size:30px;margin:9px 0 17px}
+#rescueDialog p {line-height:1.46;font-size:14px;color:#d2e4ea;margin:12px 0}
+#rescueDialog b {color:var(--yellow)}
+#rescueDialog button {width:100%;margin-top:12px}
+#rescueDialog .perk {justify-content:flex-start;text-align:left;padding:12px}
+#rescueDialog .perk strong {display:block;color:var(--aqua)}
+#rescueDialog .perk small {font-weight:500;color:#d4e1ed}
+#rescueDialog .statLine {margin:8px 0;font-size:14px}
+#rescueDialog .endButtons {gap:10px}
+#rescueDialog .rescueStrip {display:flex;justify-content:center;margin-bottom:12px}
+#rescueDialog .rescueStrip canvas {width:75px;height:75px}
+#rescueDialog .quiet {background:#122d45;border:1px solid #43718b;color:#c0e3e9}
+#rescueDialog ol {padding-left:24px}
+#rescueDialog li {padding:8px;font-size:14px;border-bottom:1px solid #487283}
+@media(max-width:945px) {
+  .r-console {padding:14px;gap:12px}
+  .r-game {gap:10px}
+  .r-gauges {padding:10px 0}
+}
+@media(max-width:820px) {
+  body.campaign {padding:10px max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+  #rescue {max-width:535px}
+  .r-head {margin-bottom:11px}
+  .r-brand {gap:5px}
+  .r-brand svg {width:40px}
+  .r-head nav {gap:5px}
+  .r-brand small {font-size:9px;letter-spacing:.17em}
+  #rescue h1 {font-size:clamp(17px,4.95vw,24px)}
+  #rescue nav button,#rescue nav a {min-height:38px;min-width:36px;border-radius:10px}
+  #rescue nav a {padding:5px;font-size:11px;gap:3px}
+  .r-game {display:flex;flex-direction:column;gap:10px}
+  .r-deck,.r-console {border-radius:16px}
+  .r-island {font-size:14px;gap:7px}
+  .r-mast {padding:7px 11px}
+  .r-radio {font-size:12px;padding:6px 10px;min-height:45px;gap:8px}
+  .r-console {gap:9px;padding:11px 12px 4px}
+  .r-objective small {font-size:15px}
+  #crewList button {flex-direction:row;justify-content:center;gap:3px;padding:4px 0;font-size:13px}
+  #crewList small {font-size:10px;margin:0}
+  #crewList canvas {width:36px}
+  .r-gauges {padding:5px 0}
+  #rTank {max-width:46%}
+  .r-gauges div {font-size:17px}
+  .r-gauges div>span:first-child {font-size:10px}
+  #hearts {font-size:16px;line-height:1.36}
+  .r-buttons {gap:16px}
+  .r-pad {width:min(54%,160px);gap:5px}
+  #rescue .r-pad button {max-height:50px}
+  .r-actions {max-width:170px;gap:8px}
+  #hiLine {font-size:11px}
+}
+@media(max-width:370px) {
+  .r-brand svg {width:30px}
+  #rescue nav a span {display:none}
+  #rescue nav a {font-size:10px}
+  #crewList canvas {width:30px}
+  #crewList small {font-size:9px}
+}

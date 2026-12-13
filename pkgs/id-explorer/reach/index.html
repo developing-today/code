@@ -4,11 +4,67 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#14132b">
-    <title>Aurora Reach · ID</title>
+    <title>Last Rescue · Aurora Reach</title>
     <link rel="stylesheet" href="./reach.css">
     <script type="module" src="./app.mjs"></script>
   </head>
-  <body>
+  <body class="campaign">
+    <section id="rescue" aria-label="Last Rescue campaign">
+  <div class="r-head">
+    <div class="r-brand">
+      <svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="29" r="24" fill="none" stroke="#d9aa65" stroke-width="2"/><g fill="none" stroke-width="11" transform="rotate(22.5 28 28)"><circle cx="28" cy="29" r="19" stroke="#0b1625"/><circle cx="28" cy="27" r="19" stroke="#fff0c5"/><circle cx="28" cy="27" r="19" stroke="#ff663e" stroke-dasharray="15 14.85"/></g><path fill="#ffcb45" d="m28 18 2.5 6.3 6.5.4-5 4.4 1.7 6.3-5.7-3.6-5.7 3.6 1.7-6.3-5-4.4 6.5-.4z"/></svg>
+      <div><small>Aurora Reach</small><h1>Last <em>Rescue</em></h1></div>
+    </div>
+    <nav>
+      <a id="toOcean" href="#free" title="Online ocean and Iroh crews">Free sail <span>↗</span></a>
+      <button id="soundToggle" type="button" aria-pressed="false" aria-label="Sound" title="Sound">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3Z" fill="currentColor"/><path class="soundOn" d="M16 8q3 4 0 8m3-11q5 7 0 14"/><path class="soundOff" d="m16 9 6 6m0-6-6 6"/></svg>
+      </button>
+      <button id="rulesOpen" type="button" aria-label="How to play and voyage settings" title="How to play">?</button>
+    </nav>
+  </div>
+  <div class="r-game">
+    <div class="r-deck">
+      <div class="r-mast">
+        <div class="r-island"><span id="legN">1 / 3</span><b id="legName">Sunbreak Bay</b></div>
+        <span class="r-points"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="#ffcd48" d="M10 0l3 6.5 7 .75-5.2 5 1.4 7-6.2-3.6-6.2 3.6 1.4-7-5.2-5 7-.75z"/></svg> <strong id="rScore">0</strong></span>
+      </div>
+      <div id="chartBox"><canvas id="rescueBoard" tabindex="0" role="img" aria-label="Rescue route. Select a destination or steer with arrows."></canvas></div>
+      <div class="r-radio" role="status"><span class="radio-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span id="dispatch">Opening the lifeboat station…</span></div>
+    </div>
+    <div class="r-console">
+      <div class="r-objective"><small id="objective">Pick up two. Return home.</small><b id="aboard">0 / 3</b></div>
+      <div id="crewList">
+        <button data-find="fox"><canvas height="68" width="68" aria-hidden="true"></canvas><span><b>Pip</b><small>+2 jumps</small></span></button>
+        <button data-find="rabbit"><canvas height="68" width="68" aria-hidden="true"></canvas><span><b>Rue</b><small>+4 fuel</small></span></button>
+        <button data-find="bear"><canvas height="68" width="68" aria-hidden="true"></canvas><span><b>Bo</b><small>+1 hull</small></span></button>
+      </div>
+      <div class="r-gauges">
+        <div id="rTank"><span>Fuel</span><strong id="rFuel">—</strong><span id="fuelTrack"></span></div>
+        <div><span>Hull</span><span id="hearts"></span></div>
+        <div><span>Jumps</span><strong id="rJumps">—</strong></div>
+      </div>
+      <div class="r-buttons">
+        <div class="r-pad" aria-label="Steer">
+          <button data-sail="w" aria-label="North"><svg viewBox="0 0 28 28" aria-hidden="true"><path transform="rotate(0,14,14)" fill="currentColor" d="M14 3 26 22 14 18 2 22z"/></svg></button>
+          <button data-sail="d" aria-label="East"><svg viewBox="0 0 28 28" aria-hidden="true"><path transform="rotate(90,14,14)" fill="currentColor" d="M14 3 26 22 14 18 2 22z"/></svg></button>
+          <button data-sail="s" aria-label="South"><svg viewBox="0 0 28 28" aria-hidden="true"><path transform="rotate(180,14,14)" fill="currentColor" d="M14 3 26 22 14 18 2 22z"/></svg></button>
+          <button data-sail="a" aria-label="West"><svg viewBox="0 0 28 28" aria-hidden="true"><path transform="rotate(270,14,14)" fill="currentColor" d="M14 3 26 22 14 18 2 22z"/></svg></button>
+          <button id="rWait" title="Wait one turn (.)">Wait</button>
+        </div>
+        <div class="r-actions">
+          <button id="rJump" aria-pressed="false" title="Select a direction to jump two spaces"><svg viewBox="0 0 24 24"><path d="m3 16 9-6 9 6M3 9l9-6 9 6" stroke="currentColor" stroke-width="3" fill="none"/></svg><span>Jump</span></button>
+          <button id="rDock" title="Plot a course to the lighthouse"><span>⚓</span> Home</button>
+          <button id="rescueUndo" title="Rewind one turn (Z)">↶ Undo</button>
+        </div>
+      </div>
+      <div id="hiLine"><span>Best <strong id="rBest">—</strong></span><button id="logbook">Logbook</button></div>
+    </div>
+  </div>
+  <dialog id="rescueDialog" aria-labelledby="rescueTitle"></dialog>
+</section>
+    <div id="sailing" hidden>
+    <a href="#rescue" id="backRescue">‹ Last Rescue</a>
     <header>
       <div class="brand">
         <svg class="crest" viewBox="0 0 60 60" aria-hidden="true">
@@ -132,5 +188,6 @@
         <p id="guide">Tap the sea or chart to set a course. Hold the arrows or use WASD to sail.</p>
       </div>
     </main>
+    </div>
   </body>
 </html>
