@@ -122,6 +122,8 @@ export default {
           feedPage: { max:50, cursors:["before","after"], signedIn:["mine"] },
           roomQueries: ["topics", "thread", "before", "after", "limit", "details", "target", "category", "images", "quoting"],
           formats: ["id.graph-pack/v1", "id.graph-pack/v2"],
+          activity: { schema:"id.public-action/v1", queries:["pull","actionsFor","verb","activity"] },
+          modules: { embed:"/try/community/embed.mjs", objects:"/try/community/objects.mjs", replica:"/try/community/replica.mjs" },
           publication: "launchpad-session",
         },
         { headers: { "Access-Control-Allow-Origin": "*" } },
@@ -138,6 +140,10 @@ export default {
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
+      }
+      if (url.pathname === "/try/haven/api") {
+        const view = request.headers.get("x-haven-view");
+        if (view && view.length <= 96) headers.set("x-haven-view", view);
       }
       if ((url.pathname === "/try/realms/api" || url.pathname === "/try/haven/api") && request.method === "GET") {
         const tag = request.headers.get("if-none-match");
@@ -208,7 +214,7 @@ export default {
         rewrite.on("#midway", {
           element(el) {
             el.prepend(
-              '<a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms ↗</a>',
+              '<a href="/try/realms/hollow.html">Play Bell Hollow</a><a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms ↗</a>',
               { html: true },
             );
           },
@@ -228,10 +234,17 @@ export default {
         ["reach", "#crew .settings"], ["tables", "header"], ["signal", "header"],
         ["realms", "footer"], ["haven", "footer"], ["crew", "footer"],
       ]).get(room);
+      if ((discussionHost || room === "store") && !hasOverride(url.searchParams))
+        rewrite.on("body", {
+          element(el) {
+            el.setAttribute("data-graph-room",room);
+            el.append('<script type="module" src="/try/community/dock.mjs"></script>', { html:true });
+          },
+        });
       if (discussionHost && !hasOverride(url.searchParams)) {
         rewrite.on(discussionHost, {
           element(el) {
-            el.append('<a target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
+            el.append('<a data-discuss-app target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
               room + '">Discuss this app ↗</a>', { html: true });
           },
         });

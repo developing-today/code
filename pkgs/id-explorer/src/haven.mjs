@@ -52,8 +52,10 @@ export async function routeHaven(request,store,actor) {
   } else if (request.method!=="GET") return reply({error:"Use GET or POST."},405);
   const tag=order ? null : request.headers.get("if-none-match");
   const validator=tag && tag.length<=128 ? tag : null;
+  const hint=request.headers.get("x-haven-view");
+  const base=hint && hint.length<=96 ? hint : null;
   return store.get(dockId(store,n)).fetch("https://dock.internal"+internal+n,{
-    method:"POST", body:JSON.stringify({id,order,validator}),
+    method:"POST", body:JSON.stringify({id,order,validator,base}),
   });
 }
 
@@ -232,7 +234,19 @@ function publicView(s,now) {
   };
 }
 
-export function dockFrame(storage,owner,order,now,validator=null) {
+// Gathering only changes private balances and activity. Reuse the public
+// projection when the resident was already recent and no badge expired.
+// Keep the old deadline conservatively. Any other commit builds a new view.
+function afterGather(previous,state,owner,now) {
+  const view=previous?.view;
+  if (!view || view.body.version+1!==state.version || now<view.since || now>=view.expires)
+    return null;
+  const prior=previous.owners.get(owner);
+  if (!prior || now>=prior.active+5*interval) return null;
+  return {...view,body:{...view.body,version:state.version}};
+}
+
+export function dockFrame(storage,owner,order,now,validator=null,base=null) {
   let entry=docks.get(storage);
   const sql=storage.sql;
   if (!entry) sql.exec("CREATE TABLE IF NOT EXISTS haven (id INTEGER PRIMARY KEY, body TEXT NOT NULL)");
@@ -266,7 +280,8 @@ export function dockFrame(storage,owner,order,now,validator=null) {
       docks.delete(storage);
       throw error;
     }
-    entry={state,owners:new Map(state.members.map(p=>[p.owner,p]))};
+    const view=order?.op==="gather" ? afterGather(entry,state,owner,now) : null;
+    entry={state,view,owners:new Map(state.members.map(p=>[p.owner,p]))};
     docks.set(storage,entry);
   }
   // A clock change can expire activity badges without a write. Private
@@ -284,9 +299,14 @@ export function dockFrame(storage,owner,order,now,validator=null) {
       refill:energy<reserve ? Math.ceil((copy.at+interval-now)/1000) : 0};
   }
   const seat=me ? [me.id,me.energy,me.refill].join("-") : owner ? "visitor" : "guest";
-  const etag='W/"haven-'+nonce+'-'+seat+'"';
-  const headers={"etag":etag,"cache-control":"private, no-store","x-content-type-options":"nosniff"};
+  // A view hint only omits a roster the caller already has. It never
+  // authorizes an action or substitutes for the current private projection.
+  const view=nonce+"-"+(me?.id ?? seat);
+  const etag='W/"haven-'+nonce+'-'+body.version+'-'+seat+'"';
+  const headers={"etag":etag,"x-haven-view":view,"cache-control":"private, no-store","x-content-type-options":"nosniff"};
   if (!order && validator===etag) return new Response(null,{status:304,headers});
+  if (base===view)
+    return Response.json({reuse:view,version:body.version,signedIn:!!owner,me},{headers});
   return Response.json({...body,signedIn:!!owner,me},{headers});
 }
 
@@ -294,6 +314,6 @@ export async function serveHaven(state,store,request) {
   const n=dockNumber(new URL(request.url).pathname.slice(internal.length));
   if (!n || state.id.toString()!==dockId(store,n).toString())
     return reply({error:"Unknown dock."},404);
-  const {id,order,validator}=await request.json();
-  return dockFrame(state.storage,id,order,Date.now(),validator);
+  const {id,order,validator,base}=await request.json();
+  return dockFrame(state.storage,id,order,Date.now(),validator,base);
 }

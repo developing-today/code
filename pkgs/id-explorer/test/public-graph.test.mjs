@@ -6,7 +6,8 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 
-import { descriptor, digest, pack } from "../graph/pack.mjs";
+import { actionsFor, publishAction, pullBytes, pullObject, referencePack } from "../community/objects.mjs";
+import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { adjacencyQuery, feedQuery, readFeed } from "../src/graph.mjs";
 
 const require = createRequire(import.meta.url);
@@ -492,4 +493,67 @@ test("public comments, quotes and pictures preserve source and object across app
   assert.equal((await query({id,images:1})).status,400);
   assert.equal((await query({room:"chat",images:0})).status,400);
   assert.equal((await mf.dispatchFetch(api+"?category=maps&category=tips")).status,400);
+});
+
+test("oracle: authenticated action → typed references → content, no unverified claims",async t=>{
+  const mf=await worker(t);
+  const {actor,cookie}=await signIn(mf);
+  const send=(path,options={})=>mf.dispatchFetch(new URL(path,origin).href,{
+    method:options.method,body:options.body,headers:{
+      ...options.headers,...(options.method==="POST"?{origin,cookie}:{}),
+    },
+  });
+  const opts={send};
+  const get=async params=>(await ok(send("/try/graph/api?"+new URLSearchParams(params)))).json();
+  const base={viewer:actor,room:"links",target:"id:app/orchard",category:"fruit",
+    nonce:crypto.randomUUID(),text:"Picked a pear",verb:"app.orchard.harvest"};
+  const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const upload=await publishAction({...base,imageData:"data:image/png;base64,"+png},opts);
+  assert.equal((await publishAction({...base,image:upload.image},opts)).action,upload.action);
+  assert.equal((await get({id:upload.id,details:1})).action,upload.action);
+  const record=await pullObject(upload.action,opts);
+  assert.equal(record.text,base.text);
+  assert.equal(record.action.value.actor,actor);
+  assert.equal(record.action.value.verb,base.verb);
+  assert.equal(record.image.id,upload.image);
+  assert.equal(record.image.bytes,undefined);
+  const offline=unpack(referencePack(record));
+  assert.equal(offline.blobs.size,0);
+  for (const ref of [record,record.action,...record.refs,...record.edges])
+    assert.deepEqual(offline.objects.get(ref.id),ref.object);
+  assert.deepEqual((await get({node:upload.action})).items.map(x=>x.object.relation),["publishes"]);
+  assert.deepEqual((await get({node:upload.id,direction:"in",activity:1})).items.map(x=>x.object.from),[upload.action]);
+  for(const edge of record.edges) assert.deepEqual((await get({id:edge.id})).object,edge.object);
+  const withPixels=await pullObject(upload.id,{send,images:true});
+  assert.equal(Buffer.from(withPixels.image.bytes).toString("base64"),png);
+  assert.deepEqual(await pullBytes(upload.image,opts),withPixels.image.bytes);
+  const body=JSON.parse(new TextDecoder().decode(await pullBytes(upload.action,opts)));
+  assert.deepEqual(body,record.action.value);
+  const again=await publishAction({...base,refs:[upload.image],replyTo:upload.id},opts);
+  assert.notEqual(again.action,upload.action);
+  const page=await actionsFor(upload.image,{send,limit:1});
+  assert.equal(page.items[0].id,again.action);
+  assert.equal((await actionsFor(upload.image,{send,before:page.next})).items[0].id,upload.action);
+  const previous=(await actionsFor(upload.image,{send,before:page.next})).items[0].seq;
+  assert.deepEqual((await actionsFor(upload.image,{send,after:previous,verb:base.verb})).items.map(x=>x.id),[again.action]);
+  assert.deepEqual((await actionsFor(upload.image,{send,verb:"comment"})).items,[]);
+  assert.ok((await pullObject(again.id,opts)).edges.some(e=>e.object.relation==="reference"));
+  assert.equal((await get({room:"links",target:base.target,details:"1"})).items.length,2);
+  await assert.rejects(publishAction({...base,refs:[digest(new Uint8Array([9]))]},opts));
+  await assert.rejects(publishAction({...base,viewer:"wrong"},opts));
+  await assert.rejects(publishAction({...base,refs:[upload.id,upload.id]},opts));
+  await assert.rejects(publishAction({...base,verb:"reply"},opts));
+  await assert.rejects(pullObject(again.id,{send,guard:()=>false}),/disconnected/);
+  const wire=await get({pull:upload.id});
+  for (const corrupt of [p=>p.text+="!",p=>p.action.value.actor="anyone",
+      p=>p.edges.pop(),p=>p.refs[0].object.label="wrong",p=>p.image.id=upload.action]) {
+    const tampered=structuredClone(wire);
+    corrupt(tampered);
+    await assert.rejects(pullObject(upload.id,{send:()=>Response.json(tampered)}));
+  }
+  // An ordinary post also has an action, with no extra input from the app.
+  const simple=await ok(send("/try/graph/api",{method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({room:"chat",text:"Hello",nonce:crypto.randomUUID()})}));
+  const {id}=await simple.json();
+  assert.equal((await pullObject(id,opts)).action.value.verb,"post");
 });

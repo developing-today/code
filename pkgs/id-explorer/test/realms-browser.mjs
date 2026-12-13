@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { playHollow } from "./hollow-play.mjs";
 
 if (process.argv.length !== 2) throw new Error("Usage: node test/realms-browser.mjs");
 const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -530,6 +531,7 @@ try {
     args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
   });
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  await playHollow(browser,context,origin);
   await lantern(await context.newPage());
   await exercise(await context.newPage(), mf);
   console.log(JSON.stringify({
