@@ -2,7 +2,7 @@
 // lives outside the guest app. Its dedicated composer is the only write path.
 // App commands, local files, records and explicit peer targets never enter it.
 import { groupPanel } from "./circles.mjs";
-import { graphId, readContext } from "./discussion.mjs";
+import { graphId, readContext, normalizeTarget } from "./discussion.mjs";
 import { addLinks, attachments, enrich, filters as makeFilters, linkTools, preview, targetInfo } from "./linked.mjs";
 import { hasOverride } from "./target.mjs";
 
@@ -54,9 +54,11 @@ const validPost = /^content\/raw-blake3-256\.[0-9a-f]{64}$/;
 
 // Build share links from allowlisted fields. Never include local state,
 // destination settings or other query parameters from a containing app.
-export function conversationURL(room, id, forum = room === "forum") {
+export function conversationURL(room, id, forum = room === "forum", target) {
   if (!validRoom.test(room) || !validPost.test(id)) throw new Error("Invalid conversation.");
-  return "/try/player/?" + new URLSearchParams({app:forum ? "phpbb" : "irc",room,thread:id});
+  const params = new URLSearchParams({app:forum ? "phpbb" : "irc",room,thread:id});
+  if (room === "links" && target) params.set("target",normalizeTarget(target));
+  return "/try/player/?" + params;
 }
 
 async function request(room, filters, post) {
@@ -139,7 +141,9 @@ function mount(room) {
   const params = new URL(location.href).searchParams;
   const initial = params.get("thread");
   let target, quote, contextError;
-  if (primary) {
+  if (!primary && (params.has("target") || params.has("quote"))) {
+    contextError = "Open linked discussions in Chat or Forum.";
+  } else if (primary) {
     try { ({target,quote} = readContext(params,room)); }
     catch (error) { contextError = error.message; }
   }
@@ -209,7 +213,7 @@ function mount(room) {
     tools, heading, composer, status, list, older);
   if (subject) tools.before(subject);
   if (room !== "connections") tools.after(filter.box);
-  tools.before(linkTools(params.get("app") || document.body.dataset.graphRoom,forum));
+  tools.before(linkTools(params.get("app") || document.body.dataset.graphRoom || "everyday",forum));
   root.append(groupPanel());
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
 
@@ -249,6 +253,10 @@ function mount(room) {
       const url = new URL(location.href);
       if (thread === null) url.searchParams.delete("thread");
       else url.searchParams.set("thread",thread);
+      if (quote && !contextError) {
+        if (thread === null) url.searchParams.set("quote",quote);
+        else url.searchParams.delete("quote");
+      }
       if (url.href !== location.href) history.replaceState(null,"",url);
     }
     home.hidden = !forum && thread === null;
@@ -362,7 +370,7 @@ function mount(room) {
       if (thread !== item.id && (forum || item.hasReplies)) {
         actions.append(button(item.hasReplies ? "View replies" : "Open thread",()=>changeView(item.id)));
       }
-      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum),target:"_blank",rel:"noopener noreferrer"}));
+      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target),target:"_blank",rel:"noopener noreferrer"}));
       row.append(actions);
     }
     const related = element("div",null,{class:"tools related"});
@@ -405,6 +413,7 @@ function mount(room) {
         pending = postDraft(room, text, replyTo, pending, fields);
         status.textContent = "Publishing…";
         await request(room, null, pending);
+        filter.clear();
         pending = undefined;
         drafts.delete(replyTo);
         input.value = title.value = "";

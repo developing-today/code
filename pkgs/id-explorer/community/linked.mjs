@@ -78,7 +78,13 @@ export function filters(onApply) {
   }));
   form.onsubmit = event => { event.preventDefault(); apply(); };
   box.append(heading,form,error);
-  return {box, get values() { return applied; }};
+  return {box, get values() { return applied; }, clear() {
+    applied = {};
+    form.reset();
+    heading.textContent = "Filter posts";
+    error.textContent = "";
+    box.open = false;
+  }};
 }
 
 // Re-encode raster pixels, dropping filenames, camera metadata and location.
@@ -166,7 +172,7 @@ export function targetInfo(target,forum) {
 export function preview(source,conversationURL,contentURL) {
   const block = el("blockquote",null,{class:"source"});
   const pack = source.room === "connections";
-  const href = pack ? contentURL({id:source.id,object:{kind:"pack"}}) : conversationURL(source.room,source.id);
+  const href = pack ? contentURL({id:source.id,object:{kind:"pack"}}) : conversationURL(source.room,source.id,undefined,source.target);
   block.append(link("From #"+source.room+" · "+source.actor.slice(-10)+" ↗",href));
   if (source.text) block.append(el("div",Array.from(source.text).slice(0,360).join(""),{dir:"auto"}));
   else block.append(el("div",source.object?.label || "Open original for full content"));

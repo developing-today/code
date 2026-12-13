@@ -16,7 +16,7 @@ const { outputFiles } = await build({
 const origin = "https://id.test";
 async function assets(req) {
   const path = new URL(req.url).pathname;
-  if (path === "/try/player/") return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main><div id="status"></div><aside data-public-room></aside></main>',
+  if (path === "/try/player/") return new Response('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main><div id="status"></div><aside data-public-room></aside></main></body></html>',
     {headers:{"content-type":"text/html"}});
   if (!/^\/try\/community\/[a-z-]+\.(css|mjs)$/.test(path)) return new Response(null,{status:404});
   return new Response(await readFile("."+path.slice(4)),{headers:{"content-type":path.endsWith("css") ? "text/css" : "text/javascript"}});
@@ -104,6 +104,7 @@ async function exercise(page) {
     await follow(panel.locator("li blockquote a").first());
     await panel.getByText("At the dock",{exact:true}).waitFor();
     assert.equal(await panel.locator("li").first().getAttribute("id"),source);
+    assert.equal(new URL(page.url()).searchParams.get("target"),target);
 
     // Oracle: group content never reaches the public endpoint or address bar.
     const groups = panel.locator("details.circles");

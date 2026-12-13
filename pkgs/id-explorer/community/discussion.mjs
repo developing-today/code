@@ -7,8 +7,14 @@ export function normalizeTarget(input) {
   const invalid = () => { throw new Error("Use a public HTTP(S) link, an id: reference or a graph object ID (up to 1,024 bytes)."); };
   if (typeof input !== "string" || /[\u0000-\u001f\u007f\\\ud800-\udfff]/u.test(input)) invalid();
   const raw = input.trim();
+  if (/\s|\p{Bidi_Control}/u.test(raw)) invalid();
   if (!raw || utf8.encode(raw).length > 1024) invalid();
-  if (graphId.test(raw) || /^id:[a-zA-Z0-9][^\s]*$/u.test(raw)) return raw;
+  if (graphId.test(raw)) return raw;
+  if (/^id:[a-zA-Z0-9][^\s]*$/u.test(raw)) {
+    const name = new URL(raw).href;
+    if (utf8.encode(name).length > 1024) invalid();
+    return name;
+  }
   if (!/^https?:\/\/[^/?#]/i.test(raw)) invalid();
   let url;
   try { url = new URL(raw); } catch { invalid(); }
