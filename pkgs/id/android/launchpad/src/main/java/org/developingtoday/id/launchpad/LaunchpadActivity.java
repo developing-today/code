@@ -2,7 +2,7 @@ package org.developingtoday.id.launchpad;
 
 import android.app.Activity;
 import android.app.Dialog;
-import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -40,7 +40,7 @@ import java.util.concurrent.Executors;
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
-/** A native, public directory. Online actions use the user's existing browser session. */
+/** A native, public directory. Installed players and hosted pages stay inside Launchpad. */
 public final class LaunchpadActivity extends Activity {
     private static final int NIGHT = 0xff101922, PANEL = 0xff1b2936, LIGHT = 0xff263849;
     private static final int INK = 0xfff2f6fa, MUTED = 0xffaec2d4, MINT = 0xff70e1c2, BLUE = 0xff99caff;
@@ -77,7 +77,7 @@ public final class LaunchpadActivity extends Activity {
         title.setCompoundDrawables(mark, null, null, null);
         title.setCompoundDrawablePadding(dp(8));
         bar.addView(title, flex());
-        bar.addView(button("ID", () -> web(Catalog.STORE + "?account=1"), true));
+        bar.addView(button("ID", () -> hosted(Catalog.STORE + "?account=1"), true));
         bar.getChildAt(1).setContentDescription("Sign in or manage linked IDs");
         root.addView(bar);
 
@@ -148,7 +148,7 @@ public final class LaunchpadActivity extends Activity {
         nav.addView(button("Graph", () -> graph(null), false), flex());
         nav.addView(button("Chat", () -> app("irc"), false), flex());
         nav.addView(button("Forum", () -> app("phpbb"), false), flex());
-        nav.addView(button("Store", () -> web(Catalog.STORE), false), flex());
+        nav.addView(button("Store", () -> hosted(Catalog.STORE), false), flex());
         root.addView(nav, margin(8));
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -238,20 +238,33 @@ public final class LaunchpadActivity extends Activity {
 
     private void app(String id) {
         JSONObject x = find(id);
-        web(x == null ? Catalog.listingUrl(id) : Catalog.destination(x, null));
+        hosted(x == null ? Catalog.ORIGIN + "/try/player/?app=" + id : Catalog.destination(x, null));
     }
 
     private void graph(String listing) {
         startActivity(new Intent(this, GraphActivity.class).putExtra("listingId", listing));
     }
 
-    private void web(String url) {
-        if (!url.startsWith(Catalog.ORIGIN + "/try/")) return;
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                    .addCategory(Intent.CATEGORY_BROWSABLE));
-        } catch (ActivityNotFoundException missing) {
-            notice("Install a browser to open online apps.");
+    private void hosted(String url) {
+        openHosted(this, url);
+    }
+
+    private static void openHosted(Context context, String url) {
+        if (!HostedActivity.open(context, url)) {
+            Toast.makeText(context, "Unable to open this Launchpad page.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static boolean local(Context context, JSONObject item, String room) {
+        return Catalog.localPrimary(item, room, PlayerActivity.available(context, item.optString("id")));
+    }
+
+    // Graph and catalog actions use the same installed inventory and trust rules.
+    static void launch(Context context, JSONObject item) {
+        if (local(context, item, null)) {
+            PlayerActivity.open(context, item.optString("id"));
+        } else {
+            openHosted(context, Catalog.destination(item, null));
         }
     }
 
@@ -346,34 +359,35 @@ public final class LaunchpadActivity extends Activity {
 
         String destination = Catalog.destination(x, room);
         boolean review = destination.equals(Catalog.listingUrl(id));
+        boolean local = local(this, x, room);
         LinearLayout play = row();
-        play.addView(button(review ? "View in store" : "Launch", () -> web(destination), true), flex());
-        boolean offline = "id".equals(publisher) && "app".equals(x.optString("kind"))
-                && id.matches("[a-z0-9-]+") && PlayerActivity.available(this, id);
-        if (offline) {
-            play.addView(button("Play offline", () -> PlayerActivity.open(this, id), false), flex());
+        if (local) {
+            play.addView(button("Launch", () -> launch(this, x), true), flex());
+            play.addView(button("Live", () -> hosted(destination), false), flex());
+        } else {
+            play.addView(button(review ? "View in store" : room == null ? "Launch" : "Join room",
+                    () -> hosted(destination), true), flex());
         }
         body.addView(play, margin(18));
         body.addView(label(review
-                ? "Review the release and its destination before downloading or opening it."
-                : "Online apps use your browser’s signed-in ID." + (offline
-                    ? " Offline play is local to this device and separate from public rooms." : ""),
-                13, MUTED), margin(8));
+                ? "Review this release in the store before opening it."
+                : local ? "Launch runs on this device, even offline. Live opens the online edition. Each keeps its own saves."
+                : "Opens inside Launchpad. Requires a connection.", 13, MUTED), margin(8));
 
         String discussion = Catalog.discussion(x);
         if (discussion != null) {
             body.addView(label("Public discussion", 16, BLUE), margin(18));
             String key = room == null ? discussion : room;
             LinearLayout talk = row();
-            talk.addView(button("Chat", () -> web(Catalog.ORIGIN + "/try/player/?app=irc&room=" + key), false), flex());
-            talk.addView(button("Forum", () -> web(Catalog.ORIGIN + "/try/player/?app=phpbb&room=" + key), false), flex());
+            talk.addView(button("Chat", () -> hosted(Catalog.ORIGIN + "/try/player/?app=irc&room=" + key), false), flex());
+            talk.addView(button("Forum", () -> hosted(Catalog.ORIGIN + "/try/player/?app=phpbb&room=" + key), false), flex());
             talk.addView(button("Share room", () -> share(new Catalog.Target("phpbb", key).url()), false), flex());
             body.addView(talk, margin(6));
         }
         LinearLayout more = row();
         more.addView(button("Graph", () -> graph(id), false), flex());
-        more.addView(button("Publisher", () -> web(Catalog.STORE + "?publisher=" + Uri.encode(publisher)), false), flex());
-        more.addView(button("Store", () -> web(target.url()), false), flex());
+        more.addView(button("Publisher", () -> hosted(Catalog.STORE + "?publisher=" + Uri.encode(publisher)), false), flex());
+        more.addView(button("Store", () -> hosted(target.url()), false), flex());
         body.addView(more, margin(8));
         group(body, "Platforms", Catalog.values(x, "platforms"));
         group(body, "Required", Catalog.values(x, "required"));

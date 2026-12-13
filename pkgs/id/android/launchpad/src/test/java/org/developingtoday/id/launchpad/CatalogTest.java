@@ -99,4 +99,29 @@ public class CatalogTest {
         }
         assertFalse(Catalog.validRoom("a".repeat(49)));
     }
+
+    @Test public void localLaunchRequiresAnInstalledSingleShardFirstPartyModule() throws JSONException {
+        // Oracle: the APK is the only executable inventory, publisher IDs and
+        // redirecting or session-specific links cannot select local code.
+        JSONObject item = listing("chess");
+        assertTrue(Catalog.localPrimary(item, null, true));
+        assertFalse(Catalog.localPrimary(item, null, false));
+        assertFalse(Catalog.localPrimary(listing("chess").put("namespace", "g-cafe"), null, true));
+        assertFalse(Catalog.localPrimary(listing("chess").put("kind", "platform"), null, true));
+        assertFalse(Catalog.localPrimary(listing("chess").put("shards", 2), null, true));
+        assertTrue(Catalog.localPrimary(listing("bill-split").put("launch", "/try/#bill-split"), null, true));
+        for (String path : new String[]{"/try/services/chess/", "/try/player/?app=irc", "https://other.org", ""}) {
+            assertFalse(path, Catalog.localPrimary(item.put("launch", path), null, true));
+        }
+    }
+
+    @Test public void sharedRoomsAlwaysStayLiveEvenWithAnInstalledPlayer() throws JSONException {
+        for (String id : new String[]{"irc", "phpbb"}) {
+            JSONObject item = listing(id);
+            assertTrue(Catalog.localPrimary(item, null, true));
+            assertFalse(Catalog.localPrimary(item, "books", true));
+            assertEquals(Catalog.ORIGIN + "/try/player/?app=" + id + "&room=books",
+                    Catalog.destination(item, "books"));
+        }
+    }
 }
