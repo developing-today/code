@@ -29,6 +29,19 @@ public final class LaunchGraphTest {
         return false;
     }
 
+    @Test public void graphLaunchUsesTheCatalogReviewBoundary() throws Exception {
+        // Oracle: only destinations which the catalog can launch directly
+        // receive an in-app launch action in the graph.
+        JSONObject builtIn = app("chess", "id");
+        LaunchGraph g = new LaunchGraph(new JSONArray().put(builtIn)
+                .put(app("private", "g-team"))
+                .put(app("cluster", "id").put("shards", 2))
+                .put(app("outside", "id").put("launch", "https://example.com/")));
+        assertSame(builtIn, g.nodes.get("listing:chess").launchable);
+        for (String reviewed : new String[]{"private", "cluster", "outside"})
+            assertNull(g.nodes.get("listing:" + reviewed).launchable);
+    }
+
     @Test public void sameLabelsDoNotMergeIdsAndHostsResolveInEitherOrder() throws Exception {
         // Oracle: every listing reaches its exact namespace, room and declared capabilities.
         JSONObject host = app("roc-world", "id").put("kind", "platform");
