@@ -249,6 +249,7 @@ test('makeEntry: effort-expanded IDs do not inherit the base model variant ladde
     name: 'GPT 6.1 Terra Low (codex)',
     limit: { context: 1000, output: 100 },
   });
+  assert.notStrictEqual(e.limit, siblings['gpt-6.1-terra'].limit);
   assert.equal(e.variants, undefined);
 });
 
