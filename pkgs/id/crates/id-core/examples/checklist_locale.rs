@@ -90,7 +90,7 @@ fn render_sample(
     };
     let args = MessageArguments::from([
         ("name".to_owned(), MessageArgument::Text("Example list".to_owned())),
-        ("count".to_owned(), MessageArgument::Number(i64::from(sample_count))),
+        ("count".to_owned(), MessageArgument::Number(sample_count)),
     ]);
     let mut output = String::new();
     if html {
