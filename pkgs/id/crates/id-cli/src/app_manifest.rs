@@ -103,6 +103,7 @@
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -276,6 +277,7 @@ pub enum ObservedAssetRefusal {
 /// Refusal to create a slot-bound asset handle from host-measured media.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssetAdmissionRefusal {
+    /// At least one host-measured property violates the slot declaration.
     Observed(ObservedAssetRefusal),
 }
 
@@ -283,12 +285,22 @@ pub enum AssetAdmissionRefusal {
 ///
 /// The fields stay private so callers cannot construct this handle without
 /// passing the slot's measured-media checks.
-#[derive(Debug)]
 pub struct AdmittedAsset<'a> {
     slot_id: &'a str,
     bytes: &'a [u8],
     mime: &'a str,
     decoded_bytes: u64,
+}
+
+impl fmt::Debug for AdmittedAsset<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AdmittedAsset")
+            .field("slot_id", &self.slot_id)
+            .field("encoded_bytes", &self.bytes.len())
+            .field("mime", &self.mime)
+            .field("decoded_bytes", &self.decoded_bytes)
+            .finish()
+    }
 }
 
 impl AdmittedAsset<'_> {
@@ -345,10 +357,23 @@ impl AssetSlot {
         bytes: &'a [u8],
         observed: ObservedAssetMedia<'a>,
     ) -> Result<AdmittedAsset<'a>, AssetAdmissionRefusal> {
-        let _ = (bytes, observed);
-        Err(AssetAdmissionRefusal::Observed(
-            ObservedAssetRefusal::Media(AssetMediaRefusal::EncodedBytes),
-        ))
+        let encoded_bytes = u64::try_from(bytes.len()).map_err(|_| {
+            AssetAdmissionRefusal::Observed(ObservedAssetRefusal::Media(
+                AssetMediaRefusal::EncodedBytes,
+            ))
+        })?;
+        let measured = ObservedAssetMedia {
+            encoded_bytes,
+            ..observed
+        };
+        self.check_observed_media(measured)
+            .map_err(AssetAdmissionRefusal::Observed)?;
+        Ok(AdmittedAsset {
+            slot_id: &self.id,
+            bytes,
+            mime: observed.mime,
+            decoded_bytes: observed.decoded_bytes,
+        })
     }
 
     /// Compare all measured slot facts in one call: type and byte limits,
