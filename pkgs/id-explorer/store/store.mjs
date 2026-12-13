@@ -267,6 +267,29 @@ function offlineFile(x) {
   return ["ID-Everyday.html","ID-Tables.html"].includes(x.filename) ? x.filename : "";
 }
 
+// Match the actual launch and download routes. A publisher can advertise
+// support for a platform without offering an in-browser session here.
+const availability = [
+  ["Browser apps","@browser",x=>x.namespace==="id" && x.launch && x.kind!=="platform"],
+  ["Offline HTML","@offline",x=>!!offlineFile(x)],
+  ["Examples","@example",x=>x.namespace==="id" && x.kind==="platform"],
+  ["Publisher sites","@site",x=>x.namespace!=="id" && x.launch],
+  ["Download only","@download",x=>!x.launch],
+];
+function platformOptions() {
+  const menu = $("#platform"), before = menu.value;
+  const modes = el("optgroup"), platforms = el("optgroup");
+  modes.label = "Availability";
+  platforms.label = "Platforms";
+  for (const [label,value,matches] of availability) {
+    if (data.listings.some(matches)) modes.append(new Option(label,value));
+  }
+  for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort())
+    platforms.append(new Option(host,"host:"+host));
+  menu.replaceChildren(new Option("All platforms",""),modes,platforms);
+  if ([...menu.options].some(option=>option.value===before)) menu.value = before;
+}
+
 function matches(x, query) {
   if (!query) return true;
   const extra = x.namespace === "id" ? keywords.get(x.id) : "";
@@ -496,6 +519,9 @@ function discussion(room) {
 }
 
 function browse(prefer = app.snapshot()) {
+  const scope = $("#platform").value;
+  const available = availability.find(([,value])=>value===scope)?.[2] ??
+    (x=>!scope || x.platforms.includes(scope.slice(5)));
   const query = $("#search").value.trim().toLowerCase();
   const library = $("#shelf");
   library.hidden = tab !== "saved";
@@ -522,7 +548,7 @@ function browse(prefer = app.snapshot()) {
     (!publisher || (publisher === x.namespace && !x.hidden)) &&
     (tab === "all" || (tab === "featured" && x.featured) || (tab === "platform" && x.kind === "platform") ||
        (tab === "saved" && onShelf(x))) &&
-    (!$("#platform").value || x.platforms.includes($("#platform").value)) &&
+    available(x) &&
     matches(x,query)
   ).sort((a,b)=>Number(b.featured)-Number(a.featured));
   send("clear");
@@ -846,10 +872,7 @@ async function refresh(id = app.snapshot()) {
   }
   data = latest;
   libraryState();
-  const p = $("#platform"), before = p.value;
-  p.replaceChildren(new Option("All platforms",""));
-  for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) p.add(new Option(host,host));
-  p.value = before;
+  platformOptions();
   browse(id);
 }
 async function curate(command) {
@@ -1068,7 +1091,7 @@ async function start() {
     }
     if (e.key === "Enter") $("#launch")?.click();
   });
-  for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) $("#platform").add(new Option(host,host));
+  platformOptions();
   browse(id);
   if (accounts && params.get("account")==="1") {
     if (data.actor.guest) accountDialog();
