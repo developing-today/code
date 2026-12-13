@@ -319,6 +319,6 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
     revision:()=>revision,
     busy:()=>busy,
     prepare:async()=>!busy && (!pending || await apply()),
-    saved:()=>{ if (!pending) delete surface.dataset.unsaved; },
+    saved:()=>{ if (!pending && (!library.name() || !library.editing())) delete surface.dataset.unsaved; },
   };
 }

@@ -12,6 +12,28 @@ returned the same inputs. A resize must leave the selection and draft alone.
 An error in one expression appears beside its cell. Python, HTML rendering
 and external kernels are unavailable. No cell content is sent to discussion.
 
+## Keeping and transferring work
+
+Enter a name and choose **Save notebook** to keep the current source even
+before running it. The library holds 48 named notebooks in this browser
+profile. After that first save the editor automatically saves after a short
+pause. Wait for **Saved on this device** before closing. **Save version**
+keeps a manual checkpoint. Continuous typing shares one automatic checkpoint
+per 30 seconds. Each notebook retains its eight most recent versions.
+
+Open **Notebooks** to search by name. Choose a title to open its latest
+source or **Versions** to open an older copy. An older copy stays separate
+until you save it as its own notebook. If a tab changed or removed the
+notebook while you were editing, choose **Save a copy** to keep both.
+Removing a notebook erases its versions from this device.
+
+Anyone using this browser profile can reopen these files. Clearing site or
+app data removes them. For another device use **Export source** to save an
+`.ipynb` file without running pending cells, transfer it and choose
+**Open .ipynb** on the other device. In the bundled Android player these
+actions use the system picker when available. If storage is full or disabled
+you can still export a file. Each notebook file can be up to 256 KB.
+
 **Save here** uses the existing browser slot for this app version. The slot
 is shared with other people using the same browser profile. Keep a separate
 copy with **Download .ipynb**. A file carries cell source, IDs, explicit

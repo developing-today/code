@@ -5,6 +5,7 @@ const retained = 8;
 const store = "notebooks";
 const localHint = "On this device · Anyone using this browser profile can open these notebooks.";
 class ShelfError extends Error {}
+class Conflict extends ShelfError {}
 
 function connect() {
   return new Promise((resolve,reject)=>{
@@ -53,7 +54,7 @@ function catalog() {
 function current(table,run,expected,then) {
   table.get(expected.id).onsuccess=run(doc=>{
     if (!doc || doc.revision!==expected.revision)
-      throw new ShelfError("Changed or removed in another tab. Save a copy to keep your edits.");
+      throw new Conflict("Changed or removed in another tab. Save a copy to keep your edits.");
     then(doc);
   });
 }
@@ -150,6 +151,8 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
     active=null;
     queued=editing=blocked=false;
     title.value=name;
+    search.value="";
+    list.open=false;
     message.textContent="Name your notebook to keep versions on this device.";
     status();
   }
@@ -162,9 +165,9 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
     status();
     try {
       const name=title.value.trim();
-      if (!name) { title.focus(); throw new ShelfError("Enter a name before saving."); }
+      if (!name) { if (!automatic) title.focus(); throw new ShelfError("Enter a name before saving."); }
       const source=capture();
-      read(source);
+      try { read(source); } catch (error) { throw new ShelfError(error.message); }
       const target=await write(fork ? null : active,name,source,automatic);
       if (generation!==epoch) return;
       active=target;
@@ -176,7 +179,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
       } else queued=true;
       refresh();
     } catch(e) {
-      if (generation===epoch) { blocked=true; fail(e); }
+      if (generation===epoch) { blocked=e instanceof Conflict; fail(e); }
     } finally {
       saving=false;
       status();
