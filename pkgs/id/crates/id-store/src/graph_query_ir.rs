@@ -199,7 +199,7 @@ mod tests {
 
     use crate::graph_index::{AssertionKey, GraphIndex, IndexError, IndexedTriple, Pattern};
 
-    use super::{GraphQueryIR, QueryError};
+    use super::{GraphJoinIR, GraphQueryIR, JoinPattern, JoinTerm, QueryError};
 
     static NEXT_PATH: AtomicU64 = AtomicU64::new(0);
 
@@ -242,6 +242,123 @@ mod tests {
             predicate: b"predicate".to_vec(),
             object: vec![object],
         }
+    }
+
+    /// Oracle: an in-memory nested-loop join over the fixture assertions
+    /// returns exactly the indexed join's binding and assertion identities.
+    #[test]
+    fn joins_patterns_on_shared_variables_using_index_bindings() {
+        let path = index_path();
+        let index = GraphIndex::open(&path).unwrap();
+        let mut first = row(1, 1);
+        first.subject = b"alice".to_vec();
+        first.predicate = b"knows".to_vec();
+        first.object = b"bob".to_vec();
+        let mut second = row(2, 1);
+        second.subject = b"bob".to_vec();
+        second.predicate = b"likes".to_vec();
+        second.object = b"tea".to_vec();
+        let mut unrelated = row(3, 1);
+        unrelated.subject = b"carol".to_vec();
+        unrelated.predicate = b"likes".to_vec();
+        unrelated.object = b"coffee".to_vec();
+        index
+            .rebuild([first.clone(), second.clone(), unrelated])
+            .unwrap();
+        let query = GraphJoinIR::new(vec![
+            JoinPattern {
+                graph: [7; 32],
+                subject: Some(JoinTerm::Variable("person".into())),
+                predicate: Some(JoinTerm::Exact(b"knows".to_vec())),
+                object: Some(JoinTerm::Variable("friend".into())),
+            },
+            JoinPattern {
+                graph: [7; 32],
+                subject: Some(JoinTerm::Variable("friend".into())),
+                predicate: Some(JoinTerm::Exact(b"likes".to_vec())),
+                object: Some(JoinTerm::Variable("drink".into())),
+            },
+        ])
+        .unwrap();
+        let policy = Policy {
+            readable: true,
+            generation: 4,
+            disclosure: DisclosureProfile::DiscloseUnauthorized,
+        };
+
+        let page = query.evaluate(&index, &policy, None, 10).unwrap();
+
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0].bindings["person"], b"alice");
+        assert_eq!(page.rows[0].bindings["friend"], b"bob");
+        assert_eq!(page.rows[0].bindings["drink"], b"tea");
+        assert_eq!(page.rows[0].assertions, vec![first.key, second.key]);
+        assert_eq!(page.cost.scanned_rows, 3);
+        drop(index);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Oracle: the continuation is bound to the entire join, snapshot and
+    /// read-policy generation, and pages concatenate to stable join order.
+    #[test]
+    fn joins_pages_and_rejects_cursor_from_another_authority() {
+        let path = index_path();
+        let index = GraphIndex::open(&path).unwrap();
+        let mut a = row(1, 1);
+        a.subject = b"a".to_vec();
+        a.predicate = b"p".to_vec();
+        a.object = b"x".to_vec();
+        let mut b = row(2, 1);
+        b.subject = b"b".to_vec();
+        b.predicate = b"p".to_vec();
+        b.object = b"x".to_vec();
+        let mut x = row(3, 1);
+        x.subject = b"x".to_vec();
+        x.predicate = b"q".to_vec();
+        x.object = b"one".to_vec();
+        let mut y = row(4, 1);
+        y.subject = b"x".to_vec();
+        y.predicate = b"q".to_vec();
+        y.object = b"two".to_vec();
+        index.rebuild([a, b, x, y]).unwrap();
+        let query = GraphJoinIR::new(vec![
+            JoinPattern {
+                graph: [7; 32],
+                subject: None,
+                predicate: Some(JoinTerm::Exact(b"p".to_vec())),
+                object: Some(JoinTerm::Variable("middle".into())),
+            },
+            JoinPattern {
+                graph: [7; 32],
+                subject: Some(JoinTerm::Variable("middle".into())),
+                predicate: Some(JoinTerm::Exact(b"q".to_vec())),
+                object: None,
+            },
+        ])
+        .unwrap();
+        let policy = Policy {
+            readable: true,
+            generation: 4,
+            disclosure: DisclosureProfile::DiscloseUnauthorized,
+        };
+
+        let first = query.evaluate(&index, &policy, None, 1).unwrap();
+        let cursor = first.next_cursor.unwrap();
+        let second = query.evaluate(&index, &policy, Some(&cursor), 1).unwrap();
+        assert_eq!(first.rows.len(), 1);
+        assert_eq!(second.rows.len(), 1);
+        assert!(second.next_cursor.is_none());
+        assert_ne!(first.rows[0], second.rows[0]);
+        let changed_authority = Policy {
+            generation: 5,
+            ..policy
+        };
+        assert!(matches!(
+            query.evaluate(&index, &changed_authority, Some(&cursor), 1),
+            Err(QueryError::CursorMismatch)
+        ));
+        drop(index);
+        std::fs::remove_file(path).unwrap();
     }
 
     /// Oracle: the GraphIndex key order is the expected single-pattern
