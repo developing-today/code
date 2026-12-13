@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Catalog } from "../src/catalog.mjs";
+import { catalogDb } from "./catalog-db.mjs";
+
+const actor = i => ({id:"u-"+i.toString(16).padStart(64,"0")});
+const app = {id:"app", namespace:"id", name:"App", shards:1};
+const ping = {op:"ping", id:app.id, shard:1};
+const leave = {...ping,op:"leave"};
+const visit = (i, session, started, revision = 1, op = "ping") =>
+  ({...ping, owner:actor(i).id, lease:{session,started,revision}, op});
+
+function setup(t, db = catalogDb()) {
+  t.after(db.close);
+  let c = new Catalog(db.sql,[app]);
+  const send = (i, now, cmd = ping) => db.transactionSync(()=>c.write(actor(i),cmd,now));
+  const check = (now, active, peak, users) => {
+    const row = JSON.parse(c.responseBody(actor(0),100,now)).listings[0];
+    assert.deepEqual([row.active,row.peak,row.shardPeak,row.users], [active,peak,peak,users]);
+  };
+  return {db, send, check, reopen:()=>{ c = new Catalog(db.sql,[app]); }};
+}
+
+test("oracle: 1,500 joins, renewals, leaves and clock reversals match an independent lease map", t=>{
+  const {send, check, reopen} = setup(t);
+  let state = 13285, peak = 0, now = 1_000_000;
+  const draw = n => {
+    state = (Math.imul(1664525,state)+1013904223) >>> 0;
+    return Math.floor(state/4294967296*n);
+  };
+  const seen = new Map();
+  for (let step=0;step<1500;step++) {
+    now += draw(12) === 0 ? -draw(55000) : draw(9000);
+    const i = draw(31);
+    const cmd = draw(5) ? ping : leave;
+    send(i,now,cmd);
+    if (cmd === ping) seen.set(i,now);
+    else if (seen.has(i)) seen.set(i,null);
+    // Retain expired timestamps. They can become active again on rewind.
+    const active = [...seen.values()].filter(at=>at !== null && at+90000 > now).length;
+    if (cmd === ping) peak = Math.max(peak,active);
+    if (step%113 === 0) reopen();
+    check(now,active,peak,seen.size);
+  }
+});
+
+test("old visit rows hydrate lazily, including expiry at the exact TTL and future renewals", t=>{
+  const db = catalogDb();
+  db.sql.exec(`CREATE TABLE visits(id TEXT NOT NULL, actor TEXT NOT NULL, shard INTEGER NOT NULL,
+    seen INTEGER, PRIMARY KEY(id,actor))`);
+  db.sql.exec("INSERT INTO visits VALUES ('app',?,1,0), ('app',?,1,100)",actor(1).id,actor(2).id);
+  const {send, check, reopen} = setup(t,db);
+  send(3,90000);
+  check(90000,2,2,3);
+  // Renewal before the previous count revives an expired visitor.
+  send(1,89999);
+  check(89999,3,3,3);
+  send(3,89999);
+  check(89999,3,3,3);
+  send(2,105000);
+  // This actor had expired, so the rejoin includes two other leases.
+  check(105000,3,3,3);
+  send(3,115000);
+  send(3,110000);
+  reopen();
+  send(4,110001);
+  check(110001,4,4,4);
+});
+
+test("rollback, delayed ordered leaves and a legacy join preserve exact peaks", t=>{
+  const {db, send, check, reopen} = setup(t);
+  const first = (rev,op)=>visit(1,"first-tab",100,rev,op);
+  const next = (rev,op)=>visit(1,"second-tab",110,rev,op);
+  send(1,100,first(1));
+  const other = new Catalog(db.sql,[app]);
+  assert.throws(()=>db.transactionSync(()=>{
+    other.write(actor(2),ping,105);
+    throw Error("abort join");
+  }),/abort join/);
+  send(1,110,next(1));
+  assert.equal(send(1,111,first(3,"leave")).applied,false);
+  send(3,112);
+  check(112,2,2,2);
+  assert.throws(()=>db.transactionSync(()=>{
+    other.write(actor(1),next(3,"leave"),113);
+    throw Error("abort leave");
+  }),/abort leave/);
+  reopen();
+  send(4,114);
+  check(114,3,3,3);
+  assert.equal(send(1,115,next(3,"leave")).applied,true);
+  assert.equal(send(1,116,next(2)).applied,false);
+  send(2,117);
+  check(117,3,3,4);
+});
+
+test("publication can expand and shrink a listing without carrying counts across topologies", t=>{
+  const db = catalogDb();
+  t.after(db.close);
+  const c = new Catalog(db.sql,[]);
+  const send = (i,cmd)=>db.transactionSync(()=>c.write(actor(i),cmd,100));
+  const publish = shards => send(0,{op:"publish",listing:{namespace:actor(0).id,name:"A",shards},
+    bytes:new Uint8Array([1]).buffer, filename:"app.dat", sha256:"a".repeat(64)});
+  const {id} = publish(1);
+  const join = (i,shard=1)=>send(i,{...ping,id,shard});
+  join(1);
+  publish(2);
+  join(2,2);
+  join(3);
+  join(4,2);
+  const read = ()=>c.read(actor(0),100).listings[0];
+  const multi = read();
+  assert.deepEqual([multi.active,multi.peak,multi.shardPeak],[4,4,2]);
+  publish(1);
+  join(5);
+  const one = read();
+  assert.deepEqual([one.active,one.peak,one.shardPeak],[3,4,3]);
+});
+
+test("ordered launch burst compares single-shard counts with the original multi-shard scan", t=>{
+  const users = 2048;
+  for (const shards of [2,1]) {
+    const db = catalogDb();
+    t.after(db.close);
+    let statements = 0, scans = 0, quotas = 0;
+    const c = new Catalog({exec(query,...args) {
+      statements++;
+      if (/count\(\*\).*FROM visits WHERE id = \? AND seen >/s.test(query)) scans++;
+      if (/^SELECT count\(\*\) AS n FROM (visits|visit_order)$/.test(query)) quotas++;
+      return db.sql.exec(query,...args);
+    }},[{...app,shards}]);
+    statements = 0;
+    for (let i=0;i<users;i++) db.transactionSync(()=>
+      c.write(actor(i),visit(i,"burst-session",100),100));
+    t.diagnostic(JSON.stringify({shards,users,statements,occupancyAggregates:scans,capacityChecks:quotas}));
+    assert.equal(scans,shards === 1 ? 1 : users);
+    assert.equal(quotas,users*2);
+    const row = c.read(actor(0),100).listings[0];
+    assert.deepEqual([row.active,row.peak,row.shardPeak,row.users],[users,users,users,users]);
+  }
+});
