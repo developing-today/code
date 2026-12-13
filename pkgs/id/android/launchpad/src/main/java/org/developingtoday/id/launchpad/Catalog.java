@@ -169,15 +169,25 @@ final class Catalog {
         return validId(id) && validRoom("app-" + id) ? "app-" + id : null;
     }
 
-    // The installed inventory is the authority on which code can run locally.
-    // A shared public room must never silently open the separate device-only demo.
-    static boolean localPrimary(JSONObject x, String room, boolean installed) {
-        String id = x.optString("id");
-        String path = x.optString("launch");
-        return installed && room == null && "id".equals(x.optString("namespace"))
-                && "app".equals(x.optString("kind")) && id.matches("[a-z0-9-]+")
-                && x.optInt("shards", 1) == 1 && (path.equals("/try/player/?app=" + id)
-                || path.equals("/try/#" + id));
+    /** A bundled module adds an explicit offline choice without replacing
+     * the hosted destination, even when connectivity appears unavailable. */
+    static final class LaunchOptions {
+        final String primaryUrl, primaryLabel, offlineId, hint;
+
+        LaunchOptions(JSONObject item, String room, boolean installed) {
+            String id = item.optString("id"), path = item.optString("launch");
+            primaryUrl = destination(item, room);
+            boolean review = primaryUrl.equals(listingUrl(id));
+            // Keep rooms hosted and never execute publisher code from the network.
+            boolean local = installed && room == null && !review && "app".equals(item.optString("kind"))
+                    && id.matches("[a-z0-9-]+") && item.optInt("shards", 1) == 1
+                    && (path.equals("/try/player/?app=" + id) || path.equals("/try/#" + id));
+            offlineId = local ? id : null;
+            primaryLabel = review ? "View in store" : room != null ? "Join room" : local ? "Live" : "Launch";
+            hint = review ? "Review this release in the store before opening it."
+                    : local ? "Live uses your Launchpad ID. Offline saves stay in the offline player on this device."
+                    : "Opens inside Launchpad. Requires a connection.";
+        }
     }
 
     /** Publisher uploads and multi-shard releases must be reviewed in the store. */

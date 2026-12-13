@@ -255,17 +255,9 @@ public final class LaunchpadActivity extends Activity {
         }
     }
 
-    private static boolean local(Context context, JSONObject item, String room) {
-        return Catalog.localPrimary(item, room, PlayerActivity.available(context, item.optString("id")));
-    }
-
-    // Graph and catalog actions use the same installed inventory and trust rules.
-    static void launch(Context context, JSONObject item) {
-        if (local(context, item, null)) {
-            PlayerActivity.open(context, item.optString("id"));
-        } else {
-            openHosted(context, Catalog.destination(item, null));
-        }
+    // The directory and graph must offer the same destinations in the same order.
+    static Catalog.LaunchOptions options(Context context, JSONObject item, String room) {
+        return new Catalog.LaunchOptions(item, room, PlayerActivity.available(context, item.optString("id")));
     }
 
     private void share(String url) {
@@ -357,22 +349,14 @@ public final class LaunchpadActivity extends Activity {
         body.addView(label(x.optString("description"), 16, INK), margin(14));
         if (room != null) body.addView(label("Public room  ·  " + room, 16, MINT), margin(12));
 
-        String destination = Catalog.destination(x, room);
-        boolean review = destination.equals(Catalog.listingUrl(id));
-        boolean local = local(this, x, room);
+        Catalog.LaunchOptions options = options(this, x, room);
         LinearLayout play = row();
-        if (local) {
-            play.addView(button("Launch", () -> launch(this, x), true), flex());
-            play.addView(button("Live", () -> hosted(destination), false), flex());
-        } else {
-            play.addView(button(review ? "View in store" : room == null ? "Launch" : "Join room",
-                    () -> hosted(destination), true), flex());
+        play.addView(button(options.primaryLabel, () -> hosted(options.primaryUrl), true), flex());
+        if (options.offlineId != null) {
+            play.addView(button("Offline", () -> PlayerActivity.open(this, options.offlineId), false), flex());
         }
         body.addView(play, margin(18));
-        body.addView(label(review
-                ? "Review this release in the store before opening it."
-                : local ? "Launch runs on this device, even offline. Live opens the online edition. Each keeps its own saves."
-                : "Opens inside Launchpad. Requires a connection.", 13, MUTED), margin(8));
+        body.addView(label(options.hint, 13, MUTED), margin(8));
 
         String discussion = Catalog.discussion(x);
         if (discussion != null) {
