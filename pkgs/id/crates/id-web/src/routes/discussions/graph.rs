@@ -237,6 +237,11 @@ mod tests {
         .unwrap();
         assert_eq!(pack.headers()[header::CACHE_CONTROL], "private, no-store");
         assert_eq!(
+            pack.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"discussion.idgraph\""
+        );
+        assert_eq!(pack.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(
             pack.headers()["x-id-discussion-before"].to_str().unwrap(),
             group.to_hex()
         );
