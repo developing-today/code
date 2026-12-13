@@ -1,0 +1,67 @@
+## Bounded row-major storage independent of clocks, hosts and rendering.
+DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
+    ## Refuse empty or over-budget grids before filling a list. Both the
+    ## caller's limit and the SDK maximum of 65,536 cells apply.
+    filled : U64, U64, U64, a -> Try(DenseGrid(a), [Empty, OverCellBudget])
+    filled = |columns, rows, max_cells, value| match count_cells(columns, rows, max_cells) {
+        Err(problem) => Err(problem)
+        Ok(count) => Ok({ columns: columns, rows: rows, cells: List.repeat(value, count) })
+    }
+
+    ## Import an exact row-major sequence. Missing or excess cells fail.
+    from_cells : U64, U64, U64, List(a) -> Try(DenseGrid(a), [Empty, OverCellBudget, WrongLength])
+    from_cells = |columns, rows, max_cells, cells| match count_cells(columns, rows, max_cells) {
+        Err(Empty) => Err(Empty)
+        Err(OverCellBudget) => Err(OverCellBudget)
+        Ok(count) =>
+            if List.len(cells) == count { Ok({ columns: columns, rows: rows, cells: cells }) }
+            else { Err(WrongLength) }
+    }
+
+    dimensions : DenseGrid(a) -> { columns : U64, rows : U64 }
+    dimensions = |grid| { columns: grid.columns, rows: grid.rows }
+
+    values : DenseGrid(a) -> List(a)
+    values = |grid| grid.cells
+
+    get : DenseGrid(a), U64, U64 -> Try(a, [Outside])
+    get = |grid, x, y| match offset(grid, x, y) {
+        Err(Outside) => Err(Outside)
+        Ok(at) => match List.get(grid.cells, at) {
+            Ok(value) => Ok(value)
+            Err(_) => Err(Outside)
+        }
+    }
+
+    ## Return the old cell along with the changed grid. Other cells and
+    ## the source value stay unchanged. Reuse the Roc List.replace path.
+    replace : DenseGrid(a), U64, U64, a -> Try({ grid : DenseGrid(a), previous : a }, [Outside])
+    replace = |grid, x, y, value| match offset(grid, x, y) {
+        Err(Outside) => Err(Outside)
+        Ok(at) => match List.replace(grid.cells, at, value) {
+            Err(_) => Err(Outside)
+            Ok(updated) => Ok({ grid: { ..grid, cells: updated.list }, previous: updated.prev })
+        }
+    }
+
+    set : DenseGrid(a), U64, U64, a -> Try(DenseGrid(a), [Outside])
+    set = |grid, x, y, value| match replace(grid, x, y, value) {
+        Err(Outside) => Err(Outside)
+        Ok(updated) => Ok(updated.grid)
+    }
+
+    count_cells : U64, U64, U64 -> Try(U64, [Empty, OverCellBudget])
+    count_cells = |columns, rows, max_cells| {
+        limit = if max_cells < 65536 { max_cells } else { 65536 }
+        if columns == 0 or rows == 0 { Err(Empty) }
+        else if rows > limit / columns { Err(OverCellBudget) }
+        else { Ok(columns * rows) }
+    }
+
+    offset : DenseGrid(a), U64, U64 -> Try(U64, [Outside])
+    offset = |grid, x, y| {
+        if x >= grid.columns or y >= grid.rows { Err(Outside) }
+        else if y > (18446744073709551615 - x) / grid.columns { Err(Outside) }
+        else { Ok(y * grid.columns + x) }
+    }
+}

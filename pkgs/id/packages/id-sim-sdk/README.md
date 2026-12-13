@@ -4,4 +4,6 @@ The pure `BitBoard` primitive packs an 8×8 board into one `U64`. The least sign
 
 `Fixed` provides signed Q16.16 values backed by an `I32` (65,536 raw units per whole unit). Addition, subtraction and negation return `Overflow` rather than wrapping. Multiplication and division keep `I64` intermediates and truncate the result toward zero; division by zero is distinct from overflow. The native raw range is −2,147,483,648 to 2,147,483,647.
 
-Dense grid, ECS storage, and host integration are not implemented in this slice.
+`DenseGrid` stores generic values in row-major order. Construction requires nonzero dimensions, an explicit caller cell budget, and a maximum of 65,536 cells. Use `filled` or an exact-length `from_cells` import, then check coordinates with `get`, `set` or `replace`. A replacement also returns the previous cell. The grid does not grow or wrap on access.
+
+ECS storage and host integration are not implemented in this slice.
