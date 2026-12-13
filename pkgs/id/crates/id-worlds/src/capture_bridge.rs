@@ -808,7 +808,16 @@ fn compress_body(
     Ok(encoder.finish()?)
 }
 
-fn decompress_body(bytes: &[u8], commit: &SegmentCommit) -> Result<Vec<Vec<u8>>, CaptureError> {
+struct DecodedSegmentBody {
+    frames: Vec<Vec<u8>>,
+    state: [u8; 32],
+}
+
+fn decompress_body(
+    bytes: &[u8],
+    commit: &SegmentCommit,
+    retain_frames: bool,
+) -> Result<DecodedSegmentBody, CaptureError> {
     let limit = (BODY_HEADER_LEN as u64)
         .saturating_add(u64::from(commit.frame_count) * (4 + MAX_FRAME_BYTES as u64))
         .min(MAX_SEGMENT_BODY_BYTES);
@@ -825,8 +834,10 @@ fn decompress_body(bytes: &[u8], commit: &SegmentCommit) -> Result<Vec<Vec<u8>>,
         ));
     }
 
-    let mut frames = Vec::with_capacity(count as usize);
-    for _ in 0..count {
+    let mut frames = Vec::with_capacity(if retain_frames { count as usize } else { 0 });
+    let mut frame = Vec::new();
+    let mut state = commit.prev_state;
+    for offset in 0..u64::from(count) {
         let mut encoded_len = [0u8; 4];
         read_segment_bytes(&mut body, &mut encoded_len)?;
         let len = u32::from_le_bytes(encoded_len) as usize;
@@ -842,15 +853,18 @@ fn decompress_body(bytes: &[u8], commit: &SegmentCommit) -> Result<Vec<Vec<u8>>,
                 "segment body exceeds its declared bound",
             ));
         }
-        let mut frame = vec![0; len];
+        frame.resize(len, 0);
         read_segment_bytes(&mut body, &mut frame)?;
-        frames.push(frame);
+        state = advance_state(&state, first_seq + offset, &frame);
+        if retain_frames {
+            frames.push(std::mem::take(&mut frame));
+        }
     }
 
     let mut trailing = [0u8; 1];
     loop {
         match body.read(&mut trailing) {
-            Ok(0) => return Ok(frames),
+            Ok(0) => return Ok(DecodedSegmentBody { frames, state }),
             Ok(_) if body.limit() == 0 => {
                 return Err(CaptureError::Mismatch("segment body exceeds its declared bound"));
             }
@@ -926,6 +940,32 @@ impl ReplayCursor {
         blob: &OpenedBlobObject,
         bytes: &[u8],
     ) -> Result<ReplayedSegment, CaptureError> {
+        self.apply_inner(entry, blob, bytes, true)
+    }
+
+    /// Verify one segment and advance without storing decoded frames.
+    ///
+    /// The caller still verifies the entry's place in the journal, as with
+    /// [Self::apply]. Verification reuses one bounded frame buffer.
+    ///
+    /// # Errors
+    /// Refuses the same blob, commitment, and continuity errors as replay.
+    pub fn verify(
+        &mut self,
+        entry: &OpenedJournalEntry,
+        blob: &OpenedBlobObject,
+        bytes: &[u8],
+    ) -> Result<SegmentCommit, CaptureError> {
+        self.apply_inner(entry, blob, bytes, false).map(|segment| segment.commit)
+    }
+
+    fn apply_inner(
+        &mut self,
+        entry: &OpenedJournalEntry,
+        blob: &OpenedBlobObject,
+        bytes: &[u8],
+        retain_frames: bool,
+    ) -> Result<ReplayedSegment, CaptureError> {
         let commit = SegmentCommit::from_entry(&entry.entry)?;
         if commit.blob_id != blob.id {
             return Err(CaptureError::Mismatch("entry commits a different blob"));
@@ -945,11 +985,7 @@ impl ReplayCursor {
                 "segment starts from a different state",
             ));
         }
-        let frames = decompress_body(bytes, &commit)?;
-        let mut state = commit.prev_state;
-        for (offset, frame) in (0u64..).zip(&frames) {
-            state = advance_state(&state, commit.first_seq + offset, frame);
-        }
+        let DecodedSegmentBody { frames, state } = decompress_body(bytes, &commit, retain_frames)?;
         if state != commit.state {
             return Err(CaptureError::Mismatch("replayed state differs from commit"));
         }
