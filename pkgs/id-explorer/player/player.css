@@ -976,3 +976,38 @@ body:has(#game-dialog[open]) {overflow:hidden}
   .nb-cell label { width: 100%; }
 }
 @media (max-height: 430px) { .nb-tools { position: static; } }
+
+/* Thumbs stay on a stable six-button pad while the arena moves. */
+[data-midway="asteroids"] #surface {
+  padding: 0;
+  overflow: hidden;
+}
+[data-midway="asteroids"] #surface .atlas-art {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  display: block;
+}
+[data-midway="asteroids"] #keys button {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  min-height: clamp(48px, 8dvh, 72px);
+  font-size: clamp(14px, 3.8vw, 18px);
+}
+[data-midway="asteroids"] #keys [data-key="ArrowUp"] {
+  color: #a1fbdc;
+  border-color: #278677;
+  background: #173e3d;
+}
+[data-midway="asteroids"] #keys [data-key=" "] {
+  color: #ffea90;
+  border-color: #966338;
+  background: #472d29;
+}
+[data-midway="asteroids"] #keys button[data-held] {
+  color: #08162c;
+  background: #89f3ce;
+}
+[data-midway="asteroids"] #line { display: none; }
+[data-midway="asteroids"] #keys { grid-row: 1; }
+[data-midway="asteroids"] #controls { margin-top: 8px; }

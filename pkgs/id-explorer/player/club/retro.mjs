@@ -256,25 +256,91 @@ function geode(c,x,y,r) {
   }
   c.restore();
 }
-function field(c,lines,s) {
-  stars(c);
-  ring(c,370,125,75,"#64569d44",2);
-  disk(c,370,125,64,"#56467c36");
-  disk(c,380,122,60,"#1a1c493b");
+function field(c,s) {
+  // Render directly in the Roc arena. In particular, shots never "snap"
+  // onto a nearby geode on the more coarsely quantized text screen.
+  const time=s.ticks, angle=s.angle*tau/16;
+  gradient(c,"#071729","#21183a");
+  const nebula=c.createRadialGradient(355,92,12,355,92,192);
+  nebula.addColorStop(0,"#577cc039");
+  nebula.addColorStop(1,"#49296500");
+  box(c,0,0,480,288,nebula);
+  for (let i=0;i<137;i++) {
+    const x=10+i*83%458, y=36+i*i*19%235;
+    if (i%19===0) glint(c,x,y,"#586994");
+    else box(c,x,y,1+i%2,1+i%2,i%5===0?"#798bb1":"#47517d");
+  }
+  c.save();
+  c.translate(362,112);
+  c.rotate(-.4);
+  c.scale(1,.28);
+  ring(c,0,0,84,"#6ba6d02e",8);
+  ring(c,0,0,92,"#a0c7ee38",1);
+  c.restore();
+  const world=c.createRadialGradient(339,80,1,361,112,56);
+  world.addColorStop(0,"#344970");
+  world.addColorStop(.9,"#191c3f");
+  world.addColorStop(1,"#213356");
+  disk(c,362,112,55,world);
   boundary(c);
   meter(c,"PTS "+s.score,"LIVES "+s.lives,"WAVE "+s.wave);
-  for (let j=0;j<20;j++) for (let i=0;i<40;i++) {
-    const symbol=lines[j+1][i];
-    if (symbol==="O" || symbol==="o" || symbol===".") {
-      geode(c,col(i),row(j),symbol==="O"?16:symbol==="o"?10:5);
-    }
-  }
-  const x=X+s.ship_x*W/s.arena_w,y=Y+s.ship_y*H/s.arena_h;
-  figure(c,"actor","scout",x,y,25);
-  scout(c,x,y,12,s.angle*tau/16);
-  if (s.phase==="lost") result(c,"OUT OF LIVES");
-}
 
+  // Draw a body on both edges as it crosses the seam, including corners.
+  c.save();
+  c.beginPath();
+  c.rect(X,Y,W,H);
+  c.clip();
+  const unit=W/s.arena_w;
+  function wrap(px,py,r,draw) {
+    const x=px*unit,y=py*H/s.arena_h;
+    const dx=x<r?W:x>W-r?-W:0,dy=y<r?H:y>H-r?-H:0;
+    draw(X+x,Y+y);
+    if (dx) draw(X+x+dx,Y+y);
+    if (dy) draw(X+x,Y+y+dy);
+    if (dx && dy) draw(X+x+dx,Y+y+dy);
+  }
+  for (const [x,y,vx,vy,size] of s.asteroids) {
+    const radius=45*size*unit;
+    wrap(x,y,radius+1,(u,v)=>{
+      c.save();
+      c.translate(u,v);
+      c.rotate((vx+vy)+(vx<0?-1:1)*time*.04/size);
+      geode(c,0,0,radius);
+      c.restore();
+    });
+  }
+  for (const [x,y,vx,vy] of s.shots) {
+    wrap(x,y,17,(u,v)=>{
+      c.save();
+      c.translate(u,v);
+      c.rotate(Math.atan2(vy,vx));
+      poly(c,"#fa814a66",-16,0,-1,-3,2,0,-1,3);
+      poly(c,gold,-11,0,0,-1.6,2,0,0,1.6);
+      disk(c,0,0,1.7,white);
+      c.restore();
+    });
+  }
+  if (s.phase==="lost") result(c,"OUT OF LIVES  ·  RESTART");
+  else wrap(s.ship_x,s.ship_y,34,(x,y)=>{
+    c.save();
+    c.translate(x,y);
+    c.rotate(angle);
+    if (s.invuln>0) {
+      ring(c,0,0,14,Math.floor(time/5)%2 ? "#67d8fcbb":"#67d8fc77",1.5);
+    }
+    // Always visible heading marks, even at a standstill.
+    for (let i=0;i<3;i++) disk(c,17+i*7,0,1.4-i*.25,"#8bffdc");
+    const speed=Math.hypot(s.ship_vx,s.ship_vy);
+    if (speed>0) {
+      const length=12+Math.min(speed/6,13)+time%4;
+      poly(c,"#11bdf790",-6,-3,-length,0,-6,3);
+      poly(c,mint,-6,-2,-length*.7,0,-6,2);
+    }
+    scout(c,0,0,10,0);
+    c.restore();
+  });
+  c.restore();
+}
 // Four original floating garden sprites, one for each two-character token.
 const blooms=[
   ["...i...i...","..ipiyipi..",".ipppwpppi.","ipgiipiigpi",".ipppppppi.","..iypppyi..","....igi...."],
@@ -498,7 +564,6 @@ function terminal(c,lines,s) {
 }
 
 const drawers={
-  "asteroids":(c,lines,s)=>field(c,lines,s),
   "bricks":(c,lines,s)=>court(c,"bricks",lines,s),
   "paddle-ball":(c,lines,s)=>court(c,"paddle-ball",lines,s),
   "light-trails":trails,
@@ -511,6 +576,10 @@ const drawers={
 };
 
 export function drawRetro(ctx,id,view,state) {
+  if (id==="asteroids" && Array.isArray(state?.asteroids) && Array.isArray(state.shots)) {
+    field(ctx,state);
+    return true;
+  }
   if (!Object.hasOwn(drawers,id) || !state) return false;
   const screen=typeof view==="string" && view.startsWith("{") ? JSON.parse(view) : view;
   const lines=typeof screen==="string" ? screen.split("\n") : screen?.rows;

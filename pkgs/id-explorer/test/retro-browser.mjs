@@ -58,12 +58,68 @@ export async function checkRetro(page,base) {
   await tap("x");
   assert.equal((await textGrid()).match(/#/g)?.length,3);
 
-  await open("asteroids");
-  await tap(" ");
-  assert.equal((await records()).score,20);
+  await open("asteroids",false);
+  // Without any input the guest moves its rocks. The original turn-based
+  // behavior (or a canvas-only animation) would leave records unchanged.
+  const first=await records();
+  await page.waitForFunction(t=>JSON.parse(document.querySelector("#records").textContent).ticks>=t+3,first.ticks);
+  assert.notDeepEqual((await records()).asteroids,first.asteroids);
+  await page.tap("#pause");
+  const stopped=await records();
+  await page.waitForTimeout(150);
+  assert.deepEqual(await records(),stopped,"simulator paused");
+  await page.tap("#step");
+  assert.equal((await records()).ticks,stopped.ticks+1);
+  await page.tap("#pause");
+
+  // Read the exact shot before any future RAF/clock can advance it.
+  const fired=await page.evaluate(()=>{
+    const click=key=>[...document.querySelectorAll("#keys button")].find(b=>b.dataset.key===key).click();
+    click("restart");
+    for (let i=0;i<4;i++) click("ArrowRight");
+    click(" ");
+    return JSON.parse(document.querySelector("#records").textContent);
+  });
+  assert.equal(fired.angle,4);
+  assert.equal(fired.score,0,"a trigger pull alone earns nothing");
+  assert.equal(fired.shots.length,1);
+  assert.ok(fired.shots[0][3]>0 && fired.shots[0][2]===0,"southbound shot");
+  await page.keyboard.down("ArrowUp");
+  await page.waitForFunction(y=>{
+    const s=JSON.parse(document.querySelector("#records").textContent);
+    return s.ship_y!==y && s.ship_vy>0;
+  },fired.ship_y);
+  await page.keyboard.up("ArrowUp");
+  await page.keyboard.down("a");
+  await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).angle!==3);
+  await page.keyboard.up("a");
+
+  // Held fingers are sampled independently. Use real mobile pointer
+  // capture to ensure the primary finger does not block a second control.
+  await tap("restart");
+  const touch=await page.context().newCDPSession(page);
+  try {
+    const touchPoints=[];
+    for(const [i,key] of ["ArrowUp"," "].entries()){
+      const box=await page.locator('#keys [data-key="'+key+'"]').boundingBox();
+      touchPoints.push({x:box.x+box.width/2,y:box.y+box.height/2,id:i+1});
+      await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints});
+    }
+    await page.waitForFunction(()=>{
+      const s=JSON.parse(document.querySelector("#records").textContent);
+      return s.ship_vx>0 && s.shots.length>0 && document.querySelectorAll("#keys [data-held]").length===2;
+    });
+    await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    await page.waitForFunction(()=>!document.querySelector("#keys [data-held]"));
+  } finally {
+    await touch.detach();
+  }
+  await page.keyboard.press("p");
+  assert.match(await page.textContent("#pause"),/Resume/);
   await tap("restart");
   assert.equal((await records()).score,0);
-
+  assert.match(await page.textContent("#pause"),/Pause/);
+  console.log("Verified live Roc steering, directional fire, thrust, clock, pause and two touch controls");
   await open("space-invaders");
   const x=(await records()).ship_x;
   await tap("a");

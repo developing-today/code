@@ -22,6 +22,7 @@ import { mountGarden } from "./club/garden.mjs";
 import { installPair } from "./club/pair.mjs";
 import { hasOverride } from "../community/target.mjs";
 import { installHold } from "./hold.mjs";
+import { installFlight } from "./club/flight.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { installSaves, portable } from "./saves.mjs";
@@ -70,6 +71,7 @@ let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {};
+let pilot;
 let restoring = false;
 let intervals = [];
 const seated = new Set();
@@ -254,7 +256,10 @@ function join() {
 }
 function tick(ms) {
   if (pair?.tick(ms)) return;
-  update(()=>app.sendHostEvent({cap:"time.tick",interval:ms,now:Date.now()}));
+  update(()=>{
+    if (pilot) for (const key of pilot.sample()) app.update(player,key);
+    app.sendHostEvent({cap:"time.tick",interval:ms,now:Date.now()});
+  });
 }
 // One visible turn per timer lets players watch each opponent. Resume
 // from guest records after a load, tab switch, or return from the shelf.
@@ -440,6 +445,28 @@ function paint(preserve = false) {
     surface.dataset.kind="semantic";
     $("records").textContent=app.recordsRaw();
     return "semantic";
+  }
+  if (id==="asteroids" && illustrated) {
+    // The flight simulation exposes its entire scene in records. Draw into
+    // one persistent canvas, avoiding 880 new DOM cells on every clock tick.
+    // The Text toggle still requests the full native guest screen.
+    const raw=app.recordsRaw();
+    const state=JSON.parse(raw);
+    const art=drawClassic(null,state);
+    if (art) {
+      if (surface.firstElementChild!==art) {
+        surface.replaceChildren(art);
+        surface.dataset.kind="screen";
+        art.removeAttribute("aria-hidden");
+        art.setAttribute("role","img");
+        art.setAttribute("aria-label","Rock field. Select Text to read the game board.");
+      }
+      $("graphics").hidden=false;
+      $("records").textContent=raw;
+      syncClocks();
+      profile?.finished(state.app_result);
+      return "screen";
+    }
   }
   const view = id === "layout" || id === "default-view" ? app.layout(innerWidth,innerHeight) : app.view();
   if (!view) throw new Error("Empty view");
@@ -820,7 +847,7 @@ async function start() {
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
   const notes = unsupported.length ? "Local session cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
-  const challenge = game && !edition ? new URL(location.href).searchParams.get("seed") : null;
+  const challenge = (game || id==="asteroids") && !edition ? new URL(location.href).searchParams.get("seed") : null;
   const seed = challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now());
   const url = "./apps/"+id+"-web.wasm";
   // Keep the bytes for an isolated candidate when reopening a save.
@@ -933,14 +960,24 @@ async function start() {
       };
     }
   }
-  if(classic && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
+  if(classic && id!=="asteroids" && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   const kind = paint();
   controls(kind);
   if (id === "basalt-borough") {
     document.body.dataset.borough = "";
     boroughTools($("keys"),app.records());
   }
-  if (game) {
+  if (id==="asteroids") {
+    pilot=installFlight({
+      surface,pad:$("keys"),pause:$("pause"),
+      running:()=>!paused && !browsing && !restoring && document.body.dataset.state==="ready",
+      send:key=>{
+        if (key==="restart") paused=awaitingStart=false;
+        input(key);
+      },
+    });
+    cancelHold=pilot.cancel;
+  } else if (game) {
     cancelHold = installHold($("keys"),id,input,()=>
       !paused && !restoring && !browsing && document.body.dataset.state === "ready");
   }
@@ -995,9 +1032,16 @@ $("line").onsubmit = e=>{
   } else input(text);
   $("command").select();
 };
-$("pause").onclick = () => { cancelHold(); awaitingStart=false; paused = !paused; syncClocks(); };
+$("pause").onclick = () => {
+  cancelHold();
+  awaitingStart=false;
+  paused = !paused;
+  syncClocks();
+  if (pilot) surface.focus({preventScroll:true});
+};
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
+  if (pilot) return; // The flight controller handles press, repeat and release.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
   // The vault interprets unstructured key input as a replacement note.
   if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
