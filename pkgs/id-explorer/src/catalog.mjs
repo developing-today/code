@@ -273,7 +273,15 @@ export class Catalog {
       this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND actor = ? AND shard = ?", id, actor.id, shard);
       return { id };
     }
-    const existing = this.one("SELECT 1 FROM visits WHERE id = ? AND actor = ?", id, actor.id);
+    const existing = this.one("SELECT shard, seen FROM visits WHERE id = ? AND actor = ?", id, actor.id);
+    // A renewal cannot create a new occupancy peak. Use the primary key
+    // rather than aggregating every active visitor on each heartbeat.
+    // Expiry is strict, matching read(). Rejoins and moves still recount.
+    if (existing?.shard === shard && existing.seen !== null &&
+        existing.seen > now - TTL && existing.seen <= now) {
+      this.rows("UPDATE visits SET seen = ? WHERE id = ? AND actor = ?", now, id, actor.id);
+      return {id};
+    }
     if (!existing) requireValue(this.one("SELECT count(*) AS n FROM visits").n < 100000,
       "Visitor capacity reached.", 409);
     this.rows(`INSERT INTO visits(id, actor, shard, seen) VALUES (?, ?, ?, ?)
