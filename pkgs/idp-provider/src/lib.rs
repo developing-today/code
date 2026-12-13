@@ -67,6 +67,7 @@
 
 pub mod account;
 pub mod audit;
+pub mod conditional;
 pub mod doors;
 pub mod factors;
 pub mod flow;
