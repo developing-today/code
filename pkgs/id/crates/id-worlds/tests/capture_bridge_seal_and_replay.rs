@@ -464,3 +464,34 @@ fn replay_reads_empty_and_full_frames_in_the_same_segment() {
     assert_eq!(cursor.next_seq(), 5);
     assert_eq!(cursor.state(), sealed.commit.state);
 }
+
+#[test]
+fn verifying_a_segment_without_frames_keeps_the_same_replay_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let genesis = genesis();
+    let mut journal = new_sealer(&genesis);
+    let mut ring = CaptureRing::create(
+        dir.path().join("ring"),
+        MAC_KEY,
+        CaptureConfig::default(),
+        1,
+        genesis_state(&genesis.id),
+    )
+    .unwrap();
+    ring.append(b"first", 1).unwrap();
+    ring.append(b"", 2).unwrap();
+    let first = ring.seal(&mut journal).unwrap();
+    ring.append(b"third", 3).unwrap();
+    let second = ring.seal(&mut journal).unwrap();
+
+    let mut verifier = ReplayCursor::new(&genesis.id);
+    let mut player = ReplayCursor::new(&genesis.id);
+    let commitment = verifier.verify(&first.entry, &first.blob, &first.bytes).unwrap();
+    let replayed = player.apply(&first.entry, &first.blob, &first.bytes).unwrap();
+    assert_eq!(commitment, replayed.commit);
+    assert_eq!(verifier, player);
+    assert_eq!(verifier.next_seq(), 3);
+    let continued = verifier.apply(&second.entry, &second.blob, &second.bytes).unwrap();
+    assert_eq!(continued.frames, vec![b"third".to_vec()]);
+    assert_eq!(verifier.state(), second.commit.state);
+}

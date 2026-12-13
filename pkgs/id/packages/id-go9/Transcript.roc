@@ -66,6 +66,35 @@ Transcript := {}.{
         }
     }
 
+    Playback := {
+        state : Go9.State,
+        next : Try(Go9.Action, [AtEnd]),
+        score : Try(Str, [NotAtEnd]),
+    }.{}
+    PlaybackFailure := [InvalidRecord(Failure), OutOfRange, Refused(Go9.Rejection)].{}
+
+    ## Inspect the board just after the named count of completed turns.
+    ## The full record is validated first. The final score is visible only
+    ## at the end, so inspecting an earlier board does not imply a result.
+    inspect_at : Str, U64 -> Try(Playback, PlaybackFailure)
+    inspect_at = |wire, ply| match decode_typed(wire) {
+        Err(problem) => Err(PlaybackFailure.InvalidRecord(problem))
+        Ok(decoded) => {
+            total = List.len(decoded.trace.moves)
+            if ply > total {
+                Err(PlaybackFailure.OutOfRange)
+            } else if ply == total {
+                Ok({ state: decoded.state, next: Err(AtEnd), score: Ok(decoded.score) })
+            } else match replay_prefix(decoded.trace.moves, ply, 0, Go9.start) {
+                Err(problem) => Err(problem)
+                Ok(state) => match List.get(decoded.trace.moves, ply) {
+                    Err(_) => Err(PlaybackFailure.OutOfRange)
+                    Ok(next) => Ok({ state, next: Ok(next), score: Err(NotAtEnd) })
+                }
+            }
+        }
+    }
+
     decode : Str -> Try(Decoded, Failure)
     decode = |wire| {
         if Str.count_utf8_bytes(wire) > 3000 { Err(Failure.TooLong) }
@@ -82,6 +111,19 @@ Transcript := {}.{
                     validate({ komi_half, moves, dead })
                 }
             }
+        }
+    }
+}
+
+replay_prefix : List(Go9.Action), U64, U64, Go9.State -> Try(Go9.State, Transcript.PlaybackFailure)
+replay_prefix = |moves, wanted, index, state| {
+    if index == wanted {
+        Ok(state)
+    } else match List.get(moves, index) {
+        Err(_) => Err(Transcript.PlaybackFailure.OutOfRange)
+        Ok(turn) => match Go9.apply(state, turn) {
+            Err(reason) => Err(Transcript.PlaybackFailure.Refused({ ordinal: index + 1, reason }))
+            Ok(entry) => replay_prefix(moves, wanted, index + 1, entry.state)
         }
     }
 }
@@ -326,4 +368,44 @@ expect match Transcript.decode_typed("go9-v1|15|pass,pass|-") {
 expect match Transcript.decode_typed("go9-v1|15|A9,A9,pass,pass|-") {
     Err(Transcript.Failure.Turn(problem)) => problem.ordinal == 2
     _ => Bool.False
+}
+
+expect match Transcript.inspect_at("go9-v1|15|A9,J1,pass,pass|J1", 1) {
+    Ok(playback) => match (playback.next, playback.score, Go9.tile(playback.state, { x: 0, y: 0 }), Go9.tile(playback.state, { x: 8, y: 8 })) {
+        (Ok(Go9.Action.Place(stone)), Err(NotAtEnd), Ok(Go9.Tile.BlackStone), Ok(Go9.Tile.Empty)) =>
+            match stone.player {
+                Go9.Player.White => stone.at.x == 8 and stone.at.y == 8 and playback.state.ply == 1
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+expect match Transcript.inspect_at("go9-v1|15|pass,pass|-", 0) {
+    Ok(playback) => match (playback.next, playback.score) {
+        (Ok(Go9.Action.Pass(Go9.Player.Black)), Err(NotAtEnd)) => playback.state.ply == 0
+        _ => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+expect match Transcript.inspect_at("go9-v1|15|pass,pass|-", 2) {
+    Ok(playback) => match (playback.next, playback.score) {
+        (Err(AtEnd), Ok(score)) => score != "" and playback.state.ply == 2
+        _ => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+expect {
+    beyond = match Transcript.inspect_at("go9-v1|15|pass,pass|-", 3) {
+        Err(Transcript.PlaybackFailure.OutOfRange) => Bool.True
+        _ => Bool.False
+    }
+    invalid = match Transcript.inspect_at("go9-v1|15|A9,A9,pass,pass|-", 0) {
+        Err(Transcript.PlaybackFailure.InvalidRecord(Transcript.Failure.Turn(problem))) => problem.ordinal == 2
+        _ => Bool.False
+    }
+    beyond and invalid
 }
