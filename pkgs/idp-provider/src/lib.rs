@@ -78,6 +78,7 @@ pub mod dra_claims;
 pub mod deprecation;
 pub mod doors;
 pub mod endpoint_routing;
+pub mod ephemeral_rbac_lint;
 pub mod factors;
 pub mod flow;
 pub mod heap_queue;
