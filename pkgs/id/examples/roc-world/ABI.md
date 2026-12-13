@@ -16,6 +16,16 @@ return `1`; any other value (including `2`), a non-function export, a wrong
 signature, a trap, or fuel exhaustion rejects instantiation before
 `plaza_init` runs. This is v1 admission checking, not binary ABI v2 support.
 
+The named guest/library profile has two optional startup getters:
+`plaza_compiler_dialect_version() -> i32` returns `1` for `roc-v1`, and
+`plaza_state_codec_version() -> i32` returns `1` for `utf8-text-v1` (the
+UTF-8 text written by `plaza_snapshot` and read by `plaza_restore`). New Roc
+platform builds export both. A legacy guest may omit both; exporting only one,
+using a non-function or wrong-signature export, trapping, exhausting startup
+fuel, or returning an unsupported value rejects instantiation before
+`plaza_init`. The host checks these getters after the ABI version and before
+initialization, using the same startup fuel budget.
+
 The getter runs once after the Wasm start function and before `plaza_init`.
 Start, negotiation, and init share one startup fuel budget without refills;
 their combined fuel is reported in the init call metrics. A Wasm start
@@ -67,6 +77,8 @@ guest's linear memory.
 | Export              | Signature                                                                 | Contract                                                                                                                                                                                                                |
 | ------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `plaza_abi_version` | `() -> i32`                                                               | Returns `1` for this ABI specification. New v1 host builds export it; older guest modules may omit it.                                                                                                                  |
+| `plaza_compiler_dialect_version` | `() -> i32`                                                   | Optional paired profile getter. Returns `1` for `roc-v1`; legacy modules may omit both profile getters.                                                                                                                 |
+| `plaza_state_codec_version` | `() -> i32`                                                           | Optional paired profile getter. Returns `1` for `utf8-text-v1`, the snapshot/restore codec; legacy modules may omit both profile getters.                                                                                 |
 | `plaza_alloc`       | `(i32 byte_len) -> i32 ptr`                                               | Allocates guest-owned memory for host-provided input bytes. The host writes the input before calling the guest operation and releases the allocation with `plaza_free`.                                                 |
 | `plaza_free`        | `(i32 ptr, i32 allocation_len) -> ()`                                     | Releases a matching allocation made by `plaza_alloc`. The length is the allocation length; for an empty logical input the runner allocates and later frees one byte while passing logical length zero to the operation. |
 | `plaza_init`        | `(i64 seed) -> i32 model`                                                 | Creates the initial model from the host-provided `u64` seed. Called once for a newly instantiated world.                                                                                                                |
