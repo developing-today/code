@@ -2,6 +2,31 @@ import {renderChart,cellAt,keys,target,course,threat} from "./rescue-chart.mjs";
 import {drawSprite} from "./rescue-sprites.mjs";
 import {createAudio} from "./rescue-audio.mjs";
 
+// Checkpoints from the independent pilot in apps/aurora-reach/test-rescue.mjs.
+// Replay even the built-in challenges in Roc so a time or score is never trusted.
+const pilots={
+  scout:[
+    "AaDDwdwwwddwwwaaasaaasaasdsdDsss|tank|AAwwwWwwddssSssdds|armor|DwDdwwawwWwaSassssssaa",
+    "DdwWWdssAsssaa|armor|DDwwwWwwaassSsssaa|jets|AaAWWwdWwdSsdsssssdd",
+    "AawWwwaDDsssss|jets|AAwwwWwwddssSssdds|tank|DwDdwwawwWwaSassssssaa",
+    "DdwWwwdSSsaaaa|tank|DddwwwwwwwaassSsssaa|tank|AwaaawwwwdWwsdsdssssssdd",
+    "aaawWwwadSdddsss|armor|AAwwwwwwwddSSssdds|armor|DwdddwwwwaWwsSAsssssaa",
+    "dddwWwwdaSasssaa|jets|DDwWWwwaaSSsssaa|jets|AaAWWwdWwdSsddsSSd",
+  ],
+  ace:[
+    "AawWWaddDddddssssaasaa|tank|AAwWwwwwddDddssdsssassaa|tank|DwdddwWwaWwsaAaasaasssdsssdd",
+    "DdwWWdaaAsaaaasssdddds|tank|DDwwwwwwwaaAaassadSsdsds|tank|AwaaawWwdWwdsDddsddsssasssaa",
+    "AawWwwaDDddddssssaasaa|tank|wDWwwdaAAwwsaassssssdddd|tank|ddwdddwwwwaWwsaAaasaaSsSdsdd",
+    "DdwWwwdAAsaaaasssdddds|tank|wAWwwadDDwwddsssssssaaaa|tank|aawaaawwwwdWwdsDddsddSsSsaaa",
+    "aaawWwwaddDddddsSAssaa|tank|AAwwwwwwwddDDssdsssassaa|tank|DwdddwwwwaWwsaAAsaasssdsssdd",
+    "dddwWwwdaaAsaaaaDSsdds|tank|DDwwwwwwwaaAaassadSsdsds|tank|AwaaawwwwdWwdsDDsddsssasssaa",
+  ],
+};
+function raceCode(level,seed) {
+  const run=pilots[level][seed].split("|").flatMap((s,i)=>i%2?[s]:[...s]);
+  return "LR1 "+seed+" "+run.join(" ");
+}
+
 const stageNames=["Sunbreak Bay","Coral Strait","The Midnight Teeth"];
 const friends=["fox","rabbit","bear"];
 const rescued={
@@ -38,6 +63,7 @@ export function mountRescue(game) {
   const crew=[...root.querySelectorAll("[data-find]")];
   const pad=[...root.querySelectorAll("[data-sail]")];
   let sound=data.sound!==false;
+  let paintId=Number.isInteger(data.paintId)&&data.paintId>=0&&data.paintId<6 ? data.paintId : 0;
   audio.enable(sound);
   $("soundToggle").setAttribute("aria-pressed",String(sound));
   const log=[];
@@ -60,7 +86,7 @@ export function mountRescue(game) {
       log.splice(8);
     }
     try {
-      localStorage.setItem(storage,JSON.stringify({save:snapshot,sound,rival:rival?.snapshot,wins:log.map(v=>v.save)}));
+      localStorage.setItem(storage,JSON.stringify({save:snapshot,sound,paintId,rival:rival?.snapshot,wins:log.map(v=>v.save)}));
     } catch { storageError=true; }
   }
   function say(s,warn=false) {
@@ -71,6 +97,7 @@ export function mountRescue(game) {
     if(storageError) return say("Storage unavailable. Keep this tab open to play.",true);
     if(r.saved>=2) return say(r.saved===3?"All aboard! Bring them to the lighthouse.":
       "Two safe! Head home or go back for the third.");
+    if(!r.turn && rival) return say("Beat "+rival.score+" points. The purple boat replays your rival’s route.");
     if(!r.turn && r.stage===1) return say("Tap a castaway to sail. Each move costs 1 fuel.");
     if(!r.turn) return say(r.stage===2?"Two hunters. Watch the next red squares.":"The eastern kraken hunts every turn. Use your jumps.");
     say("Red marks the next strike. Jump over it or change course.");
@@ -89,11 +116,16 @@ export function mountRescue(game) {
     text("rFuel",r.fuel);text("rJumps",r.jumps);
     text("hearts","♥".repeat(r.hull)||"—");$("hearts").setAttribute("aria-label",r.hull+" hull points");
     text("rScore",r.score.toLocaleString("en-US"));
-    text("rBest",rival?"· Rival "+rival.score:log[0]?.score.toLocaleString("en-US")??"—");
+    text("rRecord",rival?"":"Best ");
+    text("rBest",rival?"Rival "+rival.score:log[0]?.score.toLocaleString("en-US")??"—");
     text("legN",r.stage+" / 3");text("legName",stageNames[r.stage-1]);
     text("aboard",r.saved+" / 3");
     text("objective",r.saved<2 ? "Pick up two. Return home." : r.saved===2?"Head home or save one more":"Everyone aboard. Go home!");
+    const homeSteps=course(r,r.home).length;
+    text("homeCost",homeSteps?" · "+homeSteps:"");
+    $("rDock").title="Home by ordinary steps costs "+homeSteps+" fuel before pickups. Jump to save fuel.";
     $("rDock").classList.toggle("ready",r.saved>=2);
+    $("rDock").classList.toggle("short",homeSteps>r.fuel);
     $("rTank").classList.toggle("low",r.fuel<=6);
     $("fuelTrack").style.setProperty("--remaining",Math.min(100,100*r.fuel/(22+r.stage+r.tank*5))+"%");
     $("rJump").disabled=!r.jumps;
@@ -114,6 +146,10 @@ export function mountRescue(game) {
     const p=target(r,cmd);
     if(p<0 || (leap&&!r.jumps)) {
       audio.play("rock");stop();say(leap?"Jump two spaces to open water.":"Blocked. Jump an island or steer around it.",true);return;
+    }
+    if(automatic && r.fuel===1 && p!==r.can && p!==r.rabbit && !(p===r.home && r.saved>=2)) {
+      stop();say("Last fuel! Jump to supplies or home, or rewind a turn.",true);
+      audio.play("low");return;
     }
     if(automatic && threat(r,p)) {
       stop();focus=p;
@@ -141,7 +177,7 @@ export function mountRescue(game) {
     else if(reward) say(rescued[reward]+(r.saved>=2&&friends.includes(reward)?" Home is open.":""));
     else if(r.fuel<=6) {
       if(r.fuel===6) audio.play("low");
-      say(r.fuel+" fuel left! "+(r.saved>=2?"Reach the lighthouse.":"Find fuel or rescue Rue."),true);
+      say(r.fuel+" fuel left! "+(r.saved>=2?"Reach the lighthouse.":(r.rabbit!==99?"Rescue Rue for fuel.":r.can!==99?"Reach the fuel can.":"Use jumps to save fuel.")),true);
     } else if(automatic && route.length) say("Sailing · "+route.length+" to go. Tap the boat to stop.");
     else briefing();
   }
@@ -222,7 +258,7 @@ export function mountRescue(game) {
   function help() {
     open("Skipper’s guide","Beat the storm",
       '<p><b>Save at least two per bay.</b> Tap a portrait or any water tile to sail. Bring everyone you picked up back to the lighthouse before the tank runs dry. A third rescue earns a 200 point bonus.</p>'+
-      '<p><b>Each step costs one fuel.</b> Nothing moves until you do. A yellow can gives 6 fuel. The pink shell holds a pearl worth 300 points.</p>'+
+      '<p><b>Each step costs one fuel.</b> The number on Home counts steps back without jumps. Nothing moves until you do. A yellow can gives 6 fuel. The pink shell holds a pearl worth 300 points.</p>'+
       '<p><b>Krakens follow you.</b> Red squares forecast their next strike. Trading places also hurts. Your boat stops before an automatic route would hit one. Steer manually to take the hit or wait to draw it out.</p>'+
       '<p><b>Jump two spaces</b> over an island or through a kraken without taking damage. Only the landing tile counts. Each bay refills your supplies.</p>'+
       '<p>Steer with arrows or WASD. Hold Shift to jump, press . to wait and Z to undo. Your voyage saves automatically.</p>'+
@@ -252,13 +288,14 @@ export function mountRescue(game) {
     const onboard=saved.map(k=>names[k]).join(", ");
     const note=lost?tip:won?(rival?(r.score>rival.score?"You beat the ghost crew!":r.score===rival.score?"A dead heat!":"The ghost crew finished ahead."):
       r.total===9?"Three storms. Everyone made it.":"You cleared all three bays. Can you bring all nine home?"):
-      onboard+" made it back. Choose a permanent upgrade before "+stageNames[r.stage]+".";
+      onboard+" made it back. Choose an upgrade for the rest of the voyage before "+stageNames[r.stage]+".";
     const perk=(id,name,desc)=>'<button class="perk" data-upgrade="'+id+'"><span><strong>'+name+'</strong><small>'+desc+'</small></span></button>';
     open("Bay "+r.stage+" of 3 · "+stageNames[r.stage-1],headline,
       '<div class="rescueStrip"></div><p>'+note+'</p>'+stats()+
       (lost||won?
         '<div class="endButtons"><button id="retryVoyage" class="primary">'+(lost?"Try again":"Replay")+'</button>'+
         '<button id="nextVoyage">New chart</button></div>'+
+        (lost && r.stage>1?'<button class="primary" id="retryBay">Retry just this bay</button>':"")+
         (won?'<button class="quiet" id="copyRun">Copy race code</button><input id="runCode" aria-label="Race code" readonly hidden>':""):
         perk("jets","Twin turbines","2 extra jumps each bay")+
         perk("tank","Reserve tank","5 extra fuel each bay")+
@@ -273,6 +310,12 @@ export function mountRescue(game) {
     for(const el of dialog.querySelectorAll("[data-upgrade]")) el.onclick=()=>upgrade(el.dataset.upgrade);
     if(won||lost) {
       $("retryVoyage").onclick=()=>launch(r.seed);
+      if($("retryBay")) $("retryBay").onclick=()=>{
+        // Each legal turn is one token. Keep all earlier bays and upgrades.
+        game.restore(game.snapshot().split(" ").slice(0,-r.turn).join(" "));
+        dialog.close();
+        resetView();
+      };
       $("nextVoyage").onclick=()=>{rival=null;launch((r.seed+1)%6);};
       challengeShare();
     }
@@ -282,10 +325,13 @@ export function mountRescue(game) {
       '<p>Chart '+(r.seed+1)+' of 6 · Bay '+r.stage+' of 3 · Turn '+r.turn+'</p>'+
       (log.length?'<ol>'+log.slice(0,4).map(v=>'<li>Chart '+(v.seed+1)+' · '+v.total+' saved · <b>'+v.score+' pts</b></li>').join("")+'</ol>':
         '<p>Complete all three bays to record a score. Finish a trip to share your race code.</p>')+
-      '<p>Race a friend’s route. Their ghost boat follows their recorded moves while you play.</p>'+
+      '<p><b>Race a ghost</b> on this chart. Beat Scout’s score or challenge Ace, who brings all nine home.</p>'+
+      '<div class="endButtons"><button id="scout">Scout</button><button id="ace">Ace</button></div>'+
+      '<p>Or paste a friend’s code to race their route.</p>'+
       '<input id="opponent" aria-label="Paste race code" maxlength="256" placeholder="Paste race code" spellcheck="false">'+
       '<p id="raceNote" role="status"></p><button id="startRace">Check race code</button>'+
       (log.length?'<button id="ownRace">Race my best</button>':"")+
+      '<p>Choose a hull color</p><div id="paintShop"></div>'+
       '<button id="changeChart" class="quiet">Restart on another chart</button><button data-close>Resume voyage</button>');
     const offer=snapshot=>{
       const opponent=ghost(snapshot);
@@ -295,6 +341,22 @@ export function mountRescue(game) {
       $("startRace").onclick=()=>{rival=opponent;launch(opponent.seed);};
       $("opponent").readOnly=true;
     };
+    for(const level of ["scout","ace"]) $(level).onclick=()=>offer(raceCode(level,r.seed));
+    for(const [i,name] of ["Coral","Mint","Gold","Lilac","Sky","Rose"].entries()) {
+      const b=document.createElement("button"),canvas=document.createElement("canvas");
+      canvas.width=canvas.height=72;
+      b.setAttribute("aria-label",name);
+      b.title=name;
+      b.setAttribute("aria-pressed",String(i===paintId));
+      b.append(canvas);
+      drawSprite(canvas.getContext("2d"),"boat",36,36,68,0,{h:0,c:i});
+      b.onclick=()=>{
+        paintId=i;
+        for(const button of $("paintShop").children) button.setAttribute("aria-pressed",String(button===b));
+        save();
+      };
+      $("paintShop").append(b);
+    }
     $("startRace").onclick=()=>offer($("opponent").value.trim());
     if(log.length) $("ownRace").onclick=()=>offer(log[0].save);
     $("changeChart").onclick=()=>{
@@ -310,7 +372,7 @@ export function mountRescue(game) {
     if(board.width!==u*11){board.width=u*11;board.height=u*9;}
     const time=quiet.matches?0:now;
     renderChart(board,r,{time,route,jet,from,focus,hit,reward,
-      ghost:rival?.track[r.stage-1][r.turn],progress:quiet.matches?1:Math.min(1,(now-changed)/220)});
+      c:paintId,ghost:rival?.track[r.stage-1][r.turn],progress:quiet.matches?1:Math.min(1,(now-changed)/220)});
     for(const btn of crew) {
       const canvas=btn.querySelector("canvas"),ctx=canvas.getContext("2d");
       ctx.clearRect(0,0,68,68);

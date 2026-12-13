@@ -54,11 +54,11 @@
         </div>
         <div class="r-actions">
           <button id="rJump" aria-pressed="false" title="Select a direction to jump two spaces"><svg viewBox="0 0 24 24"><path d="m3 16 9-6 9 6M3 9l9-6 9 6" stroke="currentColor" stroke-width="3" fill="none"/></svg><span>Jump</span></button>
-          <button id="rDock" title="Plot a course to the lighthouse"><span>⚓</span> Home</button>
+          <button id="rDock" title="Plot a course to the lighthouse"><span>⚓</span> <span>Home<span id="homeCost"></span></span></button>
           <button id="rescueUndo" title="Rewind one turn (Z)">↶ Undo</button>
         </div>
       </div>
-      <div id="hiLine"><span>Best <strong id="rBest">—</strong></span><button id="logbook">Logbook</button></div>
+      <div id="hiLine"><span><span id="rRecord">Best </span><strong id="rBest">—</strong></span><button id="logbook">Logbook &amp; races</button></div>
     </div>
   </div>
   <dialog id="rescueDialog" aria-labelledby="rescueTitle"></dialog>

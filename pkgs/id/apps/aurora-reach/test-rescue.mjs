@@ -191,4 +191,17 @@ for(let seed=0;seed<6;seed++) {
   checkpoint();
   console.log("Rescue perfect",seed,expected.total,expected.score);
 }
-console.log("Rescue oracle verified",moves,"actions,",saves,"checkpoint replays, 36 sectors and both loss conditions");
+// Ace's nine-rescue route must leave room for a better score on every
+// chart. Take an extra pearl and tank in the opening bay.
+for(let seed=0;seed<6;seed++) {
+  start(seed);
+  for(let stage=1;stage<=3;stage++) {
+    for(const cmd of plan(expected,stage===1,3)) move(cmd);
+    if(stage<3) move("tank");
+  }
+  assert.equal(expected.status,"won");
+  assert.equal(expected.total,9);
+  assert.ok(expected.score>3760);
+  console.log("Rescue beat Ace",seed,expected.score);
+}
+console.log("Rescue oracle verified",moves,"actions,",saves,"checkpoint replays, 54 sectors and both loss conditions");

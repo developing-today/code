@@ -393,6 +393,7 @@ body.campaign {
 #rescue .r-actions button {font-size:14px;padding:6px 3px;min-height:44px}
 #rescue #rJump,#rescue .primary {color:#152638;background:linear-gradient(#ffe596,#ffbd50);border-color:#ffe2a1;box-shadow:0 4px 0 #ac6327}
 #rescue #rJump[aria-pressed=true],#rescue #rDock.ready {background:#80f0d9;color:#092c3a;box-shadow:0 4px 0 #387974}
+#rescue #rDock.short {color:#fff2da;background:#8b3f35;box-shadow:0 4px 0 #5b2721}
 #rJump svg {width:20px}
 #hiLine {font-size:12px;color:#9ebdce;font-weight:700}
 #hiLine strong {color:var(--yellow)}
@@ -421,6 +422,10 @@ body.campaign {
 #rescueDialog .quiet {background:#122d45;border:1px solid #43718b;color:#c0e3e9}
 #rescueDialog input {width:100%}
 #rescueDialog ol {padding-left:24px}
+#paintShop {display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
+#rescueDialog #paintShop button {padding:1px;min-width:0;min-height:38px;margin:0}
+#paintShop canvas {width:100%;min-width:0;image-rendering:pixelated}
+#rescueDialog #paintShop [aria-pressed=true] {border:2px solid var(--yellow);background:#10283f}
 #rescueDialog li {padding:8px;font-size:14px;border-bottom:1px solid #487283}
 @media(max-width:945px) {
   .r-console {padding:14px;gap:12px}

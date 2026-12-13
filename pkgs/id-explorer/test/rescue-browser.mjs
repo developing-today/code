@@ -101,12 +101,20 @@ async function phone() {
   const board=page.locator("#rescueBoard"), box=await board.boundingBox();
   await board.tap({position:{x:box.width*2.5/11,y:box.height*7.5/9}});
   await state({turn:3,pos:79,score:150,jumps:4,total:1});
+  assert.match(await page.innerText("#rDock"),/Home.*3/);
+  phase="choose a hull";
+  await page.tap("#logbook");
+  await page.getByRole("button",{name:"Rose",exact:true}).tap();
+  await page.keyboard.press("Escape");
   phase="undo and reload";
   await page.tap("#rescueUndo");
   const prior={turn:2,pos:80,score:0,jumps:2,total:0,fuel:21};
   await state(prior);
   await page.reload();
   await state(prior);
+  await page.tap("#logbook");
+  assert.equal(await page.locator("#paintShop [aria-pressed=true]").getAttribute("aria-label"),"Rose");
+  await page.keyboard.press("Escape");
   for(let turn=3;turn<=4;turn++) {
     await page.keyboard.press("ArrowRight");
     await state({turn,pos:78+turn});
@@ -148,6 +156,14 @@ async function desktop() {
       assert.ok(["tank","armor","jets"].includes(perk));
       await page.click('[data-upgrade="'+perk+'"]');
       await state({status:"playing",stage:stage+1,turn:0});
+      if(stage===1) {
+        phase="strand the boat and retry bay two";
+        const dock=await page.locator("#rescue").evaluate(el=>({...el.dataset}));
+        await typePath(".".repeat(Number(dock.fuel)),2);
+        await state({status:"lost",fuel:0});
+        await page.click("#retryBay");
+        await state(dock);
+      }
     }
   }
   phase="campaign victory";
@@ -185,6 +201,26 @@ async function desktop() {
   await page.keyboard.press("Escape");
   await fits();
   console.log("Rescue challenge passed replay validation, rival reload, directional jump and crew navigation");
+  for(let i=0;i<6;i++) {
+    const seed=i;
+    phase="race captains on chart "+seed;
+    await page.click("#logbook");
+    await page.click("#scout");
+    assert.ok((await page.innerText("#raceNote")).includes(String(routes[seed].score)));
+    await page.click("#ace");
+    assert.match(await page.innerText("#raceNote"),/3760/);
+    if(!seed) {
+      await capture("captains");
+      await page.click("#startRace");
+      await state(initial);
+      assert.match(await page.innerText("#rBest"),/Rival 3760/);
+      await page.click("#logbook");
+    }
+    await page.click("#changeChart");
+    await page.click("#changeChart");
+    await state({seed:(seed+1)%6,turn:0,score:0});
+  }
+  console.log("Rescue verified 12 rival replays, hull selection, home cost and a mid-run bay retry");
   console.log("Rescue desktop passed all three stages, upgrades, victory and next seed",plan.total,"rescued,",plan.score,"points");
 }
 try {
