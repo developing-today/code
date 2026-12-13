@@ -2661,6 +2661,9 @@ mod tests {
             .unwrap();
         client.send_json(&join(&capability, None)).await.unwrap();
         assert_eq!(next(&mut client).await.unwrap()["type"], "snapshot");
+        // The joined driver sends an initial view after the snapshot; drain it
+        // before deliberately exhausting this endpoint's outbound bucket.
+        let _initial_view = next(&mut client).await.unwrap();
         let token = crate::world::JoinCapability::from_wire(capability);
         let participant = host.world.participant_id(token.clone()).await.unwrap();
         let sequence = host
