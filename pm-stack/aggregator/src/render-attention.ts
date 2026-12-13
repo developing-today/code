@@ -657,9 +657,10 @@ export function attentionSections(
     objectRef: string,
     title: string | null | undefined,
     actions: DashAction[] | undefined,
+    item?: TierItem,
   ): CardState => {
     inViewRefs.add(objectRef);
-    const cs = cardState(actions, now);
+    const cs = cardState(actions, now, item);
     if (cs.suppressed) {
       (cs.suppressed.kind === "snoozed" ? snoozedList : hiddenList).push({ objectRef, title: title ?? undefined, cs });
     }
@@ -685,7 +686,7 @@ export function attentionSections(
   }
   for (const item of view.drewExtra) {
     const objectRef = tierItemObjectRef(item);
-    const cs = partition(objectRef, item.title, act?.actionsByObject?.get(objectRef));
+    const cs = partition(objectRef, item.title, act?.actionsByObject?.get(objectRef), item);
     if (cs.suppressed) continue;
     const drewAct = tierAct(item);
     drewCardsList.push({
@@ -720,7 +721,7 @@ export function attentionSections(
   }
   for (const item of view.orchestratorExtra) {
     const objectRef = tierItemObjectRef(item);
-    const cs = partition(objectRef, item.title, act?.actionsByObject?.get(objectRef));
+    const cs = partition(objectRef, item.title, act?.actionsByObject?.get(objectRef), item);
     if (cs.suppressed) continue;
     const orchAct = tierAct(item);
     orchCardsList.push(

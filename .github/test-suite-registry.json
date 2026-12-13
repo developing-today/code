@@ -79,6 +79,19 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.atlas-notes.web-annotation",
+      "paths": ["pkgs/id/apps/atlas-notes/verify_web_annotation.py"],
+      "invocation": "python3 pkgs/id/apps/atlas-notes/verify_web_annotation.py",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Run Atlas Notes Web Annotation adapter oracle",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Synthetic local adapter only: collection/page shapes, exact identity mapping, selectors and tags, fresh-document denial, item/total-tag/UTF-8 bounds. Not host integration or an ID authorization service test."
+    },
+    {
       "id": "id.atlas-notes.shelf-persistence",
       "paths": ["pkgs/id/apps/atlas-notes/verify_shelf.py"],
       "invocation": "python3 pkgs/id/apps/atlas-notes/verify_shelf.py",
@@ -563,9 +576,27 @@
         "pkgs/id/packages/id-currency-quote/package.roc",
         "pkgs/id/packages/id-currency-quote/tests/Consumer.roc",
         "pkgs/id/packages/id-currency-quote/tests/package.roc",
-        "pkgs/id/packages/id-journal/**"
+        "pkgs/id/packages/id-journal/**",
+        "pkgs/id/packages/id-foundation/**",
+        "pkgs/id/packages/id-interaction/**",
+        "pkgs/id/packages/id-runtime/**",
+        "pkgs/id/packages/id-scene/**",
+        "pkgs/id/packages/id-sync/**",
+        "pkgs/id/packages/id-app-kit/**",
+        "pkgs/id/packages/id-live/**",
+        "pkgs/id/examples/roc-kit-live/**",
+        "pkgs/id/examples/roc-web-wasm/web/live-controls.mjs",
+        "pkgs/id/examples/roc-web-wasm/web/live-session.mjs",
+        "pkgs/id/scripts/roc-kit.py",
+        "pkgs/id/scripts/roc_kit_catalog.py",
+        "pkgs/id/scripts/roc_kit_build.py",
+        "pkgs/id/scripts/roc_kit_room.py",
+        "pkgs/id/scripts/roc-kit-web.html",
+        "pkgs/id/scripts/test_roc_kit_catalog.py",
+        "pkgs/id/scripts/test_roc_kit.py",
+        "pkgs/id/examples/roc-kit-starter/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc, portable kit consumers, generated app and utility cores",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",
@@ -607,9 +638,11 @@
         "pkgs/id/examples/roc-text-counter/**",
         "pkgs/id/examples/territory/**",
         "pkgs/id/apps/tic-tac-toe/program/**",
+        "pkgs/id/apps/loomdeep/program/**",
+        "pkgs/id/crates/id-worlds/src/host_recovery_tests.rs",
         "pkgs/id/scripts/rebuild-roc-examples.sh"
       ],
-      "invocation": "roc-examples flake check: rebuild examples, run sandbox/world tests, cargo test --test toolchain_pin",
+      "invocation": "roc-examples flake check: rebuild examples, run sandbox/world tests, cargo test --test toolchain_pin, cargo test -p id-worlds --features sandbox-exec --lib host::host_recovery_tests -- --ignored --nocapture",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-examples)",
@@ -1463,7 +1496,7 @@
         "workflow": ".github/workflows/scripts-test.yml",
         "job_step": "update-nixpkgs-inputs-contract / Run drain-wrapper credential fallback tests (#5222) + Run github-backup freshness/r2/rehost argument contract tests (#17724)",
         "state": "active",
-        "dispatchable": false
+        "dispatchable": true
       },
       "status": "mapped",
       "related_issues": [5222, 17724, 18026],
@@ -3079,6 +3112,19 @@
       },
       "status": "mapped",
       "related_issues": [14999]
+    },
+    {
+      "id": "scripts.branch-cleanup-safety",
+      "paths": ["scripts/test_branch_cleanup_safety.py"],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_branch_cleanup_safety.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run branch cleanup safety tests (#24427)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24427]
     },
     {
       "id": "scripts.change-ledger",

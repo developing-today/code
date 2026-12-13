@@ -209,6 +209,14 @@ async fn main() -> Result<()> {
         .get_matches_from(id::cli::normalize_args(std::env::args_os()));
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
+    // Pure plans must not create a data root, initialize logging files or open
+    // a collection, even when a launcher supplies global ID options.
+    if let Some(Command::Graph(args)) = cli.command.as_ref()
+        && matches!(args.command, id::cli::graph::GraphCommand::Eval)
+    {
+        return id::graph::run_eval(args);
+    }
+
     // #2145: `--web-listen` conflicts only with an *explicitly-set*
     // `--bind`/`--port`; clap defaults must not count, so read the value
     // sources from a matches pass (`Cli::parse` above already validated
@@ -299,6 +307,7 @@ async fn main() -> Result<()> {
 
     match cli.command {
         None => run_repl(None).await,
+        Some(Command::Graph(args)) => id::graph::dispatch(*args).await,
         Some(Command::Repl { node }) => run_repl(node).await,
         Some(Command::Serve(args)) => {
             let id::cli::ServeArgs {
@@ -335,6 +344,7 @@ async fn main() -> Result<()> {
                 world_name,
                 world_ssh_port,
                 world_checkpoint_every,
+                world_min_tick_ms,
                 world_max_open,
                 world_max_sessions,
                 world_max_per_account,
@@ -405,6 +415,7 @@ async fn main() -> Result<()> {
                 world_name,
                 world_ssh_port,
                 world_checkpoint_every,
+                world_min_tick_ms,
                 world_max_open,
                 world_max_sessions,
                 world_max_per_account,

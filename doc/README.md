@@ -4,6 +4,13 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Loomdeep · Bell Hollow](2026-12-13T01-05-00Z_design_loomdeep_bell_hollow/2026-12-13T01-05-00Z_design_loomdeep_bell_hollow.md) — town life, mining adventures and persistent progression.
+- [Loomdeep · Guilds and deep camps](2026-12-12T23-05-00Z_design_loomdeep_guilds/2026-12-12T23-05-00Z_design_loomdeep_guilds.md) — shared projects, signal beacons and companion progression.
+
+- [Loomdeep · Lantern Trail](2026-12-12T22-04-00Z_design_loomdeep_lantern_trail/2026-12-12T22-04-00Z_design_loomdeep_lantern_trail.md) — immediate play, repeatable expeditions and accessible colony management.
+
+- [Loomdeep Realms](2026-12-12T21-08-00Z_design_loomdeep_realms/2026-12-12T21-08-00Z_design_loomdeep_realms.md) — persistent multiplayer expeditions on a sparse map with independent player orders.
+
 - [Loomdeep](2026-12-12T19-54-05Z_design_loomdeep/2026-12-12T19-54-05Z_design_loomdeep.md) — programmable settlements, shared memory and deterministic play on three Roc hosts.
 
 - [World journal format and rollback compatibility (#23876)](2026-12-12T13-14-57Z_design_world_journal_rollback_compatibility/2026-12-12T13-14-57Z_design_world_journal_rollback_compatibility.md) — refuse incompatible headers before entry decoding; rollback across a journal-version boundary requires preserving the journal and restoring a compatible binary or pre-upgrade backup; lane oc-code-06.
@@ -11,6 +18,7 @@ This page says where each kind of document lives in this repository and how it c
 - [Issue #21492 design spikes](2026-12-11T16-00-16Z_design_id-21492-feature-spikes/2026-12-11T16-00-16Z_design_id-21492-feature-spikes.md) — bounded decisions and verification gates for the five-tier authoring gradient, `IDBUNDLE` delta sync, and Croquet-style input reflection; the Inspector and Glk/Quetzal runtime criteria remain open.
 
 ## Recent implementation records
+- [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 
 - [Graph-native namespace delegation leases (#21508)](2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease/2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease.md) — signed `id.ns.delegation/v1` record, caller-clock renewal and component-prefix authorization contract; consumer-chain admission remains separate; lane oc-code-07.
 - [ID graph namespace binding leases, first slice (#21508)](2026-12-12T07-44-49Z_feature_id_namespace_binding_lease/2026-12-12T07-44-49Z_feature_id_namespace_binding_lease.md) — initial scope and verification plan for signed `id.ns.binding/v1` records; resolver wiring and other namespace record kinds remain open; lane oc-code-07.

@@ -3964,6 +3964,89 @@ mod tests {
         assert_eq!(replayed.len(), trimmed.len() + 1, "writes resumed");
     }
 
+    #[test]
+    fn journal_reopen_ignores_unfinished_compaction_then_replaces_it() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let sibling = path.with_extension("jsonl.tmp");
+        let (mut journal, entries) = FileJournal::open(&path, "w").unwrap();
+        let old = JournalEntry::CapsGranted {
+            granted: vec!["old-durable-entry".to_owned()],
+        };
+        journal.append(&old).unwrap();
+        let durable = std::fs::read(&path).unwrap();
+        drop(journal);
+
+        // Model a crash before rename without killing a process: the temporary
+        // file has a valid header followed by a large incomplete entry.
+        let mut abandoned = journal_line(&entries[0]);
+        abandoned.extend_from_slice(b"{\"granted\":\"unfinished");
+        abandoned.extend(std::iter::repeat_n(b'x', 4096));
+        std::fs::write(&sibling, abandoned).unwrap();
+
+        let (mut journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), durable);
+        assert_eq!(std::fs::read(&path).unwrap(), durable);
+
+        let compacted = [
+            replayed[0].clone(),
+            JournalEntry::CapsGranted {
+                granted: vec!["compacted-checkpoint".to_owned()],
+            },
+        ];
+        journal.compact(&compacted).unwrap();
+        assert!(!sibling.exists());
+        let tail = JournalEntry::CapsGranted {
+            granted: vec!["after-reopen".to_owned()],
+        };
+        journal.append(&tail).unwrap();
+        drop(journal);
+
+        let expected = compacted.iter().chain(std::iter::once(&tail))
+            .flat_map(journal_line).collect::<Vec<_>>();
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+        let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn journal_failed_compaction_before_replace_keeps_live_log_appendable() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let sibling = path.with_extension("jsonl.tmp");
+        let (mut journal, mut entries) = FileJournal::open(&path, "w").unwrap();
+        let before = JournalEntry::CapsGranted {
+            granted: vec!["before-failure".to_owned()],
+        };
+        journal.append(&before).unwrap();
+        entries.push(before);
+        let prior_bytes = std::fs::read(&path).unwrap();
+
+        // A directory at the replacement path makes temporary-file creation
+        // fail on ordinary local filesystems, including when tests run as root.
+        std::fs::create_dir(&sibling).unwrap();
+        let error = journal.compact(&entries).unwrap_err();
+        assert!(error.to_string().starts_with("create "));
+        assert!(sibling.is_dir());
+        assert_eq!(std::fs::read(&path).unwrap(), prior_bytes);
+
+        let after = JournalEntry::CapsGranted {
+            granted: vec!["after-failure".to_owned()],
+        };
+        journal.append(&after).unwrap();
+        entries.push(after);
+        let expected = entries.iter().flat_map(journal_line).collect::<Vec<_>>();
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+
+        std::fs::remove_dir(&sibling).unwrap();
+        journal.compact(&entries).unwrap();
+        assert!(!sibling.exists());
+        drop(journal);
+        let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), expected);
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+    }
+
     // The production cap leaves ordinary appends untouched, and a capped
     // journal does not disturb a healthy neighbour (the DoS probe shape).
     #[test]
@@ -6911,7 +6994,7 @@ for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}
         assert!(matches!(
             entries[0],
             JournalEntry::Created {
-                version: JOURNAL_VERSION_EXECUTION_PROFILE,
+                version: crate::world::JOURNAL_VERSION_EXECUTION_PROFILE,
                 ..
             }
         ));
@@ -6963,7 +7046,7 @@ for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}
         assert!(matches!(
             committed[0],
             JournalEntry::Created {
-                version: JOURNAL_VERSION_EXECUTION_PROFILE,
+                version: crate::world::JOURNAL_VERSION_EXECUTION_PROFILE,
                 ..
             }
         ));

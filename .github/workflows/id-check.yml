@@ -99,6 +99,9 @@ jobs:
       - name: Run Atlas Notes shelf persistence oracle
         run: python3 pkgs/id/apps/atlas-notes/verify_shelf.py
 
+      - name: Run Atlas Notes Web Annotation adapter oracle
+        run: python3 pkgs/id/apps/atlas-notes/verify_web_annotation.py
+
       - name: Test Meeting Planner calendar and selection contracts
         run: python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v
 

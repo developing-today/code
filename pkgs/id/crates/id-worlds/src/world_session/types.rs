@@ -75,6 +75,12 @@ pub trait SessionIo: Send {
     fn recv(&mut self) -> impl Future<Output = Inbound> + Send;
     /// Send one text frame. Returns `false` when the peer is gone.
     fn send(&mut self, frame: String) -> impl Future<Output = bool> + Send;
+    /// Send shared text without requiring the transport to own the payload.
+    /// Existing adapters keep the owned-string path. Override this method
+    /// when writes can borrow the text until completion.
+    fn send_shared(&mut self, frame: &str) -> impl Future<Output = bool> + Send {
+        self.send(frame.to_owned())
+    }
     /// Whether this transport can carry binary frames. Only a session
     /// on a byte-capable transport may negotiate binary screen patches
     /// (F12.11 phase 3); on any other transport the negotiation falls
@@ -92,11 +98,24 @@ pub trait SessionIo: Send {
     /// capability or admin credential has been validated.
     fn mark_authorized(&mut self) {}
 
+    /// Install a revocation flag for sends belonging to a joined session.
+    /// Transports with retrying outbound backpressure re-check it after waits.
+    fn set_revocation_flag(&mut self, _revoked: Option<Arc<std::sync::atomic::AtomicBool>>) {}
+
     /// An authenticated account supplied by the server-side transport.
     /// This is billing context only; it never grants world authority and
     /// must not be derived from a client frame. Capability-only transports
     /// leave it unset.
     fn authenticated_caller_account(&self) -> Option<&str> {
+        None
+    }
+
+    /// The authenticated caller's home jurisdiction, resolved by the
+    /// server-side transport from its authoritative account record. This is
+    /// a partition boundary only; it never grants world authority and must
+    /// not be derived from a client frame, query parameter, or header.
+    /// Capability-only transports leave it unset.
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
         None
     }
 

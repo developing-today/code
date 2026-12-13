@@ -16,6 +16,7 @@ p{margin:0}
 .bar{margin:28px 0 18px}
 button,select{font:inherit;font-weight:640;border-radius:9px;padding:11px 16px;border:1px solid #375349;background:transparent;color:inherit;min-height:48px;cursor:pointer}
 select{margin-left:8px;background:#fffef9}
+#load-desk{font:inherit;min-width:0;max-width:100%}
 button:focus-visible,select:focus-visible{outline:3px solid #0868ce;outline-offset:3px}
 button:hover{background:#e4efcc}
 #list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(232px,100%),1fr));gap:14px}
@@ -36,8 +37,21 @@ footer{border-top:1px solid #a3aa9f;padding-top:20px;color:#536359;font-size:14p
 <div class="bar"><label>Member<select id="person"><option value="BORROWER-ALICE">Alice</option><option value="BORROWER-BOB">Bob</option></select></label>
 <button id="save" disabled>Save availability ↓</button></div>
 <section id="list" aria-label="Equipment"></section>
+<div class="bar">
+  <button id="save-desk" disabled>Save private desk file</button>
+  <label for="load-desk">Review private desk file</label>
+  <input id="load-desk" type="file" accept=".json,application/json" aria-describedby="private-file-note" disabled>
+</div>
+<p id="private-file-note">Private desk files include sample borrower codes. Share only the availability card.</p>
+<section id="desk-review" aria-labelledby="desk-review-title" hidden>
+  <h2 id="desk-review-title">Review desk replacement</h2>
+  <p>This replaces current loans with the selected file. It does not merge loans.</p>
+  <ul id="desk-changes"></ul>
+  <button id="apply-desk" type="button">Replace desk</button>
+  <button id="cancel-desk" type="button">Keep current loans</button>
+</section>
 <p id="status" role="status"></p>
-<footer><p>Sample loans clear on reload.</p><p>Saved cards show availability only.</p></footer>
+<footer><p>Reload clears the desk until you open a private desk file.</p><p>Saved cards show availability only.</p></footer>
 </main>
 <script id="module" type="application/octet-stream">WASM_DATA</script>
 <script type="module">/* APP */</script></html>

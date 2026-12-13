@@ -244,12 +244,21 @@ impl<B: LedgerBackend, S: IntentStore> ConversionExecutor<B, S> {
         Ok(())
     }
 
-    /// Write-ahead phase: pre-flight, build the legs, and persist the
-    /// intent record (state `Recorded`) BEFORE any submission. Kept
-    /// separate from [`Self::submit`] so the crash window between
-    /// intent and submission is directly testable.
+    /// Write-ahead phase: resolve any persisted intent for this
+    /// conversion ID first; for a genuinely new conversion, pre-flight,
+    /// build the legs, and persist the intent record (state
+    /// `Recorded`) BEFORE any submission. Kept separate from
+    /// [`Self::submit`] so the crash window between intent and
+    /// submission is directly testable.
+    ///
+    /// The existing-intent resolution comes BEFORE funding preflight
+    /// (#24643): after a conversion posts, the same request may no
+    /// longer pass current-balance checks — an exact-balance
+    /// conversion spends the user's source balance, so a retry after
+    /// a lost response would fail preflight with insufficient funds
+    /// even though its persisted intent is already `Posted`. A
+    /// genuinely new conversion still runs the full preflight below.
     pub fn prepare(&mut self, request: &ConversionRequest) -> Result<IntentRecord> {
-        self.preflight(request)?;
         let legs = Self::build_legs(request)?;
         let amount_out = request.quote.amount_out(request.amount_in).context(
             "rate quote is malformed (zero denominator) or its multiplication overflows",
@@ -290,6 +299,7 @@ impl<B: LedgerBackend, S: IntentStore> ConversionExecutor<B, S> {
                 record.conversion_id
             );
         }
+        self.preflight(request)?;
         self.store
             .put(&record)
             .context("write-ahead intent persist failed")?;

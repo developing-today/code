@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Contract tests for pm-scheduled's task resolver (#5738).
+# Contract tests for pm-scheduled's task resolver (#5738) and direct-run permissions.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/resolve-pm-scheduled-tasks.sh"
@@ -230,5 +230,21 @@ run_resolver "0 1 * * *" "$(printf '\xc2\xa0')"
 expect_invalid "NBSP-only tasks" "task input contains non-ASCII or control characters"
 run_resolver "0 1 * * *" "$(printf '\xef\xbb\xbfbolt')"
 expect_invalid "BOM tasks" "task input contains non-ASCII or control characters"
+
+# A direct workflow_dispatch has no reusable caller to grant OIDC; the
+# central job must grant the minimum token permissions its dispatch action needs.
+workflow="$(dirname "$SCRIPT")/../workflows/pm-scheduled.yml"
+run_job=$(awk '
+  /^jobs:/ { in_jobs = 1; next }
+  in_jobs && /^  run:$/ { in_run = 1; print; next }
+  in_run && /^  [^ ]/ { exit }
+  in_run { print }
+' "$workflow")
+for permission in '      id-token: write' '      contents: read' '      issues: write'; do
+  if ! grep -Fx "$permission" <<<"$run_job" >/dev/null; then
+    echo "FAIL: pm-scheduled run job is missing permission: $permission" >&2
+    exit 1
+  fi
+done
 
 echo "resolve-pm-scheduled-tasks.test.sh: all contract tests passed"

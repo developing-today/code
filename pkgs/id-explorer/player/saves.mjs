@@ -2,11 +2,32 @@
 // document with an empty snapshot or external services needs its own adapter.
 export const portable = new Set([
   "checklist", "obsidian", "sheets", "jira", "mind-map", "sticky-didit",
-  "phpbb", "irc", "calc-basic", "sketch", "cloud-cobbler",
+  "phpbb", "irc", "calc-basic", "sketch", "cloud-cobbler", "basalt-borough",
 ]);
 const format = "id.player-save/v1";
 const utf8 = new TextEncoder();
 export const maxBytes = 512 * 1024;
+
+const fields = new Set(["state", "player", "seats", "opponent", "seed", "order"]);
+export function validProgress(app, text) {
+  if (typeof text !== "string" || text.length > maxBytes || utf8.encode(text).length > maxBytes) return false;
+  let data;
+  try { data = JSON.parse(text); } catch { return false; }
+  // The guest validates its own snapshot on restore. Midway games also
+  // produce non-JSON replay strings and pipe-delimited world snapshots.
+  if (typeof data?.state !== "string" || !data.state || data.state === "{}" ||
+      Object.keys(data).some(key => !fields.has(key))) return false;
+  const { player, seats, opponent, seed, order } = data;
+  const limit = app === "territory" ? 8 : 4;
+  const seat = n => Number.isInteger(n) && n >= 1 && n <= limit;
+  return (player === undefined || seat(player)) &&
+    (seats === undefined || (Array.isArray(seats) && seats.length <= limit &&
+      seats.every(seat) && new Set(seats).size === seats.length)) &&
+    (opponent === undefined || ["shared", "easy", "tactical"].includes(opponent)) &&
+    (seed === undefined || (typeof seed === "string" && /^\d{1,16}$/.test(seed))) &&
+    (order === undefined || (Array.isArray(order) && order.length === 4 &&
+      order.every(n => Number.isInteger(n) && n >= 0 && n < 4) && new Set(order).size === 4));
+}
 
 export class SaveError extends Error {}
 
@@ -64,6 +85,16 @@ export async function decodeSave(meta, text) {
   return data.snapshot;
 }
 
+// Do not rebuild recovered files from the open guest. After an upgrade the
+// only available copy may be unreadable by the current version.
+export function recoverSaved(meta, text) {
+  if (text === null) throw new SaveError("There is no saved copy here.");
+  bounded(text);
+  if (new TextDecoder("utf-8",{ignoreBOM:true}).decode(utf8.encode(text)) !== text)
+    throw new SaveError("This copy cannot be downloaded as UTF-8 without changing it.");
+  return new File([text], meta.id + ".saved.id-save.json", {type:"application/json"});
+}
+
 // A guest can silently reset to its initial model on bad input. Only offer
 // a save or replace a session after a fresh instance reproduces it exactly.
 export async function stageCopy(snapshot, instantiate) {
@@ -72,6 +103,27 @@ export async function stageCopy(snapshot, instantiate) {
   if (candidate.snapshot() !== snapshot || !candidate.view())
     throw new SaveError("The app could not reopen this exact copy.");
   return candidate;
+}
+
+const moved = "The saved copy changed in another tab. Check the latest copy and try again.";
+
+// Rehearse the original as well as the new session before offering replacement.
+// A version number alone cannot guarantee that a guest can still read its data.
+export async function checkPrevious(meta, previous, instantiate) {
+  if (previous === null) return;
+  try {
+    await stageCopy(await decodeSave(meta, previous), instantiate);
+  } catch {
+    throw new SaveError("This version cannot reopen the saved copy. Download saved copy before removing it, or download this session separately.");
+  }
+}
+
+function download(output) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(output);
+  a.download = output.name;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }
 
 export function installSaves(meta, {current, instantiate, replace}) {
@@ -85,7 +137,7 @@ export function installSaves(meta, {current, instantiate, replace}) {
   function refresh() {
     let exists = false;
     try { exists = slot() !== null; } catch { /* File transfer still works. */ }
-    el("copy-load").disabled = el("copy-clear").disabled = !exists;
+    el("copy-load").disabled = el("copy-clear").disabled = el("copy-backup").disabled = !exists;
     el("copy-save").textContent = exists ? "Replace saved" : "Save here";
     el("copies").querySelector("summary").textContent = exists ? "Save & move · Copy available" : "Save & move";
   }
@@ -114,25 +166,37 @@ export function installSaves(meta, {current, instantiate, replace}) {
     await stageCopy(snapshot,instantiate);
     return text;
   }
-  async function open(text) {
+  async function open(text, stored = false) {
     const snapshot = await decodeSave(meta,text);
     const candidate = await stageCopy(snapshot,instantiate);
+    if (stored && slot() !== text) throw new SaveError(moved);
     if (!confirm("Replace this open local session? Any unsaved edits will be lost.")) {
       message.textContent = "Open cancelled. The current session is unchanged.";
       return;
     }
+    if (stored && slot() !== text) throw new SaveError(moved);
     replace(candidate);
     message.textContent = "Opened in this tab. The saved copy is unchanged.";
   }
   action("copy-save", async () => {
+    const previous = slot();
+    await checkPrevious(meta, previous, instantiate);
     const text = await capture();
-    if (slot() !== null && !confirm("Replace the saved copy for this app in this browser?")) return;
+    if (slot() !== previous) throw new SaveError(moved);
+    if (previous !== null && !confirm("Replace the saved copy for this app in this browser?")) return;
+    if (slot() !== previous) throw new SaveError(moved);
     localStorage.setItem(key, text);
     message.textContent = "Saved in this browser.";
   });
-  action("copy-load", () => open(slot()));
+  action("copy-load", () => open(slot(), true));
+  action("copy-backup", () => {
+    download(recoverSaved(meta, slot()));
+    message.textContent = "Requested the saved file as stored. Check your download before removing the copy. The file may need an older version.";
+  });
   action("copy-clear", () => {
-    if (!confirm("Remove the saved copy? The open session will stay here.")) return;
+    const previous = slot();
+    if (!confirm("Remove the saved copy? Download it first if you still need it. The open session will stay here.")) return;
+    if (slot() !== previous) throw new SaveError(moved);
     localStorage.removeItem(key);
     message.textContent = "Saved copy removed.";
   });
@@ -140,12 +204,7 @@ export function installSaves(meta, {current, instantiate, replace}) {
     return new File([await capture()], meta.id + ".id-save.json", {type:"application/json"});
   }
   action("copy-download", async () => {
-    const output = await makeFile();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(output);
-    a.download = output.name;
-    a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    download(await makeFile());
     message.textContent = "Open this file in " + meta.title + " on the other device.";
   });
   if (navigator.share && navigator.canShare) {

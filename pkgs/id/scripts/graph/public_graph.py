@@ -77,9 +77,14 @@ def arguments(argv=None):
     view = room.add_mutually_exclusive_group()
     view.add_argument("--topics", action="store_true", help="top-level posts only")
     view.add_argument("--thread", metavar="ID", help="parent post and its direct replies")
-    direction = room.add_mutually_exclusive_group()
-    direction.add_argument("--before", type=cursor, help="older posts, newest first")
-    direction.add_argument("--after", type=cursor, help="newer posts, oldest first")
+    feed = commands.add_parser("feed", allow_abbrev=False, help="read public activity previews")
+    feed.add_argument("name", choices=["recent", "forum", "chat", "links", "connections", "room"])
+    feed.add_argument("--room", help="required for feed room")
+    feed.add_argument("--limit", type=cursor, default=10, help="1 to 50 events")
+    for parser in (room, feed):
+        direction = parser.add_mutually_exclusive_group()
+        direction.add_argument("--before", type=cursor, help="older posts, newest first")
+        direction.add_argument("--after", type=cursor, help="newer posts, oldest first")
     commands.add_parser("get", allow_abbrev=False, help="read one descriptor").add_argument("id")
     blob = commands.add_parser("blob", allow_abbrev=False, help="verify and save one file")
     blob.add_argument("id", help="file descriptor ID")
@@ -97,7 +102,13 @@ def arguments(argv=None):
     try:
         if not _valid_endpoint(a.endpoint):
             p.error("expected a trusted HTTPS graph API URL without credentials or query")
-        if a.action == "room":
+        if a.action == "feed":
+            if (a.name == "room") != (a.room is not None) or (
+                    a.room is not None and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", a.room)):
+                p.error("use feed room --room NAME for a public room")
+            if a.limit > 50:
+                p.error("expected a limit of 1..50")
+        elif a.action == "room":
             if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", a.name):
                 p.error("invalid room")
             if a.thread is not None:
@@ -212,8 +223,58 @@ def check_item(item):
             raise ValueError("text digest mismatch")
 
 
+def activity(a):
+    """Validate server-supplied preview hints without importing any objects."""
+    params = {"feed": a.name, "limit": a.limit}
+    for key in ("before", "after", "room"):
+        if getattr(a, key) is not None:
+            params[key] = getattr(a, key)
+    page = decode(fetch(a.endpoint, params))
+    if (not isinstance(page, dict) or set(page) != {"items", "next"}
+            or not isinstance(page["items"], list) or len(page["items"]) > a.limit):
+        raise ValueError("invalid feed page")
+    newer = a.after is not None
+    boundary = a.after if newer else a.before
+    expected = a.room or (None if a.name == "recent" else a.name)
+    required = {"seq", "room", "actor", "created", "id"}
+    fields = required | {"text", "label", "replyTo", "target", "quote", "image", "category"}
+    for card in page["items"]:
+        if not isinstance(card, dict) or not required <= set(card) <= fields:
+            raise ValueError("invalid public preview")
+        for key in ("id", "replyTo", "quote", "image"):
+            if key in card:
+                digest(card[key])
+        for key, length in (("text", 321), ("label", 1024), ("target", 1024), ("category", 32)):
+            if key in card and (not isinstance(card[key], str) or len(card[key]) > length
+                                or not _encodable(card[key])):
+                raise ValueError("invalid preview text")
+        name = card["room"]
+        if (not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", name)
+                or (expected and name != expected) or not isinstance(card["actor"], str)
+                or not re.fullmatch(r"u-[0-9a-f]{64}", card["actor"])
+                or type(card["created"]) is not int or not 0 <= card["created"] <= MAX_PARAM_INT):
+            raise ValueError("invalid feed metadata")
+        seq = card["seq"]
+        if (type(seq) is not int or not 1 <= seq <= MAX_PARAM_INT
+                or (boundary is not None and (seq <= boundary if newer else seq >= boundary))):
+            raise ValueError("invalid feed order")
+        boundary = seq
+    # Sparse feeds can advance beyond the last item or an empty window.
+    more = page["next"]
+    if more is not None:
+        last = a.after if newer else a.before
+        if (type(more) is not int or not 1 <= more <= MAX_PARAM_INT
+                or (last is not None and (more <= last if newer else more >= last))
+                or (boundary is not None and (more < boundary if newer else more > boundary))):
+            raise ValueError("invalid feed cursor")
+    return page
+
+
 def main(argv=None):
     a = arguments(argv)
+    if a.action == "feed":
+        print(json.dumps(activity(a), allow_nan=False))
+        return
     if a.action == "pack":
         data = fetch(a.endpoint, {"pack": a.pin, "full": int(a.full)})
         save_pack(data, a.pin, a.full, a.output)

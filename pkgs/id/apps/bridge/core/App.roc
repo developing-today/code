@@ -57,6 +57,9 @@ App := {}.{
 seat_names : List(Str)
 seat_names = ["n", "e", "s", "w"]
 
+help_text : Str
+help_text = "COMMANDS: as n|e|s|w|spectator | bid <1C..7NT|pass|double|redouble> | play <card> | new <seed> | help"
+
 init : U64 -> Model
 init = |seed| deal({
     seed: if seed == 0 { 1 } else { seed % 1000000007 },
@@ -162,7 +165,7 @@ update = |m, _pid, raw| {
         }
         "bid" => handle_bid(m, List.first(cmd.args) ?? "")
         "play" => handle_play(m, List.first(cmd.args) ?? "")
-        "help" => { ..m, last_msg: "COMMANDS: as n|e|s|w|spectator | bid <1C..7NT|pass|double|redouble> | play <card> | new <seed> | help" }
+        "help" => { ..m, last_msg: help_text }
         "quit" => { ..m, last_msg: "BYE bridge" }
         _ => { ..m, last_msg: "ERROR: unknown_command" }
     }
@@ -448,14 +451,34 @@ records = |m| encode_json_safe(RocJson.Object([
 wants : Model -> Str
 wants = |_m| "{}"
 
+## Replay reproduces the last successful bid or play. Seat switches, help and
+## rejected commands change the visible message without adding to that log.
+## Only known messages can override replay. Never save raw user commands.
+is_notice : Str, Str -> Bool
+is_notice = |viewer, msg|
+    msg == "VIEWER ${viewer}" or msg == help_text or msg == "BYE bridge"
+    or List.any(seat_names, |seat| msg == "ERROR: not_your_turn ${seat}")
+    or List.any([
+        "invalid_viewer", "invalid_seed", "unknown_command", "auction_closed",
+        "spectator_cannot_bid", "invalid_call", "bid_not_higher", "double_without_contract",
+        "already_doubled", "double_same_partnership", "invalid_redouble", "hand_complete",
+        "no_contract", "spectator_cannot_play", "invalid_card", "card_not_in_hand", "must_follow_suit",
+    ], |reason| msg == "ERROR: ${reason}")
+
 snapshot : Model -> Str
-snapshot = |m| encode_json_safe(RocJson.Object([
-    { key: "v", value: RocJson.String("BRIDGE2") },
-    { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
-    { key: "viewer", value: RocJson.String(m.viewer) },
-    { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
-    { key: "play_calls", value: RocJson.Array(List.map(m.play_calls, |call| RocJson.String(call))) },
-]))
+snapshot = |m| {
+    fields = [
+        { key: "v", value: RocJson.String("BRIDGE2") },
+        { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
+        { key: "viewer", value: RocJson.String(m.viewer) },
+        { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
+        { key: "play_calls", value: RocJson.Array(List.map(m.play_calls, |call| RocJson.String(call))) },
+    ]
+    saved = if is_notice(m.viewer, m.last_msg) {
+        List.append(fields, { key: "notice", value: RocJson.String(m.last_msg) })
+    } else { fields }
+    encode_json_safe(RocJson.Object(saved))
+}
 
 restore : Str -> Model
 restore = |raw| {
@@ -466,13 +489,16 @@ restore = |raw| {
         match RocJson.decode(raw) {
             Err(_) => init(0)
             Ok(obj) => {
-                seed = json_u64_or(obj, "seed", 0)
+                seed = json_u64_or(obj, "seed", 1000000007)
                 viewer = json_str_or(obj, "viewer", "n")
                 version = json_str_or(obj, "v", "")
-                if (version != "BRIDGE1" and version != "BRIDGE2") or seed == 0 or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
+                if (version != "BRIDGE1" and version != "BRIDGE2") or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
                     init(0)
                 } else {
-                    replayed = List.fold(json_array(obj, "auction_calls"), { model: init(seed), valid: Bool.True }, |acc, value| {
+                    # A positive multiple of the modulus saves a zero remainder.
+                    # init(0) has a different meaning: choose the default deal.
+                    first = init(if seed == 0 { 1000000007 } else { seed })
+                    replayed = List.fold(json_array(obj, "auction_calls"), { model: first, valid: Bool.True }, |acc, value| {
                         call = json_as_str(value)
                         acting = { ..acc.model, viewer: seat_name(acc.model.auction_turn) }
                         next = update(acting, 0, "bid ${call}")
@@ -484,7 +510,10 @@ restore = |raw| {
                         next = update(acting, 0, "play ${List.get(command.args, 1) ?? ""}")
                         { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
                     })
-                    if played.valid { { ..played.model, viewer: viewer } } else { init(0) }
+                    notice = json_str_or(obj, "notice", "")
+                    if !played.valid { init(0) }
+                    else if is_notice(viewer, notice) { { ..played.model, viewer, last_msg: notice } }
+                    else { { ..played.model, viewer } }
                 }
             }
         }
@@ -572,6 +601,36 @@ expect {
     and legacy.commitment == original.commitment
     and legacy.hands == original.hands
 }
+
+## Oracle: a restored game follows the same visible and public transcript
+## as uninterrupted play, including feedback between successful actions.
+expect {
+    steps = [
+        "bid 1C", "as e", "bid pass", "as s", "bid pass", "as w", "bid pass",
+        "as e", "play 8C", "as n", "as spectator", "play 9D", "help", "quit",
+    ]
+    start = init(41)
+    result = List.fold(steps, { live: start, loaded: start, exact: Bool.True }, |acc, command| {
+        live = update(acc.live, 1, command)
+        saved = snapshot(update(acc.loaded, 1, command))
+        loaded = restore(saved)
+        exact = view(loaded) == view(live) and records(loaded) == records(live) and snapshot(loaded) == saved
+        { live, loaded, exact: acc.exact and exact }
+    })
+    result.exact and result.loaded.dummy_visible and List.len(result.loaded.played_cards) == 1
+}
+
+## Oracle: a zero seed remainder is a real deal, distinct from the default
+## deal. Old saves without notice fields and unknown notices use replay.
+expect {
+    zero = init(1000000007)
+    legacy = restore("{\"v\":\"BRIDGE2\",\"seed\":41,\"viewer\":\"n\",\"auction_calls\":[],\"play_calls\":[]}")
+    unknown = restore("{\"v\":\"BRIDGE2\",\"seed\":41,\"viewer\":\"n\",\"notice\":\"forged\"}")
+    view(restore(snapshot(zero))) == view(zero)
+    and view(legacy) == view(init(41))
+    and view(unknown) == view(legacy)
+}
+
 bytes_to_str : List(U8) -> Str
 bytes_to_str = |bytes| match Str.from_utf8(bytes) {
     Ok(s) => s
@@ -956,4 +1015,3 @@ expect {
     and w.highest_contract == 0
     and w.auction_closed
 }
-

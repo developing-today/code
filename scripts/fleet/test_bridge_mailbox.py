@@ -2,13 +2,14 @@
 """Regression tests for bridge-mailbox.py usage validation order (code#22068).
 
 Oracle: a verb whose usage error is knowable locally (ack without IDs,
-an instruction post without recipients, a post with blank text) must exit
-2 WITHOUT invoking `fleet secrets get`; a well-formed verb must reach
-credential resolution (the fake `fleet` is invoked and the run then fails
-with the credential-error exit 3). The fake fleet records every call in
+an instruction post without recipients or with --reply-to, a post with blank
+text) must exit 2 WITHOUT invoking `fleet secrets get`; a well-formed verb
+must reach credential resolution (the fake `fleet` is invoked and the run then
+fails with the credential-error exit 3). The fake fleet records every call in
 $FAKE_FLEET_MARKER so the test can observe whether resolution happened.
 """
 
+import importlib.util
 import os
 import stat
 import subprocess
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("bridge-mailbox.py")
 
@@ -63,6 +65,51 @@ class UsageBeforeCredentialsTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("an instruction needs --to", r.stderr)
         self.assertEqual(self.fleet_calls(), "")
+
+    def test_instruction_cannot_be_a_reply(self):
+        r = self.run_cli(
+            "post",
+            "--agent",
+            "reviewer",
+            "--to",
+            "claude",
+            "--instruction",
+            "--reply-to",
+            "42",
+            "do it",
+        )
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("an instruction cannot be a reply", r.stderr)
+        self.assertEqual(self.fleet_calls(), "")
+
+    def test_invalid_usage_never_resolves_token_or_calls_bridge(self):
+        spec = importlib.util.spec_from_file_location("bridge_mailbox", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        invalid_invocations = [
+            ["ack", "--agent", "reviewer"],
+            [
+                "post",
+                "--agent",
+                "reviewer",
+                "--to",
+                "claude",
+                "--instruction",
+                "--reply-to",
+                "42",
+                "do it",
+            ],
+        ]
+        for argv in invalid_invocations:
+            calls = []
+            module.fleet_token = lambda: calls.append("token") or "test-token"
+            module.call = lambda *args, **kwargs: calls.append("bridge") or {}
+            with patch.object(sys, "argv", [str(SCRIPT), *argv]):
+                with self.assertRaises(SystemExit) as raised:
+                    module.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertEqual(calls, [])
 
     def test_blank_post_text_is_usage_error_before_credentials(self):
         r = self.run_cli("post", "--agent", "reviewer", "   ")

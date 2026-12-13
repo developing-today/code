@@ -87,6 +87,10 @@ impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
         self.inner.send(frame)
     }
 
+    fn send_shared(&mut self, frame: &str) -> impl std::future::Future<Output = bool> + Send {
+        self.inner.send_shared(frame)
+    }
+
     fn supports_bytes(&self) -> bool {
         self.inner.supports_bytes()
     }

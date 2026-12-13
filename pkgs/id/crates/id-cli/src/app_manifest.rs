@@ -273,6 +273,27 @@ pub enum ObservedAssetRefusal {
     AlphaCoverage,
 }
 
+/// Observed outer borders and inter-cell spacing in source image pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ObservedImageGridSpacing {
+    pub left: u32,
+    pub right: u32,
+    pub top: u32,
+    pub bottom: u32,
+    pub horizontal_gap: u32,
+    pub vertical_gap: u32,
+}
+
+/// Refusal of a separately observed regular sprite or tile grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TightImageGridRefusal {
+    UnsupportedSlot,
+    Geometry(AssetGeometryRefusal),
+    MissingGeometry,
+    ImageWidth,
+    ImageHeight,
+}
+
 impl AssetSlot {
     /// Compare all measured slot facts in one call: type and byte limits,
     /// then geometry and alpha coverage. Measure only after enforcing decode/allocation limits
@@ -301,6 +322,67 @@ impl AssetSlot {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Compare a tightly packed image with independently measured grid facts.
+    ///
+    /// This does not apply to padded, rotated, or irregular atlases. The host
+    /// must bound its decoder separately and supply the actual image dimensions.
+    ///
+    /// # Errors
+    /// Returns a slot, cell/grid, or full-image dimension mismatch.
+    pub fn check_tight_image_grid(
+        &self,
+        observed: ObservedAssetGeometry,
+        image_width: u32,
+        image_height: u32,
+    ) -> Result<(), TightImageGridRefusal> {
+        self.check_padded_image_grid(observed, ObservedImageGridSpacing::default(), image_width, image_height)
+    }
+
+    /// Compare a regular padded grid with independently measured image dimensions.
+    ///
+    /// Padding and the gap between adjacent cells are counted in source
+    /// pixels. There is no gap beyond the last cell. Rotated, trimmed,
+    /// and irregular atlases need a separate contract.
+    ///
+    /// # Errors
+    /// Returns a slot, cell/grid, or full-image dimension mismatch.
+    pub fn check_padded_image_grid(
+        &self,
+        observed: ObservedAssetGeometry,
+        spacing: ObservedImageGridSpacing,
+        image_width: u32,
+        image_height: u32,
+    ) -> Result<(), TightImageGridRefusal> {
+        let (width, height) = match self.kind {
+            AssetKind::TilesetGrid => (observed.tile_width, observed.tile_height),
+            AssetKind::SpriteSheet => (observed.frame_width, observed.frame_height),
+            _ => return Err(TightImageGridRefusal::UnsupportedSlot),
+        };
+        self.check_media_geometry(observed)
+            .map_err(TightImageGridRefusal::Geometry)?;
+        let (Some(width), Some(height), Some(cols), Some(rows)) =
+            (width, height, observed.grid_cols, observed.grid_rows)
+        else {
+            return Err(TightImageGridRefusal::MissingGeometry);
+        };
+        let extent = |cell: u32, count: u32, gap: u32, start: u32, end: u32| {
+            u128::from(cell) * u128::from(count)
+                + u128::from(gap) * u128::from(count - 1)
+                + u128::from(start) + u128::from(end)
+        };
+        if extent(width, cols, spacing.horizontal_gap, spacing.left, spacing.right)
+            != u128::from(image_width)
+        {
+            return Err(TightImageGridRefusal::ImageWidth);
+        }
+        if extent(height, rows, spacing.vertical_gap, spacing.top, spacing.bottom)
+            != u128::from(image_height)
+        {
+            return Err(TightImageGridRefusal::ImageHeight);
+        }
+        Ok(())
     }
 
     /// Compare separately measured geometry to declared slot limits.
@@ -1495,6 +1577,75 @@ route = "/tic-tac-toe"
             slot.check_observed_media(over_budget),
             Err(ObservedAssetRefusal::Media(AssetMediaRefusal::DecodedBytes)),
         );
+    }
+
+    #[test]
+    fn tight_grid_matches_every_pixel_and_never_wraps_dimensions() {
+        let mut slot = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
+            .unwrap().assets.unwrap().slots.remove(0);
+        let tiles = ObservedAssetGeometry {
+            tile_width: Some(16),
+            tile_height: Some(32),
+            grid_cols: Some(6),
+            grid_rows: Some(2),
+            ..ObservedAssetGeometry::default()
+        };
+        assert_eq!(slot.check_tight_image_grid(tiles, 96, 64), Ok(()));
+        assert_eq!(slot.check_tight_image_grid(tiles, 97, 64), Err(TightImageGridRefusal::ImageWidth));
+        assert_eq!(slot.check_tight_image_grid(tiles, 96, 63), Err(TightImageGridRefusal::ImageHeight));
+        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { grid_cols: Some(7), ..tiles }, 112, 64),
+            Err(TightImageGridRefusal::Geometry(AssetGeometryRefusal::GridColumns)));
+
+        slot.kind = AssetKind::SpriteSheet;
+        slot.tile_width = None;
+        slot.tile_height = None;
+        slot.grid_cols = None;
+        let frames = ObservedAssetGeometry {
+            frame_width: Some(32),
+            frame_height: Some(8),
+            ..tiles
+        };
+        assert_eq!(slot.check_tight_image_grid(frames, 192, 16), Ok(()));
+        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { frame_width: None, ..frames }, 192, 16),
+            Err(TightImageGridRefusal::MissingGeometry));
+        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { frame_width: Some(1 << 31), grid_cols: Some(2), ..frames }, 0, 16),
+            Err(TightImageGridRefusal::ImageWidth));
+        slot.kind = AssetKind::SingleImage;
+        assert_eq!(slot.check_tight_image_grid(frames, 192, 16), Err(TightImageGridRefusal::UnsupportedSlot));
+    }
+
+    #[test]
+    fn padded_grid_counts_outer_edges_and_only_gaps_between_cells() {
+        let mut slot = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
+            .unwrap().assets.unwrap().slots.remove(0);
+        let tiles = ObservedAssetGeometry {
+            tile_width: Some(16), tile_height: Some(32),
+            grid_cols: Some(6), grid_rows: Some(2),
+            ..ObservedAssetGeometry::default()
+        };
+        let gaps = ObservedImageGridSpacing {
+            left: 3, right: 4, top: 1, bottom: 2,
+            horizontal_gap: 2, vertical_gap: 3,
+        };
+        assert_eq!(slot.check_padded_image_grid(tiles, gaps, 113, 70), Ok(()));
+        assert_eq!(slot.check_padded_image_grid(tiles, gaps, 115, 70), Err(TightImageGridRefusal::ImageWidth));
+        assert_eq!(slot.check_padded_image_grid(tiles, gaps, 113, 73), Err(TightImageGridRefusal::ImageHeight));
+        assert_eq!(slot.check_tight_image_grid(tiles, 113, 70), Err(TightImageGridRefusal::ImageWidth));
+
+        slot.kind = AssetKind::SpriteSheet;
+        slot.tile_width = None;
+        slot.tile_height = None;
+        slot.grid_cols = None;
+        slot.grid_rows = None;
+        let one = ObservedAssetGeometry {
+            frame_width: Some(32), frame_height: Some(8),
+            grid_cols: Some(1), grid_rows: Some(1),
+            ..ObservedAssetGeometry::default()
+        };
+        assert_eq!(slot.check_padded_image_grid(one, gaps, 39, 11), Ok(()));
+        let huge = ObservedAssetGeometry { frame_width: Some(u32::MAX), grid_cols: Some(u32::MAX), ..one };
+        let huge_gaps = ObservedImageGridSpacing { horizontal_gap: u32::MAX, ..gaps };
+        assert_eq!(slot.check_padded_image_grid(huge, huge_gaps, u32::MAX, 11), Err(TightImageGridRefusal::ImageWidth));
     }
 
     #[test]

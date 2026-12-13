@@ -137,8 +137,12 @@ step = |model| {
 }
 
 wrap : I64, I64 -> I64
-wrap = |value, limit|
-    if value < 0 { value + limit } else if value >= limit { value - limit } else { value }
+wrap = |value, limit| {
+    # Velocities accumulate over time and can cross several arena widths.
+    # Normalize the whole displacement, including negative steps.
+    remainder = value % limit
+    if remainder < 0 { remainder + limit } else { remainder }
+}
 
 replay : Model, U64 -> Model
 replay = |model, ticks|
@@ -199,3 +203,16 @@ expect state_hash(replayed) == state_hash(replayed_again)
 expect state_hash(replayed) != state_hash(replay_seeded)
 expect replayed.tick == 8
 expect step(replay_seeded).reef.radius == replay_seeded.reef.radius - 1
+
+# Both axes can cross multiple boundaries while keeping the same velocity.
+expect {
+    original = init(7, 0)
+    fast = { ..original, agents: [{ id: 0, x: 50, y: 80, vx: 5001, vy: -4003 }] }
+    first = step(fast)
+    fifth = replay(fast, 5)
+    first.agents == [{ id: 0, x: 51, y: 77, vx: 5001, vy: -4003 }]
+        and fifth.agents == [{ id: 0, x: 55, y: 65, vx: 5001, vy: -4003 }]
+        and fifth.tick == 5
+}
+
+expect wrap(-2000, 1000) == 0 and wrap(3000, 1000) == 0

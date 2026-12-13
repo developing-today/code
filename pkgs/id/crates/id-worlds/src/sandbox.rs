@@ -2112,6 +2112,41 @@ mod tests {
     }
 
     #[test]
+    fn legacy_worlds_open_while_pooled_slots_are_exhausted() {
+        let wasm = wat::parse_str(ECHO).unwrap();
+        let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 1).unwrap();
+        let module = Module::new(&engine, &wasm).unwrap();
+        let pooled = Sandbox {
+            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
+            module,
+            engine,
+            limits: SandboxLimits::default(),
+            profile: RuntimeProfile::PooledHubV1,
+        };
+        let legacy = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::LegacyV1,
+        )
+        .unwrap();
+
+        let mut occupied = pooled.instantiate(1).unwrap();
+        assert!(pooled.instantiate(2).is_err());
+        let mut independent = legacy.instantiate(2).unwrap();
+        assert_eq!(independent.view().unwrap(), b"hello");
+        assert_eq!(occupied.view().unwrap(), b"hello");
+        assert!(pooled.instantiate(3).is_err());
+
+        drop(occupied);
+        let mut reopened = pooled.instantiate(3).unwrap();
+        assert_eq!(reopened.view().unwrap(), b"hello");
+        assert!(pooled.instantiate(4).is_err());
+        let mut second_independent = legacy.instantiate(4).unwrap();
+        assert_eq!(second_independent.view().unwrap(), b"hello");
+        assert_eq!(independent.view().unwrap(), b"hello");
+    }
+
+    #[test]
     fn pooled_memory_growth_respects_pool_and_store_ceilings() {
         // Oracle: growth succeeds through the lower of the per-store
         // limit and 16 MiB pool ceiling, then fails without growing.
@@ -2162,6 +2197,43 @@ mod tests {
         let mut tail = [0xff; 32];
         second.memory.read(&second.store, 60_000, &mut tail).unwrap();
         assert_eq!(tail, [0; 32]);
+    }
+
+    #[test]
+    #[ignore = "opt-in low-count startup measurement"]
+    fn matched_profile_open_and_reopen_measurement() {
+        // Deliberately a tiny deterministic guest. This measures host open
+        // and release cost, not gameplay, throughput or a production ceiling.
+        let wasm = wat::parse_str(ECHO).unwrap();
+        for profile in [RuntimeProfile::LegacyV1, RuntimeProfile::PooledHubV1] {
+            let sandbox =
+                Sandbox::compile_with_profile(&wasm, SandboxLimits::default(), profile).unwrap();
+            for width in [1_u64, 8, 32] {
+                let mut batches = Vec::with_capacity(2);
+                for _ in 0..2 {
+                    let mut open = Vec::with_capacity(width as usize);
+                    let started = std::time::Instant::now();
+                    for seed in 0..width {
+                        open.push(sandbox.instantiate(seed).unwrap());
+                    }
+                    let open_ns = started.elapsed().as_nanos();
+                    assert_eq!(open.len(), width as usize);
+                    for guest in &mut open {
+                        assert_eq!(guest.view().unwrap(), b"hello");
+                    }
+                    let released = std::time::Instant::now();
+                    drop(open);
+                    let drop_ns = released.elapsed().as_nanos();
+                    batches.push((open_ns, drop_ns));
+                }
+                let [(open, release), (reopen, rerelease)] = batches.as_slice() else {
+                    panic!("two matched batches required");
+                };
+                eprintln!(
+                    "MATCHED_PROFILE_OPEN_OK profile={profile:?} stores={width} open_ns={open} release_ns={release} reopen_ns={reopen} rerelease_ns={rerelease}"
+                );
+            }
+        }
     }
 
     #[test]

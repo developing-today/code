@@ -38,6 +38,35 @@ The disclosure contract is per policy. The existing local/remote design assigns 
 
 **Local host numerics.** An optional host capability can accept checked typed buffers with dtype, rank, dimensions and explicit packed byte order. Check dimensions and total bytes before allocation. faer suits larger decompositions, nalgebra supplies low-dimensional geometry, and ndarray supplies strided host-side arrays. A transpose or noncontiguous slice must be repacked for the guest ABI. Pin overflow, precision, unsupported-operation and cancellation behavior. Record numerical provenance and tolerance for general floating math. A replayable core that requires exact simulation state can use specified fixed-point operations or read a previously committed output. FastEmbed's defaults may download models; the existing Atlas embedder consumes caller-supplied runtime/model inputs and is the first adapter candidate. No new numerical dependency follows from this comparison. [faer](https://docs.rs/faer/latest/faer/) · [nalgebra](https://www.nalgebra.rs/docs/user_guide/points_and_transformations/) · [ndarray](https://docs.rs/ndarray/latest/ndarray/doc/ndarray_for_numpy_users/index.html) · [FastEmbed](https://docs.rs/fastembed/latest/fastembed/)
 
+## Explain one graph result offline
+
+[IDEA-0230 and issue #22290](https://github.com/developing-today/code/issues/22290)
+ask a reader to reconstruct why a result appeared, not just inspect who
+returned it. This is a design checkpoint, not an available explanation API.
+Start with one selected result and an explicitly authorized evidence set.
+Do not copy the search corpus or infer permission to follow another source.
+
+| Question | What the current code can establish | What the next slice must add |
+| --- | --- | --- |
+| Who returned the row? | The [fixed-route proof](https://github.com/developing-today/code/blob/main/pkgs/id/src/graph/federation/proof.rs) verifies the named responder against the signed request. It does not prove that a relay participated or that results are complete. | Preserve the request binding and distinguish a responder receipt from an author's signature. |
+| Which evidence supports the row? | The [result pack](https://github.com/developing-today/code/blob/main/pkgs/id/src/graph/federation/evidence.rs) bounds the disclosed closure, checks available projected edge relations and endpoints, and verifies hydrated content before committing it. It does not rerun a ranked search. | Select only the admitted assertion and necessary source references. Include the content profile and ID, the admitted event or causal cut, and the lens and index generation when they actually participated. Do not substitute a responder signature for missing source evidence. |
+| Why was it ranked here? | A returned descriptor, optional edge closure and receipt are not the authorized candidate set. They cannot establish the position of omitted candidates. | Recompute ranking only with an authorized, complete, pinned candidate fixture and the matching index and ranker versions. Otherwise label ranking unaudited. |
+
+A first fixture should use two synthetic notes and one admitted citation at a
+fixed causal cut. Select the citation once by object ID and once by a ranked
+hit. Open the exported descriptor evidence in a clean offline reader and
+compare the ID, source profile and assertion against the pinned source. A
+result with no visible match must stay empty. Missing evidence, a mismatched
+cut and a changed generation should each produce a distinct explanation
+status, not a successful partial result that looks verified.
+
+Test revocation between selection and a fresh evidence fetch. A disconnected
+reader cannot learn a new revocation, so any cached report must identify its
+last verified cut and must not claim fresh authority. An already authorized
+copy cannot be recalled. No denied label or neighboring note should appear in
+the evidence or the refusal. Keep cached visibility separate from proof of
+integrity.
+
 ## Merge policy by content class
 
 | Content                                                   | Current decision or candidate for evaluation                                                                                                                  | Independent oracle                                                                                                                                                         |

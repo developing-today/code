@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate or check the manifest-derived packaged app roster.
 
-Usage: python3 -I pkgs/id/scripts/app_roster.py (--write | --check | --find | --matrix)
+Usage: python3 -I pkgs/id/scripts/app_roster.py (--write | --check | --find | --matrix | --coverage)
 
 The roster mirrors the immediate-child app.toml discovery rule in
 crates/id-cli/src/app_manifest.rs. Its host values are declarations only,
@@ -314,7 +314,7 @@ def diff_rosters(expected: str, actual: str) -> str:
     )
 
 
-def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> dict:
+def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str], *, apps=None) -> dict:
     """Intersect exact declarations. Neither interface names nor hosts imply each other."""
     _rows(rows, ("hosts", "interfaces"))
     _revision(revision)
@@ -322,18 +322,28 @@ def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> d
     required_interfaces = set(_str_list(interfaces, "interfaces"))
     if not all(HOST.fullmatch(name) for name in required_hosts | required_interfaces):
         raise RosterError("expected host/interface filters to be host-style tokens")
+    requested = set(_str_list([] if apps is None else apps, "app IDs"))
+    if not all(APP_ID.fullmatch(name) for name in requested):
+        raise RosterError("invalid app ID")
+    known = {row["id"] for row in rows}
     matches = [
         {"id": row["id"], "hosts": row["hosts"], "interfaces": row["interfaces"]}
         for row in rows
-        if required_hosts.issubset(row["hosts"])
+        if (not requested or row["id"] in requested)
+        and required_hosts.issubset(row["hosts"])
         and required_interfaces.issubset(row["interfaces"])
     ]
-    return {
+    result = {
         "schema": "id.app-declarations/1",
         "manifest_sha256": revision,
         "requires": {"hosts": sorted(required_hosts), "interfaces": sorted(required_interfaces)},
         "apps": sorted(matches, key=lambda app: app["id"]),
     }
+    if requested:
+        result["requires"]["app_ids"] = sorted(requested)
+        result["unknown_app_ids"] = sorted(requested - known)
+        result["filtered_out_app_ids"] = sorted((requested & known) - {row["id"] for row in matches})
+    return result
 
 
 def load_receipts(path: Path) -> dict:
@@ -348,6 +358,7 @@ def load_receipts(path: Path) -> dict:
         raise RosterError(f"{path}: expected a receipt array")
 
     index = {}
+    seen = set()
     for number, record in enumerate(data["receipt"], start=1):
         if (
             not isinstance(record, dict)
@@ -360,10 +371,12 @@ def load_receipts(path: Path) -> dict:
         ):
             raise RosterError(f"{path}: invalid receipt {number}")
         key = (record["app"], record["surface"])
-        items = index.setdefault(key, [])
-        if record in items:
+        # Use the full validated receipt identity, not a partial match on run or task.
+        identity = (*key, record["task"], record["revision"], record["run"])
+        if identity in seen:
             raise RosterError(f"{path}: duplicate receipt {number}")
-        items.append(record)
+        seen.add(identity)
+        index.setdefault(key, []).append(record)
     return index
 
 
@@ -392,6 +405,47 @@ def execution_matrix(result: dict, index: dict) -> dict:
     return {**result, "schema": "id.app-evidence/1", "apps": apps}
 
 
+def coverage(result: dict, index: dict, *, apps=(), revision=None) -> dict:
+    """Count distinct declared app/surface pairs with recorded observations."""
+    requested = sorted(set(apps))
+    matrix = execution_matrix(result, index)
+    required = matrix["requires"]
+    scopes = {"host:" + host for host in required["hosts"]}
+    scopes.update("interface:" + interface for interface in required["interfaces"])
+    selected = {app["id"]: app["surfaces"] for app in matrix["apps"]
+                if not requested or app["id"] in requested}
+    unmatched = sorted(set(requested) - set(selected))
+    empty = []
+    by_surface = {}
+    for app_id, surfaces in sorted(selected.items()):
+        if not surfaces:
+            empty.append(app_id)
+        for row in surfaces:
+            name = row["surface"]
+            if scopes and name not in scopes:
+                continue
+            counts = by_surface.setdefault(name, {
+                "declared": 0, "recorded": 0, "missing": [], "other_revision": [],
+            })
+            counts["declared"] += 1
+            receipts = row["receipts"]
+            if not receipts:
+                counts["missing"].append(app_id)
+            elif revision and not any(r["revision"] == revision for r in receipts):
+                counts["other_revision"].append(app_id)
+            else:
+                counts["recorded"] += 1
+    declared = sum(x["declared"] for x in by_surface.values())
+    recorded = sum(x["recorded"] for x in by_surface.values())
+    return {
+        "schema": "id.app-coverage/1", "manifest_sha256": result["manifest_sha256"],
+        "requires": required, "apps_requested": requested, "apps_matched": len(selected),
+        "receipt_revision": revision, "unmatched_apps": unmatched, "no_surfaces": empty,
+        "declared_pairs": declared, "recorded_pairs": recorded, "by_surface": by_surface,
+        "all_pairs_recorded": bool(declared and recorded == declared and not empty and not unmatched),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -399,21 +453,44 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--check", action="store_true", help="fail with a row diff if stale")
     mode.add_argument("--find", action="store_true", help="list matching declarations as JSON")
     mode.add_argument("--matrix", action="store_true", help="join declarations to historical task receipts")
+    mode.add_argument("--coverage", action="store_true", help="count recorded app/surface pairs and list gaps")
+    parser.add_argument("--app", action="append", default=[], help="filter exact app IDs in --find or --matrix, or require them in --coverage (repeatable)")
+    parser.add_argument("--at-revision", help="count only receipts for this full commit SHA")
+    parser.add_argument("--require-complete", action="store_true", help="exit 1 on missing pairs at a specified revision")
     parser.add_argument("--host", action="append", default=[], help="require this supported host (repeatable)")
     parser.add_argument("--interface", action="append", default=[], help="require this interface table (repeatable)")
     args = parser.parse_args(argv)
-    if (args.host or args.interface) and not (args.find or args.matrix):
-        parser.error("--host and --interface require --find or --matrix")
+    if args.app and not (args.find or args.matrix or args.coverage):
+        parser.error("--app needs --find, --matrix or --coverage")
+    if (args.at_revision is not None or args.require_complete) and not args.coverage:
+        parser.error("receipt requirements need --coverage")
+    if args.at_revision is not None and not re.fullmatch(r"[0-9a-f]{40}", args.at_revision):
+        parser.error("--at-revision requires a lowercase 40-digit SHA")
+    if args.require_complete and (not args.at_revision or not args.app):
+        parser.error("--require-complete requires --at-revision and at least one --app")
+    if any(not APP_ID.fullmatch(name) for name in args.app):
+        parser.error("invalid app ID")
+    if (args.host or args.interface) and not (args.find or args.matrix or args.coverage):
+        parser.error("--host and --interface require --find, --matrix or --coverage")
     if any(not value.strip() for value in args.host + args.interface):
         parser.error("filters must be nonempty")
 
     try:
         rows, revision = scan_manifests(tracked_manifest_paths(REPO_ROOT), APPS_ROOT)
-        if args.find or args.matrix:
-            result = find_apps(rows, revision, args.host, args.interface)
-            if args.matrix:
+        if args.find or args.matrix or args.coverage:
+            selection = find_apps(rows, revision, args.host, args.interface, apps=args.app)
+            result = selection
+            if args.coverage:
+                result = coverage(selection, load_receipts(RECEIPTS_PATH),
+                                  apps=args.app, revision=args.at_revision)
+                if args.app:
+                    result["unknown_app_ids"] = selection["unknown_app_ids"]
+                    result["filtered_out_app_ids"] = selection["filtered_out_app_ids"]
+            elif args.matrix:
                 result = execution_matrix(result, load_receipts(RECEIPTS_PATH))
             print(json.dumps(result, sort_keys=True, indent=2))
+            if args.require_complete and not result["all_pairs_recorded"]:
+                return 1
             return 0
         if args.check:
             load_receipts(RECEIPTS_PATH)

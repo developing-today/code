@@ -1,3 +1,4 @@
+import graph.Graph
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -50,6 +51,10 @@ Model : {
 
 App := {}.{
     State : Model
+
+    ## Explicit export for hosts. Rendering and updating never submit a plan.
+    graph_plan : Model -> Str
+    graph_plan = |model| public_parent_plan(model.objects)
 
     program : {
         init : U64 -> Model,
@@ -195,6 +200,7 @@ apply_line_cmd = |model, raw_line| {
                 { ..m1, stdio_reply: "TRANSCLUDED id=${lid} mode=${mode} target=id://${tgt}" }
             }
         }
+        "graph-plan" => { ..model, outcome: "graph-plan", stdio_reply: App.graph_plan(model) }
         "list" => {
             {
                 ..model,
@@ -203,7 +209,7 @@ apply_line_cmd = |model, raw_line| {
         }
         "help" => {
             ..model,
-            stdio_reply: "COMMANDS: object <id> <body> | parent <child> <parent> | collect <col> <obj> | transclude <live|snapshot> <target> | list | quit",
+            stdio_reply: "COMMANDS: object <id> <body> | parent <child> <parent> | collect <col> <obj> | transclude <live|snapshot> <target> | graph-plan | list | quit",
         }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
@@ -316,6 +322,28 @@ find_obj : List(GraphObj), Str -> Try(GraphObj, [NotFound])
 find_obj = |objs, id| match List.find_first(objs, |o| o.id == id) {
     Ok(found) => Ok(found)
     Err(_) => Err(NotFound)
+}
+
+## A local nickname cannot stand in for a portable descriptor. Propose
+## only parent links between public objects with full descriptor IDs. Do
+## not export object bodies, raw event payloads, counts or owner data.
+public_parent_plan : List(GraphObj) -> Str
+public_parent_plan = |objects| {
+    visible = List.keep_if(objects, |o| o.policy == "public" and Graph.is_descriptor_id(o.id))
+    operations : List(Graph.Operation)
+    operations = List.fold(visible, [], |acc, child| {
+        List.fold(child.parents, acc, |links, parent| {
+            if List.len(links) <= 1024 and List.any(visible, |o| o.id == parent) {
+                List.append(links, Link(child.id, "parent", parent, "", Bool.False))
+            } else {
+                links
+            }
+        })
+    })
+    match Graph.plan(operations) {
+        Ok(json) => json
+        Err(_) => "ERR: graph_plan_too_large"
+    }
 }
 
 # --- Semantic UI view ------------------------------------------------------
@@ -584,4 +612,21 @@ expect {
         Err(_) => 0
     }
     p_cnt == 2 and restore("bad").events == 0
+}
+
+# Export oracle: missing, private and local endpoints contribute no
+# operations. A public parent becomes a directed link without its body.
+expect {
+    child = "content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    parent = "content/raw-blake3-256.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    secret = "content/raw-blake3-256.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    missing = "content/raw-blake3-256.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    m0 = upsert_object(init(1), child, "Child", "body", "alice", "public", [parent, secret, missing, "local"])
+    m1 = upsert_object(m0, secret, "Secret", "body", "bob", "private", [child])
+    m2 = upsert_object(m1, "local", "Local", "body", "alice", "public", [child])
+    m3 = upsert_object(m2, parent, "Parent", "body", "bob", "public", [])
+    proposed = stdio_view(stdio_update(m3, "graph-plan"))
+    App.graph_plan(m2) == "{\"operations\":[]}" and
+        proposed == "{\"operations\":[{\"op\":\"link\",\"from\":\"content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"relation\":\"parent\",\"to\":\"content/raw-blake3-256.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"note\":\"\",\"undirected\":false}]}" and
+        proposed == App.graph_plan(restore(snapshot(m3)))
 }

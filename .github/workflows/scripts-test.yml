@@ -248,6 +248,10 @@ jobs:
         run: |
           test -f scripts/test_change_ledger.py
           python3 -I -m unittest discover -s scripts -p 'test_change_ledger.py' -v
+      - name: Run branch cleanup safety tests (#24427)
+        run: |
+          test -f scripts/test_branch_cleanup_safety.py
+          python3 -I -m unittest discover -s scripts -p 'test_branch_cleanup_safety.py' -v
       - name: Run fleet DNS cold-start tests (#17748)
         run: |
           test -f scripts/test_fleet_dns_cold_start.py

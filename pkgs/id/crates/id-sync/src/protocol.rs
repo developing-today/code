@@ -60,6 +60,8 @@
 
 use std::{fmt, net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
+pub mod ranked;
+
 use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
 };
@@ -873,6 +875,15 @@ pub enum MetaRequest {
         /// Exact uploaded content to install.
         hash: Hash,
     },
+    /// Read a bounded first or last window, or only the count.
+    FindWindow {
+        /// Substring of the filename or hash.
+        query: String,
+        /// Prefer name matches on ties.
+        prefer_name: bool,
+        /// Selection from the ranked list.
+        window: ranked::FindWindow,
+    },
 }
 
 impl MetaRequest {
@@ -1170,6 +1181,13 @@ pub enum MetaResponse {
     Publications {
         /// The live publications, with live addresses.
         items: Vec<WirePublicationStatus>,
+    },
+    /// Response to [`MetaRequest::FindWindow`].
+    FindWindow {
+        /// Count before the requested limit.
+        total: u64,
+        /// Requested rows, empty for a count.
+        matches: Vec<FindMatch>,
     },
 }
 
@@ -1532,6 +1550,33 @@ impl MetaProtocol {
                     message: e.to_string(),
                 },
             },
+            MetaRequest::FindWindow {
+                query,
+                prefer_name,
+                window,
+            } => {
+                let result = async {
+                    let mut ranked =
+                        ranked::RankedFind::new(&query, prefer_name, Some(window), &[])?;
+                    let mut list = self
+                        .store
+                        .tags()
+                        .list()
+                        .await
+                        .context("starting blob tag listing")?;
+                    while let Some(item) = list.next().await {
+                        ranked.push(item.context("reading blob tag listing")?)?;
+                    }
+                    Ok::<_, anyhow::Error>(ranked.finish())
+                }
+                .await;
+                match result {
+                    Ok((total, matches)) => MetaResponse::FindWindow { total, matches },
+                    Err(e) => MetaResponse::Error {
+                        message: format!("failed to search file tags: {e:#}"),
+                    },
+                }
+            }
             MetaRequest::Find { query, prefer_name } => {
                 match self.find(&query, prefer_name).await {
                     Ok(matches) => MetaResponse::Find { matches },
@@ -1750,39 +1795,12 @@ impl MetaProtocol {
         E: std::fmt::Display,
     {
         let mut list = list.context("starting blob tag listing")?;
-        let mut matches = Vec::new();
-        let query_lower = query.to_lowercase();
+        let mut ranked = ranked::RankedFind::new(query, prefer_name, None, &[])?;
         while let Some(item) = list.next().await {
             let item = item.map_err(|e| anyhow::anyhow!("reading blob tag listing: {e}"))?;
-            let name = String::from_utf8_lossy(item.name.as_ref()).into_owned();
-            let hash_str = item.hash.to_string();
-            if let Some(kind) = match_kind(&name.to_lowercase(), &query_lower) {
-                matches.push(FindMatch {
-                    hash: item.hash,
-                    name,
-                    kind,
-                    is_hash_match: false,
-                });
-            } else if let Some(kind) = match_kind(&hash_str, &query_lower) {
-                matches.push(FindMatch {
-                    hash: item.hash,
-                    name,
-                    kind,
-                    is_hash_match: true,
-                });
-            }
+            ranked.push(item)?;
         }
-        // Best kind first; ties prefer name matches (`prefer_name`) or hash matches.
-        matches.sort_by(|a, b| {
-            a.kind.cmp(&b.kind).then_with(|| {
-                if prefer_name {
-                    a.is_hash_match.cmp(&b.is_hash_match)
-                } else {
-                    b.is_hash_match.cmp(&a.is_hash_match)
-                }
-            })
-        });
-        Ok(matches)
+        Ok(ranked.finish().1)
     }
 
     pub async fn accept_connection(
@@ -2686,6 +2704,14 @@ mod tests {
                 },
                 19,
             ),
+            (
+                MetaRequest::FindWindow {
+                    query: s.clone(),
+                    prefer_name: false,
+                    window: ranked::FindWindow::Count,
+                },
+                20,
+            ),
         ];
         for (req, idx) in &requests {
             let bytes = postcard::to_allocvec(req).unwrap();
@@ -2737,6 +2763,13 @@ mod tests {
                     replaced: false,
                 },
                 16,
+            ),
+            (
+                MetaResponse::FindWindow {
+                    total: 0,
+                    matches: vec![],
+                },
+                20,
             ),
         ];
         for (resp, idx) in &responses {
@@ -2795,6 +2828,11 @@ mod tests {
                 prefer_name: true,
             },
             MetaRequest::GetTags { subject: None },
+            MetaRequest::FindWindow {
+                query: s.clone(),
+                prefer_name: false,
+                window: ranked::FindWindow::Last(1),
+            },
             MetaRequest::SearchTags { query: s },
             MetaRequest::ListPeers,
             MetaRequest::Whoami,
