@@ -77,7 +77,7 @@
 // checkout this script runs from; a deployed copy sets it explicitly).
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dnsSectionFromRegister, dnsSectionFromRegisterJson, parseDnsRegister } from "../src/dns.ts";
@@ -169,7 +169,7 @@ import {
 } from "../src/saas-extract.ts";
 import type { ChargeRow, PaygLine, SaasService, SnapshotRecord } from "../src/model.ts";
 import { recordsFromDns, recordsFromPaygLines, recordsFromSaasServices } from "../src/snapshot-records.ts";
-import { isSnapshotRecord, snapshotKey } from "../src/snapshots.ts";
+import { stageCollectorSnapshotBatch } from "../src/snapshot-delivery.ts";
 import { fetchProjectBoardsSnapshot, fetchProjectSnapshot, type ProjectFetch } from "../src/projects.ts";
 import { PROJECT_BOARDS, validateBoardRegistry } from "../src/board-registry.ts";
 import type { ProjectPoolItem } from "../src/model.ts";
@@ -386,41 +386,6 @@ function poolFor(provider: string, model: string): string | null {
       // workspace (Personal vs Lab) a sandbox session burns is not
       // visible from the session list alone.
       return null;
-  }
-}
-
-/**
- * Drain the §4 writers' outbox: records appended by stewardship-cycle
- * (scripts/append-usage-snapshots.ts) and the keeper's check-usage.
- * Rename-then-read so a writer appending mid-collection lands in the
- * fresh file for the next run — nothing is lost, and the laptop store
- * dedupes anything forwarded twice.
- */
-async function drainSnapshotOutbox(): Promise<SnapshotRecord[]> {
-  const drainPath = `${snapshotOutboxPath}.drain-${process.pid}`;
-  try {
-    await rename(snapshotOutboxPath, drainPath);
-  } catch {
-    return []; // no outbox yet — the normal state until a writer runs
-  }
-  try {
-    const text = await readFile(drainPath, "utf8");
-    const out: SnapshotRecord[] = [];
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const parsed: unknown = JSON.parse(line);
-        if (isSnapshotRecord(parsed)) out.push(parsed);
-      } catch {
-        // one bad line never blocks the drain
-      }
-    }
-    return out;
-  } catch (err) {
-    console.error(`collector: snapshot outbox drain failed (${err}); records stay for the next run`);
-    return [];
-  } finally {
-    await unlink(drainPath).catch(() => {});
   }
 }
 
@@ -1446,18 +1411,11 @@ export async function main(): Promise<void> {
       console.error("collector: DNS register stat failed; dns snapshot records omitted this run");
     }
   }
-  snapshotRecords.push(...(await drainSnapshotOutbox()));
-  const dedupedSnapshots: SnapshotRecord[] = [];
-  {
-    const seen = new Set<string>();
-    for (const r of snapshotRecords) {
-      const k = snapshotKey(r);
-      if (!seen.has(k)) {
-        seen.add(k);
-        dedupedSnapshots.push(r);
-      }
-    }
-  }
+  const dedupedSnapshots = await stageCollectorSnapshotBatch({
+    feedFile: outPath,
+    outboxFile: snapshotOutboxPath,
+    records: snapshotRecords,
+  });
   markSection("snapshots", dedupedSnapshots.length ? "ok" : "skipped");
 
   // #1116 item 3: this collector runs from the pm-feed checkout of

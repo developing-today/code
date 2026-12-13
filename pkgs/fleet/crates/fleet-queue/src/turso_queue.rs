@@ -136,6 +136,21 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
+    fn native_queue_client_path_22556_is_recorded_and_matches_default() {
+        // Oracle: #22556's recorded client choice must match the compiled
+        // default D1 gateway route and the Hrana SQL-over-HTTP transport.
+        let decision = include_str!("../../../book/operations/native-queue-client-path.md");
+        let hrana_source = include_str!("turso_queue/core.rs");
+        assert!(decision.contains("fleet CLI/broker → D1 HTTP query API"));
+        assert!(decision.contains("do not call the hosted queue door"));
+        assert_eq!(
+            DEFAULT_TURSO_URL,
+            "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
+        );
+        assert!(hrana_source.contains("/v2/pipeline"));
+    }
+
+    #[test]
     fn budget_gate_3418_predicate_shape() {
         // #3418 oracle (broker level): the default pick predicate
         // budget-gates BOTH the queued and the parked branches,

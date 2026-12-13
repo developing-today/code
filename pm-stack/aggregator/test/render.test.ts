@@ -599,6 +599,50 @@ describe("freshness chips (#1138)", () => {
     const fragmentBody = renderTodayBody(today, attention, quota, await src.coverage(), healthy);
     expect(fragmentBody).toContain("stack 2/2 up");
 
+    // Oracle: the Today health strip's rendered state is the contract. A stale
+    // quota measurement stays a warning even when the latest heartbeat says
+    // success, or when a failed tick leaves only retained stale readings.
+    for (const heartbeatOk of [true, false]) {
+      const staleQuota = {
+        ...quota,
+        pools: [
+          {
+            id: "p",
+            provider: "provider",
+            plan: "test",
+            state: "stale" as const,
+            windows: [],
+            freshness: { measuredAt: "2026-11-01T00:00:00Z", source: "test", state: "stale" as const },
+          },
+        ],
+        gatherer: {
+          ...quota.gatherer,
+          ok: heartbeatOk,
+          providers: [
+            {
+              providerId: "p",
+              serviceId: "p",
+              state: "stale" as const,
+              measuredAt: "2026-11-01T00:00:00Z",
+              source: "test",
+            },
+          ],
+        },
+      } satisfies QuotaView;
+      const staleHtml = renderToday(
+        today,
+        attention,
+        staleQuota,
+        await src.coverage(),
+        src.provenance(),
+        undefined,
+        healthy,
+      );
+      expect(staleHtml).toContain("quota stale 1");
+      expect(staleHtml).toMatch(/today-health-link warn[^>]*>quota stale 1<\/a>/);
+      expect(staleHtml).not.toContain("quota reads OK");
+    }
+
     const degraded = {
       ...healthy,
       degraded: true,
