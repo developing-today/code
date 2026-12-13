@@ -204,9 +204,17 @@ export default {
         const policy = result.headers.get("content-security-policy")!;
         result.headers.set("content-security-policy", policy
           .replace("script-src 'self'", "script-src 'self' https://accounts.google.com/gsi/client")
+          .replace("img-src 'self'", "img-src 'self' data:")
           .replace("style-src 'self'", "style-src 'self' https://accounts.google.com/gsi/style")
           .replace("connect-src 'self'", "connect-src 'self' https://accounts.google.com/gsi/")
           .replace(/frame-src '(?:none|self)'/, "frame-src 'self' https://accounts.google.com/gsi/"));
+        // The GIS button iframe checks its own Referer against the allowed
+        // origins. The script element's referrerPolicy only covers that script.
+        // Never expose the listing, room, account query or path to Google.
+        result.headers.set("Referrer-Policy", "strict-origin");
+        // In the shared HTML the private Explorer's meta policy would
+        // override this header for subresources created after parsing.
+        rewrite.on('meta[name="referrer"]', { element(el) { el.remove(); } });
         result.headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
       }
       return rewrite.transform(result);
