@@ -92,6 +92,51 @@ Effects are requested, never performed directly. `plaza_wants` — surfaced in R
 
 In Roc, do not build these documents by hand. `RocCap` is the client library: it allocates request ids (`r0`, `r1`, …), tracks which requests are outstanding, and routes result events back to the caller. It provides request builders including `chat_request`, `now_request`, `players_request`, `world_request`, `history_request`, `records_request`, `schedule_at_request` and `schedule_cancel_request`. The provider catalog itself — capability names, argument schemas and bounds — is owned by `id_caps::world_caps`; a request for a capability the world was not granted returns a refusal event, never a silent execution.
 
+### Generate typed capability declarations
+
+To inspect a declared interface before putting it in a guest, run this example
+from `pkgs/id` in the pinned development environment. In this repository,
+dispatch the build and compiler checks through Fleet. The declaration file
+below is a standalone v1 requirements document, not an `app.toml`.
+
+```sh
+# roc-cap-declarations-recipe
+work=$(mktemp -d)
+cat > "$work/clock-and-random.toml" <<'EOF'
+schema_version = 1
+required = { op = "all_of", items = [{ cap = "time.now" }, { cap = "random.u64" }] }
+EOF
+cargo run --locked --quiet -p id-caps --example roc_cap_decls -- \
+  --pair unscoped_impure "$work/clock-and-random.toml" > "$work/capability-declarations.txt"
+
+cat > "$work/http-request.toml" <<'EOF'
+schema_version = 1
+required = { cap = "http.fetch" }
+EOF
+cargo run --locked --quiet -p id-caps --example roc_cap_decls -- \
+  --requests unscoped_impure "$work/http-request.toml" > "$work/http-request-declaration.txt"
+if cargo run --locked --quiet -p id-caps --example roc_cap_decls -- \
+  --pair unscoped_impure "$work/http-request.toml" > "$work/unsupported-pair.txt"; then
+  printf 'Unexpected typed result for this provider.\n' >&2
+  exit 1
+fi
+test ! -s "$work/unsupported-pair.txt"
+
+test "$(roc version)" = "Roc compiler version $(cat nix/roc-version)"
+mkdir "$work/roc-fixtures"
+ID_ROC_PINNED="$(command -v roc)" ID_ROC_FIXTURE_DIR="$work/roc-fixtures" \
+  cargo test --locked -p id-caps --test roc_capreq_compiler -- --ignored
+printf 'Generated declarations: %s\n' "$work"
+```
+
+The paired output has a closed `CapReq` and `CapResult`, including `Refused`.
+This example knows the time and random scalar success shapes. HTTP can produce a
+request declaration, but not a typed result here. The paired command refuses
+rather than printing half a declaration. The compiler suite checks that a
+consumer cannot omit the refusal branch. These declarations describe types;
+generating them neither decodes a live response nor grants clock, random or
+network access.
+
 ## Verify offline: the dev loop
 
 Four commands check a guest without a network, a running serve or a second participant. All four require `sandbox-exec`. In a `world-state`-only build they remain visible and return an execution-unavailable error; they do not disappear from the help tree. See [Building and testing](building.md) for the feature definitions.
