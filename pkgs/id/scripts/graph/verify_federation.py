@@ -137,6 +137,12 @@ def verify(binary, root):
             check(answer["rows"] == expected and answer["sources"] and not answer["partial"],
                   f"bad federated answer {flags}: {answer!r}")
         check(ask(joined, "--split")["rows"] == path_rows, "distributed join failed")
+        advanced = likes.replace(" RETURN", " WHERE a.label<>b.label AND b.label ENDS WITH 'get' RETURN")
+        check(ask(advanced)["rows"] == expected, "whole query dropped the field comparison")
+        for unsafe in ("MATCH (n) RETURN n", "MATCH (a)-[e:likes]->(b) RETURN b.label"):
+            run(graph("origin", "federate", "--policy", normal, "--match", unsafe), fail=True)
+        spanning = joined.replace(" RETURN", " WHERE o.label=b.label RETURN")
+        run(graph("origin", "federate", "--policy", normal, "--match", spanning, "--split"), fail=True)
 
         # Oracle: a missing branch cannot erase a good one. A caller with
         # transport access but no origin grant cannot obtain the result.
@@ -178,7 +184,8 @@ def verify(binary, root):
         for person in (visitor, other):
             run(graph("guest", "link", person, "owns", shared))
         with host("guest", restricted, guest_ticket):
-            filtered = joined.replace(" RETURN", f" WHERE o.label='visitor' AND b.id='{target}' RETURN")
+            filtered = joined.replace(" RETURN", f" WHERE (o.label STARTS WITH 'vis' OR o.label='none') "
+                                       f"AND b.label CONTAINS 'arg' AND b.id='{target}' RETURN")
             answer = ask(filtered, "--split", name="replica", config=split)
             parts = {s["path"][-1]: (s["fragments"], s["counts"])
                      for s in answer["sources"] if s["verified"]}
