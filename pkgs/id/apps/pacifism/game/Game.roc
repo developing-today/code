@@ -10,7 +10,8 @@ import studio.App
 # 64-bit integers (zero floats) for byte-identical deterministic replay.
 #
 # Initial geometry:
-#   - Player starts at (1000, 1000), step = 100 per WASD/arrow press.
+#   - Player starts at (1000, 1000). WASD taps move 100 units. A sampled
+#     stick vector moves up to 36 units without advancing the enemy clock.
 #   - Initial gate centered at (1500, 1000) with lethal posts at (1500, 800)
 #     and (1500, 1200).
 #   - Passing through the gate beam detonates nearby chasers, increments kills
@@ -72,6 +73,9 @@ arena_h = 2000
 
 step_size : I64
 step_size = 100
+
+steer_limit : I64
+steer_limit = 36
 
 post_hit_r : I64
 post_hit_r = 50
@@ -175,6 +179,8 @@ update = |model, pid, ev| {
                     install_skin(model, Str.from_utf8_lossy(bytes))
                 } else if pid == 0 and string_field(event, "cap") == "time.tick" {
                     tick(model)
+                } else if pid == 1 and string_field(event, "cap") == "steer" {
+                    steer(model, i64_field(event, "dx", steer_limit + 1), i64_field(event, "dy", steer_limit + 1))
                 } else {
                     model
                 }
@@ -219,20 +225,46 @@ apply_key = |model, key|
         }
     }
 
+# Only the stick sends fractional-cell inputs. Reject malformed vectors
+# before squaring, including the minimum signed integer. A diagonal gets
+# the same distance budget as a cardinal movement.
+steer : Model, I64, I64 -> Model
+steer = |model, dx, dy|
+    if model.phase != "playing" or (dx == 0 and dy == 0) {
+        model
+    } else if dx < 0 - steer_limit or dx > steer_limit or dy < 0 - steer_limit or dy > steer_limit {
+        model
+    } else if dx * dx + dy * dy > steer_limit * steer_limit {
+        model
+    } else {
+        contact({
+            ..model,
+            px: clamp_i64(model.px + dx, 0, arena_w - step_size),
+            py: clamp_i64(model.py + dy, 0, arena_h - step_size),
+        })
+    }
+
+# Resolve contact on every stick sample, even if the pilot steers away
+# again before the next 100 ms enemy tick. Hazards take priority over gates.
+contact : Model -> Model
+contact = |model| {
+    hit_post = List.any(model.gates, |g|
+        (abs_i64(model.px - g.p1x) <= post_hit_r and abs_i64(model.py - g.p1y) <= post_hit_r)
+        or (abs_i64(model.px - g.p2x) <= post_hit_r and abs_i64(model.py - g.p2y) <= post_hit_r))
+    hit_chaser = List.any(model.chasers, |c|
+        abs_i64(model.px - c.x) <= chaser_hit_r and abs_i64(model.py - c.y) <= chaser_hit_r)
+    if hit_post or hit_chaser { { ..model, phase: "lost" } } else { resolve_gates(model) }
+}
+
 tick : Model -> Model
 tick = |model|
     if model.phase != "playing" {
         model
     } else {
-        hit_post = List.any(model.gates, |g|
-            (abs_i64(model.px - g.p1x) <= post_hit_r and abs_i64(model.py - g.p1y) <= post_hit_r)
-            or (abs_i64(model.px - g.p2x) <= post_hit_r and abs_i64(model.py - g.p2y) <= post_hit_r))
-        hit_chaser = List.any(model.chasers, |c|
-            abs_i64(model.px - c.x) <= chaser_hit_r and abs_i64(model.py - c.y) <= chaser_hit_r)
-        if hit_post or hit_chaser {
-            { ..model, phase: "lost", ticks: model.ticks + 1 }
+        after_gates = contact(model)
+        if after_gates.phase == "lost" {
+            { ..after_gates, ticks: after_gates.ticks + 1 }
         } else {
-            after_gates = resolve_gates(model)
             moved_chasers = List.map(after_gates.chasers, |c| move_chaser(c, after_gates.px, after_gates.py, after_gates.mode))
             r1 = xorshift(after_gates.rng)
             next_ticks = after_gates.ticks + 1
@@ -424,6 +456,8 @@ records = |model| {
             { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
             { key: "gates_count", value: RocJson.Number(List.len(model.gates).to_str()) },
             { key: "chasers_count", value: RocJson.Number(List.len(model.chasers).to_str()) },
+            { key: "gates", value: RocJson.Array(List.map(model.gates, gate_json)) },
+            { key: "chasers", value: RocJson.Array(List.map(model.chasers, chaser_json)) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -657,6 +691,34 @@ expect p_post_dead.phase == "lost"
 expect update(p_post_dead, 1, "r").phase == "playing"
 expect restore(snapshot(p_gate)) == p_gate
 expect restore("<<<bad>>>").phase == "playing"
+
+# Oracle: bounded vector movement changes both coordinates in one action.
+# Rejected, incomplete and host-originated steering must have no effect.
+expect {
+    start = init(888)
+    diagonal = "{\"cap\":\"steer\",\"dx\":25,\"dy\":-25}"
+    moved = update(start, 1, diagonal)
+    moved.px == 1025 and moved.py == 975 and moved.ticks == 0
+    and moved.chasers == start.chasers and moved.rng == start.rng
+    and update(start, 0, diagonal) == start
+    and update(start, 1, "{\"cap\":\"steer\",\"dy\":5}") == start
+    and steer(start, 26, 26) == start
+    and steer(start, 0 - 37, 0) == start
+    and restore(snapshot(moved)) == moved
+}
+
+# Oracle: the first gate clears four pursuers. The same approach aligned
+# with the upper post ends the flight. Neither action spends a tick.
+expect {
+    start = init(888)
+    advance = |m| List.fold(List.repeat(36, 13), m, |state, distance| steer(state, distance, 0))
+    through = advance(start)
+    crash_site = advance({ ..start, py: 800 })
+    through.px == 1468 and through.ticks == 0 and through.kills == 4
+    and through.score == 2250 and through.phase == "playing"
+    and crash_site.phase == "lost" and crash_site.ticks == 0
+    and steer(crash_site, 0, 36) == crash_site
+}
 
 # The real-time starter must carry its spawn schedule and random stream
 # through a checkpoint: the fourth tick after a fresh start spawns once.

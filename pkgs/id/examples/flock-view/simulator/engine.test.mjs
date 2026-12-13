@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {performance} from "node:perf_hooks";
+import {
+  WIDTH, HEIGHT, MAX_BIRDS, MAX_CENTERS, createFlock, stepFlock,
+  resizeFlock, resetFlock, validateConfig,
+} from "./engine.mjs";
+
+function config(overrides = {}) {
+  return {
+    name: "Swifts", color: "#9BCEf3", count: 257, seed: 41,
+    start: {x: 100, y: 375}, spread: 22,
+    centers: [{x: 310, y: 375}, {x: 955, y: 375}],
+    mode: "route", speed: 160, pull: 1, alignment: 1, cohesion: 1,
+    separation: 1, radius: 55,
+    ...overrides,
+  };
+}
+
+function advance(flock, n) {
+  for (let i = 0; i < n; i++) stepFlock(flock);
+}
+
+function centroid(flock) {
+  let x = 0, y = 0;
+  for (let i = 0; i < flock.data.length; i += 4) {
+    x += flock.data[i];
+    y += flock.data[i + 1];
+  }
+  return {x: x / flock.config.count, y: y / flock.config.count};
+}
+
+function meanDistance(flock, center, first = 0, stride = 1) {
+  let n = 0, total = 0;
+  for (let i = first * 4; i < flock.data.length; i += 4 * stride) {
+    total += Math.hypot(flock.data[i] - center.x, flock.data[i + 1] - center.y);
+    n++;
+  }
+  return total / n;
+}
+
+function bounded(flock) {
+  const a = flock.data;
+  assert.equal(a.length, 4 * flock.config.count);
+  assert.ok(flock.target >= 0 && flock.target < flock.config.centers.length);
+  const max = 1.351 * flock.config.speed;
+  for (let i = 0; i < a.length; i += 4) {
+    if (!(a[i] >= 0 && a[i] <= WIDTH && a[i + 1] >= 0 && a[i + 1] <= HEIGHT
+        && a[i + 2] ** 2 + a[i + 3] ** 2 <= max * max)) {
+      assert.fail("Out-of-bounds or nonfinite bird " + i / 4 + " on tick " + flock.tick);
+    }
+  }
+}
+
+test("input oracle: exact numeric domains, valid points and nonempty center lists", () => {
+  const edges = config({
+    count: MAX_BIRDS, seed: 0xffffffff, spread: 250, speed: 300,
+    centers: Array.from({length: MAX_CENTERS}, () => ({x: WIDTH, y: HEIGHT})),
+    start: {x: 0, y: 0}, radius: 200, pull: 0, separation: 2,
+  });
+  assert.equal(validateConfig(edges), edges);
+  for (const key of Object.keys(edges)) {
+    const missing = {...edges};
+    delete missing[key];
+    assert.throws(() => validateConfig(missing), RangeError, key);
+  }
+  for (const [key, values] of Object.entries({
+    count: [0, 2.5, MAX_BIRDS + 1, "6", Infinity], seed: [-1, 2 ** 32, 0.5],
+    name: [null, "x".repeat(33)], color: ["#f00", "red", "#rrggbb"],
+    spread: [4, 251], speed: [19, 301], radius: [9, 201], mode: ["migrate", {}],
+    pull: [NaN, -1], alignment: [3, undefined], cohesion: [null, Infinity], separation: ["1", -0.01],
+    start: [null, {x: -1, y: 2}, {x: 4, y: HEIGHT + 1}],
+    centers: [[], [null], [{x: 1, y: NaN}], [{x: WIDTH + 1, y: 0}], [...edges.centers, edges.start]],
+  })) {
+    for (const value of values) {
+      assert.throws(() => createFlock(config({[key]: value})), RangeError, key);
+    }
+  }
+});
+
+test("route oracle: the centroid crosses each waypoint in order, without teleporting", () => {
+  const f = createFlock(config());
+  const arrivals = [];
+  for (let k = 0; k < 800; k++) {
+    const {x, y} = centroid(f);
+    const target = f.target, goal = f.config.centers[target];
+    const reached = Math.hypot(x - goal.x, y - goal.y) <= f.config.radius;
+    stepFlock(f);
+    assert.equal(f.target, reached ? 1 - target : target);
+    if (reached) arrivals.push(target);
+    const next = centroid(f);
+    assert.ok(Math.hypot(next.x - x, next.y - y) <= f.config.speed * 1.351 / 60);
+  }
+  assert.deepEqual(arrivals.slice(0, 3), [0, 1, 0]);
+  f.config.centers.pop();
+  stepFlock(f);
+  assert.equal(f.target, 0);
+});
+
+test("split oracle: interleaved subgroups track separate centers and respond to a drag", () => {
+  const f = createFlock(config({mode: "split", start: {x: 600, y: 375}}));
+  const [a, b] = f.config.centers;
+  advance(f, 260);
+  assert.ok(meanDistance(f, a, 0, 2) < 90);
+  assert.ok(meanDistance(f, b, 1, 2) < 90);
+  a.y = 125;
+  assert.ok(meanDistance(f, a, 0, 2) > 180);
+  advance(f, 220);
+  assert.ok(meanDistance(f, a, 0, 2) < 90);
+  assert.ok(meanDistance(f, b, 1, 2) < 90);
+});
+
+test("orbit oracle: flight circles at the requested radius with positive signed area", () => {
+  const center = {x: 600, y: 375};
+  const f = createFlock(config({
+    centers: [center], start: {x: 760, y: 375}, mode: "orbit", radius: 120, speed: 110,
+  }));
+  for (const radius of [120, 50]) {
+    f.config.radius = radius;
+    advance(f, 240);
+    const distance = meanDistance(f, center);
+    assert.ok(Math.abs(distance - radius) < radius * 0.25, "mean radius " + distance);
+    let cross = 0;
+    for (let i = 0; i < f.data.length; i += 4) {
+      cross += (f.data[i] - center.x) * f.data[i + 3] - (f.data[i + 1] - center.y) * f.data[i + 2];
+    }
+    assert.ok(cross > f.config.count * radius * 40);
+  }
+});
+
+test("state oracle: resize keeps existing birds, moving a spawn only affects a reset", () => {
+  const f = createFlock(config());
+  advance(f, 100);
+  const old = structuredClone(f);
+  f.config.start = {x: 1100, y: 720};
+  assert.deepEqual(f.data, old.data);
+  assert.throws(() => resizeFlock(f, 0), RangeError);
+  assert.equal(f.config.count, old.config.count);
+  resizeFlock(f, 1133);
+  assert.deepEqual(f.data.subarray(0, old.data.length), old.data);
+  assert.equal(f.tick, old.tick);
+  assert.equal(f.target, old.target);
+  resizeFlock(f, 83);
+  assert.deepEqual(f.data, old.data.slice(0, 4 * 83));
+  resetFlock(f);
+  assert.ok(meanDistance(f, f.config.start) <= f.config.spread);
+  assert.deepEqual(f, createFlock(f.config));
+});
+
+test("continuation oracle: exact next states survive a checkpoint and interleaved other flocks", () => {
+  const f = createFlock(config());
+  const other = createFlock(config({count: 131, mode: "split", seed: 987}));
+  advance(f, 110);
+  const saved = {
+    config: structuredClone(f.config), tick: f.tick, target: f.target, data: f.data.slice(),
+  };
+  assert.equal(saved.target, 1);
+  for (let i = 0; i < 300; i++) {
+    stepFlock(f);
+    stepFlock(other);
+    if (i === 100) resetFlock(other);
+    stepFlock(saved);
+  }
+  assert.deepEqual(f, saved);
+});
+
+test("steering oracle: each independent rule changes the same initial state", () => {
+  for (const field of ["pull", "alignment", "cohesion", "separation"]) {
+    const a = createFlock(config({[field]: 0}));
+    const b = createFlock(config({[field]: 2}));
+    assert.deepEqual(a.data, b.data);
+    stepFlock(a);
+    stepFlock(b);
+    assert.notDeepEqual(a.data, b.data, field);
+  }
+});
+
+test("generated invariant: finite state, wall bounds and speed limit across 6,144 ticks", () => {
+  let seed = 11;
+  const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+  const position = () => ({
+    x: rand() < 0.5 ? Math.round(rand()) * WIDTH : rand() * WIDTH,
+    y: rand() < 0.5 ? Math.round(rand()) * HEIGHT : rand() * HEIGHT,
+  });
+  for (let sample = 0; sample < 64; sample++) {
+    const f = createFlock(config({
+      seed, count: 1 + Math.floor(rand() * 190), start: position(), spread: 5 + rand() * 245,
+      centers: Array.from({length: 1 + sample % MAX_CENTERS}, position),
+      mode: ["route", "split", "orbit"][sample % 3], speed: 20 + rand() * 280,
+      pull: rand() * 2, alignment: rand() * 2, separation: rand() * 2, cohesion: rand() * 2,
+      radius: 10 + rand() * 190,
+    }));
+    bounded(f);
+    for (let k = 0; k < 96; k++) {
+      if (k % 16 === 0) f.config.centers[0] = position();
+      stepFlock(f);
+      bounded(f);
+    }
+  }
+});
+
+test("dense oracle: every bird advances within bounds at the input limit", () => {
+  for (const count of [10_000, 100_000, MAX_BIRDS]) {
+    const f = createFlock(config({count, spread: 5, start: {x: 100, y: 100}}));
+    advance(f, 3);
+    const samples = [];
+    for (let i = 0; i < 9; i++) {
+      const then = performance.now();
+      stepFlock(f);
+      samples.push(performance.now() - then);
+    }
+    samples.sort((a, b) => a - b);
+    console.log(count, "birds, median physics ms/tick", samples[4].toFixed(3));
+    bounded(f);
+    for (let i = 0; i < f.data.length; i += 4) {
+      if (Math.hypot(f.data[i] - 100, f.data[i + 1] - 100) <= f.config.spread) {
+        assert.fail("Bird still in spawn disk " + i / 4);
+      }
+    }
+  }
+});
