@@ -2,6 +2,8 @@
 //!
 //! Labels are portable relative names for the report, separate from paths
 //! the operator chose to read. Use only trusted local input files.
+//! --verify-export-json emits a count and digest after verification. The digest
+//! identifies the exact report bytes; it is not an authenticity signature.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -87,7 +89,7 @@ fn export_confirmed(
 // files. Report paths are labels only and are never used to open files.
 // Canonical comparison also refuses unknown fields, duplicates, reordered
 // entries and noncanonical labels even if a permissive JSON parser reads them.
-fn verify_export(report: PathBuf, mut args: impl Iterator<Item = OsString>) -> Result<usize, Box<dyn Error>> {
+fn verify_export(report: PathBuf, mut args: impl Iterator<Item = OsString>) -> Result<(usize, blake3::Hash), Box<dyn Error>> {
     if !report.metadata()?.is_file() {
         return Err(invalid("expected a named regular report file").into());
     }
@@ -144,7 +146,7 @@ fn verify_export(report: PathBuf, mut args: impl Iterator<Item = OsString>) -> R
     if canonical != bytes {
         return Err(invalid("report is not a canonical export of the mapped companions").into());
     }
-    Ok(entries.len())
+    Ok((entries.len(), blake3::hash(&canonical)))
 }
 
 // Use a trusted operator-selected directory. A same-directory hard link
@@ -184,12 +186,23 @@ fn publish_export(destination: &Path, bytes: &[u8]) -> io::Result<()> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args_os().skip(1).peekable();
-    if arguments.peek().is_some_and(|arg| arg.as_os_str() == "--verify-export") {
+    let verify_json = arguments.peek().is_some_and(|arg| arg.as_os_str() == "--verify-export-json");
+    if verify_json || arguments.peek().is_some_and(|arg| arg.as_os_str() == "--verify-export") {
         arguments.next();
         let report = arguments.next().map(PathBuf::from)
-            .ok_or_else(|| invalid("usage: paperwork_preview --verify-export REPORT LABEL PATH [...]"))?;
-        let count = verify_export(report, arguments)?;
-        println!("Verified {count} explicitly mapped paperwork companions.");
+            .ok_or_else(|| invalid("usage: paperwork_preview [--verify-export|--verify-export-json] REPORT LABEL PATH [...]"))?;
+        let (count, report_hash) = verify_export(report, arguments)?;
+        if verify_json {
+            let mut out = io::stdout().lock();
+            serde_json::to_writer(&mut out, &serde_json::json!({
+                "format": "id.paperwork-verification.v1",
+                "companions": count,
+                "report_blake3": report_hash.to_hex().to_string(),
+            }))?;
+            writeln!(out)?;
+        } else {
+            println!("Verified {count} explicitly mapped paperwork companions.");
+        }
         return Ok(());
     }
     if arguments.peek().is_some_and(|arg| arg.as_os_str() == "--export-confirmed") {
