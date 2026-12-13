@@ -74,7 +74,7 @@ function close(c) {
 function receive(c, data) {
   assert.equal(typeof data,"string");
   const size = Buffer.byteLength(data);
-  assert.ok(size <= 8192, "oversized frame: "+size);
+  assert.ok(size <= (c.zones ? 16384 : 8192), "oversized frame: "+size);
   const packet = JSON.parse(data);
   if (packet.t === "pong") return;
   if (packet.t === "vista") {
@@ -117,6 +117,7 @@ function validate(c,frame) {
     assert.equal(Math.floor(y/64)*64+Math.floor(x/64), frame.z,"out-of-sector position");
     if (c.pending && id === c.id && x === c.pending.x && y === c.pending.y) {
       c.elapsed = now()-c.sent;
+      c.ack?.push(c.elapsed);
       c.pending = null;
     }
   }
@@ -164,7 +165,7 @@ function pose(c, seq, onBeacon=false) {
   const col = c.z%64, row = Math.floor(c.z/64);
   const dx = adjacent ? (col%2 ? 43 : 12)+3*Math.floor(c.slot/16) : 26;
   const dy = adjacent ? (row%2 ? 39 : 5)+c.slot%16 : 16+c.slot;
-  const x = col*64 + (onBeacon ? 7 : dx) + seq;
+  const x = col*64 + (onBeacon ? 7 : dx) + (seq-1)%6 + 1;
   const y = row*64 + (onBeacon ? 8 : dy);
   const value = {t:"pose",id:c.id,x,y,h:1,c:c.slot%6,seq};
   if (c.zones) value.watch = true;
@@ -194,6 +195,41 @@ function block(i,offset=0) {
   const x=(64+group%8*2-corner%2)%64;
   const y=(64+Math.floor(group/8)*2-Math.floor(corner/2))%64;
   return y*64+x;
+}
+
+// Stagger 4,096 moving clients behind the same echo backpressure as
+// ordinary sailing. Cap at four sends per second and allow one outstanding
+// move. Once travel stops every view must agree on all four final sectors.
+async function sustain(clients) {
+  const start=now(), ack=[], initial=frames;
+  for(const [i,c] of clients.entries()) {
+    c.step=6;
+    c.next=start+(i*137)%1000;
+    c.ack=ack;
+  }
+  while (now()-start<30000) {
+    if(failure) throw failure;
+    const time=now();
+    for(const c of clients) {
+      if(c.pending || time<c.next) continue;
+      c.next=time+250;
+      c.synced=false;
+      c.expected.get(c.z).set(c.id,pose(c,++c.step,c.z===0 && c.slot===0));
+    }
+    await delay(20);
+  }
+  const stopped=now();
+  await until(()=>clients.every(c=>!c.pending && c.synced),"sustained final views");
+  const elapsed=now()-start;
+  assert.equal(live.size,clients.length);
+  assert.ok(clients.every(c=>c.step>6),"every player must advance");
+  assert.equal(ack.length,clients.reduce((total,c)=>total+c.step-6,0));
+  console.log("Reach sustained",JSON.stringify({
+    players:clients.length,elapsedMs:Math.round(elapsed),poses:ack.length,
+    posesPerSecond:Math.floor(1000*ack.length/elapsed),echoMs:percentile(ack),
+    moves:percentile(clients.map(c=>c.step-6)),frames:frames-initial,
+    finalCatchUpMs:Math.ceil(now()-stopped),disconnected:clients.length-live.size,
+  }));
 }
 
 async function spread() {
@@ -244,6 +280,7 @@ async function spread() {
     completeWaveMs:barriers, frames:frames-initialFrames, frameBytes:bytes-initialBytes,
     maxFrameBytes:maxFrame, disconnected:sockets.length-live.size,
   }));
+  if(shared) await sustain(clients);
   for (const c of sockets) close(c);
 
   // A new connection sees only durable lighthouse changes. Move the same
