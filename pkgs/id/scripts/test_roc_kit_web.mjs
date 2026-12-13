@@ -1,18 +1,21 @@
-// Usage: node scripts/test_roc_kit_web.mjs field-notes.html bill-split.html
-// Two paths only. Reject bad arguments before launching Chromium or writing images.
+// Usage: node scripts/test_roc_kit_web.mjs field-notes.html bill-split.html recipe-scaler.html
+// Reject bad arguments before launching Chromium or writing images.
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const paths = process.argv.slice(2);
-if (paths.length !== 2 || paths.some(path => !path || path.startsWith("-"))) {
-  console.error("Usage: node scripts/test_roc_kit_web.mjs field-notes.html bill-split.html");
+if (paths.length !== 3 || paths.some(path => !path || path.startsWith("-"))) {
+  console.error("Usage: node scripts/test_roc_kit_web.mjs field-notes.html bill-split.html recipe-scaler.html");
   process.exit(2);
 }
-const [notes, bill] = paths.map(path => pathToFileURL(path).href);
+const [notes, bill, recipe] = paths.map(path => pathToFileURL(path).href);
 const { chromium } = await import("playwright");
 const screenshots = process.env.ROC_KIT_SCREENSHOTS;
+// Optional complete set built from the same Explorer definitions, from pkgs/id.
+const all = process.env.ROC_KIT_EVERYDAY;
+const tools = all ? (await import(pathToFileURL("../id-explorer/starter/tools.mjs"))).tools : [];
 if (screenshots) await mkdir(screenshots, { recursive: true });
 
 async function exercise(browser, device, options) {
@@ -83,8 +86,15 @@ async function exercise(browser, device, options) {
     await action("reset");
     assert.equal(cancelNext, false, "Reset must ask before discarding the draft");
     await contains("Ask about the train");
+    await entry.fill("Keep this pending edit");
     await action("help");
     await contains("120 UTF-8 bytes");
+    assert.equal(await entry.inputValue(),"Keep this pending edit");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.action),"help");
+    cancelNext = true;
+    await action("undo");
+    assert.equal(cancelNext,false);
+    assert.equal(await entry.inputValue(),"Keep this pending edit");
     await capture("field-notes");
 
     // Oracle: the meter counts UTF-8 bytes. Rejecting a paste or oversized
@@ -131,6 +141,12 @@ async function exercise(browser, device, options) {
     // Oracle: a $42.50 bill + rounded 18% tip is $50.15. Two of the three
     // people pay one cent more. The two apps must not share a storage key.
     await open(bill, "Bill Split");
+    const prevented = await page.locator("[name=bill]").evaluate(input => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain","4\n2");
+      return !input.dispatchEvent(new ClipboardEvent("paste",{clipboardData,cancelable:true}));
+    });
+    assert.equal(prevented,true,"Reject line joins before the browser strips newlines");
     for (const [name, value] of Object.entries({ bill: "42.50", people: "3", tip: "18" })) {
       await page.locator(`[name="${name}"]`).fill(value);
     }
@@ -139,10 +155,60 @@ async function exercise(browser, device, options) {
     await contains("2 people pay $16.72");
     await contains("1 person pays $16.71");
     await capture("bill-split");
+    await page.reload();
+    await contains("$50.15");
+    assert.equal(await page.locator("[name=bill]").inputValue(),"42.50");
+
+    // Oracle: edit from original quantities, rescale from the source and
+    // remove by exact label. Verify all changes persist over a fresh launch.
+    await open(recipe,"Recipe Scaler");
+    await action("example");
+    await contains("2.25 cups flour");
+    await page.getByRole("button",{name:"Edit cups flour"}).click();
+    assert.equal(await page.locator("[name=amount]").inputValue(),"1.5");
+    await page.locator("[name=amount]").fill("2");
+    await submit.click();
+    await contains("3 cups flour");
+    await page.locator("[name=amount]").fill("1");
+    await page.locator("[name=ingredient]").fill("tsp salt");
+    await submit.click();
+    await page.locator("[name=target]").fill("8");
+    await page.locator("#rescale").click();
+    await contains("4 cups flour");
+    await contains("2 tsp salt");
+    await capture("recipe-scaler");
+    await page.getByRole("button",{name:"Remove tsp salt"}).click();
+    await contains("Ingredient removed");
+    await page.reload();
+    await contains("4 cups flour");
+    assert.equal(await stage.getByText("2 tsp salt").count(),0);
+    for (const tool of tools) {
+      if (tool.id === "recipe-scaler" || tool.id === "bill-split") continue;
+      await open(pathToFileURL(join(all,tool.id + ".html")).href,tool.title);
+      for (const field of tool.fields) {
+        await page.locator(`[name="${field.name}"]`).fill(field.example);
+      }
+      assert.equal(await submit.innerText(),tool.action);
+      await submit.click();
+      await stage.locator('[data-action="help"]').waitFor();
+      assert.equal(await stage.locator(".sem-alert").count(),0,tool.id);
+      await fit();
+      const lines = await stage.locator(".sem-text").allTextContents();
+      assert.ok(lines.length > 1,tool.id);
+      await page.reload();
+      await stage.locator('[data-action="help"]').waitFor();
+      assert.deepEqual(await stage.locator(".sem-text").allTextContents(),lines,tool.id);
+      for (const field of tool.fields) {
+        const value = await page.locator(`[name="${field.name}"]`).inputValue();
+        if (field.type === "time") assert.equal(value,field.example,tool.id);
+        else assert.equal(parseFloat(value),parseFloat(field.example),tool.id);
+      }
+      console.log(`${device}: verified ${tool.id} form and restored values`);
+    }
     await open(notes, "Field Notes");
     await contains(literal);
     assert.deepEqual(errors, [], "Offline page exceptions or network activity");
-    console.log(`${device}: offline editor, backup, validation and Bill Split passed`);
+    console.log(`${device}: offline editor, backup, validation, Bill Split and Recipe Scaler passed`);
   } finally {
     await context.close();
   }

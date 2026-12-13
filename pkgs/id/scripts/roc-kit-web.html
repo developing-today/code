@@ -30,6 +30,7 @@ button:disabled {cursor:default;opacity:.56}
 nav button {background:transparent;color:var(--brand);padding-inline:11px;font-size:.9rem}
 :focus-visible {outline:3px solid var(--accent);outline-offset:3px}
 .sheet {border:1px solid var(--line);border-radius:20px;background:var(--card);overflow:hidden;box-shadow:0 12px 40px #16362c09}
+.sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #stage,form {padding:clamp(16px,4.6vw,36px)}
 h1 {font:600 clamp(2rem,6vw,3.1rem)/1.08 Georgia,serif;letter-spacing:-.04em;margin:0 0 23px}
 h2 {font-size:1rem;margin:20px 0 6px}
@@ -38,7 +39,11 @@ h2 {font-size:1rem;margin:20px 0 6px}
 .sem-page>p:last-child {font-size:.98rem;font-weight:400;color:var(--muted);margin-top:16px}
 .sem-doc-actions {margin-top:21px}
 .sem-button {font-size:.9rem}
-.sem-button[data-action=reset] {color:var(--error)}
+.sem-button[data-action=reset],.remove {color:var(--error)}
+.ingredient {border-bottom:1px solid var(--line);padding-block:4px}
+.ingredient span {flex:1;min-width:10ch}
+.ingredient button {font-size:.9rem;padding-inline:10px}
+#rescale {margin-top:14px}
 .sem-alert,.problem {color:var(--error);padding:10px 14px;background:var(--warning);border-radius:9px}
 form {border-top:1px solid var(--line);background:var(--wash)}
 label,#entry-label {font-size:.94rem;font-weight:670}
@@ -72,9 +77,11 @@ form .row:last-child {margin-top:15px}
   </nav>
 </header>
 <div class="sheet">
-  <div id="stage" aria-live="polite" aria-atomic="true">Opening app…</div>
-  <form hidden>
+  <div id="stage">Opening app…</div>
+  <div id="announcement" class="sr-only" role="status"></div>
+  <form aria-label="App input" hidden>
     <div id="grid"></div>
+    <button id="rescale" type="button" hidden>Rescale all ingredients</button>
     <div id="single">
       <div class="row"><label for="entry" id="entry-label">Command</label><span id="meter"></span></div>
       <textarea id="entry" rows="2" aria-describedby="feedback meter"></textarea>
@@ -108,10 +115,10 @@ async function start() {
   let app = await WebWasmApp.instantiate(binary);
   const id = app.records()?.app_id;
   if (typeof id !== "string" || !id) throw new Error("The offline host requires Panel records with an app ID.");
-  const key = "roc-kit.v1." + id;
   const initial = app.snapshot();
   const input = app.records().input;
-  const tool = tools.find(t => t.id === id);
+  const key = "roc-kit.v1." + (input ? "editor." : "app.") + id;
+  const tool = input ? null : tools.find(t => t.id === id);
   const fields = tool ? [...tool.fields] : [];
   const recipe = id === "recipe-scaler" && tool;
   if (recipe) fields.push(
@@ -174,6 +181,14 @@ async function start() {
     control.type = field.type;
     control.placeholder = field.example;
     control.required = true;
+    control.setAttribute("aria-describedby","feedback");
+    // Single-line HTML inputs can remove newlines before input validation.
+    control.addEventListener("paste", event => {
+      if (/[\r\n]/.test(event.clipboardData?.getData("text/plain") || "")) {
+        event.preventDefault();
+        setFeedback("Paste one value at a time.",true);
+      }
+    });
     if (field.type === "number") {
       control.min = field.min;
       control.max = field.max;
@@ -185,6 +200,15 @@ async function start() {
   }
   $("single").hidden = Boolean(tool);
   $("grid").hidden = !tool;
+  const field = name => form.elements.namedItem(name);
+  if (recipe) {
+    $("rescale").hidden = false;
+    $("rescale").onclick = () => {
+      if (!field("base").reportValidity() || !field("target").reportValidity()) return;
+      if ((field("amount").value || field("ingredient").value) && !confirm("Discard the unfinished ingredient and rescale?")) return;
+      send("servings " + field("base").value + " " + field("target").value,true);
+    };
+  }
   $("entry-label").textContent = input?.label || "Command";
   $("submit").textContent = input?.submit || (recipe ? "Add or update ingredient" : tool?.action) || "Run command";
   function meter() {
@@ -215,10 +239,48 @@ async function start() {
     }
     dirty = false;
   }
+  function recipeActions() {
+    // Original quantities and labels come from the canonical snapshot.
+    // Scaled and rounded display strings are never used as command inputs.
+    const rows = $("stage").querySelectorAll(".sem-page > .sem-text");
+    app.snapshot().split("\n").slice(1).forEach((line,index) => {
+      const [,,,amount,...words] = line.split(" ");
+      const label = words.join(" ");
+      const row = rows[index+1];
+      if (!row) return;
+      const title = document.createElement("span");
+      title.textContent = row.textContent;
+      row.classList.add("row","ingredient");
+      row.replaceChildren(title);
+      for (const verb of ["Edit","Remove"]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = verb.toLowerCase();
+        button.textContent = verb;
+        button.setAttribute("aria-label",verb + " " + label);
+        button.onclick = () => {
+          if (verb === "Remove") {
+            if (confirm("Remove " + label + "?")) send("remove " + label);
+            return;
+          }
+          if ((field("amount").value || field("ingredient").value) && !confirm("Replace the unfinished ingredient?")) return;
+          field("amount").value = amount;
+          field("ingredient").value = label;
+          field("amount").dispatchEvent(new Event("input",{bubbles:true}));
+          field("amount").focus();
+        };
+        row.append(button);
+      }
+    });
+  }
   function paint(sync=true) {
     const view = app.view();
     document.title = JSON.parse(view).title || id;
-    renderSurface($("stage"),view,{onAction:send,onInput:send});
+    const activate = action => send(action);
+    renderSurface($("stage"),view,{onAction:activate,onInput:activate});
+    const state = app.records();
+    if (recipe) recipeActions();
+    $("announcement").textContent = state.ok ? [state.lines[0],state.message].filter(Boolean).join(". ") : "";
     if (sync) syncFields();
     meter();
   }

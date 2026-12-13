@@ -5,7 +5,6 @@ Parse the entire command line with argparse before reading inputs or writing.
 Scaffold and bundle require new directories. Build only replaces files with --replace.
 """
 import argparse
-import json
 import os
 from pathlib import Path
 import re

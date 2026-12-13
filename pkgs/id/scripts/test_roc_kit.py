@@ -1,5 +1,6 @@
 """Exercise the command line and consume generated artifacts with the pinned compiler."""
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -25,6 +26,74 @@ class Kit(unittest.TestCase):
 
     def roc(self, directory, manifest):
         subprocess.run(["roc", "test", manifest], cwd=directory, check=True)
+
+    def build(self, *args, status=1):
+        # Isolate the toolchain even when a real compiler is on the runner.
+        env = dict(os.environ, PATH=str(self.root), ROC="roc", ZIG="zig")
+        proc = subprocess.run([sys.executable, str(TOOL), "build", "pad", *args],
+                              cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, status, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        return proc.stderr
+
+    def test_build_refusals(self):
+        # Oracle: invalid invocations fail before tool lookup and preserve all inputs.
+        self.cli("new", "pad", "--target", "web")
+        for flags in [("--target", "all"), ("--target", "core"), ("--output",),
+                      ("--repl",), ("--replace=yes",), ("extra",)]:
+            with self.subTest(flags=flags):
+                self.build(*flags, status=2)
+        self.assertIn("web", self.build("--target", "stdio"))
+        self.assertIn("web", self.build("--target", "program"))
+        original = self.root / "saved.html"
+        original.write_text("previous")
+        (self.root / "linked").symlink_to(original)
+        (self.root / "dangling").symlink_to(self.root / "missing")
+        sources = {path: path.read_bytes() for path in (self.root / "pad").glob("*/*.roc")}
+        self.assertIn("--replace", self.build("--output", "saved.html"))
+        for name in ("pad/core/App.roc", "pad/core/main.roc", "pad/web/main.roc",
+                     "new.roc", "linked", "dangling", "pad", "missing/file.html"):
+            with self.subTest(output=name):
+                error = self.build("--replace", "--output", name)
+                self.assertIn("output", error)
+        for path, content in sources.items():
+            self.assertEqual(path.read_bytes(), content)
+        self.assertFalse((self.root / "new.roc").exists())
+        self.assertEqual(original.read_text(), "previous")
+        self.assertTrue((self.root / "linked").is_symlink())
+        self.assertFalse((self.root / "missing").exists())
+        self.assertFalse((self.root / "pad/dist").exists())
+        (self.root / "pad/dist").symlink_to(self.root)
+        self.assertIn("output directory", self.build("--replace"))
+        self.assertFalse((self.root / "pad.html").exists())
+
+    def test_failed_rebuild_preserves_output(self):
+        # Oracle: even a partial write followed by compiler failure leaves the
+        # original artifact intact. Simulate the host and compiler in a private PATH.
+        self.cli("new", "pad", "--target", "stdio")
+        tag = (ROOT / "nix/roc-version").read_text().strip()
+        tool = self.root / "roc"
+        tool.write_text(f"""#!{sys.executable}
+from pathlib import Path
+import sys
+if sys.argv[1] == "version":
+    print("Roc compiler version {tag}")
+elif sys.argv[1] == "build":
+    output = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--output="))
+    Path(output).write_text("partial")
+    sys.exit(23)
+""")
+        tool.chmod(0o755)
+        for name in ("bash", "zig"):
+            (self.root / name).symlink_to(tool)
+        folder = self.root / "out"
+        folder.mkdir()
+        output = folder / "notes"
+        output.write_text("previous")
+        error = self.build("--target", "stdio", "--replace", "--output", str(output))
+        self.assertIn("exit 23", error)
+        self.assertEqual(output.read_text(), "previous")
+        self.assertEqual(list(folder.iterdir()), [output])
 
     def test_catalog(self):
         # Oracle: the manifests, module filenames and public test imports agree.

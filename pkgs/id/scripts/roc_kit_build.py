@@ -45,6 +45,8 @@ def build(root, args, hosts):
         raise ValueError(f"expected core/main.roc and {target}/main.roc in {app}. Available hosts: {options}")
     suffix = {"web": ".html", "program": ".wasm", "stdio": ""}[target]
     dest = args.output or app / "dist" / (app.name + suffix)
+    if not args.output and dest.parent.is_symlink():
+        raise ValueError("the default output directory is a link. Choose an explicit --output.")
     # Never replace an existing file until the new build has passed its checks.
     if os.path.lexists(dest):
         if dest.is_symlink() or not dest.is_file():
@@ -63,10 +65,12 @@ def build(root, args, hosts):
     actual = subprocess.run([roc, "version"], text=True, capture_output=True, check=True).stdout.strip()
     if actual != f"Roc compiler version {tag}":
         raise ValueError(f"expected Roc {tag}, got {actual!r}. Check ROC or the ID environment.")
-    if not shutil.which(os.environ.get("ZIG", "zig")):
+    zig = shutil.which(os.environ.get("ZIG", "zig"))
+    if not zig:
         raise ValueError("Zig is missing. Use the ID toolchain or set ZIG.")
     subprocess.run([roc, "test", "core/main.roc"], cwd=app, check=True)
-    subprocess.run(["bash", "build-host.sh"], cwd=root / "examples" / hosts[target], check=True)
+    subprocess.run(["bash", "build-host.sh"], cwd=root / "examples" / hosts[target],
+                   env=dict(os.environ, ZIG=str(Path(zig).absolute())), check=True)
     if not args.output:
         dest.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
