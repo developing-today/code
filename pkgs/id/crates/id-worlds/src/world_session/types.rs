@@ -98,6 +98,10 @@ pub trait SessionIo: Send {
     /// capability or admin credential has been validated.
     fn mark_authorized(&mut self) {}
 
+    /// Install a revocation flag for sends belonging to a joined session.
+    /// Transports with retrying outbound backpressure re-check it after waits.
+    fn set_revocation_flag(&mut self, _revoked: Option<Arc<std::sync::atomic::AtomicBool>>) {}
+
     /// An authenticated account supplied by the server-side transport.
     /// This is billing context only; it never grants world authority and
     /// must not be derived from a client frame. Capability-only transports
