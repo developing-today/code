@@ -86,6 +86,7 @@ pub mod identities;
 pub mod ijson_lint;
 pub mod jwks_verify;
 pub mod jws_b64;
+pub mod logql_lint;
 pub mod merge;
 pub mod openmetrics;
 pub mod otel_batch;
