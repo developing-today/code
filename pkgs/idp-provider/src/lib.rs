@@ -115,6 +115,7 @@ pub mod security_txt_lint;
 pub mod session;
 pub mod signing;
 pub mod stepup;
+pub mod storageclass_lint;
 pub mod traffic_distribution;
 pub mod binary_heap_queue;
 pub mod upstream;
