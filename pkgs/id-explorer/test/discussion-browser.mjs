@@ -279,6 +279,9 @@ try {
     args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
   });
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  const nativePage=await context.newPage();
+  await nativeView(nativePage);
+  await nativePage.close();
   await exercise(await context.newPage());
 } finally {
   await browser?.close();
