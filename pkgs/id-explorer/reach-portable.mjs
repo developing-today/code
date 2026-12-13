@@ -28,9 +28,11 @@ const worker=await bundle("iroh",{plugins:[{
     });
   },
 }]});
+const wrapped='"use strict";(async()=>{\n'+worker+
+  '\n})().catch(e=>{console.error("Iroh initialization",e.name,e.message);self.postMessage({type:"close",reason:"Iroh initialization failed."})});';
 const app=await bundle("app",{define:{
   "import.meta.reachGuest":await encoded("player/apps/aurora-reach-web.wasm"),
-  "import.meta.reachWorker":JSON.stringify(worker),
+  "import.meta.reachWorker":JSON.stringify(wrapped),
 }});
 const hash=createHash("sha256").update(app).digest("base64");
 const sources=relayHosts.map(host=>"https://"+host+"/ping wss://"+host+"/relay");

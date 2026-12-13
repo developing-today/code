@@ -29,6 +29,9 @@ async function player(name, width) {
   players.set(name, page);
   page.setDefaultTimeout(12000);
   await page.context().setOffline(true);
+  page.on("console",msg=>{
+    if(msg.type()==="error") console.error(name,redact(msg.text()));
+  });
   page.on("pageerror", e => issues.push(name + " " + redact(e.message)));
   page.on("websocket", ws => {
     const u = new URL(ws.url());
@@ -103,7 +106,8 @@ try {
   connecting = true;
   await crew(host, true);
   await host.tap("#host");
-  await host.waitForFunction(() => document.querySelector("#link").value.length > 0, null, { timeout: 50000 });
+  await host.waitForFunction(() => document.querySelector("#link").value.length > 0 ||
+    document.querySelector("#mode").textContent.includes("!"), null, { timeout: 50000 });
   const link = await host.evaluate(() => document.querySelector("#link").value);
   assert.ok(link.startsWith("https://id-launchpad.developing-today.workers.dev/try/reach/#"), "public invitation base");
   const data = new URLSearchParams(link.split("#")[1]);

@@ -150,12 +150,18 @@ export async function* frames(stream) {
 }
 
 export function mesh({invite,onTicket=()=>{},onMessage=()=>{},onStatus=()=>{},onPeers=()=>{}} = {}) {
+  let workerURL;
+  function releaseURL() {
+    if(workerURL) URL.revokeObjectURL(workerURL);
+    workerURL=null;
+  }
   let worker, stopped=false, ready=false, pending=0;
   const before = new Map();
   const deadline = setTimeout(()=>stop("Iroh could not reach a relay. Try again."),45000);
   function stop(reason) {
     if (stopped) return;
     stopped=true;
+    releaseURL();
     clearTimeout(deadline);
     before.clear();
     if (worker) {
@@ -185,15 +191,20 @@ export function mesh({invite,onTicket=()=>{},onMessage=()=>{},onStatus=()=>{},on
     onStatus("Iroh · Opening relay");
     try {
       const embedded=import.meta.reachWorker;
-      const src=embedded ? URL.createObjectURL(new Blob([embedded],{type:"text/javascript"}))
-        : new URL("./iroh.mjs",import.meta.url);
-      try { worker=new Worker(src,{type:"module"}); }
-      finally { if(embedded) URL.revokeObjectURL(src); }
+      if(embedded) {
+        // File origins can be opaque. Use a self-contained classic blob,
+        // keeping the URL alive until the worker acknowledges startup.
+        workerURL=URL.createObjectURL(new Blob([embedded],{type:"text/javascript"}));
+        worker=new Worker(workerURL);
+      } else {
+        worker=new Worker(new URL("./iroh.mjs",import.meta.url),{type:"module"});
+      }
       worker.onerror=()=>stop("Iroh could not start. Check your browser and connection.");
       worker.onmessage=({data})=>{
         if (stopped) return;
         switch (data.type) {
           case "ready":
+            releaseURL();
             if (ready) break;
             ready=true;
             worker.postMessage({type:"start",invite:invite || null});
