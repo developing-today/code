@@ -198,3 +198,98 @@ expect {
         _ => Bool.False
     }
 }
+
+timed_matches = |durations, mode, elapsed, frame, finished| match Animation.sample_timed(durations, mode, elapsed) {
+    Ok(sample) => sample.frame == frame and sample.finished == finished
+    Err(_) => Bool.False
+}
+
+expect timed_matches([3, 5, 2], Animation.TimedMode.Once, 2, 0, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 3, 1, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 8, 2, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 10, 2, Bool.True)
+
+expect timed_matches([3, 5, 2], Animation.TimedMode.Loop, 18, 2, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Loop, 20, 0, Bool.False)
+
+expect {
+    empty = match Animation.sample_timed([], Animation.TimedMode.Once, 0) {
+        Err(EmptyClip) => Bool.True
+        _ => Bool.False
+    }
+    zero = match Animation.sample_timed([3, 0], Animation.TimedMode.Loop, 0) {
+        Err(ZeroDuration) => Bool.True
+        _ => Bool.False
+    }
+    overflow = match Animation.sample_timed([18446744073709551615, 1], Animation.TimedMode.Loop, 0) {
+        Err(DurationOverflow) => Bool.True
+        _ => Bool.False
+    }
+    empty and zero and overflow
+}
+
+expect timed_matches([18446744073709551615], Animation.TimedMode.Once, 18446744073709551615, 0, Bool.True) and
+    timed_matches([18446744073709551615], Animation.TimedMode.Loop, 18446744073709551615, 0, Bool.False)
+
+expect {
+    area = { columns: 5, rows: 7 }
+    left = { x: 0, y: 0 }
+    right = { x: 4, y: 6 }
+    Grid.cardinal_distance(area, left, right, Grid.Edges.Stop) == Ok(10) and
+    Grid.cardinal_distance(area, right, left, Grid.Edges.Stop) == Ok(10) and
+    Grid.cardinal_distance(area, right, right, Grid.Edges.Stop) == Ok(0)
+}
+
+expect {
+    area = { columns: 5, rows: 7 }
+    left = { x: 0, y: 0 }
+    right = { x: 4, y: 6 }
+    Grid.cardinal_distance(area, left, right, Grid.Edges.Wrap) == Ok(2) and
+    Grid.cardinal_distance(area, right, left, Grid.Edges.Wrap) == Ok(2)
+}
+
+expect Grid.cardinal_distance({ columns: 0, rows: 7 }, { x: 0, y: 0 }, { x: 0, y: 0 }, Grid.Edges.Wrap) == Err(Outside) and
+    Grid.cardinal_distance({ columns: 1, rows: 7 }, { x: 1, y: 0 }, { x: 0, y: 6 }, Grid.Edges.Stop) == Err(Outside) and
+    Grid.cardinal_distance({ columns: 1, rows: 7 }, { x: 0, y: 0 }, { x: 0, y: 7 }, Grid.Edges.Wrap) == Err(Outside)
+
+expect {
+    area = { columns: 18446744073709551615, rows: 3 }
+    left = { x: 0, y: 0 }
+    Grid.cardinal_distance(area, left, { x: 18446744073709551614, y: 1 }, Grid.Edges.Stop) ==
+    Ok(18446744073709551615) and
+    Grid.cardinal_distance(area, left, { x: 18446744073709551614, y: 2 }, Grid.Edges.Stop) ==
+    Err(Overflow) and
+    Grid.cardinal_distance(area, left, { x: 18446744073709551614, y: 2 }, Grid.Edges.Wrap) ==
+    Ok(2)
+}
+
+expect Grid.cardinal_distance({ columns: 1, rows: 6 }, { x: 0, y: 0 }, { x: 0, y: 3 }, Grid.Edges.Wrap) == Ok(3)
+
+expect {
+    initial = StepClock.start_at(500)
+    match StepClock.observe(10, 3, initial, 517) {
+        Err(_) => Bool.False
+        Ok(first) => match StepClock.observe(10, 3, first.cursor, 523) {
+            Err(_) => Bool.False
+            Ok(second) =>
+                first.batch.steps == 1 and first.cursor.carry == 7 and
+                second.batch.steps == 1 and second.batch.dropped == 0 and
+                second.cursor.sampled_at == 523 and second.cursor.carry == 3
+        }
+    }
+}
+
+expect match StepClock.observe(10, 2, { sampled_at: 500, carry: 7 }, 499) {
+    Err(TimeWentBackwards) => Bool.True
+    _ => Bool.False
+}
+
+expect match StepClock.observe(10, 2, { sampled_at: 500, carry: 7 }, 500) {
+    Ok(result) => result.batch.steps == 0 and result.batch.dropped == 0 and result.cursor.carry == 7
+    Err(_) => Bool.False
+}
+
+expect match StepClock.observe(1, 2, StepClock.start_at(0), 18446744073709551615) {
+    Ok(result) => result.batch.steps == 2 and result.batch.dropped == 18446744073709551613 and result.cursor.carry == 0
+    Err(_) => Bool.False
+}

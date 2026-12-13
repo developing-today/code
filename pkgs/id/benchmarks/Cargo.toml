@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 # this slice does not edit). Run via:
 #   cargo test --manifest-path pkgs/id/benchmarks/Cargo.toml --test workload_oracle
 [workspace]
+resolver = "2"
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }

@@ -67,14 +67,18 @@
 
 pub mod account;
 pub mod audit;
+pub mod conditional;
 pub mod doors;
+pub mod endpoint_routing;
 pub mod factors;
 pub mod flow;
 pub mod identities;
 pub mod merge;
 pub mod passkeys;
+pub mod prom_lint;
 pub mod ratelimit;
 pub mod registry;
+pub mod rfc9221;
 pub mod saml;
 pub mod session;
 pub mod signing;
