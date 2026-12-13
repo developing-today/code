@@ -102,6 +102,7 @@ use id_sync::relay_gate::RelayGate;
 #[cfg(feature = "web")]
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
 
+mod blob_retention;
 mod gossip;
 mod protocols;
 mod resources;

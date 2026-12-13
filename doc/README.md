@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Bounded eviction for fetched partial blobs (#2262)](2026-12-13T04-38-25Z_design_id_partial_blob_eviction/2026-12-13T04-38-25Z_design_id_partial_blob_eviction.md) — LRU eviction under store pressure with a visible exception for a public world's only known copy; lane code-g.
 - [Loomdeep · Bell Hollow](2026-12-13T01-05-00Z_design_loomdeep_bell_hollow/2026-12-13T01-05-00Z_design_loomdeep_bell_hollow.md) — town life, mining adventures and persistent progression.
 - [Loomdeep · Guilds and deep camps](2026-12-12T23-05-00Z_design_loomdeep_guilds/2026-12-12T23-05-00Z_design_loomdeep_guilds.md) — shared projects, signal beacons and companion progression.
 
