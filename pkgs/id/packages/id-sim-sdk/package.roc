@@ -1,2 +1,2 @@
 ## Pure simulation data structures independent of app hosts.
-package [BitBoard, DenseGrid, Fixed] {}
+package [BitBoard, DenseGrid, Fixed, SparseSet] {}

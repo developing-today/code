@@ -6,4 +6,4 @@ The pure `BitBoard` primitive packs an 8×8 board into one `U64`. The least sign
 
 `DenseGrid` stores generic values in row-major order. Construction requires nonzero dimensions, an explicit caller cell budget, and a maximum of 65,536 cells. Use `filled` or an exact-length `from_cells` import, then check coordinates with `get`, `set` or `replace`. A replacement also returns the previous cell. The grid does not grow or wrap on access.
 
-ECS storage and host integration are not implemented in this slice.
+`SparseSet` maps caller-owned integer keys to a compact pair of dense key and component lists. An explicit occupancy limit is independent of key order. Replacing an existing component does not use another slot; removing one swaps in the last component and repairs its lookup. Do not treat dense indices as stable identities. Roc can reuse list storage when uniquely owned, but callers retaining an old value may incur copies. Entity generations, multi-component ECS queries, scheduling, and host integration are out of scope.
