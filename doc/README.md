@@ -6,6 +6,7 @@ This page says where each kind of document lives in this repository and how it c
 
 - [PostgreSQL RLS multi-tenant audit](20261213070222_audit_postgresql-rls-multi-tenant/README.md) — #24669 audit: 66 tables, FORCE on none, zero policies, service_role-only access; gaps #24834/#24835/#24838.
 - [Weak<T> / Arc::make_mut retention audit (#24828)](20261213131000_audit_weak-arc-make-mut-retention/README.md) — the only long-lived Weak registry (id-worlds session metrics) sweeps dead entries on register and snapshot and is capped at 1024; remaining Weak uses are task-scoped; make_mut is test-only; no fix owed.
+- [Byzantine committee sizing (3f + 1) and checkpointing bounds (#24810)](20261213134500_guidelines_byzantine-committee-sizing/README.md) — N = 3f + 1 with 2f + 1 quorums, O(N²) prepare/commit amplification budget, monotonic client timestamps, signed checkpoints every K = 100 with 2K log retention, proactive recovery windows; cited PBFT supplement path not present in repo (404 verified).
 - [Loomdeep · Bell Hollow](2026-12-13T01-05-00Z_design_loomdeep_bell_hollow/2026-12-13T01-05-00Z_design_loomdeep_bell_hollow.md) — town life, mining adventures and persistent progression.
 - [Loomdeep · Guilds and deep camps](2026-12-12T23-05-00Z_design_loomdeep_guilds/2026-12-12T23-05-00Z_design_loomdeep_guilds.md) — shared projects, signal beacons and companion progression.
 
