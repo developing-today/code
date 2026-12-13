@@ -143,6 +143,17 @@ async function solo(url, device, label, offline = false) {
       await page.keyboard.down("Space");
       await cooldown();
       await page.keyboard.up("Space");
+      // Feed a standard controller via the browser's Gamepad API. A right
+      // axis must reverse the leftward momentum from the keyboard.
+      const beforePad = await metric(page, "x");
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "getGamepads", {
+          configurable: true,
+          value: () => [{ connected: true, mapping: "standard", axes: [1,0], buttons: [] }],
+        });
+      });
+      await moved(page, "x", beforePad, 1);
+      await page.evaluate(() => { delete navigator.getGamepads; });
     }
     await layout(page, label + "-playing");
     await page.locator("#pause").click();

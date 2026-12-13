@@ -88,7 +88,8 @@ def build(root, args, hosts):
     if args.output and not dest.parent.is_dir():
         raise ValueError(f"output directory does not exist: {dest.parent}")
     if dest.suffix == ".roc" or dest.resolve() in (entry.resolve(), core.resolve()) or (
-            target == "web" and dest.resolve().is_relative_to(entry.parent.resolve())):
+            target == "web" and dest.resolve().parent == entry.parent.resolve() and
+            dest.suffix in (".mjs", ".css", ".html")):
         raise ValueError("choose an output outside the Roc source files")
     roc = shutil.which(os.environ.get("ROC", "roc"))
     tag = (root / "nix/roc-version").read_text().strip()

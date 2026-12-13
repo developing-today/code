@@ -1,5 +1,6 @@
 // Run with node --test test/live-room.test.mjs. LIVE_WASM adds the release
 // guest test to the routing, admission and protocol tests that need no build.
+// Set LIVE_APP_ID to the expected slug for a generated room.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -184,7 +185,7 @@ test("release Wasm moves two pilots, isolates simultaneous rooms and resets empt
       return response.webSocket.server;
     };
     const a = join(owner, key), b = join(owner, key), solo = join(second, other);
-    assert.equal(a.sent.at(-1).state.app_id, "driftline");
+    assert.equal(a.sent.at(-1).state.app_id, process.env.LIVE_APP_ID ?? "driftline");
     const starting = a.sent.at(-1).state.pilots;
     a.receive(input(1, 2));
     b.receive(input(1, 1));
