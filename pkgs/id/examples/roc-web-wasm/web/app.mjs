@@ -66,7 +66,7 @@ const APP_CATALOG = [
     seats:g.seats, caps:["layout.self",...g.caps],
   })),
   { id: "asteroids", name: "Asteroids", category: "games", wasm: "./apps/asteroids-web.wasm", subtitle: "Vector space shooter with wrap-around physics.", controls: "Left/Right rotate, Up thrust, Space fire.", caps: ["layout.self", "time.tick"] },
-  { id: "aurora-reach", exampleLine: "sail 72 72", name: "Aurora Reach", category: "games", wasm: "./apps/aurora-reach-web.wasm", subtitle: "Plot a voyage through 65,536 beacons.", controls: "WASD steers. Use sail X Y to relocate.", caps: [] },
+  { id: "aurora-reach", exampleLine: "rescue 0", name: "Aurora Reach", category: "games", wasm: "./apps/aurora-reach-web.wasm", subtitle: "Rescue a crew or sail a shared ocean.", controls: "rescue 0 starts a mission. Lowercase wasd steers, uppercase jumps. Enter ocean for Free Sail.", caps: [] },
   { id: "burrow", name: "Burrow", category: "games", wasm: "./apps/burrow-web.wasm", subtitle: "Grid digging puzzle with falling boulders.", controls: "Arrow keys / WASD move and dig.", caps: ["layout.self"] },
   { id: "cloud-cobbler", exampleLine: "stitch", name: "Cloud Cobbler", category: "games", wasm: "./apps/cloud-cobbler-web.wasm", subtitle: "Stitch a temporary bridge across a disappearing gap.", controls: "Enter stitch, east, wait, or reset in the command field; the line control also works on touch screens.", caps: ["layout.self"] },
   { id: "cells", name: "Cells", category: "games", wasm: "./apps/cells-web.wasm", subtitle: "Cellular automata playground.", controls: "Space steps generation; arrows move cursor.", caps: ["layout.self", "time.tick"] },

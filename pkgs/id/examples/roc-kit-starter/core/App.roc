@@ -35,10 +35,10 @@ Model : { history : History.State, message : Str, ok : Bool }
 
 title = "Draft Pad"
 app_id = "draft-pad"
-help = "Type set followed by a line of text (120 UTF-8 bytes max). Commands: undo, redo, example, reset."
+help = "Save one line at a time (120 UTF-8 bytes max). Undo and redo work until you close the app. In a terminal, type set followed by your text, or use undo, redo, example or reset."
 
 init : U64 -> Model
-init = |_seed| { history: History.start("", 20), message: "Try set Pick up bread", ok: Bool.True }
+init = |_seed| { history: History.start("", 20), message: "Write a line or try the example. In a terminal, enter set Pick up bread.", ok: Bool.True }
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -51,7 +51,7 @@ panel = |model| {
     future = List.len(model.history.future)
     {
         app_id, title,
-        lines: [draft, "Undo: ${past.to_str()}   Redo: ${future.to_str()}", help],
+        lines: [draft, "Undo: ${past.to_str()}   Redo: ${future.to_str()}"],
         message: model.message,
         ok: model.ok,
     }
@@ -65,6 +65,7 @@ layout = |model, _w, _h| Panel.render(panel(model), [
     { id: "undo", action: "undo", label: "Undo edit" },
     { id: "redo", action: "redo", label: "Redo edit" },
     { id: "example", action: "example", label: "Try an example" },
+    { id: "help", action: "help", label: "How to use" },
     { id: "reset", action: "reset", label: "Clear draft and history" },
 ])
 
@@ -72,14 +73,18 @@ stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
 records : Model -> Str
-records = |model| Panel.records(panel(model))
+records = |model| Panel.editable_records(panel(model), {
+    label: "Draft", verb: "set", submit: "Save draft", limit: 120, value: model.history.current,
+})
 
 reject : Model, Str -> Model
 reject = |model, message| { ..model, ok: Bool.False, message }
 
 ## Normalize repeated spaces to a single space, consistently across all hosts.
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.parse(raw, 160) {
+update = |model, _pid, raw| match Commands.read(raw, 160) {
+    Multiline => reject(model, Commands.multiline_message)
+    Help => { ..model, ok: Bool.True, message: help }
     TooLong => reject(model, "Command too long. Use at most 160 UTF-8 bytes.")
     Reset => init(0)
     Example => edit(model, "Meet by the clock at noon")
@@ -150,3 +155,10 @@ expect snapshot(restore("example")) == ""
 expect snapshot(restore("set  noncanonical")) == ""
 expect snapshot(update(undone, 1, "reset")) == ""
 expect !update(update(undone, 1, "reset"), 1, "redo").ok
+
+## Oracle: help and rejected multi-line pastes cannot consume undo history.
+expect snapshot(update(second_edit, 1, "?")) == snapshot(second_edit)
+expect update(first_edit, 1, "help").message == help
+expect !update(first_edit, 1, "re\nset").ok
+expect snapshot(update(first_edit, 1, "re\nset")) == snapshot(first_edit)
+expect snapshot(update(update(second_edit, 1, "help"), 1, "undo")) == snapshot(first_edit)

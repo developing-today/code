@@ -110,6 +110,19 @@ async function exercise(browser, width) {
       assert.ok(await page.locator("#detail .specs:not([open])").count());
     }
     await page.fill("#search","");
+    // Direction follows the scrolling axis, even after rotating a phone.
+    for (const w of [width, width > 740 ? 540 : 1000, width]) {
+      await page.setViewportSize({width:w, height:860});
+      assert.equal(await page.isVisible("#step-listing"),true);
+      assert.ok(await page.locator(".tools nav button").evaluateAll(buttons=>buttons.every(button=>{
+        const range=document.createRange();
+        range.selectNodeContents(button);
+        return range.getClientRects().length===1 && button.scrollWidth<=button.clientWidth;
+      })),"Browse labels should stay whole at "+w);
+      const arrows=await page.locator("#step-listing button").evaluateAll(buttons=>
+        buttons.map(b=>getComputedStyle(b,"::before").content.replace(/["']/g,"")).join(""));
+      assert.equal(arrows,w>740 ? "↑↓" : "←→");
+    }
     // Oracle: a single tab stop follows the visible release at both widths.
     await page.press("#search","ArrowDown");
     assert.equal(await page.locator("#cards button:focus").count(),1);
@@ -140,6 +153,9 @@ async function exercise(browser, width) {
     await page.fill("#search","notebook");
     await page.press("#search","Enter");
     assert.equal(await page.locator("#launch:focus").count(),1);
+    assert.equal(await page.isVisible("#step-listing"),false);
+    assert.match(await page.innerText("#detail .desc"),/Mix notes and calculations/);
+    assert.doesNotMatch(await page.innerText("#detail"),/exec\.python/);
     if (navigation) {
       assert.deepEqual(errors,[]);
       console.log("Verified store navigation, availability and platform filters at",width);
@@ -306,7 +322,7 @@ async function exercise(browser, width) {
       ["focus-blocks","#focus-blocks .primary"],
       ["reading-pace","#reading-pace .primary"],
       ["print-fit","#print-fit .primary"],
-      ["aurora-reach","#sea"],
+      ["aurora-reach","#rescueBoard"],
     ]) {
       await page.locator("#directory[open]").waitFor();
       await command("ping",'#directory-list button[data-id="'+id+'"]');
@@ -315,8 +331,8 @@ async function exercise(browser, width) {
       if (id==="aurora-reach") {
         // The dedicated shell must finish loading its guest inside the
         // store's iframe without joining either multiplayer transport.
-        await frame.locator("#position").filter({hasText:/[0-9]/}).waitFor();
-        assert.equal(await frame.locator("#mode").innerText(),"Offline");
+        await frame.locator('#rescue[data-status="playing"]').waitFor();
+        assert.equal(await frame.locator("#legName").innerText(),"Sunbreak Bay");
       }
       await command("leave","#stop");
     }

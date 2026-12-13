@@ -789,7 +789,9 @@ build under the ID programme — it is not built into this deployment.
 
 ## Aurora Reach
 
-Open [Aurora Reach](https://id-launchpad.developing-today.workers.dev/try/reach/) or choose the game in Launchpad. Sail east four steps from the training harbor for 125 points. Tap the water or mini chart to set a course. Hold a direction or use WASD for manual steering. The coordinates wrap in both directions. The next lighthouse and distance come from the same Roc guest on all hosts.
+Open [Aurora Reach](https://id-launchpad.developing-today.workers.dev/try/reach/) or choose the game in Launchpad. Last Rescue opens on a lifeboat in Sunbreak Bay. Tap a castaway’s portrait to plot a course. Return two to the lighthouse to clear the bay, or try for all three and a moon pearl. A jump can carry you over a reef or through a strike. Take an upgrade into the next bay. The three-bay campaign saves locally. The logbook can race a completed run by replaying the other sailor’s commands.
+
+Choose **Free sail** for the shared ocean. Existing meeting links open this mode directly. Sail east four steps from the training harbor for 125 points. Tap the water or mini chart to set a course. Hold a direction or use WASD for manual steering. The coordinates wrap in both directions. The next lighthouse and distance come from the same Roc guest on all hosts.
 
 Open **Crew & ship** to select a hull, meet at coordinates or change networks. Travel starts a new leg without awarding points. Your route, hull, score and solo lights stay in this browser when storage is available.
 
@@ -809,4 +811,5 @@ Run from `pkgs/id-explorer` after installing Worker dependencies. Use the browse
 
 - `node --experimental-transform-types --test test/reach-*.test.mjs` checks the protocol, charts, rendering, reconnects, persistence, real-time bounds and a 4096-node simulated Iroh network.
 - `node test/reach-load.mjs --players 4096 --shared` drives 128 sectors, checks six exact four-sector snapshots per player, then sends staggered movement for 30 seconds and waits for every view to agree. Use `--watchers` instead for the one-socket-per-sector comparison. Both exercises also cover crowd limits and seat recovery.
+- After staging, run `node ../id/apps/aurora-reach/test-rescue.mjs > ../../fleet-output/routes.txt` with an existing output directory and built guest. Follow with `node reach-portable.mjs` and `node test/rescue-browser.mjs` to play the offline campaign on phone and desktop. Run `node test/reach-portable.mjs --relay` for live file-to-file Free Sail.
 - After `bash build-starter.sh`, run `node --experimental-transform-types test/reach-browser.mjs` for mobile and desktop against the Worker. Add `--relay` to also test crew invitations. Run `node --experimental-transform-types test/reach-relay.mjs --relay` for a three-peer chain and a new member after host loss. The opt-in relay tests contact the configured public Iroh relays.

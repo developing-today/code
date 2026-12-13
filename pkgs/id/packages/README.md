@@ -23,12 +23,16 @@ specialized packages still cover [layout](id-layout/Layout.roc),
 ## Find a function
 
 From `pkgs/id`, use the Python standard-library tool. Search matches package
-names, module names, summaries and public signatures in the six packages.
-An empty result returns exit code 1. Use JSON for editor integrations.
+names, module names, summaries and public signatures in the six portable
+packages. Use `--all` to include other ID packages. The CLI marks these
+`source only` and sets `bundled` to false in JSON. Search terms are
+case-insensitive. An empty result returns exit code 1, prints a hint to
+stderr and leaves a valid empty array on stdout in JSON mode.
 
 ```sh
 python3 scripts/roc-kit.py list
-python3 scripts/roc-kit.py list undo
+python3 scripts/roc-kit.py list runtime.History.undo
+python3 scripts/roc-kit.py list --all Qr.to_svg
 python3 scripts/roc-kit.py list --json U64
 ```
 
@@ -36,11 +40,18 @@ python3 scripts/roc-kit.py list --json U64
 
 ```sh
 python3 scripts/roc-kit.py new examples/field-notes
+python3 scripts/roc-kit.py build examples/field-notes
 ```
 
-The new directory contains a working one-line editor with history and a
-canonical snapshot. Try `set Pick up bread`, `set Buy apples`, `undo` and
-`redo`. Only the current draft is saved. Start with
+Open `examples/field-notes/dist/field-notes.html` directly. Type a line
+into Draft, save it, change it, and use Undo edit and Redo edit. The terminal
+equivalents are `set Pick up bread`, `set Buy apples`, `undo` and `redo`.
+The browser stores the last accepted draft when local storage is available.
+Undo history ends when you close the page. Use Export and Import to move
+work between devices or browser profiles. Local file storage support varies
+by browser. Backups are unencrypted JSON.
+
+Start with
 [the model and update loop](../examples/roc-kit-starter/core/App.roc).
 Change the inputs, results and actions together there.
 
@@ -51,23 +62,35 @@ Generated manifests reference this source tree. Moving the app to a different
 depth requires updating the relative imports. Generation leaves the app
 roster and deployment settings alone.
 
-On a Fleet runner in the pinned ID toolchain, build the host once per target.
-The native stdio host targets Linux x86-64 musl. The web and ID world hosts
-both emit Wasm and expose different interfaces.
+## Build and iterate
+
+Use a Linux x86-64 Fleet runner with the [pinned compiler](../nix/roc-version),
+Zig, Python 3 and Bash. Each build runs the core tests and builds the required
+host. Rebuilding an existing file requires `--replace`. The old output remains
+intact if compilation fails. Use `--output` to choose a file in an existing
+directory. The default destination is `PROJECT/dist/`.
 
 ```sh
-roc test examples/field-notes/core/main.roc
-
-bash examples/roc-stdio/build-host.sh
-roc build examples/field-notes/stdio/main.roc --target=x64musl --output=field-notes
-printf 'set Pick up bread\nset Buy apples\nundo\n' | ./field-notes
-
-bash examples/roc-web-wasm/build-host.sh
-roc build examples/field-notes/web/main.roc --target=wasm32 --wasm-memory=8454144 --output=field-notes-web.wasm
-
-bash examples/roc-world/build-host.sh
-roc build examples/field-notes/program/main.roc --target=wasm32 --wasm-memory=8454144 --output=field-notes-world.wasm
+python3 scripts/roc-kit.py build examples/field-notes --replace
+python3 scripts/roc-kit.py build examples/field-notes --target stdio
+printf 'set Pick up bread\nset Buy apples\nundo\n' | examples/field-notes/dist/field-notes
+python3 scripts/roc-kit.py build examples/field-notes --target program
+python3 scripts/roc-kit.py build apps/bill-split --output bill-split.html
+python3 scripts/roc-kit.py build apps/recipe-scaler --output recipe-scaler.html
 ```
+
+| Target | Output | Host contract |
+| --- | --- | --- |
+| `web` (default) | One offline HTML file | Embedded WebAssembly, semantic renderer and browser runtime |
+| `stdio` | Linux x86-64 musl executable | One command per line and plain text results |
+| `program` | WebAssembly module | ID world host and its `plaza_*` exports |
+
+The offline host reads `Panel.editable_records` for a single text input and
+uses `Panel.records` for command-based apps. The 14 Everyday utilities get
+their labeled forms from [the Explorer field definitions](../../id-explorer/starter/tools.mjs)
+when that sibling package is present. A checkout containing only `pkgs/id`
+falls back to commands. New apps should choose a distinct app ID to keep
+browser saves separate. Browser storage is local to the origin and app.
 
 ## Use a different platform
 
@@ -78,7 +101,7 @@ The bundle includes the compiler tag in `roc-version`. Bring your own platform
 and compiler.
 
 ```sh
-python3 scripts/roc-kit.py bundle portable --package foundation --package runtime
+python3 scripts/roc-kit.py bundle portable --package foundation --package id-runtime
 ```
 
 In `portable/package.roc`, declare local imports.
@@ -116,3 +139,15 @@ modules, run `node examples/roc-web-wasm/test/roc-kit.mjs` and
 For a full adapter check, run `bash scripts/roc-kit-hosts-test.sh` in the same
 Linux toolchain with Node.js and Zig. It builds a new app in a temporary
 directory, compares browser and world output after each event, and checks the native transcript.
+
+Run `python3 scripts/test_roc_kit_catalog.py` for qualified names, source-only
+discovery and JSON error behavior. For browser checks, build all three HTML
+files above from a checkout with Explorer. On a runner with Playwright
+1.56.1 and Chromium available, run the following from `pkgs/id`. Set
+`ROC_KIT_SCREENSHOTS` to an output directory for desktop and phone captures.
+To check every form and its restored values, also set `ROC_KIT_EVERYDAY`
+to a directory containing the 14 built HTML files named by app ID.
+
+```sh
+node scripts/test_roc_kit_web.mjs examples/field-notes/dist/field-notes.html bill-split.html recipe-scaler.html
+```

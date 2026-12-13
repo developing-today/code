@@ -253,7 +253,7 @@ const keywords = new Map([
   ["euchre-table","partnership trick taking"], ["quarry-four","alignment"],
   ["compass-flip","disc capture"], ["citadel-race","pawn race"],
   ["coral-casino","blackjack tournament"], ["summit-bluff","liars dice"],
-  ["aurora-reach","sailing ships boats multiplayer crew ocean beacons lighthouse shared world cloudflare iroh p2p touch keyboard"],
+  ["aurora-reach","animal rescue kraken sailing ships boats multiplayer crew ocean beacons lighthouse shared world cloudflare iroh p2p touch keyboard"],
   ["harbor-auction","sealed bids"], ["garden","online collective million shared flowers gardening"],
   ["light-trails","arcade multiplayer local 2 3 4 players"],
   ["crown-crossing","board pawns"], ["lantern-boxes","dots boxes"],
@@ -597,6 +597,7 @@ function browse(prefer = app.snapshot()) {
   }));
   revealCovers();
   for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed",String(tab === b.dataset.tab));
+  $("#step-listing").hidden = visible.length < 2;
   $("#prev").disabled = $("#next").disabled = visible.length < 2;
   show();
   const cards = $("#cards"), current = cards.querySelector("[aria-current=true]");
@@ -665,16 +666,16 @@ function launchGuide(x) {
   if (presenter && x.degraded) panel.append(el("p",x.degraded));
   const rows = [];
   if (x.id==="aurora-reach") rows.push(
-    ["Play","Sail solo, join the public Cloudflare ocean or share a private Iroh invitation."],
-    ["Controls","Tap the sea or chart, hold the direction buttons or use WASD."],
-    ["First voyage","Reach the marked lighthouse to score. Light all 16 beacons in your sector."],
+    ["Play","Rescue castaways solo or choose Free sail for the public Cloudflare ocean and private Iroh crews."],
+    ["Controls","Tap an animal to steer. Jump over danger. Use WASD or the arrow keys."],
+    ["First voyage","Pick up two animals and return to the lighthouse. Each animal gives you a different perk."],
   );
   if (x.id==="garden") rows.push(["Play","Online only · changes are shared with other gardeners."]);
   if (board) rows.push(["Controls","Tap the board"+(["chess","checkers","reversi","connect-four"].includes(x.id)
     ? " · computer opponent available" : "")]);
   if (board) rows.push(["First move",boardHints[x.id]]);
   if (builtIn && x.id==="obsidian") rows.push(["Notes","Follow [[links]], search text or export a note as Markdown."]);
-  if (builtIn && x.id==="notebook") rows.push(["Cells","Edit text and calculations, run them locally and move .ipynb files between devices."]);
+  if (builtIn && x.id==="notebook") rows.push(["Cells","Try price = 12 in one cell and price * 3 in another. Run all gives 36."]);
   if (builtIn && x.id==="checklist") rows.push(["Tasks","Switch lists, edit, reorder and track what’s left."]);
   if (builtIn && x.id==="cloud-cobbler") rows.push(["Campaign","12 skies · 36 stars · undo and retry"]);
   if (pad?.keys.length) rows.push(["Controls","Touch buttons or keyboard"]);
