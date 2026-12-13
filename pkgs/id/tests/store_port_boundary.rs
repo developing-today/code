@@ -133,7 +133,15 @@ fn validate_classification(entries: &[PortEntry]) -> Result<(), FlatteningError>
             return Err(FlatteningError::DuplicateAuthority(entry.authority));
         }
     }
-    for required in ["blob", "event", "world", "sync", "record", "message-stream"] {
+    for required in [
+        "blob",
+        "event",
+        "world",
+        "sync",
+        "record",
+        "message-stream",
+        "transport",
+    ] {
         if !kinds.contains(required) {
             return Err(FlatteningError::MissingKind(required));
         }
