@@ -1039,12 +1039,12 @@ async function start() {
       surface.focus({preventScroll:true});
     };
   }
+  progress=progressHost(instantiate);
   $("status").textContent = playable
     ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
        challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Local notebook · Roclet expressions only. No Python kernel." : ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
-  progress=progressHost(instantiate);
   document.body.dataset.state = "ready";
   if (playable && !edition) {
     pair=installPair({id,game,version:meta.version,name:()=>profile.name(),instantiate,paint,

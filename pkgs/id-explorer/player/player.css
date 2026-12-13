@@ -391,6 +391,21 @@ main:has(.keypad) #surface .screen-grid {
   }
 }
 
+#autosave { margin: 6px 0 10px; overflow-wrap: anywhere; }
+#autosave[open] {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+#autosave summary { padding-block: 6px; }
+#autosave label { display: flex; align-items: center; gap: 8px; color: var(--text); }
+#auto-cloud { flex: none; width: 20px; height: 20px; min-height: 0; accent-color: var(--accent); }
+#auto-private { border-top: 1px solid var(--border); padding-top: 10px; }
+#auto-history:not(:empty) { margin: 10px 0; }
+#autosave button { font-size: .85rem; }
+#auto-note { color: var(--text); }
+[data-focus] #autosave, [data-paired] #autosave { display: none; }
 #progress {
   padding-top: 12px;
   border-top: 1px solid var(--border);
@@ -976,19 +991,3 @@ body:has(#game-dialog[open]) {overflow:hidden}
   .nb-cell label { width: 100%; }
 }
 @media (max-height: 430px) { .nb-tools { position: static; } }
-
-#autosave { margin: 6px 0 10px; overflow-wrap: anywhere; }
-#autosave[open] {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: 10px;
-  padding: 10px 12px;
-}
-#autosave summary { padding-block: 6px; }
-#autosave label { display: flex; align-items: center; gap: 8px; color: var(--text); }
-#auto-cloud { flex: none; width: 20px; height: 20px; min-height: 0; accent-color: var(--accent); }
-#auto-private { border-top: 1px solid var(--border); padding-top: 10px; }
-#auto-history:not(:empty) { margin: 10px 0; }
-#autosave button { font-size: .85rem; }
-#auto-note { color: var(--text); }
-[data-focus] #autosave, [data-paired] #autosave { display: none; }
