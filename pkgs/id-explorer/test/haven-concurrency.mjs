@@ -45,7 +45,7 @@ const server=createServer({keepAliveTimeout:120_000},async(req,res)=>{
       return;
     }
     const headers=new Headers();
-    for (const k of ["origin","content-type","content-length","if-none-match"])
+    for (const k of ["origin","content-type","content-length","if-none-match","x-haven-view"])
       if (req.headers[k]) headers.set(k,req.headers[k]);
     let body="";
     for await (const chunk of req) body+=chunk;
@@ -67,11 +67,12 @@ server.on("connection",socket=>{
   socket.once("close",()=>sockets.delete(socket));
 });
 
-function exchange(p,order,conditional=false) {
+function exchange(p,order,conditional=false,reuse=false) {
   const body=order && JSON.stringify(order);
   const headers={"x-test-session":p.token};
   if (body) Object.assign(headers,{origin,"content-type":"application/json","content-length":Buffer.byteLength(body)});
   if (conditional) headers["if-none-match"]=p.tag;
+  if (reuse) headers["x-haven-view"]=p.view;
   return new Promise((resolve,reject)=>{
     const req=request(origin+"/try/haven/api?dock="+p.dock,{
       headers,method:body?"POST":"GET",agent:p.agent,signal:AbortSignal.timeout(45_000),
@@ -79,7 +80,7 @@ function exchange(p,order,conditional=false) {
       const chunks=[];
       res.on("data",chunk=>chunks.push(chunk));
       res.once("error",reject);
-      res.once("end",()=>resolve({status:res.statusCode,tag:res.headers.etag,body:Buffer.concat(chunks)}));
+      res.once("end",()=>resolve({status:res.statusCode,tag:res.headers.etag,view:res.headers["x-haven-view"],body:Buffer.concat(chunks)}));
     });
     req.once("error",reject);
     req.end(body);
@@ -112,10 +113,20 @@ async function phase(name,rounds,send,check) {
     elapsedMs:Math.round(performance.now()-start),p50Ms:q(50),p95Ms:q(95),p99Ms:q(99)};
 }
 
-const read=(p,res,version)=>{
+const read=(p,res,version,reuse=false)=>{
   assert.equal(res.status,200);
   assert.ok(res.tag);
-  const frame=JSON.parse(res.body);
+  const data=JSON.parse(res.body);
+  assert.ok(res.view);
+  assert.equal(Object.hasOwn(data,"reuse"),reuse);
+  if (reuse) {
+    assert.equal(data.reuse,p.view);
+    assert.equal(res.view,p.view);
+    assert.deepEqual(Object.keys(data).sort(),["me","reuse","signedIn","version"]);
+  }
+  const frame=reuse ? {...p.frame,me:data.me,signedIn:data.signedIn,version:data.version} : data;
+  p.frame=frame;
+  p.view=res.view;
   if (version!==undefined) assert.equal(frame.version,version);
   assert.equal(frame.me.id,p.seat);
   assert.equal(frame.signedIn,true);
@@ -179,11 +190,13 @@ try {
   // Everyone acts on the same full read. Each owner's independent gather
   // must commit once and every dock revision in the interval must appear.
   const commits=new Set();
+  let fullBodies=0;
   await phase("independent",[people],p=>exchange(p,{
     op:"gather",good:1,version:berths,seatRevision:p.seatRevision,
-  }),(p,res)=>{
+  },false,true),(p,res)=>{
     const previous=p.seatRevision;
-    const frame=read(p,res);
+    const frame=read(p,res,undefined,true);
+    fullBodies+=Buffer.byteLength(JSON.stringify(frame));
     assert.notEqual(frame.me.seatRevision,previous);
     assert.deepEqual(frame.me.stock,[1,2,1]);
     assert.equal(frame.me.energy,5);
@@ -191,6 +204,22 @@ try {
     commits.add(p.dock+"-"+frame.version);
   });
   assert.equal(commits.size,clients);
+  report.independentFullBodyBytes=fullBodies;
+  assert.ok(report.phases.independent.bytes*10<fullBodies);
+  // The current owner stock and version must match an unhinted full read
+  // even if many other seats gathered since our particular response.
+  await phase("settled",[people],p=>exchange(p,null,false,true),(p,res)=>{
+    const frame=read(p,res,2*berths,true);
+    assert.deepEqual(frame.me.stock,[1,2,1]);
+  });
+  await phase("compare",[people],p=>exchange(p),(p,res)=>{
+    const prior=p.frame;
+    const frame=read(p,res,2*berths);
+    // Refill is a live countdown and can tick between HTTP requests.
+    assert.deepEqual(frame,{...prior,me:{...prior.me,refill:frame.me.refill}});
+  });
+  assert.equal(report.phases.settled.sql,0);
+  assert.ok(report.phases.settled.bytes*10<report.phases.compare.bytes);
 
   // The legacy conflict oracle is one accepted spend per dock, regardless of arrival
   // order. Every stale sibling must be refused, never retried automatically.
@@ -209,7 +238,7 @@ try {
   // keeping its SQLite database. Every reconnect must rebuild from the row.
   for (const shard of shards.values()) shard.storage={...shard.storage};
   for (const p of people) p.agent=agent();
-  await phase("reconnect",[people],p=>exchange(p,null,true),(p,res)=>{
+  await phase("reconnect",[people],p=>exchange(p,null,true,true),(p,res)=>{
     const frame=read(p,res,2*berths+1);
     assert.equal(frame.members.length,berths);
     assert.deepEqual(frame.me.stock,winners.get(p.dock)===p.seat?[2,2,1]:[1,2,1]);
