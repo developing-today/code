@@ -1,6 +1,7 @@
 // Public-only graph. A descriptor ID never encodes where its bytes live.
 // Access to the release bucket, Explorer and arbitrary URLs is intentionally absent.
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
+import { activity, appVerb, targets, relations, subjectOf } from "../community/activity.mjs";
 import { normalizeTarget, normalizeCategory } from "../community/discussion.mjs";
 import { decodeRaster, rasterType, MAX_IMAGE } from "./graph-media.mjs";
 
@@ -69,6 +70,9 @@ async function init(db) {
     "CREATE INDEX IF NOT EXISTS with_image ON post_context(seq) WHERE image IS NOT NULL",
     "CREATE TABLE IF NOT EXISTS members(root TEXT, member TEXT, PRIMARY KEY(root,member)) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS containing ON members(member,root)",
+    // Publication authority stays separate from general user-importable links.
+    "CREATE TABLE IF NOT EXISTS publication_actions(seq INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,verb TEXT NOT NULL,body TEXT NOT NULL,edge TEXT UNIQUE NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS publication_refs(ref TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(ref,seq)) WITHOUT ROWID",
   ].map(sql=>db.prepare(sql)));
   ready.add(db);
 }
@@ -160,7 +164,7 @@ async function publish(request,db,bucket,actor,url) {
   const bytes=new Uint8Array(await request.arrayBuffer());
   check(bytes.length===length,"Length mismatch");
   const created=Date.now(), batch=[];
-  let root, channel, reply=null, blobs, context;
+  let root, channel, reply=null, blobs, context, actionFields={verb:"collection"};
   function add(obj) {
     const oid=descriptor(obj);
     addObject(db,batch,oid,obj,actor,created);
@@ -184,7 +188,7 @@ async function publish(request,db,bucket,actor,url) {
     let msg;
     try { msg=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)); }
     catch { throw new Problem("Invalid JSON",400); }
-    const fields=["room","text","replyTo","nonce","target","category","quote","image","imageData","viewer"];
+    const fields=["room","text","replyTo","nonce","target","category","quote","image","imageData","viewer","verb","refs"];
     check(msg && typeof msg==="object" && !Array.isArray(msg) && Object.keys(msg).every(k=>fields.includes(k)),
       "Expected a public message");
     check(!Object.hasOwn(msg,"viewer") || msg.viewer===actor,"Account changed. Refresh before posting.",409);
@@ -197,29 +201,51 @@ async function publish(request,db,bucket,actor,url) {
     reply=msg.replyTo==null?null:id(msg.replyTo);
     blobs=new Map();
     const {target,category,quote,image,subject}=await contextFor(db,bucket,msg,channel,reply,add,blobs);
+    const custom=Object.hasOwn(msg,"verb") || Object.hasOwn(msg,"refs");
+    const refs=Object.hasOwn(msg,"refs")?msg.refs:[];
+    check(Array.isArray(refs) && refs.length<=8 && new Set(refs).size===refs.length,
+      "Use up to eight distinct public references");
+    if (refs.length) {
+      const found=await db.prepare("SELECT count(*) AS n FROM objects WHERE id IN ("+refs.map(()=>"?").join(",")+")")
+        .bind(...refs.map(id)).first();
+      check(found.n===refs.length,"Unknown public reference",404);
+    }
+    const verb=custom?msg.verb:reply?"reply":quote?"quote":target?"comment":"post";
+    check(!custom || (typeof verb==="string" && appVerb.test(verb) && target),
+      "Use an app.* verb and explicit target for an app action");
+    actionFields={verb,target,subject,category,quote,image,replyTo:reply,refs};
     const rich=!!(target || category || quote || image);
     // Preserve every legacy ID, but commit rich messages to the entire
     // normalized context, including the image descriptor (not upload form).
-    const suffix=rich?"/context/"+digest(utf8.encode(JSON.stringify([target,category,quote,image]))):"";
+    const suffix=rich?"/context/"+digest(utf8.encode(JSON.stringify(custom?[target,category,quote,image,verb,refs]:[target,category,quote,image]))):"";
     const hash=digest(content);
     root=add({kind:"file",format:"text",hash,size:content.length,label:channel+" / "+msg.nonce,
       sources:["id:public/"+actor+"/"+channel+"/"+msg.nonce+(reply?"/"+reply:"")+suffix]});
     blobs.set(hash,content);
-    for (const [relation,to] of Object.entries({reply,comment:subject,quote,image})) {
-      if (to) add({kind:"link",from:root,to,relation,note:""});
-    }
-    if (category) add({kind:"property",subject:root,key:"category",value:category});
     // A quote of a long post should not trigger one R2 read per card.
     if (rich || content.length>INLINE) context=[target,category,quote,image,
       content.length>INLINE?preview(msg.text):null];
   }
+  const action=activity({actor,room:channel,object:root,...actionFields});
+  add(action.object);
+  blobs.set(action.object.hash,action.bytes);
+  const edges=relations(root,action.value,action.id);
+  for (const edge of edges) add(edge.object);
   await saveBlobs(db,bucket,batch,blobs);
   batch.push(db.prepare(`INSERT INTO events(room,id,actor,created,reply) VALUES(?,?,?,?,?)
     ON CONFLICT(room,id,actor) DO NOTHING`).bind(channel,root,actor,created,reply));
   if (context) batch.push(db.prepare(`INSERT OR IGNORE INTO post_context(seq,target,category,quote_id,image,preview)
     SELECT seq,?,?,?,?,? FROM events WHERE room=? AND id=? AND actor=?`).bind(...context,channel,root,actor));
+  batch.push(db.prepare(`INSERT OR IGNORE INTO publication_actions(seq,id,verb,body,edge)
+    SELECT seq,?,?,?,? FROM events WHERE room=? AND id=? AND actor=?`)
+    .bind(action.id,action.value.verb,JSON.stringify(action.value),edges.at(-1).id,channel,root,actor));
+  const referenced=targets(action.value);
+  batch.push(db.prepare(`INSERT OR IGNORE INTO publication_refs(ref,seq)
+    SELECT j.value,a.seq FROM publication_actions a,json_each(?) j WHERE a.id=?`)
+    .bind(JSON.stringify(referenced),action.id));
   await db.batch(batch);
-  return json({id:root});
+  return json(url.searchParams.get("details")==="1"?
+    {id:root,action:action.id,image:action.value.image}:{id:root});
 }
 
 async function download(db,bucket,root,full) {
@@ -263,7 +289,7 @@ function item(row) {
   if (row.children!=null) result.hasReplies=!!row.children;
   const text=inlineText(object,row.data,row.size);
   if (text!=null) result.text=text;
-  for (const field of ["room","target","category","image"]) {
+  for (const field of ["room","target","category","image","action"]) {
     if (row[field]!=null) result[field]=row[field];
   }
   if (row.in_forum) result.hasForumQuotes=true;
@@ -281,7 +307,7 @@ function item(row) {
 // Rich metadata is opt-in so strict graph clients can keep verifying their
 // original item schema. For a pack published more than once, attribute its
 // first publication. A quote never expands a quote of its own.
-const detailFields=`,e.room,c.target,c.category,c.image,c.quote_id,
+const detailFields=`,(SELECT id FROM publication_actions WHERE seq=e.seq) AS action,e.room,c.target,c.category,c.image,c.quote_id,
     EXISTS(SELECT 1 FROM post_context ref JOIN events f ON f.seq=ref.seq
       WHERE ref.quote_id=e.id AND f.room='forum') AS in_forum,
     q.room AS qroom,q.actor AS qactor,qc.target AS qtarget,qc.preview AS qpreview,
@@ -305,23 +331,88 @@ function roomRows(details,filtered) {
   LEFT JOIN blobs b ON o.hash=b.hash${context}${details?quoteJoins:""} WHERE e.room=?`;
 }
 
+
+// Resolve only authoritative publication fields. This works for messages
+// published before the action index as well as new application actions.
+async function pull(db,bucket,key) {
+  const row=await db.prepare(`SELECT o.id,o.body,b.size,b.data,e.actor,e.room,e.reply,
+    c.target,c.category,c.quote_id,c.image,a.id AS aid,a.body AS action
+    FROM objects o LEFT JOIN blobs b ON b.hash=o.hash
+    LEFT JOIN events e ON e.seq=coalesce(
+      (SELECT seq FROM publication_actions WHERE id=?1),
+      (SELECT seq FROM events WHERE id=?1 ORDER BY seq LIMIT 1))
+    LEFT JOIN post_context c ON c.seq=e.seq
+    LEFT JOIN publication_actions a ON a.seq=e.seq
+    WHERE o.id=coalesce((SELECT e.id FROM events e JOIN publication_actions a ON a.seq=e.seq WHERE a.id=?1),?1)`)
+    .bind(key).first();
+  check(row,"Unknown graph object",404);
+  const result={id:row.id,object:JSON.parse(row.body),edges:[],refs:[]};
+  if (result.object.format==="text" && result.object.size<=32768 && row.size===result.object.size) {
+    result.text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await loadBlob(bucket,result.object,row));
+  }
+  if (!row.room) return json(result);
+  let value={object:row.id,replyTo:row.reply,subject:subjectOf(row.target),category:row.category,
+    quote:row.quote_id,image:row.image,refs:[]};
+  if (row.aid) {
+    const {id,object,value:stored}=activity(JSON.parse(row.action));
+    check(id===row.aid && stored.actor===row.actor && stored.room===row.room && stored.object===row.id,
+      "Stored action failed verification",503);
+    result.action={id,object,value:stored};
+    value=stored;
+  }
+  result.edges=relations(row.id,value,row.aid);
+  const ids=targets(value).filter(x=>x!==row.id);
+  if (ids.length) {
+    const {results}=await db.prepare("SELECT id,body FROM objects WHERE id IN ("+ids.map(()=>"?").join(",")+")")
+      .bind(...ids).all();
+    check(results.length===ids.length,"Missing referenced object",503);
+    result.refs=results.map(r=>({id:r.id,object:JSON.parse(r.body)}));
+    if (value.image) result.image=result.refs.find(r=>r.id===value.image);
+  }
+  return json(result);
+}
+
+async function actionsFor(db,ref,p) {
+  const limit=number(p.get("limit")??"25",50);
+  const newer=p.has("after");
+  const cursor=newer?number(p.get("after"),Number.MAX_SAFE_INTEGER):
+    number(p.get("before")??String(Number.MAX_SAFE_INTEGER),Number.MAX_SAFE_INTEGER);
+  const args=[ref];
+  let sql=`SELECT r.seq,a.id,a.body,e.created FROM publication_refs r
+    JOIN publication_actions a ON a.seq=r.seq JOIN events e ON e.seq=r.seq WHERE r.ref=?`;
+  if (p.has("verb")) {
+    const verb=p.get("verb");
+    check(appVerb.test(verb)||["post","reply","quote","comment","collection"].includes(verb),"Invalid verb");
+    sql+=" AND a.verb=?";
+    args.push(verb);
+  }
+  sql+=newer?" AND r.seq>? ORDER BY r.seq ASC LIMIT ?":" AND r.seq<? ORDER BY r.seq DESC LIMIT ?";
+  const {results}=await db.prepare(sql).bind(...args,cursor,limit+1).all();
+  return json({items:results.slice(0,limit).map(r=>({id:r.id,seq:r.seq,created:r.created,value:JSON.parse(r.body)})),
+    next:results.length>limit?results[limit-1].seq:null});
+}
+
 async function read(db,bucket,p,viewer) {
-  const keys=["pack","blob","image","id","node","hash","room","subject","member"];
+  const keys=["pull","actionsFor","pack","blob","image","id","node","hash","room","subject","member"];
   const modes=keys.filter(k=>p.has(k));
   check(modes.length<=1,"Choose one graph query");
   const mode=modes[0]??"room";
-  for (const key of [...keys,"topics","thread","before","after","limit","target","category","images","details","quoting"]) {
+  for (const key of [...keys,"verb","activity","topics","thread","before","after","limit","target","category","images","details","quoting"]) {
     check(p.getAll(key).length<=1,"Duplicate page parameter");
   }
   const topics=p.has("topics"), thread=p.has("thread"), newer=p.has("after");
   const filtered=p.has("target") || p.has("category") || p.has("images") || p.has("quoting"), details=p.has("details");
-  check(mode==="room" || !(topics || thread || newer || filtered),"Expected a room query");
+  check(mode==="room" || !(topics || thread || (newer && mode!=="actionsFor") || filtered),"Expected a room query");
+  check(!p.has("verb") || mode==="actionsFor","Expected actionsFor with verb");
+  check(!p.has("activity") || (mode==="node" && p.get("activity")==="1"),"Expected activity=1 on a node");
   check(!(p.has("quoting") && thread),"Choose quoting or thread");
   check(!p.has("images") || p.get("images")==="1","Expected images=1");
   check(!details || (p.get("details")==="1" && (mode==="id" || mode==="room")),"Expected details=1 on a room or object");
   check(!topics || (!thread && p.get("topics")==="1"),"Choose topics=1 or thread");
   check(!newer || !p.has("before"),"Choose before or after");
   const query=mode==="room"?room(p.get("room")??"general"):id(p.get(mode));
+  if (mode==="pull") return pull(db,bucket,query);
+  if (mode==="actionsFor") return actionsFor(db,query,p);
   if (mode==="pack") {
     check(["0","1",null].includes(p.get("full")),"Choose full=0 or full=1");
     return download(db,bucket,query,p.get("full")==="1");
@@ -383,7 +474,11 @@ async function read(db,bucket,p,viewer) {
       node:`((src=?1 ${direction==="in"?"AND symmetric=1":""}) OR (dst=?1 ${direction==="out"?"AND symmetric=1":""}))`,
       subject:"subject=?1",hash:"hash=?1",member:"id IN (SELECT root FROM members WHERE member=?1)",
     }[mode];
-    statement=db.prepare(`SELECT * FROM objects WHERE ${where} AND seq<?2 ORDER BY seq DESC LIMIT ?3`)
+    // Preserve incoming adjacency for old clients, where an incoming edge
+    // was a reply, citation or other explicit link, never its own publication.
+    const hide=mode==="node" && !p.has("activity")?
+      " AND (dst<>?1 OR NOT EXISTS(SELECT 1 FROM publication_actions WHERE edge=objects.id))":"";
+    statement=db.prepare(`SELECT * FROM objects WHERE ${where}${hide} AND seq<?2 ORDER BY seq DESC LIMIT ?3`)
       .bind(query,before,limit+1);
   }
   const {results}=await statement.all();
