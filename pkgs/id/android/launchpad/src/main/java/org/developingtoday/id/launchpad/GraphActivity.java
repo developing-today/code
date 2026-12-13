@@ -47,6 +47,7 @@ import org.developingtoday.id.launchpad.LaunchGraph.Node;
 public final class GraphActivity extends Activity {
     private static final int BG = 0xff101922, PANEL = 0xff1b2936, INK = 0xfff2f6fa;
     private static final int MUTED = 0xffaec2d4, MINT = 0xff70e1c2, BLUE = 0xff99caff;
+    static final String SHARED = "publicGraphKey";
     private static final int PAGE = 24;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ArrayDeque<String> history = new ArrayDeque<>();
@@ -106,8 +107,6 @@ public final class GraphActivity extends Activity {
         body.addView(label("Opening graph…", 16, MUTED));
         LaunchGraph retained = (LaunchGraph) getLastNonConfigurationInstance();
         if (retained != null) {
-            if (state != null && state.getStringArrayList("trail") != null)
-                history.addAll(state.getStringArrayList("trail"));
             ready(retained, state);
             return;
         }
@@ -131,10 +130,18 @@ public final class GraphActivity extends Activity {
 
     private void ready(LaunchGraph model, Bundle state) {
         graph = model;
-        String key = "listing:" + getIntent().getStringExtra("listingId");
-        if (state != null) key = state.getString("focus", key);
+        String key = getIntent().getStringExtra(SHARED);
+        if (key == null) key = "listing:" + getIntent().getStringExtra("listingId");
+        if (state != null) {
+            key = state.getString("focus", key);
+            List<String> trail = state.getStringArrayList("trail");
+            if (trail != null) for (String item : trail) {
+                if (model.destination(item) != null) history.addLast(item);
+            }
+        }
         search.setEnabled(true);
-        show(model.nodes.getOrDefault(key, model.nodes.get(LaunchGraph.ROOT)));
+        Node target = model.destination(key);
+        show(target != null ? target : model.nodes.get(LaunchGraph.ROOT));
         if (state != null) search.setText(state.getString("query", ""));
     }
 
