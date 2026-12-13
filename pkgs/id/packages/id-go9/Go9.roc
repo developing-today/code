@@ -78,19 +78,62 @@ Go9 := {}.{
         }
     }
 
-    ## List legal stone placements for the current player, top row first.
-    ## Uses the same board rules as `apply` and never mutates its input.
-    ## Pass is not a placement. A board awaiting scoring has no placements.
-    legal_placements : State -> List(Position)
-    legal_placements = |state| match state.status {
+    ## A legal placement and the number of opponent stones it would take.
+    PlacementPreview := { at : Position, captured : U64 }.{}
+
+    ## List legal placements for the current player in row-major order.
+    ## Uses the same board rules as apply without changing the input state.
+    ## Quiet placements have zero captures. Pass is not a placement.
+    placement_previews : State -> List(PlacementPreview)
+    placement_previews = |state| match state.status {
         Status.ScoringReady => []
-        Status.ToMove(turn) => List.fold_with_index(state.board, [], |positions, stone, cell_index|
-            if cell_index >= 81 or stone != 0 { positions }
+        Status.ToMove(turn) => List.fold_with_index(state.board, [], |offers, stone, cell_index|
+            if cell_index >= 81 or stone != 0 { offers }
             else match placing(state, turn, cell_index) {
-                Ok(_) => List.append(positions, { x: cell_index % 9, y: cell_index / 9 })
-                Err(_) => positions
+                Ok(accepted) =>
+                    List.append(offers, { at: { x: cell_index % 9, y: cell_index / 9 }, captured: accepted.captured })
+                Err(_) => offers
             }
         )
+    }
+
+    ## List legal stone placements for the current player, top row first.
+    ## Pass is not a placement. A board awaiting scoring has no placements.
+    legal_placements : State -> List(Position)
+    legal_placements = |state| List.map(placement_previews(state), |preview| preview.at)
+
+    ## Deterministic one-move hint, not a strategic player. Prefer immediate
+    ## captures, then closeness to the center, then row-major order.
+    ## Never previews a pass or a move the rules reject.
+    suggest_placement : State -> Try(PlacementPreview, [NoPlacement])
+    suggest_placement = |state| List.fold(placement_previews(state), Err(NoPlacement), |best, option|
+        match best {
+            Err(NoPlacement) => Ok(option)
+            Ok(chosen) =>
+                if option.captured > chosen.captured or
+                    (option.captured == chosen.captured and center_gap(option.at) < center_gap(chosen.at)) {
+                    Ok(option)
+                } else { best }
+        }
+    )
+
+    ## Turn the simple hint policy into an ordinary, replayable action
+    ## for the active player. Pass only when no stone placement is legal.
+    ## Once both players pass, the bot cannot continue into scoring.
+    suggest_action : State -> Try(Action, Failure)
+    suggest_action = |state| match state.status {
+        Status.ScoringReady => Err(Failure.Finished)
+        Status.ToMove(player) => match suggest_placement(state) {
+            Ok(hint) => Ok(Action.Place({ player, at: hint.at }))
+            Err(NoPlacement) => Ok(Action.Pass(player))
+        }
+    }
+
+    center_gap : Position -> U64
+    center_gap = |point| {
+        dx = if point.x < 4 { 4 - point.x } else { point.x - 4 }
+        dy = if point.y < 4 { 4 - point.y } else { point.y - 4 }
+        dx + dy
     }
 
     replay : List(Action) -> Try(State, Rejection)
@@ -494,4 +537,102 @@ expect match Go9.apply(ko_position, place(Go9.Player.Black, 1, 2)) {
 expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
     Err(_) => Bool.False
     Ok(legal_placements_finished_board) => List.is_empty(Go9.legal_placements(legal_placements_finished_board))
+}
+
+
+expect {
+    tactical = fixture([3, 9, 11], [0, 2])
+    hints = Go9.placement_previews(tactical)
+    List.any(hints, |hint| hint.at.x == 1 and hint.at.y == 0 and hint.captured == 2) and
+        List.any(hints, |hint| hint.at.x == 8 and hint.at.y == 8 and hint.captured == 0) and
+        List.all(hints, |hint| match Go9.apply(tactical, Go9.Action.Place({ player: Go9.Player.Black, at: hint.at })) {
+            Ok(taken) => taken.captured == hint.captured
+            Err(_) => Bool.False
+        }) and
+        tactical.ply == 0 and cell(tactical.board, 0) == 2 and cell(tactical.board, 2) == 2
+}
+
+expect match Go9.apply(ko_position, place(Go9.Player.Black, 1, 2)) {
+    Err(_) => Bool.False
+    Ok(ko_preview_taken) => {
+        offers_after_take = Go9.placement_previews(ko_preview_taken.state)
+        !List.any(offers_after_take, |hint| hint.at.x == 1 and hint.at.y == 1) and
+            List.any(offers_after_take, |hint| hint.at.x == 8 and hint.at.y == 8 and hint.captured == 0)
+    }
+}
+
+expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
+    Err(_) => Bool.False
+    Ok(tactical_finished) => List.is_empty(Go9.placement_previews(tactical_finished))
+}
+
+
+hint_is = |result, x, y, captures| match result {
+    Ok(hint) => hint.at.x == x and hint.at.y == y and hint.captured == captures
+    Err(NoPlacement) => Bool.False
+}
+
+expect hint_is(Go9.suggest_placement(Go9.start), 4, 4, 0)
+
+expect hint_is(Go9.suggest_placement(fixture([40], [])), 4, 3, 0)
+
+expect hint_is(Go9.suggest_placement(fixture([3, 9, 11], [0, 2])), 1, 0, 2)
+
+expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
+    Err(_) => Bool.False
+    Ok(hint_finished) => match Go9.suggest_placement(hint_finished) {
+        Err(NoPlacement) => Bool.True
+        Ok(_) => Bool.False
+    }
+}
+
+
+collect_auto_actions : Go9.State, U64, List(Go9.Action) -> Try(List(Go9.Action), [Unavailable])
+collect_auto_actions = |position, left, trace| {
+    if left == 0 { Ok(trace) }
+    else {
+        match Go9.suggest_action(position) {
+            Err(_) => Err(Unavailable)
+            Ok(action) => match Go9.apply(position, action) {
+                Err(_) => Err(Unavailable)
+                Ok(applied) => collect_auto_actions(applied.state, left - 1, List.append(trace, action))
+            }
+        }
+    }
+}
+
+expect match collect_auto_actions(Go9.start, 12, []) {
+    Err(_) => Bool.False
+    Ok(trace) => match (List.first(trace), List.get(trace, 1), Go9.replay(trace), collect_auto_actions(Go9.start, 12, [])) {
+        (Ok(Go9.Action.Place(first)), Ok(Go9.Action.Place(second)), Ok(done), Ok(repeated)) =>
+            code(first.player) == 1 and first.at.x == 4 and first.at.y == 4 and
+            code(second.player) == 2 and second.at.x == 4 and second.at.y == 3 and
+            done.ply == 12 and List.len(trace) == 12 and
+            match Go9.replay(repeated) {
+                Ok(again) => same_board(done.board, again.board) and same_board(done.previous, again.previous)
+                Err(_) => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect {
+    saturated = { ..Go9.start, board: List.repeat(1, 81) }
+    match Go9.suggest_action(saturated) {
+        Ok(Go9.Action.Pass(side)) =>
+            code(side) == 1 and
+            match Go9.apply(saturated, Go9.Action.Pass(side)) {
+                Ok(passed) => passed.state.consecutive_passes == 1 and passed.state.ply == 1
+                Err(_) => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
+    Err(_) => Bool.False
+    Ok(auto_finished) => match Go9.suggest_action(auto_finished) {
+        Err(Go9.Failure.Finished) => Bool.True
+        _ => Bool.False
+    }
 }

@@ -178,20 +178,58 @@ check_rc "live-binary-untouched" 0 "$live_rc"
 out="$("$TOOL" --report --bin-dir "$WORK/empty" --stage-dir "$WORK/staged" --table "$WORK/stage.tsv" 2>&1)"
 rc=$?
 check "report-pending-stage-version" "binary=bws pin=1.2.3 running=none status=missing pending=1.2.3 pending_status=pin-match" "$out" "$rc"
+check "stage-manifest-created" "$(sha256sum "$WORK/staged/bws" | awk '{print $1}')$(printf '\t')bws" "$(cat "$WORK/staged/.pinned-binaries.sha256")" 0
 check "report-unpinned-stage" "binary=op pin=unpinned running=none status=unpinned pending=none pending_status=unpinned" "$out" 0
+
+# A staged executable modified after publication must not be trusted merely
+# because it still prints the pinned version. The census must detect bytes
+# differing from the stage-time digest before executing the candidate.
+cat >"$WORK/staged/bws" <<SH
+#!/bin/sh
+touch "$WORK/stage-executed"
+echo 'bws 1.2.3'
+SH
+chmod +x "$WORK/staged/bws"
+out="$("$TOOL" --report --bin-dir "$WORK/empty" --stage-dir "$WORK/staged" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check "report-pending-stage-modified-bytes" "binary=bws pin=1.2.3 running=none status=missing pending=none pending_status=integrity-mismatch" "$out" "$rc"
+stage_executed=1
+[ ! -e "$WORK/stage-executed" ] && stage_executed=0
+check_rc "modified-stage-not-executed" 0 "$stage_executed"
+
 mkdir -p "$WORK/mismatched-stage"
 cat >"$WORK/mismatched-stage/bws" <<'SH'
 #!/bin/sh
 echo "bws 9.9.9"
 SH
 chmod +x "$WORK/mismatched-stage/bws"
+printf '%s\tbws\n' "$(sha256sum "$WORK/mismatched-stage/bws" | awk '{print $1}')" >"$WORK/mismatched-stage/.pinned-binaries.sha256"
 out="$("$TOOL" --report --bin-dir "$WORK/empty" --stage-dir "$WORK/mismatched-stage" --table "$WORK/stage.tsv" 2>&1)"
 rc=$?
 check "report-pending-stage-version-mismatch" "binary=bws pin=1.2.3 running=none status=missing pending=9.9.9 pending_status=mismatch" "$out" "$rc"
+mkdir -p "$WORK/unverified-stage"
+cp "$WORK/staged/tailscale" "$WORK/unverified-stage/bws"
+out="$("$TOOL" --report --bin-dir "$WORK/empty" --stage-dir "$WORK/unverified-stage" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check "report-stage-without-manifest-unverified" "binary=bws pin=1.2.3 running=none status=missing pending=none pending_status=unverified" "$out" "$rc"
 mkdir -p "$WORK/empty-stage"
 out="$("$TOOL" --report --stage-dir "$WORK/empty-stage" --bin-dir "$WORK/empty" --table "$WORK/stage.tsv" 2>&1)"
 rc=$?
 check "report-pending-stage-missing" "binary=bws pin=1.2.3 running=none status=missing pending=none pending_status=missing" "$out" "$rc"
+
+# A stage may contain an executable whose version probe fails or is unknown.
+# It remains visible as unreadable, never as a pending candidate.
+mkdir -p "$WORK/unreadable-stage"
+cat >"$WORK/unreadable-stage/bws" <<'SH'
+#!/bin/sh
+echo 'bws version unavailable'
+exit 1
+SH
+chmod +x "$WORK/unreadable-stage/bws"
+printf '%s\tbws\n' "$(sha256sum "$WORK/unreadable-stage/bws" | awk '{print $1}')" >"$WORK/unreadable-stage/.pinned-binaries.sha256"
+out="$("$TOOL" --report --stage-dir "$WORK/unreadable-stage" --bin-dir "$WORK/empty" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check "report-pending-stage-unreadable" "binary=bws pin=1.2.3 running=none status=missing pending=none pending_status=unreadable" "$out" "$rc"
 
 # A bad artifact leaves no partial stage directory.
 sed "s/$BWS_SHA/$(printf '%064d' 0)/" "$WORK/stage.tsv" >"$WORK/bad-stage.tsv"
