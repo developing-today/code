@@ -137,7 +137,7 @@ enum Message {
 fn spawn_reader(
     generation: u64,
     mut recv: RecvStream,
-    messages: mpsc::UnboundedSender<Message>,
+    messages: mpsc::Sender<Message>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
@@ -151,6 +151,7 @@ fn spawn_reader(
             let closed = input == Input::HostClosed;
             if messages
                 .send(Message::Connection(generation, input))
+                .await
                 .is_err()
                 || closed
             {
@@ -210,7 +211,7 @@ async fn open(
     preflight: bool,
     size: (u16, u16),
     generation: u64,
-    messages: &mpsc::UnboundedSender<Message>,
+    messages: &mpsc::Sender<Message>,
 ) -> Result<Connection> {
     let client = WorldClient::connect(endpoint, addr.clone())
         .await
@@ -245,8 +246,8 @@ async fn run(
     args: &Args,
     endpoint: &Endpoint,
     addr: &EndpointAddr,
-    messages_tx: &mpsc::UnboundedSender<Message>,
-    messages: &mut mpsc::UnboundedReceiver<Message>,
+    messages_tx: &mpsc::Sender<Message>,
+    messages: &mut mpsc::Receiver<Message>,
 ) -> Result<()> {
     let world = args.world.as_deref();
     let mut app = match &args.module_hash {
@@ -275,11 +276,18 @@ async fn run(
         messages_tx,
     )
     .await?;
+    // Fold every frame in order, but coalesce paints when there is a
+    // backlog. Flush before waiting for more input and during a flood.
+    let mut pending = 0;
     loop {
-        terminal.draw(|frame| app.draw(frame))?;
+        if pending >= 16 || messages.is_empty() {
+            terminal.draw(|frame| app.draw(frame))?;
+            pending = 0;
+        }
         let Some(message) = messages.recv().await else {
             return Ok(());
         };
+        pending += 1;
         let input = match message {
             Message::Connection(from, _) if from != generation => continue,
             Message::Connection(_, input) | Message::Key(input) => input,
@@ -302,6 +310,7 @@ async fn run(
             }
             Some(Step::End(message)) => {
                 connection.close();
+                let message = id_tui_shell::present::escape_free(&message);
                 bail!("world host refused the session: {message}");
             }
             Some(Step::Reconnect) => {
@@ -324,7 +333,10 @@ async fn run(
                     )
                     .await
                     {
-                        Ok(connection) => break connection,
+                        Ok(connection) => {
+                            app.set_status(Some(id_tui_shell::app::RECONNECTING.to_owned()));
+                            break connection;
+                        }
                         Err(error) => {
                             tries += 1;
                             if tries >= REDIAL_TRIES {
@@ -356,7 +368,9 @@ async fn main() -> Result<()> {
     let mut terminal = ratatui::try_init().context("open terminal")?;
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
 
-    let (messages_tx, mut messages) = mpsc::unbounded_channel();
+    // Apply backpressure on busy worlds instead of indefinitely queuing
+    // decoded frames while the terminal is drawing or reconnecting.
+    let (messages_tx, mut messages) = mpsc::channel(64);
     let keys_tx = messages_tx.clone();
     // Keys are read on their own thread once the terminal is in raw
     // mode, and reach the loop through the same channel as host frames.
@@ -365,7 +379,9 @@ async fn main() -> Result<()> {
         .spawn(move || {
             while let Ok(event) = event::read() {
                 if let Some(key) = term::key(&event)
-                    && keys_tx.send(Message::Key(Input::Key(key))).is_err()
+                    && keys_tx
+                        .blocking_send(Message::Key(Input::Key(key)))
+                        .is_err()
                 {
                     break;
                 }
