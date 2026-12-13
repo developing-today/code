@@ -2,6 +2,8 @@ import { path as livePath, routeLive, serveLive } from "./live-room.mjs";
 import { path as reachPath, routeReach, serveReach } from "./reach.mjs";
 import { routeHaven, serveHaven } from "./haven.mjs";
 import { progressPath, progressInternal, routeProgress, serveProgress } from "./progress.mjs";
+import { routeSaves, savePath, saveInternal, serveSaves, sweepSaves } from "./save-objects.mjs";
+import { sessionPath, saveActor, saveSession } from "./save-session.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
@@ -58,6 +60,7 @@ export class PublicLaunchpad {
     );
   }
   async alarm() {
+    if (await sweepSaves(this.state,this.env.GRAPH_BLOBS)) return;
     await sweepPackages(this.state.storage, this.env.PACKAGES);
   }
   // Only chat accepts hibernating sockets. Existing game actors use
@@ -81,10 +84,14 @@ export class PublicLaunchpad {
     if (path === "/try/community/circles")
       return circleResponse(request, this.state.storage, await this.accounts.actor(request),
         (id: string) => this.admitGraph("circles:" + id));
+    if (path === sessionPath) return saveSession(request,this.accounts,
+      ()=>this.admitGraph("save-login:"+(request.headers.get("x-save-admission") || "other")));
+    if (path === saveInternal) return serveSaves(this.state,this.env.STORE,request,this.env.GRAPH_BLOBS);
+    if (path === savePath) return routeSaves(request,this.env.STORE,await saveActor(request,this.accounts));
     if (path === progressInternal)
       return serveProgress(this.state, this.env.STORE, request, () => this.admitGraph("progress"));
     if (path === progressPath)
-      return routeProgress(request, this.env.STORE, await this.accounts.actor(request));
+      return routeProgress(request, this.env.STORE, await saveActor(request,this.accounts));
     if (path === "/try/player/profile") {
       const actor = await this.accounts.actor(request);
       return Response.json({id:actor.guest ? null : actor.id}, {headers:{"cache-control":"private, no-store"}});
@@ -121,13 +128,14 @@ export class PublicLaunchpad {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    const signedIn = /(?:^|;\s*)__Host-launchpad=[a-f0-9]{64}(?:;|$)/.test(request.headers.get("cookie") || "");
     if (url.pathname === chatPath) return routeChat(request,env.STORE);
     if (url.pathname === livePath) return routeLive(request,env.STORE);
     if (url.pathname === reachPath) return routeReach(request,env.STORE);
     if (url.pathname === "/try/garden/api") return gardenResponse(request, env.STORE);
     if (url.pathname === "/try/player/profile") {
       if (request.method !== "GET") return new Response(null,{status:405});
-      if (!request.headers.has("cookie")) return Response.json({id:null},{headers:{"cache-control":"no-store"}});
+      if (!signedIn) return Response.json({id:null},{headers:{"cache-control":"no-store"}});
     }
     if (url.pathname === "/") return Response.redirect(new URL("/try/store/" + url.search, url), 302);
     if (url.pathname === "/version") return Response.json({ version: env.VERSION || "local" });
@@ -154,17 +162,27 @@ export default {
     if (url.pathname === "/try/sprites/kenney.png")
       return kenneyThumbnail(request, env);
     // Anonymous reads bypass the global catalog actor.
-    if (url.pathname === "/try/graph/api" && request.method === "GET" && !request.headers.has("cookie"))
+    if (url.pathname === "/try/graph/api" && request.method === "GET" && !signedIn)
       return graphResponse(request, env);
-    if (url.pathname === "/try/haven/api" && !request.headers.has("cookie"))
+    if (url.pathname === "/try/haven/api" && !signedIn)
       return routeHaven(request, env.STORE, null);
-    if (url.pathname === "/try/realms/api" && !request.headers.has("cookie"))
+    if (url.pathname === "/try/realms/api" && !signedIn)
       return routeRealm(request, env.STORE, null);
-    if ([progressPath, "/try/community/circles", "/try/haven/api", "/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
+    if ([progressPath, savePath, sessionPath, "/try/community/circles", "/try/haven/api", "/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
+      }
+      if (url.pathname === savePath) {
+        const command=request.headers.get("x-id-save");
+        if (!command || command.length>8192) return new Response(null,{status:400});
+        headers.set("x-id-save",command);
+      }
+      if (url.pathname === sessionPath) {
+        const client=Math.floor(Date.now()/60000)+":"+(request.headers.get("cf-connecting-ip") || "local");
+        const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(client));
+        headers.set("x-save-admission",Array.from(new Uint8Array(hash,0,12)).join("."));
       }
       if (url.pathname === "/try/graph/api" && request.method === "POST" && request.headers.has("x-id-viewer")) {
         headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
@@ -223,13 +241,38 @@ export default {
           }
         },
       });
-      // A local-only page (for example Table Workshop) cannot fetch
+      // Decide the namespace on the server before any synchronous game reads.
+      // Skip static, redirected, public graph, peer and explicitly local pages.
+      const noOverride=!hasOverride(url.searchParams);
+      const saves=noOverride && /^\/try\/(?:(?:store|sprites|player|flight|tables|crew|signal|live|reach|haven|realms)\/(?:index\.html)?|realms\/(?:hollow|expedition)(?:\.html)?|index\.html)?$/.test(url.pathname);
+      if (saves) {
+        let scope="device";
+        if (signedIn) {
+          // Only the actual account session selects the active ID. Never send
+          // bearer cookies or keys to assets or put them in the document.
+          const profile=await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
+            new Request(new URL("/try/player/profile",url),{headers:{cookie:request.headers.get("cookie")!}}));
+          const {id}=await profile.json<{id:string|null}>();
+          if (id) scope=id;
+        }
+        result.headers.set("Cache-Control","private, no-store");
+        rewrite.on("body",{element(el) {el.setAttribute("data-private-saves",scope);}});
+        rewrite.on("head",{element(el) {
+          el.append('<link rel="stylesheet" href="/try/community/private-saves.css">',{html:true});
+          el.prepend('<script type="module" src="/try/community/private-saves.mjs"></script>',{html:true});
+        }});
+      }
+      // A tool with local-only collaboration capabilities cannot fetch
       // discussions. Keep its ordinary link without mounting a broken
       // network panel or starting subscriptions while editing local data.
       let localOnly = false;
       rewrite.on("meta[http-equiv]", { element(el) {
         if (el.getAttribute("http-equiv")?.toLowerCase() === "content-security-policy" &&
-            /(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(el.getAttribute("content") ?? "")) localOnly = true;
+            /(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(el.getAttribute("content") ?? "")) {
+          localOnly=true;
+          if (saves && ["/try/crew/","/try/tables/"].includes(url.pathname))
+            el.setAttribute("content",el.getAttribute("content")!.replace(/connect-src\s+'none'/i,"connect-src 'self'"));
+        }
       } });
       if (!hasOverride(url.searchParams))
         rewrite.on("body", { element(el) { if (!localOnly) el.setAttribute("data-public-activity", ""); } });
