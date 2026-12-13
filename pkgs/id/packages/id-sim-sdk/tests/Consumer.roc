@@ -1,5 +1,7 @@
 import sim.BitBoard
 
+Consumer := {}.{}
+
 mask_is = |result, expected| match result {
     Ok(board) => BitBoard.to_mask(board) == expected
     Err(_) => Bool.False

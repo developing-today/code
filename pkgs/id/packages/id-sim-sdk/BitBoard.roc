@@ -6,7 +6,7 @@ BitBoard := { mask : U64 }.{
     empty = { mask: 0 }
 
     from_mask : U64 -> BitBoard
-    from_mask = |mask| { mask }
+    from_mask = |bits| { mask: bits }
 
     to_mask : BitBoard -> U64
     to_mask = |board| board.mask
