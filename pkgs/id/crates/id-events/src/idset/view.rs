@@ -146,6 +146,9 @@ pub enum ProjectionError {
     /// A set event has the wrong body shape for its event kind.
     #[error("event {0} has a writer-set kind but no matching decoded object")]
     MissingWriterSet(Hash),
+    /// A referenced published view is not present in the supplied snapshot.
+    #[error("the pinned snapshot is missing referenced view {0}")]
+    MissingView(Hash),
     /// A continuation cursor belongs to another snapshot or query.
     #[error("the discovery cursor does not belong to this snapshot and query")]
     StaleCursor,
@@ -324,6 +327,9 @@ fn add_entries(
                     expanded.public = true;
                 }
             }
+            Entry::View { view_id, .. } => {
+                return Err(ProjectionError::MissingView(*view_id));
+            }
         }
     }
     Ok(())
@@ -395,6 +401,24 @@ mod tests {
     }
 
     #[test]
+    fn unresolved_view_reference_is_not_silently_treated_as_empty() {
+        let view_id = hash(13);
+        let set = set(
+            vec![Entry::View {
+                view_id,
+                mode: crate::idset::RefMode::Pinned,
+                include_history: true,
+            }],
+            vec![],
+        );
+
+        assert_eq!(
+            expand_set(&set, &[], &hash(12), &[], false),
+            Err(ProjectionError::MissingView(view_id))
+        );
+    }
+
+    #[test]
     fn test_public_exclusion_admits_nobody() {
         let set = set(
             vec![Entry::Public {
@@ -415,9 +439,17 @@ mod tests {
     fn resolved_writer_algebra_preserves_candidate_bounds_and_exclusions() {
         let resolution = hash(12);
         let group = hash(10);
-        let key = |n| Entry::Key { author: author(n), include_history: true };
+        let key = |n| Entry::Key {
+            author: author(n),
+            include_history: true,
+        };
         let left = expand_set(
-            &set(vec![Entry::Public { include_history: true }], vec![key(2)]),
+            &set(
+                vec![Entry::Public {
+                    include_history: true,
+                }],
+                vec![key(2)],
+            ),
             &[],
             &resolution,
             &[],
@@ -428,15 +460,22 @@ mod tests {
             group,
             vec![],
             resolution,
-            BTreeMap::from([(author(1), Role::Write), (author(2), Role::Write),
-                (author(3), Role::Write), (author(9), Role::Write)]),
+            BTreeMap::from([
+                (author(1), Role::Write),
+                (author(2), Role::Write),
+                (author(3), Role::Write),
+                (author(9), Role::Write),
+            ]),
         );
         let right = expand_set(
-            &set(vec![Entry::Group {
-                id: group,
-                role_min: Role::Write,
-                include_history: true,
-            }], vec![key(3)]),
+            &set(
+                vec![Entry::Group {
+                    id: group,
+                    role_min: Role::Write,
+                    include_history: true,
+                }],
+                vec![key(3)],
+            ),
             &[],
             &resolution,
             &[group_members],
@@ -446,15 +485,28 @@ mod tests {
         let candidates = BTreeSet::from([author(1), author(2), author(3), author(4)]);
         let outer = BTreeSet::from([author(4)]);
         for (op, expected) in [
-            (WriterSetOp::Union, BTreeSet::from([author(1), author(2), author(3)])),
+            (
+                WriterSetOp::Union,
+                BTreeSet::from([author(1), author(2), author(3)]),
+            ),
             (WriterSetOp::Intersection, BTreeSet::from([author(1)])),
             (WriterSetOp::Difference, BTreeSet::from([author(3)])),
         ] {
-            assert_eq!(evaluate_writer_set_candidates(op, &left, &right, &candidates, &outer), expected);
+            assert_eq!(
+                evaluate_writer_set_candidates(op, &left, &right, &candidates, &outer),
+                expected
+            );
         }
-        assert!(evaluate_writer_set_candidates(
-            WriterSetOp::Union, &left, &right, &BTreeSet::new(), &outer
-        ).is_empty());
+        assert!(
+            evaluate_writer_set_candidates(
+                WriterSetOp::Union,
+                &left,
+                &right,
+                &BTreeSet::new(),
+                &outer
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -619,10 +671,7 @@ mod tests {
     fn test_checked_add_count_refuses_overflow() {
         assert_eq!(checked_add_count(u64::MAX, 0), Ok(u64::MAX));
         assert_eq!(checked_add_count(41, 1), Ok(42));
-        assert_eq!(
-            checked_add_count(u64::MAX, 1),
-            Err(CountError::Overflow)
-        );
+        assert_eq!(checked_add_count(u64::MAX, 1), Err(CountError::Overflow));
     }
 
     use proptest::prelude::*;
