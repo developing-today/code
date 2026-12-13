@@ -207,17 +207,22 @@ async fn owner_tokens(provider: &axum::Router) -> (String, String) {
 fn mint(signer: &TokenSigner, roles: &[&str], exp_offset: i64, token_use: &str) -> String {
     let now = now_unix();
     signer
-        .sign_jwt(&serde_json::json!({
-            "iss": ISSUER,
-            "sub": "drew",
-            "aud": CLIENT_ID,
-            "iat": now,
-            "exp": now + exp_offset,
-            "scope": "openid",
-            "roles": roles,
-            "preferred_username": "devtoday-local:drew",
-            "token_use": token_use,
-        }))
+        .sign_jwt_typed(
+            &serde_json::json!({
+                "iss": ISSUER,
+                "sub": "drew",
+                "aud": CLIENT_ID,
+                "iat": now,
+                "exp": now + exp_offset,
+                "scope": "openid",
+                "roles": roles,
+                "preferred_username": "devtoday-local:drew",
+                "token_use": token_use,
+                "client_id": CLIENT_ID,
+                "jti": "consumer-test-jti",
+            }),
+            "at+jwt",
+        )
         .expect("mint token")
 }
 
