@@ -176,8 +176,7 @@ export default {
       }
       if (url.pathname === savePath) {
         const command=request.headers.get("x-id-save");
-        if (!command || command.length>8192) return new Response(null,{status:400});
-        headers.set("x-id-save",command);
+        if (command && command.length<=8192) headers.set("x-id-save",command);
       }
       if (url.pathname === sessionPath) {
         const client=Math.floor(Date.now()/60000)+":"+(request.headers.get("cf-connecting-ip") || "local");
