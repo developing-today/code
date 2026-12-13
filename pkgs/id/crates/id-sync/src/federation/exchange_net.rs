@@ -853,14 +853,12 @@ impl ExchangeProtocol {
         // A slow manual consumer applies backpressure outside the
         // replica lock. No await separates mutation from handoff.
         let permit = match &self.sink {
-            Some(SessionSink::Queue(sender)) => {
-                Some(
-                    sender
-                        .reserve()
-                        .await
-                        .context("the session receiver stopped")?,
-                )
-            }
+            Some(SessionSink::Queue(sender)) => Some(
+                sender
+                    .reserve()
+                    .await
+                    .context("the session receiver stopped")?,
+            ),
             _ => None,
         };
         let (server, admitted, replica) = {

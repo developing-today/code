@@ -966,3 +966,29 @@ body:has(#game-dialog[open]) {overflow:hidden}
 #backup-status {color:var(--accent)}
 #restart {background:transparent; color:var(--muted); border-color:transparent; font-size:.86rem;}
 #restart:focus-visible, #restart:hover {color:var(--text);border-color:var(--border)}
+
+/* A notebook scrolls with the page. The shared player supplies theme tokens. */
+#surface.nb-surface { max-height: none; overflow: visible; }
+.nb-editor { margin: 0; padding: 0; min-width: 0; border: none; }
+.nb-editor .row { gap: .4rem; }
+.nb-editor button, .nb-editor select { min-height: 44px; }
+.nb-editor p { color: var(--muted); margin: .75rem 0; }
+.nb-tools { position: sticky; top: 0; background: var(--surface); padding: .35rem 0; z-index: 1; }
+.nb-cell { background: var(--bg); border: 1px solid var(--border); border-radius: 12px;
+  margin: .7rem 0; padding: clamp(.5rem, 1.5vw, 1rem); scroll-margin-top: 8rem; }
+.nb-cell:focus-within { border-color: var(--accent); }
+.nb-cell label { margin-right: auto; font-size: .88rem; font-weight: 600; overflow-wrap: anywhere; }
+.nb-cell button { padding: .45rem .7rem; min-width: 44px; }
+.nb-cell textarea { box-sizing: border-box; width: 100%; display: block; font: 1rem/1.5 ui-monospace,monospace;
+  background: var(--surface); margin-top: .4rem; resize: vertical; }
+.nb-cell output { display: block; white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: .65rem .25rem 0; font: 1rem/1.4 ui-monospace,monospace; color: var(--accent); }
+.nb-cell .nb-error { color: #ffba9f; }
+.nb-pending output { display: none; }
+@media (max-width: 540px) {
+  .nb-tools { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.35fr); }
+  .nb-tools select { width: 100%; padding-inline: .25rem; font-size: .9rem; }
+  .nb-files button { flex: 1 1 auto; }
+  .nb-cell label { width: 100%; }
+}
+@media (max-height: 430px) { .nb-tools { position: static; } }

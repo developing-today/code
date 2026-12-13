@@ -2,6 +2,9 @@
 // lives outside the guest app. Its dedicated composer is the only write path.
 // App commands, local files, records and explicit peer targets never enter it.
 import { roomDrafts } from "./drafts.mjs";
+import { groupPanel } from "./circles.mjs";
+import { graphId, readContext, normalizeTarget } from "./discussion.mjs";
+import { addLinks, attachments, enrich, filters as makeFilters, linkTools, preview, targetInfo } from "./linked.mjs";
 import { hasOverride } from "./target.mjs";
 
 const api = "/try/graph/api";
@@ -18,11 +21,13 @@ export function defaultRoom(url, fallback, online = true) {
   return validRoom.test(name) ? name : null;
 }
 
-export function postDraft(room, text, replyTo, pending) {
+export function postDraft(room, text, replyTo, pending, fields = {}) {
   if (!validRoom.test(room) || !text.trim()) throw new Error("Write a message before posting.");
   if (new TextEncoder().encode(text).length > 32768) throw new Error("Keep your message within 32 KiB of UTF-8 text.");
-  if (pending && room === pending.room && text === pending.text && replyTo === pending.replyTo) return pending;
-  return {room, text, replyTo, nonce:crypto.randomUUID()};
+  const draft = {room,text,replyTo,...fields};
+  if (pending && Object.keys(pending).length === Object.keys(draft).length+1 &&
+      Object.keys(draft).every(k=>pending[k] === draft[k])) return pending;
+  return {...draft,nonce:crypto.randomUUID()};
 }
 
 export function contentURL(item) {
@@ -51,16 +56,18 @@ const validPost = /^content\/raw-blake3-256\.[0-9a-f]{64}$/;
 
 // Build share links from allowlisted fields. Never include local state,
 // destination settings or other query parameters from a containing app.
-export function conversationURL(room, id, forum = room === "forum") {
+export function conversationURL(room, id, forum = room === "forum", target) {
   if (!validRoom.test(room) || !validPost.test(id)) throw new Error("Invalid conversation.");
-  return "/try/player/?" + new URLSearchParams({app:forum ? "phpbb" : "irc",room,thread:id});
+  const params = new URLSearchParams({app:forum ? "phpbb" : "irc",room,thread:id});
+  if (room === "links" && target) params.set("target",normalizeTarget(target));
+  return "/try/player/?" + params;
 }
 
 async function request(room, filters, post, viewer) {
   if (room !== defaultRoom(new URL(location.href), document.body.dataset.graphRoom, navigator.onLine)) {
     throw new Error("Public room disconnected.");
   }
-  const params = new URLSearchParams({room,...filters});
+  const params = new URLSearchParams({details:"1",...(filters?.id ? {} : {room}),...filters});
   const response = await fetch(post ? api : api+"?"+params, {
     ...(post ? {method:"POST",headers:{"Content-Type":"application/json","X-ID-Viewer":viewer},body:JSON.stringify(post)} : {}),
     cache:"no-store", redirect:"error", credentials:"same-origin", referrerPolicy:"no-referrer",
@@ -145,14 +152,31 @@ function mount(room) {
   const list = element("ol", null, {"aria-label":"Newest posts first"});
   const forum = room === "forum" || (room !== "connections" && rooms.get(new URL(location.href).searchParams.get("app")) === "forum");
   panel.classList.add(forum ? "forum" : "chat");
-  const initial = new URL(location.href).searchParams.get("thread");
+  const params = new URL(location.href).searchParams;
+  const initial = params.get("thread");
+  let target, quote, contextError;
+  if (!primary && (params.has("target") || params.has("quote"))) {
+    contextError = "Open linked discussions in Chat or Forum.";
+  } else if (primary) {
+    try { ({target,quote} = readContext(params,room)); }
+    catch (error) { contextError = error.message; }
+  }
+  const subject = target && targetInfo(target,forum);
+  const quotation = element("section",null,{class:"quotation"});
+  const extra = attachments();
+  const filter = makeFilters(()=>changeView(null,topics));
+  let contextLoaded = false;
   let thread = room !== "connections" && primary ? initial : null;
   let topics = forum;
   const refresh = button("Refresh", () => load());
   const home = button(forum ? "Topics" : "All messages", () => changeView(null,forum));
   const activity = button("All posts", () => changeView(null,false));
   const heading = element("h3", null, {class:"context"});
-  let drafts;
+  let drafts, needsImage = false, imageHash;
+  // Never mix drafts for two linked objects or two different quoted posts.
+  function openDrafts(source = quote) {
+    return roomDrafts(viewer,target || source ? [room,target,source] : room,forum);
+  }
   const older = button("Older posts", () => load(next));
   if (room !== "connections") {
     const links = element("nav",null,{class:"tools","aria-label":"Public rooms"});
@@ -177,7 +201,7 @@ function mount(room) {
         if (busy) return;
         const url=new URL(location.href);
         url.searchParams.set("room",value);
-        url.searchParams.delete("thread");
+        for (const key of ["thread","quote","target"]) url.searchParams.delete(key);
         location.assign(url);
       };
       dialog.append(form);
@@ -207,7 +231,8 @@ function mount(room) {
     if (thread) changeView(null);
     else setReply();
   });
-  composer.append(reply, cancel, title, input);
+  composer.className = "public-composer";
+  composer.append(quotation,reply,cancel,title,input,extra.box);
   // Read only the host's public opening link, never a snapshot or the
   // current URL. A restored game may change or lose its starting deal.
   const deal = document.getElementById("deal");
@@ -235,6 +260,8 @@ function mount(room) {
   const discard = button("Discard", () => {
     if (!busy && confirm("Discard this unsent draft?")) {
       title.value = input.value = "";
+      extra.restore(null,replyTo);
+      needsImage = false;
       edited();
       input.focus();
     }
@@ -249,13 +276,60 @@ function mount(room) {
   const guidance=element("p",room === "connections" ? "Open a collection to review its ID before importing." :
     "Anyone can read this room. Only posts you send here are public.",{class:"guidance"});
   panel.append(guidance, tools, heading, composer, status, list, older);
+  if (subject) tools.before(subject);
+  if (room !== "connections") tools.after(filter.box);
+  tools.before(linkTools(params.get("app") || document.body.dataset.graphRoom || "everyday",forum));
+  root.append(groupPanel());
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
+
+  function removeQuote() {
+    const plain = openDrafts(null);
+    const prior = plain.read();
+    const keep = input.value || title.value || extra.dirty || needsImage;
+    if (keep && prior && !confirm("Replace the saved draft in this room with the unquoted message?")) return;
+    drafts.write(null,"","");
+    drafts = plain;
+    quote = null;
+    quotation.replaceChildren();
+    const url = new URL(location.href);
+    url.searchParams.delete("quote");
+    history.replaceState(null,"",url);
+    if (keep) edited();
+    else setReply(null,false,true);
+  }
+
+  // Only a public event can be quoted. Neither attribution nor preview text
+  // comes from the URL. A broken destination never falls back to the lobby.
+  async function resolveContext() {
+    if (contextError) throw new Error(contextError);
+    if (contextLoaded) return;
+    if (quote || (target && graphId.test(target))) {
+      const source = await request(room,{id:quote || target});
+      if (quote) {
+        if (!source.room) throw new Error("Only published posts can be quoted.");
+        quotation.replaceChildren(element("strong","Quoting a public post"),
+          preview(source,conversationURL,contentURL),button("Remove quote",removeQuote));
+      } else {
+        const obj = source.object;
+        const detail = obj.label || obj.relation || obj.key;
+        subject.append(element("p",detail ? obj.kind+" · "+detail : obj.kind));
+        if (source.room) subject.append(preview(source,conversationURL,contentURL));
+        else if (obj.kind === "file") subject.append(element("a","Download public file",{href:contentURL(source),download:""}));
+        else subject.append(element("code",JSON.stringify(obj)));
+      }
+    }
+    contextLoaded = true;
+  }
 
   function describeView() {
     if (primary) {
       const url = new URL(location.href);
       if (thread === null) url.searchParams.delete("thread");
       else url.searchParams.set("thread",thread);
+      if (quote && !contextError) {
+        if (thread === null) url.searchParams.set("quote",quote);
+        else url.searchParams.delete("quote");
+      }
       if (url.href !== location.href) history.replaceState(null,"",url);
     }
     home.hidden = !forum && thread === null;
@@ -273,19 +347,46 @@ function mount(room) {
   function describeDraft(note) {
     const text = postText(forum ? "forum" : room,title.value,input.value,replyTo);
     const bytes = new TextEncoder().encode(text).length;
-    discard.hidden = !title.value && !input.value;
+    discard.hidden = !title.value && !input.value && !extra.dirty && !needsImage;
+    if (needsImage) note = "Image missing. Reattach it or choose Remove image before posting.";
+    else if (extra.snapshot().file) note += " · Images must be reattached after reload.";
     feedback.textContent = [note,bytes>24576 ? bytes.toLocaleString()+" / 32,768 bytes" : ""].filter(Boolean).join(" · ");
-    feedback.classList.toggle("warning",bytes>32768 || note.includes("only in this tab"));
+    feedback.classList.toggle("warning",needsImage || bytes>32768 || note.includes("only in this tab"));
   }
   function persist() {
     if (!drafts) return;
-    const note=drafts.write(replyTo,input.value,title.value,pending?.nonce);
+    const live=extra.snapshot();
+    const note=drafts.write(replyTo,input.value,title.value,pending?.nonce,{
+      category:live.category,needsImage:!!(needsImage || live.file || live.image),imageHash,
+      live:live.file || live.image ? live : undefined,
+    });
     describeDraft(note);
   }
   function edited() {
     pending=undefined;
+    imageHash=undefined;
     persist();
   }
+  function imageChanged() {
+    const {file,image}=extra.snapshot();
+    if (file || image) needsImage=false;
+    if (imageHash && pending) persist();
+    else edited();
+  }
+  extra.box.addEventListener("input",event=>{
+    if (event.target.type==="file") return;
+    if (event.target.getAttribute("aria-label")==="Post category") edited();
+    else imageChanged();
+  });
+  extra.box.addEventListener("change",event=>{
+    if (event.target.type==="file") imageChanged();
+  });
+  extra.box.addEventListener("click",event=>{
+    if (event.target.matches("button")) {
+      needsImage=false;
+      edited();
+    }
+  });
   input.oninput = title.oninput = edited;
   input.addEventListener("keydown",event=>{
     if (event.key==="Enter" && !event.isComposing && (event.ctrlKey || event.metaKey) && !busy) {
@@ -298,14 +399,21 @@ function mount(room) {
       const draft = drafts?.read(item?.id);
       input.value = draft?.text ?? "";
       title.value = draft?.title ?? "";
-      pending = draft?.nonce ? {room, replyTo:item?.id, nonce:draft.nonce,
+      extra.restore(draft?.live ?? {category:draft?.category},item);
+      needsImage = !!draft?.needsImage && !draft.live;
+      imageHash = draft?.imageHash;
+      if (needsImage) extra.box.open=true;
+      pending = draft?.nonce ? {room, viewer, replyTo:item?.id, nonce:draft.nonce,
+        ...(target ? {target} : {}),...(!item && quote ? {quote} : {}),
+        ...(draft.category?.trim() ? {category:draft.category.trim().toLowerCase()} : {}),
         text:postText(forum ? "forum" : room,title.value,input.value,item?.id)} : undefined;
       replyTo = item?.id;
-      describeDraft(!input.value && !title.value ? "" :
+      describeDraft(!input.value && !title.value && !extra.dirty ? "" :
         pending ? "Delivery unconfirmed. Send again to retry." :
         draft?.saved ? "Draft saved on this device" : "Draft only in this tab");
     }
     if (restore || item || focus) drafts?.select(replyTo);
+    quotation.hidden = !!item;
     cancel.hidden = !item;
     title.hidden = !forum || !!item;
     input.rows=forum && !item ? 3 : 2;
@@ -379,6 +487,33 @@ function mount(room) {
       stamp.append(parent);
     }
     row.append(stamp);
+    enrich(row,item,conversationURL,contentURL);
+    // Resolve citations from real publication records on demand. A pack
+    // containing a self-declared quote edge cannot manufacture a backlink.
+    if (item.hasForumQuotes) {
+      const mentions = element("details",null,{class:"link-tools"});
+      const more = button("Show more",()=>references(cursor));
+      const note = element("p",null,{role:"status"});
+      let cursor, loading = false, loaded = false;
+      async function references(before) {
+        if (loading) return;
+        loading = more.disabled = true;
+        note.textContent = "Loading quotes…";
+        try {
+          const page = await request(room,{room:"forum",quoting:item.id,limit:5,...(before ? {before} : {})});
+          for (const source of page.items) note.before(preview(source,conversationURL,contentURL));
+          cursor = page.next;
+          loaded = true;
+          more.hidden = !cursor;
+          note.textContent = "";
+        } catch (error) { note.textContent = error.message; }
+        finally { loading = more.disabled = false; }
+      }
+      more.hidden = true;
+      mentions.append(element("summary","Quoted in Forum"),note,more);
+      mentions.ontoggle = () => { if (mentions.open && !loaded) references(); };
+      row.append(mentions);
+    }
     if (typeof item.text === "string") row.append(message(item,item.text));
     else if (item.object.kind === "file" && item.object.format === "text") {
       const view = button("Read full message", async () => {
@@ -403,9 +538,12 @@ function mount(room) {
       if (thread !== item.id && (forum || item.hasReplies)) {
         actions.append(button(item.hasReplies ? "View replies" : "Open thread",()=>changeView(item.id)));
       }
-      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum),target:"_blank",rel:"noopener noreferrer"}));
+      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target),target:"_blank",rel:"noopener noreferrer"}));
       row.append(actions);
     }
+    const related = element("div",null,{class:"tools related"});
+    addLinks(related,item.id);
+    row.append(related);
     const identify = () => {
       row.classList.toggle("mine",item.actor===viewer);
       author.textContent = item.actor === viewer ? "You" : short(item.actor);
@@ -419,14 +557,15 @@ function mount(room) {
   function lock(value) {
     busy = value;
     discard.disabled = insert.disabled = refresh.disabled = home.disabled = activity.disabled = older.disabled = send.disabled = title.disabled = input.disabled = cancel.disabled = value;
-    for (const button of list.querySelectorAll("button")) button.disabled = value;
+    for (const parent of [list, filter.box, extra.box, quotation])
+      for (const control of parent.querySelectorAll("button,input")) control.disabled = value;
   }
 
   let poll;
   async function load(before, publish = false, incremental = false) {
     if (busy) return;
     const cursor = incremental && list.firstElementChild?.dataset.seq;
-    if (incremental && poll) return;
+    if (incremental && (poll || !contextLoaded)) return;
     // Polls may never consume a tap on Send or replace a newer response.
     const ticket = cursor ? Symbol() : null;
     poll = ticket;
@@ -434,16 +573,38 @@ function mount(room) {
     let posted = false;
     try {
       if (thread !== null && !validPost.test(thread)) throw new Error("Invalid post link. Return to the room to browse.");
+      await resolveContext();
       if (publish) {
         const text = postText(forum ? "forum" : room,title.value,input.value,replyTo);
-        pending = postDraft(room, text, replyTo, pending);
+        if (needsImage) {
+          extra.box.open=true;
+          throw new Error("Reattach the missing image or choose Remove image.");
+        }
+        const fields = {viewer,...await extra.fields()};
+        // Keep the original delivery identity only when the same picture
+        // is supplied again. No filename, bytes or image ID touch storage.
+        if (fields.imageData || fields.image) {
+          const pixels = new TextEncoder().encode(fields.imageData || fields.image);
+          const hash = await crypto.subtle.digest("SHA-256",pixels);
+          const current = Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+          if (pending && current===imageHash) Object.assign(pending,fields);
+          imageHash=current;
+        }
+        if (target) fields.target = target;
+        if (!replyTo && quote) fields.quote = quote;
+        pending = postDraft(room, text, replyTo, pending, fields);
         status.textContent = "Publishing…";
         persist();
         await request(room, null, pending,viewer);
+        filter.clear();
         pending = undefined;
         drafts?.select();
         input.value = title.value = "";
+        extra.restore();
+        needsImage=false;
+        imageHash=undefined;
         persist();
+        if (!replyTo && quote) removeQuote();
         if (replyTo && (thread || forum)) {
           thread = replyTo;
           composer.hidden = true;
@@ -459,10 +620,13 @@ function mount(room) {
       }
       if (!cursor) status.textContent = "Reading posts…";
       const filters = thread ? {thread} : topics ? {topics:1} : {};
+      if (target) filters.target = target;
+      if (!thread) Object.assign(filters,filter.values);
+      filter.box.hidden = !!thread;
       if (before != null) filters.before = before;
       if (cursor) filters.after = cursor;
       const page = await request(room, filters);
-      if (cursor && (ticket !== poll || document.hidden || !panel.open || replyTo || pending || input.value || root.activeElement || list.scrollTop !== 0)) return;
+      if (cursor && (ticket !== poll || document.hidden || !panel.open || replyTo || pending || input.value || extra.dirty || root.activeElement || list.scrollTop !== 0)) return;
       // A different tab can change the account between two room reads.
       // Drop both the active composer and drafts parked under other replies
       // before making the refreshed room interactive again.
@@ -471,7 +635,7 @@ function mount(room) {
       const discarded = changed && forgetAccount();
       viewer = page.viewer;
       if ((first || changed) && viewer && room!=="connections") {
-        drafts=roomDrafts(viewer,room,forum);
+        drafts=openDrafts();
         const active=drafts.active();
         const saved=active && page.items.find(item=>item.id===active);
         setReply(saved || page.parent || null,false,true);
@@ -547,7 +711,7 @@ function mount(room) {
   // Recheck the publisher when coming back to an unfinished message.
   // A page restored by the browser must not flash the previous user's text.
   const concealDraft = () => {
-    if (viewer && (input.value || title.value)) composer.hidden=true;
+    if (viewer && (input.value || title.value || extra.dirty || needsImage)) composer.hidden=true;
   };
   window.addEventListener("pagehide",concealDraft);
   window.addEventListener("pageshow",event=>{
@@ -561,7 +725,7 @@ function mount(room) {
   // a selected reply, retries or someone reading the history.
   if (!forum && (room === "chat" || primary)) setInterval(() => {
     if (thread === null && panel.open && !document.hidden && navigator.onLine && !root.activeElement &&
-        !browsingHistory && !replyTo && !pending && !input.value && list.scrollTop === 0) load(null,false,true);
+        !browsingHistory && !replyTo && !pending && !input.value && !extra.dirty && list.scrollTop === 0) load(null,false,true);
   }, 30000);
 }
 

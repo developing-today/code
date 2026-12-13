@@ -204,6 +204,39 @@ try {
     assert.equal(await rows.count(),1);
     assert.match(await rows.first().innerText(),/Option 2/);
     assert.ok(await workshop.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+
+    // Files stay ephemeral until their owner opts in. Browser saves capture
+    // the original data, projection, filter and incomplete pasted rows.
+    const tableKey = "id.tables.workspace.v1";
+    const stored = () => workshop.evaluate(key=>localStorage.getItem(key),tableKey);
+    assert.equal(await stored(),null);
+    workshop.once("dialog",dialog=>dialog.accept());
+    await workshop.click("#keep-file");
+    await workshop.reload();
+    await rows.first().waitFor();
+    assert.equal(await rows.count(),1);
+    assert.equal(await workshop.inputValue("#find"),"70.00");
+    await workshop.click("#paste");
+    await workshop.fill("#text","City;Cost\nYork;");
+    await workshop.selectOption("#separator",";");
+    await workshop.reload();
+    assert.equal(await workshop.inputValue("#text"),"City;Cost\nYork;");
+    assert.equal(await workshop.inputValue("#separator"),";");
+    await workshop.fill("#text","City;Cost\nYork;5\nYork;5\nPerth;2");
+    await workshop.click("#apply");
+    await workshop.check("#dedup");
+    await workshop.click("#selection");
+    await workshop.locator("#columns input").last().uncheck();
+    await workshop.fill("#find","York");
+    await workshop.reload();
+    await rows.first().waitFor();
+    assert.equal(await rows.count(),1);
+    assert.equal(await rows.first().innerText(),"York");
+    assert.ok(await workshop.isChecked("#dedup"));
+    assert.ok(await workshop.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    workshop.once("dialog",dialog=>dialog.accept());
+    await workshop.click("#clear");
+    assert.equal(await stored(),null);
     await workshop.close();
     assert.equal(await page.locator("#options article").count(),2);
     await page.getByRole("button",{name:"Remove Option 2"}).click();

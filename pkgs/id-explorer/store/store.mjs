@@ -101,9 +101,27 @@ function roomLink(href, id) {
   if (rooms.has(id)) url.searchParams.set("room",rooms.get(id));
   return url.href;
 }
-const aliases = item => Object.keys(data.aliases).filter(k=>data.aliases[k] === item.id);
+// Alias and version lookups run for every search result and local save.
+let indexed, namesById, versions;
+function indexCatalog() {
+  if (indexed === data) return;
+  indexed = data;
+  namesById = new Map();
+  for (const [name,id] of Object.entries(data.aliases)) {
+    if (!namesById.has(id)) namesById.set(id,[]);
+    namesById.get(id).push(name);
+  }
+  versions = new Map(data.listings.filter(x=>x.namespace==="id").map(x=>[x.id,x.version]));
+}
+function aliases(item) {
+  indexCatalog();
+  return namesById.get(item.id) ?? [];
+}
 const short = id => id.startsWith("u-") ? id.slice(0,10) + "…" : id;
-const selected = () => visible.find(x=>x.id === app.snapshot());
+function selected() {
+  const current = app.snapshot();
+  return visible.find(x=>x.id === current);
+}
 const send = command => app.update(1,command);
 
 // Draw common catalog symbols at both card and banner scale. These
@@ -252,6 +270,29 @@ function offlineFile(x) {
   return ["ID-Everyday.html","ID-Tables.html"].includes(x.filename) ? x.filename : "";
 }
 
+// Match the actual launch and download routes. A publisher can advertise
+// support for a platform without offering an in-browser session here.
+const availability = [
+  ["Browser apps","@browser",x=>x.namespace==="id" && x.launch && x.kind!=="platform"],
+  ["Offline HTML","@offline",x=>!!offlineFile(x)],
+  ["Platform previews","@example",x=>x.namespace==="id" && x.kind==="platform"],
+  ["Publisher sites","@site",x=>x.namespace!=="id" && x.launch],
+  ["Download only","@download",x=>!x.launch],
+];
+function platformOptions() {
+  const menu = $("#platform"), before = menu.value;
+  const modes = el("optgroup"), platforms = el("optgroup");
+  modes.label = "Availability";
+  platforms.label = "Platforms";
+  for (const [label,value,matches] of availability) {
+    if (data.listings.some(matches)) modes.append(new Option(label,value));
+  }
+  for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort())
+    platforms.append(new Option(host,"host:"+host));
+  menu.replaceChildren(new Option("All platforms",""),modes,platforms);
+  if ([...menu.options].some(option=>option.value===before)) menu.value = before;
+}
+
 function matches(x, query) {
   if (!query) return true;
   const extra = x.namespace === "id" ? keywords.get(x.id) : "";
@@ -285,12 +326,20 @@ function directoryAddress() {
 const copies = new Set(), activity = new Set();
 const hasCopy = x=>x.namespace === "id" && copies.has(x.id);
 const resumable = x=>x.namespace === "id" && !x.hidden && activity.has(x.id);
-const openLabel = x=>resumable(x) ? "Resume" : isGame(x) ? "Play" : "Open";
+const openLabel = x=>resumable(x) ? "Resume" : x.kind==="platform" ? "Preview" : isGame(x) ? "Play" : "Open";
 function scanCopies() {
   copies.clear();
   activity.clear();
+  indexCatalog();
   try {
     for (const key of Object.keys(localStorage)) {
+      const workspace = key==="id.tables.workspace.v1" ? "table-workshop" :
+        key.startsWith("id.vault-draft/v1/local/") ? "obsidian" :
+        key.startsWith("id.task-draft/v1/local/") ? "checklist" : null;
+      if (workspace) {
+        activity.add(workspace);
+        copies.add(workspace);
+      }
       const current = /^(?:id-activity\/v1\/|id\.everyday\.workspace\.v1\.)([a-z0-9-]+)$/.exec(key);
       if (current) {
         activity.add(current[1]);
@@ -302,7 +351,7 @@ function scanCopies() {
       if (legacy) copies.add(legacy[1]);
       if (key.startsWith("id-progress/v1/") || /^id-midway\/v2\/[^/]+\/[^/]+\/[ABC]$/.test(key)) {
         const [, , appId, version] = key.split("/");
-        if (data.listings.some(x=>x.id===appId && x.namespace==="id" && x.version===version))
+        if (version && versions.get(appId) === version)
           copies.add(appId);
       }
     }
@@ -489,6 +538,9 @@ function discussion(room) {
 const starters = ["irc","phpbb","obsidian","checklist"];
 function browse(prefer = app.snapshot()) {
   scanCopies();
+  const scope = $("#platform").value;
+  const available = availability.find(([,value])=>value===scope)?.[2] ??
+    (x=>!scope || x.platforms.includes(scope.slice(5)));
   const query = $("#search").value.trim().toLowerCase();
   const library = $("#shelf");
   library.hidden = tab !== "saved";
@@ -521,7 +573,7 @@ function browse(prefer = app.snapshot()) {
     (!publisher || (publisher === x.namespace && !x.hidden)) &&
     (tab === "all" || (tab === "featured" && x.featured) || (tab === "platform" && x.kind === "platform") ||
        (tab === "saved" && onShelf(x))) &&
-    (!$("#platform").value || x.platforms.includes($("#platform").value)) &&
+    available(x) &&
     matches(x,query)
   ).sort((a,b)=>priority(b)-priority(a));
   send("clear");
@@ -535,7 +587,8 @@ function browse(prefer = app.snapshot()) {
     const b = button("",()=>choose("select\t"+x.id));
     b.dataset.id = x.id;
     const label = el("span");
-    const caption = x.namespace === "id" ? category(x) : short(x.namespace)+" / "+x.name;
+    const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only")+" · "+short(x.namespace) :
+      x.kind === "platform" ? "Browser platform" : category(x);
     label.append(el("strong",x.title),el("small",resumable(x) ? "Resume · "+caption : caption));
     b.append(artwork(x,true), label);
     if (updated(x)) b.append(el("span","New","star"));
@@ -621,12 +674,13 @@ function launchGuide(x) {
     ? " · computer opponent available" : "")]);
   if (board) rows.push(["First move",boardHints[x.id]]);
   if (builtIn && x.id==="obsidian") rows.push(["Notes","Follow [[links]], search text or export a note as Markdown."]);
+  if (builtIn && x.id==="notebook") rows.push(["Cells","Edit text and calculations, run them locally and move .ipynb files between devices."]);
   if (builtIn && x.id==="checklist") rows.push(["Tasks","Switch lists, edit, reorder and track what’s left."]);
   if (builtIn && x.id==="cloud-cobbler") rows.push(["Campaign","12 skies · 36 stars · undo and retry"]);
   if (pad?.keys.length) rows.push(["Controls","Touch buttons or keyboard"]);
-  if (game) rows.push(["Progress","Three local save slots · A, B and C"]);
-  else if (portable.has(x.id)) rows.push(["Progress","Save & move · this browser or a file"]);
-  else if (offline==="ID-Everyday.html") rows.push(["Progress","This browser or a JSON file"]);
+  if (game) rows.push(["Progress","Automatic recovery and three local save slots · A, B and C"]);
+  else if (portable.has(x.id)) rows.push(["Progress","Automatic recovery · checkpoints, files and private account backups"]);
+  else if (offline==="ID-Everyday.html") rows.push(["Progress","Autosaved inputs and comparisons · JSON backup"]);
   else if (offline==="ID-Tables.html") rows.push(["Export","CSV or JSON file"]);
   else if (resumable(x)) rows.push(["Progress","Resume your work in this browser."]);
   if (offline) rows.push(["Offline","Open "+offline+" in a browser after downloading."]);
@@ -651,7 +705,11 @@ function launchGuide(x) {
 
 function show() {
   const x = selected(), root = $("#detail");
-  for (const b of $("#cards").children) b.setAttribute("aria-current",String(b.dataset.id === x?.id));
+  for (const b of $("#cards").children) {
+    const current = b.dataset.id === x?.id;
+    b.setAttribute("aria-current",String(current));
+    b.tabIndex = current ? 0 : -1;
+  }
   root.replaceChildren();
   if (!x) {
     let message = "No releases match these filters.";
@@ -662,6 +720,13 @@ function show() {
         shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
     }
     root.append(el("p",message,"empty"));
+    if ($("#search").value || $("#platform").value) {
+      root.append(button("Clear filters",()=>{
+        $("#search").value = $("#platform").value = "";
+        browse();
+        $("#search").focus();
+      },"clear-filters"));
+    }
     return;
   }
   const url = new URL(location.href);
@@ -867,10 +932,7 @@ async function refresh(id = app.snapshot()) {
   }
   data = latest;
   libraryState();
-  const p = $("#platform"), before = p.value;
-  p.replaceChildren(new Option("All platforms",""));
-  for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) p.add(new Option(host,host));
-  p.value = before;
+  platformOptions();
   browse(id);
 }
 async function curate(command) {
@@ -983,7 +1045,12 @@ function leave() {
   done.catch(report).then(()=>refresh()).catch(report);
 }
 $("#player").onclose = leave;
-$("#stop").onclick = ()=>$("#player").close();
+function canEndSession() {
+  return !$("#session").contentDocument?.querySelector("#surface[data-unsaved]") ||
+    confirm("End this session and discard unsaved edits?");
+}
+$("#player").oncancel = event=>{ if (!canEndSession()) event.preventDefault(); };
+$("#stop").onclick = ()=>{ if (canEndSession()) $("#player").close(); };
 $("#close").onclick = ()=>$("#modal").close();
 window.addEventListener("pagehide",()=>{ if (session) { $("#player").close(); leave(); } });
 setInterval(()=>{
@@ -1045,6 +1112,26 @@ async function start() {
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
   $("#search").oninput = $("#platform").onchange = ()=>browse();
+  $("#search").onkeydown = event=>{
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !visible.length) return;
+    if (event.key === "ArrowDown" || event.key === "Enter") {
+      event.preventDefault();
+      const card = $("#cards [aria-current=true]");
+      (event.key === "Enter" ? $("#launch") ?? card : card)?.focus();
+    }
+  };
+  // The list is one tab stop. Arrow keys work in both the horizontal
+  // touch layout and the desktop column. Tab reaches the selected action.
+  $("#cards").onkeydown = event=>{
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !visible.length) return;
+    const keys = new Map([["ArrowLeft","prev"],["ArrowUp","prev"],["ArrowRight","next"],["ArrowDown","next"],
+      ["Home","select\t"+visible[0].id],["End","select\t"+visible.at(-1).id]]);
+    if (!keys.has(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    choose(keys.get(event.key));
+    $("#cards [aria-current=true]")?.focus({preventScroll:true});
+  };
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
   for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{
@@ -1064,7 +1151,7 @@ async function start() {
     }
     if (e.key === "Enter") $("#launch")?.click();
   });
-  for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) $("#platform").add(new Option(host,host));
+  platformOptions();
   browse(id ?? (publisher ? undefined : "irc"));
   if (accounts && params.get("account")==="1") {
     if (data.actor.guest) accountDialog();

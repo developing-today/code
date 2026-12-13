@@ -34,7 +34,7 @@
           placeholder="Search apps and games"
           aria-label="Search catalog"
         />
-        <select id="platform" aria-label="Platform">
+        <select id="platform" aria-label="Availability or platform">
           <option value="">All platforms</option>
         </select>
       </div>
@@ -79,7 +79,7 @@
               <button id="next" aria-label="Next listing">↓</button></span
             >
           </div>
-          <div id="cards"></div>
+          <div id="cards" role="group" aria-label="Releases. Use arrow keys to browse, then Tab for details."></div>
         </aside>
         <article id="detail" aria-live="polite"></article>
       </div>

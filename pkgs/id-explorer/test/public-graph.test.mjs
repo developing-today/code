@@ -19,6 +19,10 @@ async function worker(t) {
     write: false, external: ["cloudflare:*", "node:*"],
   });
   const everyday = readFileSync(new URL("../starter/index.html", import.meta.url), "utf8");
+  const layouts = ["reach","crew","signal","haven","realms","tables"];
+  const pages = new Map(layouts.map(app=>["/try/"+app+"/",
+    readFileSync(new URL("../"+app+"/index.html",import.meta.url),"utf8")]));
+  pages.set("/try/",everyday);
   const options = {
     cf: {},
     workers: [{
@@ -27,7 +31,7 @@ async function worker(t) {
       compatibilityDate: "2026-10-01",
       compatibilityFlags: ["nodejs_compat"],
       durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
-      serviceBindings: { STARTER: req => new Response(new URL(req.url).pathname === "/try/" ? everyday : '<html><body><div id="notice"></div><a href="/try/player/?app=irc">Chat</a></body></html>',
+      serviceBindings: { STARTER: req => new Response(pages.get(new URL(req.url).pathname) ?? '<html><body><div id="notice"></div><a href="/try/player/?app=irc">Chat</a></body></html>',
         {headers:{"content-type":"text/html"}}) },
       d1Databases: { GRAPH: "graph-test" },
       r2Buckets: ["PACKAGES", "GRAPH_BLOBS"],
@@ -84,6 +88,19 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
     assert.match(tag,/rel="noopener noreferrer"/);
   }
   assert.match(await page("/try/store/"), /graph-links/);
+  // Oracle: a dedicated layout links only its stable public app identity.
+  // Even if the original page carries an invitation, it cannot propagate.
+  for (const app of ["reach","crew","signal","haven","realms","tables"]) {
+    const address = "/try/"+app+"/";
+    const html = await page(address+"?invite=private-value");
+    const match = html.match(/href="([^"]+)">Discuss this app/);
+    assert.ok(match,app);
+    const href = new URL(match[1].replaceAll("&amp;","&"), origin);
+    assert.equal(href.pathname,"/try/player/");
+    assert.deepEqual([...href.searchParams],[["app","irc"],["room","links"],["target","id:app/"+app]]);
+    assert.doesNotMatch(html,/community\/panel\.mjs/);
+    assert.doesNotMatch(await page(address+"?peer=local"),/Discuss this app/);
+  }
   assert.match(await page("/try/player/?app=irc"), /community\/panel.mjs/);
   assert.match(await page("/try/graph/"), /data-graph-room="connections"/);
   assert.match(await page("/try/platforms/?dns=here"), /dns=here/);
@@ -220,4 +237,126 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
   const upgraded=await ok(mf.dispatchFetch(api+"?pack="+encodeURIComponent(more.id)+"&full=1"));
   assert.deepEqual(new Uint8Array(await upgraded.arrayBuffer()),pack(state,true));
   assert.deepEqual(await read(0), refs);
+});
+
+// One real cookie per publisher. Never promote a pack's asserted source,
+// uploader or arbitrary imported edges into the authority for a quotation.
+test("public comments, quotes and pictures preserve source and object across apps", async t => {
+  const mf=await worker(t);
+  const alice=await signIn(mf), bob=await signIn(mf);
+  const query=params=>mf.dispatchFetch(api+"?"+new URLSearchParams(params));
+  const get=async params=>(await ok(query(params))).json();
+  const post=(account,msg)=>mf.dispatchFetch(api,{
+    method:"POST",headers:{origin,cookie:account.cookie,"content-type":"application/json"},
+    body:JSON.stringify({nonce:crypto.randomUUID(),...msg}),
+  });
+  const publish=async (account,msg)=>(await (await ok(post(account,msg))).json()).id;
+  const chat={room:"chat",text:"A first post",nonce:crypto.randomUUID()};
+  const bytes=new TextEncoder().encode(chat.text);
+  const file={kind:"file",format:"text",label:chat.room+" / "+chat.nonce,
+    sources:["id:public/"+alice.actor+"/chat/"+chat.nonce],hash:digest(bytes),size:bytes.length};
+  const target=descriptor(file);
+  const upload=await ok(mf.dispatchFetch(api+"?room=connections",{
+    method:"POST",headers:{origin,cookie:bob.cookie,"content-type":"application/octet-stream"},
+    body:pack({objects:new Map([[target,file]]),blobs:new Map([[file.hash,bytes]])},true),
+  }));
+  const packId=(await upload.json()).id;
+  const forum={room:"forum",text:"Linked from the forum",quote:target};
+  assert.equal((await post(bob,forum)).status,404);
+  assert.equal(await publish(alice,chat),target);
+  assert.equal((await get({id:target,details:1})).actor,alice.actor);
+  const repost=await publish(bob,forum);
+  assert.deepEqual((await get({id:repost,details:1})).quoted,
+    {actor:alice.actor,id:target,room:"chat",text:chat.text});
+  const packPost=await publish(alice,{...forum,quote:packId});
+  assert.deepEqual((await get({id:packPost,details:1})).quoted,
+    {actor:bob.actor,id:packId,room:"connections"});
+
+  // Oracle: a normalized message payload binds the whole descriptor; both
+  // upload and ID retries map to the same picture and the same post.
+  const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const imageData="data:image/png;base64,"+png;
+  const comment={room:"links",target,category:"maps",viewer:alice.actor,
+    text:"See this corner",nonce:crypto.randomUUID()};
+  const id=await publish(alice,{...comment,imageData});
+  const card=await get({id,details:1});
+  assert.equal(card.target,target);
+  assert.equal(card.category,"maps");
+  assert.equal(descriptor(card.object),id);
+  assert.equal(await publish(alice,{...comment,image:card.image}),id);
+  assert.equal(await publish(alice,{...comment,imageData}),id);
+  const other=await publish(alice,{...comment,category:"tips",imageData});
+  assert.notEqual(other,id);
+  const raster=await ok(query({image:card.image}));
+  assert.equal(raster.headers.get("content-type"),"image/png");
+  assert.equal(raster.headers.get("x-content-type-options"),"nosniff");
+  assert.equal(raster.headers.get("cross-origin-resource-policy"),"same-origin");
+  assert.equal(raster.headers.has("access-control-allow-origin"),false);
+  assert.equal(Buffer.from(await raster.arrayBuffer()).toString("base64"),png);
+  const edges=(await get({node:id,direction:"out"})).items;
+  assert.deepEqual(edges.map(x=>[x.object.relation,x.object.to]).sort(),
+    [["comment",target],["image",card.image]]);
+  assert.deepEqual((await get({subject:id})).items.map(x=>x.object),
+    [{kind:"property",subject:id,key:"category",value:"maps"}]);
+  const quotedId=await publish(bob,{...forum,quote:id});
+  const quoted=(await get({room:"forum",details:1})).items[0];
+  assert.equal(quoted.id,quotedId);
+  assert.equal(quoted.quote,id);
+  assert.equal((await get({id,details:1})).hasForumQuotes,true);
+  assert.deepEqual((await get({room:"forum",quoting:id})).items.map(item=>item.id),[quotedId]);
+  assert.deepEqual((await get({room:"chat",quoting:id})).items,[]);
+  assert.equal((await query({room:"forum",quoting:id,thread:quotedId})).status,400);
+  assert.deepEqual(quoted.quoted,{id,actor:alice.actor,room:"links",text:comment.text,target});
+  assert.deepEqual((await get({node:quotedId,direction:"out"})).items.map(x=>x.object),
+    [{kind:"link",relation:"quote",from:quotedId,to:id,note:""}]);
+  // Legacy clients reject unrecognized keys, even on a rich message.
+  assert.deepEqual(Object.keys(await get({id})).sort(),["actor","created","id","object","seq","text"]);
+  assert.equal((await get({room:"forum"})).items[0].quoted,undefined);
+
+  // Oracle: filtering the model before pagination yields the same stable
+  // sequence. Reply scope cannot be changed or used to escape a filter.
+  const reply={room:"links",text:"Which corner?",replyTo:id};
+  const replyId=await publish(bob,reply);
+  const scope={room:"links",details:1,target,category:"maps"};
+  const first=await get({...scope,limit:1});
+  assert.deepEqual(first.items.map(i=>[i.id,i.target,i.category]),[[replyId,target,"maps"]]);
+  assert.deepEqual((await get({...scope,before:first.next})).items.map(i=>i.id),[id]);
+  assert.deepEqual((await get({...scope,images:1})).items.map(i=>i.id),[id]);
+  assert.deepEqual((await get({...scope,thread:id})).items.map(i=>i.id),[replyId]);
+  assert.equal((await query({...scope,thread:id,target:packId})).status,404);
+  assert.equal((await post(bob,{...reply,category:"tips"})).status,409);
+  assert.equal((await post(bob,{...reply,target:packId})).status,409);
+  assert.equal((await post(bob,comment)).status,409);
+
+  // Oracle: canonical links materialize graph objects without requesting
+  // their destination. Verified long-body previews stay bounded.
+  const url="https://example.invalid/article?x=1#part";
+  const linkPost=await publish(alice,{room:"links",target:"https://EXAMPLE.invalid:443/article?x=1#part",
+    text:"🌍".repeat(1600)});
+  const anchor=(await get({node:linkPost,direction:"out"})).items[0].object;
+  assert.equal((await get({id:anchor.to})).text,url);
+  assert.deepEqual((await get({room:"links",target:url})).items.map(i=>i.id),[linkPost]);
+  const quote=await publish(bob,{...forum,quote:linkPost});
+  assert.equal((await get({id:quote,details:1})).quoted.text,"🌍".repeat(320)+"…");
+  const photoReply=await publish(alice,{room:"chat",text:"Here",image:card.image,replyTo:target});
+  const photos=await get({room:"chat",thread:target,images:1});
+  assert.equal(photos.parent.id,target);
+  assert.deepEqual(photos.items.map(i=>i.id),[photoReply]);
+
+  // Oracle: invalid content and ambiguous routes cannot write a post.
+  assert.equal((await query({image:target})).status,415);
+  const huge=Buffer.from(png,"base64");
+  huge.writeUInt32BE(65535,16);
+  for (const [extra,status] of [
+    [{imageData:"data:image/svg+xml;base64,PHN2Zy8+"},415],
+    [{imageData:"data:image/png;base64,"+huge.toString("base64")},415],
+    [{imageData:imageData.replace("png","jpeg")},415],
+    [{imageData,image:card.image},400], [{image:target},415],
+    [{category:" Bad "},400],[{target:"javascript:alert(1)"},400],
+    [{quote:card.image},404],[{quoted:{actor:alice.actor}},400],
+  ]) assert.equal((await post(bob,{room:"rejected",text:"No",...extra})).status,status);
+  assert.deepEqual((await get({room:"rejected"})).items,[]);
+  assert.equal((await query({id,images:1})).status,400);
+  assert.equal((await query({room:"chat",images:0})).status,400);
+  assert.equal((await mf.dispatchFetch(api+"?category=maps&category=tips")).status,400);
 });

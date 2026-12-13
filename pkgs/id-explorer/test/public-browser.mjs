@@ -68,7 +68,7 @@ async function interruptReply(page, panel, phase) {
   }, {phase,message});
   await panel.getByText("Reply publicly").click();
   await panel.getByText(message, {exact:true}).waitFor();
-  assert.equal(await panel.locator("textarea").inputValue(), "See you there");
+  assert.equal(await panel.locator(".public-composer textarea").inputValue(), "See you there");
   return page.evaluate(() => window.interruptedReply);
 }
 
@@ -325,7 +325,7 @@ async function exercise(page, mf) {
     await page.setViewportSize({width:360,height:800});
     for (const [id,room] of [["irc","chat"],["phpbb","forum"]]) {
       await page.goto(social+id);
-      await panel.locator("textarea").waitFor();
+      await panel.locator(".public-composer textarea").waitFor();
       const workspace = page.locator("details#local-workspace");
       assert.equal(await workspace.evaluate(node=>node.open),false);
       assert.equal(await workspace.locator("#status, #surface, #controls").count(),3);
@@ -337,16 +337,33 @@ async function exercise(page, mf) {
       assert.match(await page.textContent("#records"),/Local only/);
       assert.ok(!publicPosts.some(post=>post.text.includes("Local only")));
       const body = room==="forum" ? "Long message ".repeat(400) : "Public hello";
-      if (room==="forum") await panel.locator("input").fill("Weekend project");
-      await panel.locator("textarea").fill(body);
+      if (room==="forum") await panel.locator('input[aria-label="Topic title"]').fill("Weekend project");
+      await panel.locator(".public-composer textarea").fill(body);
       // Restoring text is local, including title and long messages. Changing
       // the public destination cannot carry a draft to the wrong room.
       const initialCount = publicPosts.length;
       await panel.getByText("Draft saved on this device",{exact:true}).waitFor();
       await page.reload();
-      await panel.locator("textarea:enabled").waitFor();
-      assert.equal(await panel.locator("textarea").inputValue(),body);
-      if (room==="forum") assert.equal(await panel.locator("input").inputValue(),"Weekend project");
+      await panel.locator(".public-composer textarea:enabled").waitFor();
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),body);
+      if (room==="forum") assert.equal(await panel.locator('input[aria-label="Topic title"]').inputValue(),"Weekend project");
+      if (room==="forum") {
+        const compose = panel.locator(".public-composer");
+        await compose.getByText("Add category or image").click();
+        await compose.getByLabel("Post category").fill("weekend");
+        await compose.locator("[type=file]").setInputFiles({
+          name:"private.png",mimeType:"image/png",buffer:Buffer.from("private bytes"),
+        });
+        await page.reload();
+        await compose.getByText(/Image missing/).waitFor();
+        assert.equal(await compose.getByLabel("Post category").inputValue(),"weekend");
+        assert.equal(await compose.locator("[type=file]").inputValue(),"");
+        await compose.locator("button[type=submit]").click();
+        await panel.getByText("Reattach the missing image or choose Remove image.",{exact:true}).waitFor();
+        assert.equal(publicPosts.length,initialCount);
+        await compose.getByText("Remove image",{exact:true}).click();
+        await compose.getByLabel("Post category").fill("");
+      }
       await panel.getByRole("button",{name:"Change room"}).click();
       const dialog = panel.getByRole("dialog");
       await dialog.getByLabel("Room name").fill("other-room");
@@ -355,16 +372,16 @@ async function exercise(page, mf) {
         dialog.getByRole("button",{name:"Open room"}).click(),
       ]);
       await panel.getByLabel("Message to everyone in #other-room").waitFor();
-      assert.equal(await panel.locator("textarea").inputValue(),"");
-      if (room==="forum") assert.equal(await panel.locator("input").inputValue(),"");
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
+      if (room==="forum") assert.equal(await panel.locator('input[aria-label="Topic title"]').inputValue(),"");
       const alias = room==="forum" ? "forums" : "chat";
       await page.goto(social+alias);
-      await panel.locator("textarea:enabled").waitFor();
-      assert.equal(await panel.locator("textarea").inputValue(),body);
-      if (room==="forum") assert.equal(await panel.locator("input").inputValue(),"Weekend project");
+      await panel.locator(".public-composer textarea:enabled").waitFor();
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),body);
+      if (room==="forum") assert.equal(await panel.locator('input[aria-label="Topic title"]').inputValue(),"Weekend project");
       assert.equal(publicPosts.length,initialCount);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      await panel.locator("button[type=submit]").click();
+      await panel.locator(".public-composer button[type=submit]").click();
       await panel.getByText("Posted publicly.").waitFor();
       if (room==="forum") {
         await panel.getByText("Read full message").click();
@@ -374,20 +391,20 @@ async function exercise(page, mf) {
       const parentId = await panel.locator("li").getAttribute("id");
       const permalink = await panel.getByText("Post link").getAttribute("href");
       assert.equal(new URL(permalink,origin).searchParams.get("thread"),parentId);
-      await panel.locator("textarea").fill("Unfinished room draft");
+      await panel.locator(".public-composer textarea").fill("Unfinished room draft");
       await panel.getByText("Reply",{exact:true}).click();
-      assert.equal(await panel.locator("textarea").inputValue(),"");
-      await panel.locator("textarea").fill("Unfinished reply");
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
+      await panel.locator(".public-composer textarea").fill("Unfinished reply");
       await page.reload();
       await panel.getByText("Reply publicly",{exact:true}).waitFor();
-      assert.equal(await panel.locator("textarea").inputValue(),"Unfinished reply");
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"Unfinished reply");
       assert.equal(publicPosts.length,initialCount+1);
       await panel.getByText("Cancel reply").click();
-      assert.equal(await panel.locator("textarea").inputValue(),"Unfinished room draft");
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"Unfinished room draft");
       await panel.getByText("Reply",{exact:true}).click();
-      assert.equal(await panel.locator("textarea").inputValue(),"Unfinished reply");
-      assert.equal(await panel.locator("input").isVisible(),false);
-      await panel.locator("textarea").fill("See you there");
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"Unfinished reply");
+      assert.equal(await panel.locator('input[aria-label="Topic title"]').isVisible(),false);
+      await panel.locator(".public-composer textarea").fill("See you there");
       // Oracle: the same draft must keep one delivery identity through
       // both kinds of interruption. Refresh must never submit the draft.
       const count = publicPosts.length;
@@ -399,12 +416,12 @@ async function exercise(page, mf) {
       const replies = () => graphPage(mf, {room, thread:parentId});
       assert.deepEqual((await replies()).items, []);
       await panel.getByText("Refresh",{exact:true}).click();
-      await panel.locator("textarea:enabled").waitFor();
-      assert.equal(await panel.locator("textarea").inputValue(), before.text);
+      await panel.locator(".public-composer textarea:enabled").waitFor();
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(), before.text);
       assert.equal(publicPosts.length, count);
       await page.reload();
       await panel.getByText("Delivery unconfirmed. Send again to retry.",{exact:true}).waitFor();
-      assert.equal(await panel.locator("textarea").inputValue(),before.text);
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),before.text);
       assert.equal(publicPosts.length,count);
       const after = await interruptReply(page, panel, "after commit");
       assert.deepEqual(after, before);
@@ -415,7 +432,7 @@ async function exercise(page, mf) {
       assert.equal(publicPosts.length, count + 1);
       await page.reload();
       await panel.getByText("Delivery unconfirmed. Send again to retry.",{exact:true}).waitFor();
-      assert.equal(await panel.locator("textarea").inputValue(),before.text);
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),before.text);
       assert.equal(publicPosts.length,count+1);
       await panel.getByText("Reply publicly").click();
       await panel.getByText("Posted publicly.", {exact:true}).waitFor();
@@ -434,7 +451,7 @@ async function exercise(page, mf) {
         await panel.getByRole("button",{name:"Topics",exact:true}).click();
         await panel.getByText("View replies").waitFor();
         assert.equal(await panel.locator("li").count(),1);
-        assert.equal(await panel.locator("textarea").inputValue(),"Unfinished room draft");
+        assert.equal(await panel.locator(".public-composer textarea").inputValue(),"Unfinished room draft");
         await panel.getByText("All posts").click();
         await panel.getByText("See you there").waitFor();
         assert.equal(await panel.locator("li").count(),2);
@@ -443,7 +460,7 @@ async function exercise(page, mf) {
       await page.goto(origin+permalink);
       await panel.getByText("See you there").waitFor();
       assert.equal(await panel.locator("li").first().getAttribute("id"),parentId);
-      assert.equal(await panel.locator("textarea").inputValue(),"");
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
       assert.equal(await panel.locator("li").count(),2);
       await panel.getByTitle("Go to original message").click();
       assert.ok(await panel.locator("li").first().evaluate(el=>el.matches(":focus")));
@@ -458,7 +475,7 @@ async function exercise(page, mf) {
     for (const app of ["vault","obsidian"]) {
       await page.goto(social+app+"&room=weekly");
       await page.locator("body[data-state=ready]").waitFor();
-      assert.equal(await page.locator("[data-public-room] textarea").count(),0);
+      assert.equal(await page.locator("[data-public-room] .public-composer textarea").count(),0);
     }
 
     // Oracle: inserting an opening deal never publishes the game, moves or
@@ -468,15 +485,15 @@ async function exercise(page, mf) {
     await page.click('#keys [data-key="x"]');
     const roll = await page.textContent("#records");
     const discussion = page.locator("[data-public-room]");
-    await discussion.locator("summary").click();
-    await discussion.locator("textarea").fill("Try this roll");
+    await discussion.locator("summary").first().click();
+    await discussion.locator(".public-composer textarea").fill("Try this roll");
     const insert = discussion.getByRole("button",{name:"Insert starting deal"});
     await insert.click();
     const text = "Try this roll\n"+deal;
     await page.waitForFunction(expected =>
-      document.querySelector("[data-public-room]").shadowRoot.querySelector("textarea").value===expected,text);
+      document.querySelector("[data-public-room]").shadowRoot.querySelector(".public-composer textarea").value===expected,text);
     assert.equal(publicPosts.length,6);
-    await discussion.locator("button[type=submit]").click();
+    await discussion.locator(".public-composer button[type=submit]").click();
     await discussion.getByText("Posted publicly.").waitFor();
     assert.equal(publicPosts.at(-1).room,"weekly");
     assert.equal(publicPosts.at(-1).text,text);
@@ -499,10 +516,10 @@ async function exercise(page, mf) {
     try {
       await draftTab.goto(social+"phpbb");
       const room = draftTab.locator("[data-public-room][data-primary]");
-      await room.locator("input").fill("Private draft title");
-      await room.locator("textarea").fill("Unfinished topic");
+      await room.locator('input[aria-label="Topic title"]').fill("Private draft title");
+      await room.locator(".public-composer textarea").fill("Unfinished topic");
       await room.getByText("Reply", {exact:true}).click();
-      await room.locator("textarea").fill("Unfinished reply");
+      await room.locator(".public-composer textarea").fill("Unfinished reply");
       await page.goto(home);
       await page.bringToFront();
       await signedIn(true);
@@ -511,22 +528,22 @@ async function exercise(page, mf) {
       await room.getByText("Refresh", {exact:true}).click();
       await room.getByText("Sign in at Launchpad to post").waitFor();
       await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
-      assert.equal(await room.locator("textarea").isVisible(),false);
+      assert.equal(await room.locator(".public-composer textarea").isVisible(),false);
       assert.equal(await room.getByRole("button",{name:"Reply",exact:true}).count(),0);
       await room.getByText("Read full message").click();
       await room.getByText("Weekend project").waitFor();
-      assert.equal(await room.locator("textarea").inputValue(), "");
-      assert.equal(await room.locator("input").inputValue(), "");
+      assert.equal(await room.locator(".public-composer textarea").inputValue(), "");
+      assert.equal(await room.locator('input[aria-label="Topic title"]').inputValue(), "");
       await page.bringToFront();
       await page.click("#account");
       await page.click("#login");
       await signedIn(true);
       await room.getByText("Refresh", {exact:true}).click();
-      await room.locator("input:visible").waitFor();
-      assert.equal(await room.locator("textarea").inputValue(), "");
-      assert.equal(await room.locator("input").inputValue(), "");
+      await room.locator('input[aria-label="Topic title"]:visible').waitFor();
+      assert.equal(await room.locator(".public-composer textarea").inputValue(), "");
+      assert.equal(await room.locator('input[aria-label="Topic title"]').inputValue(), "");
       await room.getByText("Reply", {exact:true}).click();
-      assert.equal(await room.locator("textarea").inputValue(), "");
+      assert.equal(await room.locator(".public-composer textarea").inputValue(), "");
       const records = await graphPage(mf, {room:"forum"});
       assert.equal(records.items.length, 2);
       console.log("Verified interrupted replies, exact paging and draft reset on account change");
@@ -547,7 +564,7 @@ async function exercise(page, mf) {
       const original = await author.elementHandle();
       assert.equal(await author.textContent(),"You");
       await reply.click();
-      await room.locator("textarea").fill("Parked reply");
+      await room.locator(".public-composer textarea").fill("Parked reply");
       await room.getByText("Cancel reply").click();
       const poll = async () => {
         await chatTab.bringToFront();
@@ -582,7 +599,7 @@ async function exercise(page, mf) {
       await reply.click();
       assert.ok(await original.evaluate(node => node.isConnected));
       assert.equal(await author.textContent(),"You");
-      assert.equal(await room.locator("textarea").inputValue(),"");
+      assert.equal(await room.locator(".public-composer textarea").inputValue(),"");
       assert.equal((await graphPage(mf,{room:"weekly"})).items.length,1);
       console.log("Verified empty chat polls refresh authors, reply controls and parked drafts");
     } finally {

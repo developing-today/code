@@ -50,8 +50,9 @@ ASCII letters, numbers, underscores or hyphens and start with a letter or digit.
 Choose **Topics** for original forum posts and **All posts** for recent activity.
 **View replies** opens a post with its direct children. Follow a reply to open
 a nested conversation. **Post link** opens a shareable room and post URL.
-Drafts stay in memory in the current tab, separated by reply target. Closing
-or reloading the page discards them. The [Games directory](https://id-launchpad.developing-today.workers.dev/try/store/?category=games)
+Unsent text stays on the device under the author, room and reply target.
+Reopening a draft never posts it. If a response was lost, retry the unchanged
+post to reuse the same request ID. The [Games directory](https://id-launchpad.developing-today.workers.dev/try/store/?category=games)
 also accepts a search term such as `&q=cloud`.
 
 The player uses the app ID by default and the platform examples use their
@@ -59,6 +60,27 @@ profile ID. Explicit peer, iroh, DNS, server or graph targets disable the
 hosted fallback. These need their own transport in the native host. The
 offline edition and private Explorer do not mount the public reader.
 For native use see the [portable client](../id/scripts/graph/README.md).
+
+### Linked conversations
+
+Open **Discuss a link or object** in the public panel and enter a URL, an
+`id:` reference or a published object ID. Connections also offers **Discuss
+this object** after a successful fetch or publication. Anyone can read the
+full address you post. Remove private parameters before sharing.
+
+- **Read as forum** and **Read as chat** switch views of the same target.
+- **Quote in forum** starts a topic citing a public post. **Quoted in Forum**
+  takes you back from the comment to the topics that cite it.
+- **Add category or image** accepts a category and an uploaded PNG or JPEG
+  or an existing public image ID. **Filter posts** narrows the timeline.
+- **Groups** has its own composer and membership list. The host and all
+  current members, including new members, can read prior messages. Group
+  text and replies stay out of the public graph.
+
+Native ID offers signed discussions at `/talk/threads?group=HEX`. Treat
+signed native messages as public to peers that sync the event log.
+See the [app integration guide](../../doc/2026-12-13T00-15-00Z_feature_linked_discussions/2026-12-13T00-15-00Z_feature_linked_discussions.md)
+for the shared target format, membership rules and verification steps.
 
 ### Read API
 
@@ -75,6 +97,10 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 | Query                                            | Result                                                                                   |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | `?room=chat`, `?room=forum`, `?room=connections` | Public posts or collection cards with publisher ID and time                              |
+| `?room=links&target=ID&details=1`                | Object discussion with quote, image and category details. URL-encode the target.          |
+| `?room=forum&quoting=ID`                         | Forum posts that quote this public post                                                   |
+| `?room=links&images=1&category=maps`             | Posts matching both filters                                                               |
+| `?image=FILE_ID`                                 | Same-origin PNG or JPEG preview                                                          |
 | `?room=forum&topics=1`                           | Top-level posts only                                                                      |
 | `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`              |
 | `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                         |
@@ -90,6 +116,8 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 
 Same-origin POST with a Launchpad session accepts JSON containing `room`,
 `text`, a unique `nonce` (use a UUID) and optional `replyTo` in the same room.
+Use `target`, `category`, `quote`, `image` or `imageData` for linked posts.
+Include the expected `viewer` from a room read to detect a changed account.
 Retry the identical request to get the same ID. Reply links point from child
 to parent. POST binary `application/octet-stream` packs to `?room=connections`.
 The server returns `{id}`. Reference packs include labels, annotations,
@@ -117,7 +145,7 @@ for private tenants, replication, recovery and Turso tradeoffs.
 
 [Open your account](https://id-launchpad.developing-today.workers.dev/try/store/?account=1)
 in the browser you use for Launchpad. Android opens the same site for
-signed actions. The public store, graph, Forum, Chat and Realms resolve the
+signed actions. The public store, graph, Forums, Chat and Realms resolve the
 same active publisher. The Access-protected Explorer has its own accounts.
 
 Choose **Linked IDs**, then **Link another ID**. Prove the original ID,
@@ -162,16 +190,35 @@ alias changes. **Updates** flags a change of version or package digest since
 the last save. **Mark reviewed** records the current release without running
 or downloading it. **My releases** includes group listings you can update.
 
-Open Chat or Forum in the public store, enter a room name and choose **Join
-room**. **Copy room link** shares the store listing and room together. Room
-names are public. Returning from a directory launch restores the old search,
-category and scroll position. On supported games and apps, Save and Restore
-use local browser storage. Those checkpoints are shared by users of the
-browser profile and are never uploaded to the library or the public graph.
-Use **Forget save** to remove a local checkpoint. Apps that support portable files
-show **Save & move** instead. Both types appear in **Saved in this browser**
-in the directory. The directory also recognizes Midway slot keys without
-reading the contents of the saves.
+Open [Chat](https://id-launchpad.developing-today.workers.dev/try/player/?app=chat)
+or [Forums](https://id-launchpad.developing-today.workers.dev/try/player/?app=forums).
+Read without signing in. Choose **Change room** to open another public room.
+A private group has a separate membership and composer. **On this device**
+opens the local workspace. Local entries are never posted automatically.
+
+### Where your work goes
+
+- The player reopens your latest device session by app ID. The same data
+  is visible to anyone using the browser profile, even after sign-out.
+  **Library → On this device** finds local work by storage key. Clearing site
+  data or leaving a private browsing session can remove it.
+- An ordinary edit saves immediately. Timed games checkpoint periodically
+  and on page hide. Real-time games reopen paused. Timers check overdue
+  alarms on return. A live peer game stays separate from the solo save.
+  Named deals and explicit destinations have separate automatic slots.
+- **Backups & recovery** downloads or reopens an unencrypted session.
+  Finish any drafts first. A version mismatch or invalid snapshot protects
+  the old copy. Download the original before starting over. If another tab
+  changed the save, download your open work before reloading.
+- To move between devices, sign in to the same Launchpad ID and choose
+  **Check account**, then **Back up** on the first device. Use **Check account**
+  and **Restore backup** on the second. Each app has one private copy per ID
+  up to 768 KiB. Explicit destinations and offline editions skip account
+  backup. This is server-side access control, without end-to-end encryption.
+- **Start over** removes automatic recovery for this app and its local editor
+  drafts after confirmation. Separate checkpoints, public posts, private
+  account backups and Midway slots stay intact. **Remove backup** deletes
+  only the account copy. **Forget save** deletes only the manual checkpoint.
 
 ### Working with lists and linked notes
 
@@ -180,12 +227,13 @@ enter a task and tap **Add task**. A blank ID generates a unique one. Tap
 the checkbox to update progress. **Edit** exposes the title, ordering
 and delete controls. Search works inside the selected completion filter.
 
-In [Obsidian Vault](https://id-launchpad.developing-today.workers.dev/try/player/?app=obsidian),
+In [Vault](https://id-launchpad.developing-today.workers.dev/try/player/?app=vault),
 save a note containing `[[Trip]]` and tap **Trip** to start a linked note.
 Save the new note to follow its backlink. The Markdown download holds
-one note. Use **Save & move** for the saved notes and links in the
-whole vault. Finish editing before exporting or leaving the player.
-Drafts stay in the open tab.
+one note. Use **Manual checkpoint & app files** for the saved notes and links in the
+whole vault. Vault also opens Markdown and text files as drafts. Save a
+draft to include it in a backup. Checklist and Vault keep unfinished edits
+on this device separately from the saved contents.
 
 ### Playing on a shared screen
 
@@ -246,13 +294,13 @@ starts with one gap. Stitch, then walk east three times. Use **Next sky**
 to explore both lanes. The forecast shows when lightning will hit.
 Collect every sunstone and stay within par for three stars in each of
 twelve skies. **Undo** rewinds a move and **Retry** resets the current
-sky. Use **Save & move** to keep the campaign between sessions.
+sky. The campaign reopens at your last move.
 
 [Basalt Borough](https://id-launchpad.developing-today.workers.dev/try/player/?app=basalt-borough)
 starts with two stair projects. Queue each flight, use **Step** to build it,
 then tap the gold gate. Later districts require mining and lighting beacons.
 Each district awards one star plus a second if completed at or below par.
-Retry resets only this district. Use **Save & move** before leaving to
+Retry resets only this district. Use **Manual checkpoint & app files** to
 keep a copy locally or transfer it as a file.
 
 [Midway](https://id-launchpad.developing-today.workers.dev/try/player/?app=midway)
@@ -271,7 +319,7 @@ and other actions still take one press per order.
 
 On public card, dice and casino games, **Insert starting deal** adds
 a replay link to your discussion draft. Only **Post publicly** publishes
-it. A standalone deal URL on its own line in Chat or Forum also shows a
+it. A standalone deal URL on its own line in Chat or Forums also shows a
 play link. The URL identifies the game and initial seed. Moves, private
 copies and peer settings stay out of it. Each player gets a separate
 local game. A shared seed makes draws reproducible and predictable.
@@ -333,7 +381,7 @@ removes public scores and follow relationships across games while
 leaving local saves intact. The offline edition keeps scores locally.
 
 Use the discussion below a game for public conversation, or open Chat
-and Forum for room messages and threaded replies. Sending a challenge
+and Forums for room messages and threaded replies. Sending a challenge
 does not start a shared live game.
 
 The release build reads every packaged ID app manifest. It fails if a
@@ -483,7 +531,7 @@ node test/everyday-hosts.mjs
 node test/everyday-boundaries.mjs
 ```
 
-Calculator inputs start in memory. **Save here** keeps one copy per app
+Calculator inputs and pinned comparisons reopen in this browser. **Save here** keeps one copy per app
 in this browser profile. **Forget saved** removes the saved version, leaving
 the open form alone. **Download file** saves editable inputs as plain JSON.
 Use **Open file** on another device to calculate again. Opening valid inputs
@@ -492,7 +540,7 @@ Clearing browser storage can remove saved inputs. Keep a downloaded copy
 for anything important. The tools never upload your inputs or backups.
 
 In [Launchpad](https://id-launchpad.developing-today.workers.dev/try/store/),
-open **Checklist**, add a task and choose **Save & move**. Save one copy here,
+open **Checklist**, add a task and choose **Manual checkpoint & app files**. Save one copy here,
 download a file, or send a file through the device share sheet where supported.
 Choose **All apps → Saved in this browser** to find local app and calculator
 copies. The directory checks storage keys only. The **Library** tab holds

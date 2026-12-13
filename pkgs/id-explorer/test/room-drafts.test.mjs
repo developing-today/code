@@ -81,3 +81,21 @@ test("malformed saved values are ignored and unavailable storage retains live ed
   assert.equal(drafts.clear(),true);
   assert.equal(drafts.read(reply),undefined);
 });
+
+test("image drafts remember the requirement and category but never the file or its name", () => {
+  const disk = storage(), tab = storage();
+  const open = target => roomDrafts("alice",["links",target],true,()=>disk,()=>tab);
+  const draft = open("first");
+  const imageHash="9".repeat(64);
+  draft.write(null,"Photo","Topic","abcde12345_-",{
+    category:"garden",needsImage:true,imageHash,file:{name:"private.png"},imageData:"secret pixels",
+  });
+  assert.doesNotMatch(disk.getItem(disk.key(0)),/private|secret|png/);
+  assert.equal(open("second").read(),undefined);
+  const restored = open("first");
+  assert.deepEqual(restored.read(),{
+    text:"Photo",title:"Topic",nonce:"abcde12345_-",saved:true,category:"garden",needsImage:true,imageHash,
+  });
+  restored.write(null,"","");
+  assert.equal(open("first").read(),undefined);
+});

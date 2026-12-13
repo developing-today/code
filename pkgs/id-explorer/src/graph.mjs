@@ -1,6 +1,8 @@
 // Public-only graph. A descriptor ID never encodes where its bytes live.
 // Access to the release bucket, Explorer and arbitrary URLs is intentionally absent.
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
+import { normalizeTarget, normalizeCategory } from "../community/discussion.mjs";
+import { decodeRaster, rasterType, MAX_IMAGE } from "./graph-media.mjs";
 
 const utf8 = new TextEncoder();
 const INLINE = 4096, MAX_PACK = 8 << 20, MAX_OBJECTS = 250;
@@ -33,6 +35,11 @@ function number(value,max) {
   return n;
 }
 
+function normalized(parse,value) {
+  try { return parse(value); }
+  catch { throw new Problem("Invalid discussion link or category",400); }
+}
+
 // DDL is idempotent. Memoize successful initialization only within this isolate.
 const ready = new WeakSet();
 async function init(db) {
@@ -52,6 +59,14 @@ async function init(db) {
     "CREATE INDEX IF NOT EXISTS timeline ON events(room,seq)",
     "CREATE INDEX IF NOT EXISTS room_replies ON events(room,reply,seq)",
     "CREATE INDEX IF NOT EXISTS event_object ON events(id,seq)",
+    // Optional extension keyed by the authoritative event. Old rows need
+    // no rewrite, and importing pack links can never manufacture a post.
+    `CREATE TABLE IF NOT EXISTS post_context(
+      seq INTEGER PRIMARY KEY, target TEXT, category TEXT, quote_id TEXT, image TEXT, preview TEXT)`,
+    "CREATE INDEX IF NOT EXISTS by_target ON post_context(target,seq) WHERE target IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS by_category ON post_context(category,seq) WHERE category IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS by_quote ON post_context(quote_id,seq) WHERE quote_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS with_image ON post_context(seq) WHERE image IS NOT NULL",
     "CREATE TABLE IF NOT EXISTS members(root TEXT, member TEXT, PRIMARY KEY(root,member)) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS containing ON members(member,root)",
   ].map(sql=>db.prepare(sql)));
@@ -83,16 +98,74 @@ async function loadBlob(bucket,obj,row) {
   return bytes;
 }
 
+async function publicRaster(db,bucket,file) {
+  const row=await db.prepare(`SELECT o.body,b.size,b.data FROM objects o
+    JOIN blobs b ON b.hash=o.hash WHERE o.id=?`).bind(file).first();
+  check(row,"Image not found",404);
+  const obj=JSON.parse(row.body);
+  check(obj.format==="bytes" && obj.size<=MAX_IMAGE,"Use a PNG or JPEG file up to 512 KiB",415);
+  const bytes=await loadBlob(bucket,obj,row), type=rasterType(bytes);
+  check(type,"Invalid or oversized raster",415);
+  return {bytes,type};
+}
+
+async function contextFor(db,bucket,msg,channel,reply,add,blobs) {
+  let target=msg.target==null?null:normalized(normalizeTarget,msg.target);
+  let category=msg.category==null?null:normalized(normalizeCategory,msg.category);
+  if (reply) {
+    const parent=await db.prepare(`SELECT c.target,c.category FROM events e
+      LEFT JOIN post_context c ON c.seq=e.seq WHERE e.room=? AND e.id=?`).bind(channel,reply).first();
+    check(parent,"Reply target not found in this room",404);
+    check((target===null || target===parent.target) && (category===null || category===parent.category),
+      "A reply must stay on the same link and in the same category",409);
+    target=parent.target;
+    category=parent.category;
+  }
+  const quote=msg.quote==null?null:id(msg.quote);
+  if (quote) check(await db.prepare("SELECT 1 FROM events WHERE id=?").bind(quote).first(),
+    "Quoted public post not found",404);
+
+  function file(bytes,label,format) {
+    const hash=digest(bytes);
+    blobs.set(hash,bytes);
+    return add({kind:"file",format,hash,size:bytes.length,label,sources:[]});
+  }
+  let subject=target;
+  if (target?.startsWith("content/")) {
+    check(await db.prepare("SELECT 1 FROM objects WHERE id=?").bind(id(target)).first(),
+      "Public graph object not found",404);
+  } else if (target) {
+    // Every spelling of the same normalized URL shares one graph node.
+    // Persist the reference as plain text. The Worker never resolves it.
+    subject=file(utf8.encode(target),"Discussion target","text");
+  }
+
+  let image=msg.image==null?null:id(msg.image);
+  if (msg.imageData!=null) {
+    check(!image,"Choose an image ID or an upload");
+    const bytes=decodeRaster(msg.imageData);
+    check(bytes,"Use a static PNG or JPEG up to 512 KiB, 4096 per side and 12 MP",415);
+    image=file(bytes,"Discussion image","bytes");
+  } else if (image) await publicRaster(db,bucket,image);
+
+  return {target,category,quote,image,subject};
+}
+
 async function publish(request,db,bucket,actor,url) {
   const type = request.headers.get("content-type")?.split(";")[0];
   const isPack=type==="application/octet-stream";
   check(isPack || type==="application/json","Expected a graph pack or JSON",415);
   const length=Number(request.headers.get("content-length"));
-  check(length>0 && length<=(isPack?MAX_PACK:200000),"Missing or excessive request size",413);
+  check(length>0 && length<=(isPack?MAX_PACK:900000),"Missing or excessive request size",413);
   const bytes=new Uint8Array(await request.arrayBuffer());
   check(bytes.length===length,"Length mismatch");
   const created=Date.now(), batch=[];
-  let root, channel, reply=null, blobs;
+  let root, channel, reply=null, blobs, context;
+  function add(obj) {
+    const oid=descriptor(obj);
+    addObject(db,batch,oid,obj,actor,created);
+    return oid;
+  }
   if (isPack) {
     channel=room(url.searchParams.get("room"));
     check(channel==="connections","Use the connections room for graph packs");
@@ -111,32 +184,40 @@ async function publish(request,db,bucket,actor,url) {
     let msg;
     try { msg=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)); }
     catch { throw new Problem("Invalid JSON",400); }
-    check(msg && typeof msg==="object" && Object.keys(msg).every(k=>["room","text","replyTo","nonce"].includes(k)),
+    const fields=["room","text","replyTo","nonce","target","category","quote","image","imageData","viewer"];
+    check(msg && typeof msg==="object" && !Array.isArray(msg) && Object.keys(msg).every(k=>fields.includes(k)),
       "Expected a public message");
+    check(!Object.hasOwn(msg,"viewer") || msg.viewer===actor,"Account changed. Refresh before posting.",409);
     channel=room(msg.room);
     check(channel!=="connections","Use a graph pack for Connections");
     check(typeof msg.nonce==="string" && /^[a-zA-Z0-9_-]{12,80}$/.test(msg.nonce),"Supply a unique message nonce");
     check(typeof msg.text==="string" && msg.text.trim() && !/[\ud800-\udfff]/u.test(msg.text),"Expected non-empty UTF-8 text");
     const content=utf8.encode(msg.text);
     check(content.length<=32768,"Message exceeds 32 KiB",413);
-    if (msg.replyTo!=null) {
-      reply=id(msg.replyTo);
-      check(await db.prepare("SELECT 1 FROM events WHERE room=? AND id=?").bind(channel,reply).first(),
-        "Reply target not found in this room",404);
+    reply=msg.replyTo==null?null:id(msg.replyTo);
+    blobs=new Map();
+    const {target,category,quote,image,subject}=await contextFor(db,bucket,msg,channel,reply,add,blobs);
+    const rich=!!(target || category || quote || image);
+    // Preserve every legacy ID, but commit rich messages to the entire
+    // normalized context, including the image descriptor (not upload form).
+    const suffix=rich?"/context/"+digest(utf8.encode(JSON.stringify([target,category,quote,image]))):"";
+    const hash=digest(content);
+    root=add({kind:"file",format:"text",hash,size:content.length,label:channel+" / "+msg.nonce,
+      sources:["id:public/"+actor+"/"+channel+"/"+msg.nonce+(reply?"/"+reply:"")+suffix]});
+    blobs.set(hash,content);
+    for (const [relation,to] of Object.entries({reply,comment:subject,quote,image})) {
+      if (to) add({kind:"link",from:root,to,relation,note:""});
     }
-    const obj={kind:"file",format:"text",hash:digest(content),size:content.length,
-      label:channel+" / "+msg.nonce,sources:["id:public/"+actor+"/"+channel+"/"+msg.nonce+(reply?"/"+reply:"")]};
-    root=descriptor(obj);
-    addObject(db,batch,root,obj,actor,created);
-    if (reply) {
-      const link={kind:"link",from:root,to:reply,relation:"reply",note:""};
-      addObject(db,batch,descriptor(link),link,actor,created);
-    }
-    blobs=new Map([[obj.hash,content]]);
+    if (category) add({kind:"property",subject:root,key:"category",value:category});
+    // A quote of a long post should not trigger one R2 read per card.
+    if (rich || content.length>INLINE) context=[target,category,quote,image,
+      content.length>INLINE?preview(msg.text):null];
   }
   await saveBlobs(db,bucket,batch,blobs);
   batch.push(db.prepare(`INSERT INTO events(room,id,actor,created,reply) VALUES(?,?,?,?,?)
     ON CONFLICT(room,id,actor) DO NOTHING`).bind(channel,root,actor,created,reply));
+  if (context) batch.push(db.prepare(`INSERT OR IGNORE INTO post_context(seq,target,category,quote_id,image,preview)
+    SELECT seq,?,?,?,?,? FROM events WHERE room=? AND id=? AND actor=?`).bind(...context,channel,root,actor));
   await db.batch(batch);
   return json({id:root});
 }
@@ -163,35 +244,81 @@ async function download(db,bucket,root,full) {
   return binary(pack(graph,true));
 }
 
+function preview(text) {
+  const chars=Array.from(text);
+  return chars.length>320?chars.slice(0,320).join("")+"…":text;
+}
+
+function inlineText(object,data,size) {
+  if (object.format==="text" && data!=null && size===object.size) {
+    const bytes=new Uint8Array(data);
+    if (digest(bytes)===object.hash) return new TextDecoder("utf-8",{ignoreBOM:true}).decode(bytes);
+  }
+}
+
 function item(row) {
   const {seq,id,actor,created,reply,body}=row, object=JSON.parse(body);
   const result={seq,id,actor,created,object};
   if (reply) result.replyTo=reply;
   if (row.children!=null) result.hasReplies=!!row.children;
-  if (object.format==="text" && row.data!=null && row.size===object.size) {
-    const bytes=new Uint8Array(row.data);
-    if (digest(bytes)===object.hash) result.text=new TextDecoder("utf-8",{ignoreBOM:true}).decode(bytes);
+  const text=inlineText(object,row.data,row.size);
+  if (text!=null) result.text=text;
+  for (const field of ["room","target","category","image"]) {
+    if (row[field]!=null) result[field]=row[field];
+  }
+  if (row.in_forum) result.hasForumQuotes=true;
+  if (row.quote_id && row.qactor) {
+    result.quote=row.quote_id;
+    const quoted={id:row.quote_id,room:row.qroom,actor:row.qactor};
+    if (row.qtarget) quoted.target=row.qtarget;
+    const source=row.qpreview ?? inlineText(JSON.parse(row.qbody),row.qdata,row.qsize);
+    if (source!=null) quoted.text=preview(source);
+    result.quoted=quoted;
   }
   return result;
 }
 
+// Rich metadata is opt-in so strict graph clients can keep verifying their
+// original item schema. For a pack published more than once, attribute its
+// first publication. A quote never expands a quote of its own.
+const detailFields=`,e.room,c.target,c.category,c.image,c.quote_id,
+    EXISTS(SELECT 1 FROM post_context ref JOIN events f ON f.seq=ref.seq
+      WHERE ref.quote_id=e.id AND f.room='forum') AS in_forum,
+    q.room AS qroom,q.actor AS qactor,qc.target AS qtarget,qc.preview AS qpreview,
+    qo.body AS qbody,qb.data AS qdata,qb.size AS qsize`;
+const quoteJoins=`
+  LEFT JOIN events q ON q.seq=(SELECT seq FROM events WHERE id=c.quote_id ORDER BY seq LIMIT 1)
+  LEFT JOIN post_context qc ON qc.seq=q.seq
+  LEFT JOIN objects qo ON qo.id=q.id
+  LEFT JOIN blobs qb ON qb.hash=qo.hash`;
+
 // The room event (not a raw object or link) is the authority for membership.
 // Only direct children are fetched. Opening a nested reply costs one page,
 // independent of the depth or age of the conversation.
-const roomRows = `SELECT e.*,o.body,b.data,b.size,
-    EXISTS(SELECT 1 FROM events c WHERE c.room=e.room AND c.reply=e.id) AS children
+function roomRows(details,filtered) {
+  const context=filtered?" JOIN post_context c ON c.seq=e.seq":
+    details?" LEFT JOIN post_context c ON c.seq=e.seq":"";
+  return `SELECT e.seq,e.id,e.actor,e.created,e.reply,o.body,b.data,b.size,
+    EXISTS(SELECT 1 FROM events child WHERE child.room=e.room AND child.reply=e.id) AS children
+    ${details?detailFields:""}
   FROM events e JOIN objects o ON e.id=o.id
-  LEFT JOIN blobs b ON o.hash=b.hash WHERE e.room=?`;
+  LEFT JOIN blobs b ON o.hash=b.hash${context}${details?quoteJoins:""} WHERE e.room=?`;
+}
 
 async function read(db,bucket,p,viewer) {
-  const modes=["pack","blob","id","node","hash","room","subject","member"].filter(k=>p.has(k));
+  const keys=["pack","blob","image","id","node","hash","room","subject","member"];
+  const modes=keys.filter(k=>p.has(k));
   check(modes.length<=1,"Choose one graph query");
   const mode=modes[0]??"room";
-  for (const key of ["room","topics","thread","before","after","limit"]) {
+  for (const key of [...keys,"topics","thread","before","after","limit","target","category","images","details","quoting"]) {
     check(p.getAll(key).length<=1,"Duplicate page parameter");
   }
   const topics=p.has("topics"), thread=p.has("thread"), newer=p.has("after");
-  check(mode==="room" || !(topics || thread || newer),"Expected a room query");
+  const filtered=p.has("target") || p.has("category") || p.has("images") || p.has("quoting"), details=p.has("details");
+  check(mode==="room" || !(topics || thread || newer || filtered),"Expected a room query");
+  check(!(p.has("quoting") && thread),"Choose quoting or thread");
+  check(!p.has("images") || p.get("images")==="1","Expected images=1");
+  check(!details || (p.get("details")==="1" && (mode==="id" || mode==="room")),"Expected details=1 on a room or object");
   check(!topics || (!thread && p.get("topics")==="1"),"Choose topics=1 or thread");
   check(!newer || !p.has("before"),"Choose before or after");
   const query=mode==="room"?room(p.get("room")??"general"):id(p.get(mode));
@@ -199,10 +326,20 @@ async function read(db,bucket,p,viewer) {
     check(["0","1",null].includes(p.get("full")),"Choose full=0 or full=1");
     return download(db,bucket,query,p.get("full")==="1");
   }
+  if (mode==="image") {
+    const {bytes,type}=await publicRaster(db,bucket,query);
+    return new Response(bytes,{headers:{...common,"content-type":type,
+      "cross-origin-resource-policy":"same-origin","content-security-policy":"default-src 'none'; sandbox"}});
+  }
   if (mode==="blob" || mode==="id") {
-    const row=await db.prepare(`SELECT o.*,b.data,b.size,
-      (SELECT reply FROM events WHERE id=o.id ORDER BY seq LIMIT 1) AS reply
-      FROM objects o LEFT JOIN blobs b ON o.hash=b.hash WHERE o.id=?`).bind(query).first();
+    // An imported descriptor might predate the user's actual post. Use
+    // the publisher and timestamp from events for any signed publication.
+    const row=await db.prepare(`SELECT o.seq,o.id,o.body,b.data,b.size,e.reply,
+      COALESCE(e.actor,o.actor) AS actor,COALESCE(e.created,o.created) AS created
+      ${details?detailFields:""}
+      FROM objects o LEFT JOIN blobs b ON o.hash=b.hash
+      LEFT JOIN events e ON e.seq=(SELECT seq FROM events WHERE id=o.id ORDER BY seq LIMIT 1)
+      ${details?"LEFT JOIN post_context c ON c.seq=e.seq"+quoteJoins:""} WHERE o.id=?`).bind(query).first();
     check(row,"Unknown graph object",404);
     if (mode==="id") return json(item(row));
     const obj=JSON.parse(row.body);
@@ -213,11 +350,21 @@ async function read(db,bucket,p,viewer) {
   const before=number(p.get("before")??String(Number.MAX_SAFE_INTEGER),Number.MAX_SAFE_INTEGER);
   let statement, parent;
   if (mode==="room") {
-    let sql=roomRows;
+    let sql=roomRows(details,filtered);
     const args=[query];
+    for (const [name,parse] of [["target",normalizeTarget],["category",normalizeCategory]]) {
+      if (!p.has(name)) continue;
+      sql+=" AND c."+name+"=?";
+      args.push(normalized(parse,p.get(name)));
+    }
+    if (p.has("quoting")) {
+      sql+=" AND c.quote_id=?";
+      args.push(id(p.get("quoting")));
+    }
     if (thread) {
       const target=id(p.get("thread"));
-      const row=await db.prepare(roomRows+" AND e.id=? LIMIT 1").bind(query,target).first();
+      const original=p.has("images") && !p.has("target") && !p.has("category")?roomRows(details,false):sql;
+      const row=await db.prepare(original+" AND e.id=? LIMIT 1").bind(...args,target).first();
       check(row,"Post not found in this room",404);
       parent=item(row);
       sql+=" AND e.reply=?";
@@ -225,6 +372,8 @@ async function read(db,bucket,p,viewer) {
     } else if (topics) {
       sql+=" AND e.reply IS NULL";
     }
+    // Keep the original post visible even when only replies have images.
+    if (p.has("images")) sql+=" AND c.image IS NOT NULL";
     sql+=newer ? " AND e.seq>? ORDER BY e.seq ASC LIMIT ?" : " AND e.seq<? ORDER BY e.seq DESC LIMIT ?";
     statement=db.prepare(sql).bind(...args,newer?number(p.get("after"),Number.MAX_SAFE_INTEGER):before,limit+1);
   } else {
@@ -259,7 +408,7 @@ export async function graphResponse(request,env,actor=null,admit=null) {
     await init(env.GRAPH);
     if (write) return await publish(request,env.GRAPH,env.GRAPH_BLOBS,viewer,url);
     const result = await read(env.GRAPH,env.GRAPH_BLOBS,url.searchParams,viewer);
-    return actor ? result : anonymous(result);
+    return actor || url.searchParams.has("image") ? result : anonymous(result);
   } catch (e) {
     if (e instanceof Problem) return json({error:e.message},e.status);
     console.error("Public graph storage operation failed",e.name);
