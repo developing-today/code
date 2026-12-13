@@ -174,10 +174,11 @@ func readDir(dir string, opt Options, explicit bool) (Resolved, error) {
 				if entryInfo.Mode()&fs.ModeSymlink != 0 {
 					entryInfo, err = os.Stat(entryPath)
 					if err != nil {
-						if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) {
-							// A dangling link has no regular target to read,
-							// and a link loop can never resolve to one:
-							// neither names a file this walk could read.
+						if !wanted(entryPath, opt.Extensions) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) {
+							// An excluded symlink cannot contribute a file to this
+							// filtered scan, and dangling links or loops cannot
+							// resolve to a regular file. Ignore these targets so an
+							// unrelated path cannot abort the directory walk.
 							continue
 						}
 						return fmt.Errorf("reading %s: %w", entryPath, err)

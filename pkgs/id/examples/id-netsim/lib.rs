@@ -1,6 +1,9 @@
 //! First, isolated slice of ID network simulation (#22018).
 //! Logic-only integer ticks with directed loss windows, fixed latency and
-//! seeded jitter. This does not open sockets or simulate storage or ID peers.
+//! seeded jitter. The separate journal model simulates atomic append recovery.
+//! Neither model opens sockets, touches disk nor runs a real ID peer.
+
+pub mod journal;
 
 const MAX_EVENTS: usize = 4096;
 const MAX_PARTITIONS: usize = 128;

@@ -21,7 +21,7 @@ import { classics } from "./club/classics.mjs";
 import { mountGarden } from "./club/garden.mjs";
 import { installPair } from "./club/pair.mjs";
 import { hasOverride } from "../community/target.mjs";
-import { installHold } from "./hold.mjs";
+import { installHold, installArcade } from "./hold.mjs";
 import { installFlight } from "./club/flight.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
@@ -88,7 +88,7 @@ let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {};
-let pilot;
+let pilot, pilotScreen, arcadeControls;
 let restoring = false;
 let intervals = [];
 const seated = new Set();
@@ -188,6 +188,9 @@ keyPad.addEventListener("touchstart", event => {
 }, {passive:false});
 
 function controls(kind) {
+  // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
+  // listeners and pointer owners before mounting the replacement deck.
+  arcadeControls?.destroy();
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
   $("keys").replaceChildren(...keys.map((key,i)=>{
     const b = document.createElement("button");
@@ -247,8 +250,14 @@ function controls(kind) {
       studio.textContent="Draw a pilot";
       const choose=document.createElement("button");
       choose.textContent="Customize pilot";
+      const saved=document.createElement("button");
+      saved.textContent="My sprites";
+      saved.id="mySprites";
+      saved.disabled=true;
+      saved.onclick=()=>skinPicker?.open("device");
+      saved.setAttribute("aria-haspopup","dialog");
       choose.className="primary";
-      $("keys").prepend(choose);
+      $("keys").prepend(saved,choose);
       $("keys").append(studio);
       const revision=new URL(location.href).searchParams.get("sprite");
       skinPicker?.destroy();
@@ -267,16 +276,28 @@ function controls(kind) {
       choose.disabled=true;
       (async()=>{
         const url=new URL("/try/sprites/pilot.mjs",location.href);
-        const {referenceSprite,mountPicker,pilotPatch,sharedPilot}=await import(url.href);
+        const {referenceSprite,mountPicker,pilotPatch,sharedPilot,localPilot,pilotPacks}=await import(url.href);
         if (!choose.isConnected) return;
         skinPicker=mountPicker(choose,{
           base:"hero/pilot",key:"pacifism/pilot",label:"pilot",prepare:pilotPatch,
+          adaptDevice:localPilot,packs:pilotPacks,
           apply,reference:referenceSprite,notify,
           onOpen(){ pilotChoice++;cancelHold();pausedBefore=paused;paused=true;syncClocks(); },
           onClose(){ paused=pausedBefore;syncClocks(); },
         });
-        choose.disabled=false;
+        choose.disabled=saved.disabled=false;
         if (!first || generation!==pilotChoice || restoring) return;
+        if (!revision && (location.hash==="#localSprite" || location.hash==="#pack")) {
+          const source=location.hash==="#pack"?"pack":"device";
+          let query="";
+          try {
+            query=sessionStorage.getItem("id.studio.pilot.v1")||"";
+            sessionStorage.removeItem("id.studio.pilot.v1");
+            history.replaceState(history.state,"",location.pathname+location.search);
+          } catch {}
+          skinPicker.open(source,query);
+          return;
+        }
         if (!revision) {
           if (!JSON.parse(app.snapshot()).skin_patch) await skinPicker.restore();
           return;
@@ -289,7 +310,7 @@ function controls(kind) {
         } catch {
           if (pilotChoice===generation) notify("Shared pilot unavailable or incompatible. Choose an eight-frame 24 × 24 hero.");
         }
-      })().catch(()=>{choose.hidden=true;notify("Pilot gallery unavailable. You can still load a pilot diff.");});
+      })().catch(()=>{choose.hidden=saved.hidden=true;notify("Pilot gallery unavailable. You can still load a pilot diff.");});
     }
   }
   const note = notebook ? "Ctrl/⌘ + Enter runs all cells. Ctrl/⌘ + S saves a named notebook. Save here keeps one separate checkpoint." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
@@ -309,6 +330,28 @@ function controls(kind) {
     $("hint").textContent+=" Before your first move, tap Level to choose difficulty"+
       (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats. B auto is for practice in the terminal.");
   }
+  if (classic) {
+    const active=()=>!restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
+    arcadeControls=installArcade({
+      id,pad:$("keys"),surface,encode,
+      begin(){
+        if (!active()) return false;
+        // Starting the first movement also starts a fresh round. A deliberate
+        // pause remains a pause and preserves the single-step controls.
+        if (awaitingStart) {
+          paused=awaitingStart=false;
+          syncClocks();
+        }
+        return !paused;
+      },
+      active:()=>active() && !paused,
+      send(key,repeating) {
+        if (id==="pacifism") update(()=>app.update(1,key),repeating,true);
+        else input(key,repeating);
+      },
+    });
+    if (arcadeControls) cancelHold=arcadeControls.cancel;
+  }
   $("controls").hidden = false;
   if(id==="light-trails") configureRiders();
 }
@@ -327,14 +370,17 @@ function fail(error) {
   $("status").textContent = "Unable to run this app. " + error.message;
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
-function update(fn,timer=false) {
+function update(fn,timer=false,steering=false) {
   if (restoring || document.body.dataset.state !== "ready") return;
-  try { fn(); paint(); activity?.save(timer); if (!pair?.live) progress?.changed(timer); } catch (error) { fail(error); }
+  try { fn(); paint(false,steering); activity?.save(timer); if (!pair?.live) progress?.changed(timer); } catch (error) { fail(error); }
 }
-function input(text) {
+function input(text,repeating=false) {
   if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
   update(()=>{
-    if (id==="pacifism" && text.toLowerCase()==="c") cyclePilot();
+    if (id==="pacifism") {
+      if (text.toLowerCase()==="c") cyclePilot();
+      if (["r","R","restart","reset"].includes(text)) cancelHold();
+    }
     join();
     if (game) {
       const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
@@ -364,7 +410,7 @@ function input(text) {
         location.assign(appLink(next));
       }
     }
-  });
+  },repeating);
 }
 function presence(event) {
   app.sendHostEvent({cap:"players",event,participant:{id:player,name:"p"+player}});
@@ -557,7 +603,7 @@ function socialControls() {
     }
   }
 }
-function paint(preserve = false) {
+function paint(preserve = false, steering = false) {
   settle();
   if (notebook) {
     if (!preserve) {
@@ -575,25 +621,30 @@ function paint(preserve = false) {
     $("records").textContent=app.recordsRaw();
     return "semantic";
   }
-  if (id==="asteroids" && illustrated) {
-    // The flight simulation exposes its entire scene in records. Draw into
-    // one persistent canvas, avoiding 880 new DOM cells on every clock tick.
-    // The Text toggle still requests the full native guest screen.
+  if ((id==="asteroids" || id==="pacifism") && illustrated) {
+    // These games expose sub-cell positions in records. Reuse the canvas
+    // through every input, including when a finger is being dragged.
     const raw=app.recordsRaw();
     const state=JSON.parse(raw);
-    const art=drawClassic(null,state);
+    if (id==="pacifism") {
+      // Only the 100 ms guest clock and pilot changes affect the portrait.
+      // Steering at 40 Hz never needs the expensive 68 × 22 terminal view.
+      if (!steering || !pilotScreen) pilotScreen=JSON.parse(app.view());
+      if (state.phase==="lost") cancelHold();
+    }
+    const art=drawClassic(pilotScreen || null,state);
     if (art) {
       if (surface.firstElementChild!==art) {
         surface.replaceChildren(art);
         surface.dataset.kind="screen";
         art.removeAttribute("aria-hidden");
         art.setAttribute("role","img");
-        art.setAttribute("aria-label","Rock field. Select Text to read the game board.");
+        art.setAttribute("aria-label",(id==="pacifism" ? "Gate arena." : "Rock field.")+" Select Text to read the game board.");
       }
       $("graphics").hidden=false;
       $("records").textContent=raw;
-      syncClocks();
-      profile?.finished(state.app_result);
+      if (!steering) syncClocks();
+      if (!steering || state.phase==="lost") profile?.finished(state.app_result);
       return "screen";
     }
   }
@@ -1403,11 +1454,11 @@ $("pause").onclick = () => {
   paused = !paused;
   syncClocks();
   activity?.flush();
-  if (pilot) surface.focus({preventScroll:true});
+  if (pilot || classic) surface.focus({preventScroll:true});
 };
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
-  if (pilot) return; // The flight controller handles press, repeat and release.
+  if (pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
   // The vault interprets unstructured key input as a replacement note.
   if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;

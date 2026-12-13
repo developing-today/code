@@ -28,7 +28,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   const store = url.pathname.startsWith("/try/store/");
   const embedded =
     ["/try/", "/try/live/", "/try/sprites/", "/try/reach/", "/try/haven/", "/try/crew/", "/try/signal/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/", "/try/tables/", "/try/realms/"].includes(url.pathname) ||
-    ["/try/realms/expedition", "/try/realms/expedition.html", "/try/realms/hollow", "/try/realms/hollow.html"].includes(url.pathname) ||
+    ["/try/flight/recordings/", "/try/realms/expedition", "/try/realms/expedition.html", "/try/realms/hollow", "/try/realms/hollow.html"].includes(url.pathname) ||
     url.pathname.startsWith("/try/services/") ||
     url.pathname.startsWith("/try/platforms/");
   const result = await assets.fetch(new Request(url, { method: request.method }));
@@ -44,7 +44,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "style-src 'self'",
       // Keep all game pages same-origin. Only an explicitly launched
       // multiplayer worker needs n0's HTTPS latency checks and relay sockets.
-      ...(["/try/player/", "/try/realms/", "/try/reach/", "/try/live/", "/try/sprites/"].includes(url.pathname) ? ["worker-src 'self'"] : []),
+      ...(["/try/player/", "/try/realms/", "/try/reach/", "/try/live/", "/try/sprites/", "/try/flight/"].includes(url.pathname) ? ["worker-src 'self'"] : []),
       ["/try/player/club/iroh-worker.mjs","/try/reach/iroh.mjs"].includes(url.pathname)
         ? "connect-src 'self' " + relayHosts.map((name: string) =>
           "https://" + name + "/ping wss://" + name + "/relay").join(" ")
@@ -67,7 +67,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type", "application/wasm");
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
   const downloads: Record<string,string> = {
-    "/try/driftline.download":"Driftline",
+    "/try/flight.download":"Flight", "/try/driftline.download":"Driftline",
     "/try/hollow.download":"Bell-Hollow",
     "/try/everyday.download":"Everyday", "/try/midway.download":"Midway", "/try/tables.download":"Tables",
     "/try/haven.download":"Sky-Courier", "/try/signal.download":"Signal-Loom", "/try/crew.download":"Crew-Calls",

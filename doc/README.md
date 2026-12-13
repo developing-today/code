@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [PostgreSQL RLS multi-tenant audit](20261213070222_audit_postgresql-rls-multi-tenant/README.md) — #24669 audit: 66 tables, FORCE on none, zero policies, service_role-only access; gaps #24834/#24835/#24838.
 - [Loomdeep · Bell Hollow](2026-12-13T01-05-00Z_design_loomdeep_bell_hollow/2026-12-13T01-05-00Z_design_loomdeep_bell_hollow.md) — town life, mining adventures and persistent progression.
 - [Loomdeep · Guilds and deep camps](2026-12-12T23-05-00Z_design_loomdeep_guilds/2026-12-12T23-05-00Z_design_loomdeep_guilds.md) — shared projects, signal beacons and companion progression.
 
@@ -20,6 +21,7 @@ This page says where each kind of document lives in this repository and how it c
 ## Recent implementation records
 - [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 
+- [Password KDF call-site audit (#23709)](2026-12-12T16-08-42Z_audit_password-kdf-sites/2026-12-12T16-08-42Z_audit_password-kdf-sites.md) — password hashing and passphrase wrapping use Argon2id; HKDF-SHA256 sites derive keys, not password hashes; lane agent-next-25-local.
 - [Graph-native namespace delegation leases (#21508)](2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease/2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease.md) — signed `id.ns.delegation/v1` record, caller-clock renewal and component-prefix authorization contract; consumer-chain admission remains separate; lane oc-code-07.
 - [ID graph namespace binding leases, first slice (#21508)](2026-12-12T07-44-49Z_feature_id_namespace_binding_lease/2026-12-12T07-44-49Z_feature_id_namespace_binding_lease.md) — initial scope and verification plan for signed `id.ns.binding/v1` records; resolver wiring and other namespace record kinds remain open; lane oc-code-07.
 - [Typed-ID equipment lending, first slice (#22588)](2026-12-12T02-24-11Z_feature_typed-id-lending-slice/2026-12-12T02-24-11Z_feature_typed-id-lending-slice.md) — shared synthetic lending core with typed checkout/return on web and terminal; restart, offline conflict and optional hardware criteria stay open.

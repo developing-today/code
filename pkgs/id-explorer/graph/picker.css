@@ -86,6 +86,10 @@ dialog.id-skins::backdrop { background: #060b15c4; backdrop-filter: blur(5px); }
 }
 .id-skins .skin-tabs button { background:transparent;border-color:transparent;color:var(--skin-dim);padding:.5rem .25rem; }
 .id-skins .skin-tabs [aria-pressed=true] { background:#273f55;color:#fff; }
+.id-skins .skin-tabs.with-packs {grid-template-columns:repeat(4,minmax(0,1fr));}
+@media (max-width:32rem) {
+  .id-skins .skin-tabs.with-packs {grid-template-columns:repeat(2,minmax(0,1fr));}
+}
 .id-skins .skin-search { width:100%;font-size:1rem;font-weight:450;background:#0c1828;cursor:text; }
 .id-skins .skin-search::placeholder { color:#a2b2c5; }
 .id-skins .skin-results { overflow:auto;overscroll-behavior:contain;max-height:46vh;max-height:46dvh; }

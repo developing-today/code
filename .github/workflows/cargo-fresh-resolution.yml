@@ -1,0 +1,55 @@
+name: cargo fresh-resolution drift
+
+# #24809: CI builds with --locked, so a committed Cargo.lock can hide
+# downstream SemVer breakage (a yanked release, a tightened bound) until
+# someone bumps the lock by hand. This weekly check re-resolves every
+# workspace that carries a committed Cargo.lock from scratch and fails
+# when the fresh resolution differs from the committed lock, so drift is
+# found by the schedule instead of by a broken bump. Published CLIs are
+# installed with `cargo install --locked` for the same reason (see
+# id-shell-release.yml).
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fresh-resolution:
+    name: "basic: fresh cargo resolution matches committed locks"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Re-resolve each locked workspace and diff against its committed lock
+        run: |
+          set -euo pipefail
+          drift=0
+          for manifest in \
+            pkgs/atlas-search/Cargo.toml \
+            pkgs/fleet/Cargo.toml \
+            pkgs/id/Cargo.toml \
+            pkgs/idp-provider/Cargo.toml \
+            pkgs/note-submission/Cargo.toml \
+            pkgs/web-gen-api-axum/Cargo.toml
+          do
+            dir="$(dirname "$manifest")"
+            tmp="$(mktemp -d)"
+            mkdir -p "$tmp/tree"
+            cp -r "$dir/." "$tmp/tree/"
+            rm -f "$tmp/tree/Cargo.lock"
+            if ! cargo generate-lockfile --manifest-path "$tmp/tree/Cargo.toml"; then
+              echo "::error::fresh resolution failed for $manifest"
+              drift=1
+              continue
+            fi
+            if ! diff -u "$dir/Cargo.lock" "$tmp/tree/Cargo.lock" > "$tmp/diff.txt"; then
+              echo "::error::fresh resolution drift for $manifest"
+              cat "$tmp/diff.txt"
+              drift=1
+            fi
+            rm -rf "$tmp"
+          done
+          exit "$drift"

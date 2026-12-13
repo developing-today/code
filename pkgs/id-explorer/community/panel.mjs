@@ -1,7 +1,7 @@
 // Public Launchpad injects this module only into its hosted apps. The room
 // lives outside the guest app. Its dedicated composer is the only write path.
 // App commands, local files, records and explicit peer targets never enter it.
-import { readJson, retryAfter, watchReads } from "./refresh.mjs";
+import { createReadPool, readJson, retryAfter, watchReads } from "./refresh.mjs";
 import { followChat, chatTimeline } from "./live.mjs";
 import { roomDrafts } from "./drafts.mjs";
 import { followTools, objectTools, startFollowing } from "./follow.mjs";
@@ -129,12 +129,22 @@ export function mountEmbeddedRoom(host, options) {
 
 function mount(room,embed) {
   const signal = embed?.signal || new AbortController().signal;
-  const guard = embed?.guard || (() => room === defaultRoom(new URL(location.href),
-    document.body.dataset.graphRoom,navigator.onLine) && pageConnected());
-  const request = (room,filters,post) => roomRequest(guard,signal,room,filters,post);
   const host = embed?.host || document.querySelector("[data-public-room]") || document.createElement("aside");
   if (!host.isConnected) (document.querySelector("main") || document.body).append(host);
   const primary = !embed && host.hasAttribute("data-public-room") && primaryRoom(new URL(location.href));
+  // Android WebView can return onLine=false while serving this HTTPS page.
+  // Only a top-level, first-party Chat or Forums page may check the room
+  // directly. Keep explicit targets, embedded pages and offline apps isolated.
+  const android = primary && window === window.top && location.protocol === "https:" &&
+    location.origin === new URL(import.meta.url).origin && /IDLaunchpadAndroid\//.test(navigator.userAgent);
+  const guard = embed?.guard || (() => {
+    const url = new URL(location.href);
+    if (room !== defaultRoom(url,document.body.dataset.graphRoom)) return false;
+    return pageConnected() || (android && window === window.top &&
+      url.pathname === "/try/player/" && primaryRoom(url));
+  });
+  const request = (room,filters,post) => roomRequest(guard,signal,room,filters,post);
+  let reachable = false;
   if (primary) {
     const local = element("details",null,{id:"local-workspace"});
     document.getElementById("status").before(host,local);
@@ -241,6 +251,12 @@ function mount(room,embed) {
   }
   const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/?signin=1",target:"_blank",rel:"noopener"});
   login.className="login";
+  if (android) {
+    login.target = "_self";
+    login.textContent = "Sign in to this app to post";
+    login.append(element("br"),element("small","Choose a device ID or approve your browser ID. Return here to post."));
+    status.textContent = "Connecting to #"+room+"…";
+  }
   const composer = element("form", null, {autocomplete:"off","aria-label":"Post to #"+room});
   const feedback = element("small", "", {class:"draft-state"});
   const row = element("div", null, {class:"tools delivery"});
@@ -659,8 +675,20 @@ function mount(room,embed) {
     if (busy) dirty=true;
     else updates.invalidate();
   }
+  function readFailure(error) {
+    if (android && !navigator.onLine && (error instanceof TypeError || error.message==="Background read timed out")) {
+      reachable = false;
+      transport?.sync();
+      return "Could not reach #"+room+". Check your connection and tap Refresh to retry.";
+    }
+    return error.message;
+  }
   async function load(before, publish = false, readSignal) {
     if (busy || signal.aborted) return;
+    if (publish && android && !navigator.onLine && !reachable) {
+      status.textContent = "Tap Refresh to reconnect before sending. Your draft has not been sent.";
+      return;
+    }
     const automatic = !!readSignal;
     const incremental = automatic && !needsPage;
     if (!automatic) {
@@ -734,6 +762,11 @@ function mount(room,embed) {
       if (readSignal?.aborted) return;
       const page = await roomRequest(guard,readSignal ?? signal,room,filters);
       if (automatic && (ticket !== poll || readSignal.aborted || !canRead() || (incremental && needsPage))) return;
+      if (!guard()) return;
+      if (android) {
+        reachable = true;
+        transport?.sync();
+      }
       needsPage = false;
       if (readError && status.textContent === readError) status.textContent = "";
       readError = undefined;
@@ -817,7 +850,8 @@ function mount(room,embed) {
         composer.hidden=true;
         for (const row of list.children) syncViewer.get(row)();
       } else if (pending) describeDraft("Delivery unconfirmed. Send again to retry.");
-      status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") + error.message;
+      status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") +
+        (publish && !posted ? error.message : readFailure(error));
     } finally {
       if (!automatic) {
         lock(false);
@@ -874,15 +908,32 @@ function mount(room,embed) {
       contextLoaded && thread === null && !root.activeElement && !browsingHistory && !replyTo &&
       !pending && !input.value && !title.value && !extra.dirty && list.scrollTop === 0);
   }
-  updates = watchReads({
+  // Keep background watchers paused on an offline hint. The one foreground
+  // WebView room instead uses its GET as the probe, with the same timeouts,
+  // cancellation and backoff. Never enqueue a write on reconnect.
+  function watchRoom(options) {
+    if (!android) return watchReads(options);
+    const pool = createReadPool({concurrency:1,capacity:1});
+    let away = false;
+    const sync = () => pool.pause(away || document.hidden);
+    window.addEventListener("pagehide",()=>{ away=true; sync(); },{signal});
+    window.addEventListener("pageshow",()=>{ away=false; sync(); },{signal});
+    document.addEventListener("visibilitychange",sync,{signal});
+    window.addEventListener("offline",()=>{ reachable=false; updates.invalidate(); },{signal});
+    window.addEventListener("online",()=>updates.invalidate(),{signal});
+    sync();
+    return pool.watch(options);
+  }
+  updates = watchRoom({
     interval:chat ? 24000 : 30000, minSpacing:chat ? 180 : 1000,
     immediate:opening, signal, enabled:canRead,
     read:reader=>load(null,false,reader),
-    onError:error=>{ if (canRead()) status.textContent = readError = error.message; },
+    onError:error=>{ if (canRead()) status.textContent = readError = readFailure(error); },
   });
   if (chat && !contextError) {
     transport=followChat({room,badge,invalidate,signal,
-      enabled:()=>panel.open && !document.hidden && !host.closest("[hidden]") && guard()});
+      enabled:()=>panel.open && !document.hidden && !host.closest("[hidden]") && guard() &&
+        (!android || navigator.onLine || reachable)});
   }
   if (embed && host.parentElement) {
     // A tab switch in the host app can reveal an initially hidden room.

@@ -4009,6 +4009,44 @@ mod tests {
         assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), expected);
     }
 
+    #[test]
+    fn journal_failed_compaction_before_replace_keeps_live_log_appendable() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let sibling = path.with_extension("jsonl.tmp");
+        let (mut journal, mut entries) = FileJournal::open(&path, "w").unwrap();
+        let before = JournalEntry::CapsGranted {
+            granted: vec!["before-failure".to_owned()],
+        };
+        journal.append(&before).unwrap();
+        entries.push(before);
+        let prior_bytes = std::fs::read(&path).unwrap();
+
+        // A directory at the replacement path makes temporary-file creation
+        // fail on ordinary local filesystems, including when tests run as root.
+        std::fs::create_dir(&sibling).unwrap();
+        let error = journal.compact(&entries).unwrap_err();
+        assert!(error.to_string().starts_with("create "));
+        assert!(sibling.is_dir());
+        assert_eq!(std::fs::read(&path).unwrap(), prior_bytes);
+
+        let after = JournalEntry::CapsGranted {
+            granted: vec!["after-failure".to_owned()],
+        };
+        journal.append(&after).unwrap();
+        entries.push(after);
+        let expected = entries.iter().flat_map(journal_line).collect::<Vec<_>>();
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+
+        std::fs::remove_dir(&sibling).unwrap();
+        journal.compact(&entries).unwrap();
+        assert!(!sibling.exists());
+        drop(journal);
+        let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), expected);
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+    }
+
     // The production cap leaves ordinary appends untouched, and a capped
     // journal does not disturb a healthy neighbour (the DoS probe shape).
     #[test]

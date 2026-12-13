@@ -445,6 +445,17 @@ dialog::backdrop {
 #form small.path {
   margin-block: 12px;
 }
+#form > #google:not(:empty) {
+  display: grid;
+  gap: 0.6rem;
+  justify-items: start;
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+}
+#google > div, #google iframe {
+  max-width: 100%;
+}
+#google > [role="status"],
 #form-error {
   color: #ffb8ac;
 }
