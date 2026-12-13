@@ -173,9 +173,21 @@ describe("buildQueueView (#1160)", () => {
     });
 
     expect(blocked.blocked).toHaveLength(1);
-    expect(blocked.blocked[0]).toMatchObject({ ref, horizon: "tomorrow", why: "picked for tomorrow" });
+    expect(blocked.blocked[0]).toMatchObject({
+      id: `gh:${ref}`,
+      ref,
+      repo: "developing-today/code",
+      horizon: "tomorrow",
+      why: "picked for tomorrow",
+    });
     expect(next.nextUp).toHaveLength(1);
-    expect(next.nextUp[0]).toMatchObject({ ref, horizon: "tomorrow", why: "picked for tomorrow" });
+    expect(next.nextUp[0]).toMatchObject({
+      id: `gh:${ref}`,
+      ref,
+      repo: "developing-today/code",
+      horizon: "tomorrow",
+      why: "picked for tomorrow",
+    });
   });
 
   test("excludes closed Project work and resolves only known terminal blockers", () => {
