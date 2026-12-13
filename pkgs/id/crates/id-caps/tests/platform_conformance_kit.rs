@@ -584,7 +584,7 @@ fn purity_level_60_provider_bijection_and_fail_closed_probe() {
             .get(&PurityLevel::UnscopedImpure)
             .copied()
             .unwrap_or(0),
-        9
+        11
     );
 
     // RegistryProbe, *, <unknown>, and arbitrary unknown names MUST fail closed.

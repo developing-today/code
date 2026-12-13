@@ -227,12 +227,12 @@ jobs:
             # throttles (HTTP 418), fall back to building from source
             # instead of hard-failing the check on the narinfo fetch.
             fallback = true
-            # #21916: two concurrent builds lost the runner; one build at
-            # two cores stayed connected but hit the 330-minute step limit.
-            # Keep one Rust build resident at a time and use all four vCPUs
-            # for it; the 16 GiB swap and heartbeat bound/measure its peak.
-            max-jobs = 1
-            cores = 4
+            # #21916: one build at four cores remained connected but hit
+            # the 350-minute step limit while compiling late checks. Split
+            # the same four-vCPU budget across two builds to reduce wall
+            # time; disk reclaim, swap, and watchdog telemetry remain on.
+            max-jobs = 2
+            cores = 2
       # #20442: drop preinstalled toolchains this job never uses (the
       # same reclaim as id-e2e-nightly.yml, ~20-30 GB) so the swap file
       # below and the full check's store do not run the disk short; this
