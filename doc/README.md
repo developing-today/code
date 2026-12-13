@@ -24,6 +24,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [PooledHubV1 turn hibernation primitive (#22004)](2026-12-13T09-03-24Z_feature_pooled_hub_hibernation/2026-12-13T09-03-24Z_feature_pooled_hub_hibernation.md) — explicit snapshot/slot-release/wake API; automatic host lifecycle and density targets remain open; lane oc-code-05.
 - [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 
 - [Password KDF call-site audit (#23709)](2026-12-12T16-08-42Z_audit_password-kdf-sites/2026-12-12T16-08-42Z_audit_password-kdf-sites.md) — password hashing and passphrase wrapping use Argon2id; HKDF-SHA256 sites derive keys, not password hashes; lane agent-next-25-local.
