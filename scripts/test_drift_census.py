@@ -793,6 +793,87 @@ class SandboxVersionArgvTests(unittest.TestCase):
         self.assertEqual(restic.running, "0.19.1")
         self.assertNotEqual(restic.reason, "running version unreadable")
 
+    def test_sandbox_plane_uses_fixture_without_probing_seat_binaries(self):
+        """Oracle: design §4 states and needs_you visibility for seat observations."""
+        fixture = {
+            "sandbox": {
+                "fleet": {"pinned": "0.1.0", "running": "0.1.0", "lag_s": 0},
+                "tailscale": {
+                    "pinned": "1.80.0",
+                    "running": "1.78.0",
+                    "lag_s": WINDOW + 1,
+                },
+                "bws": {
+                    "pinned": "0.4.0",
+                    "running": "0.4.0",
+                    "held": ["credentials migration window"],
+                },
+                "restic": {
+                    "pinned": "0.19.1",
+                    "running": "0.19.0",
+                    "lag_s": 60,
+                },
+                # op has no intended pin, but its observed version remains useful.
+                "op": {"pinned": "unreadable", "running": "2.41.0"},
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture_path = pathlib.Path(tmp) / "observations.json"
+            fixture_path.write_text(json.dumps(fixture))
+            output = io.StringIO()
+            with patch.object(
+                census,
+                "_run",
+                side_effect=AssertionError("sandbox fixture must not probe binaries"),
+            ):
+                with contextlib.redirect_stdout(output):
+                    rc = census.main(
+                        [
+                            "--plane",
+                            "sandbox",
+                            "--fixture",
+                            str(fixture_path),
+                            "--format",
+                            "json",
+                            "--root",
+                            tmp,
+                        ]
+                    )
+        self.assertEqual(rc, 0)
+        report = json.loads(output.getvalue())
+        rows = {row["service"]: row for row in report["rows"]}
+        self.assertEqual(set(rows), set(census.SANDBOX_BINARIES))
+        self.assertEqual(rows["fleet"]["state"], "converged")
+        self.assertEqual(rows["tailscale"]["state"], "drifted")
+        self.assertEqual(rows["bws"]["state"], "held")
+        self.assertEqual(rows["restic"]["state"], "pending")
+        self.assertEqual(rows["op"]["state"], "drifted")
+        self.assertEqual(rows["op"]["pinned"], "unreadable")
+        self.assertEqual(rows["op"]["running"], "2.41.0")
+        self.assertEqual(
+            report["counts"],
+            {"converged": 1, "pending": 1, "held": 1, "drifted": 2},
+        )
+        self.assertEqual(report["needs_you"], ["tailscale", "bws", "op"])
+
+    def test_sandbox_fixture_omissions_are_unreadable_without_live_fallback(self):
+        """Oracle: absent observations are visible as drift, never host-derived."""
+        with patch.object(
+            census,
+            "_run",
+            side_effect=AssertionError("fixture mode must not probe binaries"),
+        ):
+            rows = census.collect_sandbox(
+                HERE.parent,
+                WINDOW,
+                {"laptop": {"pinned": "a1", "running": "a1"}},
+            )
+        by_service = {row.service: row for row in rows}
+        self.assertEqual(set(by_service), set(census.SANDBOX_BINARIES))
+        self.assertEqual(by_service["op"].pinned, "unreadable")
+        self.assertEqual(by_service["op"].running, "unreadable")
+        self.assertEqual(by_service["op"].state, "drifted")
+
     def test_fleet_pin_and_running_probe_both_use_source_revision(self):
         full_revision = "0123456789abcdef0123456789abcdef01234567"
         self.assertEqual(
