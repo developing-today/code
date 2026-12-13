@@ -40,6 +40,29 @@ and publisher releases. Its last public snapshot remains available offline.
   **Play offline** runs the local edition. No account or network is needed.
   This local player has a separate storage area from the browser.
 
+Choose **Play offline** on Notebook to work without a browser. Use **Open
+.ipynb** or **Export source** to exchange files through the system picker.
+The **Browser** button opens the corresponding online app. It leaves the
+local editor on the device. Back returns to the previous local app and
+prompts before leaving an unsaved notebook.
+
+### Installing two debug builds on one phone
+
+Android checks the signing key on updates. A new CI runner can use a
+different debug key. To keep the installed app and its data, choose a
+separate package name when building the new debug APK.
+
+```sh
+gradle -PlaunchpadDebugSlot=notebook :launchpad:testDebugUnitTest :launchpad:assembleDebug
+```
+
+This produces **ID Launchpad (notebook)** in the normal debug output
+directory. The package ID ends in `.slot.notebook`. Pick a new slot for
+each additional independent install. Use 1–16 lowercase letters or digits,
+starting with a letter. Builds without this option and release APKs retain
+the original application ID and label. Each install has separate local
+saves. Export files from the old install before removing it.
+
 Manual checks should include a cold start in airplane mode, launch and
 rotation of an offline game, a refresh on Wi-Fi, a shared Chat or Forum
 room, a graph-to-app round trip and returning from browser sign-in. Verify
