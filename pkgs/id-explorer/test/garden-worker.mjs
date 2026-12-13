@@ -56,4 +56,28 @@ try {
   assert.deepEqual([map.planted, map.bloomed, map.nectar], [24576, 1, 1]);
   assert.deepEqual(map.plots[1023], [24, 1, 1]);
   console.log("Bloom Commons concurrent watering, daily nectar and global summary OK");
+  // Oracle: a quiet player can poll the last accepted plot and map
+  // without downloading either JSON document again. Count response
+  // bodies only. This is a local workerd exercise, excluding headers.
+  const samples=[];
+  for(const suffix of ["?plot=1023",""]) {
+    const url=origin+"/try/garden/api"+suffix;
+    const res=await mf.dispatchFetch(url);
+    const tag=res.headers.get("etag");
+    assert.equal(res.status,200);
+    assert.ok(tag);
+    samples.push({url,tag,size:(await res.arrayBuffer()).byteLength});
+  }
+  let skipped=0;
+  for(let group=0;group<16;group++) {
+    await Promise.all(Array.from({length:64},async (_,i)=>{
+      const {url,tag,size}=samples[i%4===3?1:0];
+      const res=await mf.dispatchFetch(url,{headers:{"If-None-Match":tag}});
+      assert.equal(res.status,304);
+      assert.equal((await res.arrayBuffer()).byteLength,0);
+      skipped+=size;
+    }));
+  }
+  assert.equal(skipped,samples[0].size*768+samples[1].size*256);
+  console.log("Bloom Commons 768 quiet plot reads and 256 map reads omitted",skipped,"JSON bytes");
 } finally { await mf.dispose(); }
