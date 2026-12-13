@@ -8,27 +8,25 @@ OrderedLog := {}.{
     ## even if a later entry with the same identity carries another clock.
     merge_all : List(List(entry)), (entry -> Str), (entry, entry -> Bool) -> List(entry)
     merge_all = |histories, key, before| {
-        batch = List.fold(histories, { seen: Set.empty(), entries: [], ordered: Bool.True }, |state, history| {
-            List.fold(history, state, |acc, item| {
+        var $seen = Set.empty()
+        var $entries = []
+        var $ordered = Bool.True
+        for history in histories {
+            for item in history {
                 id = key(item)
-                if Set.contains(acc.seen, id) {
-                    acc
-                } else {
-                    ordered = acc.ordered and match List.last(acc.entries) {
-                        Err(_) => Bool.True
-                        Ok(last) => before(last, item)
+                if !Set.contains($seen, id) {
+                    if $ordered {
+                        $ordered = match List.last($entries) {
+                            Err(_) => Bool.True
+                            Ok(last) => before(last, item)
+                        }
                     }
-                    { seen: Set.insert(acc.seen, id), entries: List.append(acc.entries, item), ordered }
+                    $seen = Set.insert($seen, id)
+                    $entries = List.append($entries, item)
                 }
-            })
-        })
-        if batch.ordered {
-            batch.entries
-        } else {
-            List.sort_with(batch.entries, |a, b| {
-                if before(a, b) { Before } else if before(b, a) { After } else { Same }
-            })
+            }
         }
+        if $ordered { $entries } else { sorted($entries, before) }
     }
 
     ## Highest observed sequence per writer, even for sparse histories.
@@ -74,4 +72,17 @@ weave = |local, fresh, before, i, j, out| match (List.get(local, i), List.get(fr
         } else {
             weave(local, fresh, before, i, j + 1, List.append(out, b))
         }
+}
+
+# Divide at the midpoint and reuse the same ordered merge for both halves.
+sorted : List(entry), (entry, entry -> Bool) -> List(entry)
+sorted = |entries, before| {
+    size = List.len(entries)
+    if size <= 1 { entries }
+    else {
+        middle = size / 2
+        left = sorted(List.take_first(entries, middle), before)
+        right = sorted(List.drop_first(entries, middle), before)
+        weave(left, right, before, 0, 0, List.with_capacity(size))
+    }
 }

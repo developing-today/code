@@ -16,7 +16,7 @@ function reference(lines) {
     const [writer, seq, clock] = line.split("\t");
     if (!clock) continue;
     const id = writer + "#" + seq;
-    if (!seen.has(id)) seen.set(id, {line, writer, seq:+seq, clock:+clock});
+    if (!seen.has(id)) seen.set(id, { line, writer, seq: +seq, clock: +clock });
   }
   return [...seen.values()].sort((a, b) =>
     a.clock - b.clock || (a.writer < b.writer ? -1 : a.writer > b.writer ? 1 : a.seq - b.seq)
@@ -28,7 +28,7 @@ function replicaPair(app, count) {
     writer, seq, clock, writer + "-" + seq, "create",
     app === "checklist" ? "tasks" : 1234, 60, 0, "", text,
   ].join("\t");
-  const rows = (writer) => Array.from({length:count}, (_, i) =>
+  const rows = (writer) => Array.from({ length: count }, (_, i) =>
     entry(writer, i + 1, 2 + Math.floor(i / 2), writer + " " + (i + 1)));
   const a = rows("alice");
   const b = rows("bob");
@@ -36,8 +36,8 @@ function replicaPair(app, count) {
   // destination precedence must hold even when the rejected copy sorts first.
   const collision = entry("alice", 1, 1, "discard");
   return [
-    { name:"alice", seq:count + 1, ops:[...a.reverse(), collision, "invalid"] },
-    { name:"bob", seq:count + 1, ops:[collision, ...b, ...a.slice(0, count / 4)] },
+    { name:"alice", seq:count + 1, ops:[...a.slice().reverse(), collision, "invalid"] },
+    { name:"bob", seq:count + 1, ops:[collision, ...b, ...a.slice(count - count / 4)] },
   ];
 }
 
@@ -70,11 +70,39 @@ async function exercise(bytes, app, count) {
   return {app, unique:expected.length, restoreMs, mergeMs, replayMs, allMs};
 }
 
+async function testRecovery(bytes, app) {
+  const command = app === "checklist"
+    ? id => "add " + id + " Buy groceries"
+    : id => "add " + id + " 2026-12-01 10:00 30 Planning";
+  const original = await WebWasmApp.instantiate(bytes);
+  original.update(1, command("first"));
+  const stored = JSON.parse(original.snapshot());
+  const savedOps = stored.replicas[0].ops;
+  assert.equal(savedOps.length, 1);
+  stored.replicas = [
+    { name: "alice", seq: 1, ops: [] },
+    { name: "bob", seq: 1, ops: savedOps },
+  ];
+  for (const sync of ["sync bob alice", "syncall"]) {
+    const guest = await WebWasmApp.instantiate(bytes);
+    guest.restore(JSON.stringify(stored));
+    guest.update(1, sync);
+    guest.update(1, command("second"));
+    const [writer] = JSON.parse(guest.snapshot()).replicas;
+    assert.equal(writer.seq, 3);
+    assert.deepEqual(writer.ops.map(op => op.split("\t").slice(0, 4)), [
+      ["alice", "1", "1", "first"],
+      ["alice", "2", "2", "second"],
+    ]);
+  }
+}
+
 for (const app of ["checklist", "cal-shared"]) {
   const filename = app + "-web.wasm";
   const current = await readFile(new URL("../web/apps/" + filename, import.meta.url));
   const baseline = process.env.ID_LOG_BASELINE
     ? await readFile(join(process.env.ID_LOG_BASELINE, filename)) : null;
+  await testRecovery(current, app);
   for (const count of [4, 64, 256, 1024]) {
     if (baseline && count <= 256) console.log(JSON.stringify({version:"baseline", ...await exercise(baseline,app,count)}));
     console.log(JSON.stringify({version:"current", ...await exercise(current,app,count)}));
