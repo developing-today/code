@@ -190,7 +190,7 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "sky-courier signal-loom asteroids backgammon basalt-borough battleship bellhop-peak brass-darts bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash domino-docks drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orbit-sweep orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi ribbon-rush rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco vault-dice velvet-twenty-one volt-vault yacht"],
+  ["Games", "sky-courier signal-loom asteroids aurora-reach backgammon basalt-borough battleship bellhop-peak brass-darts bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash domino-docks drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orbit-sweep orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi ribbon-rush rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco vault-dice velvet-twenty-one volt-vault yacht"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
@@ -232,6 +232,7 @@ const keywords = new Map([
   ["euchre-table","partnership trick taking"], ["quarry-four","alignment"],
   ["compass-flip","disc capture"], ["citadel-race","pawn race"],
   ["coral-casino","blackjack tournament"], ["summit-bluff","liars dice"],
+  ["aurora-reach","sailing ships boats multiplayer crew ocean beacons lighthouse shared world cloudflare iroh p2p touch keyboard"],
   ["harbor-auction","sealed bids"], ["garden","online collective million shared flowers gardening"],
   ["light-trails","arcade multiplayer local 2 3 4 players"],
   ["crown-crossing","board pawns"], ["lantern-boxes","dots boxes"],
@@ -591,6 +592,11 @@ function launchGuide(x) {
   }
   if (presenter && x.degraded) panel.append(el("p",x.degraded));
   const rows = [];
+  if (x.id==="aurora-reach") rows.push(
+    ["Play","Sail solo, join the public Cloudflare ocean or share a private Iroh invitation."],
+    ["Controls","Tap the sea or chart, hold the direction buttons or use WASD."],
+    ["First voyage","Reach the marked lighthouse to score. Light all 16 beacons in your sector."],
+  );
   if (x.id==="garden") rows.push(["Play","Online only · changes are shared with other gardeners."]);
   if (board) rows.push(["Controls","Tap the board"+(["chess","checkers","reversi","connect-four"].includes(x.id)
     ? " · computer opponent available" : "")]);

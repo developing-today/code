@@ -101,6 +101,33 @@ test('runSync preserves the valid proxy snapshot report', async () => {
   assert.equal(entry.vanishings_basis, 'live');
 });
 
+test('runSync enumerates the configured proxy base URL and nondefault port', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-catalog-sync-proxy-url-'));
+  const configPath = path.join(dir, 'config.jsonc');
+  fs.writeFileSync(configPath, JSON.stringify({
+    provider: {
+      'fixture-proxy': {
+        options: { baseURL: 'http://127.0.0.1:18801/v1' },
+        models: { 'model-a': {} },
+      },
+    },
+  }));
+  const previousFetch = globalThis.fetch;
+  let requestedUrl;
+  globalThis.fetch = async (url) => {
+    requestedUrl = String(url);
+    return new Response(JSON.stringify({ data: [{ id: 'model-a' }] }), { status: 200 });
+  };
+  try {
+    const { report } = await runSync({ configPath, modelsDevSpec: null });
+    assert.equal(requestedUrl, 'http://127.0.0.1:18801/v1/models');
+    assert.equal(report.providers['fixture-proxy'].live_count, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('parseJsonc strips comments and trailing commas', () => {
   const cfg = parseJsonc(FIXTURE);
   assert.deepEqual(Object.keys(cfg.provider), ['proxy-a', 'name-only-b']);
@@ -207,6 +234,23 @@ test('makeEntry: variant block clones the nearest sibling and prefers models.dev
   assert.equal(e.name, 'GPT 1 Terra (codex)');
   assert.deepEqual(e.limit, { context: 2000, output: 200 });
   assert.deepEqual(e.variants, { low: { options: { reasoning_effort: 'low' } } });
+});
+
+test('makeEntry: effort-expanded IDs do not inherit the base model variant ladder', () => {
+  const siblings = {
+    'gpt-6.1-terra': {
+      name: 'GPT-6.1 Terra (codex)',
+      limit: { context: 1000, output: 100 },
+      variants: { low: { options: { reasoning_effort: 'low' } } },
+    },
+  };
+  const e = makeEntry('openai-plan', 'gpt-6.1-terra-low', siblings, null);
+  assert.deepEqual(e, {
+    name: 'GPT 6.1 Terra Low (codex)',
+    limit: { context: 1000, output: 100 },
+  });
+  assert.notStrictEqual(e.limit, siblings['gpt-6.1-terra'].limit);
+  assert.equal(e.variants, undefined);
 });
 
 test('makeEntry: a sibling with variants:null is not a clone source - name-only entry, no throw (#6907)', () => {

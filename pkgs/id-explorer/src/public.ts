@@ -1,3 +1,4 @@
+import { path as reachPath, routeReach, serveReach } from "./reach.mjs";
 import { routeHaven, serveHaven } from "./haven.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
@@ -54,6 +55,7 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const path = new URL(request.url).pathname;
+    if (path === reachPath) return serveReach(this,this.state,request);
     if (path.startsWith("/internal/drift-haven/")) return serveHaven(this.state, this.env.STORE, request);
     if (path === "/try/haven/api") {
       const actor = await this.accounts.actor(request);
@@ -95,6 +97,7 @@ export class PublicLaunchpad {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === reachPath) return routeReach(request,env.STORE);
     if (url.pathname === "/try/garden/api") return gardenResponse(request, env.STORE);
     if (url.pathname === "/try/player/profile") {
       if (request.method !== "GET") return new Response(null,{status:405});
@@ -183,7 +186,7 @@ export default {
           element(el) {
             el.before(
               '<nav class="graph-links" aria-label="Public graph">' +
-                '<strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
+                '<a href="/try/reach/">Aurora Reach</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
                 '<a href="/try/player/?app=phpbb">Forum</a>' +
                 '<a href="/try/graph/">Connections</a>' +
                 '<a href="/try/player/?app=irc&amp;room=links">Link discussions</a></nav>',
@@ -211,15 +214,19 @@ export default {
         rewrite.on("body", { element(el) { el.setAttribute("data-haven-online",""); } });
       // Dedicated game layouts keep their own controls. Offer a clean
       // discussion link without exposing the current world, ticket or save.
-      if (["realms","tables","haven","crew","signal"].includes(room) && !hasOverride(url.searchParams)) {
-        rewrite.on(["tables","signal"].includes(room) ? "header" : "footer", {
+      const discussionHost = new Map([
+        ["reach", "#crew .settings"], ["tables", "header"], ["signal", "header"],
+        ["realms", "footer"], ["haven", "footer"], ["crew", "footer"],
+      ]).get(room);
+      if (discussionHost && !hasOverride(url.searchParams)) {
+        rewrite.on(discussionHost, {
           element(el) {
             el.append('<a target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
               room + '">Discuss this app ↗</a>', { html: true });
           },
         });
       }
-      if (!["store","realms","tables","haven","crew","signal"].includes(room))
+      if (room !== "store" && !discussionHost)
         rewrite.on("body", {
           element(el) {
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);

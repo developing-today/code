@@ -9,7 +9,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   const url = new URL(request.url);
 
   if (
-    ["/try", "/try/haven", "/try/crew", "/try/signal", "/try/flight", "/try/peers", "/try/store", "/try/graph", "/try/player", "/try/tables", "/try/realms", "/try/platforms"].includes(
+    ["/try", "/try/reach", "/try/haven", "/try/crew", "/try/signal", "/try/flight", "/try/peers", "/try/store", "/try/graph", "/try/player", "/try/tables", "/try/realms", "/try/platforms"].includes(
       url.pathname,
     )
   ) {
@@ -19,7 +19,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
   const embedded =
-    ["/try/", "/try/haven/", "/try/crew/", "/try/signal/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/", "/try/tables/", "/try/realms/"].includes(url.pathname) ||
+    ["/try/", "/try/reach/", "/try/haven/", "/try/crew/", "/try/signal/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/", "/try/tables/", "/try/realms/"].includes(url.pathname) ||
     ["/try/realms/expedition", "/try/realms/expedition.html"].includes(url.pathname) ||
     url.pathname.startsWith("/try/services/") ||
     url.pathname.startsWith("/try/platforms/");
@@ -36,10 +36,12 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "style-src 'self'",
       // Keep all game pages same-origin. Only an explicitly launched
       // multiplayer worker needs n0's HTTPS latency checks and relay sockets.
-      ...(["/try/player/", "/try/realms/"].includes(url.pathname) ? ["worker-src 'self'"] : []),
-      url.pathname === "/try/player/club/iroh-worker.mjs"
+      ...(["/try/player/", "/try/realms/", "/try/reach/"].includes(url.pathname) ? ["worker-src 'self'"] : []),
+      ["/try/player/club/iroh-worker.mjs","/try/reach/iroh.mjs"].includes(url.pathname)
         ? "connect-src 'self' " + relayHosts.map((name: string) =>
           "https://" + name + "/ping wss://" + name + "/relay").join(" ")
+        : url.pathname === "/try/reach/" ? "connect-src 'self' " +
+          (url.protocol === "https:" ? "wss://" : "ws://") + url.host + "/try/reach/ws"
         : "connect-src 'self'",
       store ? "img-src 'self' https:" : "img-src 'self'",
       "form-action 'none'",

@@ -1,0 +1,21 @@
+[app]
+id = "aurora-reach"
+name = "Aurora Reach"
+version = "0.1.0"
+description = "Sail a continuous ocean, chart lighthouse routes and chain perfect crossings with other crews."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/aurora-reach"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/aurora-reach-web.wasm"
+purity = "pure"
+permissions = []
