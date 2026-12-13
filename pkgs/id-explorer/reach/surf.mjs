@@ -206,6 +206,7 @@ export function mountSurf(game) {
     if(mode==="ready") go();
     if(mode==="playing")dashNext=true;
   }
+  dash.oncontextmenu=e=>e.preventDefault();
   dash.onpointerdown=e=>{if(e.button===0){e.preventDefault();boost();}};
   dash.onclick=e=>{if(!e.detail)boost();};
   const directions={KeyW:[0,-1],KeyS:[0,1],KeyA:[-1,0],KeyD:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]};

@@ -97,7 +97,16 @@ export async function checkRetro(page,base) {
   // Held fingers are sampled independently. Use real mobile pointer
   // capture to ensure the primary finger does not block a second control.
   await tap("restart");
+  // Real touch streams exercise the press and release handlers. Headless
+  // browsers do not always generate the native contextmenu, so also send
+  // a cancelable one explicitly and observe its default action.
   const touch=await page.context().newCDPSession(page);
+  await page.evaluate(()=>{
+    const pad=document.querySelector("#keys");
+    pad.addEventListener("touchstart",e=>{
+      pad.dataset.touchClaimed=String(e.defaultPrevented);
+    },{passive:true});
+  });
   try {
     const touchPoints=[];
     for(const [i,key] of ["ArrowUp"," "].entries()){
@@ -109,6 +118,23 @@ export async function checkRetro(page,base) {
       const s=JSON.parse(document.querySelector("#records").textContent);
       return s.ship_vx>0 && s.shots.length>0 && document.querySelectorAll("#keys [data-held]").length===2;
     });
+    const started=await records();
+    await page.waitForTimeout(850);
+    assert.ok((await records()).ticks>started.ticks,"time advances through a long press");
+    const held=await page.evaluate(()=>{
+      const pad=document.querySelector("#keys");
+      const menu=el=>el.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));
+      const link=document.createElement("a");
+      link.href="#help";
+      pad.append(link);
+      const linkMenu=menu(link);
+      link.remove();
+      const buttons=[...pad.querySelectorAll("button[data-held]")];
+      return {linkMenu,claimed:pad.dataset.touchClaimed,
+        controls:buttons.map(b=>[menu(b),b.hasAttribute("title"),getComputedStyle(b).userSelect])};
+    });
+    assert.deepEqual(held,{linkMenu:true,claimed:"true",controls:[[false,false,"none"],[false,false,"none"]]});
+    console.log("Verified long press without a menu, simultaneous holds and normal link menus");
     await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
     await page.waitForFunction(()=>!document.querySelector("#keys [data-held]"));
   } finally {
