@@ -34,9 +34,9 @@ const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(o
 try {
   const origin = "https://id.test";
   const id = "u-"+"a".repeat(64);
-  const call = async body=>{
+  const call = async (body, publisher = id)=>{
     const res = await mf.dispatchFetch(origin+"/try/store/api",{
-      headers:{origin,"content-type":"application/json","x-publisher":id,"x-curator":"0"},
+      headers:{origin,"content-type":"application/json","x-publisher":publisher,"x-curator":"0"},
       method:body?"POST":"GET",body:body?JSON.stringify(body):undefined,
     });
     if (!res.ok) throw new Error(res.status+" "+await res.text());
@@ -64,6 +64,9 @@ try {
   assert.equal((await visit(1,3)).applied,false);
   const closed = (await (await call()).json()).listings.find(item=>item.id === result.id);
   assert.deepEqual([closed.users,closed.active,closed.peak],[1,0,1]);
+  await Promise.all(["b","c"].map(char=>call({op:"ping",id:result.id,shard:1},"u-"+char.repeat(64))));
+  const joined = (await (await call()).json()).listings.find(item=>item.id === result.id);
+  assert.deepEqual([joined.users,joined.active,joined.peak,joined.shardPeak],[3,2,2,2]);
   // Oracle: Worker and R2 accept the exact SHA-256 file, reject a changed
   // payload and preserve the previous release after a failed replacement.
   const bytes = Buffer.alloc(2 * 1048576 + 37, 89);

@@ -78,6 +78,10 @@ export class Catalog {
       id TEXT NOT NULL, actor TEXT NOT NULL, shard INTEGER NOT NULL, seen INTEGER,
       PRIMARY KEY(id, actor))`);
     this.rows("CREATE INDEX IF NOT EXISTS live ON visits(id, seen, shard)");
+    // At most one row per single-shard listing. Keep it in the visits
+    // transaction so rollbacks and object restarts preserve the same count.
+    this.rows(`CREATE TABLE IF NOT EXISTS single_occupancy (
+      id TEXT PRIMARY KEY, n INTEGER NOT NULL, oldest INTEGER NOT NULL, counted INTEGER NOT NULL)`);
     // One ordering record per account and title, never per tab or heartbeat.
     // A leave arriving first must not manufacture a lifetime visitor.
     this.rows(`CREATE TABLE IF NOT EXISTS visit_order (
@@ -244,7 +248,10 @@ export class Catalog {
     this.rows("UPDATE package_objects SET phase = 'trash', release_id = NULL WHERE release_id = ?", id);
     if (token) this.rows(`UPDATE package_objects SET phase = 'live', release_id = ?, expires = NULL,
       metadata = NULL WHERE token = ?`, id, token);
-    if (existing) this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND shard > ?", id, listing.shards);
+    if (existing) {
+      this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND shard > ?", id, listing.shards);
+      this.rows("DELETE FROM single_occupancy WHERE id = ?", id);
+    }
     return { id };
   }
 
@@ -367,9 +374,10 @@ export class Catalog {
     requireValue(!this.one("SELECT id FROM hidden_releases WHERE id=?",id), "Listing unavailable.",404);
     requireValue(Number.isSafeInteger(shard) && shard >= 1 && shard <= listing.shards, "Invalid shard.");
     // One indexed lookup even for a leave that beats its opening ping.
-    const current = this.one(`SELECT v.shard, v.seen, o.session, o.started, o.revision
+    const current = this.one(`SELECT v.shard, v.seen, o.session, o.started, o.revision, s.counted, s.oldest
       FROM (SELECT ? AS id, ? AS actor) AS k
-      LEFT JOIN visits v USING(id, actor) LEFT JOIN visit_order o USING(id, actor)`, id, actor.id);
+      LEFT JOIN visits v USING(id, actor) LEFT JOIN visit_order o USING(id, actor)
+      LEFT JOIN single_occupancy s ON s.id = k.id`, id, actor.id);
     const ordered = command.lease !== undefined;
     if (ordered) {
       if (!this.#advance(actor, command, current, now)) return { id, applied:false };
@@ -380,18 +388,26 @@ export class Catalog {
       this.rows("UPDATE visit_order SET revision = NULL WHERE id = ? AND actor = ?", id, actor.id);
     }
     const result = ordered ? { id, applied:true } : { id };
+    const live = current.seen !== null && current.seen > now - TTL;
+    const single = listing.shards === 1;
+    const forward = current.counted !== null && current.counted <= now;
+    const fresh = forward && current.oldest > now - TTL;
     if (op === "leave") {
       if (current.seen !== null && (ordered || current.shard === shard)) {
         shared.delete(this.#sql);
         this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND actor = ?", id, actor.id);
+        if (fresh && live) {
+          this.rows("UPDATE single_occupancy SET n = n - 1, counted = ? WHERE id = ?", now, id);
+        } else if (!fresh && current.counted !== null) {
+          this.rows("DELETE FROM single_occupancy WHERE id = ?", id);
+        }
       }
       return result;
     }
     // A renewal cannot create a new occupancy peak. Use the primary key
     // rather than aggregating every active visitor on each heartbeat.
-    // Expiry is strict, matching read(). Rejoins and moves still recount.
-    if (current.shard === shard && current.seen !== null &&
-        current.seen > now - TTL && current.seen <= now) {
+    // A reversal past the last count can revive other expired leases.
+    if (current.shard === shard && live && current.seen <= now && (!single || forward)) {
       // The shard and lifetime count stay the same. A renewal only moves
       // expiry later, so the old deadline is conservative. Invalidate after
       // a clock reversal in case the cached count already excluded this lease.
@@ -404,6 +420,22 @@ export class Catalog {
     shared.delete(this.#sql);
     this.rows(`INSERT INTO visits(id, actor, shard, seen) VALUES (?, ?, ?, ?)
       ON CONFLICT(id, actor) DO UPDATE SET shard = excluded.shard, seen = excluded.seen`, id, actor.id, shard, now);
+    if (single) {
+      // A conservative oldest timestamp can re-count early after a renewal
+      // or leave. It never skips an expiry. A future seen timestamp is still
+      // live under the read predicate, so don't count that account twice.
+      if (fresh && !live) {
+        this.rows("UPDATE single_occupancy SET n = n + 1, counted = ? WHERE id = ?", now, id);
+      } else {
+        this.rows(`INSERT OR REPLACE INTO single_occupancy(id, n, oldest, counted)
+          SELECT ?, count(*), min(seen), ? FROM visits WHERE id = ? AND seen > ?`, id, now, id, now - TTL);
+      }
+      this.rows(`INSERT INTO counters(id, peak, shardPeak)
+        SELECT id, n, n FROM single_occupancy WHERE id = ?
+        ON CONFLICT(id) DO UPDATE SET peak = max(peak, excluded.peak),
+        shardPeak = max(shardPeak, excluded.shardPeak)`, id);
+      return result;
+    }
     this.rows(`INSERT INTO counters(id, peak, shardPeak)
       SELECT ?, count(*), count(*) FILTER(WHERE shard = ?) FROM visits WHERE id = ? AND seen > ?
       ON CONFLICT(id) DO UPDATE SET peak = max(peak, excluded.peak),
