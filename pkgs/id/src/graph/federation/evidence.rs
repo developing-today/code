@@ -298,4 +298,54 @@ mod tests {
         assert!(inspect_pack(&request, &[], false, &Value::Null)?.is_none());
         Ok(())
     }
+
+    #[test]
+    fn offline_citation_agrees_after_source_and_edge_bound_queries() -> Result<()> {
+        let (checks, expected_ids, unrelated) = {
+            let directory = tempfile::tempdir()?;
+            let mut source = GraphStore::open(directory.path(), 0)?;
+            let origin = source.insert(file(&cid(b"origin"), 6, "origin", &[], "text")?)?;
+            let target = source.insert(file(&cid(b"target"), 6, "target", &[], "text")?)?;
+            let unrelated = source.insert(file(&cid(b"other"), 5, "unrelated", &[], "text")?)?;
+            let isolated = source.insert(file(&cid(b"isolated"), 8, "isolated", &[], "text")?)?;
+            let citation = source.insert(link(&origin, "related", &target, "", false)?)?;
+            let competing = source.insert(link(&unrelated, "related", &target, "", false)?)?;
+            let mut checks = Vec::new();
+            for binding in [json!({"a":origin}), json!({"edge":citation}), json!({"a":isolated})] {
+                let request = json!({
+                    "match": [{"from":"a","edge":"edge","to":"b","relation":"related"}],
+                    "bind": binding,
+                    "return": ["a","b","edge"]
+                });
+                let rows = source.query(&request)?;
+                let rows = rows.as_array().context("expected ID projection")?.clone();
+                let evidence = export(&source, &rows, false)?;
+                checks.push((request, rows, evidence));
+            }
+            (checks, [origin, target, citation], [unrelated, isolated, competing])
+        };
+
+        // The database has been dropped. Inspect only the exported
+        // descriptors and projected rows from both actual queries.
+        let mut packs = Vec::new();
+        for (index, (request, rows, evidence)) in checks.into_iter().enumerate() {
+            let checked = inspect_pack(&request, &rows, false, &evidence)?;
+            if index == 2 {
+                assert!(rows.is_empty());
+                assert!(evidence.is_null());
+                assert!(checked.is_none());
+            } else {
+                assert_eq!(rows, [json!({"a":expected_ids[0],"b":expected_ids[1],"edge":expected_ids[2]})]);
+                let pack = checked.context("missing citation evidence")?;
+                assert!(!pack.full);
+                assert_eq!(pack.descriptors.len(), expected_ids.len());
+                assert!(expected_ids.iter().all(|id| pack.descriptors.contains_key(id)));
+                assert!(unrelated.iter().all(|id| !pack.descriptors.contains_key(id)));
+                packs.push(pack.descriptors);
+            }
+        }
+        assert_eq!(packs.len(), 2);
+        assert_eq!(packs[0], packs[1]);
+        Ok(())
+    }
 }
