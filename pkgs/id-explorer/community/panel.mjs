@@ -254,7 +254,7 @@ function mount(room,embed) {
   if (android) {
     login.target = "_self";
     login.textContent = "Sign in to this app to post";
-    login.append(element("br"),element("small","Choose a device ID or approve your browser ID. Return here to post."));
+    login.append(element("br"),element("small","Choose Google or your device ID, then return here to post."));
     status.textContent = "Connecting to #"+room+"…";
   }
   const composer = element("form", null, {autocomplete:"off","aria-label":"Post to #"+room});

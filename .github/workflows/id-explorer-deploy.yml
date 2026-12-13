@@ -263,6 +263,7 @@ jobs:
         working-directory: pkgs/id-explorer
         env:
           GOOGLE_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_CLIENT_ID }}
+          GOOGLE_ANDROID_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_ANDROID_CLIENT_ID }}
         run: |
           set -euo pipefail
           wrangler=node_modules/.bin/wrangler
@@ -273,7 +274,8 @@ jobs:
             --tag "$tag" \
             --message "GitHub Actions release ${GITHUB_SHA}" \
             --var "VERSION:${GITHUB_SHA}" \
-            --var "GOOGLE_CLIENT_ID:${GOOGLE_CLIENT_ID:-disabled}"
+            --var "GOOGLE_CLIENT_ID:${GOOGLE_CLIENT_ID:-disabled}" \
+            --var "GOOGLE_ANDROID_CLIENT_ID:${GOOGLE_ANDROID_CLIENT_ID:-disabled}"
 
       - name: Verify deployed Launchpad revision and app catalog
         if: steps.launchpad.outcome == 'success'

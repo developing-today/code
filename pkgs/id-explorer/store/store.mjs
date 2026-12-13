@@ -849,7 +849,7 @@ function show() {
   url.search = new URLSearchParams({id:x.id});
   if (publisher) url.searchParams.set("publisher",publisher);
   if (community) url.searchParams.set("community","1");
-  if (!directory.open) history.replaceState(null,"",roomLink(url.href,x.id));
+  if (!directory.open && !$("#modal").open) history.replaceState(null,"",roomLink(url.href,x.id));
   const title = el("h1",x.title);
   title.id = "title";
   const body = el("div",null,"body");
@@ -1323,14 +1323,21 @@ async function start() {
       // browse() canonicalizes the URL to a listing. Preserve only this
       // public request ID across the reload following a fresh sign-in.
       history.replaceState(null,"",location.pathname+"?android="+params.get("android"));
-      accountDialog({androidApproval:true});
+      accountDialog({androidApproval:params.get("android")});
     }
     else approveAndroid(params.get("android"),data.actor.id);
   } else if (accounts && params.get("account")==="1") {
-    if (data.actor.guest) accountDialog();
-    else manageIDs(data.actor.id);
+    const app=/IDLaunchpadAndroid\//.test(navigator.userAgent);
+    if (app && params.get("pair")==="1") accountDialog({browser:true,switchFrom:data.actor.guest ? undefined : data.actor.id});
+    else if (data.actor.guest) {
+      accountDialog();
+      if (app && params.get("connected")==="1")
+        $("#form-error").textContent="Launchpad couldn’t confirm your session. Try another sign-in option.";
+    } else manageIDs(data.actor.id,app && params.get("connected")==="1");
   } else if (accounts && data.actor.guest && params.get("signin")==="1") {
     accountDialog();
+  } else if (accounts && params.get("connected")==="1" && !data.actor.guest) {
+    $("#notice").textContent="Signed in to this app · "+short(data.actor.id)+". Return to your game or chat.";
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
   }
