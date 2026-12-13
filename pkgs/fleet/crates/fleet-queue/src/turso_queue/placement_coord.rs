@@ -2314,7 +2314,7 @@ mod placement_coord_tests {
             t.exec(&sql, &[]).unwrap();
         }
 
-        let counts = coordinator_claim_state_age_counts(&t, "2026-12-13T01:00:00Z").unwrap();
+        let counts = super::coordinator_claim_state_age_counts(&t, "2026-12-13T01:00:00Z").unwrap();
         assert_eq!(counts["sampled_claims"], 5, "{counts}");
         assert_eq!(counts["truncated"], false, "{counts}");
         assert_eq!(counts["counts"]["claimed"]["lt_5m"], 1, "{counts}");
