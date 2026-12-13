@@ -15,7 +15,6 @@ const note = text => '<p>'+esc(text)+'</p>';
 const heading = text => '<h3>'+esc(text)+'</h3>';
 const tabNames = {journal:"Quests",atlas:"Atlas",bag:"Bag",town:"Town",people:"Players"};
 const labels = {wood:"Collect timber",stone:"Quarry slate",herb:"Pick mint",crystal:"Extract prisms",fish:"Catch trout"};
-const weather = ["Blue skies","Lantern tide","First frost","Apple harvest"];
 function findItem(v,k) {
   const p=v.player;
   if(k==="spark")return ["slime","boar","wisp"].find(id=>canEnter(v.levels,id)&&!p.spent.includes(id))||"fire";
@@ -32,9 +31,13 @@ function target(v,goal,cost,reason) {
   }
   return {id:goal,title:reason,detail:"Supplies ready. Visit "+title(goal)+"."};
 }
-function aim(v) {
+function aim(v,tracking) {
   const {levels:l,player:p}=v;
   if(p.battle)return {id:p.battle.id,title:"Hold your ground",detail:"Read the next move. A brace counters a pounce."};
+  if(tracking&&l[tracking]<3) {
+    const tier=l[tracking];
+    return target(v,tracking,costOf(tracking,tier),districts[tracking][0]+" · tier "+(tier+1));
+  }
   if(!p.quests.mira)return {id:"mira",title:"The missing fox",detail:"Meet Mira beside the campfire. Tap a person or use the action button."};
   if(p.quests.mira===1)return target(v,"mira",jobs.mira[2],"Repair the fox den");
   if(!p.tamed.includes("fox"))return target(v,"fox",friends.fox[1],"Find Bramble in June Orchard");
@@ -89,12 +92,14 @@ function backpack(v) {
     note(p.gear.map(k=>recipes[k][0]).join(" · ")||"No tools yet.")+visit("workshop","Find workshop");
   return h;
 }
-function town(v) {
+function town(v,seat,item,mode,tracking) {
   return heading("Rebuild Hearthcross")+note("Every project changes this map for all its residents. Each can rise three tiers.")+
     keys(districts).map(id=>{
       const n=v.levels[id],cost=costOf(id,n);
       return '<div class="v-line">'+row(visit(id,districts[id][0])+'<b>'+n+' / 3</b>')+
-        note(districts[id][2])+(n<3?note(materials(cost)):"")+'</div>';
+        note(districts[id][2])+(n<3?note(materials(cost))+
+          row('<button data-track="'+id+'" aria-pressed="'+(tracking===id)+'">'+(tracking===id?"Resume story":"Track project")+'</button>'+
+            '<span>'+esc(shortfall(v.player,cost)||"Ready to build")+'</span>'):"")+'</div>';
     }).join("");
 }
 
@@ -218,7 +223,7 @@ export function enterVale({root,world,mode,party,exit}) {
   const local="id.loomdeep.solo.vale.v1."+world;
   const api="./api?world="+world+"&vale=1";
   const source={solo:"Solo · device",party:"Party · host",cloud:"Shared · realm"}[mode];
-  let v, walk, busy=false, tab="journal", selected=null, nearby=null, seat, item, code=[];
+  let v, walk, busy=false, tab="journal", selected=null, nearby=null, seat, item, tracking, code=[];
   let timer, saved, solo, version, etag, polling, gone=false;
   document.body.dataset.vale=mode;
   root.hidden=false;
@@ -264,13 +269,19 @@ export function enterVale({root,world,mode,party,exit}) {
     }
   }
   function inspect(){
+    const lot=$("#vLot")?.value, price=$("#vPrice")?.value, editing=document.activeElement?.id;
     object.innerHTML=v?encounter(v,selected,code):"";
+    if(lot && $("#vLot") && v.player.bag[lot]){
+      $("#vLot").value=lot;
+      $("#vPrice").value=price;
+      if(editing==="vLot"||editing==="vPrice")$("#"+editing).focus({preventScroll:true});
+    }
     object.hidden=!object.innerHTML;
     if(busy)lock(true);
   }
   function panel(){
     for(const b of root.querySelectorAll(".v-tabs button"))b.setAttribute("aria-pressed",String(b.dataset.tab===tab));
-    $("#vPanel").innerHTML=({journal:questPanel,atlas:directory,bag:backpack,town,people})[tab](v,seat,item,mode);
+    $("#vPanel").innerHTML=({journal:questPanel,atlas:directory,bag:backpack,town,people})[tab](v,seat,item,mode,tracking);
     if(busy)lock(true);
   }
   function reveal(el){
@@ -302,7 +313,8 @@ export function enterVale({root,world,mode,party,exit}) {
     }
     const first=!v;
     v=view;
-    const p=v.player,goal=aim(v),hp=vitality(p,v.levels),energy=stamina(p,v.levels),next=nextXP(p);
+    if(tracking&&v.levels[tracking]===3)tracking=null;
+    const p=v.player,goal=aim(v,tracking),hp=vitality(p,v.levels),energy=stamina(p,v.levels),next=nextXP(p);
     $("#vConnection").textContent=source+" · Day "+p.day;
     $(".v-stats").innerHTML=stat("Health",p.hp+"/"+hp,p.hp,hp)+stat("Energy",p.energy+"/"+energy,p.energy,energy)+
       stat("Level "+level(p),p.xp+" XP",p.xp,next||p.xp)+stat("Crowns",p.coin);
@@ -402,6 +414,10 @@ export function enterVale({root,world,mode,party,exit}) {
         tab=key;
         panel();
         $(".v-side").scrollIntoView({block:"nearest"});
+      }else if(b.dataset.track){
+        tracking=tracking===b.dataset.track?null:b.dataset.track;
+        show(v,tracking?"Following "+title(tracking)+".":"Story guidance resumed.",false,busy);
+        reveal($("#valeGoal"));
       }else if(cmd)play(cmd);
       else if(b.id==="vList")play("offer "+$("#vLot").value+" "+$("#vPrice").value);
       else if(rune){

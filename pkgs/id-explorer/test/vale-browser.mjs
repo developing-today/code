@@ -1,5 +1,6 @@
 // Usage after staging: node --experimental-transform-types test/vale-browser.mjs [--iroh]
 // PARTY_BROWSER selects chromium (default), firefox or webkit.
+// VALE_DEEP=1 plays through an encounter and a two-seat bazaar sale on either channel.
 // Oracles: walking changes tiles without changing inventories. The guide's
 // starting route pays for a quest, a companion and the bridge to crystal.
 // Gifts conserve timber across seats. Reloading preserves each separate save.
@@ -12,6 +13,7 @@ import { starterResponse } from "../src/starter.ts";
 import { relayHosts } from "../player/club/iroh-relays.mjs";
 
 const internet = process.argv[2] === "--iroh";
+const deep = process.env.VALE_DEEP === "1";
 if (process.argv.length !== (internet ? 3 : 2))
   throw new Error("Usage: node --experimental-transform-types test/vale-browser.mjs [--iroh]");
 const name = process.env.PARTY_BROWSER ?? "chromium";
@@ -71,6 +73,12 @@ const wood = async page => {
   assert.match(count ?? "", /^\d+$/);
   return Number(count);
 };
+async function crowns(page) {
+  const stat = page.locator("#valeGame .v-stats > div").filter({hasText:"Crowns"});
+  const count = await stat.locator("strong").innerText();
+  assert.match(count, /^\d+$/);
+  return Number(count);
+}
 const fits = async page => assert.ok(await page.evaluate(() =>
   document.documentElement.scrollWidth <= innerWidth), "overflow at 360px");
 const press = (page, selector) => page.locator("#valeGame " + selector + ":visible").first().tap();
@@ -146,7 +154,7 @@ try {
   // Play through a second loop with no injected saves, inventory or teleports.
   // One mint patch yields two. Repairing the den and feeding the fox use one each.
   let soloRev = 2;
-  if (!internet) {
+  if (!internet || deep) {
     const doTask = async (id, cmd) => {
       phase = "solo " + cmd;
       await visit(host,id,cmd);
@@ -158,9 +166,39 @@ try {
     await doTask("fox","bond fox");
     for (const id of ["wood2","wood3","stone1"]) await doTask(id,"gather " + id);
     const timber = await wood(host);
+    if (deep) {
+      await tab(host,"town");
+      await press(host,'[data-track="bridge"]');
+      await host.locator('#valeGoal [data-visit="bridge"]').waitFor();
+      assert.match(await host.innerText("#valeGoal"),/tier 1/);
+    }
     await doTask("bridge","build bridge");
+    if (deep) {
+      assert.match(await host.innerText("#valeGoal"),/tier 2/);
+      await tab(host,"town");
+      await press(host,'[data-track="bridge"]');
+      assert.match(await host.innerText("#valeGoal"),/Workshop/);
+    }
     assert.equal(await wood(host),timber-4);
     await doTask("crystal1","gather crystal1");
+    if (deep) {
+      const purse = await crowns(host);
+      await doTask("slime","face slime");
+      const burst = host.locator('#valeObject [data-cmd="move burst"]');
+      assert.ok(await burst.isDisabled());
+      phase = "counter the pounce";
+      await press(host,'#valeObject [data-cmd="move brace"]');
+      await rev(host,++soloRev);
+      assert.ok(await burst.isEnabled());
+      assert.match(await host.innerText("#valeObject h3"),/\b3 HP\b/);
+      phase = "strike and collect rewards";
+      await press(host,'#valeObject [data-cmd="move strike"]');
+      await rev(host,++soloRev);
+      assert.equal(await burst.count(),0);
+      assert.equal(await crowns(host),purse+4);
+      await tab(host,"bag");
+      assert.equal(await host.innerText('#vPanel [data-item="spark"] strong'),"1");
+    }
     await fits(host);
   }
   const savedWood = await wood(host);
@@ -214,21 +252,64 @@ try {
   assert.equal(await wood(host),beforeGift-1);
   assert.equal(await wood(guest),guestStart+1);
   await fits(guest);
+  let savedRevision = 4;
+  if (deep) {
+    // The guest uses the gift and their own harvest to open the town's stalls.
+    for (const id of ["wood1","stone1"]) {
+      phase = "guest gathers " + id;
+      await visit(guest,id,"gather " + id);
+      await both(++savedRevision);
+    }
+    phase = "guest builds bazaar";
+    const guestPurse = await crowns(guest);
+    await visit(guest,"market","build market");
+    await both(++savedRevision);
+    assert.equal(await wood(guest),guestStart);
+    assert.equal(await crowns(guest),guestPurse-4);
+    phase = "seller posts timber for one crown";
+    const sellerPurse = await crowns(host);
+    await tab(host,"atlas");
+    await press(host,'#valeAtlas [data-visit="market"]');
+    await host.selectOption("#vLot","wood");
+    await host.fill("#vPrice","1");
+    await press(host,"#vList");
+    await both(++savedRevision);
+    const lot = savedRevision;
+    const recover = host.locator('#valeObject [data-cmd="cancel ' + lot + '"]');
+    await recover.waitFor();
+    assert.equal(await wood(host),beforeGift-2);
+    assert.equal(await crowns(host),sellerPurse);
+    assert.equal(await wood(guest),guestStart);
+    phase = "guest buys listed timber";
+    await visit(guest,"market","take " + lot);
+    await both(++savedRevision);
+    assert.equal(await recover.count(),0);
+    assert.equal(await guest.locator('#valeObject [data-cmd^="take "]').count(),0);
+    assert.equal(await wood(host),beforeGift-2);
+    assert.equal(await wood(guest),guestStart+1);
+    assert.equal(await crowns(host),sellerPurse+1);
+    assert.equal(await crowns(guest),guestPurse-5);
+    await fits(host);
+    await fits(guest);
+  }
+  const hostWood = await wood(host);
+  const hostCrowns = deep ? await crowns(host) : null;
   phase = "cold town reload";
   await guest.close();
   await host.reload();
   await host.tap("#resumeParty");
   await host.locator('body[data-state="ready"][data-seat="1"]').waitFor();
   await host.tap("#enterVale");
-  await rev(host,4);
-  assert.equal(await wood(host),beforeGift-1);
+  await rev(host,savedRevision);
+  assert.equal(await wood(host),hostWood);
+  if (deep) assert.equal(await crowns(host),hostCrowns);
   phase = "solo save isolation";
   await host.goto(base + "&vale=1");
   await rev(host,soloRev);
   assert.equal(await wood(host),savedWood);
   assert.deepEqual(errors,[]);
   console.log("VALE verified", {browser:name, channel, width:360, seats:2, modules,
-    soloRev, transferred:1, savedRevision:4, cloudCalls:0});
+    soloRev, transferred:1, savedRevision, deep, cloudCalls:0});
 } catch (error) {
   // Do not print Playwright call logs, raw invite URLs or peer identifiers.
   const tabs = [];

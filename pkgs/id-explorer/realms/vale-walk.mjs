@@ -294,6 +294,10 @@ export function createWalk(canvas,{interact,focus,arrive,blocked}={}) {
       settle();
       return;
     }
+    if (selected) {
+      selected=null;
+      focus?.(null);
+    }
     facing=bearing(hero,to);
     if (distance(follower,hero)===1) petFacing=bearing(follower,hero);
     motion={to,start:now};
