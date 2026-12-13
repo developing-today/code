@@ -12,6 +12,8 @@ Commands:
 - `end` to pass the remaining guesses
 - `reveal` after the match ends
 
+Clues are rejected when they match a word on the board, ignoring letter case.
+
 The browser layout shows each role's current action (`clue`, `guess`/`end`, or read-only observation) and uses the same per-viewer board projection as the world interface. Operatives and spectators never receive unrevealed key labels.
 
 From `pkgs/id`, in the Roc toolchain environment:
