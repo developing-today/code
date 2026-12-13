@@ -50,6 +50,8 @@ async function init(db) {
       src TEXT, dst TEXT, symmetric INTEGER, subject TEXT, actor TEXT NOT NULL, created INTEGER NOT NULL)`,
     "CREATE INDEX IF NOT EXISTS outgoing ON objects(src,seq) WHERE src IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS incoming ON objects(dst,seq) WHERE dst IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS symmetric_outgoing ON objects(src,seq) WHERE src IS NOT NULL AND symmetric=1",
+    "CREATE INDEX IF NOT EXISTS symmetric_incoming ON objects(dst,seq) WHERE dst IS NOT NULL AND symmetric=1",
     "CREATE INDEX IF NOT EXISTS properties ON objects(subject,seq) WHERE subject IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS by_hash ON objects(hash,seq) WHERE hash IS NOT NULL",
     "CREATE TABLE IF NOT EXISTS blobs(hash TEXT PRIMARY KEY, size INTEGER NOT NULL, data BLOB)",
@@ -57,6 +59,7 @@ async function init(db) {
       seq INTEGER PRIMARY KEY, room TEXT NOT NULL, id TEXT NOT NULL, actor TEXT NOT NULL,
       created INTEGER NOT NULL, reply TEXT, UNIQUE(room,id,actor))`,
     "CREATE INDEX IF NOT EXISTS timeline ON events(room,seq)",
+    "CREATE INDEX IF NOT EXISTS event_actor ON events(actor,seq)",
     "CREATE INDEX IF NOT EXISTS room_replies ON events(room,reply,seq)",
     "CREATE INDEX IF NOT EXISTS event_object ON events(id,seq)",
     // Optional extension keyed by the authoritative event. Old rows need
@@ -174,7 +177,8 @@ async function publish(request,db,bucket,actor,url) {
     check(graph.objects.size>0 && graph.objects.size<=MAX_OBJECTS,"Expected 1–250 graph objects",413);
     const metadata=pack(graph,false);
     root=digest(metadata);
-    addObject(db,batch,root,{kind:"pack",label:graph.objects.size+" objects",size:metadata.length},actor,created);
+    const label=graph.objects.size===1?"1 object":graph.objects.size+" objects";
+    addObject(db,batch,root,{kind:"pack",label,size:metadata.length},actor,created);
     for (const [oid,obj] of graph.objects) {
       addObject(db,batch,oid,obj,actor,created);
       batch.push(db.prepare("INSERT OR IGNORE INTO members(root,member) VALUES(?,?)").bind(root,oid));
@@ -305,6 +309,107 @@ function roomRows(details,filtered) {
   LEFT JOIN blobs b ON o.hash=b.hash${context}${details?quoteJoins:""} WHERE e.room=?`;
 }
 
+// Resolve the cursor and scope in one index before looking up descriptors.
+// A feed contains public *events*. Pack members and arbitrary imported links
+// cannot claim authorship or create a publication in another room.
+export function feedQuery(p,viewer=null,range=null) {
+  const feed=p.get("feed");
+  check(["recent","forum","chat","links","connections","room","mine","target"].includes(feed),
+    "Unknown public feed");
+  const allowed=new Set(["feed","limit","before","after"]);
+  if (feed==="room" || feed==="target") allowed.add(feed);
+  for (const key of p.keys()) check(allowed.delete(key),"Unexpected or duplicate feed parameter");
+  const newer=p.has("after");
+  check(!newer || !p.has("before"),"Choose before or after");
+  const limit=number(p.get("limit")??"10",50);
+  // Optional inclusive bounds come from the trusted shard catalog only.
+  // Intersect before binding so SQLite can seek straight into a sparse
+  // archive even when the cursor lies outside that archive's interval.
+  let first=1,last=Number.MAX_SAFE_INTEGER;
+  if (range) {
+    check(Number.isSafeInteger(range.first) && Number.isSafeInteger(range.last) &&
+      range.first>0 && range.first<=range.last,"Invalid graph archive interval",503);
+    first=range.first;
+    last=range.last;
+  }
+  if (newer) {
+    const after=number(p.get("after"),Number.MAX_SAFE_INTEGER);
+    if (after>=last) last=0;
+    else first=Math.max(first,after+1);
+  } else if (p.has("before")) last=Math.min(last,number(p.get("before"),Number.MAX_SAFE_INTEGER)-1);
+  const order=newer?"ASC":"DESC";
+  let source="events", scope="";
+  const args=[];
+  if (feed==="target") {
+    source="post_context INDEXED BY by_target";
+    scope="target=? AND ";
+    args.push(normalized(normalizeTarget,p.get("target")));
+  } else if (feed==="mine") {
+    check(viewer,"Sign in at Launchpad to view your public history",401);
+    source="events INDEXED BY event_actor";
+    scope="actor=? AND ";
+    args.push(viewer);
+  } else if (feed!=="recent") {
+    source="events INDEXED BY timeline";
+    scope="room=? AND ";
+    args.push(feed==="room"?room(p.get("room")):feed);
+  }
+  args.push(first,last,limit+1);
+  const sql=`SELECT e.id,e.seq,e.room,e.actor,e.created,e.reply,
+      c.target,c.category,c.image,c.quote_id,c.preview,o.body,b.data,b.size
+    FROM (SELECT seq FROM ${source} WHERE ${scope}seq BETWEEN ? AND ?
+      ORDER BY seq ${order} LIMIT ?) page
+    CROSS JOIN events e ON e.seq=page.seq
+    LEFT JOIN post_context c ON c.seq=e.seq
+    LEFT JOIN objects o ON o.id=e.id AND c.preview IS NULL
+    LEFT JOIN blobs b ON b.hash=o.hash
+    ORDER BY page.seq ${order}`;
+  return {sql,args,limit};
+}
+
+function feedItem(row) {
+  const {id,seq,room,actor,created}=row, result={id,seq,room,actor,created};
+  for (const name of ["target","category","image"]) {
+    if (row[name]!=null) result[name]=row[name];
+  }
+  if (row.reply) result.replyTo=row.reply;
+  if (row.quote_id) result.quote=row.quote_id;
+  // Use the bounded preview saved on publication for large files. Never
+  // fetch external bytes, quote bodies, thumbnails or pack members here.
+  if (row.preview!=null) result.text=preview(row.preview);
+  else if (row.body!=null) {
+    const object=JSON.parse(row.body);
+    if (object.kind==="pack") result.label=object.label;
+    const text=inlineText(object,row.data,row.size);
+    if (text!=null) result.text=preview(text);
+  }
+  return result;
+}
+
+export async function readFeed(db,p,viewer=null,range=null) {
+  const {sql,args,limit}=feedQuery(p,viewer,range);
+  // A ranged read can run on a read-only, pre-indexed archive mirror.
+  if (!range) await init(db);
+  const {results}=await db.prepare(sql).bind(...args).all();
+  return {items:results.slice(0,limit).map(feedItem),next:results.length>limit?results[limit-1].seq:null};
+}
+
+// Sorting an OR over all incident edges is expensive for a hub. Take a
+// page from each ordered index, union by sequence (including self-loops
+// just once), and fetch full objects only for the final page.
+export function adjacencyQuery(direction) {
+  check(["in","out","both"].includes(direction),"Expected in, out or both");
+  const side=(field,index,symmetric)=>`SELECT seq FROM (
+    SELECT seq FROM objects INDEXED BY ${symmetric?"symmetric_":""}${index}
+    WHERE ${field}=?1 ${symmetric?"AND symmetric=1":""} AND seq<?2 ORDER BY seq DESC LIMIT ?3)`;
+  return `SELECT o.* FROM (
+    ${side("src","outgoing",direction==="in")}
+    UNION
+    ${side("dst","incoming",direction==="out")}
+    ORDER BY seq DESC LIMIT ?3
+  ) page CROSS JOIN objects o ON o.seq=page.seq ORDER BY page.seq DESC`;
+}
+
 async function read(db,bucket,p,viewer) {
   const keys=["pack","blob","image","id","node","hash","room","subject","member"];
   const modes=keys.filter(k=>p.has(k));
@@ -380,11 +485,11 @@ async function read(db,bucket,p,viewer) {
     const direction=p.get("direction")??"both";
     check(["in","out","both"].includes(direction),"Expected in, out or both");
     const where={
-      node:`((src=?1 ${direction==="in"?"AND symmetric=1":""}) OR (dst=?1 ${direction==="out"?"AND symmetric=1":""}))`,
       subject:"subject=?1",hash:"hash=?1",member:"id IN (SELECT root FROM members WHERE member=?1)",
     }[mode];
-    statement=db.prepare(`SELECT * FROM objects WHERE ${where} AND seq<?2 ORDER BY seq DESC LIMIT ?3`)
-      .bind(query,before,limit+1);
+    const sql=mode==="node"?adjacencyQuery(direction):
+      `SELECT * FROM objects WHERE ${where} AND seq<?2 ORDER BY seq DESC LIMIT ?3`;
+    statement=db.prepare(sql).bind(query,before,limit+1);
   }
   const {results}=await statement.all();
   return json({parent,items:results.slice(0,limit).map(item),next:results.length>limit?results[limit-1].seq:null,viewer});
@@ -396,11 +501,17 @@ export async function graphResponse(request,env,actor=null,admit=null) {
     const write=request.method==="POST";
     check(write || request.method==="GET","Use GET or POST",405);
     if (write) {
+      check(!url.searchParams.has("feed"),"Use GET to read a feed",405);
       check(request.headers.get("origin")===url.origin,"Same-origin publishing required",403);
       check(viewer && admit,"Sign in at Launchpad to publish",401);
       check(admit(viewer),"Public posting temporarily limited. Try again in a minute.",429);
     }
-    check(env.GRAPH && env.GRAPH_BLOBS,"Public graph unavailable",503);
+    check(env.GRAPH,"Public graph unavailable",503);
+    if (url.searchParams.has("feed")) {
+      const result=json(await readFeed(env.GRAPH,url.searchParams,viewer));
+      return actor?result:anonymous(result);
+    }
+    check(env.GRAPH_BLOBS,"Public graph unavailable",503);
     await init(env.GRAPH);
     if (write) return await publish(request,env.GRAPH,env.GRAPH_BLOBS,viewer,url);
     const result = await read(env.GRAPH,env.GRAPH_BLOBS,url.searchParams,viewer);
