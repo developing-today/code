@@ -369,5 +369,14 @@ expect route_result(Grid.obstacle_route({ columns: 6, rows: 1 }, { x: 0, y: 0 },
 
 expect route_result(Grid.obstacle_route({ columns: 3, rows: 1 }, { x: 1, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [], 3), 0, 1, 0)
 
-expect Grid.obstacle_route({ columns: 3, rows: 1 }, { x: 0, y: 0 }, { x: 2, y: 0 }, Grid.Edges.Stop, [{ x: 1, y: 0 }], 3) == Err(NoPath) and
-    Grid.obstacle_route({ columns: 3, rows: 1 }, { x: 0, y: 0 }, { x: 2, y: 0 }, Grid.Edges.Stop, [], 2) == Err(OverCellBudget)
+expect {
+    no_route = match Grid.obstacle_route({ columns: 3, rows: 1 }, { x: 0, y: 0 }, { x: 2, y: 0 }, Grid.Edges.Stop, [{ x: 1, y: 0 }], 3) {
+        Err(NoPath) => Bool.True
+        _ => Bool.False
+    }
+    budget_refused = match Grid.obstacle_route({ columns: 3, rows: 1 }, { x: 0, y: 0 }, { x: 2, y: 0 }, Grid.Edges.Stop, [], 2) {
+        Err(OverCellBudget) => Bool.True
+        _ => Bool.False
+    }
+    no_route and budget_refused
+}
