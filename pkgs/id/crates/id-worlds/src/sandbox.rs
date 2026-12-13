@@ -2165,6 +2165,43 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "opt-in low-count startup measurement"]
+    fn matched_profile_open_and_reopen_measurement() {
+        // Deliberately a tiny deterministic guest. This measures host open
+        // and release cost, not gameplay, throughput or a production ceiling.
+        let wasm = wat::parse_str(ECHO).unwrap();
+        for profile in [RuntimeProfile::LegacyV1, RuntimeProfile::PooledHubV1] {
+            let sandbox =
+                Sandbox::compile_with_profile(&wasm, SandboxLimits::default(), profile).unwrap();
+            for width in [1_u64, 8, 32] {
+                let mut batches = Vec::with_capacity(2);
+                for _ in 0..2 {
+                    let mut open = Vec::with_capacity(width as usize);
+                    let started = std::time::Instant::now();
+                    for seed in 0..width {
+                        open.push(sandbox.instantiate(seed).unwrap());
+                    }
+                    let open_ns = started.elapsed().as_nanos();
+                    assert_eq!(open.len(), width as usize);
+                    for guest in &mut open {
+                        assert_eq!(guest.view().unwrap(), b"hello");
+                    }
+                    let released = std::time::Instant::now();
+                    drop(open);
+                    let drop_ns = released.elapsed().as_nanos();
+                    batches.push((open_ns, drop_ns));
+                }
+                let [(open, release), (reopen, rerelease)] = batches.as_slice() else {
+                    panic!("two matched batches required");
+                };
+                eprintln!(
+                    "MATCHED_PROFILE_OPEN_OK profile={profile:?} stores={width} open_ns={open} release_ns={release} reopen_ns={reopen} rerelease_ns={rerelease}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn pooled_modules_share_one_engine() {
         // Oracle: different module hashes use the same global pool,
         // rather than each compilation creating another 128 slots.
