@@ -380,6 +380,7 @@ struct StreamIo {
     abuse: Arc<Mutex<AbuseEvaluator>>,
     remote: AbuseEndpointId,
     authorized: Arc<AtomicBool>,
+    revoked: Option<Arc<AtomicBool>>,
 }
 
 impl StreamIo {
@@ -445,11 +446,18 @@ impl StreamIo {
             abuse,
             remote,
             authorized: reader_authorized,
+            revoked: None,
         }
     }
 
     fn finish(&mut self) {
         let _ = self.send.finish();
+    }
+
+    fn is_revoked(&self) -> bool {
+        self.revoked
+            .as_ref()
+            .is_some_and(|revoked| revoked.load(Ordering::Acquire))
     }
 }
 
@@ -477,9 +485,10 @@ impl SessionIo for StreamIo {
             self.remote,
             self.authorized.load(Ordering::Acquire),
             frame.len(),
+            self.revoked.as_ref(),
         )
         .await;
-        if !admitted {
+        if !admitted || self.is_revoked() {
             return false;
         }
         write_frame(&mut self.send, frame.as_bytes()).await.is_ok()
@@ -498,9 +507,10 @@ impl SessionIo for StreamIo {
             self.remote,
             self.authorized.load(Ordering::Acquire),
             body.len(),
+            self.revoked.as_ref(),
         )
         .await;
-        if !admitted {
+        if !admitted || self.is_revoked() {
             return false;
         }
         write_frame(&mut self.send, &body).await.is_ok()
@@ -509,6 +519,10 @@ impl SessionIo for StreamIo {
     fn mark_authorized(&mut self) {
         self.authorized.store(true, Ordering::Release);
     }
+
+    fn set_revocation_flag(&mut self, revoked: Option<Arc<AtomicBool>>) {
+        self.revoked = revoked;
+    }
 }
 
 async fn charge_frame_with_backpressure(
@@ -516,8 +530,12 @@ async fn charge_frame_with_backpressure(
     endpoint: AbuseEndpointId,
     authorized: bool,
     payload_len: usize,
+    revoked: Option<&Arc<AtomicBool>>,
 ) -> bool {
     loop {
+        if revoked.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return false;
+        }
         let result = match abuse.lock() {
             Ok(mut abuse) => crate::frames::charge_frame_budgeted(
                 &mut abuse,
@@ -2560,13 +2578,13 @@ mod tests {
         )));
         let remote = [2; 32];
         assert!(
-            charge_frame_with_backpressure(&evaluator, remote, true, 1).await,
+            charge_frame_with_backpressure(&evaluator, remote, true, 1, None).await,
             "first frame fits the burst"
         );
         assert!(
             tokio::time::timeout(
                 Duration::from_secs(3),
-                charge_frame_with_backpressure(&evaluator, remote, true, 1),
+                charge_frame_with_backpressure(&evaluator, remote, true, 1, None),
             )
             .await
             .expect("the retry should complete after the token refills"),
@@ -2581,6 +2599,62 @@ mod tests {
                 .unwrap()
                 .frames,
             2
+        );
+    }
+
+    #[tokio::test]
+    async fn outbound_backpressure_stops_retry_after_session_revocation() {
+        use crate::abuse::{AbusePolicy, BucketLimits};
+
+        let limits = BucketLimits {
+            frames_per_sec: 1,
+            frame_burst: 1,
+            bytes_per_sec: 1,
+            byte_burst: 1,
+        };
+        let evaluator = Arc::new(Mutex::new(AbuseEvaluator::new(
+            AbusePolicy {
+                authorized: limits,
+                pre_authorization: limits,
+                ..AbusePolicy::default()
+            },
+            [1; 32],
+        )));
+        let remote = [2; 32];
+        assert!(charge_frame_with_backpressure(&evaluator, remote, true, 1, None).await);
+
+        let revoked = Arc::new(AtomicBool::new(false));
+        let waiting_evaluator = Arc::clone(&evaluator);
+        let waiting_revoked = Arc::clone(&revoked);
+        let pending = tokio::spawn(async move {
+            charge_frame_with_backpressure(
+                &waiting_evaluator,
+                remote,
+                true,
+                1,
+                Some(&waiting_revoked),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        revoked.store(true, Ordering::Release);
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(2), pending)
+                .await
+                .expect("revoked retry should finish after its pending delay")
+                .expect("retry task should not panic"),
+            "revocation during backpressure must refuse the pending frame"
+        );
+        assert_eq!(
+            evaluator
+                .lock()
+                .unwrap()
+                .counters()
+                .get(&[1; 32], &remote)
+                .unwrap()
+                .frames,
+            1,
+            "the refused private frame must not be charged or admitted after revocation"
         );
     }
 
