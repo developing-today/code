@@ -136,6 +136,9 @@ export function bindFileBatch(refreshTags: () => void) {
     // without implying a server has rolled back an already dispatched file.
     for (const name of names) {
       if (stopped || !list.isConnected) break;
+      // Search, pagination, archive visibility or a live refresh may have
+      // removed a queued selection while a previous request was in flight.
+      if (!selected.has(name)) continue;
       status.textContent = `${operation} ${++attempted} of ${names.length} · ${name}`;
       const receipt = await submitFileAction(name, action);
       if (receipt.ok) {

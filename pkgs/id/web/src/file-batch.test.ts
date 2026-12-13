@@ -90,6 +90,22 @@ describe("batch lifecycle", () => {
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ subject: "b", key: "place", value: "lake" });
   });
 
+  it.each(["hide", "replace"])("skips queued files after an in-flight list change (%s)", async (change) => {
+    const batch = bindFileBatch(vi.fn())!;
+    checkAll();
+    const fetch = vi.fn().mockResolvedValue(ok(receipt));
+    vi.stubGlobal("fetch", fetch);
+    const running = batch.run("send");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const second = document.querySelector<HTMLElement>(".file-item:last-child")!;
+    if (change === "hide") second.style.display = "none";
+    else document.querySelector("#file-list-content")!.replaceChildren();
+    batch.refresh();
+    await running;
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("#bulk-status")?.textContent).toContain("1 not attempted");
+  });
+
   it("does not begin another send when navigating away mid-transfer", async () => {
     const batch = bindFileBatch(vi.fn())!;
     checkAll();
