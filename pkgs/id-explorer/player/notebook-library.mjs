@@ -77,7 +77,7 @@ export function nextDocument(doc, {id,title,source}, automatic, now) {
 }
 
 function write(expected,title,source,automatic) {
-  const id=expected?.id ?? crypto.randomUUID();
+  const id=expected?.id ?? Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
   return access("readwrite",(table,run,done)=>{
     const put = prev=>{
       const next=nextDocument(prev,{id,title,source},automatic,Date.now());
@@ -105,7 +105,7 @@ function button(label,click) {
   b.onclick=click;
   return b;
 }
-const when = value => new Date(value).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
+const when = value => new Date(value).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"medium"});
 
 export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) {
   let active=null, generation=0, change=0, timer, saving=false, queued=false, editing=false, blocked=false;
@@ -129,6 +129,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
   const results=element("div",undefined,"nb-results");
   const save=button("Save notebook",()=>persist());
   save.className="primary";
+  save.setAttribute("aria-keyshortcuts","Control+S Meta+S");
   const copy=button("Save a copy",()=>persist(false,true));
   const controls=element("div",undefined,"row");
   controls.append(title,save,copy);
@@ -166,8 +167,9 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
     try {
       const name=title.value.trim();
       if (!name) { if (!automatic) title.focus(); throw new ShelfError("Enter a name before saving."); }
-      const source=capture();
-      try { read(source); } catch (error) { throw new ShelfError(error.message); }
+      let source;
+      try { source=capture(); read(source); }
+      catch (error) { throw new ShelfError(error.message); }
       const target=await write(fork ? null : active,name,source,automatic);
       if (generation!==epoch) return;
       active=target;
@@ -276,5 +278,5 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
   window.addEventListener("pagehide",()=>persist(true));
   status();
   refresh();
-  return {root,reset,dirty,editing:()=>editing,name:()=>title.value.trim()};
+  return {root,reset,dirty,save:()=>persist(),editing:()=>editing,name:()=>title.value.trim()};
 }

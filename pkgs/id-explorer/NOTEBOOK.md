@@ -3,8 +3,8 @@
 Open Notebook and edit the example, or choose **New notebook**. Add a text
 cell for notes or a code cell for an expression. Try `price = 12` in one
 cell and `price * 3` in another. **Run all** or Ctrl/⌘ + Enter evaluates
-the page. Dependency order allows a reference before the definition.
-Document order runs from top to bottom. Move a cell with its arrow buttons.
+the page. **Dependencies** allows a reference before the definition.
+**Cell order** runs from top to bottom. Move a cell with its arrow buttons.
 
 The editor keeps pending text on the device. It replaces the live Roc model
 only after a separate instance has restored the proposed NB1 snapshot and
@@ -14,7 +14,7 @@ and external kernels are unavailable. No cell content is sent to discussion.
 
 ## Keeping and transferring work
 
-Enter a name and choose **Save notebook** to keep the current source even
+Enter a name and choose **Save notebook** or press Ctrl/⌘ + S to keep the current source even
 before running it. The library holds 48 named notebooks in this browser
 profile. After that first save the editor automatically saves after a short
 pause. Wait for **Saved on this device** before closing. **Save version**
@@ -32,7 +32,7 @@ app data removes them. For another device use **Export source** to save an
 `.ipynb` file without running pending cells, transfer it and choose
 **Open .ipynb** on the other device. In the bundled Android player these
 actions use the system picker when available. If storage is full or disabled
-you can still export a file. Each notebook file can be up to 256 KB.
+you can still export a file. Each notebook file and its normalized source must fit within 256 KB.
 
 **Save here** uses the existing browser slot for this app version. The slot
 is shared with other people using the same browser profile. Keep a separate

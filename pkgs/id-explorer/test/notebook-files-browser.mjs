@@ -14,17 +14,22 @@ export async function checkFiles(browser,open,errors) {
     const b=await open(context,"notebook",errors);
     await name(a).fill("Cost / kg");
     await base(a).fill("base = 23");
-    await control(a,"Save notebook").click();
+    const guarded=page=>page.evaluate(()=>!window.dispatchEvent(new Event("beforeunload",{cancelable:true})));
+    assert.ok(await guarded(a));
+    await base(a).press("Control+s");
     await state(a,"Saved on this device");
+    assert.equal(await guarded(a),false);
     await expand(b);
     await control(b,"Cost / kg").click();
     await state(b,"Opened on this device");
     assert.equal(await base(b).inputValue(),"base = 23");
     assert.equal(await b.locator(".nb-cell output").count(),0);
+    assert.match(await b.textContent("#records"),/Draft/);
     await base(a).fill("base = 42");
     await state(a,"Saved on this device");
     await base(b).fill("base = 31");
     await state(b,"Changed or removed");
+    assert.ok(await guarded(b));
     await name(b).fill("Other working copy");
     await control(b,"Save a copy").click();
     await state(b,"Saved on this device");
@@ -59,6 +64,16 @@ export async function checkFiles(browser,open,errors) {
     await row.getByRole("button",{name:"Remove",exact:true}).click();
     await state(c,"Removed from this device");
     await c.locator(".nb-library > details > summary").filter({hasText:"Notebooks · 2"}).waitFor();
+    assert.equal(await base(c).inputValue(),"base = 42");
+    c.once("dialog",dialog=>dialog.accept());
+    await Promise.all([c.waitForEvent("load"),base(c).evaluate(editor=>{
+      editor.value="discard me";
+      editor.dispatchEvent(new Event("input"));
+      document.getElementById("restart").click();
+    })]);
+    await expand(c);
+    await control(c,"Cost / kg").click();
+    await state(c,"Opened on this device");
     assert.equal(await base(c).inputValue(),"base = 42");
     await c.close();
 

@@ -1,4 +1,4 @@
-// NB1 is the Roc guest's own restore format. Drafts live only in this editor.
+// NB1 is the Roc guest's own restore format. Keep unrun source separate from guest output.
 // Never execute imported outputs or feed file contents into the command line.
 import {mountLibrary} from "./notebook-library.mjs";
 
@@ -20,7 +20,7 @@ if (typeof window!=="undefined" && window.top===window && location.href===androi
       clearTimeout(timer);
       pendingFile=null;
       if (value.status==="ok" || value.status==="cancelled") resolve(value);
-      else reject(Error("The device could not complete this file operation."));
+      else reject(Error(typeof value.error==="string" && value.error || "The device could not complete this file operation."));
     };
     document.body.dataset.notebookFiles="ready";
   });
@@ -78,12 +78,20 @@ export function readNotebook(text) {
   return {mode:data.metadata?.mode === "roclet" ? "roclet" : "ipynb", cells};
 }
 
-export function writeNotebook(records) {
+// Compact source never carries output. Check the size after normalization too,
+// before accepting an import that could not be saved or exported again.
+export function sourceNotebook(draft) {
+  const text=writeNotebook(draft,true);
+  if (bytes(text)>limit) throw Error("The source with cell IDs and metadata exceeds 256 KB.");
+  return text;
+}
+
+export function writeNotebook(records, sourceOnly=false) {
   const cells = records.cells.map(({id,cell_type,source,deps,execution_count,outputs}) => ({
     id, cell_type, source, metadata:{id_roclet:{deps}},
-    ...(cell_type === "code" ? {execution_count:execution_count ?? null, outputs:outputs ?? []} : {}),
+    ...(cell_type === "code" ? {execution_count:sourceOnly ? null : execution_count ?? null, outputs:sourceOnly ? [] : outputs ?? []} : {}),
   }));
-  return JSON.stringify({nbformat:4, nbformat_minor:5, metadata:{mode:records.mode}, cells}, null, 2);
+  return JSON.stringify({nbformat:4, nbformat_minor:5, metadata:{mode:records.mode}, cells}, null, sourceOnly ? 0 : 2);
 }
 
 // Only commit an exact restore. The guest can return its sample on invalid input.
@@ -114,14 +122,14 @@ function button(label, click, name) {
   return el;
 }
 
-export function notebookEditor(surface, {current, instantiate, replace}) {
+export function notebookEditor(surface, {current, instantiate, replace, showDraft}) {
   let draft, result, pending = false, busy = false, revision = 0;
   const root = node("fieldset", undefined, "nb-editor");
   const tools = node("div", undefined, "row nb-tools");
   const mode = node("select");
   mode.setAttribute("aria-label","Run order");
-  mode.add(new Option("Dependency order","roclet"));
-  mode.add(new Option("Document order","ipynb"));
+  mode.add(new Option("Dependencies","roclet"));
+  mode.add(new Option("Cell order","ipynb"));
   const notice = node("p");
   notice.setAttribute("role","status");
   const list = node("div");
@@ -131,16 +139,31 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
   file.type = "file";
   file.accept = ".ipynb,application/json";
   file.hidden = true;
+  // Android checks the same flag before navigating. In a regular browser
+  // request a leave warning only while an edit still needs saving.
+  function warnBeforeClose(event) {
+    if (!surface.dataset.unsaved) return;
+    event.preventDefault();
+    event.returnValue=true;
+  }
+  function markUnsaved() {
+    revision++;
+    surface.dataset.unsaved="true";
+    if (location.href!==androidPage) window.addEventListener("beforeunload",warnBeforeClose);
+  }
+  function markSaved() {
+    delete surface.dataset.unsaved;
+    window.removeEventListener("beforeunload",warnBeforeClose);
+  }
   const library=mountLibrary({
-    capture:()=>writeNotebook(draft), read:readNotebook, open:editDocument,
+    capture:()=>sourceNotebook(draft), read:readNotebook, open:editDocument,
     canReplace:()=>canReplace(),busy:()=>busy,
-    unsaved:()=>{revision++; surface.dataset.unsaved="true";},
-    saved:()=>{delete surface.dataset.unsaved;},
+    unsaved:markUnsaved, saved:markSaved,
   });
 
   function dirty() {
-    revision++;
-    surface.dataset.unsaved = "true";
+    markUnsaved();
+    if (!pending) showDraft?.();
     pending = true;
     library.dirty();
     root.classList.add("nb-pending");
@@ -192,7 +215,7 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
     }
   }
   function refresh(keepFile=false) {
-    if (!keepFile) library.reset();
+    if (!keepFile) { library.reset(); markSaved(); }
     const saved = JSON.parse(current().snapshot());
     draft = {mode:saved.mode,cells:saved.cells};
     result = current().records();
@@ -250,6 +273,7 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
       }
       if (typeof text!=="string") throw Error("The selected file could not be read.");
       const imported=readNotebook(text);
+      sourceNotebook(imported);
       if (!canReplace()) return;
       library.reset(name);
       editDocument(imported);
@@ -274,7 +298,7 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
     try {
       let text;
       if (format==="ipynb") {
-        text=writeNotebook(sourceOnly ? draft : result);
+        text=sourceOnly ? sourceNotebook(draft) : writeNotebook(result);
         if (bytes(text)>limit) throw Error("This file exceeds 256 KB. Export source or shorten the notebook.");
       } else {
         const copy = await instantiate();
@@ -287,7 +311,8 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
       }
       const name=filename(library.name());
       if (port) {
-        const reply=await pick({action:"save",format,text,name});
+        const stem=name.replace(/[^\p{L}\p{N} _-]/gu,"-").replace(/^[ _-]+/u,"").trim() || "Notebook";
+        const reply=await pick({action:"save",format,text,name:stem});
         notice.textContent=reply.status==="ok" ? "File saved on this device." : "Save cancelled.";
         return;
       }
@@ -302,23 +327,34 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
   }
   tools.append(run,mode,button("+ Code",()=>add("code")),button("+ Text",()=>add("markdown")));
   const files = node("div",undefined,"row nb-files");
-  files.append(button("New notebook",()=>{
+  const start = node("div",undefined,"row nb-files nb-start");
+  start.append(button("New notebook",()=>{
     if (!canReplace()) return;
     library.reset();
     draft = {mode:"roclet",cells:[]};
     dirty();
     draw();
-  }),button("Open .ipynb",()=>port ? importFile() : file.click()),file,button("Download .ipynb",()=>download("ipynb")),
+  }),button("Open .ipynb",()=>port ? importFile() : file.click()));
+  files.append(file,button("Download .ipynb",()=>download("ipynb")),
     button("Export source",()=>download("ipynb",true)),button("HTML",()=>download("html")),button("Roc",()=>download("roc")));
-  root.append(tools,notice,list,files);
+  root.append(start,tools,notice,list,files);
+  surface.addEventListener("keydown",event=>{
+    if (event.key?.toLowerCase()==="s" && (event.ctrlKey || event.metaKey) &&
+        !event.altKey && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (!busy && !event.repeat) library.save();
+    }
+  });
   surface.classList.add("nb-surface");
   surface.replaceChildren(library.root,root);
   refresh();
   return {
     refresh, canReplace,
+    pending:()=>pending,
+    discard() { library.reset(); markSaved(); },
     revision:()=>revision,
     busy:()=>busy,
     prepare:async()=>!busy && (!pending || await apply()),
-    saved:()=>{ if (!pending && (!library.name() || !library.editing())) delete surface.dataset.unsaved; },
+    saved:()=>{ if (!pending && (!library.name() || !library.editing())) markSaved(); },
   };
 }

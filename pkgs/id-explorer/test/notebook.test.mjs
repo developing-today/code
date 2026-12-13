@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {nextDocument} from "../player/notebook-library.mjs";
-import {filename,evaluateDraft,readNotebook,writeNotebook} from "../player/notebook.mjs";
+import {filename,sourceNotebook,evaluateDraft,readNotebook,writeNotebook} from "../player/notebook.mjs";
 
 test("oracle: file source, IDs and explicit dependencies survive import and export, rich outputs never cross",()=>{
   for (const source of ["", "a\nb", "λ 😀\n🍵", "<i>untrusted</i>", "line\r\nend"]) {
@@ -48,4 +48,16 @@ test("manual checkpoints survive typing, history is bounded and only source is r
   assert.throws(()=>nextDocument(doc,{title:"  ",source:"x"},false,0),/name/);
   assert.equal(filename("../my:log?. " ),"-my-log-");
   assert.equal(filename("..."),"Notebook");
+});
+
+test("normalized imports near the byte limit are exportable and source never includes output",()=>{
+  const draft={mode:"ipynb",cells:[{id:"x",cell_type:"markdown",deps:[],source:"x".repeat(261980)}]};
+  assert.deepEqual(readNotebook(sourceNotebook(draft)),draft);
+  assert.throws(()=>readNotebook(writeNotebook(draft)),/256 KB/);
+  const compact=JSON.stringify({nbformat:4,cells:[{cell_type:"markdown",source:"x".repeat(262070)}]});
+  assert.throws(()=>sourceNotebook(readNotebook(compact)),/metadata/);
+  const code={...draft.cells[0],source:"1 + 2",cell_type:"code",execution_count:4,outputs:[{text:"secret"}]};
+  const [cell]=JSON.parse(sourceNotebook({mode:"ipynb",cells:[code]})).cells;
+  assert.deepEqual(cell.outputs,[]);
+  assert.equal(cell.execution_count,null);
 });

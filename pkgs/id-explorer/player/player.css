@@ -955,6 +955,8 @@ body:has(#game-dialog[open]) {overflow:hidden}
 #surface.nb-surface { max-height: none; overflow: visible; }
 .nb-editor { margin: 0; padding: 0; min-width: 0; border: none; }
 .nb-editor .row { gap: .4rem; }
+.nb-editor .nb-start { margin-bottom: .3rem; }
+.nb-library input, .nb-library summary { box-sizing: border-box; }
 .nb-editor button, .nb-editor select { min-height: 44px; }
 .nb-editor p { color: var(--muted); margin: .75rem 0; }
 .nb-tools { position: sticky; top: 0; background: var(--surface); padding: .35rem 0; z-index: 1; }
