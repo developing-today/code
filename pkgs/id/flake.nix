@@ -868,6 +868,7 @@
                 checkCommand = ''
                   cargo test --no-default-features --features sandbox,world --lib sandbox
                   cargo test --test toolchain_pin
+                  cargo test -p id-worlds --features sandbox-exec --lib host::host_recovery_tests -- --ignored --nocapture
                 '';
                 extraNativeBuildInputs = [
                   pkgs.binaryen

@@ -1233,18 +1233,36 @@ mod find_search_tests {
     }
 
     #[test]
-    fn test_find_no_match() {
+    fn test_no_match_keeps_distinct_listing_and_retrieval_behavior() {
         let tmp = TempDir::new().unwrap();
+        let output = run_cmd_success_stdout(&["search", "missing-item"], tmp.path());
+        assert_eq!(output.trim(), "no matches found for: missing-item");
+        let retrieval = run_cmd(&["find", "missing-item"], tmp.path());
+        assert!(!retrieval.status.success());
+        assert!(String::from_utf8_lossy(&retrieval.stderr).contains("no matches found"));
+    }
 
-        // Search for something that doesn't exist - should succeed but find nothing
-        let output = run_cmd(&["search", "nonexistent12345xyz"], tmp.path());
-        // Command succeeds but prints "no matches found"
-        let combined = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(combined.contains("no matches") || output.status.success());
+    #[test]
+    fn test_empty_count_is_numeric_after_filtering_and_never_downloads() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("count-only.txt");
+        fs::write(&file, b"sample").unwrap();
+        run_cmd_success(&["put", file.to_str().unwrap()], tmp.path());
+        fs::remove_file(&file).unwrap();
+
+        for command in ["find", "search"] {
+            // Oracle: a successful --count writes exactly one decimal line.
+            for (query, expected) in [("missing-item", "0\n"), ("count-only", "1\n")] {
+                let output = run_cmd_success_stdout(&[command, "--count", query], tmp.path());
+                assert_eq!(output, expected);
+            }
+            let excluded = run_cmd_success_stdout(
+                &[command, "--count", "--exclude", ".TXT", "count-only"],
+                tmp.path(),
+            );
+            assert_eq!(excluded, "0\n");
+            assert!(!file.exists());
+        }
     }
 
     #[test]
@@ -1910,7 +1928,9 @@ mod serve_tests {
     /// (#19253), and a raw module has no signed release for
     /// `id world join` to verify, so the tests pass `--module-hash`.
     fn module_hash_of(path: impl AsRef<std::path::Path>) -> String {
-        id::world_session::module_hash(&fs::read(path).unwrap())
+        // Use the raw Iroh blob ID as an independent wire-format oracle.
+        // The CLI test target also builds without the world-state adapter.
+        iroh_blobs::Hash::new(&fs::read(path).unwrap()).to_string()
     }
 
     /// Timeout for waiting for server to start
@@ -4866,6 +4886,22 @@ mod serve_tests {
             node_id1, node_id2,
             "Same key file should produce same node ID"
         );
+    }
+
+    #[test]
+    fn test_search_uses_the_running_server_store() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("disk-only.txt");
+        fs::write(&file, b"stored").unwrap();
+        run_cmd_success(&["put", file.to_str().unwrap()], tmp.path());
+        let args = ["search", "--count", "disk-only"];
+        // Oracle: the ephemeral server cannot see the persistent store.
+        assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "1\n");
+        let mut server = ServerHandle::spawn(tmp.path());
+        server.wait_ready();
+        assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "0\n");
+        server.stop();
+        assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "1\n");
     }
 
     #[test]
