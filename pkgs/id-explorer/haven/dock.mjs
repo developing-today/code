@@ -1,3 +1,4 @@
+import { retryAfter, watchReads } from "../community/refresh.mjs";
 import { dockNumber, lastDock } from "./address.mjs";
 import { accountDialog, signOut } from "./account.mjs";
 import { drawScene } from "./scene.mjs";
@@ -98,9 +99,11 @@ export function setupDock(pets,goods) {
     }
     if (social) open();
   }
-  let fetching=false;
-  async function request(action,passive=false) {
+  let fetching=false, updates;
+  async function request(action,readSignal) {
+    const passive = !!readSignal;
     if (busy || (passive && fetching)) return;
+    if (!passive) updates?.defer();
     const ticket=++seq;
     fetching=true;
     if (!passive) lastUse=Date.now();
@@ -117,16 +120,17 @@ export function setupDock(pets,goods) {
         body:JSON.stringify({...action,version:frame.version,
           ...(action.op==="gather" && frame.me?.seatRevision ? {seatRevision:frame.me.seatRevision} : {}),
         }),
-      }:{headers:tag && frame ? {...hints,"If-None-Match":tag} : hints});
-      if (ticket!==seq) return;
+      }:{signal:readSignal,headers:tag && frame ? {...hints,"If-None-Match":tag} : hints});
+      if (ticket!==seq || readSignal?.aborted) return;
       if (!action && res.status===304 && tag && frame) {
         refreshAt=Date.now();
         if (!passive) message("");
         return;
       }
       let data=await res.json();
-      if (ticket!==seq) return;
+      if (ticket!==seq || readSignal?.aborted) return;
       if (!res.ok) {
+        if (passive) throw Object.assign(new Error(data.error || "The dock is unavailable."),{retryAfterMs:retryAfter(res)});
         if (action && (res.status===409 || res.status===401 || res.status===403)) {
           busy=false;
           await request();
@@ -157,7 +161,8 @@ export function setupDock(pets,goods) {
       frame=data;
       if (changed || !passive) render();
       if (!passive) message(action ? "Dock updated." : "");
-    } catch {
+    } catch (error) {
+      if (passive) throw error;
       if (ticket===seq) message("Can’t reach the dock. Refresh to check the latest changes.");
     } finally {
       if (action) { busy=false; harbor.inert=false; $("number").disabled=false; }
@@ -334,8 +339,11 @@ export function setupDock(pets,goods) {
   showTab();
   window.addEventListener("hashchange",showTab);
   $("dock").addEventListener("pointerdown",()=>{lastUse=Date.now();});
-  setInterval(()=>{
-    if (online && !$("dock").hidden && !document.hidden && Date.now()-lastUse<300000 && Date.now()-refreshAt>14000 && !$("modal").open)
-      request(null,true);
-  },15000);
+  if (online) updates = watchReads({
+    interval:15000,
+    enabled:()=>!busy && !fetching && !$("dock").hidden && Date.now()-lastUse<300000 &&
+      Date.now()-refreshAt>14000 && !$("modal").open,
+    read:signal=>request(null,signal),
+    onError:()=>message("Can’t reach the dock. Refresh to check the latest changes."),
+  });
 }

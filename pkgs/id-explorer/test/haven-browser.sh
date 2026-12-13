@@ -10,7 +10,8 @@ dest="$stage/try"
 bash haven/stage.sh "$dest"
 web=../id/examples/roc-web-wasm
 bash "$web/build-apps.sh" sky-courier
-mkdir -p "$dest/player/apps"
+mkdir -p "$dest/player/apps" "$dest/community"
+cp community/refresh.mjs "$dest/community/"
 cp "$web/web/apps/sky-courier-web.wasm" "$dest/player/apps/"
 cp "$web/web/runtime.mjs" "$dest/"
 node haven/portable.mjs "$dest"

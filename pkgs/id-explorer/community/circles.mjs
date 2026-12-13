@@ -1,5 +1,6 @@
 // This panel has its own account-bound composer. No public-room drafts,
 // browsing history, guest app state or graph posts enter its request body.
+import { retryAfter, watchReads } from "./refresh.mjs";
 import { hasOverride } from "./target.mjs";
 
 function el(tag, text, attributes = {}) {
@@ -117,7 +118,7 @@ export function groupPanel() {
     });
     const data = await response.json();
     signal.throwIfAborted();
-    if (!response.ok) throw Object.assign(new Error(data.error || "Group unavailable."),{status:response.status});
+    if (!response.ok) throw Object.assign(new Error(data.error || "Group unavailable."),{status:response.status,retryAfterMs:retryAfter(response)});
     if (!command && !data.viewer) throw Object.assign(new Error("Sign in to see groups."),{status:401});
     if (viewer && Object.hasOwn(data,"viewer") && data.viewer !== viewer) {
       throw Object.assign(new Error("Your account changed. Reopen groups."),{status:401});
@@ -129,6 +130,7 @@ export function groupPanel() {
   // everything, including retry nonces and drafts for inactive threads.
   async function run(label, task, background = false) {
     // Explicit actions supersede a pending refresh immediately.
+    if (!background) updates.defer();
     if (!background && controller && controller === poll) {
       poll.abort();
       controller = poll = undefined;
@@ -136,7 +138,11 @@ export function groupPanel() {
     if (controller || !panel.open || document.hidden) return;
     controller = new AbortController();
     const {signal} = controller;
-    if (background) poll = controller;
+    if (background) {
+      poll = controller;
+      const current = poll;
+      background.addEventListener("abort",()=>current.abort(),{once:true,signal});
+    }
     else {
       body.disabled = true;
       status.textContent = label;
@@ -151,6 +157,7 @@ export function groupPanel() {
       status.textContent = (saved ? saved+" " : "") + error.message;
       login.hidden = error.status !== 401;
       if (!body.childElementCount) body.append(button("Reload groups",()=>load()));
+      if (background) throw error;
     } finally {
       if (controller?.signal === signal) {
         controller = poll = undefined;
@@ -456,7 +463,7 @@ export function groupPanel() {
 
   panel.ontoggle = () => {
     if (panel.open) load();
-    else reset();
+    else { updates.defer(); reset(); }
   };
   // Returning from another account or a revoked session requires a
   // fresh authorization check before revealing the conversation again.
@@ -479,9 +486,11 @@ export function groupPanel() {
       !body.querySelector("details[open], .circle-object:not([hidden]), figure canvas") && !body.querySelector("textarea")?.value &&
       ![...body.querySelectorAll("ol")].some(list=>list.scrollTop) && !window.getSelection()?.toString();
   }
-  window.setInterval(()=>{
-    if (!controller && idle()) load(view, null, "", true);
-  }, 30000);
+  const updates = watchReads({
+    interval:30000,
+    enabled:()=>!controller && idle(),
+    read:signal=>load(view,null,"",signal),
+  });
   window.addEventListener("pagehide",()=>{ panel.open = false; reset(); });
   return panel;
 }
