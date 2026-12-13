@@ -1,5 +1,5 @@
 import { WebWasmApp } from "../runtime.mjs";
-import { LiveSession, Timeline, finished, validInput } from "./session.mjs";
+import { LiveSession, Timeline, finished, validInput, replayDigest, replayBytes, verifyLiveReplay } from "./session.mjs";
 import { liveControls } from "./controls.mjs";
 import { draw } from "./river.mjs";
 
@@ -85,6 +85,67 @@ async function open() {
   personal();
   let generation=0, transport, authority, online=false, own=1, mode, paused=false, timeline;
   let tickTimer, pendingVote=false, latest, previous, lastSend, lastMask, sequence, lastBroadcast, lastSeen;
+  // Only the machine that runs the rules has the exact command stream.
+  // Keep files local and re-simulate in a fresh instance of these same bytes.
+  const build = await replayDigest(bytes).catch(()=>null);
+  let checking=false, recent;
+  const message = text => { $("verdict").textContent=text; };
+  function auditPanel() {
+    const source = mode==="menu" ? recent : authority;
+    const local = mode==="menu" || !!authority;
+    const record = source?.recording;
+    const caption = mode==="cloud" ? "Cloud room · Trust the server" :
+      !local ? "Guest · Trust the inviting player" :
+      mode==="menu" ? "Replay and trust" : "Pure game · Replay on this device";
+    if ($("audit-title").textContent!==caption) $("audit-title").textContent=caption;
+    const note = mode==="cloud" ? "Cloudflare chooses the clock and accepted inputs. Your browser receives snapshots and cannot audit that history." :
+      !local ? "The inviting browser runs the rules and sends snapshots. Ask the host for a replay to check those rules independently." :
+      mode==="menu" ? (embedded ? "Solo runs entirely on this device." :
+        "Solo runs here. The inviting player orders inputs in paired tabs and Iroh. Cloudflare runs cloud rooms. Guests receive snapshots.") :
+      mode==="solo" ? "This browser records the controls applied to the game, including timing in simulation steps." :
+      "You choose the clock and input order. Your guest sees snapshots. Share the replay so they can check the simulation.";
+    if ($("audit-note").textContent!==note) $("audit-note").textContent=note;
+    const limit = !build ? "This browser cannot fingerprint the game." :
+      record?.full ? "The recording limit was reached. Start a new session to record again." : "";
+    if ($("audit-limit").textContent!==limit) $("audit-limit").textContent=limit;
+    $("audit-save").hidden = !record || record.full;
+    $("audit-save").disabled = checking || !record?.data?.actions.length;
+    $("audit-file").disabled = checking || !build;
+  }
+  async function audit(file) {
+    if (checking || !build) return;
+    const source = mode==="menu" ? recent : authority;
+    checking=true;
+    auditPanel();
+    message("Replaying in a separate game…");
+    try {
+      if (file && file.size>replayBytes) throw new Error("The replay exceeds 512 KiB");
+      const text = file ? await file.text() : await source.replay();
+      const result = await verifyLiveReplay(text,build,guest);
+      const state = result.state;
+      const phase = finished(state) ? state.phase : "in progress";
+      message("Replay matched · "+result.updates+" updates · Round "+result.rounds+
+        " · "+phase+" at tick "+state.tick+" · "+state.score+" points");
+      if (!file) {
+        const link=document.createElement("a");
+        link.href=URL.createObjectURL(new Blob([text],{type:"application/json"}));
+        link.download=id+"-replay.json";
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+      }
+    } catch (error) {
+      message("Could not verify. "+error.message);
+    } finally {
+      checking=false;
+      auditPanel();
+    }
+  }
+  $("audit-save").onclick=()=>audit();
+  $("audit-file").onchange=e=>{
+    const file=e.target.files[0];
+    e.target.value="";
+    if (file) audit(file);
+  };
   const active=()=>mode!=="menu" && !paused && latest?.state.phase==="running";
   const controls=liveControls(course,$("dash"),{
     enabled:active, togglePause:pause,
@@ -156,8 +217,10 @@ async function open() {
     }
     course.dataset.lastCount=count;
     previous=s;
+    auditPanel();
   }
   function leave(reason) {
+    if (authority?.recording) recent = authority;
     generation++; clearInterval(tickTimer); controls.clear();
     const old=transport; transport=null; authority=null; online=false;
     old?.close();
@@ -214,12 +277,13 @@ async function open() {
   async function start(kind,joining=false) {
     leave();
     const token=generation;
+    recent=null; message("");
     mode=kind; own=joining?2:1;
     lastSend=lastBroadcast=-Infinity; lastMask=sequence=0;
     const now=performance.now(); lastSeen=now;
     const current=()=>token===generation;
     if (kind==="solo" || (kind!=="cloud" && !joining)) {
-      authority=new LiveSession(guest(),{waitFor:kind==="solo"?1:2});
+      authority=new LiveSession(guest(),{waitFor:kind==="solo"?1:2,recordBuild:build});
       authority.join(1,now);
       render(authority.frame(),now);
     }

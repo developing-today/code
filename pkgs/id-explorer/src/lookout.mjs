@@ -9,22 +9,44 @@ export class Lookout {
     this.store=store;
     this.edges=new Map();
     this.viewers=new Map();
+    // A viewer is in the middle, on one of four sides or in a corner.
+    // Mark changed views once per group, regardless of boat count.
+    this.groups=new Map();
   }
   watch(ws,p) {
-    const cells=p ? [...neighborhood(p.x,p.y)].filter(z=>z!==this.home.z) : [];
-    const key=cells.join(",");
     const last=this.viewers.get(ws);
-    if(last?.key===key) return;
-    for(const z of cells) {
-      let edge=this.edges.get(z);
-      if(!edge) {
-        edge={z,refs:0,retry:700};
-        this.edges.set(z,edge);
-        void this.listen(edge);
+    if(p) {
+      const cells=[...neighborhood(p.x,p.y)].filter(z=>z!==this.home.z);
+      const key=cells.join(",");
+      if(last?.key===key) return;
+      // Acquire before releasing so crossing between adjacent views does
+      // not close and reopen a shared upstream socket.
+      let group=this.groups.get(key);
+      if(!group) {
+        group={key,cells,sockets:new Set(),dirty:false};
+        this.groups.set(key,group);
+        for(const z of cells) {
+          let edge=this.edges.get(z);
+          if(!edge) {
+            edge={z,refs:0,retry:700};
+            this.edges.set(z,edge);
+            void this.listen(edge);
+          }
+          edge.refs++;
+        }
       }
-      edge.refs++;
+      group.sockets.add(ws);
+      this.viewers.set(ws,group);
+    } else {
+      // The middle view has an empty key but still needs to be removed.
+      if(!last) return;
+      this.viewers.delete(ws);
     }
-    for(const z of last?.cells??[]) {
+    if(!last) return;
+    last.sockets.delete(ws);
+    if(last.sockets.size) return;
+    this.groups.delete(last.key);
+    for(const z of last.cells) {
       const edge=this.edges.get(z);
       if(--edge.refs===0) {
         this.edges.delete(z);
@@ -33,8 +55,6 @@ export class Lookout {
         edge.socket?.close();
       }
     }
-    if(p) this.viewers.set(ws,{key,cells});
-    else this.viewers.delete(ws);
     if(!this.viewers.size) {
       clearTimeout(this.timer);
       this.timer=null;
@@ -48,8 +68,9 @@ export class Lookout {
       if(ended || !current()) return;
       ended=true;
       clearInterval(edge.alive);
+      const hadFrame=!!edge.frame;
       edge.frame=edge.socket=null;
-      this.refresh();
+      if(hadFrame) this.refresh(null,edge.z);
       edge.timer=setTimeout(()=>this.listen(edge),edge.retry+Math.random()*400);
       edge.retry=Math.min(20000,edge.retry*2);
       try { ws?.close(); } catch {}
@@ -66,13 +87,14 @@ export class Lookout {
         if(!current() || ended) return;
         try {
           if(typeof e.data!=="string" || e.data.length>8192) return lost();
-          const f=JSON.parse(e.data);
           seen=Date.now();
+          if(e.data===edge.frame) return;
+          const f=JSON.parse(e.data);
           if(f?.t==="pong") return;
           if(!validFrame(f,edge.z)) return lost();
           edge.frame=e.data;
           edge.retry=700;
-          this.refresh();
+          this.refresh(null,edge.z);
         } catch { lost(); }
       });
       ws.addEventListener("close",lost);
@@ -84,25 +106,29 @@ export class Lookout {
       },15000);
     } catch { lost(); }
   }
-  // Combine snapshots arriving close together. Create each distinct
-  // view once, then share the serialized bytes among its recipients.
-  refresh(local) {
+  // A home update reaches everyone. Neighbor changes mark only views
+  // that include the sector. Always send a self-contained snapshot, even
+  // after an upstream disconnect, so the client can discard stale boats.
+  refresh(local,z) {
     if(!this.viewers.size) return;
     if(local) this.local=local;
-    if(!this.local || this.timer) return;
+    if(!this.local) return;
+    for(const group of this.groups.values()) {
+      if(local || group.cells.includes(z)) group.dirty=true;
+    }
+    if(this.timer) return;
     this.timer=setTimeout(()=>{
       this.timer=null;
-      const batches=new Map();
-      for(const [ws,{key,cells}] of this.viewers) {
-        if(!batches.has(key)) {
-          const frames=[this.local];
-          for(const z of cells) {
-            const frame=this.edges.get(z)?.frame;
-            if(frame) frames.push(frame);
-          }
-          batches.set(key,'{"t":"vista","frames":['+frames.join(",")+']}');
+      for(const group of this.groups.values()) {
+        if(!group.dirty) continue;
+        group.dirty=false;
+        const frames=[this.local];
+        for(const cell of group.cells) {
+          const frame=this.edges.get(cell)?.frame;
+          if(frame) frames.push(frame);
         }
-        this.home.send(ws,batches.get(key));
+        const text='{"t":"vista","frames":['+frames.join(",")+']}';
+        for(const ws of group.sockets) this.home.send(ws,text);
       }
     },65);
   }

@@ -1,6 +1,7 @@
-// Usage: node test/reach-load.mjs [--players N] [--watchers | --shared] (default 4096).
+// Usage: node test/reach-load.mjs [--players N] [--watchers | --shared | --sprint] (default 4096).
 // Default 64..8192. With three extra sockets or one shared view, use a multiple of
 // 128 up to 4096 to fill adjacent 2x2 blocks with 32 active boats per sector.
+// --sprint adds 30 seconds of 240 Hz local pilot simulation and replay to shared views.
 // Run from pkgs/id-explorer on a Fleet Linux runner with the Worker dependencies.
 // Real loopback WebSocket upgrades to a disposable workerd + SQLite deployment.
 // No production endpoint. Numbers include the Node driver on the same machine.
@@ -11,13 +12,14 @@ import { build } from "esbuild";
 
 const args = process.argv.slice(2);
 const watching = args.at(-1) === "--watchers";
-const shared = args.at(-1) === "--shared";
+const sprint = args.at(-1) === "--sprint";
+const shared = sprint || args.at(-1) === "--shared";
 const adjacent = watching || shared;
 if (adjacent) args.pop();
 const count = args.length ? Number(args[1]) : 4096;
 if ((adjacent && (count%128 !== 0 || count>4096)) || (args.length && (args.length !== 2 || args[0] !== "--players" ||
     !/^[1-9]\d{1,3}$/.test(args[1]) || count < 64 || count > 8192))) {
-  throw new Error("Usage: node test/reach-load.mjs [--players N] [--watchers | --shared] (64..8192, or multiples of 128 through 4096 for adjacent views)");
+  throw new Error("Usage: node test/reach-load.mjs [--players N] [--watchers | --shared | --sprint] (64..8192, or multiples of 128 through 4096 for adjacent views)");
 }
 
 const require = createRequire(import.meta.url);
@@ -89,12 +91,14 @@ function receive(c, data) {
     // Require all four exact snapshots in one packet. A partial packet
     // must never pass because a previous packet supplied its missing data.
     c.missing = [...c.zones].filter(z=>!views.some(view=>view.z===z && caughtUp(view,c.expected)));
+    if (sprint) c.views = views;
     c.synced = c.missing.length===0;
     if (c.synced) c.vistaMs ??= now()-c.sent;
     vistas++;
   } else {
     assert.equal(packet.z,c.z,"a sector sent a neighbor's frame");
     validate(c,packet);
+    if (sprint) c.views = null;
     c.synced = false;
   }
   frames++;
@@ -115,7 +119,7 @@ function validate(c,frame) {
     assert.ok(!ids.has(id),"duplicate player");
     ids.add(id);
     assert.equal(Math.floor(y/64)*64+Math.floor(x/64), frame.z,"out-of-sector position");
-    if (c.pending && id === c.id && x === c.pending.x && y === c.pending.y) {
+    if (c.pending && id === c.id && x === c.pending.x && y === c.pending.y && (!sprint || row[3]===c.pending.h)) {
       c.elapsed = now()-c.sent;
       c.ack?.push(c.elapsed);
       c.pending = null;
@@ -167,7 +171,10 @@ function pose(c, seq, onBeacon=false) {
   const dy = adjacent ? (row%2 ? 39 : 5)+c.slot%16 : 16+c.slot;
   const x = col*64 + (onBeacon ? 7 : dx) + (seq-1)%6 + 1;
   const y = row*64 + (onBeacon ? 8 : dy);
-  const value = {t:"pose",id:c.id,x,y,h:1,c:c.slot%6,seq};
+  return sendPose(c,seq,x,y,1);
+}
+function sendPose(c,seq,x,y,h) {
+  const value = {t:"pose",id:c.id,x,y,h,c:c.slot%6,seq};
   if (c.zones) value.watch = true;
   c.pending = value;
   c.sent = now();
@@ -232,6 +239,99 @@ async function sustain(clients) {
   }));
 }
 
+// Keep all pilots in the same four-sector view, on rows without lamps.
+// Movement runs independently of socket acknowledgements. Only the latest
+// pose crosses the network, at most four times a second per participant.
+async function sprintFleet(clients) {
+  const {pilot, advancePilot} = await import("../reach/sprint.mjs");
+  const {Stepper} = await import("../live/session.mjs");
+  const clock = new Stepper(240,100), leg = 360, ack = [];
+  for (const c of clients) {
+    const row = 5 + c.slot%14;
+    const y = (c.z>>6)*64 + (c.z&64 ? 32 : 0) + row + Number(row>=8);
+    const left = c.z%2 ? 37 : 4;
+    c.origin = [(c.z%64)*64+left+11,y];
+    c.boat = pilot(...c.origin);
+    c.turn = (c.slot*47)%(2*leg);
+    c.commands = [left+22,left].map(x=>5+x+64*(y%64));
+    c.trail = [];
+    c.ack = ack;
+    c.step = 6;
+  }
+  const initial = frames, start = now();
+  clock.reset(start);
+  for (const [i,c] of clients.entries()) c.next=start+(i*137)%1000;
+
+  function publish(c,time,tick) {
+    if (c.pending || time<c.next) return;
+    const {x,y,h} = c.boat;
+    const group = c.expected.get(c.z), prior = group.get(c.id);
+    if (prior[1]===x && prior[2]===y && prior[3]===h) return;
+    c.trail.push([tick,x,y,h]);
+    c.next=time+250;
+    c.synced=false;
+    group.set(c.id,sendPose(c,++c.step,x,y,h));
+  }
+
+  let tick=0;
+  while (tick+clock.dropped<7200) {
+    if (failure) throw failure;
+    const time = now(), due = clock.advance(Math.min(time,start+30000));
+    for (const c of clients) {
+      let offset=tick;
+      while (offset<tick+due) {
+        const phase = (offset+c.turn)%(2*leg);
+        const n = Math.min(tick+due-offset,leg-phase%leg);
+        advancePilot(c.boat,c.commands[Number(phase>=leg)],n);
+        offset+=n;
+      }
+      publish(c,time,tick+due);
+    }
+    tick+=due;
+    if (tick+clock.dropped<7200) await delay(16);
+  }
+  const stopped=now();
+  assert.equal(tick+clock.dropped,7200);
+  // Flush any coalesced final move. Recompute agreement from each last
+  // received packet, since another pilot can invalidate an earlier match.
+  await until(()=>{
+    const time=now();
+    for (const c of clients) publish(c,time,tick);
+    return clients.every(c=>{
+      const {x,y,h}=c.boat, row=c.expected.get(c.z).get(c.id);
+      return !c.pending && row[1]===x && row[2]===y && row[3]===h &&
+        c.views?.length===4 && c.views.every(f=>caughtUp(f,c.expected));
+    });
+  },"all sprint pilots and four-sector views");
+  const done=now();
+  assert.equal(live.size,clients.length);
+  assert.equal(ack.length,clients.reduce((n,c)=>n+c.trail.length,0));
+
+  // Oracle: replay the same commands one tick at a time without the
+  // driver's clock, transport, batching, or frame scheduling.
+  for (const c of clients) {
+    assert.ok(c.trail.some(([,x])=>x!==c.origin[0]),"every pilot must move");
+    const replay=pilot(...c.origin);
+    let t=0;
+    for (const [at,x,y,h] of c.trail) {
+      for (;t<at;t++) advancePilot(replay,c.commands[Math.floor((t+c.turn)/leg)%2],1);
+      assert.ok(replay.x===x && replay.y===y && replay.h===h,"published sprint pose must replay");
+    }
+    for (;t<tick;t++) advancePilot(replay,c.commands[Math.floor((t+c.turn)/leg)%2],1);
+    assert.deepEqual(replay,c.boat,"full sprint state must replay");
+  }
+  const duration=stopped-start;
+  console.log("Reach sprint",JSON.stringify({
+    players:clients.length, sectors:new Set(clients.map(c=>c.z)).size,
+    simulationMs:Math.round(duration), targetHz:240, ticksPerPilot:tick,
+    droppedPerPilot:clock.dropped, achievedHz:Math.round(tick*100000/duration)/100,
+    pilotTicks:tick*clients.length, poses:ack.length, frames:frames-initial,
+    posesPerSecond:Math.floor(1000*ack.length/(done-start)), echoMs:percentile(ack),
+    finalCatchUpMs:Math.ceil(done-stopped), disconnected:clients.length-live.size,
+    replayed:clients.length, finalViews:clients.length*4,
+  }));
+}
+
 async function spread() {
   // Multiplication by an odd number permutes a power-of-two grid. This
   // populates different rows/columns of the same torus in groups of 32.
@@ -272,7 +372,7 @@ async function spread() {
   assert.equal(echo.length,count*rounds);
   console.log("Reach spread",JSON.stringify({
     players:count, sockets:sockets.length, adjacentWatchers:observers.length,
-    mode:shared ? "shared" : watching ? "watchers" : "home", sectorFrames:sectorFrames-initialSectors,
+    mode:sprint ? "sprint" : shared ? "shared" : watching ? "watchers" : "home", sectorFrames:sectorFrames-initialSectors,
     ...(shared ? {vistas, completeVistas:vistaMs.length, vistaMs:percentile(vistaMs)} : {}),
     sectors:new Set(clients.map(c=>c.z)).size, rounds,
     rampMs:Math.ceil(ready-start), upgradeMs:percentile(sockets.map(c=>c.openMs)),
@@ -280,7 +380,8 @@ async function spread() {
     completeWaveMs:barriers, frames:frames-initialFrames, frameBytes:bytes-initialBytes,
     maxFrameBytes:maxFrame, disconnected:sockets.length-live.size,
   }));
-  if(shared) await sustain(clients);
+  if(sprint) await sprintFleet(clients);
+  else if(shared) await sustain(clients);
   for (const c of sockets) close(c);
 
   // A new connection sees only durable lighthouse changes. Move the same
