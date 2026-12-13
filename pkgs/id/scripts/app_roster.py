@@ -475,11 +475,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         rows, revision = scan_manifests(tracked_manifest_paths(REPO_ROOT), APPS_ROOT)
         if args.find or args.matrix or args.coverage:
-            result = find_apps(rows, revision, args.host, args.interface,
-                               apps=args.app if args.find or args.matrix else None)
+            selection = find_apps(rows, revision, args.host, args.interface, apps=args.app)
+            result = selection
             if args.coverage:
-                result = coverage(result, load_receipts(RECEIPTS_PATH),
+                result = coverage(selection, load_receipts(RECEIPTS_PATH),
                                   apps=args.app, revision=args.at_revision)
+                if args.app:
+                    result["unknown_app_ids"] = selection["unknown_app_ids"]
+                    result["filtered_out_app_ids"] = selection["filtered_out_app_ids"]
             elif args.matrix:
                 result = execution_matrix(result, load_receipts(RECEIPTS_PATH))
             print(json.dumps(result, sort_keys=True, indent=2))
