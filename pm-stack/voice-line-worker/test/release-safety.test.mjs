@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  deploymentCreatedId, exactHandoff, exactWorkerId, parseDeploymentItems, requireExactVersion, uploadedVersionId,
-  uploadRunMatchesProvenance, validateEnvironment, verifyLatestDeployment,
+  deploymentCreatedId, exactHandoff, exactWorkerId, parseDeploymentItems, requireExactVersion, stagedDeploymentId,
+  uploadedVersionId, uploadRunMatchesProvenance, validateEnvironment, verifyLatestDeployment,
+  verifyLatestStagedDeployment, verifyVersionHealth,
 } from "../src/deploy-contract.mjs";
 
 const worker = "voice-line";
@@ -37,6 +38,34 @@ test("legacy deployment envelope oracle verifies the returned deployment, reject
   const split = { id: d1, versions: [{ version_id: v1, percentage: 50 }, { version_id: v2, percentage: 50 }] };
   assert.throws(() => deploymentCreatedId({ success: true, result: split }, v1), /100%/);
   assert.throws(() => deploymentCreatedId({ success: false, result: deployed(d1) }, v1), /100%/);
+});
+
+test("staging oracle requires the current version at 100% and the exact candidate at 0%", () => {
+  const staged = { id: d2, versions: [{ version_id: v1, percentage: 100 }, { version_id: v2, percentage: 0 }] };
+  assert.equal(stagedDeploymentId({ success: true, result: staged }, v1, v2), d2);
+  assert.doesNotThrow(() => verifyLatestStagedDeployment([staged], d2, v1, v2));
+  assert.throws(() => stagedDeploymentId({ success: true, result: { ...staged, versions: [{ version_id: v1, percentage: 50 }, { version_id: v2, percentage: 50 }] } }, v1, v2), /candidate-at-0/);
+  assert.throws(() => verifyLatestStagedDeployment([{ ...staged, versions: [{ version_id: v2, percentage: 100 }, { version_id: v1, percentage: 0 }] }], d2, v1, v2), /candidate-at-0/);
+});
+
+test("health/version gate oracle probes the candidate and requires its exact source SHA", async () => {
+  const requests = [];
+  const fetchImpl = async (url, options) => {
+    requests.push({ path: new URL(url).pathname, headers: options.headers });
+    return new Response(JSON.stringify(new URL(url).pathname === "/health"
+      ? { ok: true, latestQueueSnapshotAt: null }
+      : { ok: true, service: worker, version: sha }));
+  };
+  await verifyVersionHealth({ baseUrl: "https://voice-line.example", sourceSha: sha, versionId: v1, fetchImpl });
+  assert.deepEqual(requests.map((request) => request.path).sort(), ["/health", "/version"]);
+  assert.ok(requests.every((request) => request.headers["Cloudflare-Workers-Version-Overrides"] === `voice-line=\"${v1}\"`));
+
+  await assert.rejects(verifyVersionHealth({
+    baseUrl: "https://voice-line.example", sourceSha: sha, versionId: v1,
+    fetchImpl: async (url) => new Response(JSON.stringify(new URL(url).pathname === "/health"
+      ? { ok: true }
+      : { ok: true, service: worker, version: "b".repeat(40) })),
+  }), /exact source SHA/);
 });
 
 test("GitHub run and artifact must name the exact repo, file, account fingerprint, Worker, SHA, version and attempt", () => {

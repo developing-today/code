@@ -117,7 +117,7 @@
       "deploy": "actions",
       "workflow": "voice-line-worker-deploy.yml",
       "address": "https://voice-line.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy. A spoken prompt goes in as any other prompt from the app does.",
+      "next": "Main pushes touching pm-stack/voice-line-worker upload an immutable candidate, wait for the protected production review, check candidate /health and /version against the full source SHA at 0%, then promote and record the deployed SHA. Manual upload and version promotion remain available. A spoken prompt goes in as any other prompt from the app does.",
       "lastDeployedCommit": null
     },
     {
