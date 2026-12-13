@@ -8,8 +8,8 @@
 //! of a prepared transaction fails.
 
 use idp_provider::prepared_xacts::{
-    assess, check_preflight, two_phase_enabled, worst_level, AlertLevel, PreflightError,
-    PreparedXact, Thresholds,
+    AlertLevel, PreflightError, PreparedXact, Thresholds, assess, check_preflight,
+    two_phase_enabled, worst_level,
 };
 
 const NOW: i64 = 1_700_100_000;

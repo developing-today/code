@@ -3,7 +3,7 @@
 //! before it lapses (§2.5.3), Canonical URIs over HTTPS
 //! (§2.5.1), Encryption values are URI references (§3).
 
-use idp_provider::security_txt_lint::{evaluate, parse_iso8601_epoch, Finding, Problem};
+use idp_provider::security_txt_lint::{Finding, Problem, evaluate, parse_iso8601_epoch};
 
 // 2027-01-01T00:00:00Z — a fixed "now" for every test.
 const NOW: i64 = 1_798_761_600;

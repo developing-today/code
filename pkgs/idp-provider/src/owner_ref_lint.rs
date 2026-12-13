@@ -152,8 +152,7 @@ pub fn evaluate(doc: &Value) -> Vec<Finding> {
         .into_iter()
         .filter_map(lint_document)
         .collect();
-    findings.sort_by(|a, b| {
-        (&a.kind, &a.namespace, &a.name).cmp(&(&b.kind, &b.namespace, &b.name))
-    });
+    findings
+        .sort_by(|a, b| (&a.kind, &a.namespace, &a.name).cmp(&(&b.kind, &b.namespace, &b.name)));
     findings
 }

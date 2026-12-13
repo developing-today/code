@@ -72,7 +72,7 @@ async function signingKey(kid) {
   }
 }
 
-export async function verifyGoogle(credential,clientId,nonce) {
+export async function verifyGoogle(credential,clientId,nonce,androidClientId) {
   requireValid(validClientId(clientId) && typeof credential === "string" && credential.length <= 16384);
   requireValid(typeof nonce === "string" && /^[A-Za-z0-9_-]{16,256}$/.test(nonce));
   const parts = credential.split(".");
@@ -88,7 +88,11 @@ export async function verifyGoogle(credential,clientId,nonce) {
   requireValid(c.iss === "https://accounts.google.com" || c.iss === "accounts.google.com");
   // OIDC allows the audience to be a list. Only this web client is trusted.
   const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
-  requireValid(aud.length === 1 && aud[0] === clientId && (c.azp === undefined || c.azp === clientId),"google_client");
+  // An Android presenter must be explicitly registered. Its ID never
+  // substitutes for the server audience or comes from the sign-in request.
+  const presenter = c.azp === undefined || c.azp === clientId ||
+    (validClientId(androidClientId) && c.azp === androidClientId);
+  requireValid(aud.length === 1 && aud[0] === clientId && presenter,"google_client");
   requireValid(c.nonce === nonce,"google_nonce");
   requireValid(typeof c.sub === "string" && /^[!-~]{1,255}$/.test(c.sub));
   requireValid(Number.isSafeInteger(c.exp) && Number.isSafeInteger(c.iat) &&

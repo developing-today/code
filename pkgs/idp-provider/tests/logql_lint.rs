@@ -3,7 +3,7 @@
 //! `| json` / `| logfmt` parser stage, and no
 //! high-cardinality label is used as a stream selector.
 
-use idp_provider::logql_lint::{evaluate, evaluate_all, Problem};
+use idp_provider::logql_lint::{Problem, evaluate, evaluate_all};
 
 #[test]
 fn filter_before_parser_passes() {

@@ -43,7 +43,7 @@ A rule is an ordered programme evaluated per placement group:
 1. `take(root)` — start from a named root bucket.
 2. `chooseleaf firstn N type <bucket-type>` — descend the tree, selecting
    **N distinct subtrees** at the chosen failure-domain level (e.g. `type
-   host` for replica separation across hosts, `type rack` when rack-level
+host` for replica separation across hosts, `type rack` when rack-level
    separation is required), then pick one leaf under each.
 3. `emit` — output the selected devices.
 
@@ -108,7 +108,7 @@ placement is unspecified and must not ship.
 
 ## References
 
-- Weil, Brandt, Miller, Long, Maltzahn — *CRUSH: Controlled, Scalable,
-  Decentralized Placement of Replicated Data* (SC 2006)
+- Weil, Brandt, Miller, Long, Maltzahn — _CRUSH: Controlled, Scalable,
+  Decentralized Placement of Replicated Data_ (SC 2006)
 - Ceph documentation: CRUSH maps, rules, and device classes
 - Supplement: `research-supplement-ceph-crush-sc2006-deterministic-placement-failure-domains-21513-b126-v1`

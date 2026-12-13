@@ -34,7 +34,7 @@ shares one ICMP policy object for both families — flag those for the IPv4 audi
 ## Checklist A — ICMPv6 Packet Too Big (Type 2)
 
 - [ ] A1. An explicit **allow** exists for ICMPv6 Type 2 inbound toward every
-      IPv6 endpoint that originates traffic (servers *and* clients — PTB is
+      IPv6 endpoint that originates traffic (servers _and_ clients — PTB is
       delivered to the sender of the oversized packet).
 - [ ] A2. The allow is not shadowed by an earlier blanket ICMPv6 deny, a
       "drop all ICMP" default, or a geo/zone rule evaluated first.
@@ -65,7 +65,7 @@ shares one ICMP policy object for both families — flag those for the IPv4 audi
       mechanism (PLPMTUD RFC 8899, or QUIC's MTU probing) is flagged; the
       default remediation is capping at 1280 until probing is implemented.
 - [ ] B3. QUIC endpoints: confirm PMTU probing is enabled and that ICMP PTB is
-      not the *only* signal relied on (RFC 8900 §3: ICMP is routinely filtered
+      not the _only_ signal relied on (RFC 8900 §3: ICMP is routinely filtered
       elsewhere on the Internet; black-hole detection must exist).
 - [ ] B4. DNS: EDNS buffer size advertisements over IPv6 UDP stay ≤ 1280
       (per current flag-day practice) so responses do not depend on
@@ -84,8 +84,7 @@ shares one ICMP policy object for both families — flag those for the IPv4 audi
    1500 octets toward a reflector beyond a known 1280-MTU hop; confirm a PTB
    quoting MTU 1280 is received (e.g. `ping6 -M do -s 1472`, `tracepath6`,
    or a scapy probe) — record per-ruleset pass/fail.
-2. Confirm the sender's stack lowers its cached PMTU (route/cache entry at
-   1280) after the PTB; a received-but-ignored PTB is a host finding, not a
+2. Confirm the sender's stack lowers its cached PMTU (route/cache entry at 1280) after the PTB; a received-but-ignored PTB is a host finding, not a
    ruleset pass.
 3. Negative test: temporarily confirm monitoring alarms on the PTB-drop
    counter before any ruleset change that touches ICMP policy.
@@ -95,9 +94,9 @@ shares one ICMP policy object for both families — flag those for the IPv4 audi
 
 ## Findings record
 
-| Ruleset / LB | A1–A8 result | B1–B6 result | PTB probe evidence | Owner | Follow-up |
-|---|---|---|---|---|---|
-| _(fill per ruleset)_ | | | | | |
+| Ruleset / LB         | A1–A8 result | B1–B6 result | PTB probe evidence | Owner | Follow-up |
+| -------------------- | ------------ | ------------ | ------------------ | ----- | --------- |
+| _(fill per ruleset)_ |              |              |                    |       |           |
 
 Any A-item failure is a **high** finding (silent data-path black hole). Any
 B-item failure is **normal** unless the service is on a path where fragments

@@ -635,9 +635,7 @@ function aaRawFromRows(rows: unknown): AaRawPayload | null {
 
 export function aaLastGoodFallback(lastGood: AaSection | null, reason: string, generatedAt: string): AaFeedSection {
   const safeReason = sanitizeCollectionError(reason);
-  return lastGood
-    ? { ...lastGood, stale: true, staleReason: safeReason }
-    : aaAbsent(safeReason, generatedAt);
+  return lastGood ? { ...lastGood, stale: true, staleReason: safeReason } : aaAbsent(safeReason, generatedAt);
 }
 
 /** Fetch one explicitly selected batch payload from the existing Turso store. */

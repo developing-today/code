@@ -19,10 +19,10 @@ An ECS option carries four fields:
 
 - **FAMILY** — 1 (IPv4) or 2 (IPv6), address family of the source address.
 - **SOURCE PREFIX-LENGTH** — how many bits of the client address the
-  *sender* included. Set by the resolver originating the option. Maximum
+  _sender_ included. Set by the resolver originating the option. Maximum
   recommended: **24 for IPv4, 56 for IPv6** (RFC 7871 §7.1.1); sending
   more is a privacy violation, sending the full address is never allowed.
-- **SCOPE PREFIX-LENGTH** — how many bits of the address the *response*
+- **SCOPE PREFIX-LENGTH** — how many bits of the address the _response_
   is valid for. Set by the authoritative server on replies; **must be 0
   in queries**. This is the cache-key field: the response may be reused
   only for addresses that match the original source address in the first
@@ -45,8 +45,8 @@ An ECS option carries four fields:
    the server claims authority over bits it was never shown. The resolver
    should treat the response as valid only for the SOURCE bits it sent —
    never widen the cache entry beyond SOURCE.
-4. **On a cache lookup, the resolver must find the *longest applicable
-   SCOPE*** among stored entries for the name: an entry with SCOPE 24
+4. **On a cache lookup, the resolver must find the _longest applicable
+   SCOPE_** among stored entries for the name: an entry with SCOPE 24
    beats an entry with SCOPE 16 for a matching query, and a query must
    not be answered from a shorter-scope entry when a longer-scope entry
    that also matches exists and is fresh.
@@ -93,7 +93,7 @@ An ECS option carries four fields:
 ## 5. Audit procedure (bounded, for this repo)
 
 1. Locate DNS-touching code: `grep -rn "7871\|EDNS\|ClientSubnet\|ECS"
-   --include="*.rs" --include="*.go" pkgs/ ` plus any resolver/CDN config
+--include="*.rs" --include="*.go" pkgs/ ` plus any resolver/CDN config
    in `nix/` and `doc/`. Record every hit's role (sender / receiver /
    cache / steering).
 2. For each cache implementation found, identify the cache key structure

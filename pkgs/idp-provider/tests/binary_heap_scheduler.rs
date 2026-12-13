@@ -5,7 +5,7 @@
 //! `Vec` model for the seeded property run.
 
 use idp_provider::binary_heap_queue::{
-    benchmark_adjustments, drain_min_first, Job, SchedulerQueue,
+    Job, SchedulerQueue, benchmark_adjustments, drain_min_first,
 };
 
 fn job(priority: i64, seq: u64) -> Job {
@@ -32,10 +32,7 @@ fn pop_order_is_priority_desc_fifo_on_ties() {
         .iter()
         .map(|j| (j.priority, j.seq))
         .collect();
-    assert_eq!(
-        order,
-        vec![(9, 1), (9, 2), (9, 4), (5, 0), (5, 5), (1, 3)]
-    );
+    assert_eq!(order, vec![(9, 1), (9, 2), (9, 4), (5, 0), (5, 5), (1, 3)]);
 }
 
 #[test]
@@ -92,30 +89,10 @@ fn benchmark_peekmut_matches_poppush_at_half_the_ops() {
 
 #[test]
 fn reverse_drain_sorts_signed_boundary_values() {
-    let values = [
-        i64::MAX,
-        0,
-        i64::MIN,
-        1,
-        -1,
-        i64::MAX,
-        i64::MIN + 1,
-        -1,
-        0,
-    ];
+    let values = [i64::MAX, 0, i64::MIN, 1, -1, i64::MAX, i64::MIN + 1, -1, 0];
     assert_eq!(
         drain_min_first(&values),
-        vec![
-            i64::MIN,
-            i64::MIN + 1,
-            -1,
-            -1,
-            0,
-            0,
-            1,
-            i64::MAX,
-            i64::MAX
-        ]
+        vec![i64::MIN, i64::MIN + 1, -1, -1, 0, 0, 1, i64::MAX, i64::MAX]
     );
 }
 

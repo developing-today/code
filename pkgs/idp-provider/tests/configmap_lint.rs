@@ -4,7 +4,7 @@
 //! pod start, and static config belongs in
 //! `immutable: true` ConfigMaps.
 
-use idp_provider::configmap_lint::{evaluate, Finding, Problem};
+use idp_provider::configmap_lint::{Finding, Problem, evaluate};
 use serde_json::json;
 
 fn deployment(mounts: serde_json::Value, volumes: serde_json::Value) -> serde_json::Value {

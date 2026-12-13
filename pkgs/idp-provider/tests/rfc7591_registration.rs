@@ -141,10 +141,7 @@ fn form_body(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-async fn send(
-    app: &axum::Router,
-    req: Request<Body>,
-) -> (StatusCode, serde_json::Value, String) {
+async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value, String) {
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
     let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
@@ -304,7 +301,10 @@ async fn discovery_advertises_no_registration_endpoint() {
         "discovery document mentions registration: {text}"
     );
     // Positive control: the endpoints that DO exist are advertised.
-    assert_eq!(body["authorization_endpoint"], format!("{ISSUER}/authorize"));
+    assert_eq!(
+        body["authorization_endpoint"],
+        format!("{ISSUER}/authorize")
+    );
     assert_eq!(body["token_endpoint"], format!("{ISSUER}/token"));
 }
 
@@ -334,9 +334,8 @@ async fn statement_and_token_fields_have_no_precedence_over_config() {
         "client_secret_expires_at": 1
     }]));
     // A "client" mentioned only inside a top-level statement field.
-    document["software_statement"] = serde_json::json!(format!(
-        "ghost-client redirect_uris {STATEMENT_ONLY_URI}"
-    ));
+    document["software_statement"] =
+        serde_json::json!(format!("ghost-client redirect_uris {STATEMENT_ONLY_URI}"));
     let config = load_config(document);
 
     // The statement/token/lifetime fields registered nothing extra

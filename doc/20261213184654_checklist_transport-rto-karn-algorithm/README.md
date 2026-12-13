@@ -43,7 +43,7 @@ implemented completely):
    retransmitted segments become unambiguous.
 4. **Unique per-attempt identifiers:** a nonce/sequence that changes on
    every retransmission attempt (e.g. QUIC packet numbers — a retransmitted
-   frame travels in a *new* packet, so ACK timing is never ambiguous).
+   frame travels in a _new_ packet, so ACK timing is never ambiguous).
    A retry counter that is not visible to the ACK path does not count.
 
 ## 3. RFC 6298 estimator — exact form
@@ -55,7 +55,7 @@ State: `SRTT` (smoothed RTT), `RTTVAR` (RTT variation), clock granularity
 - **Subsequent unambiguous measurement R′:**
   - `RTTVAR = (1−β)·RTTVAR + β·|SRTT − R′|`
   - `SRTT   = (1−α)·SRTT + α·R′`
-  - Update RTTVAR *before* SRTT (the error term uses the old SRTT).
+  - Update RTTVAR _before_ SRTT (the error term uses the old SRTT).
 - **Timeout:** `RTO = SRTT + max(G, K·RTTVAR)`.
 - **Bounds:** if the computed RTO is < 1 s, round up to **1 s** (RFC 6298
   §2.4; implementations may use a smaller floor only with evidence — a
@@ -116,8 +116,8 @@ budget, and no RTT inference from retried attempts.
 
 ## References
 
-- RFC 6298, *Computing TCP's Retransmission Timer* (Paxson et al., 2011).
-- Karn & Partridge, *Improving Round-Trip Time Estimates in Reliable
-  Transport Protocols*, SIGCOMM 1987.
-- RFC 7323, *TCP Extensions for High Performance* (timestamps option).
+- RFC 6298, _Computing TCP's Retransmission Timer_ (Paxson et al., 2011).
+- Karn & Partridge, _Improving Round-Trip Time Estimates in Reliable
+  Transport Protocols_, SIGCOMM 1987.
+- RFC 7323, _TCP Extensions for High Performance_ (timestamps option).
 - developing-today/code#25123 (tracking issue), #21513, #18437, #20785.

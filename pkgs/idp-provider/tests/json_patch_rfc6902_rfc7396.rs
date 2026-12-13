@@ -9,8 +9,8 @@
 //! RFC 7396: `null` deletes rather than sets, and arrays replace
 //! wholesale rather than merging element-wise.
 
-use idp_provider::json_patch::{apply_json_patch, apply_merge_patch, PatchError};
-use serde_json::{json, Value};
+use idp_provider::json_patch::{PatchError, apply_json_patch, apply_merge_patch};
+use serde_json::{Value, json};
 
 fn patched(target: Value, patch: Value) -> Value {
     apply_json_patch(&target, &patch).expect("patch applies")

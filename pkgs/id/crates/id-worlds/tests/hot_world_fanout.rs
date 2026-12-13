@@ -53,7 +53,9 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
     let mut ack = Vec::with_capacity(inputs);
     let mut fanout = Vec::with_capacity(inputs);
     let mut scheduled = Vec::with_capacity(inputs);
-    let mut late = 0;
+    let mut dispatch = Vec::with_capacity(inputs);
+    let mut late_before_send = 0;
+    let mut late_after_send = 0;
     let mut max_debt = 0;
     let interval = Duration::from_nanos(1_000_000_000 / u64::try_from(rate)?);
     let start = Instant::now();
@@ -63,7 +65,9 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
         let due = start + interval * u32::try_from(i)?;
         std::thread::sleep(due.saturating_duration_since(Instant::now()));
         let sent = Instant::now();
-        let debt = sent.duration_since(due).as_nanos() / interval.as_nanos();
+        let dispatch_delay = sent.duration_since(due);
+        dispatch.push(dispatch_delay.as_micros());
+        let debt = dispatch_delay.as_nanos() / interval.as_nanos();
         max_debt = max_debt.max(debt);
         let (participant, token) = &seats[i % members];
         let body = format!("message-{i:05}");
@@ -77,7 +81,12 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
         let done = Instant::now();
         fanout.push(done.duration_since(sent).as_micros());
         scheduled.push(done.duration_since(due).as_micros());
-        late += usize::from(done > due + interval);
+        let deadline = due + interval;
+        if sent > deadline {
+            late_before_send += 1;
+        } else if done > deadline {
+            late_after_send += 1;
+        }
     }
     let elapsed = start.elapsed();
     let after = world.metrics().await?;
@@ -111,7 +120,8 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
         concat!(
             "single_world members={} rate={} inputs={} deliveries={} elapsed_us={} ",
             "ack_p99_us={} all_p50_us={} all_p95_us={} all_p99_us={} ",
-            "due_to_all_p99_us={} late={} max_debt={} appends={} appends_per_s_milli={} ",
+            "due_to_all_p99_us={} late={} late_before_send={} late_after_send={} ",
+            "dispatch_p99_us={} max_debt={} appends={} appends_per_s_milli={} ",
             "append_p50_us={:?} append_p99_us={:?} checkpoints={} recovered={}"
         ),
         members,
@@ -124,7 +134,10 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
         percentile(&mut fanout, 95),
         percentile(&mut fanout, 99),
         percentile(&mut scheduled, 99),
-        late,
+        late_before_send + late_after_send,
+        late_before_send,
+        late_after_send,
+        percentile(&mut dispatch, 99),
         max_debt,
         append.count,
         u128::from(append.count) * 1_000_000_000 / elapsed.as_micros(),
@@ -144,6 +157,17 @@ async fn single_world_batched_fanout() -> Result<()> {
             println!("starting single world members={members} rate={rate}");
             tokio::time::timeout(Duration::from_secs(90), measure(members, rate)).await??;
         }
+    }
+    Ok(())
+}
+
+/// Repeat only the known slow 128-seat case; run on a Fleet runner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "manual 128-seat Fleet repeat, 30 seconds plus drain and recovery"]
+async fn single_world_128_repeat() -> Result<()> {
+    for attempt in 1..=3 {
+        println!("starting 128-seat repeat={attempt} rate=512");
+        tokio::time::timeout(Duration::from_secs(90), measure(128, 512)).await??;
     }
     Ok(())
 }

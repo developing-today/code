@@ -87,7 +87,9 @@ pub fn parse_duration(text: &str) -> Result<u64, String> {
     let mut total_ms: u64 = 0;
     let mut rest = text;
     while !rest.is_empty() {
-        let digit_len = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        let digit_len = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
         if digit_len == 0 {
             return Err(format!("duration {text:?} has a unit with no magnitude"));
         }
@@ -205,8 +207,7 @@ pub fn lint_scrape_config(cfg: &ScrapeConfig) -> Vec<LintFinding> {
         if !limit_is_set(cfg.sample_limit) {
             push(
                 LintRule::MissingSampleLimit,
-                "production job sets no explicit sample_limit (absent or 0 = no limit)"
-                    .to_string(),
+                "production job sets no explicit sample_limit (absent or 0 = no limit)".to_string(),
             );
         }
         if !limit_is_set(cfg.body_size_limit) {
@@ -265,9 +266,7 @@ pub fn lint_scrape_config(cfg: &ScrapeConfig) -> Vec<LintFinding> {
                 if t > i {
                     push(
                         LintRule::ScrapeTimeoutExceedsInterval,
-                        format!(
-                            "scrape_timeout {timeout} exceeds scrape_interval {interval_text}"
-                        ),
+                        format!("scrape_timeout {timeout} exceeds scrape_interval {interval_text}"),
                     );
                 }
             }

@@ -3,7 +3,7 @@
 //! carries an explicit `reclaimPolicy`, and allows
 //! volume expansion from creation.
 
-use idp_provider::storageclass_lint::{evaluate, Finding, Problem};
+use idp_provider::storageclass_lint::{Finding, Problem, evaluate};
 use serde_json::json;
 
 fn storage_class(extra: serde_json::Value) -> serde_json::Value {

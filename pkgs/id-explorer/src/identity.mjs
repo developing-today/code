@@ -25,7 +25,8 @@ async function verifyDevice(response,challenge) {
 }
 
 export class PublisherAccounts {
-  constructor(storage,googleClientId) {
+  constructor(storage,googleClientId,androidClientId) {
+    this.androidClientId = validClientId(androidClientId) ? androidClientId : null;
     this.clientId = validClientId(googleClientId) ? googleClientId : null;
     this.links = new LinkedIDs(storage);
     this.sql = (query,...params)=>storage.sql.exec(query,...params).toArray();
@@ -81,12 +82,16 @@ export class PublisherAccounts {
       // Android obtains a separate session. Only a random request identifier
       // travels in the browser URL. The device keeps a 256-bit verifier in
       // memory. The browser requires a direct login and explicit code entry.
+      // Keep a signed-in app usable while changing accounts. Its verifier
+      // is valid only in that session and under the ID that began the switch.
+      // A guest continues to use the original ticket format for old APKs.
+      const grantKey = verifier=>digest(who ? verifier+"\n"+session+"\n"+who.id : verifier);
       if (op==="android-start") {
-        if (who) return changed();
+        if (owner!==who?.id) return changed();
         if (this.sql("SELECT count(*) AS n FROM android_grants")[0].n>=128)
           return reply({error:"Please try again in a few minutes."},429);
         const verifier = random();
-        const requestId = await digest(verifier);
+        const requestId = await grantKey(verifier);
         const code = String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
         this.sql("INSERT INTO android_grants VALUES(?,?,?,NULL,NULL)",requestId,code,now+180000);
         return reply({ticket:requestId,verifier,code});
@@ -105,9 +110,10 @@ export class PublisherAccounts {
         return reply({approved:true});
       }
       if (op==="android-finish") {
-        if (who || typeof response?.verifier!=="string" || !/^[a-f0-9]{64}$/.test(response.verifier)) return changed();
+        if (typeof response?.verifier!=="string" || !/^[a-f0-9]{64}$/.test(response.verifier)) return changed();
         const token=random();
-        const [key,hash]=await Promise.all([digest(response.verifier),digest(token)]);
+        const [key,hash]=await Promise.all([grantKey(response.verifier),digest(token)]);
+        if (who && this.links.identity(session)?.id!==who.id) return changed();
         const row=this.sql("SELECT * FROM android_grants WHERE ticket=? AND expires>?",key,Date.now())[0];
         if (!row) return reply({error:"This request expired. Start again in the app."},401);
         if (!row.owner) return reply({pending:true},202);
@@ -257,7 +263,7 @@ export class PublisherAccounts {
       } else if (flow === "google" && this.clientId) {
         let sub;
         try {
-          sub = await verifyGoogle(response.id,this.clientId,pending.challenge);
+          sub = await verifyGoogle(response.id,this.clientId,pending.challenge,this.androidClientId);
         } catch (error) {
           // Malformed JSON/base64 and WebCrypto errors can contain input data.
           const failure = error instanceof GoogleSignInError ? error : new GoogleSignInError();

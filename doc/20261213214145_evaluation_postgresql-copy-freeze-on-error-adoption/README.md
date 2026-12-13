@@ -67,7 +67,7 @@ tolerance, and never a substitute for it.)
       alerted on — not buried in a server log nobody reads. Where
       the server version exposes per-load error detail, it is
       captured; where it does not, the pipeline states that the
-      *content* of skipped rows is unavailable and compensates
+      _content_ of skipped rows is unavailable and compensates
       (e.g. a pre-load schema/format check on the file header).
 - [ ] Constraints are out of ON_ERROR's scope, and the pipeline does
       not pretend otherwise: it covers input-conversion errors, not
@@ -83,13 +83,13 @@ tolerance, and never a substitute for it.)
 
 For each COPY pipeline in the repo, record one row:
 
-| Question | FREEZE | ON_ERROR |
-| --- | --- | --- |
-| Table created/truncated in the load transaction? | required | irrelevant |
-| Input source | any (own loads typical) | untrusted external only |
-| Bad-row contract | n/a (errors abort, correctly) | skip + count + limit |
-| Validation point | before exposing the table | header/format pre-check + skip accounting |
-| Verdict | adopt / not-applicable / reject + reason | adopt / inadmissible / reject + reason |
+| Question                                         | FREEZE                                   | ON_ERROR                                  |
+| ------------------------------------------------ | ---------------------------------------- | ----------------------------------------- |
+| Table created/truncated in the load transaction? | required                                 | irrelevant                                |
+| Input source                                     | any (own loads typical)                  | untrusted external only                   |
+| Bad-row contract                                 | n/a (errors abort, correctly)            | skip + count + limit                      |
+| Validation point                                 | before exposing the table                | header/format pre-check + skip accounting |
+| Verdict                                          | adopt / not-applicable / reject + reason | adopt / inadmissible / reject + reason    |
 
 - [ ] Every COPY pipeline inventoried, or "no COPY pipeline in
       scope" recorded with the search that established it.

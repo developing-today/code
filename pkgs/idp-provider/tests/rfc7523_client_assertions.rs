@@ -72,7 +72,10 @@ fn audience_must_match_token_endpoint_exactly() {
     for aud in [
         vec!["https://idp.example.test/token/".to_string()], // trailing slash
         vec!["https://idp.example.test".to_string()],        // issuer, not endpoint
-        vec![TOKEN_ENDPOINT.to_string(), "https://other.example/token".to_string()],
+        vec![
+            TOKEN_ENDPOINT.to_string(),
+            "https://other.example/token".to_string(),
+        ],
         vec![],
     ] {
         let mut claims = client_claims();

@@ -120,7 +120,7 @@ fn pointer_tokens(op_index: usize, pointer: &str) -> Result<Vec<String>, PatchEr
                         return Err(PatchError::InvalidPointer {
                             op_index,
                             pointer: pointer.to_string(),
-                        })
+                        });
                     }
                 }
             } else {
@@ -233,7 +233,7 @@ fn mutate_at(
                 return Err(PatchError::NotFound {
                     op_index,
                     pointer: pointer.to_string(),
-                })
+                });
             }
         };
     }
@@ -397,7 +397,7 @@ pub fn apply_json_patch(target: &Value, patch: &Value) -> Result<Value, PatchErr
                         return Err(PatchError::TestFailed {
                             op_index,
                             pointer: path.to_string(),
-                        })
+                        });
                     }
                 }
             }

@@ -8,8 +8,8 @@
 //! (sensitive transactions require PAR or JAR protection).
 
 use idp_provider::authorization_details::{
-    enforce_protection, parse_authorization_details, parse_authorization_details_str, GateError,
-    ParseError, RequestChannel,
+    GateError, ParseError, RequestChannel, enforce_protection, parse_authorization_details,
+    parse_authorization_details_str,
 };
 use serde_json::json;
 
@@ -68,10 +68,8 @@ fn unicode_normalization_variants_are_distinct_types() {
 #[test]
 fn json_escape_form_of_same_string_is_a_duplicate() {
     // "p" written as an escape decodes to the same string.
-    let err = parse_authorization_details_str(
-        r#"[{"type": "payment"}, {"type": "\u0070ayment"}]"#,
-    )
-    .expect_err("escape form of the same string is still a duplicate");
+    let err = parse_authorization_details_str(r#"[{"type": "payment"}, {"type": "\u0070ayment"}]"#)
+        .expect_err("escape form of the same string is still a duplicate");
     assert_eq!(err, ParseError::DuplicateType("payment".to_string()));
 }
 
@@ -166,11 +164,7 @@ fn sensitive_type_accepted_via_par_and_jar() {
         Ok(())
     );
     assert_eq!(
-        enforce_protection(
-            &details,
-            RequestChannel::SignedRequestObject,
-            SENSITIVE
-        ),
+        enforce_protection(&details, RequestChannel::SignedRequestObject, SENSITIVE),
         Ok(())
     );
 }
