@@ -60,6 +60,27 @@ hosted fallback. These need their own transport in the native host. The
 offline edition and private Explorer do not mount the public reader.
 For native use see the [portable client](../id/scripts/graph/README.md).
 
+### Linked conversations
+
+Open **Discuss a link or object** in the public panel and enter a URL, an
+`id:` reference or a published object ID. Connections also offers **Discuss
+this object** after a successful fetch or publication. Anyone can read the
+full address you post. Remove private parameters before sharing.
+
+- **Read as forum** and **Read as chat** switch views of the same target.
+- **Quote in forum** starts a topic citing a public post. **Quoted in Forum**
+  takes you back from the comment to the topics that cite it.
+- **Add category or image** accepts a category and an uploaded PNG or JPEG
+  or an existing public image ID. **Filter posts** narrows the timeline.
+- **Groups** has its own composer and membership list. The host and all
+  current members, including new members, can read prior messages. Group
+  text and replies stay out of the public graph.
+
+Native ID offers signed discussions at `/talk/threads?group=HEX`. Treat
+signed native messages as public to peers that sync the event log.
+See the [app integration guide](../../doc/2026-12-13T00-15-00Z_feature_linked_discussions/2026-12-13T00-15-00Z_feature_linked_discussions.md)
+for the shared target format, membership rules and verification steps.
+
 ### Read API
 
 Discover the endpoint at [/.well-known/id-graph](https://id-launchpad.developing-today.workers.dev/.well-known/id-graph).
@@ -75,6 +96,10 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 | Query                                            | Result                                                                                   |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | `?room=chat`, `?room=forum`, `?room=connections` | Public posts or collection cards with publisher ID and time                              |
+| `?room=links&target=ID&details=1`                | Object discussion with quote, image and category details. URL-encode the target.          |
+| `?room=forum&quoting=ID`                         | Forum posts that quote this public post                                                   |
+| `?room=links&images=1&category=maps`             | Posts matching both filters                                                               |
+| `?image=FILE_ID`                                 | Same-origin PNG or JPEG preview                                                          |
 | `?room=forum&topics=1`                           | Top-level posts only                                                                      |
 | `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`              |
 | `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                         |
@@ -90,6 +115,8 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 
 Same-origin POST with a Launchpad session accepts JSON containing `room`,
 `text`, a unique `nonce` (use a UUID) and optional `replyTo` in the same room.
+Use `target`, `category`, `quote`, `image` or `imageData` for linked posts.
+Include the expected `viewer` from a room read to detect a changed account.
 Retry the identical request to get the same ID. Reply links point from child
 to parent. POST binary `application/octet-stream` packs to `?room=connections`.
 The server returns `{id}`. Reference packs include labels, annotations,
