@@ -98,10 +98,13 @@ impl TokenVerifier {
     }
 
     /// Verify an access token: RS256 signature against the JWKS
-    /// key named by the token's `kid`, then issuer, `token_use`,
-    /// and expiry. Any failure is an error string the caller maps
-    /// to 401 — the checks are ordered so a forged token fails at
-    /// the signature, before any claim is read.
+    /// key named by the token's `kid`, then the RFC 9068 profile
+    /// checks — the JOSE `typ` header, issuer, `token_use`,
+    /// expiry, and the required claims of RFC 9068 §2.2 (`iss`,
+    /// `exp`, `aud`, `sub`, `client_id`, `iat`, `jti`). Any
+    /// failure is an error string the caller maps to 401 — the
+    /// checks are ordered so a forged token fails at the
+    /// signature, before any claim is read.
     pub fn verify_access_token(&self, token: &str) -> Result<VerifiedToken, String> {
         let parts: Vec<&str> = token.split('.').collect();
         if parts.len() != 3 {
@@ -111,6 +114,15 @@ impl TokenVerifier {
             .map_err(|e| format!("jwt header parse failed: {e}"))?;
         if header["alg"] != "RS256" {
             return Err("unexpected jwt alg".to_string());
+        }
+        // RFC 9068 §2.1 / §4: an access token is explicitly typed
+        // `at+jwt` (or the equivalent media type). Any other type
+        // — the generic `JWT` of an ID token included — or a
+        // missing type is refused here, so token kinds are
+        // separated by header, not by claims alone.
+        let typ = header["typ"].as_str().ok_or("jwt header has no typ")?;
+        if !typ.eq_ignore_ascii_case("at+jwt") && !typ.eq_ignore_ascii_case("application/at+jwt") {
+            return Err("jwt typ is not at+jwt".to_string());
         }
         let kid = header["kid"].as_str().ok_or("jwt header has no kid")?;
         let jwk = self
@@ -142,6 +154,29 @@ impl TokenVerifier {
             return Err("jwt expired".to_string());
         }
         let sub = claims["sub"].as_str().ok_or("jwt has no sub")?.to_string();
+        // RFC 9068 §2.2: the remaining required claims must be
+        // present. (`aud` names the resource server(s) this token
+        // is for; matching it against a consumer's own audience
+        // identifier is that consumer's configuration, while a
+        // token with no audience at all is never an RFC 9068
+        // access token.)
+        let aud_ok = match &claims["aud"] {
+            Value::String(a) => !a.is_empty(),
+            Value::Array(a) => a.iter().any(|v| v.as_str().is_some_and(|s| !s.is_empty())),
+            _ => false,
+        };
+        if !aud_ok {
+            return Err("jwt has no aud".to_string());
+        }
+        if claims["client_id"].as_str().is_none_or(|c| c.is_empty()) {
+            return Err("jwt has no client_id".to_string());
+        }
+        if claims["iat"].as_i64().is_none() {
+            return Err("jwt has no iat".to_string());
+        }
+        if claims["jti"].as_str().is_none_or(|j| j.is_empty()) {
+            return Err("jwt has no jti".to_string());
+        }
         let roles = claims["roles"]
             .as_array()
             .map(|a| {
