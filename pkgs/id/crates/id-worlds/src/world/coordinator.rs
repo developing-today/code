@@ -1878,7 +1878,7 @@ mod tests {
     #[test]
     fn cancel_refuses_after_export_dispatch_begins_and_replays_that_fence() {
         let mut c = started();
-        c.mark_export_dispatched(HANDOFF).unwrap();
+        let _first_permit = c.mark_export_dispatched(HANDOFF).unwrap();
         let journal_len = c.journal().len();
 
         assert_eq!(

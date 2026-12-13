@@ -636,7 +636,7 @@ mod tests {
         let mut ops = surface();
         ops.begin_handoff("h1", "entity-1", "region-b", MODULE, SCHEMA, 1_000)
             .unwrap();
-        ops.mark_export_dispatched("h1").unwrap();
+        let _dispatch_permit = ops.mark_export_dispatched("h1").unwrap();
 
         // The export request is delayed and the source query still reports no
         // committed export. Cancellation must nevertheless refuse because the
