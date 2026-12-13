@@ -8,13 +8,15 @@ OrderedLog := {}.{
     ## even if a later entry with the same identity carries another clock.
     merge_all : List(List(entry)), (entry -> Str), (entry, entry -> Bool) -> List(entry)
     merge_all = |histories, key, before| {
-        var $seen = Set.empty()
+        # The pinned Wasm compiler can crash lowering Set(Str) with nested
+        # histories. A dictionary with a Bool value avoids that failure.
+        var $seen = Dict.empty()
         var $entries = []
         var $ordered = Bool.True
         for history in histories {
             for item in history {
                 id = key(item)
-                if !Set.contains($seen, id) {
+                if !Dict.contains($seen, id) {
                     if $ordered {
                         $ordered = match List.last($entries) {
                             Err(_) => Bool.True
@@ -50,8 +52,8 @@ OrderedLog := {}.{
         if List.is_empty(local) { remote }
         else if List.is_empty(remote) { local }
         else {
-            known = Set.from_list(List.map(local, key))
-            fresh = List.keep_if(remote, |item| !Set.contains(known, key(item)))
+            known = Dict.from_list(List.map(local, |item| (key(item), Bool.True)))
+            fresh = List.keep_if(remote, |item| !Dict.contains(known, key(item)))
             if List.is_empty(fresh) { local }
             else {
                 out = List.with_capacity(List.len(local) + List.len(fresh))

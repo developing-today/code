@@ -45,6 +45,7 @@ Op : {
 Replica : { name : Str, ops : List(Op), seq : U64 }
 
 Model : {
+    oversized : Str,
     replicas : List(Replica),
     current : Str,
     list : Str,
@@ -115,6 +116,7 @@ max_items = 500
 
 init : U64 -> Model
 init = |_seed| {
+    oversized: "",
     replicas: [{ name: default_writer, ops: [], seq: 1 }],
     current: default_writer,
     list: default_list,
@@ -132,6 +134,11 @@ wants = |_model| "{}"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
+    if model.oversized != "" { model } else { dispatch(model, raw_ev) }
+}
+
+dispatch : Model, Str -> Model
+dispatch = |model, raw_ev| {
     if Str.starts_with(raw_ev, "{") {
         next = handle_form_result(model, raw_ev)
         { ..next, steps: next.steps + 1 }
@@ -906,8 +913,18 @@ parse_op_line = |line| {
     }
 }
 
+# Ordinary UI messages keep their default JSON byte limits. A restored
+# history over the local input budget stays intact and read-only.
+snapshot_bytes : U64
+snapshot_bytes = 1048576
+
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| {
+    if model.oversized != "" { model.oversized } else { save_model(model) }
+}
+
+save_model : Model -> Str
+save_model = |model| encode_snapshot(RocJson.Object([
     { key: "v", value: RocJson.String("CHK1") },
     { key: "current", value: RocJson.String(model.current) },
     { key: "list", value: RocJson.String(model.list) },
@@ -927,7 +944,16 @@ snapshot = |model| encode_json_safe(RocJson.Object([
 ]))
 
 restore : Str -> Model
-restore = |raw| match RocJson.decode(raw) {
+restore = |raw| {
+    if List.len(Str.to_utf8(raw)) > snapshot_bytes {
+        { ..init(0), oversized: raw, last_msg: "ERROR: snapshot exceeds 1 MiB, original retained read-only" }
+    } else {
+        restore_model(raw)
+    }
+}
+
+restore_model : Str -> Model
+restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
     Err(_) => init(0)
     Ok(obj) =>
         if json_str_or(obj, "v", "") != "CHK1" {
@@ -943,6 +969,7 @@ restore = |raw| match RocJson.decode(raw) {
                 base
             } else {
                 {
+                    oversized: "",
                     replicas: replicas,
                     current: current,
                     list: if valid_name(list) { list } else { default_list },
@@ -1081,6 +1108,14 @@ bytes_to_str : List(U8) -> Str
 bytes_to_str = |bytes| match Str.from_utf8(bytes) {
     Ok(s) => s
     Err(_) => ""
+}
+
+# A model has fixed shallow nesting and validated numeric fields. Refuse
+# to return a replacement document if those invariants ever change.
+encode_snapshot : RocJson -> Str
+encode_snapshot = |val| match RocJson.encode_document(val) {
+    Ok(s) => s
+    Err(_) => crash "Unable to encode replica snapshot"
 }
 
 encode_json_safe : RocJson -> Str

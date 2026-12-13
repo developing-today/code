@@ -54,7 +54,10 @@ async function exercise(bytes, app, count) {
   const [alice, bob] = replicas.map(r => reference(r.ops));
   const expected = reference([...alice, ...bob]);
   const logs = () => JSON.parse(guest.snapshot()).replicas.map(r => r.ops);
+  const bytesIn = Buffer.byteLength(input);
+  if (count === 1024) assert.ok(bytesIn > 65536);
   const restoreMs = time(() => guest.restore(input));
+  assert.equal(logs()?.[0]?.length, count, app + " restore at " + bytesIn + " bytes");
   assert.deepEqual(logs(), [alice, bob]);
   const mergeMs = time(() => guest.update(1, "sync bob alice"));
   assert.deepEqual(logs(), [expected, bob]);
@@ -67,16 +70,26 @@ async function exercise(bytes, app, count) {
   const reopened = await WebWasmApp.instantiate(bytes);
   reopened.restore(saved);
   assert.equal(reopened.snapshot(), saved);
-  return {app, unique:expected.length, restoreMs, mergeMs, replayMs, allMs};
+  return { app, unique: expected.length, bytesIn, bytesOut: Buffer.byteLength(saved), restoreMs, mergeMs, replayMs, allMs };
 }
 
-async function testRecovery(bytes, app) {
+async function testRecovery(bytes, app, baseline) {
   const command = app === "checklist"
     ? id => "add " + id + " Buy groceries"
     : id => "add " + id + " 2026-12-01 10:00 30 Planning";
-  const original = await WebWasmApp.instantiate(bytes);
+  const original = await WebWasmApp.instantiate(baseline ?? bytes);
   original.update(1, command("first"));
-  const stored = JSON.parse(original.snapshot());
+  const saved = original.snapshot();
+  const upgraded = await WebWasmApp.instantiate(bytes);
+  upgraded.restore(saved);
+  assert.equal(upgraded.snapshot(), saved);
+  const tooLarge = saved.padEnd(1048577, " ");
+  upgraded.restore(tooLarge);
+  upgraded.update(1, command("blocked"));
+  assert.ok(upgraded.snapshot() === tooLarge, "oversized save must remain unchanged");
+  upgraded.restore(saved);
+  assert.equal(upgraded.snapshot(), saved);
+  const stored = JSON.parse(saved);
   const savedOps = stored.replicas[0].ops;
   assert.equal(savedOps.length, 1);
   stored.replicas = [
@@ -102,10 +115,9 @@ for (const app of ["checklist", "cal-shared"]) {
   const current = await readFile(new URL("../web/apps/" + filename, import.meta.url));
   const baseline = process.env.ID_LOG_BASELINE
     ? await readFile(join(process.env.ID_LOG_BASELINE, filename)) : null;
-  await testRecovery(current, app);
+  await testRecovery(current, app, baseline);
   for (const count of [4, 64, 256, 1024]) {
-    if (baseline && count <= 256) console.log(JSON.stringify({version:"baseline", ...await exercise(baseline,app,count)}));
-    console.log(JSON.stringify({version:"current", ...await exercise(current,app,count)}));
+    if (baseline && count <= 256) console.log(JSON.stringify({ version: "baseline", ...await exercise(baseline, app, count) }));
+    console.log(JSON.stringify({ version: "current", ...await exercise(current, app, count) }));
   }
 }
-

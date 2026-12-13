@@ -93,7 +93,12 @@ all = OrderedLog.merge_all([decoded, peer_a, peer_b], key, earlier)
 
 See [Checklist](../../apps/checklist/core/App.roc) and
 [Shared Calendar](../../apps/cal-shared/core/App.roc) for examples that
-keep their snapshot and command formats. Discover the API with
+keep their snapshot and command formats. They opt into a 1 MiB JSON
+input budget through `RocJson.decode_bounded`. Larger saves are preserved
+unmodified and read-only. `encode_document` retains the whole local model
+for storage. The default 64 KiB limit for other callers and the nesting
+checks stay in place. Hosts may impose lower transport or storage limits.
+Discover the API with
 `python3 scripts/roc-kit.py list sync.OrderedLog` from `pkgs/id`.
 
 From `pkgs/id`, exercise both standalone browser guests against a separate
