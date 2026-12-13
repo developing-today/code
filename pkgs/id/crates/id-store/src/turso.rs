@@ -502,6 +502,11 @@ impl HttpTransport {
     /// cap — the seam the timeout / over-cap oracles drive with small
     /// values against a stub endpoint.
     ///
+    /// Any `max_response_bytes` is accepted, including `usize::MAX`
+    /// (an effectively unbounded cap): the capped read's bound
+    /// saturates instead of overflowing, and no body can exceed that
+    /// cap, so the over-cap refusal simply never fires.
+    ///
     /// # Errors
     ///
     /// Returns [`TursoError::Transport`] when the HTTP client cannot be
@@ -555,10 +560,15 @@ impl PipelineTransport for HttpTransport {
         }
         // Capped read: at most cap+1 bytes are ever buffered; the +1
         // distinguishes an exactly-at-cap body from an over-cap one.
+        // The +1 saturates: a caller may pass `usize::MAX` as the cap
+        // (see `with_limits`), and `MAX + 1` would overflow — panicking
+        // in checked builds and wrapping the bound to 0 in unchecked
+        // ones. Saturating keeps the read effectively unbounded at
+        // that cap, which is exact: no body can exceed `usize::MAX`.
         let mut bytes = Vec::new();
         response
             .by_ref()
-            .take((self.max_response_bytes + 1) as u64)
+            .take((self.max_response_bytes as u64).saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|err| TursoError::Transport(err.to_string()))?;
         if bytes.len() > self.max_response_bytes {
@@ -1546,6 +1556,45 @@ mod tests {
             TursoError::Transport(msg) => assert!(msg.contains("too large"), "{msg}"),
             other => panic!("expected a Transport error, got {other:?}"),
         }
+    }
+
+    /// Regression for #25258: a `usize::MAX` cap must not panic or
+    /// wrap the capped read's bound. Before the fix, `pipeline`
+    /// computed `max_response_bytes + 1`, which overflows at the
+    /// maximum (panic in checked builds, a wrapped 0 bound in
+    /// unchecked ones). Oracle: a stub body under the maximum cap is
+    /// returned whole, via both the declared-length and the
+    /// close-delimited paths.
+    #[test]
+    fn test_http_transport_accepts_max_response_cap() {
+        use std::io::Write as _;
+        // Declared length.
+        let base = stub_endpoint(|mut stream| {
+            let body = b"{\"results\":[]}";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body);
+        });
+        let transport =
+            HttpTransport::with_limits(&base, "token".to_owned(), HTTP_TIMEOUT, usize::MAX)
+                .unwrap();
+        let bytes = transport.pipeline(b"{}").unwrap();
+        assert_eq!(bytes, b"{\"results\":[]}");
+        // Undeclared length (close-delimited).
+        let base = stub_endpoint(|mut stream| {
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+            );
+            let _ = stream.write_all(b"hello");
+        });
+        let transport =
+            HttpTransport::with_limits(&base, "token".to_owned(), HTTP_TIMEOUT, usize::MAX)
+                .unwrap();
+        let bytes = transport.pipeline(b"{}").unwrap();
+        assert_eq!(bytes, b"hello");
     }
 
     /// The non-success error embeds only a truncated excerpt of the
