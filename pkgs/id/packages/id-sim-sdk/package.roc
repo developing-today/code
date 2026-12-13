@@ -1,2 +1,2 @@
 ## Pure simulation data structures independent of app hosts.
-package [BitBoard] {}
+package [BitBoard, Fixed] {}
