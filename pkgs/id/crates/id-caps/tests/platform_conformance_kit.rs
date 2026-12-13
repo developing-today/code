@@ -526,7 +526,11 @@ fn purity_level_provider_bijection_and_fail_closed_probe() {
         .iter()
         .chain(CLIENT_CATALOG_ENTRIES.iter())
     {
-        assert!(names.insert(entry.name), "duplicate provider {}", entry.name);
+        assert!(
+            names.insert(entry.name),
+            "duplicate provider {}",
+            entry.name
+        );
         let level = entry.min_purity_level();
         if level == PurityLevel::UnscopedImpure {
             unscoped.insert(entry.name);
