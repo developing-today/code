@@ -72,6 +72,7 @@ pub mod cargo_manifest_lint;
 pub mod conditional;
 pub mod craq;
 pub mod cronjob_lint;
+pub mod daemonset_lint;
 pub mod dra_claims;
 pub mod deprecation;
 pub mod doors;
