@@ -1,3 +1,4 @@
+import {dockNumber,lastDock} from "../haven/address.mjs";
 import {calendar,durations,invitation,localSlot,maxSlots,mergeReplies,openInvite,openSaved,proposal,rank,replyCode} from "./model.mjs";
 
 const $=id=>document.getElementById(id);
@@ -46,10 +47,10 @@ function upcoming(day) {
 }
 for (const n of durations) $("minutes").add(new Option(n+" min",String(n)));
 $("dock").add(new Option("No dock","0"));
-for(let i=1;i<=16;i++) $("dock").add(new Option("Drift Haven · "+i,String(i)));
+for(let i=1;i<=lastDock;i++) $("dock").add(new Option("Drift Haven · "+i,String(i)));
 function prefillDock() {
   const dock=new URLSearchParams(location.search).get("dock");
-  return /^(?:[1-9]|1[0-6])$/.test(dock) ? Number(dock) : 0;
+  return dockNumber(dock);
 }
 const sample=()=>{
   const call=proposal({id:uid(),title:"Lantern night",dock:7,minutes:60,times:[upcoming(1),upcoming(2),upcoming(3)]});

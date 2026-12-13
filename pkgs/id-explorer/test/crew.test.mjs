@@ -11,7 +11,7 @@ const yes={name:"Ali",votes:[2,1]};
 const no={name:"Lee",votes:[0,2]};
 
 test("invite and save round trips preserve Unicode, times and guest separation",()=>{
-  for (let n=1;n<=5;n++) for (let dock=0;dock<=16;dock++) {
+  for (let n=1;n<=5;n++) for (let dock=0;dock<=64;dock++) {
     const call={...base,dock,times:Array.from({length:n},(_,i)=>base.times[0]+i*60000)};
     const guests=[{name:"Иван",votes:call.times.map((_,i)=>i%3)}];
     const hash=invitation(call);
@@ -54,7 +54,7 @@ test("malformed dates, injected fields and oversized records fail closed",()=>{
   assert.equal(localSlot("2032-02-29T23:00"),new Date(2032,1,29,23).getTime());
   for (const s of ["2031-02-29T22:00","2032-04-31T12:00","2032-06-01T24:00","not a date"]) assert.throws(()=>localSlot(s));
   for (const patch of [
-    {id:"abc"},{minutes:-1},{minutes:40},{dock:"2"},{dock:17},{dock:null},{dock:-1},
+    {id:"abc"},{minutes:-1},{minutes:40},{dock:"2"},{dock:65},{dock:null},{dock:-1},
     {title:"\nBEGIN:VEVENT"},{title:"\u202ehello"},{title:"\u200d"},{times:[NaN]},
     {times:[...base.times,base.times[0]]},{times:[]},{times:[base.times[0]+1]},
     {url:"https://example.com"},{guests:[yes]},

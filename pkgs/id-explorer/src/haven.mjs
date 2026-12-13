@@ -1,5 +1,6 @@
 // One bounded, authoritative state per public dock. A solo cargo save
 // never crosses this boundary. No timers, currencies or third-party APIs.
+import { dockNumber, lastDock } from "../haven/address.mjs";
 import { lastBoard, puzzle, turn, powered } from "../signal/model.mjs";
 const capacity = 64, interval = 60_000, reserve = 6, limit = 30;
 const internal = "/internal/drift-haven/";
@@ -34,7 +35,7 @@ export function validOrder(o) {
 export async function routeHaven(request,store,actor) {
   const url = new URL(request.url);
   const n = url.searchParams.get("dock") ?? "1";
-  if (!/^([1-9]|1[0-6])$/.test(n)) return reply({error:"Choose dock 1–16."},400);
+  if (!dockNumber(n)) return reply({error:"Choose dock 1–"+lastDock+"."},400);
   const id = actor && !actor.guest ? actor.id : "";
   let order = null;
   if (request.method==="POST") {
@@ -46,8 +47,10 @@ export async function routeHaven(request,store,actor) {
     order = await request.json().catch(()=>null);
     if (!validOrder(order)) return reply({error:"Unknown dock action."},400);
   } else if (request.method!=="GET") return reply({error:"Use GET or POST."},405);
+  const tag=order ? null : request.headers.get("if-none-match");
+  const validator=tag && tag.length<=128 ? tag : null;
   return store.get(dockId(store,n)).fetch("https://dock.internal"+internal+n,{
-    method:"POST", body:JSON.stringify({id,order}),
+    method:"POST", body:JSON.stringify({id,order,validator}),
   });
 }
 
@@ -194,44 +197,80 @@ function apply(s,owner,o,now) {
   }
 }
 
-export function dockFrame(storage,owner,order,now) {
+// One entry per live Durable Object. A cold start just misses the validator.
+// Never cache a Response or one resident's private stock for other readers.
+const docks=new WeakMap();
+function readDock(sql) {
+  const row=sql.exec("SELECT body FROM haven WHERE id=1").toArray()[0];
+  return row?JSON.parse(row.body):{members:[],serial:0,lit:0,progress:[0,0,0],events:[],version:0,departures:[]};
+}
+
+function publicView(s,now) {
+  let expires=Infinity;
+  const members=s.members.map(({id,pet,decor,stars,offer,active,relay,book=[]})=>{
+    const until=active+5*interval;
+    const recent=now<until;
+    if (recent) expires=Math.min(expires,until);
+    return {book,turns:relay?.round===s.lit?relay.moves:null,id,name:callSign(id),pet,decor,stars,offer,recent};
+  });
+  return {
+    since:now,expires,nonce:crypto.randomUUID(),
+    body:{version:s.version,capacity,lit:s.lit,progress:s.progress,board:1+s.lit%lastBoard,
+      need:needed(s),events:s.events,members},
+  };
+}
+
+export function dockFrame(storage,owner,order,now,validator=null) {
+  let entry=docks.get(storage);
   const sql=storage.sql;
-  sql.exec("CREATE TABLE IF NOT EXISTS haven (id INTEGER PRIMARY KEY, body TEXT NOT NULL)");
-  try {
-    return storage.transactionSync(()=>{
-      const row=sql.exec("SELECT body FROM haven WHERE id=1").toArray()[0];
-      const s=row?JSON.parse(row.body):{members:[],serial:0,lit:0,progress:[0,0,0],events:[],version:0,departures:[]};
-      if (order) {
-        requireAction(owner && validOrder(order),"Invalid action.",400);
-        apply(s,owner,order,now);
-        s.version++;
-        sql.exec("INSERT OR REPLACE INTO haven VALUES (1,?)",JSON.stringify(s));
-      }
-      const member=s.members.find(p=>p.owner===owner);
-      let me=null;
-      if (member) {
-        recharge(member,now);
-        const {id,pet,decor,stock,stars,energy,offer}=member;
-        me={id,pet,decor,stock,stars,energy,offer,refill:energy<reserve ? Math.ceil((member.at+interval-now)/1000) : 0};
-      }
-      return reply({version:s.version,signedIn:!!owner,capacity,me,lit:s.lit,progress:s.progress,
-        board:1+s.lit%lastBoard,need:needed(s),events:s.events,
-        members:s.members.map(({id,pet,decor,stars,offer,active,relay,book=[]})=>({
-          book,
-          turns:relay?.round===s.lit?relay.moves:null,
-          id,name:callSign(id),pet,decor,stars,offer,recent:now-active<5*interval,
-        }))});
-    });
-  } catch(error) {
-    if (error instanceof Refused) return reply({error:error.message},error.status);
-    throw error;
+  if (!entry) sql.exec("CREATE TABLE IF NOT EXISTS haven (id INTEGER PRIMARY KEY, body TEXT NOT NULL)");
+  if (!entry || order) {
+    // Writes always use an independent copy of the authoritative row. A
+    // refused action may have already changed one side of a trade in memory.
+    let state;
+    try {
+      state=storage.transactionSync(()=>{
+        const s=readDock(sql);
+        if (order) {
+          requireAction(owner && validOrder(order),"Invalid action.",400);
+          apply(s,owner,order,now);
+          s.version++;
+          sql.exec("INSERT OR REPLACE INTO haven VALUES (1,?)",JSON.stringify(s));
+        }
+        return s;
+      });
+    } catch(error) {
+      if (error instanceof Refused) return reply({error:error.message},error.status);
+      docks.delete(storage);
+      throw error;
+    }
+    entry={state,owners:new Map(state.members.map(p=>[p.owner,p]))};
+    docks.set(storage,entry);
   }
+  // A clock change can expire activity badges without a write. Private
+  // energy and refill are computed from the last commit for this viewer.
+  if (!entry.view || now>=entry.view.expires || now<entry.view.since)
+    entry.view=publicView(entry.state,now);
+  const {body,nonce}=entry.view;
+  const member=entry.owners.get(owner);
+  let me=null;
+  if (member) {
+    const copy={...member};
+    recharge(copy,now);
+    const {id,pet,decor,stock,stars,energy,offer}=copy;
+    me={id,pet,decor,stock,stars,energy,offer,refill:energy<reserve ? Math.ceil((copy.at+interval-now)/1000) : 0};
+  }
+  const seat=me ? [me.id,me.energy,me.refill].join("-") : owner ? "visitor" : "guest";
+  const etag='W/"haven-'+nonce+'-'+seat+'"';
+  const headers={"etag":etag,"cache-control":"private, no-store","x-content-type-options":"nosniff"};
+  if (!order && validator===etag) return new Response(null,{status:304,headers});
+  return Response.json({...body,signedIn:!!owner,me},{headers});
 }
 
 export async function serveHaven(state,store,request) {
-  const n=Number(new URL(request.url).pathname.slice(internal.length));
-  if (!Number.isInteger(n) || n<1 || n>16 || state.id.toString()!==dockId(store,n).toString())
+  const n=dockNumber(new URL(request.url).pathname.slice(internal.length));
+  if (!n || state.id.toString()!==dockId(store,n).toString())
     return reply({error:"Unknown dock."},404);
-  const {id,order}=await request.json();
-  return dockFrame(state.storage,id,order,Date.now());
+  const {id,order,validator}=await request.json();
+  return dockFrame(state.storage,id,order,Date.now(),validator);
 }
