@@ -28,7 +28,12 @@ test("oracle: a worker awaiting its WASM receives one start only after listener 
   let worker;
   const posts = [];
   globalThis.Worker = class {
-    constructor() { worker=this; }
+    constructor(url,options) {
+      assert.equal(url.href,new URL("../player/club/iroh-worker.mjs",import.meta.url).href,
+        "Worker URL must be relative to the transport, even when the caller is under /try/realms/");
+      assert.equal(options.type,"module");
+      worker=this;
+    }
     postMessage(message) { posts.push(message.type); }
     terminate() {}
   };

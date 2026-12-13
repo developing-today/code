@@ -37,9 +37,69 @@ id graph --store laptop share --match "$pattern" --key confidence
 * **Inputs.** Use `document` for up to 1 MiB of UTF-8 text or JSON per document. JSON is checked and its exact bytes are retained. Use `ref` with `hash`, `size`, `label`, `format` and optional `sources` to describe existing content. A link can carry `note` and `undirected`. A property accepts a JSON string, safe integer or boolean. Supply existing descriptor IDs or earlier results for endpoints and subjects. Plans allow 1,024 operations and CLI JSON input is capped at 8 MiB. Use `add` for a larger local file.
 * **Permissions.** Each store is one scope. Pass only an authorized snapshot to a pure app. A proposal has no field for a destination, a command to execute or an access grant. Trusted hosts must authorize proposals before applying them. A descriptor ID does not authenticate a claim. Signed records, live subscriptions, revocation and the `id nav` typed graph retain their existing access rules.
 
+### Named nodes, links and cycles
+
+Use a stable namespace and name to create the same node independently on multiple devices. A node is a portable JSON document. Its descriptor remains a file for older readers and existing graph packs. The native evaluator recognizes `nodeNamespace` and `nodeName` by recomputing the descriptor, even on a replica with no source bytes. Namespace strings are application data. Use signed name bindings to establish ownership.
+
+This example creates a two-person cycle, properties on both a person and a link, and two links that describe each other’s subject. Save it as `team.json`. The numbers in `$0`, `$1` and later references are zero-based positions of earlier operations.
+
+```json
+{
+  "operations": [
+    {"op":"node","namespace":"team","name":"Ada"},
+    {"op":"node","namespace":"team","name":"Bo"},
+    {"op":"link","from":"$0","relation":"reviews","to":"$1"},
+    {"op":"link","from":"$1","relation":"reviews","to":"$0"},
+    {"op":"property","subject":"$0","key":"threshold","value":75},
+    {"op":"property","subject":"$2","key":"score","value":90},
+    {"op":"property","subject":"$3","key":"score","value":60},
+    {"op":"link","from":"$2","relation":"responds","to":"$3"},
+    {"op":"link","from":"$3","relation":"responds","to":"$2"}
+  ]
+}
+```
+
+```sh
+id graph eval < team.json
+id graph --store team apply < team.json
+ada=$(id graph --store team node team Ada)
+id graph --store team match "MATCH (n) WHERE n.nodeNamespace='team' RETURN n.nodeName AS person ORDER BY person"
+id graph --store team match 'MATCH (a)-[e:reviews]->(b)-[f:reviews]->(a) WHERE e.score >= a.threshold RETURN a.label AS reviewer, b.label AS subject, e.score AS score'
+id graph --store team match 'MATCH (e)-[x:responds]->(f)-[y:responds]->(e), (a)-[e:reviews]->(b) RETURN a.label AS reviewer, e.score AS score, f.score AS reply ORDER BY score DESC'
+id graph --store team path "$ada" "$ada" --relation reviews
+```
+
+The first filtered cycle returns Ada, Bo and 90. The last MATCH follows a cycle between two review links, then uses the same variable `e` as a traversed edge. A self-loop is `MATCH (a)-[e:reviews]->(a) RETURN e`. Each link can be traversed once per trail. Its ID can also be bound as an endpoint or the subject of an assertion. Use a shared undirected link for a single symmetric fact or two directed links when each direction needs its own score, evidence or provenance.
+
+A property is an immutable descriptor with its own ID, so an assertion can have annotations and links too. Add as many separate facts as your application needs within the batch and query budgets. Adding a fact preserves all prior IDs. Distinct assertions about a key coexist. Write a new relationship between existing objects to close a cycle. Embedding two descriptors' final hashes inside each other would require circular hash definitions and is unsupported.
+
+### Property queries and summaries
+
+A standalone `MATCH (n)` scans every descriptor, including isolated documents, links and property assertions. Use `n.kind` to filter `file`, `link` or `property`. Structural fields such as `id`, `label`, `relation`, `from`, `to`, `subject`, `key`, `value`, `nodeNamespace` and `nodeName` take precedence over user assertions. Prefix a colliding property key with `prop:` inside backticks, for example `` n.`prop:label` ``. Repeated values project as a sorted unique list, one value as a scalar and missing fields as JSON null.
+
+```sh
+id graph --store team match 'MATCH (a)-[e:reviews]->(b) RETURN e.relation AS topic, COUNT(*) AS reviews, AVG(e.score) AS mean, MAX(e.score) AS highest ORDER BY mean DESC LIMIT 10'
+id graph --store team match "MATCH (a)-[e:reviews]->(b) WHERE (a.label STARTS WITH 'A' OR e.score IN [50,60]) AND NOT e.score IS NULL RETURN DISTINCT a.label AS person ORDER BY person SKIP 1 LIMIT 5"
+id graph --store team match "MATCH (p) WHERE p.kind='property' AND p.key='score' RETURN p.subject AS edge, p.value AS score ORDER BY score DESC"
+```
+
+- Predicates accept field-to-field comparisons, strings, safe integers and booleans. Use `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `CONTAINS`, `STARTS WITH`, `ENDS WITH`, `IS NULL` or `IS NOT NULL`. Parentheses override the usual precedence of NOT, AND and OR. A comparison succeeds if any present pair of values matches. For multi-valued tags use `NOT (n.tag='draft')` to exclude every object with a draft tag. A plain inequality can also match a second, different tag.
+- Plain projected fields become grouping keys alongside aggregates. `COUNT(*)` counts bindings. `COUNT(field)` counts present values. `SUM` and `AVG` take safe integers. `MIN`, `MAX` and `COLLECT` operate on present values. Return aliases make stable JSON keys. Order by projected names or aliases using ASC or DESC. Missing values sort last. Grouping, DISTINCT and ordering precede SKIP and LIMIT.
+- An app can include a MATCH string in `pattern` instead of a structured `query` when calling `graph eval`. The Rust function `id_core::portable_graph::syntax::parse` returns the structured form. Pure evaluation uses only the supplied snapshot and operations. `graph match` and `graph query` can read a local union with `--also`.
+- Sharing and Iroh federation require link patterns returning bare IDs. Local property projections and scans cannot become export roots. Remote predicates can compare fields in a whole pattern. Split mode keeps OR and NOT clauses together and rejects a comparison when its variables never occur in the same fragment. Use a whole query in that case. Property views and aggregates run on local collections, including explicitly replicated ones.
+- This is a bounded read-only MATCH dialect. It accepts statements up to 16 KiB, up to six connected hops, up to 32 view columns and a final limit of 1–1,000 rows. The default is 100. Sorting and aggregation require all candidate rows, so an over-budget query fails instead of returning a partial aggregate. Use an ID binding or exact relation to narrow broad queries.
+
+### Shortest paths of unknown length
+
+`id graph --store team path FROM TO` returns ordered `nodes`, `edges` and `length`, or null if there is no path within the bound. Give the same ID twice to find its shortest non-empty cycle. Retracing a single shared edge does not form a cycle. Use `--relation` up to sixteen times, `--direction out|in|either|undirected`, `--also` for authorized local collections and `--max-hops` from 1 to 64 (default 16). The search uses breadth-first traversal and resolves ties by edge ID. Only explicit links are traversed. Every endpoint may itself be a link or an assertion.
+
+The native store reads adjacency through endpoint indexes, with a 100,000-edge visit budget and a 64 MiB read budget. A budget error is distinct from no path. For pure evaluation, add `"path":{"from":"$0","to":"$0","relations":["reviews"]}` alongside the operations in the example. The result is in `path`. Use one of `path`, `pattern` or `query` per request. The same API is available from Rust through `PathQuery::search`, `GraphStore::path` and `GraphStore::path_union`.
+
+Run `python3 scripts/graph/verify_expressions.py "$CARGO_TARGET_DIR/debug/id"` in Fleet from `pkgs/id` to check pure and native evaluation, link cycles, property queries, grouped pages and sharing boundaries.
+
 ### Queries and app interfaces
 
-Native MATCH supports one through six connected hops, exact filters, four directions and RETURN of variables or `.id`. A bare variable becomes a key in the JSON result, such as `{"e":"content/raw-blake3-256.…"}`. Use `show ID` for structural fields and assertions. The equivalent app query below can be passed to `id graph --store laptop query` on stdin or used in `eval` as the value of `query`.
+The original ID-returning form remains available with all four directions. A bare variable becomes a key in the JSON result, such as `{"e":"content/raw-blake3-256.…"}`. Use `show ID` for structural fields and assertions. The equivalent app query below can be passed to `id graph --store laptop query` on stdin or used in `eval` as the value of `query`.
 
 ```json
 {

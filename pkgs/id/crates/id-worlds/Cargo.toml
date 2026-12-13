@@ -118,6 +118,8 @@ wasmtime = { version = "=49.0.7", default-features = false, features = [
 ], optional = true }
 
 [dev-dependencies]
+# Use Iroh’s local relay fixture for the opt-in Loomdeep reconnect test.
+iroh = { version = "1", features = ["test-utils"] }
 id-core = { path = "../id-core", default-features = false, features = [
   "test-utils",
 ] }

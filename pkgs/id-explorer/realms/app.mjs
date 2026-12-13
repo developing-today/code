@@ -1,9 +1,40 @@
 import { createMap, crest, guildColors } from "./map-art.mjs";
+import { mountJourneys, journeySites } from "./journeys.mjs";
 import { accountDialog, signOut } from "./account.mjs";
 
 const $ = selector => document.querySelector(selector);
 const world = Number(new URL(location.href).searchParams.get("world"));
 const realm = Number.isInteger(world) && world >= 1 && world <= 64 ? world : 1;
+const privateMode = new URL(location.href).searchParams.get("party") === "1";
+let party;
+let connected = [];
+function partyRoster(online = connected) {
+  connected = online;
+  if (!privateMode || !mine) return;
+  const root = $("#partyRoster");
+  root.hidden = false;
+  for (const s of data.sites.slice(0,4)) {
+    let button = root.children[s.id-1];
+    if (!button) {
+      button = element("button", "");
+      button.dataset.seat = s.id;
+      button.append(element("strong", ""), element("small", ""), element("span", ""));
+      button.onclick = () => {
+        watching = s.id;
+        inspect();
+        follow(s.id);
+        reveal("#inspector", "#site");
+      };
+      root.append(button);
+    }
+    const here = online.includes(s.id);
+    button.dataset.online = here;
+    button.children[0].textContent = "#" + s.id + (s === mine ? " · You" : s.id === 1 ? " · Host" : " · Friend");
+    button.children[1].textContent = here ? "Online" : "Away";
+    button.children[2].textContent = s.signal ? signals[s.signal] :
+      s === mine ? s.x + ", " + s.y : distance(mine,s) + " steps";
+  }
+}
 const api = `./api?world=${realm}`;
 const size = 4096;
 const presets = {
@@ -61,9 +92,13 @@ function notify(message, error = false) {
 
 const map = $("#map");
 const mapArt = createMap(map);
+const updateJourneys = mountJourneys($("#journeys"), {preview(pos) {
+  pick(pos, 4);
+  map.scrollIntoView({block:"center"});
+}});
 let zoom = 1, cursor = { x: 2048, y: 2048 }, center = cursor;
 function draw() {
-  mapArt.draw({ data, mine, watching, zoom, center, cursor });
+  mapArt.draw({ data, mine, watching, zoom, center, cursor, landmarks:data ? journeySites(data) : [] });
   $("#coords").textContent = `${cursor.x}, ${cursor.y} · ${terrain[biome(cursor.x, cursor.y)]}`;
   $("#scale").textContent = `${size / zoom}²`;
   $("#in").disabled = zoom === 16;
@@ -505,7 +540,7 @@ function draft() {
   const valid = $("#plan").checkValidity() && code.length === 12;
   $("#draft").textContent = code === mine.plan ? "Installed. Choose a preset or edit a step to preview a change."
     : !valid ? "Use 12 instructions from the field guide or reset to your installed plan."
-    : "Preview only. Install to make these orders public and put them to work.";
+    : "Preview only. Install to share these orders with this world and put them to work.";
   $("#slots").hidden = $("#instruction").hidden = $("#stepTitle").hidden = $("#explainStep").hidden = !valid;
   if (!valid) return;
   Array.from($("#slots").children).forEach((button, i) => {
@@ -565,7 +600,7 @@ function coach() {
     : mine.hp <= 8 ? "Weak walls. Try Keep for repairs. A refuge restores 1 health at season’s end."
     : mine.link && distance(mine, hall(mine.link)) > 128 ? "Your linked hall is out of range. Move closer to reconnect."
     : next && mine.depth >= next ? "Your hall is deep enough for an upgrade. Choose Works and save 10 food and 10 ore."
-    : next ? `Next upgrade at depth ${next}. Your crew keeps working while you’re away.`
+    : next ? `Next upgrade at depth ${next}. ` + (privateMode ? "Your crew works each day the host advances." : "Your crew keeps working while you’re away.")
     : "All upgrades built. Keep digging or deliver supplies to advance your realm’s era.";
   for (const button of $("#styles").children)
     button.setAttribute("aria-pressed", String(button.dataset.style === name));
@@ -622,6 +657,11 @@ function controls() {
 
 function clock() {
   if (!data) return;
+  if (privateMode) {
+    $("#clock").textContent = document.body.dataset.state === "disconnected"
+      ? "Disconnected" : data.me === 1 ? "Host clock" : "On host time";
+    return;
+  }
   const remaining = Math.max(0, Math.ceil((data.nextAt - Date.now()) / 1000));
   $("#clock").textContent = stale ? "Offline · last view"
     : !data.sites.length ? "Awaiting first hall"
@@ -657,13 +697,15 @@ function render(next, command) {
     ? "This realm is full. Choose another realm above to claim a hall."
     : "Claim one permanent hall in this realm. Its location and orders are public.";
   $("#account").textContent = data.signedIn ? "Sign out" : "Sign in";
-  $("#account").hidden = false;
+  $("#account").hidden = privateMode;
   $("#welcome").hidden = !!mine;
   $("#orders").hidden = $("#neighbors").hidden = $("#seek").hidden = $("#move").hidden = $("#route").hidden = !mine;
   $("#join").textContent = data.sites.length >= data.capacity ? "Realm full"
     : data.signedIn ? "Claim a hall" : "Sign in to join";
   const option = s => new Option(`Hall #${s.id}${s === mine ? " · You" : ""}`, s.id);
   if (rebuild) $("#site").replaceChildren(...data.sites.map(option));
+  updateJourneys(data, mine);
+  partyRoster();
   social(changed);
   inspect();
   if (mine) {
@@ -708,6 +750,10 @@ function poll() {
 }
 
 async function sync(command, success) {
+  if (privateMode) {
+    if (command && !stale && !busy) party?.play(command, success);
+    return;
+  }
   if (busy || (command && (stale || data.behind))) return;
   busy = true;
   clearTimeout(timer);
@@ -835,5 +881,30 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) clearTimeout(timer);
   else sync();
 });
-setInterval(() => { if (!document.hidden) clock(); }, 1000);
-sync();
+if (privateMode) {
+  for (const id of ["world","privateWorld","share","refresh","copyHall"]) $("#" + id).hidden = true;
+  $("#publicRealm").hidden = false;
+  // Keep the host and its live connections open during a side trip.
+  for (const link of document.querySelectorAll("a[href]")) {
+    if (link.id === "publicRealm") continue;
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
+  try {
+    const {setupParty} = await import("./party.mjs");
+    party = setupParty({world:realm, notify, presence:partyRoster, show(next, command) {
+      render(next, command);
+      controls();
+    }, lock(value) {
+      busy = value;
+      controls();
+    }});
+  } catch {
+    document.body.dataset.state = "error";
+    notify("Could not load private play. Reload or choose Public realms.", true);
+  }
+} else {
+  $("#privateWorld").href = "./?world=" + realm + "&party=1";
+  setInterval(() => { if (!document.hidden) clock(); }, 1000);
+  sync();
+}

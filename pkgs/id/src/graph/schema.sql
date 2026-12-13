@@ -24,3 +24,10 @@ CREATE INDEX IF NOT EXISTS graph_name_key ON objects(
     json_extract(CAST(descriptor AS TEXT), '$.key'), id)
     WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property'
       AND json_extract(CAST(descriptor AS TEXT), '$.key') GLOB 'id.name.v1.*';
+
+-- Named nodes remain ordinary portable files. Confirm descriptor identity
+-- in the evaluator before treating the indexed source label as a namespace.
+CREATE INDEX IF NOT EXISTS graph_node_namespace ON objects(
+    json_extract(CAST(descriptor AS TEXT), '$.sources[0]'), id)
+    WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
+      AND json_extract(CAST(descriptor AS TEXT), '$.sources[0]') GLOB 'id.graph.node.v1/*';
