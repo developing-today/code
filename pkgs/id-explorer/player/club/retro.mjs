@@ -325,7 +325,55 @@ function formation(c,lines,s) {
   if (s.phase==="lost") result(c,"GAME OVER    ENTER TO RETRY");
 }
 
-function gate(c,lines,s) {
+// The guest already chose the frame, skin and palette. Its Screen/1 half
+// blocks preserve both pixels per cell. Read just the flight crew window so
+// the illustrated game and thumbnails show the same skin as the text host.
+// ID Sprites uses the stable 216-colour cube and 24 greys, never ANSI 0–15.
+const pilotInks=Array.from({length:256},(_,n)=>{
+  if (n<16) return null;
+  const level=i=>i===0 ? 0 : 55+40*i, v=n-16;
+  const rgb=n>=232 ? Array(3).fill(8+(n-232)*10)
+    : [level(Math.floor(v/36)),level(Math.floor(v/6)%6),level(v%6)];
+  return "#"+rgb.map(x=>x.toString(16).padStart(2,"0")).join("");
+});
+function pilotFrame(screen) {
+  if (!Array.isArray(screen?.styles)) return null;
+  const wide=screen.width>=68;
+  if (!wide && screen.height<40) return null;
+  const x=wide ? 42 : 8, y=wide ? 3 : 23;
+  const pixels=new Uint8Array(24*24);
+  for (let j=0;j<12;j++) {
+    const line=screen.rows[y+j], styles=screen.styles[y+j];
+    if (!line || !Array.isArray(styles)) return null;
+    for (const {x:start,length,fg,bg} of styles) {
+      const end=Math.min(x+24,start+length);
+      for (let i=Math.max(x,start);i<end;i++) {
+        const ch=line[i], k=48*j+i-x;
+        if (ch==="▀" || ch==="█") pixels[k]=fg;
+        if (ch==="▄" || ch==="█") pixels[k+24]=fg;
+        else if (ch==="▀") pixels[k+24]=bg;
+      }
+    }
+  }
+  return pixels.some(value=>value>=16) ? pixels : null;
+}
+function drawPilot(c,frame,x,y,size) {
+  // Nearest-neighbour reduction keeps the pilot within its movement ring.
+  const left=Math.round(x-size/2), top=Math.round(y-size/2);
+  const sample=i=>Math.floor((i+0.5)*24/size);
+  for (let j=0;j<size;j++) {
+    const row=sample(j)*24;
+    for (let i=0;i<size;) {
+      const color=frame[row+sample(i)];
+      let end=i+1;
+      while (end<size && frame[row+sample(end)]===color) end++;
+      if (pilotInks[color]) box(c,left+i,top+j,end-i,1,pilotInks[color]);
+      i=end;
+    }
+  }
+}
+
+function gate(c,lines,s,screen) {
   gradient(c,"#122b46","#221e42");
   boundary(c,50);
   meter(c,"PTS "+s.score,"× "+s.multiplier,"CLEARED "+s.kills);
@@ -353,9 +401,22 @@ function gate(c,lines,s) {
     }
   }
   const x=60+360*s.px/s.arena_w,y=36+240*s.py/s.arena_h;
-  figure(c,"actor","pilot",x,y,15);
-  ring(c,x,y,7,mint,2);
-  poly(c,white,x-4,y,x,y-5,x+4,y,x,y+5);
+  const frame=pilotFrame(screen);
+  if (frame) {
+    panel(c,425,106,54,101,ink);
+    label(c,"PILOT",452,118,10,mint,46);
+    drawPilot(c,frame,452,151,48);
+    label(c,"C Skin",452,184,10,white,46);
+    label(c,"V Tint",452,197,10,white,46);
+    figure(c,"actor","pilot",x,y,20);
+    ring(c,x,y,9,mint,1.5);
+    drawPilot(c,frame,x,y,16);
+  } else {
+    // Old guests, compact screens and fully transparent skins stay playable.
+    figure(c,"actor","pilot",x,y,15);
+    ring(c,x,y,7,mint,2);
+    poly(c,white,x-4,y,x,y-5,x+4,y,x,y+5);
+  }
   if (s.phase==="lost") result(c,"GAME OVER");
 }
 
@@ -519,7 +580,7 @@ export function drawRetro(ctx,id,view,state) {
   if (lines.length<minimum || lines.some(line=>typeof line!=="string")) return false;
   ctx.save();
   try {
-    drawers[id](ctx,lines,state);
+    drawers[id](ctx,lines,state,screen);
     return true;
   } finally {
     ctx.restore();
