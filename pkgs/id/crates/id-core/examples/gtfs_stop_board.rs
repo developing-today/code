@@ -1,5 +1,7 @@
 //! Read-only board for a trusted local four-table GTFS subset. No live data.
 //! cargo run -p id-core --example gtfs_stop_board -- [--html] DIR IANA_TZ YYYY-MM-DD STOP_ID
+//! Or pass [--html] --favorite FILE DIR YYYY-MM-DD to reopen a saved stop.
+//! The JSON file is {"format":"id.gtfs-stop-favorite.v1","stop_id":"S1","agency_timezone":"America/Chicago"}.
 
 use std::error::Error;
 use std::fmt::Write as _;
@@ -10,6 +12,7 @@ use std::path::PathBuf;
 use chrono::NaiveDate;
 use chrono_tz::Tz;
 use id_core::gtfs_schedule::{Departure, GtfsFeedLimits, parse_gtfs_tables};
+use serde::Deserialize;
 use serde_json::json;
 
 const LIMITS: GtfsFeedLimits = GtfsFeedLimits {
@@ -24,6 +27,42 @@ fn invalid(message: &str) -> io::Error {
 
 fn argument(value: std::ffi::OsString) -> io::Result<String> {
     value.into_string().map_err(|_| invalid("zone, date, and stop id must be UTF-8"))
+}
+
+const FAVORITE_FORMAT: &str = "id.gtfs-stop-favorite.v1";
+const FAVORITE_MAX_BYTES: u64 = 4096;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopFavorite {
+    format: String,
+    stop_id: String,
+    agency_timezone: String,
+}
+
+fn parse_favorite(bytes: &[u8]) -> Result<(Tz, String), Box<dyn Error>> {
+    if bytes.len() as u64 > FAVORITE_MAX_BYTES {
+        return Err(invalid("favorite exceeds 4096 bytes").into());
+    }
+    let favorite: StopFavorite = serde_json::from_slice(bytes)?;
+    if favorite.format != FAVORITE_FORMAT
+        || favorite.stop_id.is_empty()
+        || favorite.stop_id.len() > 256
+        || favorite.stop_id.chars().any(char::is_control)
+    {
+        return Err(invalid("expected a v1 favorite with a bounded stop id").into());
+    }
+    let zone = favorite.agency_timezone.parse().map_err(|_| invalid("expected an IANA agency timezone"))?;
+    Ok((zone, favorite.stop_id))
+}
+
+fn read_favorite(path: PathBuf) -> Result<(Tz, String), Box<dyn Error>> {
+    if !path.symlink_metadata()?.file_type().is_file() {
+        return Err(invalid("favorite must be a regular local file").into());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?.take(FAVORITE_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    parse_favorite(&bytes)
 }
 
 fn escape_html(text: &str) -> String {
@@ -94,13 +133,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     if html {
         args.next();
     }
-    let args: [std::ffi::OsString; 4] = args.collect::<Vec<_>>()
-        .try_into().map_err(|_| invalid("usage: gtfs_stop_board [--html] DIR IANA_TZ YYYY-MM-DD STOP_ID"))?;
-    let [directory, zone, day, stop] = args;
-    let directory = PathBuf::from(directory);
-    let zone: Tz = argument(zone)?.parse().map_err(|_| invalid("expected an IANA agency timezone"))?;
+    const USAGE: &str = "usage: gtfs_stop_board [--html] DIR IANA_TZ YYYY-MM-DD STOP_ID, or [--html] --favorite FILE DIR YYYY-MM-DD";
+    let (directory, zone, day, stop) = if args.peek().is_some_and(|arg| arg.as_os_str() == "--favorite") {
+        args.next();
+        let [favorite, directory, day]: [std::ffi::OsString; 3] = args.take(4).collect::<Vec<_>>()
+            .try_into().map_err(|_| invalid(USAGE))?;
+        let (zone, stop) = read_favorite(PathBuf::from(favorite))?;
+        (PathBuf::from(directory), zone, day, stop)
+    } else {
+        let [directory, zone, day, stop]: [std::ffi::OsString; 4] = args.take(5).collect::<Vec<_>>()
+            .try_into().map_err(|_| invalid(USAGE))?;
+        let zone = argument(zone)?.parse().map_err(|_| invalid("expected an IANA agency timezone"))?;
+        (PathBuf::from(directory), zone, day, argument(stop)?)
+    };
     let day = NaiveDate::parse_from_str(&argument(day)?, "%Y-%m-%d")?;
-    let stop = argument(stop)?;
     if stop.is_empty() {
         return Err(invalid("stop id must not be empty").into());
     }
@@ -144,4 +190,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         "departures": departures,
     }));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favorite_accepts_only_a_bounded_stop_and_explicit_zone() {
+        let fixture = br#"{"format":"id.gtfs-stop-favorite.v1","stop_id":"S1","agency_timezone":"America/Chicago"}"#;
+        let (zone, stop) = parse_favorite(fixture).unwrap();
+        assert_eq!(zone, chrono_tz::America::Chicago);
+        assert_eq!(stop, "S1");
+        let duplicate = br#"{"format":"id.gtfs-stop-favorite.v1","stop_id":"S","stop_id":"T","agency_timezone":"UTC"}"#;
+        let external = br#"{"format":"id.gtfs-stop-favorite.v1","stop_id":"S","agency_timezone":"UTC","directory":"elsewhere"}"#;
+        let bad_zone = br#"{"format":"id.gtfs-stop-favorite.v1","stop_id":"S","agency_timezone":"XYZ"}"#;
+        assert!(parse_favorite(duplicate).is_err());
+        assert!(parse_favorite(external).is_err());
+        assert!(parse_favorite(bad_zone).is_err());
+        assert!(parse_favorite(&vec![b' '; FAVORITE_MAX_BYTES as usize + 1]).is_err());
+    }
 }

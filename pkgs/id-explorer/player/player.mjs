@@ -83,6 +83,7 @@ const examples = {
   "sky-courier":"buy 0",
   "floor-pack":"floor 15 12 20 36.50 10",
   "drive-time":"drive 22:15 180 60 30",
+  "aurora-reach":"sail 72 72",
   "power-cost":"power 1500 4 30 16.5",
   "focus-blocks":"focus 09:00 25 5 4",
   "reading-pace":"read 320 72 14 30",

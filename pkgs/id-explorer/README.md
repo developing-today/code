@@ -738,3 +738,27 @@ build under the ID programme — it is not built into this deployment.
     `c3fe76ca8872` (#21063). The Access app is back to the single
     "Drew only" policy. Sign-in is now just: pass Access with the
     Google account and the app loads.
+
+## Aurora Reach
+
+Open [Aurora Reach](https://id-launchpad.developing-today.workers.dev/try/reach/) or choose the game in Launchpad. Sail east four steps from the training harbor for 125 points. Tap the water or mini chart to set a course. Hold a direction or use WASD for manual steering. The coordinates wrap in both directions. The next lighthouse and distance come from the same Roc guest on all hosts.
+
+Open **Crew & ship** to select a hull, meet at coordinates or change networks. Travel starts a new leg without awarding points. Your route, hull, score and solo lights stay in this browser when storage is available.
+
+- **Cloudflare** joins one public ocean. A new first-time visitor starts at one of 128 harbors. Share a meeting link to start together. A full sector reports crowding and retries while you can still sail away. Beacon progress is cooperative. Players can travel directly to any cell, so public lighting and local points are unsuitable as verified competitive results.
+- **Host Iroh** creates an independent crew on the same map. After a link appears, copy it to a trusted sailor. They can open it and choose **Join**, or paste it under **Join an Iroh voyage**. Any member can invite more members. For larger networks, distribute invitations through different members. A single address accepts at most eight neighbors. Boat positions travel two links. Beacon progress spreads across the connected network and lives in memory. Losing a bridge can split a crew. Rejoin through an active member to catch up.
+- **Offline** leaves either network. No game connection starts on page load. To build a single HTML file with the Roc guest and the pinned Iroh runtime, run `node reach-portable.mjs` after staging. Its Cloudflare button opens Launchpad at the current location. Its Iroh mode runs from the file and still needs internet access to the relays.
+
+### Performance envelope
+
+The Worker divides the 4096 × 4096 ocean into 64 × 64 sectors, each 64 cells wide. There is one public namespace across Launchpad and the Access-protected Explorer. The latter uses its existing COMMUNITY binding. Each client opens one WebSocket. Each active sector pools read-only subscriptions to at most eight neighbors. A boat receives at most four sector snapshots. Subscriptions end when their last local viewer leaves. Read-only sockets never subscribe again, so data cannot recirculate. Ordinary local updates are coalesced over 200 ms. Another 65 ms window combines nearby changes. Steering and animation run locally.
+
+Each sector admits 128 active boats and 256 total sockets, rotating groups of at most 64 visible boats. Presence expires after inactivity. A newly lit beacon updates one SQLite mask. Sector sockets use the standard WebSocket API, so an active object stays resident and contributes to Worker duration. Check usage before a large public event.
+
+### Verification on Fleet
+
+Run from `pkgs/id-explorer` after installing Worker dependencies. Use the browser shell in `starter-tools.nix` with Chromium and Playwright for the browser tests. All load traffic stays inside a disposable workerd instance.
+
+- `node --experimental-transform-types --test test/reach-*.test.mjs` checks the protocol, charts, rendering, reconnects, persistence, real-time bounds and a 4096-node simulated Iroh network.
+- `node test/reach-load.mjs --players 4096 --shared` drives 128 sectors, checks six exact four-sector snapshots per player, then sends staggered movement for 30 seconds and waits for every view to agree. Use `--watchers` instead for the one-socket-per-sector comparison. Both exercises also cover crowd limits and seat recovery.
+- After `bash build-starter.sh`, run `node --experimental-transform-types test/reach-browser.mjs` for mobile and desktop against the Worker. Add `--relay` to also test crew invitations. Run `node --experimental-transform-types test/reach-relay.mjs --relay` for a three-peer chain and a new member after host loss. The opt-in relay tests contact the configured public Iroh relays.
