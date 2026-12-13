@@ -79,6 +79,7 @@ pub mod prom_lint;
 pub mod ratelimit;
 pub mod registry;
 pub mod rfc8701;
+pub mod rfc9205;
 pub mod rfc9221;
 pub mod saml;
 pub mod session;
