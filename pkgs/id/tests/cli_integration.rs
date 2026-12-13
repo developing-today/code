@@ -1928,7 +1928,9 @@ mod serve_tests {
     /// (#19253), and a raw module has no signed release for
     /// `id world join` to verify, so the tests pass `--module-hash`.
     fn module_hash_of(path: impl AsRef<std::path::Path>) -> String {
-        id::world_session::module_hash(&fs::read(path).unwrap())
+        // Use the raw Iroh blob ID as an independent wire-format oracle.
+        // The CLI test target also builds without the world-state adapter.
+        iroh_blobs::Hash::new(&fs::read(path).unwrap()).to_string()
     }
 
     /// Timeout for waiting for server to start
