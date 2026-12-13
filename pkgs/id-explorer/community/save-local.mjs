@@ -5,8 +5,12 @@ import { appKey } from "./app-keys.mjs";
 const enc=new TextEncoder();
 const dec=new TextDecoder("utf-8",{fatal:true});
 const json=value=>enc.encode(JSON.stringify(value));
-const same=(a,b)=>a?.byteLength===b?.byteLength && (!a || !b ? a===b :
-  new Uint8Array(a.buffer??a,a.byteOffset??0,a.byteLength).every((v,i)=>v===b[i]));
+function same(a,b) {
+  if (!a || !b) return a===b;
+  if (a.length!==b.length) return false;
+  for (let i=0;i<a.length;i++) if(a[i]!==b[i]) return false;
+  return true;
+}
 
 export function allowed(key,device) {
   if (typeof key!=="string" || key.length>512 || !key || /[\0-\x1f]/.test(key)) return false;

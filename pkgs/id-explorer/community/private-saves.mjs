@@ -15,7 +15,7 @@ const suffix=deviceScope?"":"/"+declared;
 const preference="id-save-paused/v1"+suffix;
 export const backupsEnabled=()=>active && get(preference)!=="yes";
 export async function isDeviceOwner(id) {
-  if (!valid(id)) return false;
+  if (!deviceScope || !valid(id)) return false;
   try { return id==="u-"+await deviceID(); } catch { return false; }
 }
 
@@ -39,7 +39,10 @@ async function localID() {
 async function check() {
   const owner=await localID();
   const state=await post({op:"status"});
-  if (valid(state.account)) return state.account;
+  if (valid(state.account)) {
+    if (declared!=="device" && deviceScope && !await isDeviceOwner(declared)) throw Error();
+    return state.account;
+  }
   if (state.account!==null) throw Error();
   if (declared!=="device" && !await isDeviceOwner(owner)) return null;
   if (state.device===owner) return owner;
@@ -75,7 +78,7 @@ const kinds=new Map([["app",scope.adapter]]);
 const path=location.pathname;
 const onStore=path.startsWith("/try/store/");
 const app=new URL(location.href).searchParams.get("app");
-if (onStore || path.startsWith("/try/sprites/") || path.startsWith("/try/player/") || path.startsWith("/try/realms/"))
+if (onStore || path.startsWith("/try/sprites/") || app==="pacifism" || path.startsWith("/try/realms/"))
   kinds.set("sprite",records("sprite",suffix));
 if (onStore || path.startsWith("/try/flight/")) kinds.set("flight",records("flight",suffix));
 if (onStore || app==="notebook" || app==="roc-notebook") kinds.set("notebook",records("notebook",suffix));
@@ -118,7 +121,9 @@ function mark(kind,name) {
 }
 function changed(kind,name,removed) {
   if (!active || !kinds.get(kind)?.accepts(name)) return;
-  if (kind==="app" && removed==null) removed=scope.storage.getItem(name)===null;
+  if (kind==="app" && removed==null) {
+    try { removed=scope.storage.getItem(name)===null; } catch { return; }
+  }
   try {
     if (removed) localStorage.setItem(removedKey(kind,name),"yes");
     else localStorage.removeItem(removedKey(kind,name));
@@ -308,7 +313,8 @@ function mount() {
   indicator.setAttribute("aria-haspopup","dialog");
   const spot=document.querySelector(onStore ? "#notice" : path.startsWith("/try/sprites/") ? "#bankname" :
     path.startsWith("/try/flight/") ? "#fileTitle" : path.startsWith("/try/player/") ? "#autosave > summary" : "header");
-  if (spot) spot.after(indicator);
+  if (spot && path.startsWith("/try/sprites/")) spot.parentNode.after(indicator);
+  else if (spot) spot.after(indicator);
   else document.body.append(indicator);
   toggle.onchange=()=>{
     try {
@@ -323,6 +329,7 @@ function mount() {
     window.dispatchEvent(new Event("id-backup-preference"));
     describe("Checking…");
     if (toggle.checked) refresh();
+    else {clearTimeout(timer);timer=null;}
   }
   window.addEventListener("storage",e=>{ if (e.key===preference) preferenceChanged(); });
   describe("Checking…");

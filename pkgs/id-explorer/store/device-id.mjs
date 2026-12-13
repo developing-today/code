@@ -13,10 +13,11 @@ function checkHost() {
     throw Error("Use the public Launchpad in its own window.");
   if (window!==window.top) {
     // Reading top.location throws for a cross-origin embed. Only the
-    // first-party player may participate in private saves inside Launchpad.
+    // first-party apps may participate in private saves inside Launchpad.
     const parent=new URL(window.top.location.href);
     if (window.parent!==window.top || parent.origin!==location.origin ||
-        location.pathname!=="/try/player/" || !document.body?.hasAttribute("data-private-saves") ||
+        !["/try/store/","/try/store/index.html"].includes(parent.pathname) ||
+        !document.body?.hasAttribute("data-private-saves") ||
         hasOverride(parent.searchParams))
       throw Error("Open the game directly in Launchpad.");
   }

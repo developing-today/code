@@ -408,8 +408,15 @@ function scanCopies() {
   activity.clear();
   indexCatalog();
   try {
-    const scope = data.actor.guest ? "local" : data.actor.id;
-    for (const key of Object.keys(localStorage)) {
+    // Activity and draft keys carry their own scope. Manual save keys
+    // use the same prefix as the active private file cache.
+    const scoped=globalThis.idSaveSuffix;
+    const scope = scoped===undefined ? (data.actor.guest ? "local" : data.actor.id) : scoped.slice(1)||"local";
+    const prefix=scoped ? "id-owner/v1"+scoped+"/" : "";
+    for (const raw of Object.keys(localStorage)) {
+      const activityKey = /^(?:id-activity|id[.]vault-draft|id[.]task-draft)\/v1\//.test(raw);
+      if (!activityKey && !raw.startsWith(prefix)) continue;
+      const key=activityKey ? raw : raw.slice(prefix.length);
       const workspace = key==="id.tables.workspace.v1" ? "table-workshop" :
         key.startsWith("id.vault-draft/v1/"+scope+"/") ? "obsidian" :
         key.startsWith("id.task-draft/v1/"+scope+"/") ? "checklist" : null;
@@ -636,7 +643,7 @@ function browse(prefer = app.snapshot()) {
     b.setAttribute("aria-pressed",String(b.dataset.shelf===shelf));
     if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
   }
-  $("#sync-label").textContent = shelf === "device" ? "Apps with progress saved in this browser, even after you sign out." :
+  $("#sync-label").textContent = shelf === "device" ? "Apps with progress saved for this ID on this device." :
     !signedIn ? (document.body.hasAttribute("data-private-saves") ? "Bookmarks use your device ID while signed out." : "Guest bookmarks stay in this browser.") :
     shelf === "following" ? "All releases from publishers you follow. Your follows are private to this ID." :
     shelf === "published" ? "Releases you can update under your ID or a group." :
@@ -1204,9 +1211,10 @@ async function start() {
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
   libraryState();
   window.addEventListener("id-saves-restored",({detail})=>{
-    if (detail?.kind!=="app" || !data.actor.guest || !detail.names?.includes(key())) return;
-    libraryState();
-    browse();
+    if (detail?.kind!=="app") return;
+    const bookmarks=data.actor.guest && detail.names?.includes(key());
+    if (bookmarks) libraryState();
+    if (bookmarks || shelf==="device") browse();
   });
   for (const button of $("#shelf").querySelectorAll("button")) {
     button.onclick = ()=>{
