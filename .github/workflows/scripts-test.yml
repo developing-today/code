@@ -100,6 +100,8 @@ jobs:
         run: |
           test -f scripts/tests/test_record_worker_deploy.py
           python3 -m unittest discover -s scripts/tests -p 'test_record_worker_deploy.py' -v
+      - name: Run Fleet conductor hosted auto-release contract tests (#14134)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_fleet_conductor_auto_release.py' -v
       - name: Run op-bws-reconcile coordination tests (#17142)
         run: |
           test -f scripts/fleet/op-bws-reconcile/test_op_bws_reconcile.py

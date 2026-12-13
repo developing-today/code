@@ -167,9 +167,9 @@
       "does": "The fleet conductor's hosted control plane (#16851, programme #14866) \u2014 scaffold slice: health and version endpoints, an authenticated /driver read of the conductor_driver lease row in the fleet-conductor D1 store, and a 15-minute heartbeat cron recording the observed lease holder in its own conductor_hosted_meta table. No cycle decisions: the laptop conductor remains the only conductor.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
-      "next": "Stood up 2026-11-30 (#16851, PR #17635); deployed by CF-1 versions release at 53bd6854f0ba on 2026-12-12: it bootstraps an undeployed Worker with a wrangler deploy at 100% and verifies /version's commit before recording. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
+      "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
       "lastDeployedCommit": "53bd6854f0ba786d0c45b6a8171ccf37e39315e5"
     },
     {
