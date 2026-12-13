@@ -6911,7 +6911,7 @@ for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}
         assert!(matches!(
             entries[0],
             JournalEntry::Created {
-                version: JOURNAL_VERSION_EXECUTION_PROFILE,
+                version: crate::world::JOURNAL_VERSION_EXECUTION_PROFILE,
                 ..
             }
         ));
@@ -6963,7 +6963,7 @@ for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}
         assert!(matches!(
             committed[0],
             JournalEntry::Created {
-                version: JOURNAL_VERSION_EXECUTION_PROFILE,
+                version: crate::world::JOURNAL_VERSION_EXECUTION_PROFILE,
                 ..
             }
         ));
