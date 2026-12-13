@@ -28,6 +28,9 @@ const RELATION_IDS: &str = "SELECT id FROM objects
 // edges even with overlap. Recheck their closure in the pure evaluator.
 fn page(request: &Value) -> Option<(&str, i64, i64)> {
     if request["match"].as_array()?.len() != 1
+        || request.get("filter").is_some()
+        || request.get("view").is_some()
+        || request["match"][0]["from"] == request["match"][0]["to"]
         || request["bind"].as_object().is_some_and(|m| !m.is_empty())
         || request["where"].as_array().is_some_and(|m| !m.is_empty())
     {
@@ -213,7 +216,24 @@ impl GraphStore {
             .collect::<Option<BTreeSet<_>>>();
         let mut scope = Objects::new();
         let mut remaining = MAX_READ;
-        let Some(relations) = relations else {
+        let scan = request["scan"].as_str();
+        let anchor = scan.and_then(|v| request["bind"][v].as_str());
+        let namespace = request["where"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["key"] == "nodeNamespace")
+            .and_then(|p| p["value"].as_str());
+        let simple_scan = allow_page
+            && scan.is_some()
+            && request.get("view").is_none()
+            && request.get("filter").is_none()
+            && request["where"].as_array().is_none_or(Vec::is_empty);
+        // A restricted descriptor scan can use an ID or a node namespace.
+        // Unrestricted scans share the same explicit bounds as wildcard hops.
+        let indexed_scan =
+            scan.is_some() && (anchor.is_some() || namespace.is_some() || simple_scan);
+        let Some(relations) = relations.filter(|_| scan.is_none() || indexed_scan) else {
             if let [store] = stores {
                 return store.snapshot();
             }
@@ -239,6 +259,36 @@ impl GraphStore {
             return Ok(scope);
         }
         for store in stores {
+            if indexed_scan {
+                let (sql, param) = if let Some(id) = anchor {
+                    ("SELECT id FROM objects WHERE id=?1", id.to_owned())
+                } else if let Some(ns) = namespace {
+                    ("SELECT id FROM objects WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
+                        AND json_extract(CAST(descriptor AS TEXT), '$.sources[0]') GLOB 'id.graph.node.v1/*'
+                        AND json_extract(CAST(descriptor AS TEXT), '$.sources[0]')=?1 LIMIT 100001",format!("id.graph.node.v1/{ns}"))
+                } else {
+                    (
+                        "SELECT id FROM objects ORDER BY id LIMIT ?1",
+                        request["limit"].as_u64().unwrap_or(100).to_string(),
+                    )
+                };
+                let mut stmt = store.db.prepare_cached(sql)?;
+                let ids = stmt
+                    .query_map([param], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()?;
+                ensure!(
+                    ids.len() <= 100_000,
+                    "descriptor scan exceeds 100000 objects"
+                );
+                if !ids.is_empty() {
+                    extend_scope(
+                        &mut scope,
+                        &mut remaining,
+                        store.dependencies(&ids, false, false, &[])?,
+                    )?;
+                }
+                continue;
+            }
             let mut stmt = store.db.prepare_cached(RELATION_IDS)?;
             let mut roots = Vec::new();
             for relation in &relations {
@@ -255,17 +305,11 @@ impl GraphStore {
         }
         // Join assertions after collecting all edges. A third store may
         // hold the only assertion about a node shared by the first two.
-        let keys: BTreeSet<_> = request["where"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|p| p["key"].as_str())
-            .map(|key| key.strip_prefix("prop:").unwrap_or(key))
-            .collect();
+        let keys = super::query::property_keys(request)?;
         if !keys.is_empty() && !scope.is_empty() {
             let subjects: Vec<_> = scope.keys().cloned().collect();
-            // There are at most 16 predicate keys. Only the number of
-            // placeholders enters the SQL text. All values are bound.
+            // Only the number of validated predicate and projection
+            // keys enters the SQL text. All values are bound.
             let marks = std::iter::repeat_n("?", keys.len())
                 .collect::<Vec<_>>()
                 .join(",");
@@ -278,7 +322,8 @@ impl GraphStore {
             for store in stores {
                 let mut stmt = store.db.prepare_cached(&sql)?;
                 for subject in &subjects {
-                    let params = std::iter::once(subject.as_str()).chain(keys.iter().copied());
+                    let params =
+                        std::iter::once(subject.as_str()).chain(keys.iter().map(String::as_str));
                     let mut rows = stmt.query(rusqlite::params_from_iter(params))?;
                     while let Some(row) = rows.next()? {
                         let id: String = row.get(0)?;
@@ -303,6 +348,9 @@ impl GraphStore {
         let Some(scope) = super::query::neighborhood(request)? else {
             return super::query::query(&Self::candidates(&[self], request, true)?, request);
         };
+        if scope.hops == 0 {
+            return super::query::query(&Self::candidates(&[self], request, true)?, request);
+        }
         // The grammar guarantees a connected pattern. After n expansions
         // every possible binding lies in this neighborhood. Include the
         // edge ID in the frontier so links to links are traversable.
@@ -462,8 +510,13 @@ impl GraphStore {
     pub fn apply(&mut self, plan: &Plan) -> Result<Vec<String>> {
         let (writes, ids) = plan.build()?;
         let mut staged = BTreeMap::new();
-        for bytes in plan.documents() {
-            let (hash, tmp) = self.stage(&mut io::Cursor::new(bytes), bytes.len() as u64, None)?;
+        for payload in plan.payloads() {
+            let bytes = payload?;
+            let (hash, tmp) = self.stage(
+                &mut io::Cursor::new(bytes.as_ref()),
+                bytes.len() as u64,
+                None,
+            )?;
             staged.insert(hash, tmp.into_temp_path());
         }
         self.merge(&writes, staged)?;

@@ -53,6 +53,10 @@ fn select(store: &GraphStore, args: Selection) -> Result<(Objects, String)> {
     }
     if let Some(pattern) = args.pattern {
         let statement = syntax::parse(&pattern)?;
+        ensure!(
+            statement.get("view").is_none() && statement.get("scan").is_none(),
+            "sharing requires a link pattern returning only descriptor IDs"
+        );
         let rows = store.query(&statement)?;
         for row in rows.as_array().context("expected query rows")? {
             for id in row.as_object().context("expected ID bindings")?.values() {
@@ -202,6 +206,12 @@ pub fn run(args: GraphArgs) -> Result<()> {
         }
         Cmd::Snapshot => println!("{}", json!({"objects":store.snapshot()?})),
         Cmd::Show { id } => println!("{}", store.show(&id)?),
+        Cmd::Node { namespace, name } => {
+            let ids = store.apply(&plan::Plan {
+                operations: vec![plan::Operation::Node { namespace, name }],
+            })?;
+            println!("{}", ids.first().context("missing node result")?);
+        }
         Cmd::Add {
             path,
             label,
