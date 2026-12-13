@@ -631,6 +631,74 @@ describe("world page offline read model (#10927)", () => {
     expect(loadOfflineWorkingSet(localStorage, window.location.host, null)?.savedRecords).toEqual({ small: "ok" });
   });
 
+  it("keeps a previously ready record unready after an authorization refusal until a fresh authorized reconnect", async () => {
+    vi.resetModules();
+    FakeSocket.all.length = 0;
+    serviceWorker = new FakeServiceWorkerContainer();
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: serviceWorker });
+    sessionStorage.clear();
+    localStorage.clear();
+    document.body.innerHTML = worldPageMarkup();
+    await import("./world");
+    root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
+    const input = q<HTMLInputElement>("[data-world-capability]");
+    const plan = q<HTMLButtonElement>("[data-world-working-set-plan]");
+    const results = q<HTMLOListElement>("[data-world-working-set-results]");
+    const status = q<HTMLOutputElement>("[data-world-working-set-status]");
+    const contents = "fixture-content-not-listed";
+    const key = offlineWorkingSetStoreKey(window.location.host, null);
+    localStorage.setItem(key, JSON.stringify({
+      version: 1, ids: ["small"], maxObjects: 1, maxBytes: 64, savedRecords: { small: contents },
+    }));
+
+    const join = async (sequence: number) => {
+      input.value = "guest-capability";
+      await clickWorldJoin(root);
+      const joined = FakeSocket.all.at(-1)!;
+      joined.open();
+      joined.deliver({ type: "snapshot", snapshot: { world_id: "lobby", current_sequence: sequence,
+        participants: [{ id: 1, display_name: "ada" }] } });
+      joined.deliver({ type: "records", records: {}, next_after: null });
+      return joined;
+    };
+    const granted = (requestId: unknown, sequence: number) => ({
+      type: "selected_records", requestId, sequence,
+      selection: [{ id: "small", status: "granted" }], records: { small: contents },
+    });
+    const first = await join(1);
+    const allowed = first.sent("selected_records").at(-1)!;
+    first.deliver(granted(allowed.requestId, 1));
+    expect(results.textContent).toBe("small: ready");
+
+    plan.click();
+    const current = first.sent("selected_records").at(-1)!;
+    expect(current.requestId).not.toBe(allowed.requestId);
+    first.deliver({ type: "selected_records", requestId: current.requestId,
+      selection: [{ id: "small", status: "denied" }], records: {} });
+    expect(results.textContent).toBe("small: denied");
+    expect(status.textContent).toContain("0 ready");
+    first.deliver(granted(allowed.requestId, 1));
+    expect(results.textContent).toBe("small: denied");
+    expect(status.textContent).not.toContain(contents);
+
+    input.value = "";
+    first.close();
+    const next = await join(2);
+    expect(next).not.toBe(first);
+    const retry = next.sent("selected_records").at(-1)!;
+    expect(retry.ids).toEqual(["small"]);
+    // The explicit denied save replaces cached values with the empty plan.
+    // A fresh read may grant access, but it cannot recreate local readiness.
+    next.deliver(granted(retry.requestId, 2));
+    expect(results.textContent).toBe("small: missing");
+    expect(status.textContent).toContain("0 ready");
+    plan.click();
+    const save = next.sent("selected_records").at(-1)!;
+    next.deliver(granted(save.requestId, 2));
+    expect(results.textContent).toBe("small: ready");
+    expect(results.textContent).not.toContain(contents);
+  });
+
   it("saves the first selected record with the unmodified form limits", async () => {
     vi.resetModules();
     FakeSocket.all.length = 0;
