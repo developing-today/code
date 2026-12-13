@@ -237,7 +237,10 @@ impl WorldProtocol {
     fn abuse_counters_at(&self, now_ms: u64) -> Vec<((NodeId, AbuseEndpointId), Counters)> {
         self.abuse
             .lock()
-            .map(|abuse| abuse.counters().snapshot())
+            .map(|mut abuse| {
+                abuse.prune_counters(now_ms, ABUSE_COUNTER_RETENTION_MS);
+                abuse.counters().snapshot()
+            })
             .unwrap_or_default()
     }
 
