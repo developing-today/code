@@ -200,12 +200,46 @@ show **Save & move** instead. Both types appear in **Saved in this browser**
 in the directory. The directory also recognizes Midway slot keys without
 reading the contents of the saves.
 
+### Returning to an app or game
+
+Open **Autosave** in the player and choose **Continue** to reopen your last
+position. A new launch or a link to a deal still starts fresh. Once you
+make a change, **Earlier session** can recover the previous session.
+**Clear on device** removes both autosaves without touching manual slots.
+Timed games resume paused. Save drafts in the app first. The player records
+committed changes, including applied notebook cells, local seats and deals.
+Host alarms, live peer sessions, public discussions and empty snapshots are
+outside this save. A snapshot including its metadata must fit in 512 KiB.
+
+On public Launchpad, sign in before opening the app. Select **Back up this
+app to Cloudflare** once per app version, ID and browser. The current
+autosave and future changes then back up automatically. On another device,
+sign in, open the same version and choose **Check backups**. Select a time
+to restore it. If another device changed the head, choose its version or
+**Keep this device’s copy**. A tab that lost a local write race must reload.
+Turning off backup stops uploads. **Delete backups** removes the three
+retained versions and turns backup off. Opening a manual save also turns
+off automatic upload so another browser user’s data stays on the device.
+
+Autosaves use IndexedDB. Guest, signed-in and unverified sessions have
+separate keys. Local data is accessible to anyone with browser storage
+access. Private backups use a per-account Durable Object and the native
+graph pack format. Reads verify the app, owner and version, follow the
+checkpoint link, verify the snapshot bytes and require an exact restore
+in a separate Roc instance. No private objects enter the public graph.
+Snapshots can contain earlier edits or deleted items. Keep a downloaded
+copy of important work before clearing browser data or changing versions.
+
 ### Working with lists and linked notes
 
 In [Checklist](https://id-launchpad.developing-today.workers.dev/try/player/?app=checklist),
 enter a task and tap **Add task**. A blank ID generates a unique one. Tap
 the checkbox to update progress. **Edit** exposes the title, ordering
 and delete controls. Search works inside the selected completion filter.
+Open **Paste a list or export Markdown** to review a plain list or Markdown
+checkboxes. The preview skips duplicate titles and keeps existing tasks
+unchanged. Imports commit together after validation. Export the filtered
+list to share task titles and completion marks without IDs or author names.
 
 In [Obsidian Vault](https://id-launchpad.developing-today.workers.dev/try/player/?app=obsidian),
 save a note containing `[[Trip]]` and tap **Trip** to start a linked note.
@@ -259,10 +293,22 @@ Mint check marks show everyone's saved harvests. Each UTC midnight
 refreshes the patterns and nectar. **Free play** restores unrestricted
 gardening on the plot.
 
+**Nectar run** gives the plot two daily crossings. Gather a continuous path
+between the pink gates using side-adjacent flowers. Any route counts.
+Gold marks the route with the fewest moves left, including work by other
+gardeners. Gathered flowers cost zero moves. A bloom takes one, a bud two
+and bare soil three. Start from opposite ends with a friend using **Copy
+link** and the direction button. Press R to switch ends or G for guidance.
+
 The [two-player browser check](test/garden-trails-browser.mjs) runs against
 an isolated garden in Chromium, Firefox and WebKit. The [worker check](test/garden-worker.mjs)
 counts omitted JSON bytes on unchanged plot and map reads, excluding
-headers and compression. See [game worlds](../../doc/2026-12-12T21-40-00Z_design_id_game_worlds/2026-12-12T21-40-00Z_design_id_game_worlds.md)
+headers and compression. It also submits two sets of 2,048 simulated
+clients with retries, distributed over all 1,024 plots and then concentrated
+on one flower. Run `node test/garden-planner-browser.mjs` for shared
+crossings, and `node test/progress-browser.mjs` after staging for recovery,
+private history and Checklist imports in Chromium, Firefox and WebKit.
+See [game worlds](../../doc/2026-12-12T21-40-00Z_design_id_game_worlds/2026-12-12T21-40-00Z_design_id_game_worlds.md)
 for the design and [browser checks](test/worlds-release.mjs) for the
 read-only release test.
 
