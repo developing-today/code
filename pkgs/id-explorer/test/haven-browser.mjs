@@ -229,7 +229,14 @@ async function together(a,b,reader) {
   assert.equal(lit.members[0].turns,null);
   assert.deepEqual(lit.progress,[0,0,0]);
   assert.equal(lit.members[0].decor,1);
-  assert.equal((await change(b,"gather2")).me.energy,5);
+  // Both residents can gather from old dock frames after unrelated actions.
+  // Neither POST may be replayed and the second still uses its original view.
+  const gathered=await change(a,"gather0");
+  assert.equal(gathered.me.energy,5);
+  assert.equal(gathered.version,lit.version+1);
+  const second=await change(b,"gather2");
+  assert.equal(second.me.energy,5);
+  assert.equal(second.version,gathered.version+1);
   await picture(b,"dock-desktop");
   await a.reload();
   await a.locator("#community h2").filter({hasText:"Beacon 2"}).waitFor();
@@ -255,7 +262,7 @@ async function together(a,b,reader) {
   const publicView=await visitor.json();
   assert.equal(publicView.me,null);
   assert.equal(publicView.members.length,2);
-  assert.doesNotMatch(JSON.stringify(publicView),/owner|u-[a-f0-9]{64}|stock|energy/);
+  assert.doesNotMatch(JSON.stringify(publicView),/owner|u-[a-f0-9]{64}|stock|energy|seatRevision/);
   await reader.click("#visit2");
   await reader.locator("figcaption strong").filter({hasText:"#2"}).waitFor();
   assert.match(await reader.innerText("#greetings"),/Beautiful cabin/);
