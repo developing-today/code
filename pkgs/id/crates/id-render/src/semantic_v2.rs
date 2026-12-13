@@ -460,9 +460,8 @@ fn degrade_tree_item(
 ) -> SemanticDocNode {
     let label = attrs
         .get("label")
-        .map(|l| l.trim().to_owned())
-        .filter(|l| !l.is_empty())
-        .or_else(|| text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()))
+        .and_then(|label| one_line_text(label))
+        .or_else(|| text.and_then(one_line_text))
         .unwrap_or_else(|| "(item)".to_owned());
     let nested = tree_items(children, charset);
     let kids = if nested.is_empty() {
@@ -690,6 +689,33 @@ mod tests {
             SemanticDocNode::Text(_) => None,
         };
         assert_eq!(title.as_deref(), Some("Files"));
+    }
+
+    #[test]
+    fn native_tree_item_uses_a_single_readable_label_in_both_charsets() {
+        let item = el(
+            "tree-item",
+            &[("label", "  \u{2067}دليل\u{2069}\n\t  الملفات  ")],
+            Some("suppressed body"),
+            vec![el("tree-item", &[], Some(" child \t node "), vec![])],
+        );
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let lowered = degrade(&item, charset);
+            assert_eq!(text_of(&lowered), "دليل الملفاتchild node");
+            let mut observed = Vec::new();
+            kinds(&lowered, &mut observed);
+            assert_eq!(observed, ["item", "list", "item"]);
+        }
+    }
+
+    #[test]
+    fn native_tree_item_falls_back_from_a_non_rendering_label() {
+        let with_text = el("tree-item", &[("label", " \u{2067}\u{2069}\t")], Some(" Folder\nname "), vec![]);
+        let without_text = el("tree-item", &[("label", "\u{2067}\u{2069}")], Some("  \n "), vec![]);
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            assert_eq!(text_of(&degrade(&with_text, charset)), "Folder name");
+            assert_eq!(text_of(&degrade(&without_text, charset)), "(item)");
+        }
     }
 
     #[test]
