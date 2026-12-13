@@ -21,9 +21,7 @@ describe("epic intake conformance", () => {
       number: 2,
       body: `## Owner\n\nOwner:\n\n## Definition of done\n\nAll outcomes have verifiable acceptance.`,
     };
-    expect(epicConformanceFindings(blankOwner, { projectId: "PVT_project_4" })).toEqual([
-      "missing named Owner: line",
-    ]);
+    expect(epicConformanceFindings(blankOwner, { projectId: "PVT_project_4" })).toEqual(["missing named Owner: line"]);
   });
 
   test("reports current gaps on #1047 even after its epic label was repaired", () => {
@@ -39,10 +37,7 @@ describe("epic intake conformance", () => {
         canReadProjects: true,
         projectId: "PVT_project_4",
       }),
-    ).toEqual([
-      "not attached to org Project #4 (set Area, Horizon, and Kind=Epic there)",
-      "missing named Owner: line",
-    ]);
+    ).toEqual(["not attached to org Project #4 (set Area, Horizon, and Kind=Epic there)", "missing named Owner: line"]);
     expect(epicConformanceFindings(repairedLabelButIncomplete, { canReadProjects: false })).toEqual([
       "missing named Owner: line",
     ]);
@@ -53,9 +48,7 @@ describe("epic intake conformance", () => {
       ...templated,
       body: `Owner:\n\n## Definition of done\n\nShip it`,
     };
-    expect(epicConformanceFindings(blankOwner, { projectId: "PVT_project_4" })).toEqual([
-      "missing named Owner: line",
-    ]);
+    expect(epicConformanceFindings(blankOwner, { projectId: "PVT_project_4" })).toEqual(["missing named Owner: line"]);
   });
 
   test("does not classify an ordinary feature as an epic from incidental body text", () => {

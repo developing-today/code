@@ -59,7 +59,9 @@ describe("Cost Explorer browser computations", () => {
 
   test("fastest percentile thresholds use faster-is-better ordering", () => {
     const times = [30, 10, 20, 40, null];
-    expect([50, 75, 90, 100].map((percentile) => fastestPercentileThreshold(times, percentile))).toEqual([20, 10, 10, 10]);
+    expect([50, 75, 90, 100].map((percentile) => fastestPercentileThreshold(times, percentile))).toEqual([
+      20, 10, 10, 10,
+    ]);
     expect(fastestPercentileThreshold([], 100)).toBeNull();
     // Oracle: at 100%, only rows tied for the minimum time meet the target.
     const threshold = fastestPercentileThreshold(times, 100);
@@ -260,7 +262,17 @@ describe("Cost Explorer browser computations", () => {
     ];
     const result = computeRecommendations(
       points,
-      { allow: 5, speedPriority: 0, priceAllow: 0, slowAllow: 100, altWindow: 100, diversity: "none", dominance: "all", perBand: 3, maxCost: "0" },
+      {
+        allow: 5,
+        speedPriority: 0,
+        priceAllow: 0,
+        slowAllow: 100,
+        altWindow: 100,
+        diversity: "none",
+        dominance: "all",
+        perBand: 3,
+        maxCost: "0",
+      },
       2,
       "Intelligence",
       undefined,
@@ -271,7 +283,11 @@ describe("Cost Explorer browser computations", () => {
     // Oracle: with dollar measures ignored, every timed near-top model survives;
     // ranking is score/second and a zero-dollar cap does not filter any row.
     const band = result.bands[0];
-    expect(band.picks.map((pick) => pick.p.key)).toEqual(["efficient-unpriced", "middle-priced", "high-score-expensive"]);
+    expect(band.picks.map((pick) => pick.p.key)).toEqual([
+      "efficient-unpriced",
+      "middle-priced",
+      "high-score-expensive",
+    ]);
     expect(band.decision).toEqual({
       "efficient-unpriced": "Recommended",
       "high-score-expensive": "Recommended",

@@ -20,13 +20,13 @@ them into its identity. Preserve existing plain-text clients and pack digests.
 
 ## Audiences
 
-* Public messages use Launchpad's existing authenticated publisher and public
+- Public messages use Launchpad's existing authenticated publisher and public
   graph. Anonymous readers can read and copy published content.
-* Hosted groups use a separate authenticated route and storage. Current
+- Hosted groups use a separate authenticated route and storage. Current
   members see group history, including posts from before they joined. The
   operator can read the data. Removal blocks future reads, and recipients
   may retain prior copies.
-* Native peers use ID's existing signed chat and group policy. There is no
+- Native peers use ID's existing signed chat and group policy. There is no
   automatic bridge from a restricted conversation into public rooms. A shared
   target is an address, never evidence of permission to read a message.
 
@@ -38,7 +38,6 @@ confirm graph edge direction, legacy responses, retries, scoped reads, and
 denial before joining or after removal. Native tests should exchange events
 between peers and verify group, target and reply resolution. Browser tests
 should verify mobile composition, rendering and explicit destination handling.
-
 
 ---
 
@@ -223,15 +222,19 @@ returns the same IDs. Existing messages remain readable without a bulk
 rewrite. A historical read can have no action ID.
 
 ```js
-import { publishAction, actionsFor, pullObject, pullBytes, referencePack }
-  from "/try/community/objects.mjs";
+import { publishAction, actionsFor, pullObject, pullBytes, referencePack } from "/try/community/objects.mjs";
 
 // Called after a deliberate public share. Get viewer from the signed-in
 // room response and retain this request object across retries.
 const share = {
-  viewer, nonce: crypto.randomUUID(), verb: "app.orchard.harvest",
-  target: "id:app/orchard", category: "fruit", text: "Picked a pear",
-  image: publicImageID, refs: [publicTreeID],
+  viewer,
+  nonce: crypto.randomUUID(),
+  verb: "app.orchard.harvest",
+  target: "id:app/orchard",
+  category: "fruit",
+  text: "Picked a pear",
+  image: publicImageID,
+  refs: [publicTreeID],
 };
 const published = await publishAction(share);
 const post = await pullObject(published.action, { images: true });
@@ -246,13 +249,13 @@ Application-defined verbs start with `app.`. A custom action describes a
 publisher's claim. It does not grant permissions or establish game state.
 Do not automatically publish clicks, private activity, saves or drafts.
 
-| GET parameter on `/try/graph/api` | Result |
-| --- | --- |
-| `room=links&details=1&target=…` | Event rows with optional action and image IDs |
-| `pull=…` | Post or action ID to the primary descriptor, text, action, direct references and edges |
-| `actionsFor=…` | Authoritative publications referencing the object. Supports `verb`, `before`, `after` and `limit` |
-| `node=…&activity=1` | Include incoming publication links in normal adjacency queries |
-| `id=…` or `blob=…` | Inspect an individual descriptor or retrieve its file content |
+| GET parameter on `/try/graph/api` | Result                                                                                            |
+| --------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `room=links&details=1&target=…`   | Event rows with optional action and image IDs                                                     |
+| `pull=…`                          | Post or action ID to the primary descriptor, text, action, direct references and edges            |
+| `actionsFor=…`                    | Authoritative publications referencing the object. Supports `verb`, `before`, `after` and `limit` |
+| `node=…&activity=1`               | Include incoming publication links in normal adjacency queries                                    |
+| `id=…` or `blob=…`                | Inspect an individual descriptor or retrieve its file content                                     |
 
 Opt in to `?details=1` on POST for the returned action and image IDs.
 Imported graph edges cannot create a publication record. The browser checks

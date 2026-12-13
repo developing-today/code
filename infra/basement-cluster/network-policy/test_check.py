@@ -71,7 +71,11 @@ metadata:
         )
 
         errors = validate_manifest_set(
-            [("namespace.yaml", namespace), ("default-deny.yaml", malformed_policy), ("dns.yaml", dns_policy)]
+            [
+                ("namespace.yaml", namespace),
+                ("default-deny.yaml", malformed_policy),
+                ("dns.yaml", dns_policy),
+            ]
         )
         self.assertTrue(any("must have a mapping spec" in error for error in errors))
         self.assertTrue(any("missing default-deny-all" in error for error in errors))
@@ -118,7 +122,9 @@ metadata:
         self.assertIn("kube-system CoreDNS", errors[0])
 
     def test_dns_allow_must_declare_egress_policy_type(self):
-        document = DNS_RULE_TEMPLATE.replace("policyTypes: [Egress]", "policyTypes: [Ingress]")
+        document = DNS_RULE_TEMPLATE.replace(
+            "policyTypes: [Egress]", "policyTypes: [Ingress]"
+        )
         document = document.format(
             peers="""        - namespaceSelector:
             matchLabels:

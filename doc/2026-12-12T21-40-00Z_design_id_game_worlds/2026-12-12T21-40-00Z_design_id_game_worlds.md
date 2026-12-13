@@ -32,11 +32,11 @@ A million addressable tiles do not imply a million simultaneous actors. The [wor
 
 [Loomdeep Realms](https://id-launchpad.developing-today.workers.dev/try/realms/) already offers persistent halls. Keep its long-running economy separate from quick friend matches. These additional designs are candidates for future work.
 
-| Game | Shared resource and ownership | Test before opening a large world |
-| --- | --- | --- |
-| Territory | Own a district per shard and exchange border claims at fixed epochs. | Replay competing boundary claims in both arrival orders. Prove no duplicate ownership. |
-| Delta Works | Publish catchment outflow once per tick and move only a summary downstream. | Conserve water through flooded districts, retries and delayed neighbours. |
-| Cells | Simulate active chunks, share border rows and skip sleeping regions. | Compare a million-cell tiled world to the single-grid rules over many generations. |
-| Lantern Karts | Race a few live drivers. Let thousands compete asynchronously using verified input replays and nearby ghosts. | Re-simulate every accepted finish and cap ghosts streamed to a slow phone. |
+| Game          | Shared resource and ownership                                                                                 | Test before opening a large world                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Territory     | Own a district per shard and exchange border claims at fixed epochs.                                          | Replay competing boundary claims in both arrival orders. Prove no duplicate ownership. |
+| Delta Works   | Publish catchment outflow once per tick and move only a summary downstream.                                   | Conserve water through flooded districts, retries and delayed neighbours.              |
+| Cells         | Simulate active chunks, share border rows and skip sleeping regions.                                          | Compare a million-cell tiled world to the single-grid rules over many generations.     |
+| Lantern Karts | Race a few live drivers. Let thousands compete asynchronously using verified input replays and nearby ghosts. | Re-simulate every accepted finish and cap ghosts streamed to a slow phone.             |
 
 For a 1,000-player target measure 1,000 distinct clients, sustained and burst traffic, an intentionally crowded plot and even distribution. Track write latency, errors, cache hits, storage growth, redraw time and billing. First use isolated objects and synthetic identities. Stop increasing load on rising backlog or lost updates. A public relay is unsuitable for that exercise.

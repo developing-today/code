@@ -250,16 +250,22 @@ export default {
       return json({ error: "invalid cloudflare access identity" }, 403);
     }
     if (pathname === "/try/graph/api") {
-      if (identity.email !== undefined && identity.email.toLowerCase() !== ALLOWED_EMAIL &&
-        !(await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS)))
+      if (
+        identity.email !== undefined &&
+        identity.email.toLowerCase() !== ALLOWED_EMAIL &&
+        !(await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS))
+      )
         return json({ error: "store membership required" }, 403);
       return publicFeed(request, env.COMMUNITY);
     }
     // The same origin and membership checks apply to private Explorer.
     // Only the public sector number is forwarded to the Launchpad binding.
     if (pathname === reachPath) {
-      if (identity.email !== undefined && identity.email.toLowerCase() !== ALLOWED_EMAIL &&
-        !(await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS)))
+      if (
+        identity.email !== undefined &&
+        identity.email.toLowerCase() !== ALLOWED_EMAIL &&
+        !(await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS))
+      )
         return json({ error: "store membership required" }, 403);
       if (!env.COMMUNITY) return json({ error: "public ocean unavailable" }, 503);
       return routeReach(request, env.COMMUNITY);

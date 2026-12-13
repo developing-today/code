@@ -50,14 +50,20 @@ function validPayload(overrides: Record<string, unknown> = {}): Record<string, u
   return { iss: ISSUER, aud: AUDIENCE, sub: "user-sub-1", iat: now, exp: now + 3600, roles: ["owner"], ...overrides };
 }
 
-function rawToken(header: Record<string, unknown>, payload: Record<string, unknown>, signature: Uint8Array | string): string {
+function rawToken(
+  header: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  signature: Uint8Array | string,
+): string {
   const input = `${b64urlEncode(JSON.stringify(header))}.${b64urlEncode(JSON.stringify(payload))}`;
   return `${input}.${typeof signature === "string" ? signature : b64urlEncode(signature)}`;
 }
 
 async function rs256Token(payload: Record<string, unknown>): Promise<string> {
   const input = `${b64urlEncode(JSON.stringify({ alg: "RS256", typ: "JWT", kid: KID }))}.${b64urlEncode(JSON.stringify(payload))}`;
-  const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", keyPair.privateKey, new TextEncoder().encode(input)));
+  const sig = new Uint8Array(
+    await crypto.subtle.sign("RSASSA-PKCS1-v1_5", keyPair.privateKey, new TextEncoder().encode(input)),
+  );
   return `${input}.${b64urlEncode(sig)}`;
 }
 
@@ -104,7 +110,13 @@ test("nested JWE layers are refused, never unwrapped", async () => {
   // Five-segment compact JWE carrying a nested JWT.
   const jweHeader = b64urlEncode(JSON.stringify({ alg: "RSA-OAEP", enc: "A256GCM", kid: KID, cty: "JWT" }));
   const inner = await rs256Token(validPayload());
-  const nested = [jweHeader, b64urlEncode("encrypted-key"), b64urlEncode("iv"), b64urlEncode(inner), b64urlEncode("tag")].join(".");
+  const nested = [
+    jweHeader,
+    b64urlEncode("encrypted-key"),
+    b64urlEncode("iv"),
+    b64urlEncode(inner),
+    b64urlEncode("tag"),
+  ].join(".");
   const e1 = await refusal(validateRpToken(nested, cfg, fetcher));
   assert.equal(e1.status, 401);
   // A three-segment token carrying a JWE header is refused at the

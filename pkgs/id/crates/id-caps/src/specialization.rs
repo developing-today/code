@@ -13,6 +13,7 @@
 //! sets, contradiction gating for `default_equivalence = "identical-rules"`,
 //! deterministic canonical SHA-256 digests, and client pre-flight parity cards.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 
@@ -434,8 +435,8 @@ impl SpecializationPreflight {
         let _ = writeln!(
             out,
             "[{}] world {} — {}",
-            self.client_platform,
-            world_name,
+            parity_line_text(&self.client_platform),
+            parity_line_text(world_name),
             self.highest_divergence.wire_name()
         );
         if self.requires_blocking_interstitial {
@@ -448,15 +449,15 @@ impl SpecializationPreflight {
             let _ = writeln!(
                 out,
                 "  active here: {} ({}): {}",
-                active.id,
+                parity_line_text(&active.id),
                 active.kind.wire_name(),
-                active.summary
+                parity_line_text(&active.summary)
             );
             if !active.missing_capabilities.is_empty() {
-                let missing: Vec<&str> = active
+                let missing: Vec<Cow<'_, str>> = active
                     .missing_capabilities
                     .iter()
-                    .map(String::as_str)
+                    .map(|name| parity_line_text(name))
                     .collect();
                 let _ = writeln!(out, "    missing capabilities: {}", missing.join(", "));
             }
@@ -465,10 +466,26 @@ impl SpecializationPreflight {
             let _ = writeln!(
                 out,
                 "  only on {}: {}. Here: {}",
-                other.platform, other.id, other.other_platform_behavior
+                parity_line_text(&other.platform),
+                parity_line_text(&other.id),
+                parity_line_text(&other.other_platform_behavior)
             );
         }
         out
+    }
+}
+
+// User-visible fields are plain text, never new rows in the parity card.
+fn parity_line_text(value: &str) -> Cow<'_, str> {
+    fn separator(character: char) -> bool {
+        character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')
+    }
+    if value.chars().any(separator) {
+        Cow::Owned(value.chars().map(|character| {
+            if separator(character) { ' ' } else { character }
+        }).collect())
+    } else {
+        Cow::Borrowed(value)
     }
 }
 
@@ -1281,6 +1298,29 @@ params = { scope = "per-world", max_files = 16, atomic = true, formats = ["md", 
         let card = on_web.render_parity_card("notes-wall");
         assert!(card.contains("[roc-web-wasm] world notes-wall — feature-extended"));
         assert!(card.contains("only on roc-world: local-export-folder"));
+    }
+
+    #[test]
+    fn parity_card_keeps_multiline_descriptions_in_their_original_rows() {
+        let mut manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
+        manifest.entries[0].summary = "Résumé\nLocale\tpreview".to_owned();
+        manifest.entries[0].other_platform_behavior = "Read inline\u{2028}after saving".to_owned();
+        validate_specializations(&manifest, None, &PROVIDER_REGISTRY).unwrap();
+        let bytes = manifest.canonical_bytes();
+        let offered = BTreeSet::from(["fs.sandbox.write".to_owned()]);
+        let active = evaluate_specializations(&manifest, "roc-world", &offered);
+        assert!(active.passes());
+        let active_card = active.render_parity_card("Notes\nPreview");
+        assert_eq!(active_card.lines().count(), 2);
+        assert!(active_card.contains("world Notes Preview"));
+        assert!(active_card.contains("Résumé Locale preview"));
+
+        let other = evaluate_specializations(&manifest, "roc-web-wasm", &offered);
+        let other_card = other.render_parity_card("Notes");
+        assert_eq!(other_card.lines().count(), 2);
+        assert!(other_card.contains("Here: Read inline after saving"));
+        assert_eq!(other.manifest_digest, manifest.digest());
+        assert_eq!(manifest.canonical_bytes(), bytes);
     }
 
     #[test]

@@ -67,9 +67,9 @@ Runs the real `gh` under the first rotation token that succeeds, failing over on
 fleet gh tiers [--all]
 ```
 
-| Flag     | Argument | Default | Meaning                                                                                     |
-| -------- | -------- | ------- | ------------------------------------------------------------------------------------------- |
-| `--all`  | —        | off     | List every installation of each built-in and configured App, then probe each and personal.  |
+| Flag    | Argument | Default | Meaning                                                                                    |
+| ------- | -------- | ------- | ------------------------------------------------------------------------------------------ |
+| `--all` | —        | off     | List every installation of each built-in and configured App, then probe each and personal. |
 
 ### Behaviour
 

@@ -92,11 +92,19 @@ describe("live source usage(): fleet-feed snapshot history", () => {
     const recordB = { ...snapshotRecord(new Date(Date.now() + 1000).toISOString()), value: 2200 };
     try {
       await writeFile(outboxFile, `${JSON.stringify(recordA)}\n`);
-      expect(await stageCollectorSnapshotBatch({ feedFile, outboxFile, records: [recordB] })).toEqual([recordB, recordA]);
+      expect(await stageCollectorSnapshotBatch({ feedFile, outboxFile, records: [recordB] })).toEqual([
+        recordB,
+        recordA,
+      ]);
       expect(await readFile(outboxFile, "utf8").catch(() => "")).toBe("");
       await writeFile(`${outboxFile}.drain-crash`, `${JSON.stringify(recordA)}\n`);
       const pending = await readPendingSnapshotBatches(feedFile);
-      expect(pending.flatMap((batch) => batch.records).map((record) => record.value).sort()).toEqual([1154, 2200]);
+      expect(
+        pending
+          .flatMap((batch) => batch.records)
+          .map((record) => record.value)
+          .sort(),
+      ).toEqual([1154, 2200]);
       expect(await stageCollectorSnapshotBatch({ feedFile, outboxFile, records: [] })).toEqual([recordA]);
       expect(await readdir(`${feedFile}.snapshot-batches`)).toHaveLength(2);
     } finally {
@@ -137,10 +145,10 @@ describe("live source usage(): fleet-feed snapshot history", () => {
     const nowIso = new Date().toISOString();
     const record = snapshotRecord(nowIso);
     let failNextAppend = true;
-    const stored: typeof record[] = [];
+    const stored: (typeof record)[] = [];
     const remote = {
       readAll: async () => stored,
-      append: async (records: readonly typeof record[]) => {
+      append: async (records: readonly (typeof record)[]) => {
         if (failNextAppend) {
           failNextAppend = false;
           throw new Error("temporary snapshot store outage");

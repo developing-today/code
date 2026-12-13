@@ -29,12 +29,12 @@ check it on another device and race its ghost.
 the same Roc simulation for every host. Steer with a drag, the arrow keys,
 WASD or a gamepad. Dash through rocks with Space, the on-screen button or A.
 
-| Choose | Who runs the simulation | What to expect |
-| --- | --- | --- |
-| Start solo | This browser | Pause on blur. The downloadable HTML works offline. |
-| Pair tabs | Inviting browser | Open the link in another window in the same profile. Keep both visible. |
-| Iroh peer | Inviting browser | Send a temporary link to another device. Keep the host active. Browser traffic uses an Iroh relay. |
-| Cloud room | One Launchpad Durable Object per room | Both browsers submit controls. A pilot can rejoin while the other stays connected. |
+| Choose     | Who runs the simulation               | What to expect                                                                                     |
+| ---------- | ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Start solo | This browser                          | Pause on blur. The downloadable HTML works offline.                                                |
+| Pair tabs  | Inviting browser                      | Open the link in another window in the same profile. Keep both visible.                            |
+| Iroh peer  | Inviting browser                      | Send a temporary link to another device. Keep the host active. Browser traffic uses an Iroh relay. |
+| Cloud room | One Launchpad Durable Object per room | Both browsers submit controls. A pilot can rejoin while the other stays connected.                 |
 
 Opening a link requires a separate Join action. Treat the link as an invitation
 for anyone who holds it. Both seats must be filled to start. Cloud rooms expire
@@ -161,13 +161,13 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 | Query                                            | Result                                                                                   |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | `?room=chat`, `?room=forum`, `?room=connections` | Public posts or collection cards with publisher ID and time                              |
-| `?room=links&target=ID&details=1`                | Object discussion with quote, image and category details. URL-encode the target.          |
-| `?room=forum&quoting=ID`                         | Forum posts that quote this public post                                                   |
-| `?room=links&images=1&category=maps`             | Posts matching both filters                                                               |
+| `?room=links&target=ID&details=1`                | Object discussion with quote, image and category details. URL-encode the target.         |
+| `?room=forum&quoting=ID`                         | Forum posts that quote this public post                                                  |
+| `?room=links&images=1&category=maps`             | Posts matching both filters                                                              |
 | `?image=FILE_ID`                                 | Same-origin PNG or JPEG preview                                                          |
-| `?room=forum&topics=1`                           | Top-level posts only                                                                      |
-| `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`              |
-| `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                         |
+| `?room=forum&topics=1`                           | Top-level posts only                                                                     |
+| `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`            |
+| `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                       |
 | `?id=ID`                                         | Single descriptor or collection card                                                     |
 | `?blob=FILE_ID`                                  | Verified content download using the file descriptor ID                                   |
 | `?hash=CONTENT_ID`                               | File descriptors naming the same bytes                                                   |
@@ -449,20 +449,20 @@ can use **U** and **V** for the same settings. Computers take turns
 automatically in Launchpad. In the terminal, **C** advances a computer
 seat and **B** plays one practice move for a human.
 
-| Game | What to try |
-| --- | --- |
-| [Euchre Table](../id/apps/euchre-table/README.md) | P1 and P3 partner against P2 and P4. Call trump, go alone, or pass. Play to ten. |
-| [Harbor Auction](../id/apps/harbor-auction/README.md) | Save a high bid for a prize carried forward after a tie. |
-| [Summit Bluff](../id/apps/summit-bluff/README.md) | Raise the bid or challenge the last player in Liar’s Dice. |
-| [Coral Casino](../id/apps/coral-casino/README.md) | Play six rounds of Twenty-One with fictional chips. |
-| [Quarry Four](../id/apps/quarry-four/README.md) | Drop stones into columns and connect four before three rivals do. |
-| [Compass Flip](../id/apps/compass-flip/README.md) | Trap multiple lines of discs in a single turn. |
-| [Citadel Race](../id/apps/citadel-race/README.md) | Advance a pawn across the board or eliminate all rival armies. |
-| [Domino Docks](../id/apps/domino-docks/README.md) | Claim two adjacent crates, scoring extra for matching colors. |
-| [Ice Crown](../id/apps/ice-crown/README.md) | Close off a rival's path as the ice melts behind your skater. |
-| [Brass Darts](../id/apps/brass-darts/README.md) | Count down from 101 to zero with a double or a bull. |
-| [Vault Dice](../id/apps/vault-dice/README.md) | Save dice between rolls and decide when to spend each contract. |
-| [Lantern Lanes](../id/apps/lantern-lanes/README.md) | Adjust aim, spin and power to pick up a spare over ten frames. |
+| Game                                                  | What to try                                                                      |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [Euchre Table](../id/apps/euchre-table/README.md)     | P1 and P3 partner against P2 and P4. Call trump, go alone, or pass. Play to ten. |
+| [Harbor Auction](../id/apps/harbor-auction/README.md) | Save a high bid for a prize carried forward after a tie.                         |
+| [Summit Bluff](../id/apps/summit-bluff/README.md)     | Raise the bid or challenge the last player in Liar’s Dice.                       |
+| [Coral Casino](../id/apps/coral-casino/README.md)     | Play six rounds of Twenty-One with fictional chips.                              |
+| [Quarry Four](../id/apps/quarry-four/README.md)       | Drop stones into columns and connect four before three rivals do.                |
+| [Compass Flip](../id/apps/compass-flip/README.md)     | Trap multiple lines of discs in a single turn.                                   |
+| [Citadel Race](../id/apps/citadel-race/README.md)     | Advance a pawn across the board or eliminate all rival armies.                   |
+| [Domino Docks](../id/apps/domino-docks/README.md)     | Claim two adjacent crates, scoring extra for matching colors.                    |
+| [Ice Crown](../id/apps/ice-crown/README.md)           | Close off a rival's path as the ice melts behind your skater.                    |
+| [Brass Darts](../id/apps/brass-darts/README.md)       | Count down from 101 to zero with a double or a bull.                             |
+| [Vault Dice](../id/apps/vault-dice/README.md)         | Save dice between rolls and decide when to spend each contract.                  |
+| [Lantern Lanes](../id/apps/lantern-lanes/README.md)   | Adjust aim, spin and power to pick up a spare over ten frames.                   |
 
 The solo games use the same level selector. Guide a growing tail past a
 beetle in [Ribbon Rush](../id/apps/ribbon-rush/README.md) or catch

@@ -5,19 +5,8 @@
     "version": "0.1.0",
     "description": "Deterministic fixed-point integer Asteroids arcade simulation with toroidal wraparound and rock splitting.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-html",
-      "roc-gopher",
-      "roc-gemini",
-      "roc-telnet",
-      "roc-ssh"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"],
     "surface": "screen"
   },
   {
@@ -27,9 +16,7 @@
     "description": "Publish sample notes in an ID session, grant or revoke one revision, then search and open it as another reader.",
     "service": true,
     "permissions": [],
-    "platforms": [
-      "Web"
-    ],
+    "platforms": ["Web"],
     "surface": "html"
   },
   {
@@ -59,11 +46,7 @@
     "description": "A two-player Roc world Backgammon game with seeded dice, the bar and bearing off.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -73,10 +56,7 @@
     "description": "Lead an expedition through twelve districts. Mine basalt, build stairs and light beacons on a route to the deep chamber.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-web-wasm"
-    ],
+    "platforms": ["Web", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -105,15 +85,8 @@
     "version": "0.1.0",
     "description": "Climb a tower in timed jumps. Aim before takeoff, brake in the air and land at the next checkpoint.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -143,12 +116,7 @@
     "description": "Aim for a sector and a ring. Throw three darts per visit. Count down from 101, finishing exactly on a double or bull. Closest wins after eight rounds.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -157,14 +125,8 @@
     "version": "0.1.0",
     "description": "A one-player Roc world brick-breaker on the host tick clock, steered by pointer position.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -213,15 +175,8 @@
     "version": "0.1.0",
     "description": "Dig through a maze to reclaim three chimes while evading a shade.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -231,12 +186,7 @@
     "description": "Stack, capture and fortify stone towers. Two players compete for row and column bonuses over twelve turns.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -245,11 +195,7 @@
     "version": "0.1.0",
     "description": "Personal calendar with RFC 5545 iCalendar import and export, daily to yearly recurrence with exceptions, and month and agenda views.",
     "service": false,
-    "permissions": [
-      "time.now",
-      "schedule.at",
-      "schedule.cancel"
-    ],
+    "permissions": ["time.now", "schedule.at", "schedule.cancel"],
     "platforms": [
       "Web",
       "roc-world",
@@ -409,9 +355,7 @@
     "version": "0.1.0",
     "description": "A Roc world checkers game against a deliberately weak AI.",
     "service": false,
-    "permissions": [
-      "players"
-    ],
+    "permissions": ["players"],
     "platforms": [
       "Web",
       "roc-world",
@@ -451,9 +395,7 @@
     "version": "0.1.0",
     "description": "A Roc world chess game against a deliberately weak AI.",
     "service": false,
-    "permissions": [
-      "players"
-    ],
+    "permissions": ["players"],
     "platforms": [
       "Web",
       "roc-world",
@@ -494,12 +436,7 @@
     "description": "Supply four districts through a wet season and a drought. Balance the gates before nightfall.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -509,12 +446,7 @@
     "description": "Cross the field while three rival armies race for their own distant gates.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -524,12 +456,7 @@
     "description": "Cross twelve floating skies. Stitch bridges, switch lanes, collect sunstones and time lightning crossings to earn all 36 stars.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "screen"
   },
   {
@@ -539,12 +466,7 @@
     "description": "Two-team word deduction with hidden spymaster keys, deterministic board commitment, and post-game reveal.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "semantic"
   },
   {
@@ -573,15 +495,8 @@
     "version": "0.1.0",
     "description": "Race two computer pilots through gates, debris and boost pads.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -591,12 +506,7 @@
     "description": "Bracket rival lines with your discs to take over a four-color board.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -606,11 +516,7 @@
     "description": "A two-player Roc world Connect Four game.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -640,12 +546,7 @@
     "description": "Compete for fictional chips in a four-seat Twenty-One tournament.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -654,10 +555,7 @@
     "version": "0.1.0",
     "description": "Rummager collections, Cobweb live and snapshot transclusion, and multi-parent graph objects addressed via id:// URIs.",
     "service": false,
-    "permissions": [
-      "graph",
-      "graph.read"
-    ],
+    "permissions": ["graph", "graph.read"],
     "platforms": [
       "Web",
       "roc-world",
@@ -677,15 +575,8 @@
     "version": "0.1.0",
     "description": "Two clocksmiths ride one moving floor to rescue the castle chimes.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -695,11 +586,7 @@
     "description": "A one-player Roc world Craps dice game with play chips and seeded rolls.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -709,12 +596,7 @@
     "description": "Take the most tricks in a short duel between rival heralds.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -724,12 +606,7 @@
     "description": "Lead a pawn across the tiled court before your rival reaches your gate.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -758,9 +635,7 @@
     "version": "0.1.0",
     "description": "Default id 5-region workspace home view (QOTD, Global Stream, Explore+Graph, Discover, Apps/BG) with XL/LG/MD/SM responsive page switching and persistent live sessions.",
     "service": false,
-    "permissions": [
-      "layout.self"
-    ],
+    "permissions": ["layout.self"],
     "platforms": [
       "Web",
       "roc-world",
@@ -781,12 +656,7 @@
     "description": "Dig channels and protect a village while guiding the flood into two ponds.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -795,15 +665,8 @@
     "version": "0.1.0",
     "description": "Race two tugs through a crowded harbor. Steer your boat, haul in the tow and finish with the barge.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -833,12 +696,7 @@
     "description": "Cover two neighboring squares to load cargo. Match colors for bonuses. When no domino fits, most points wins.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -847,15 +705,8 @@
     "version": "0.1.0",
     "description": "Pilot a salvage tug through moving rocks. Manage momentum while collecting lost cargo.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -885,12 +736,7 @@
     "description": "Dig ore, assign farmers, forge defenses and grow enough food to keep a mountain settlement alive.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -900,12 +746,7 @@
     "description": "Call trump, play the bowers and take five tricks with your partner or go alone.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -915,11 +756,7 @@
     "description": "A two-player Roc world Farkle dice game with seeded rolls.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -929,12 +766,7 @@
     "description": "Dig through shifting seams and bring three stranded miners back to the lift before the air runs out.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -943,9 +775,7 @@
     "version": "0.1.0",
     "description": "Two-pane id-layout File Explorer over the content-addressed ID store and grant-gated local filesystem with BLAKE3 digests, tags, open-with dispatch, and path traversal refusal.",
     "service": false,
-    "permissions": [
-      "client.file.read"
-    ],
+    "permissions": ["client.file.read"],
     "platforms": [
       "Web",
       "roc-world",
@@ -966,12 +796,7 @@
     "description": "Fit out three ships and land 14 cargo points in a dice race across the harbor.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1020,9 +845,7 @@
     "version": "0.1.0",
     "description": "Gemini protocol viewer with full Gemtext parsing, TLS SHA-256 TOFU pinning, status 10/11/20/30/40/51/60 handling, and redirect loop protection.",
     "service": false,
-    "permissions": [
-      "net.connect"
-    ],
+    "permissions": ["net.connect"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1043,12 +866,7 @@
     "description": "Five hands of draw poker with optional holds and a Jacks or Better pay table.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1057,15 +875,8 @@
     "version": "0.1.0",
     "description": "Draft neighboring panes and shape a stained glass canopy. Take turns on one device or reserve two seats.",
     "service": false,
-    "permissions": [
-      "players"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["players"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1075,12 +886,7 @@
     "description": "Scout mossy banks and ride the river to gather three pearls before dusk.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1090,11 +896,7 @@
     "description": "A two-player Roc world Go game on a 9x9 board.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -1103,9 +905,7 @@
     "version": "0.1.0",
     "description": "RFC 1436 Gopher menu and document client with search selector support, dot-unstuffing, and safe malformed-line degradation.",
     "service": false,
-    "permissions": [
-      "net.connect"
-    ],
+    "permissions": ["net.connect"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1146,12 +946,7 @@
     "description": "Auction thirteen cargoes with a shrinking hand of bidding cards.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1180,15 +975,8 @@
     "version": "0.1.0",
     "description": "Thread a meadow of flowers and wasps, then catch a hive on the move.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1197,9 +985,7 @@
     "version": "0.1.0",
     "description": "Lynx/w3m-style semantic TUI and sanitized HTML viewer with XSS/scheme neutralization, embed-slot containment, and markup validation.",
     "service": false,
-    "permissions": [
-      "http.fetch"
-    ],
+    "permissions": ["http.fetch"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1220,12 +1006,7 @@
     "description": "Slide across the ice in one of eight directions. The tile you leave falls away. Trap your rivals to be the last skater moving.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1254,9 +1035,7 @@
     "version": "0.1.0",
     "description": "Photo and media feed with albums, BLAKE3 media hash refs, captions, likes/comments, and strict MIME validation.",
     "service": false,
-    "permissions": [
-      "media.put"
-    ],
+    "permissions": ["media.put"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1276,12 +1055,7 @@
     "version": "0.1.0",
     "description": "Join rooms, catch up on unread messages and reply to a conversation.",
     "service": false,
-    "permissions": [
-      "chat.say",
-      "chat.history",
-      "players",
-      "layout.self"
-    ],
+    "permissions": ["chat.say", "chat.history", "players", "layout.self"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1301,10 +1075,7 @@
     "version": "0.1.0",
     "description": "Issue and project tracker with Kanban columns, multi-blocker DAG cycle rejection, labels, priorities, sprint filter, and composable id-layout.",
     "service": false,
-    "permissions": [
-      "issues",
-      "layout.self"
-    ],
+    "permissions": ["issues", "layout.self"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1325,12 +1096,7 @@
     "description": "String festival lights between posts and claim the lanterns you enclose.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1339,15 +1105,8 @@
     "version": "0.1.0",
     "description": "Race two karts on one track. Steer through hazards and time your boosts to beat a friend.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1357,12 +1116,7 @@
     "description": "Bowl ten frames with aim, power and spin against three rivals.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1372,13 +1126,7 @@
     "description": "Browse an ID catalog and request a launch by listing ID.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio",
-      "roc-html"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio", "roc-html"],
     "surface": "semantic"
   },
   {
@@ -1387,9 +1135,7 @@
     "version": "0.1.0",
     "description": "Pure recursive embed-only workspace layout meta-app with 12 presets, responsive XL/LG/MD/SM page splitting, and persistent background sessions.",
     "service": false,
-    "permissions": [
-      "layout.self"
-    ],
+    "permissions": ["layout.self"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1410,12 +1156,7 @@
     "description": "Local synthetic equipment checkout and return using typed codes.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "semantic"
   },
   {
@@ -1424,14 +1165,8 @@
     "version": "0.1.0",
     "description": "A two- to four-player Roc world light-trails race on the host tick clock, last rider standing wins.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -1440,16 +1175,8 @@
     "version": "0.1.0",
     "description": "Program a colony on a shared memory ring. Outcode a rival in the arena or build a deep settlement through years of winters.",
     "service": false,
-    "permissions": [
-      "players",
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["players", "time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1458,12 +1185,7 @@
     "version": "0.1.0",
     "description": "Presence and capabilities lounge app welcoming arrivals via chat.say and polling time.now across roc-world, roc-web-wasm, and roc-stdio.",
     "service": false,
-    "permissions": [
-      "players",
-      "time.tick:5000",
-      "chat.say",
-      "time.now"
-    ],
+    "permissions": ["players", "time.tick:5000", "chat.say", "time.now"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1484,11 +1206,7 @@
     "description": "A two-player Roc world Mancala (Kalah) game.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -1518,9 +1236,7 @@
     "description": "Compare local meeting times, find shared weekday work hours and export an event.",
     "service": true,
     "permissions": [],
-    "platforms": [
-      "Web"
-    ],
+    "platforms": ["Web"],
     "surface": "html"
   },
   {
@@ -1550,12 +1266,7 @@
     "description": "Six spins of a single-zero roulette wheel with ten inside and outside bets.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1565,12 +1276,7 @@
     "description": "Lay three millstones, then slide along the tracks to finish a line.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1579,15 +1285,8 @@
     "version": "0.1.0",
     "description": "Carry five people to high ground across moving currents. Time each landing and leave room for the return journey.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1596,9 +1295,7 @@
     "version": "0.1.0",
     "description": "Jupyter .ipynb v4 and Roclet reactive DAG notebook with topological execution, error/sandbox isolation, and .ipynb/.html/.roc exports.",
     "service": false,
-    "permissions": [
-      "exec.python"
-    ],
+    "permissions": ["exec.python"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1638,10 +1335,7 @@
     "version": "0.1.0",
     "description": "Workspace and structured database pages with typed blocks, filters/rollups, idempotent markdown import, and composable id-layout.",
     "service": false,
-    "permissions": [
-      "notes",
-      "layout.self"
-    ],
+    "permissions": ["notes", "layout.self"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1661,11 +1355,7 @@
     "version": "0.1.0",
     "description": "Write Markdown notes, connect them with [[links]] and follow backlinks.",
     "service": false,
-    "permissions": [
-      "notes",
-      "graph.read",
-      "layout.self"
-    ],
+    "permissions": ["notes", "graph.read", "layout.self"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1705,15 +1395,8 @@
     "version": "0.1.0",
     "description": "Catch eight stars before the storm ends. Move a lane or hold still each beat. Pulse to clear debris.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1723,12 +1406,7 @@
     "description": "Race the fox to empty a basket of fruit cards. Eights change the season.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1737,19 +1415,8 @@
     "version": "0.1.0",
     "description": "Deterministic fixed-point Geometry Wars Pacifism & Shepard mode arena game.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-html",
-      "roc-gopher",
-      "roc-gemini",
-      "roc-telnet",
-      "roc-ssh"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"],
     "surface": "screen"
   },
   {
@@ -1758,14 +1425,8 @@
     "version": "0.1.0",
     "description": "A two-player Roc world paddle-and-ball game on the host tick clock, first to five points.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -1795,12 +1456,7 @@
     "description": "Two players turn over matching calling cards in a velvet salon.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1809,15 +1465,8 @@
     "version": "0.1.0",
     "description": "Guide an origami swallow through three mountain passes on a handful of wing folds.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1827,11 +1476,7 @@
     "description": "A one-player Roc world patience (Klondike-style solitaire) game with a seeded deal and face-down cards kept out of every view.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -1841,12 +1486,7 @@
     "description": "Sow polished stones around six tide pools and capture the opposite catch.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1855,10 +1495,7 @@
     "version": "0.1.0",
     "description": "Start topics, read discussions and reply to posts on shared boards.",
     "service": false,
-    "permissions": [
-      "boards",
-      "stream.post"
-    ],
+    "permissions": ["boards", "stream.post"],
     "platforms": [
       "Web",
       "roc-world",
@@ -1879,12 +1516,7 @@
     "description": "Two picnic rivals race to pack 30 points before a hungry pig raids the blanket.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1893,15 +1525,8 @@
     "version": "0.1.0",
     "description": "Tilt a seaside pin table and keep twin marbles out of the drain.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1971,12 +1596,7 @@
     "description": "Turn mirrors and trace crossing beams to light four harbors. In the final harbor, entire rows turn together.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -1986,12 +1606,7 @@
     "description": "Excavate a sun temple by pairing exposed cards before dusk.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2041,12 +1656,7 @@
     "description": "Drop stones in the quarry and connect four against three rivals.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2055,15 +1665,8 @@
     "version": "0.1.0",
     "description": "Dive through a flooded clock tower and ride updrafts through the grates.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2133,11 +1736,7 @@
     "description": "A two-player Roc world Reversi game.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -2146,15 +1745,8 @@
     "version": "0.1.0",
     "description": "Grow a ribbon by eating six fruits. Dodge your own tail and the patrolling beetle. Shed once to escape a knot.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2164,12 +1756,7 @@
     "description": "Explore two changing cave floors, recover keys and escape with gold.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2218,9 +1805,7 @@
     "version": "0.1.0",
     "description": "Reactive Excel-but-Python spreadsheet with topological DAG formula evaluation, cycle/error isolation, and sandbox enforcement.",
     "service": false,
-    "permissions": [
-      "exec.python"
-    ],
+    "permissions": ["exec.python"],
     "platforms": [
       "Web",
       "roc-world",
@@ -2261,12 +1846,7 @@
     "description": "Fold numbered wooden shutters to match the dice. Try to clear all nine.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2296,12 +1876,7 @@
     "description": "Trade cargo across three spaceports, grow a companion and complete delivery routes in as few flights as possible.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "semantic"
   },
   {
@@ -2310,19 +1885,8 @@
     "version": "0.1.0",
     "description": "A single-player Roc world arcade game.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-html",
-      "roc-gopher",
-      "roc-gemini",
-      "roc-telnet",
-      "roc-ssh"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"],
     "surface": "screen"
   },
   {
@@ -2351,15 +1915,8 @@
     "version": "0.1.0",
     "description": "Draw pixel sprites, edit timed frames and share a compact patch against named artwork.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "screen"
   },
   {
@@ -2368,9 +1925,7 @@
     "version": "0.1.0",
     "description": "RFC 4253 SSH-2.0 viewer with host-key fingerprint verification, ID_DISPLAY mode guard, and #5902 OSC 133 vs raw PTY capability separation.",
     "service": false,
-    "permissions": [
-      "net.connect"
-    ],
+    "permissions": ["net.connect"],
     "platforms": [
       "Web",
       "roc-world",
@@ -2390,9 +1945,7 @@
     "version": "0.1.0",
     "description": "Sticky notes with concurrent-head preservation and Did-It habit/expectation tracker with WriterSet trust evaluation and streaks.",
     "service": false,
-    "permissions": [
-      "document.put"
-    ],
+    "permissions": ["document.put"],
     "platforms": [
       "Web",
       "roc-world",
@@ -2433,12 +1986,7 @@
     "description": "Bid on hidden dice or call a bluff in a four-seat elimination game.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2448,12 +1996,7 @@
     "description": "Choose a numbered trail on each roll and climb three summits in twelve pitches.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2462,15 +2005,8 @@
     "version": "0.1.0",
     "description": "Race a ribbon of road over the void. Line up jumps, collect stars and choose when to shift gears.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2479,9 +2015,7 @@
     "version": "0.1.0",
     "description": "RFC 854/857/858/1073/1091 Telnet IAC negotiation viewer with #13929 Q4 plaintext non-loopback security gate and clean NVT echo.",
     "service": false,
-    "permissions": [
-      "net.connect"
-    ],
+    "permissions": ["net.connect"],
     "platforms": [
       "Web",
       "roc-world",
@@ -2501,9 +2035,7 @@
     "version": "0.1.0",
     "description": "An 8-player territory capture game on a 16x8 grid.",
     "service": false,
-    "permissions": [
-      "players"
-    ],
+    "permissions": ["players"],
     "platforms": [
       "Web",
       "roc-world",
@@ -2544,12 +2076,7 @@
     "description": "Find the pearls, ring three bells and escape the rising tide through a series of flooded cloisters.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2558,15 +2085,8 @@
     "version": "0.1.0",
     "description": "Drift a row or anchor a stone to line up a winning chain. Take turns on one screen or reserve seats.",
     "service": false,
-    "permissions": [
-      "players"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["players"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2576,12 +2096,7 @@
     "description": "Merge shells to guide the tide past three lighthouses.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2590,11 +2105,7 @@
     "version": "0.1.0",
     "description": "Named countdown timers and a Pomodoro cycle that keep ringing while the app is closed: each running timer is one host schedule fire, with pause, resume and cancel.",
     "service": false,
-    "permissions": [
-      "time.now",
-      "schedule.at",
-      "schedule.cancel"
-    ],
+    "permissions": ["time.now", "schedule.at", "schedule.cancel"],
     "platforms": [
       "Web",
       "roc-world",
@@ -2614,14 +2125,8 @@
     "version": "0.1.0",
     "description": "A one-player Roc world falling-block puzzle of three-square pieces, with held-key auto-repeat on the host tick clock.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   },
   {
@@ -2651,12 +2156,7 @@
     "description": "A six-hand baccarat table with third-card draws and a visible deal history.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2665,10 +2165,7 @@
     "version": "0.1.0",
     "description": "Microblog feed with 280-char posts, replies, quotes, polls, viewer petnames, and ATProto DID/handle verification.",
     "service": false,
-    "permissions": [
-      "feed",
-      "stream.post"
-    ],
+    "permissions": ["feed", "stream.post"],
     "platforms": [
       "Web",
       "roc-world",
@@ -2709,12 +2206,7 @@
     "description": "Roll up to three times. Hold dice to form pairs, triples and runs. Choose each of six contracts once.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2724,12 +2216,7 @@
     "description": "Five hands of blackjack with soft aces, naturals and a double-down option.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2738,15 +2225,8 @@
     "version": "0.1.0",
     "description": "Leap over gaps, outwit patrolling sentries and escape the towers.",
     "service": false,
-    "permissions": [
-      "time.tick"
-    ],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm",
-      "roc-stdio"
-    ],
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
   {
@@ -2756,11 +2236,7 @@
     "description": "A one-player Roc world Yacht dice game with seeded rolls.",
     "service": false,
     "permissions": [],
-    "platforms": [
-      "Web",
-      "roc-world",
-      "roc-web-wasm"
-    ],
+    "platforms": ["Web", "roc-world", "roc-web-wasm"],
     "surface": "text"
   }
 ]
