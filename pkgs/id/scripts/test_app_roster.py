@@ -130,6 +130,29 @@ class AppRosterTests(unittest.TestCase):
         self.assertEqual(find_apps(rows, rev, [], []), find_apps(rows[::-1], rev, [], []))
         self.assertEqual(find_apps(rows, rev, ["unknown"], [])["manifest_sha256"], rev)
 
+    def test_find_named_apps_distinguishes_unknown_from_filter_mismatch(self):
+        rows = [
+            {"id": "alpha", "hosts": ["web"], "interfaces": ["chat"]},
+            {"id": "beta", "hosts": ["web"], "interfaces": []},
+            {"id": "alpha-extra", "hosts": ["web"], "interfaces": ["chat"]},
+        ]
+        result = find_apps(rows, "manifest", ["web"], ["chat"],
+                           apps=["missing", "beta", "alpha", "alpha"])
+        self.assertEqual([app["id"] for app in result["apps"]], ["alpha"])
+        self.assertEqual(result["requires"]["app_ids"], ["alpha", "beta", "missing"])
+        self.assertEqual(result["unknown_app_ids"], ["missing"])
+        self.assertEqual(result["filtered_out_app_ids"], ["beta"])
+        self.assertNotIn("unknown_app_ids", find_apps(rows, "manifest", [], []))
+        with self.assertRaises(RosterError):
+            find_apps(rows, "manifest", [], [], apps=["alpha/extra"])
+        with self.assertRaises(RosterError):
+            find_apps(rows, "manifest", [], [], apps="alpha")
+        with patch("app_roster.tracked_manifest_paths"), patch(
+            "app_roster.scan_manifests", return_value=(rows, "d" * 64)
+        ), redirect_stdout(io.StringIO()) as stream:
+            self.assertEqual(main(["--find", "--app", "alpha", "--interface", "chat"]), 0)
+            self.assertEqual([a["id"] for a in json.loads(stream.getvalue())["apps"]], ["alpha"])
+
     def test_string_requirements_are_not_character_sets(self):
         rows = [{"id": "alpha", "hosts": ["web"], "interfaces": ["chat"], "source": "x"}]
         for hosts, interfaces in (("web", []), ([], "chat"), ([1], []), (None, [])):
@@ -201,7 +224,7 @@ class AppRosterTests(unittest.TestCase):
 
     def test_require_complete_is_bound_to_a_revision(self):
         with patch("app_roster.tracked_manifest_paths") as tracked, redirect_stderr(io.StringIO()):
-            for flags in (["--coverage", "--require-complete"], ["--find", "--app", "abc"],
+            for flags in (["--coverage", "--require-complete"], ["--matrix", "--app", "abc"],
                           ["--coverage", "--require-complete", "--at-revision", "a"*40],
                           ["--matrix", "--at-revision", "f" * 40],
                           ["--coverage", "--at-revision", "abc"], ["--coverage", "--app", "??"]):
