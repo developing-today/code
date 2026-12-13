@@ -1003,6 +1003,8 @@ mod tests {
 
     #[test]
     fn per_user_fs_http_notice_elevates_with_granted_hosts_only() {
+        use std::collections::BTreeMap;
+
         use crate::cap_expr::{CapExpr, CapOfferSet, ParamVal};
         use crate::world_caps::{CATALOG_ENTRIES, ProviderManifest, ProviderRegistry};
 
