@@ -756,7 +756,51 @@ fn invalid_field(table: &str, row: usize, column: &str, value: &str) -> GtfsPars
     }
 }
 
+/// Borrowed stop and trip indexes for repeated queries against one schedule.
+/// The immutable borrow prevents the table offsets becoming stale. Service
+/// activation is still resolved separately for each requested date.
+#[derive(Debug)]
+pub struct IndexedSchedule<'a> {
+    schedule: &'a Schedule,
+    by_stop: std::collections::BTreeMap<&'a str, Vec<usize>>,
+    trips: std::collections::BTreeMap<&'a str, &'a Trip>,
+}
+
+impl IndexedSchedule<'_> {
+    /// Return scheduled departures with the same semantics as the one-shot query.
+    pub fn next_departures(
+        &self,
+        stop_id: &str,
+        service_date: NaiveDate,
+        limit: usize,
+    ) -> Result<Vec<Departure>, ScheduleError> {
+        let indices = self.by_stop.get(stop_id).map_or(&[][..], Vec::as_slice);
+        self.schedule.departures_for(indices.iter().copied(), service_date, limit, Some(&self.trips))
+    }
+}
+
 impl Schedule {
+    /// Prepare stop and trip lookups once for a series of offline queries.
+    ///
+    /// The index adds one integer per stop-time row plus the distinct stop
+    /// and trip keys. Prefer the one-shot query if opening only one board.
+    #[must_use]
+    pub fn indexed(&self) -> IndexedSchedule<'_> {
+        let mut by_stop = std::collections::BTreeMap::<&str, Vec<usize>>::new();
+        for (index, row) in self.stop_times.iter().enumerate() {
+            by_stop.entry(row.stop_id.as_str()).or_default().push(index);
+        }
+        IndexedSchedule { schedule: self, by_stop, trips: self.trip_index() }
+    }
+
+    fn trip_index(&self) -> std::collections::BTreeMap<&str, &Trip> {
+        let mut trips = std::collections::BTreeMap::new();
+        for trip in &self.trips {
+            trips.entry(trip.trip_id.as_str()).or_insert(trip);
+        }
+        trips
+    }
+
     /// Return up to `limit` scheduled departures for a stop and local service
     /// date. Results are ordered by their absolute departure instant, then by
     /// trip and stop sequence. This core estimates no live vehicle times.
@@ -766,25 +810,34 @@ impl Schedule {
         service_date: NaiveDate,
         limit: usize,
     ) -> Result<Vec<Departure>, ScheduleError> {
+        let indices = self.stop_times.iter().enumerate()
+            .filter_map(|(index, row)| (row.stop_id == stop_id).then_some(index));
+        self.departures_for(indices, service_date, limit, None)
+    }
+
+    fn departures_for(
+        &self,
+        indices: impl Iterator<Item = usize>,
+        service_date: NaiveDate,
+        limit: usize,
+        indexed_trips: Option<&std::collections::BTreeMap<&str, &Trip>>,
+    ) -> Result<Vec<Departure>, ScheduleError> {
         if limit == 0 {
             return Ok(Vec::new());
         }
-
-        let matching = || {
-            self.stop_times.iter().enumerate().filter(|(_, row)| row.stop_id == stop_id)
-        };
-        if matching().next().is_none() {
+        let mut indices = indices.peekable();
+        if indices.peek().is_none() {
             return Ok(Vec::new());
         }
 
-        // Keep one query-local index per input table. Direct in-memory
-        // schedules retain the original first calendar/trip and last
-        // same-day exception semantics, even though the parser rejects
-        // duplicate definitions.
-        let mut trips = std::collections::BTreeMap::new();
-        for trip in &self.trips {
-            trips.entry(trip.trip_id.as_str()).or_insert(trip);
-        }
+        // Retain first-defined trip/calendar and last same-day exception.
+        let generated_trips;
+        let trips = if let Some(index) = indexed_trips {
+            index
+        } else {
+            generated_trips = self.trip_index();
+            &generated_trips
+        };
         let weekday = service_date.weekday().num_days_from_monday() as usize;
         let mut services = std::collections::BTreeMap::new();
         for calendar in &self.calendars {
@@ -802,7 +855,8 @@ impl Schedule {
 
         let mut earliest = std::collections::BinaryHeap::new();
         let mut service_epoch = None;
-        for (index, stop_time) in matching() {
+        for index in indices {
+            let stop_time = &self.stop_times[index];
             let trip = trips.get(stop_time.trip_id.as_str())
                 .ok_or_else(|| ScheduleError::MissingTrip(stop_time.trip_id.clone()))?;
             let active = *services.get(trip.service_id.as_str()).ok_or_else(|| {
@@ -1013,6 +1067,30 @@ mod tests {
             schedule.next_departures("stop-a", date("2024-07-04"), 1),
             Err(ScheduleError::InvalidDepartureTime(time)) if time == "bad-time"
         ));
+    }
+
+    #[test]
+    fn reusable_stop_index_matches_one_shot_queries_and_preserves_input_errors() {
+        let mut schedule = synthetic_gtfs_feed_with_holiday_and_dst();
+        schedule.stop_times.push(stop_time("missing-trip", "broken", "08:00:00", 1));
+        let index = schedule.indexed();
+        for (stop, day) in [
+            ("stop-a", "2024-07-03"),
+            ("stop-a", "2024-07-04"),
+            ("stop-dst", "2026-03-08"),
+            ("unknown-stop", "2024-07-04"),
+            ("broken", "2024-07-04"),
+        ] {
+            for limit in [0, 1, 3, 20] {
+                let service_day = date(day);
+                assert_eq!(
+                    index.next_departures(stop, service_day, limit),
+                    schedule.next_departures(stop, service_day, limit),
+                );
+            }
+        }
+        assert_eq!(index.by_stop.get("stop-a").unwrap(), &[0, 1, 2, 3, 4]);
+        assert_eq!(index.by_stop.get("stop-dst").unwrap(), &[5, 6]);
     }
 
     #[test]

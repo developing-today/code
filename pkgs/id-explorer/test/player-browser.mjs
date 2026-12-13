@@ -819,6 +819,10 @@ async function exercise() {
       await command("reply t1 Count me in");
       assert.equal((await records()).posts.at(-1).body,"Count me in");
     }
+    if (id === "instagram") {
+      assert.match(await page.textContent("#surface"), /Garden/);
+      assert.equal(await page.locator("#surface img").count(),0,"a caption has no associated photo");
+    }
     console.log("Verified form",id);
   }
   for (const [id,keys,check] of [
