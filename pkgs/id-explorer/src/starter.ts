@@ -1,5 +1,6 @@
 import { relayHosts } from "../player/club/iroh-relays.mjs";
 
+import { hasOverride, withTarget } from "../community/target.mjs";
 import { appPath } from "../community/recents.mjs";
 import { bundled } from "./bundled.mjs";
 
@@ -91,11 +92,17 @@ export function linkStarter(request: Request, response: Response): Response {
     !response.headers.get("content-type")?.startsWith("text/html")
   )
     return response;
+  const url = new URL(request.url);
   const rewriter = new HTMLRewriter();
   for (const id of ["apps-launcher", "mobile-page-nav", "zero-js-nav"]) {
     rewriter.on("nav#" + id, {
       element(nav) {
-        nav.prepend('<a href="/try/store/">App store</a><a href="/try/store/#activity">Activity</a><a href="/try/">Try ID apps</a>', { html: true });
+        const link = (href:string, text:string) => {
+          const target = withTarget(href, url).replaceAll("&","&amp;").replaceAll('"',"&quot;");
+          return '<a href="' + target + '">' + text + '</a>';
+        };
+        const activity = hasOverride(url.searchParams) ? "" : link("/try/store/#activity","Activity");
+        nav.prepend(link("/try/store/","App store") + activity + link("/try/","Try ID apps"), { html:true });
       },
     });
   }

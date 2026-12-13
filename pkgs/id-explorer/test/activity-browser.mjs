@@ -143,6 +143,19 @@ async function exercise(page, origin) {
   await page.click("#clear-recents");
   assert.equal(await visits.count(), 0);
 
+  const second = await page.context().newPage();
+  await second.goto(store+"#activity");
+  await second.locator("#activity-recents summary").click();
+  await second.locator("#remember-apps").uncheck();
+  await page.waitForFunction(() => !document.querySelector("#remember-apps").checked);
+  assert.ok(await page.isDisabled("#clear-recents"));
+  await second.close();
+
+  await page.goto(store + "#activity/room/checkers");
+  await list.getByText("From checkers").waitFor();
+  assert.deepEqual(last(), {feed:"room",limit:"10",room:"checkers"});
+  await page.keyboard.press("Escape");
+  await page.waitForURL(url => !url.hash);
   await page.setViewportSize({width:1120, height:760});
   await page.goto(graph + "?localState=skip#activity");
   await list.getByText(forum.text).waitFor();

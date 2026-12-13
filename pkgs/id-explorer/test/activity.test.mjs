@@ -69,8 +69,8 @@ test("archive reads page both directions, skip sparse windows and never write to
     const db=new DatabaseSync(":memory:");
     t.after(()=>db.close());
     const binding=i===8?"GRAPH":"GRAPH_LOG_"+i;
-    const prepare=sql=>({sql,bind:(...args)=>({all:()=>{
-      calls.push(binding);
+    const prepare=sql=>({sql,first:()=>db.prepare(sql).get(),bind:(...args)=>({all:()=>{
+      if (sql.includes("CROSS JOIN events")) calls.push(binding);
       return {results:db.prepare(sql).all(...args)};
     }})});
     const primary={prepare,batch:stmts=>db.exec(stmts.map(s=>s.sql).join(";"))};
@@ -78,7 +78,11 @@ test("archive reads page both directions, skip sparse windows and never write to
     if (i<8) catalog.push({binding,through:(i+1)*3});
     env[binding]=i===8?primary:{prepare};
     const insert=db.prepare("INSERT INTO events(seq,room,id,actor,created) VALUES (?,?,?,?,?)");
-    for (let n=1;n<=27;n++) insert.run(n,n===2?"chat":"forum",binding+"-"+n,n%2?"alice":"bob",n);
+    for (let n=1;n<=27;n++) {
+      const slot=Math.floor((n-1)/3);
+      const owner=slot===8?"GRAPH":"GRAPH_LOG_"+slot;
+      insert.run(n,n===2?"chat":"forum",(i===8?owner:binding)+"-"+n,n%2?"alice":"bob",n);
+    }
   }
   env.GRAPH_HISTORY=JSON.stringify(catalog);
   const request=async(query,status=200,actor=null)=>{
@@ -112,6 +116,12 @@ test("archive reads page both directions, skip sparse windows and never write to
   assert.deepEqual((await request("feed=mine&limit=4",200,{id:"alice"})).items.map(x=>x.seq),[27,25,23,21]);
   await request("feed=mine",401);
   assert.deepEqual(calls,[]);
+  // A future cutoff would conceal new posts. A swapped mirror must
+  // not supply records for a different publication sequence.
+  env.GRAPH_HISTORY=JSON.stringify([{binding:"GRAPH_LOG_0",through:99}]);
+  await request("feed=recent",503);
+  env.GRAPH_HISTORY=JSON.stringify([{binding:"GRAPH_LOG_1",through:3}]);
+  await request("feed=recent&before=4",503);
   for (const bad of ["broken",JSON.stringify([{binding:"GRAPH",through:1}]),
     JSON.stringify([{binding:"GRAPH_LOG_MISSING",through:5}]),JSON.stringify([catalog[1],catalog[0]]),
     JSON.stringify([catalog[0],{...catalog[0],through:7}])]){

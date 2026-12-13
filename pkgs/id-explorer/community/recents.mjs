@@ -62,7 +62,8 @@ export function renderRecents(container) {
     list.replaceChildren();
     try {
       if (action === "erase") localStorage.removeItem(key);
-      if (action === "clear") localStorage.setItem(key, "[]");
+      if (action === "enable" || (action === "clear" && recents(localStorage) !== null))
+        localStorage.setItem(key, "[]");
       const rows = recents(localStorage);
       box.checked = rows !== null;
       clear.disabled = !rows?.length;
@@ -83,7 +84,15 @@ export function renderRecents(container) {
       status.textContent = " Device history unavailable. Check browser storage settings.";
     }
   }
-  box.onchange = () => update(box.checked ? "clear" : "erase");
+  box.onchange = () => update(box.checked ? "enable" : "erase");
+  const controller = new AbortController();
+  const dialog = container.closest("dialog");
+  if (dialog) {
+    dialog.addEventListener("close", () => controller.abort(), {once:true});
+    window.addEventListener("storage", event => {
+      if (event.key === key || event.key === null) update();
+    }, {signal:controller.signal});
+  }
   clear.onclick = () => update("clear");
   update();
   container.replaceChildren(details);

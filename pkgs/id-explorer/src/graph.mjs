@@ -418,18 +418,41 @@ function historyRanges(env) {
   return ranges;
 }
 
+// Sealed mirrors are immutable and the primary is append-only. Validate
+// both endpoint events on first use, without counting an entire interval
+// on the request path. Operators verify the full snapshot before binding.
+const checkedMirrors=new WeakMap();
+async function checkMirror(primary,{db,first,last}) {
+  const cached=checkedMirrors.get(db);
+  if (cached?.primary===primary && cached.first===first && cached.last===last) return;
+  const boundaries=async source=>(await source.prepare(
+    "SELECT seq,room,id,actor,created,reply FROM events WHERE seq IN (?,?) ORDER BY seq"
+  ).bind(first,last).all()).results;
+  const [expected,actual]=await Promise.all([boundaries(primary),boundaries(db)]);
+  const keys=["seq","room","id","actor","created","reply"];
+  check(expected.length===(first===last?1:2) && actual.length===expected.length &&
+    expected.every((row,i)=>keys.every(k=>row[k]===actual[i][k])),"Graph history mismatch",503);
+  checkedMirrors.set(db,{primary,first,last});
+}
+
 async function historyPage(env,p,viewer) {
   if (env.GRAPH_HISTORY===undefined) return readFeed(env.GRAPH,p,viewer);
   // Validate scope, viewer and cursors before consulting any archive.
   const {limit}=feedQuery(p,viewer);
   const newer=p.has("after");
   const cursor=Number(p.get(newer?"after":"before") ?? (newer?0:Infinity));
-  const ranges=historyRanges(env).filter(r=>newer?r.last>cursor:r.first<cursor);
+  const catalog=historyRanges(env);
+  await init(env.GRAPH);
+  if (catalog.length>1) {
+    const head=await env.GRAPH.prepare("SELECT seq FROM events ORDER BY seq DESC LIMIT 1").first();
+    check(head && head.seq>=catalog.at(-2).last,"Graph history ahead of primary",503);
+  }
+  const ranges=catalog.filter(r=>newer?r.last>cursor:r.first<cursor);
   if (!newer) ranges.reverse();
   const items=[];
   const query=new URLSearchParams(p);
   for (const [i,range] of ranges.entries()) {
-    if (range.db===env.GRAPH) await init(range.db);
+    if (range.db!==env.GRAPH) await checkMirror(env.GRAPH,range);
     query.set("limit",String(limit-items.length));
     const page=await readFeed(range.db,query,viewer,range);
     items.push(...page.items);

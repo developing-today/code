@@ -221,18 +221,20 @@ function mount(button) {
     clear();
     recents.replaceChildren();
     subject.textContent = "";
-    if (location.hash === "#activity") history.replaceState(history.state, "", location.pathname + location.search);
+    if (activityHash()) history.replaceState(history.state, "", location.pathname + location.search);
   };
-  function open() {
-    if (!enabled() || dialog.open) return;
-    feed.value = "recent";
-    room.value = "";
-    room.hidden = true;
-    renderRecents(recents);
-    dialog.showModal();
+  function open(name = "") {
+    if (!enabled()) return;
+    feed.value = name ? "room" : "recent";
+    room.value = name;
+    room.hidden = !name;
+    if (!dialog.open) {
+      renderRecents(recents);
+      dialog.showModal();
+    }
     load();
   }
-  button.onclick = open;
+  button.onclick = () => open();
   button.hidden = false;
   button.setAttribute("aria-controls", dialog.id);
   window.addEventListener("pagehide", () => {
@@ -245,7 +247,13 @@ function mount(button) {
       status.textContent = "Refresh to see the current account’s public activity.";
     }
   });
-  const followHash = () => { if (location.hash === "#activity") open(); };
+  function activityHash() {
+    return /^#activity(?:\/room\/([a-z0-9][a-z0-9_-]{0,47}))?$/.exec(location.hash);
+  }
+  const followHash = () => {
+    const match = activityHash();
+    if (match) open(match[1]);
+  };
   window.addEventListener("hashchange", followHash);
   followHash();
 }

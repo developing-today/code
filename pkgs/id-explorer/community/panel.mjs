@@ -199,7 +199,7 @@ function mount(room) {
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools"});
   tools.append(home,activity,refresh,element("a","Recent activity",{
-    href:"/try/store/#activity",target:"_blank",rel:"noopener noreferrer",
+    href:"/try/store/#activity/room/"+room,target:"_blank",rel:"noopener noreferrer",
   }),login);
   if (!summary.isConnected) panel.append(summary);
   panel.append(element("p",room === "connections" ? "Open a collection to review its ID before importing." : "Anyone can read these posts. Only messages you post here are shared."),
