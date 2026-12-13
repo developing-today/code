@@ -1606,6 +1606,40 @@ mod tests {
     }
 
     #[test]
+    fn capability_audit_is_bound_to_and_persisted_with_bundle_provenance() {
+        let inputs = CapabilityReleaseInputs {
+            requested: BTreeSet::from(["chat.say".to_owned()]),
+            optional: BTreeSet::new(),
+        };
+        let bundle =
+            export_with_capability_release(PAYLOAD.to_vec(), spec("chess", 3), inputs, &alice())
+                .unwrap();
+        let used = id_caps::used_caps::UsedCaps::new(
+            BTreeSet::from(["chat.say".to_owned()]),
+            true,
+            BTreeSet::from(["Main.main".to_owned()]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        let provenance = bundle
+            .provenance_with_capability_scan(&used, [3; 32])
+            .unwrap();
+        let audit = provenance.capability_audit.as_ref().unwrap();
+        assert_eq!(audit["format"], "id.release-capability-audit.v1");
+        assert_eq!(
+            audit["disclosure"]["discovered_used"],
+            serde_json::json!({"state":"certified","caps":["chat.say"]}),
+        );
+        assert_eq!(audit["analyzer_blake3"], "03".repeat(32));
+
+        let event = crate::world::ModuleProvenance::Bundle(provenance.clone());
+        let restored: crate::world::ModuleProvenance =
+            serde_json::from_value(serde_json::to_value(event).unwrap()).unwrap();
+        assert_eq!(restored, crate::world::ModuleProvenance::Bundle(provenance));
+    }
+
+    #[test]
     fn legacy_bundle_without_capability_release_remains_unverified() {
         let bundle = original();
         let decoded = ProgramBundle::decode(&bundle.to_bytes()).unwrap();
