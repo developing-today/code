@@ -281,15 +281,22 @@ async function exercise(page, mf) {
     // A local form must never write to the public room.
     const social = origin+"/try/player/?app=";
     const panel = page.locator("[data-public-room][data-primary]");
-    const publicPosts = [];
+    const publicPosts = [], publicViewers = [];
     page.on("request", req => {
-      if (req.url().startsWith(origin+"/try/graph/api") && req.method()==="POST") publicPosts.push(req.postDataJSON());
+      if (req.url().startsWith(origin+"/try/graph/api") && req.method()==="POST") {
+        publicPosts.push(req.postDataJSON());
+        publicViewers.push(req.headers()["x-id-viewer"]);
+      }
     });
     await page.setViewportSize({width:360,height:800});
     for (const [id,room] of [["irc","chat"],["phpbb","forum"]]) {
       await page.goto(social+id);
       await panel.locator("textarea").waitFor();
-      const local = page.locator("#surface form");
+      const workspace = page.locator("details#local-workspace");
+      assert.equal(await workspace.evaluate(node=>node.open),false);
+      assert.equal(await workspace.locator("#status, #surface, #controls").count(),3);
+      await workspace.getByText("On this device",{exact:true}).click();
+      const local = workspace.locator("#surface form");
       if (room==="forum") await local.locator("[name=title]").fill("Local heading");
       await local.locator(room==="forum" ? "[name=body]" : "[name=text]").fill("Local only");
       await page.locator(".sem-doc-actions button").first().click();
@@ -298,6 +305,31 @@ async function exercise(page, mf) {
       const body = room==="forum" ? "Long message ".repeat(400) : "Public hello";
       if (room==="forum") await panel.locator("input").fill("Weekend project");
       await panel.locator("textarea").fill(body);
+      // Restoring text is local, including title and long messages. Changing
+      // the public destination cannot carry a draft to the wrong room.
+      const initialCount = publicPosts.length;
+      await panel.getByText("Draft saved on this device",{exact:true}).waitFor();
+      await page.reload();
+      await panel.locator("textarea:enabled").waitFor();
+      assert.equal(await panel.locator("textarea").inputValue(),body);
+      if (room==="forum") assert.equal(await panel.locator("input").inputValue(),"Weekend project");
+      await panel.getByRole("button",{name:"Change room"}).click();
+      const dialog = panel.getByRole("dialog");
+      await dialog.getByLabel("Room name").fill("other-room");
+      await Promise.all([
+        page.waitForURL(url=>url.searchParams.get("room")==="other-room"),
+        dialog.getByRole("button",{name:"Open room"}).click(),
+      ]);
+      await panel.getByLabel("Message to everyone in #other-room").waitFor();
+      assert.equal(await panel.locator("textarea").inputValue(),"");
+      if (room==="forum") assert.equal(await panel.locator("input").inputValue(),"");
+      const alias = room==="forum" ? "forums" : "chat";
+      await page.goto(social+alias);
+      await panel.locator("textarea:enabled").waitFor();
+      assert.equal(await panel.locator("textarea").inputValue(),body);
+      if (room==="forum") assert.equal(await panel.locator("input").inputValue(),"Weekend project");
+      assert.equal(publicPosts.length,initialCount);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await panel.locator("button[type=submit]").click();
       await panel.getByText("Posted publicly.").waitFor();
       if (room==="forum") {
@@ -312,6 +344,10 @@ async function exercise(page, mf) {
       await panel.getByText("Reply",{exact:true}).click();
       assert.equal(await panel.locator("textarea").inputValue(),"");
       await panel.locator("textarea").fill("Unfinished reply");
+      await page.reload();
+      await panel.getByText("Reply publicly",{exact:true}).waitFor();
+      assert.equal(await panel.locator("textarea").inputValue(),"Unfinished reply");
+      assert.equal(publicPosts.length,initialCount+1);
       await panel.getByText("Cancel reply").click();
       assert.equal(await panel.locator("textarea").inputValue(),"Unfinished room draft");
       await panel.getByText("Reply",{exact:true}).click();
@@ -332,6 +368,10 @@ async function exercise(page, mf) {
       await panel.locator("textarea:enabled").waitFor();
       assert.equal(await panel.locator("textarea").inputValue(), before.text);
       assert.equal(publicPosts.length, count);
+      await page.reload();
+      await panel.getByText("Delivery unconfirmed. Send again to retry.",{exact:true}).waitFor();
+      assert.equal(await panel.locator("textarea").inputValue(),before.text);
+      assert.equal(publicPosts.length,count);
       const after = await interruptReply(page, panel, "after commit");
       assert.deepEqual(after, before);
       const committed = await replies();
@@ -339,6 +379,10 @@ async function exercise(page, mf) {
       assert.equal(committed.items[0].replyTo, parentId);
       assert.equal(committed.items[0].text, before.text);
       assert.equal(publicPosts.length, count + 1);
+      await page.reload();
+      await panel.getByText("Delivery unconfirmed. Send again to retry.",{exact:true}).waitFor();
+      assert.equal(await panel.locator("textarea").inputValue(),before.text);
+      assert.equal(publicPosts.length,count+1);
       await panel.getByText("Reply publicly").click();
       await panel.getByText("Posted publicly.", {exact:true}).waitFor();
       assert.deepEqual(publicPosts.slice(count), [before,before]);
@@ -365,6 +409,7 @@ async function exercise(page, mf) {
       await page.goto(origin+permalink);
       await panel.getByText("See you there").waitFor();
       assert.equal(await panel.locator("li").first().getAttribute("id"),parentId);
+      assert.equal(await panel.locator("textarea").inputValue(),"");
       assert.equal(await panel.locator("li").count(),2);
       await panel.getByTitle("Go to original message").click();
       assert.ok(await panel.locator("li").first().evaluate(el=>el.matches(":focus")));
@@ -375,6 +420,12 @@ async function exercise(page, mf) {
       console.log("Verified public and local",room);
     }
     assert.equal(publicPosts.length, 6);
+    assert.deepEqual(publicViewers,Array(6).fill(actor.id));
+    for (const app of ["vault","obsidian"]) {
+      await page.goto(social+app+"&room=weekly");
+      await page.locator("body[data-state=ready]").waitFor();
+      assert.equal(await page.locator("[data-public-room] textarea").count(),0);
+    }
 
     // Oracle: inserting an opening deal never publishes the game, moves or
     // room settings. Both social surfaces replay the same first roll.
@@ -426,6 +477,10 @@ async function exercise(page, mf) {
       await room.getByText("Refresh", {exact:true}).click();
       await room.getByText("Sign in at Launchpad to post").waitFor();
       await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
+      assert.equal(await room.locator("textarea").isVisible(),false);
+      assert.equal(await room.getByRole("button",{name:"Reply",exact:true}).count(),0);
+      await room.getByText("Read full message").click();
+      await room.getByText("Weekend project").waitFor();
       assert.equal(await room.locator("textarea").inputValue(), "");
       assert.equal(await room.locator("input").inputValue(), "");
       await page.bringToFront();
