@@ -78,6 +78,46 @@ async function graphPage(mf, params) {
   return response.json();
 }
 
+// Local GIS stand-in. Only tests can invoke the returned callback, and the
+// malformed credential never reaches Google's key service.
+const provider = "https://accounts.google.com/gsi/";
+async function fakeGoogle(page) {
+  await page.route(provider+"client", route=>route.fulfill({
+    contentType:"text/javascript",
+    body:`window.google = {accounts:{id:{
+      initialize(options) { window.mockGoogle = options; },
+      renderButton(container) {
+        const frame = document.createElement("iframe");
+        frame.src = "${provider}button";
+        container.append(frame);
+      }
+    }}};`,
+  }));
+  await page.route(provider+"button",route=>route.fulfill({contentType:"text/html",body:"Continue with Google"}));
+}
+
+async function androidBrowser(browser) {
+  const context = await browser.newContext({ignoreHTTPSErrors:true, viewport:{width:360,height:800}});
+  try {
+    const tab = await context.newPage();
+    await tab.clock.install();
+    await fakeGoogle(tab);
+    const ticket = "c".repeat(64);
+    await tab.goto(home+"?android="+ticket);
+    await tab.locator("#google iframe").waitFor();
+    const first = await tab.evaluate(()=>window.mockGoogle.nonce);
+    await tab.clock.fastForward(181000);
+    await tab.locator("#google").getByText(/expired/).waitFor();
+    assert.equal(await tab.locator("#google iframe").count(),0);
+    await tab.getByRole("button",{name:"Retry Google sign-in"}).click();
+    await tab.locator("#google iframe").waitFor();
+    assert.notEqual(await tab.evaluate(()=>window.mockGoogle.nonce),first);
+    assert.equal(new URL(tab.url()).search,"?android="+ticket);
+    assert.ok(await tab.locator("#modal").evaluate(el=>el.scrollWidth <= el.clientWidth));
+    console.log("Verified expired browser challenge is replaced without losing the Android request");
+  } finally { await context.close(); }
+}
+
 async function exercise(page, mf) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
@@ -118,9 +158,11 @@ async function exercise(page, mf) {
     assert.ok([401,403].includes(denied.status), "Guest publication must be refused");
     await denied.text();
 
+    await fakeGoogle(page);
     await page.goto(home);
     await page.locator("#title").waitFor();
     await signedIn(false);
+    assert.equal(await page.locator('script[src*="accounts.google.com"]').count(),0);
     // The local table tool has no public composer or injected room client.
     const workshop = await mf.dispatchFetch(origin+"/try/tables/");
     assert.equal(workshop.status,200);
@@ -141,32 +183,28 @@ async function exercise(page, mf) {
     await loginLink.waitFor();
     const signIn = new URL(await loginLink.getAttribute("href"),origin);
     assert.equal(signIn.pathname,"/try/store/");
+    // A requested sign-in dialog shows the provider's real button directly.
+    // Its iframe receives only the authorized origin, never a Launchpad path.
+    const buttonLoad = page.waitForResponse(provider+"button");
     const signInResponse = await page.goto(signIn.href);
     assert.match(await signInResponse.headerValue("content-security-policy"), /img-src [^;]*data:/);
-    // The client library loads only on demand. A configured Worker must
-    // advertise the Google option without changing passkey sign-in.
-    await page.locator("#google").waitFor();
-    assert.equal(await page.locator('script[src*="accounts.google.com"]').count(),0);
-    // Browser oracle: a dynamically created GIS button receives only the
-    // authorized origin. No network connection or real Google account.
-    const provider = "https://accounts.google.com/gsi/";
-    await page.route(provider+"client", route=>route.fulfill({
-      contentType:"text/javascript",
-      body:`window.google = {accounts:{id:{
-        initialize() {},
-        renderButton(container) {
-          const frame = document.createElement("iframe");
-          frame.src = "${provider}button";
-          container.append(frame);
-        }
-      }}};`,
-    }));
-    await page.route(provider+"button", route=>route.fulfill({contentType:"text/html",body:"Sign in"}));
-    const buttonLoad = page.waitForResponse(provider+"button");
-    await page.click("#google");
     const buttonRequest = (await buttonLoad).request();
-    assert.equal(await buttonRequest.headerValue("referer"), origin+"/");
-    console.log("Verified Google button receives only the Launchpad origin");
+    assert.equal(await buttonRequest.headerValue("referer"),origin+"/");
+    await page.locator("#google iframe").waitFor();
+    assert.equal(await page.locator("#google > button").count(),0);
+    const nonce = await page.evaluate(()=>window.mockGoogle.nonce);
+    assert.match(nonce,/^[0-9a-f]{64}$/);
+    // The real Worker rejects the malformed credential. A retry must get a
+    // new nonce. A passkey must still work in the same dialog.
+    await page.evaluate(()=>window.mockGoogle.callback({credential:"not-a-token"}));
+    const retry = page.getByRole("button",{name:"Retry Google sign-in"});
+    await retry.waitFor();
+    assert.deepEqual(errors.splice(0),["/try/store/auth 401"]);
+    assert.equal((await catalog()).actor.guest,true);
+    await retry.click();
+    await page.locator("#google iframe").waitFor();
+    assert.notEqual(await page.evaluate(()=>window.mockGoogle.nonce),nonce);
+    console.log("Verified on-demand Google button, origin and fresh retry after failure");
     await page.click("#register");
     await signedIn(true);
     const {actor, namespaces, maxPackageBytes} = await catalog();
@@ -660,6 +698,7 @@ async function exercise(page, mf) {
     await page.click("#link-id");
     await page.click("#login");
     await page.getByText("2 · Prove your other ID").waitFor();
+    await page.locator("#google > button").waitFor(); // Do not consume the linking approval.
     await page.click("#register");
     await page.locator("#confirm-link").waitFor();
     assert.equal((await catalog()).actor.id,actor.id);
@@ -704,6 +743,7 @@ try {
     args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
   });
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  await androidBrowser(browser);
   await exercise(await context.newPage(), mf);
 } finally {
   await browser?.close();

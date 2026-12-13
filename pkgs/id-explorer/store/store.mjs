@@ -1240,7 +1240,7 @@ async function start() {
     $("#account").onclick = ()=>data.actor.guest ? accountDialog() : signOut().catch(report);
     if (data.actor.guest) {
       $("#copy").hidden = true;
-      $("#identity").textContent = "Guest · Sign in to publish";
+      $("#identity").textContent = "Guest · Sign in to sync or publish";
     }
   }
   if (data.actor.admin && hasCommunity) {
@@ -1297,7 +1297,7 @@ async function start() {
       // browse() canonicalizes the URL to a listing. Preserve only this
       // public request ID across the reload following a fresh sign-in.
       history.replaceState(null,"",location.pathname+"?android="+params.get("android"));
-      accountDialog();
+      accountDialog({androidApproval:true});
     }
     else approveAndroid(params.get("android"),data.actor.id);
   } else if (accounts && params.get("account")==="1") {

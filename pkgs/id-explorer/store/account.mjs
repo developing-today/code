@@ -1,5 +1,5 @@
-// No private keys enter this page. A passkey stays with its authenticator.
-// Existing Ed25519 identities can instead sign the short-lived challenge separately.
+// Browser passkeys stay with their authenticator. The Android device option
+// keeps its non-extractable signing key in the app's WebView storage.
 async function auth(command) {
   const res = await fetch("./auth",{method:"POST",referrerPolicy:"same-origin",
     headers:{"content-type":"application/json"},body:JSON.stringify(command)});
@@ -7,9 +7,9 @@ async function auth(command) {
   if (!res.ok) throw new Error(value.error || "Could not sign in.");
   return value;
 }
-export function accountDialog() { proof(); }
+export function accountDialog({androidApproval=false}={}) { proof(undefined,undefined,undefined,androidApproval); }
 
-function proof(step,owner,approval) {
+function proof(step,owner,approval,androidApproval=false) {
   const modal = document.querySelector("#modal"), box = document.querySelector("#form");
   box.innerHTML = '<h2>Sign in to publish</h2><p>Keep your publisher ID by signing in with the same passkey on your next visit.</p>'+
     '<div class="actions"><button id="login" class="primary">Use a passkey</button><button id="register">Create a publisher ID</button></div>'+
@@ -20,6 +20,13 @@ function proof(step,owner,approval) {
     '<button id="confirm-key">Verify ID</button></div></details><p role="alert" id="form-error"></p>';
   const $ = selector=>box.querySelector(selector);
   const start = op=>auth({op,step,owner,approval});
+  if (androidApproval) {
+    $("h2").textContent = "Sign in to connect Android";
+    $("p").textContent = "Choose your Launchpad ID. Then enter the code shown in the app and approve the connection.";
+  } else if (!step && location.pathname==="/try/store/") {
+    $("h2").textContent = "Sign in to Launchpad";
+    $("p").textContent = "Use the same sign-in method to return to your messages, library and published apps.";
+  }
   if (step) {
     $("h2").textContent = step==="verify" ? "1 · Confirm your signed-in ID" : "2 · Prove your other ID";
     $("p").textContent = step==="verify"
@@ -28,14 +35,19 @@ function proof(step,owner,approval) {
     $("p").style.overflowWrap = "anywhere";
     $("#register").hidden = step==="verify";
   }
-  let current;
+  let current, pending=false;
   const run = fn=>async e=>{
+    if (pending) return;
     const button = e.currentTarget;
-    button.disabled = true;
-    $("#form-error").textContent = "";
+    const error = $("#form-error");
+    pending = button.disabled = true;
+    error.textContent = "";
     try { await fn(); }
-    catch (err) { $("#form-error").textContent = err.message || "Please try again."; }
-    finally { button.disabled = false; }
+    catch (err) {
+      error.textContent = err instanceof TypeError ? "Could not reach Launchpad. Check your connection and try again."
+        : err.message || "Please try again.";
+    }
+    finally { pending = button.disabled = false; }
   };
   async function finish(ticket,response) {
     const result = await auth({op:"finish",ticket,response});
@@ -64,35 +76,97 @@ function proof(step,owner,approval) {
     id:$("#pub").value.trim().toLowerCase().replace(/^u-/,""),
     signature:$("#sig").value.trim().toLowerCase(),
   }));
-  const google = document.createElement("button");
-  google.textContent = "Use Google";
-  google.id = "google";
-  const mount = document.createElement("div");
-  const error = $("#form-error"), choices = $(".actions");
+  const choices = $(".actions");
   if (/IDLaunchpadAndroid\//.test(navigator.userAgent)) {
     choices.replaceChildren();
+    // Retain the same browser approval flow for Google or a passkey. A
+    // separate device ID is created locally only after an explicit tap.
+    const begin = document.createElement("button");
     if (!step) {
       $("h2").textContent = "Sign in to Launchpad";
-      $("p").textContent = "Use your browser to verify your ID, then come back to the app.";
-      const begin = document.createElement("button");
+      $("p").textContent = "Use an ID saved in this app or connect an existing browser account.";
       begin.textContent = "Google, passkey or browser ID";
       begin.id = "android-begin";
-      begin.className = "primary";
-      begin.onclick = run(async ()=>pair(await auth({op:"android-start"})));
+      begin.onclick = run(async ()=>{
+        const request = await auth({op:"android-start"});
+        if (begin.isConnected && modal.open) pair(request);
+      });
       choices.append(begin);
-    } else {
-      $("p").textContent += " Use Browser in the toolbar to link a Google ID or passkey.";
     }
-  } else auth({op:"methods"}).then(methods=>{
-    if (!methods.google || !choices.isConnected) return;
-    choices.append(google);
-    choices.after(mount);
-    google.onclick = run(async ()=>{
-      const {renderGoogle} = await import("/try/store/google.mjs");
-      const {ticket,options} = await start("google");
-      await renderGoogle(mount,options,credential=>finish(ticket,{id:credential}),err=>{error.textContent=err.message;});
+    const device=document.createElement("button"), note=document.createElement("p");
+    device.id="device-id";
+    device.className="primary";
+    device.textContent="Checking this device…";
+    device.disabled=true;
+    note.id="device-info";
+    device.setAttribute("aria-describedby",note.id);
+    choices.prepend(device);
+    choices.after(note);
+    const active=()=>device.isConnected && modal.open;
+    import("/try/store/device-id.mjs").then(async provider=>{
+      let id=await provider.deviceID();
+      if (!active()) return;
+      if (step && (!id || (step==="verify") !== (owner==="u-"+id))) {
+        device.remove();
+        note.textContent = step==="verify"
+          ? "To verify a Google ID or passkey, open Linked IDs in your browser."
+          : "Sign with a different ID below.";
+        return;
+      }
+      const describe=()=>{
+        device.textContent=id ? (step ? "Confirm" : "Sign in")+" with device ID · "+id.slice(-8)
+          : "Create a device ID";
+        note.textContent=(id ? "Your device ID stays in this app after sign-out. " :
+          "A new device ID is separate from your Google or browser account. ")+
+          "Anyone who can open this app can use it. Uninstalling or clearing app data can permanently remove access.";
+      };
+      describe();
+      device.disabled=false;
+      device.onclick=run(async ()=>{
+        begin.disabled=true;
+        try {
+          if (!id) {
+            id=await provider.createDeviceID();
+            describe();
+          }
+          if (!active()) return;
+          const {ticket,options}=await start("key");
+          const response=await provider.deviceResponse(id,options.challenge,step,owner);
+          if (active()) await finish(ticket,response);
+        } finally { begin.disabled=false; }
+      });
+    }).catch(()=>{
+      if (!active()) return;
+      note.textContent="Device sign-in is unavailable. Check your connection and storage, or use an existing ID.";
+      if (step) device.remove();
+      else {
+        device.textContent="Retry device sign-in";
+        device.disabled=false;
+        device.onclick=()=>location.replace("/try/store/?account=1");
+      }
     });
-  }).catch(()=>{}); // Passkeys and independent signers still work.
+  } else {
+    const mount=document.createElement("div");
+    mount.id="google";
+    choices.before(mount);
+    const connect=async()=>{
+      try {
+        const methods=await auth({op:"methods"});
+        if (!mount.isConnected || !modal.open) return;
+        if (!methods.google) { mount.remove(); return; }
+        const {mountGoogle}=await import("/try/store/google.mjs");
+        if (mount.isConnected && modal.open)
+          await mountGoogle(mount,methods,()=>start("google"),finish,step,()=>proof("verify",owner));
+      } catch {
+        if (!mount.isConnected || !modal.open) return;
+        const retry=document.createElement("button");
+        retry.textContent="Retry Google sign-in";
+        retry.onclick=connect;
+        mount.replaceChildren(retry);
+      }
+    };
+    connect();
+  }
   if (!modal.open) modal.showModal();
 }
 export async function signOut() {
