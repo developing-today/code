@@ -160,3 +160,60 @@ describe("browser tilt activation", () => {
     expect(await unsupported.activate()).toEqual({ status: "unavailable" });
   });
 });
+
+
+describe("optional browser motion delivery cadence", () => {
+  it("drops bursts without hiding invalid samples or carrying cadence across restarts", async () => {
+    const listeners = new Set<(event: BrowserMotionEvent) => void>();
+    let now = 1_000;
+    let resets = 0;
+    const provider = createBrowserTiltProvider({
+      addMotionListener: (listener) => listeners.add(listener),
+      removeMotionListener: (listener) => listeners.delete(listener),
+      now: () => now,
+      permission: async () => "granted",
+      minSampleIntervalUs: 10_000,
+    });
+    const collected: number[] = [];
+    provider.subscribe((sample) => collected.push(sample.elapsedSinceActivationUs));
+    provider.subscribeDiscontinuity(() => { resets++; });
+    const emit = (time: number, gamma: number | null = 0) => {
+      now = time;
+      for (const listener of listeners) listener({ rotationRate: { alpha: 0, beta: 0, gamma } });
+    };
+
+    expect(await provider.activate()).toEqual({ status: "active" });
+    emit(1_000);
+    emit(1_001);
+    emit(1_002, null);
+    emit(1_009);
+    emit(1_010);
+    emit(1_015);
+    expect(collected).toEqual([0, 10_000]);
+    expect(resets).toBe(1);
+    emit(1_012); // moves backwards relative to an observed, suppressed sample
+    expect(resets).toBe(2);
+    expect(collected).toEqual([0, 10_000]);
+    emit(1_013);
+    expect(collected).toEqual([0, 10_000, 13_000]);
+
+    provider.stop();
+    expect(listeners.size).toBe(0);
+    expect(await provider.activate()).toEqual({ status: "active" });
+    emit(1_013);
+    expect(collected).toEqual([0, 10_000, 13_000, 0]);
+    provider.stop();
+  });
+
+  it("rejects invalid cadence before activating the provider", () => {
+    for (const spacing of [0, -1, 1.5, Infinity, NaN]) {
+      expect(() => createBrowserTiltProvider({
+        addMotionListener: () => { throw new Error("unexpected activation"); },
+        removeMotionListener: () => undefined,
+        now: () => 0,
+        permission: async () => "granted",
+        minSampleIntervalUs: spacing,
+      })).toThrow(RangeError);
+    }
+  });
+});
