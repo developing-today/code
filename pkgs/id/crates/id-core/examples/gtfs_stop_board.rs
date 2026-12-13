@@ -6,6 +6,7 @@
 //! Insert --output FILE after --html (if present) to write a new board without replacing a file.
 //! The JSON file is {"format":"id.gtfs-stop-favorite.v1","stop_id":"S1","agency_timezone":"America/Chicago"}.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs::File;
@@ -198,17 +199,27 @@ fn stop_search(data: &[u8], query: &str) -> Result<serde_json::Value, Box<dyn Er
         return Err(invalid("stop search requires 1–128 UTF-8 bytes of text").into());
     }
     let key = query.to_lowercase();
-    let mut matches: Vec<_> = parse_gtfs_stops(data, LIMITS)?.into_iter().filter_map(|stop| {
+    // The parser validates all rows and rejects duplicate exact IDs. Keep
+    // only the best displayed matches, while counting all matches.
+    let mut best = BTreeMap::new();
+    let mut count = 0;
+    for stop in parse_gtfs_stops(data, LIMITS)? {
         let name = stop.name.to_lowercase();
         let id = stop.id.to_lowercase();
         let rank = if id == key { 0 } else if name == key { 1 }
-            else if id.contains(&key) || name.contains(&key) { 2 } else { return None };
-        Some((rank, stop))
-    }).collect();
-    matches.sort_unstable_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
-    let count = matches.len();
-    let stops: Vec<_> = matches.into_iter().take(STOP_RESULT_LIMIT).map(|(_, stop)| {
-        json!({ "stop_id": stop.id, "stop_name": stop.name })
+            else if id.contains(&key) || name.contains(&key) { 2 } else { continue };
+        count += 1;
+        let candidate = (rank, stop.id);
+        if best.len() == STOP_RESULT_LIMIT {
+            if best.last_key_value().is_some_and(|(last, _)| &candidate >= last) {
+                continue;
+            }
+            best.pop_last();
+        }
+        best.insert(candidate, stop.name);
+    }
+    let stops: Vec<_> = best.into_iter().map(|((_, id), name)| {
+        json!({ "stop_id": id, "stop_name": name })
     }).collect();
     Ok(json!({ "kind": "stop_directory", "match_count": count, "truncated": count > stops.len(), "stops": stops }))
 }
@@ -420,6 +431,26 @@ mod tests {
         let north = stop_search(data.as_bytes(), "north").unwrap();
         assert_eq!(north["stops"][0]["stop_name"], "Depot, North");
         assert_eq!(stop_search(data.as_bytes(), "missing").unwrap()["match_count"], 0);
+    }
+
+    #[test]
+    fn stop_directory_retains_late_high_ranks_without_losing_total_matches() {
+        let mut data = String::from("stop_id,stop_name\n");
+        for i in (0..1_980).rev() {
+            writeln!(data, "part-{i:04},Depot South").unwrap();
+        }
+        data.push_str("name-match,Depot\nDEPOT,North Terminal\n");
+        let report = stop_search(data.as_bytes(), "depot").unwrap();
+        assert_eq!(report["match_count"], 1_982);
+        assert_eq!(report["truncated"], true);
+        let actual: Vec<_> = report["stops"].as_array().unwrap().iter()
+            .map(|row| row["stop_id"].as_str().unwrap().to_owned()).collect();
+        let expected: Vec<_> = ["DEPOT".to_owned(), "name-match".to_owned()]
+            .into_iter().chain((0..18).map(|i| format!("part-{i:04}"))).collect();
+        assert_eq!(actual, expected);
+
+        data.push_str("part-0000,Depot duplicate\n");
+        assert!(stop_search(data.as_bytes(), "depot").is_err());
     }
 
     #[test]
