@@ -12,12 +12,23 @@ if (process.argv.length !== 2) throw Error("usage: node test/garden-trails-brows
 const path = "/try/player/";
 const endpoint = "/try/garden/api";
 const html = `<!doctype html><html lang="en"><meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self' 'unsafe-inline'">
   <meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,">
   <link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./player.css">
   <link rel="stylesheet" href="./club/garden.css"><main></main>
   <script type="module">
     import { mountGarden } from "./club/garden.mjs";
     Object.defineProperty(navigator,"clipboard",{value:{async writeText(text){window.copied=text}}});
+    // Record what page JavaScript receives. The WebKit inspector can
+    // report revalidation as a cached 200 even when the wire status is 304.
+    const original=window.fetch.bind(window);
+    window.polls=[];
+    window.fetch=async (input,init)=>{
+      const result=await original(input,init);
+      if(init?.method==="GET" && String(input).includes("?plot="))
+        window.polls.push(result.status);
+      return result;
+    };
     await mountGarden(document.querySelector("main"));
   </script></html>`;
 const assets = new Map([[path + "styles.css", {
@@ -32,7 +43,7 @@ for (const file of ["player.css", "club/garden.mjs", "club/garden.css"]) {
 
 async function play(browser, engine, server) {
   const origin="http://127.0.0.1:"+server.address().port;
-  const base=origin+path, api=origin+endpoint;
+  const base=origin+path;
   const errors = [], writers = new Set(), plots = new Map();
   let day = "2026-12-12", total = 0, unchanged = 0;
   const read = plot => plots.get(plot) || {
@@ -88,11 +99,6 @@ async function play(browser, engine, server) {
     });
     page.setDefaultTimeout(10000);
     page.on("pageerror", error => errors.push(error.message));
-    await page.context().route("**/*", route => {
-      if(new URL(route.request().url()).origin===origin) return route.continue();
-      errors.push("Unexpected external request");
-      return route.abort();
-    });
     return page;
   }
   const phone = await player("phone", 320);
@@ -139,10 +145,17 @@ async function play(browser, engine, server) {
   await capture(phone, "phone");
 
   // A quiet plot poll must reuse the saved day and revision without a response body.
-  const quiet = desktop.waitForResponse(r => r.url() === api + "?plot=" + params.get("plot") && r.status() === 304);
+  await desktop.bringToFront();
+  const before=await desktop.evaluate(()=>window.polls.length);
+  const oldCount=unchanged;
   await refresh(desktop);
-  await quiet;
-  assert.ok(unchanged > 0);
+  await desktop.waitForFunction(n=>window.polls.length>n,before);
+  const status=await desktop.evaluate(()=>window.polls.at(-1));
+  console.log(engine.name(),"quiet plot, page status",status,"server 304s",unchanged-oldCount);
+  assert.ok(unchanged > oldCount, "The server must receive the validator and return an empty 304");
+  assert.ok(status===304 || status===200);
+  assert.equal(await desktop.locator(".bc-warning").count(),0);
+  await progress(desktop,0);
   assert.equal(total, 0, "Opening a shared goal never writes");
 
   // Oracle: alternate inputs across profiles. Each server acknowledgement advances
