@@ -79,6 +79,7 @@ pub mod flow;
 pub mod heap_queue;
 pub mod identities;
 pub mod jwks_verify;
+pub mod jws_b64;
 pub mod merge;
 pub mod openmetrics;
 pub mod otel_batch;
