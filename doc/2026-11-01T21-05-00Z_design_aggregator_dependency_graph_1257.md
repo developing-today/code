@@ -93,10 +93,13 @@ ranked number "open downstream items" (not "will be freed").
 Order by descending distinct-item count, then descending sum of known effort
 weights for those items (continue to report unsized items separately), then
 canonical ref for a stable tie. Show the contributing items so a person can
-inspect the number. Closed/merged items do not contribute. An unknown external
-blocker remains eligible as a referenced node but is visibly marked unknown;
-it is not counted as resolved. The ranking is per epic and computed from the
-same snapshot as the graph.
+inspect the number. An item is open downstream work only when it is not done
+under the shared epic completion rule: GitHub state is `closed` or `merged`,
+or the trimmed Project Status is `Done`. Thus a GitHub-open item marked Done
+contributes neither downstream count, effort, nor contributor links; a known
+Done blocker ends ancestry as resolved. An external ref absent from the pool
+remains unknown/unresolved and eligible as a referenced blocker. The ranking
+is per epic and computed from the same snapshot as the graph.
 
 Why this choice: the existing longest chain is valuable structural context
 and already exists, but two blockers on equally long chains can expose very
@@ -183,3 +186,5 @@ back here:
 
 - 2026-11-01: initial proposed design from the #1257 acceptance questions and
   current-main evidence. No implementation is included in this note.
+- 2026-12-13: clarified that downstream-open ranking uses the shared epic
+  completion rule, including Project Status `Done`.
