@@ -83,6 +83,74 @@ describe("live source usage(): fleet-feed snapshot history", () => {
     }
   });
 
+  test("background ingestion survives feed replacement with two pending batches", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pm-usage-batches-"));
+    const feedFile = join(dir, "fleet-feed.json");
+    const pendingDir = `${feedFile}.snapshot-batches`;
+    const snapshotsDir = join(dir, "snapshots");
+    const timeA = new Date(Date.now() - 1000).toISOString();
+    const timeB = new Date().toISOString();
+    const recordA = snapshotRecord(timeA);
+    const recordB = { ...snapshotRecord(timeB), value: 2200 };
+    try {
+      await mkdir(pendingDir, { recursive: true });
+      await writeFile(join(pendingDir, "batch-a.json"), JSON.stringify([recordA]));
+      await writeFile(feedFile, feedWith(timeB, recordB));
+      await writeFile(join(pendingDir, "batch-b.json"), JSON.stringify([recordB]));
+      // The replace-only feed now exposes B; A survives in the durable batch queue.
+      const source = liveSource(liveConfig(dir, feedFile, snapshotsDir));
+      expect(await source.ingestSnapshots?.()).toBe(2);
+      expect(await new SnapshotStore(snapshotsDir).byService()).toMatchObject({ turso: [recordA, recordB] });
+      expect(await readdir(pendingDir)).toEqual([]);
+      expect(await source.ingestSnapshots?.()).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("failed snapshot append keeps pending batches for the next tick", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pm-usage-retry-"));
+    const feedFile = join(dir, "fleet-feed.json");
+    const pendingDir = `${feedFile}.snapshot-batches`;
+    const nowIso = new Date().toISOString();
+    const record = snapshotRecord(nowIso);
+    let failNextAppend = true;
+    const stored: typeof record[] = [];
+    const remote = {
+      readAll: async () => stored,
+      append: async (records: readonly typeof record[]) => {
+        if (failNextAppend) {
+          failNextAppend = false;
+          throw new Error("temporary snapshot store outage");
+        }
+        const seen = new Set(stored.map((row) => `${row.ts}|${row.serviceId}|${row.metricId}`));
+        let inserted = 0;
+        for (const row of records) {
+          const key = `${row.ts}|${row.serviceId}|${row.metricId}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            stored.push(row);
+            inserted += 1;
+          }
+        }
+        return inserted;
+      },
+    };
+    try {
+      await mkdir(pendingDir, { recursive: true });
+      await writeFile(join(pendingDir, "batch.json"), JSON.stringify([record]));
+      await writeFile(feedFile, feedWith(nowIso, record));
+      const source = liveSource(liveConfig(dir, feedFile, join(dir, "snapshots")), { snapshotRemote: remote });
+      expect(await source.ingestSnapshots?.()).toBe(0);
+      expect(await readdir(pendingDir)).toEqual(["batch.json"]);
+      expect(await source.ingestSnapshots?.()).toBe(1);
+      expect(stored).toEqual([record]);
+      expect(await readdir(pendingDir)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("background ingestion lands feed records idempotently", async () => {
     const dir = await mkdtemp(join(tmpdir(), "pm-usage-ingest-"));
     const feedFile = join(dir, "fleet-feed.json");
