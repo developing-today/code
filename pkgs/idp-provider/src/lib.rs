@@ -84,6 +84,7 @@ pub mod saml;
 pub mod session;
 pub mod signing;
 pub mod upstream;
+pub mod vecdeque_ring;
 pub mod verify;
 
 use audit::AuditLog;
