@@ -1005,6 +1005,121 @@ impl std::fmt::Debug for WorldInstance {
     }
 }
 
+/// Why a live guest could not be hibernated. The refused instance is kept
+/// inside [`HibernationRefusal`] so the caller can continue serving it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HibernationRefusalReason {
+    /// Only the explicitly pooled profile releases a reusable slot.
+    NotPooledHub,
+    /// Failed guests cannot safely yield their current state.
+    Poisoned,
+    /// The guest did not export both `plaza_snapshot` and `plaza_restore`.
+    NoSnapshotRestore,
+    /// A guest call still owns its turn permit.
+    GuestCallInProgress,
+    /// Snapshot execution failed; the original instance is returned.
+    SnapshotFailed(String),
+    /// Temporary red-test implementation; removed when hibernation is wired.
+    NotImplemented,
+}
+
+impl std::fmt::Display for HibernationRefusalReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotPooledHub => f.write_str("hibernation requires PooledHubV1"),
+            Self::Poisoned => f.write_str("poisoned guest cannot be hibernated"),
+            Self::NoSnapshotRestore => {
+                f.write_str("guest must export both plaza_snapshot and plaza_restore")
+            }
+            Self::GuestCallInProgress => f.write_str("guest call is still in progress"),
+            Self::SnapshotFailed(reason) => write!(f, "guest snapshot failed: {reason}"),
+            Self::NotImplemented => f.write_str("pooled hibernation is not implemented"),
+        }
+    }
+}
+
+/// A hibernation refusal that retains the original live instance.
+pub struct HibernationRefusal {
+    world: WorldInstance,
+    reason: HibernationRefusalReason,
+}
+
+impl std::fmt::Debug for HibernationRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HibernationRefusal")
+            .field("reason", &self.reason)
+            .finish_non_exhaustive()
+    }
+}
+
+impl HibernationRefusal {
+    /// The refusal reason.
+    pub const fn reason(&self) -> &HibernationRefusalReason {
+        &self.reason
+    }
+
+    /// Recover the active world without losing its store or state.
+    pub fn into_world(self) -> WorldInstance {
+        self.world
+    }
+}
+
+/// Guest and accounting state with no live Wasmtime `Store` or linear memory.
+/// It is an in-memory turn-boundary value, not a durable journal checkpoint.
+#[must_use = "a hibernated world must be retained to wake it later"]
+pub struct HibernatedWorld {
+    runner: Sandbox,
+    seed: u64,
+    snapshot: Vec<u8>,
+    metrics: CallMetrics,
+    fuel_rate: Option<id_caps::account_quota::FuelRateBudget>,
+    #[cfg(test)]
+    fuel_now: Option<std::time::Instant>,
+    burn_budget: std::sync::Arc<crate::guest_burn::GuestBurnBudget>,
+    charge_key: String,
+    charge_config: crate::account_charge::WorldChargeConfig,
+    account_registry: Option<std::sync::Arc<crate::account_charge::WorldAccountRegistry>>,
+    creator_account: Option<String>,
+    caller_account: Option<String>,
+}
+
+impl std::fmt::Debug for HibernatedWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HibernatedWorld")
+            .field("profile", &self.runner.runtime_profile())
+            .field("snapshot_bytes", &self.snapshot.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A failed wake retains the snapshot payload so the caller can retry or
+/// report the failure without losing the hibernated world.
+pub struct HibernationWakeFailure {
+    hibernated: HibernatedWorld,
+    reason: String,
+}
+
+impl std::fmt::Debug for HibernationWakeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HibernationWakeFailure")
+            .field("reason", &self.reason)
+            .field("hibernated", &self.hibernated)
+            .finish()
+    }
+}
+
+impl HibernationWakeFailure {
+    /// Why the active pooled slot could not be reacquired/restored.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    /// Recover the snapshot for a later retry.
+    pub fn into_hibernated(self) -> HibernatedWorld {
+        self.hibernated
+    }
+}
+
 /// Fuel the store has spent since it was last set to `limit`. A call that
 /// exhausted its fuel leaves the store at zero, which reads as the full limit.
 fn fuel_spent(store: &Store<StoreLimits>, limit: u64) -> u64 {
@@ -1439,6 +1554,15 @@ impl WorldInstance {
             )
         })?;
         self.read_output(output_ptr)
+    }
+
+    /// Snapshot this instance and release its pooled Wasmtime store at a
+    /// turn boundary. Refusal returns the still-owned live instance.
+    pub fn try_hibernate(self) -> std::result::Result<HibernatedWorld, HibernationRefusal> {
+        Err(HibernationRefusal {
+            world: self,
+            reason: HibernationRefusalReason::NotImplemented,
+        })
     }
 
     /// The guest's serialized model, or `None` if it exports no
@@ -2109,6 +2233,40 @@ mod tests {
             .unwrap();
         assert_eq!(tail, [0; 32]);
         drop(second);
+    }
+
+    #[test]
+    fn pooled_hibernation_releases_slot_then_wakes_with_byte_identical_view() {
+        let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 1).unwrap();
+        let wasm = wat::parse_str(JOURNAL_GUEST).unwrap();
+        let module = Module::new(&engine, &wasm).unwrap();
+        let runner = Sandbox {
+            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
+            module,
+            engine,
+            limits: SandboxLimits::default(),
+            profile: RuntimeProfile::PooledHubV1,
+        };
+
+        let mut live = runner.instantiate(7).unwrap();
+        live.update(1, &[7]).unwrap();
+        let expected_view = live.view().unwrap();
+        let hibernated = live.try_hibernate().unwrap();
+
+        // Oracle: the one resident Wasmtime slot is available while this
+        // guest is asleep, and wake cannot lose the snapshot if the slot is
+        // temporarily occupied.
+        let occupant = runner.instantiate(9).unwrap();
+        assert_eq!(occupant.view().unwrap(), 0_u32.to_le_bytes());
+        let failure = hibernated.wake().unwrap_err();
+        let hibernated = failure.into_hibernated();
+        drop(occupant);
+
+        let mut resumed = hibernated.wake().unwrap();
+        assert_eq!(resumed.view().unwrap(), expected_view);
+        assert_eq!(resumed.metrics().get(GuestCall::Update).calls, 1);
+        assert_eq!(resumed.metrics().get(GuestCall::Snapshot).calls, 1);
+        assert_eq!(resumed.metrics().get(GuestCall::Restore).calls, 1);
     }
 
     #[test]
