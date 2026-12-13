@@ -7,8 +7,9 @@ import { DatabaseSync } from "node:sqlite";
 import { Realm } from "../../id-explorer/src/realms.mjs";
 
 const boundaryOnly = process.argv[2] === "--boundaries";
-if (process.argv.length !== (boundaryOnly ? 3 : 2)) {
-  throw new Error("usage: node benches/loomdeep-neighbors.mjs [--boundaries]");
+const progressOnly = process.argv[2] === "--progress-comparison";
+if (process.argv.length !== (boundaryOnly || progressOnly ? 3 : 2)) {
+  throw new Error("usage: node benches/loomdeep-neighbors.mjs [--boundaries|--progress-comparison]");
 }
 const wasm = new WebAssembly.Module(readFileSync(new URL("../apps/loomdeep/realm/realm.wasm", import.meta.url)));
 const actor = i => "u-" + i.toString(16).padStart(64, "0");
@@ -38,7 +39,7 @@ function open(world) {
 // Run both populations on the same four worlds with fresh databases.
 // The number of occupied seats determines the tick budget. The world
 // capacity determines the version stride, including in a half-full world.
-for (const owners of boundaryOnly ? [] : [256, 512]) {
+for (const owners of boundaryOnly || progressOnly ? [] : [256, 512]) {
   const rooms = [17, 18, 19, 20].map(open);
   try {
     await exercise(rooms, owners);
@@ -254,4 +255,83 @@ async function checkBoundary(room, due) {
   assert.equal(room.writes(), 257 + catchupWrites);
   assert.equal(room.raw(), committed);
   console.log("RECOVERY_BOUNDARY_OK=" + due + " catchupWrites=" + catchupWrites + " acceptedOrderWrites=1");
+}
+
+// Opt-in clients must use less bandwidth without a different clock,
+// durable result or first opportunity to issue an order. One progress
+// response is lost after commit; its next request must get a full frame.
+if (progressOnly) {
+  const fullRoom = open(17);
+  const progressRoom = open(17);
+  try {
+    const full = await measureProgress(fullRoom, false);
+    const compact = await measureProgress(progressRoom, true);
+    assert.deepEqual(compact.frame, full.frame);
+    assert.deepEqual(compact.durable, full.durable);
+    assert.deepEqual(full.statuses, [200, 200, 200, 200, 200]);
+    assert.deepEqual(compact.statuses, [200, 202, 200, 202, 200]);
+    assert.equal(full.writes, 262);
+    assert.equal(compact.writes, full.writes);
+    assert.ok(compact.bytes < full.bytes, "progress must save wire-body bytes after a lost response");
+    console.log("RECOVERY_PROGRESS_COMPARISON_OK", JSON.stringify({
+      legacyBytes: full.bytes, progressBytes: compact.bytes,
+      savedBytes: full.bytes - compact.bytes, passes: compact.statuses.length,
+      writesIncludingJoins: compact.writes,
+    }));
+  } finally {
+    fullRoom.close();
+    progressRoom.close();
+  }
+}
+
+async function measureProgress(room, progress) {
+  const due = 257;
+  const period = 300_000;
+  const owner = actor(256);
+  let initialVersion;
+  for (let i = 1; i <= 256; i++) {
+    const joined = room.play(actor(i), {command:"join",version:0}, now - due * period);
+    assert.equal(joined.status, 200);
+    if (i === 256) initialVersion = (await joined.json()).version;
+  }
+
+  const statuses = [];
+  let bytes = 0;
+  let frame;
+  let token;
+  for (let pass = 1; pass <= 5; pass++) {
+    const response = room.play(owner, null, now, token, progress);
+    statuses.push(response.status);
+    const raw = await response.text();
+    bytes += Buffer.byteLength(raw);
+    const body = JSON.parse(raw);
+    const day = Math.min(64 * pass, due);
+    assert.equal(body.behind, due - day);
+    assert.equal(room.writes(), 256 + pass);
+    if (response.status === 202) {
+      assert.deepEqual(Object.keys(body).sort(), ["behind","nextTag"]);
+      assert.ok(body.nextTag);
+      if (pass !== 2) token = body.nextTag;
+    } else {
+      assert.equal(response.status, 200);
+      assert.equal(body.day, day);
+      assert.equal(body.me, 256);
+      assert.equal(body.version, initialVersion);
+      token = response.headers.get("etag");
+      assert.ok(token);
+      frame = body;
+    }
+    if (pass === 2) room.restart();
+  }
+  assert.equal(frame.day, due);
+  assert.equal(frame.nextAt, now + period);
+  const order = {command:"go 10 100",version:initialVersion};
+  const accepted = room.play(owner, order, now);
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).version, initialVersion + 512);
+  room.restart();
+  assert.equal(room.play(owner, order, now).status, 409);
+  const durable = JSON.parse(room.raw());
+  delete durable.revision; // The two fixtures intentionally get distinct ETags.
+  return {frame, durable, bytes, statuses, writes: room.writes()};
 }
