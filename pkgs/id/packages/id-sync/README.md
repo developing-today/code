@@ -68,8 +68,9 @@ total order such as logical clock, writer, sequence. Include tie breakers.
 import sync.OrderedLog
 
 key = |event| event.id
-earlier = |a, b| if a.tick == b.tick { a.seq < b.seq } else { a.tick < b.tick }
+earlier = |a, b| if a.tick == b.tick { a.unique_rank < b.unique_rank } else { a.tick < b.tick }
 local = OrderedLog.normalize(decoded, key, earlier)
+incoming = OrderedLog.normalize(peer_a, key, earlier)
 updated = OrderedLog.merge(local, incoming, key, earlier)
 all = OrderedLog.merge_all([decoded, peer_a, peer_b], key, earlier)
 ```
@@ -81,6 +82,10 @@ all = OrderedLog.merge_all([decoded, peer_a, peer_b], key, earlier)
   known entries from the incoming stream, then weaves the two sorted lists.
   This takes linear expected work with ordinary hash distribution and linear
   temporary storage.
+- `high_water(entries, writer, sequence)` indexes the largest observed
+  sequence by writer. Advance a recovered writer past any previous IDs
+  before accepting new writes. Gaps can exist, so use `Cursor` for
+  contiguous delivery.
 - The earliest input copy wins, including when malformed operations reuse
   an ID with a different payload. Verify the source and reject such conflicts
   upstream when required. Convergence under exchange assumes immutable IDs.

@@ -303,10 +303,10 @@ handle_sync = |model, args| {
     } else {
         source = find_replica(model, from_name)
         target = find_replica(model, to_name)
-        merged = merge_ops(target.ops, source.ops)
+        merged = OrderedLog.merge(target.ops, source.ops, op_id, op_lt)
         added = List.len(merged) - List.len(target.ops)
         {
-            ..put_replica(model, { ..target, ops: merged }),
+            ..put_replica(model, with_log(target.name, target.seq, merged)),
             last_msg: "SYNCED ${from_name} -> ${to_name} new=${U64.to_str(added)} ops=${U64.to_str(List.len(merged))}",
         }
     }
@@ -315,9 +315,13 @@ handle_sync = |model, args| {
 sync_all : Model -> Model
 sync_all = |model| {
     everything = OrderedLog.merge_all(List.map(model.replicas, |r| r.ops), op_id, op_lt)
+    highest = OrderedLog.high_water(everything, |op| op.writer, |op| op.seq)
     {
         ..model,
-        replicas: List.map(model.replicas, |r| { ..r, ops: everything }),
+        replicas: List.map(model.replicas, |r| {
+            own = Dict.get(highest, r.name) ?? 0
+            { ..r, ops: everything, seq: max_u64(r.seq, own + 1) }
+        }),
         last_msg: "SYNCED all replicas=${U64.to_str(List.len(model.replicas))} ops=${U64.to_str(List.len(everything))}",
     }
 }
@@ -368,19 +372,13 @@ op_lt = |a, b| {
     }
 }
 
-## Insert into a sorted log; an operation already present is a no-op.
-insert_op : List(Op), Op -> List(Op)
-insert_op = |ops, op| {
-    if List.any(ops, |o| o.writer == op.writer and o.seq == op.seq) {
-        ops
-    } else {
-        # A local write has a larger Lamport clock than every observed op.
-        List.append(ops, op)
-    }
+## A peer can return operations authored before we restored an older
+## snapshot. Advance the writer past those IDs before accepting new edits.
+with_log : Str, U64, List(Op) -> Replica
+with_log = |name, next, ops| {
+    own = List.fold(ops, 0, |acc, o| if o.writer == name { max_u64(acc, o.seq) } else { acc })
+    { name, ops, seq: max_u64(next, own + 1) }
 }
-
-merge_ops : List(Op), List(Op) -> List(Op)
-merge_ops = |into, from| OrderedLog.merge(into, from, op_id, op_lt)
 
 has_replica : Model, Str -> Bool
 has_replica = |model, name| List.any(model.replicas, |r| r.name == name)
@@ -413,7 +411,7 @@ author = |model, fields| {
         Err(_) => 1
     }
     op = { ..fields, writer: replica.name, seq: replica.seq, lamport: clock }
-    put_replica(model, { ..replica, ops: insert_op(replica.ops, op), seq: replica.seq + 1 })
+    put_replica(model, { ..replica, ops: List.append(replica.ops, op), seq: replica.seq + 1 })
 }
 
 # --- Projection -------------------------------------------------------------
@@ -765,8 +763,7 @@ restore_replica = |item| {
         Err(_) => ""
     })
     ops = OrderedLog.normalize(List.keep_oks(lines, parse_op_line), op_id, op_lt)
-    own = List.fold(ops, 0, |acc, o| if o.writer == name { max_u64(acc, o.seq) } else { acc })
-    { name: name, ops: ops, seq: max_u64(json_u64_or(item, "seq", 1), own + 1) }
+    with_log(name, json_u64_or(item, "seq", 1), ops)
 }
 
 # --- Formatting and parsing helpers ----------------------------------------
@@ -1179,4 +1176,19 @@ expect {
     and replica_digest(back, "bob") == replica_digest(m, "bob")
     and snapshot(restore("not json")) == snapshot(init(0))
     and update(back, 1, "as bob").last_msg == "AS bob ops=4"
+}
+
+# A freshly restored writer recovers its old edits from a peer, then
+# appends under a fresh ID. Neither sync path may acknowledge a lost edit.
+expect {
+    saved = update(init(0), 1, "add first 2026-12-01 10:00 30 Task first")
+    peer = { name: "bob", seq: 1.U64, ops: current_ops(saved) }
+    stale = restore(snapshot(put_replica(init(0), peer)))
+    List.all(["sync bob alice", "syncall"], |cmd| {
+        caught_up = update(stale, 1, cmd)
+        edited = update(caught_up, 1, "add second 2026-12-01 10:00 30 Task second")
+        find_replica(caught_up, "alice").seq == 2
+        and List.map(current_ops(edited), op_id) == ["alice#1", "alice#2"]
+        and snapshot(restore(snapshot(edited))) == snapshot(edited)
+    })
 }

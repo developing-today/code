@@ -185,3 +185,11 @@ expect {
     all == List.map_with_index(List.repeat(0.U64, 8192), |_zero, i| i)
     and OrderedLog.merge(all, odds, U64.to_str, |a, b| a < b) == all
 }
+
+## Maximum by writer is independent of delivery order or missing numbers.
+expect {
+    batch = [{ name: "a", id: 9.U64 }, { name: "b", id: 4 }, { name: "a", id: 2 }, { name: "b", id: 7 }]
+    maxima = OrderedLog.high_water(batch, |item| item.name, |item| item.id)
+    Dict.get(maxima, "a") == Ok(9) and Dict.get(maxima, "b") == Ok(7)
+    and Dict.get(maxima, "absent") == Err(KeyNotFound)
+}

@@ -31,6 +31,20 @@ OrderedLog := {}.{
         }
     }
 
+    ## Highest observed sequence per writer, even for sparse histories.
+    ## This is for avoiding ID reuse, never a proof of gap-free delivery.
+    high_water : List(entry), (entry -> Str), (entry -> U64) -> Dict(Str, U64)
+    high_water = |entries, writer, sequence| {
+        List.fold(entries, Dict.empty(), |counts, item| {
+            name = writer(item)
+            next = sequence(item)
+            match Dict.get(counts, name) {
+                Ok(prev) => if prev >= next { counts } else { Dict.insert(counts, name, next) }
+                Err(_) => Dict.insert(counts, name, next)
+            }
+        })
+    }
+
     ## Combine two normalized logs. Keep the local copy of each shared ID.
     ## Each input must be unique by key and sorted by the same total order.
     merge : List(entry), List(entry), (entry -> Str), (entry, entry -> Bool) -> List(entry)
