@@ -35,6 +35,34 @@ fn read_companion(path: PathBuf) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+// Buffer one bounded canonical document before writing any part of it.
+#[derive(Default)]
+struct ReportBuffer(Vec<u8>);
+
+impl Write for ReportBuffer {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() as u64 > MAX_REPORT_BYTES - self.0.len() as u64 {
+            return Err(invalid("report must fit in 1 MiB"));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encode_export(
+    book: &LocalFilingBook,
+    entries: &[id_import_local::ManifestEntry],
+) -> io::Result<Vec<u8>> {
+    let mut output = ReportBuffer::default();
+    book.write_selected_json(entries, &mut output)?;
+    writeln!(output)?;
+    Ok(output.0)
+}
+
 // The option makes confirmation explicit. This book is disposable and no
 // source bytes, absolute paths, or other local files are exported.
 fn export_confirmed(
@@ -72,15 +100,11 @@ fn export_confirmed(
     if entries.is_empty() {
         return Err(invalid("usage: paperwork_preview --export-confirmed LABEL PATH TITLE TAG [...]").into());
     }
+    let output = encode_export(&book, &entries)?;
     if let Some(destination) = destination {
-        let mut output = Vec::new();
-        book.write_selected_json(&entries, &mut output)?;
-        output.push(b'\n');
         publish_export(&destination, &output)?;
     } else {
-        let mut output = io::stdout().lock();
-        book.write_selected_json(&entries, &mut output)?;
-        writeln!(output)?;
+        io::stdout().lock().write_all(&output)?;
     }
     Ok(())
 }
@@ -248,4 +272,28 @@ fn main() -> Result<(), Box<dyn Error>> {
     }))?;
     writeln!(output)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_honors_the_verifier_limit_including_final_newline() {
+        let companion = LocalTextCompanion { relative_path: "note.txt", bytes: b"note" };
+        let entries = local_intake_manifest(&[companion]).unwrap();
+        let mut book = LocalFilingBook::new([0; 16]);
+        book.confirm(&entries[0], FilingLabel::new("x", "receipt").unwrap()).unwrap();
+        let baseline = encode_export(&book, &entries).unwrap().len();
+        let exact = "x".repeat(MAX_REPORT_BYTES as usize - baseline + 1);
+        book.confirm(&entries[0], FilingLabel::new(&exact, "receipt").unwrap()).unwrap();
+        let bytes = encode_export(&book, &entries).unwrap();
+        assert_eq!(bytes.len() as u64, MAX_REPORT_BYTES);
+        assert_eq!(bytes.last(), Some(&b'\n'));
+        assert!(serde_json::from_slice::<serde_json::Value>(&bytes).is_ok());
+
+        let too_large = exact + "x";
+        book.confirm(&entries[0], FilingLabel::new(&too_large, "receipt").unwrap()).unwrap();
+        assert_eq!(encode_export(&book, &entries).unwrap_err().to_string(), "report must fit in 1 MiB");
+    }
 }
