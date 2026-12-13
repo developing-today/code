@@ -198,13 +198,14 @@ async function exercise(browser, width) {
     for (const id of games) {
       const entry = catalog.find(x=>x.id===id);
       assert.ok(entry.title && entry.description.length >= 20,id+" store copy");
-      assert.equal(entry.launch,"/try/player/?app="+id);
+      const routes = {"sky-courier":"/try/haven/", "signal-loom":"/try/signal/"};
+      assert.equal(entry.launch,routes[id] ?? "/try/player/?app="+id);
       await page.locator('#cards button[data-id="'+id+'"]').click();
       const reel = page.locator('.game-reel[data-game="'+id+'"]');
       await reel.waitFor();
       assert.equal(await page.innerText("#title"),entry.title);
       assert.match(await page.innerText("#launch"),/Play/);
-      assert.equal(await page.locator(".game-download").count(),id==="garden" ? 0 : 1);
+      assert.equal(await page.locator(".game-download").count(),id==="garden" || routes[id] ? 0 : 1);
       const samples = await reel.evaluate(node=>{
         const next = node.querySelector('[aria-label="Next screenshot"]');
         const sample = document.createElement("canvas");
@@ -241,13 +242,14 @@ async function exercise(browser, width) {
     for (const [id,selector] of [
       ["sale-price","#sale-price .primary"],["trip-cost","#trip-cost .primary"],
       ["shift-hours","#shift-hours .primary"],["paint-plan","#paint-plan .primary"],
+      ["table-workshop","#sample"],["sky-courier","[data-command=\"buy 0\"]"],
+      ["signal-loom","#board .tile:first-child"],["crew-calls","#title"],
       ["floor-pack","#floor-pack .primary"],
       ["drive-time","#drive-time .primary"],
       ["power-cost","#power-cost .primary"],
       ["focus-blocks","#focus-blocks .primary"],
       ["reading-pace","#reading-pace .primary"],
       ["print-fit","#print-fit .primary"],
-      ["table-workshop","#sample"],
     ]) {
       await page.locator("#directory[open]").waitFor();
       await command("ping",'#directory-list button[data-id="'+id+'"]');

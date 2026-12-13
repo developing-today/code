@@ -14,6 +14,7 @@ cp starter/{index.html,app.mjs,model.mjs,tools.mjs,compare.mjs,style.css} "$dest
 mkdir -p "$dest/tables"
 cp tables/{index.html,workshop.css,app.mjs,table.mjs} "$dest/tables/"
 cp ../id/examples/roc-web-wasm/web/runtime.mjs "$dest/"
+bash haven/stage.sh "$dest"
 cp ../id/examples/flock-view/{index.html,flight.css,flight.js} "$dest/flight/"
 cp -r community "$dest/community"
 mkdir -p "$dest/graph"
@@ -66,6 +67,7 @@ cp ../id/peer-explorer/public/{index.html,view.css} "$dest/peers/"
 node_modules/.bin/esbuild ../id/peer-explorer/main.ts --bundle --format=esm --outfile="$dest/peers/main.js"
 node stage-iroh.mjs "$dest"
 node portable.mjs "$dest"
+node haven/portable.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.
 rm -rf -- built/try
 mkdir -p built
