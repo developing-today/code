@@ -293,3 +293,46 @@ expect match StepClock.observe(1, 2, StepClock.start_at(0), 18446744073709551615
     Ok(result) => result.batch.steps == 2 and result.batch.dropped == 18446744073709551613 and result.cursor.carry == 0
     Err(_) => Bool.False
 }
+
+toward_cell = |step_area, origin, target, edges, x, y| match Grid.step_toward(step_area, origin, target, edges) {
+    Ok(next) => next.x == x and next.y == y
+    Err(_) => Bool.False
+}
+
+expect toward_cell({ columns: 5, rows: 5 }, { x: 0, y: 0 }, { x: 3, y: 3 }, Grid.Edges.Stop, 1, 0) and
+    toward_cell({ columns: 5, rows: 5 }, { x: 3, y: 1 }, { x: 3, y: 3 }, Grid.Edges.Stop, 3, 2)
+
+expect toward_cell({ columns: 5, rows: 5 }, { x: 0, y: 1 }, { x: 4, y: 1 }, Grid.Edges.Wrap, 4, 1) and
+    toward_cell({ columns: 5, rows: 5 }, { x: 3, y: 4 }, { x: 3, y: 0 }, Grid.Edges.Wrap, 3, 0)
+
+expect toward_cell({ columns: 6, rows: 1 }, { x: 0, y: 0 }, { x: 3, y: 0 }, Grid.Edges.Wrap, 1, 0) and
+    toward_cell({ columns: 6, rows: 1 }, { x: 3, y: 0 }, { x: 0, y: 0 }, Grid.Edges.Wrap, 2, 0) and
+    toward_cell({ columns: 1, rows: 1 }, { x: 0, y: 0 }, { x: 0, y: 0 }, Grid.Edges.Wrap, 0, 0)
+
+expect match Grid.step_toward({ columns: 5, rows: 5 }, { x: 0, y: 0 }, { x: 5, y: 0 }, Grid.Edges.Wrap) {
+    Err(Outside) => Bool.True
+    _ => Bool.False
+}
+
+stride_cell = |stride_area, origin, direction, edges, count, x, y| match Grid.step_by(stride_area, origin, direction, edges, count) {
+    Ok(next) => next.x == x and next.y == y
+    Err(_) => Bool.False
+}
+
+expect stride_cell({ columns: 6, rows: 5 }, { x: 2, y: 1 }, Grid.Direction.East, Grid.Edges.Stop, 3, 5, 1) and
+    stride_cell({ columns: 6, rows: 5 }, { x: 2, y: 1 }, Grid.Direction.North, Grid.Edges.Stop, 1, 2, 0) and
+    stride_cell({ columns: 1, rows: 1 }, { x: 0, y: 0 }, Grid.Direction.South, Grid.Edges.Stop, 0, 0, 0)
+
+expect match Grid.step_by({ columns: 6, rows: 5 }, { x: 2, y: 1 }, Grid.Direction.East, Grid.Edges.Stop, 4) {
+    Err(Boundary) => Bool.True
+    _ => Bool.False
+}
+
+expect match Grid.step_by({ columns: 0, rows: 5 }, { x: 0, y: 0 }, Grid.Direction.West, Grid.Edges.Wrap, 0) {
+    Err(Outside) => Bool.True
+    _ => Bool.False
+}
+
+expect stride_cell({ columns: 5, rows: 5 }, { x: 0, y: 4 }, Grid.Direction.West, Grid.Edges.Wrap, 12, 3, 4) and
+    stride_cell({ columns: 5, rows: 5 }, { x: 0, y: 4 }, Grid.Direction.South, Grid.Edges.Wrap, 12, 0, 1) and
+    stride_cell({ columns: 18446744073709551615, rows: 1 }, { x: 18446744073709551614, y: 0 }, Grid.Direction.East, Grid.Edges.Wrap, 18446744073709551614, 18446744073709551613, 0)
