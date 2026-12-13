@@ -15,6 +15,32 @@ not a static site — Pages cannot host it.
   a browser UI — never a copy of, or a window into, any operator's
   node data.
 
+## Live Roc sessions
+
+[Driftline](https://id-launchpad.developing-today.workers.dev/try/live/) uses
+the same Roc simulation for every host. Steer with a drag, the arrow keys,
+WASD or a gamepad. Dash through rocks with Space, the on-screen button or A.
+
+| Choose | Who runs the simulation | What to expect |
+| --- | --- | --- |
+| Start solo | This browser | Pause on blur. The downloadable HTML works offline. |
+| Pair tabs | Inviting browser | Open the link in another window in the same profile. Keep both visible. |
+| Iroh peer | Inviting browser | Send a temporary link to another device. Keep the host active. Browser traffic uses an Iroh relay. |
+| Cloud room | One Launchpad Durable Object per room | Both browsers submit controls. A pilot can rejoin while the other stays connected. |
+
+Opening a link requires a separate Join action. Treat the link as an invitation
+for anyone who holds it. Both seats must be filled to start. Cloud rooms expire
+after 30 minutes or when empty. Reusing an empty room link starts a fresh session.
+Peer runs end on disconnect. Only the solo best score is saved locally.
+
+See the [live template and native host guide](../id/book/development/app-development.md).
+After staging the apps, run the compiled course and room checks with
+`LIVE_WASM=built/try/live/driftline.wasm node --test test/live-*.test.mjs`.
+With local Wrangler and Playwright, run
+`LIVE_ORIGIN=http://127.0.0.1:8787 node test/live-browser.mjs`.
+Set `LIVE_IROH=1` to include the external relay and `LIVE_PORTABLE` to the
+absolute path of a downloaded HTML file for offline checks.
+
 ## Drift Haven
 
 [Play Sky Courier](https://id-launchpad.developing-today.workers.dev/try/haven/) to learn the three trading routes. [Join a shared dock](https://id-launchpad.developing-today.workers.dev/try/haven/?dock=1) to visit cabins, barter, send gifts and build a beacon. [Signal Loom](https://id-launchpad.developing-today.workers.dev/try/signal/) lets friends compare their solutions on the same board. [Crew Calls](https://id-launchpad.developing-today.workers.dev/try/crew/) schedules game nights across time zones. See the [play guide and storage limits](haven/README.md).

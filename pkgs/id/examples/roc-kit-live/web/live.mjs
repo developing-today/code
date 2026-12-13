@@ -92,9 +92,10 @@ async function open() {
   });
   const label=()=>({solo:"Solo",local:"Paired tabs",cloud:"Cloud room",iroh:"Iroh peer",menu:"River slalom"})[mode];
   function render(frame,now) {
-    if (!timeline.push(frame,now)) return;
+    if (!timeline.push(frame,now)) return false;
     latest=frame;
     show();
+    return true;
   }
   function show() {
     const s=latest?.state || initial, pilot=s.pilots[own-1];
@@ -176,7 +177,7 @@ async function open() {
     const url=new URL(location.pathname,location.origin);
     url.hash=key+"="+code;
     $("link").value=url.href; $("copy").textContent="Copy link";
-    status(mode==="local"?"Open the link in a second tab of this browser.":mode==="iroh"?
+    status(mode==="local"?"Open the link in a second window of this browser. Keep both windows visible.":mode==="iroh"?
       "Use within five minutes. Keep this tab active while hosting.":"Anyone with this link can take the second seat.");
     show();
   }
@@ -237,7 +238,13 @@ async function open() {
         own=packet.seat; online=true; lastSeen=t;
         if (!joining) offer("room",key);
       } else if (online && validFrame(packet,id) && (packet.members & own)) {
-        lastSeen=t; render(packet,t);
+        if (render(packet,t)) {
+          lastSeen=t;
+          if (kind==="cloud" && packet.waiting && packet.members===own && !$("link").value) {
+            offer("room",key);
+            status("The previous crew has left. Share this link to start a new run.");
+          }
+        }
       } else close("Incompatible live session.");
     }
     let key;

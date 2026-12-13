@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { relayHosts } from "../player/club/iroh-relays.mjs";
 
 function usage(reason) {
   console.error(reason, "\nUsage: LIVE_ORIGIN=http://127.0.0.1:8787 node test/live-browser.mjs");
@@ -44,12 +45,15 @@ async function open(context, url, allowPeer = false) {
   });
   page.on("request", req => {
     const target = new URL(req.url());
+    if (allowPeer && log.workers && target.protocol === "https:" &&
+        relayHosts.includes(target.host) && target.pathname === "/ping") return;
     if (/^https?:$/.test(target.protocol) && (url.startsWith("file:") || target.origin !== base.origin))
       log.errors.push("Unexpected network request " + target.pathname);
   });
   page.on("websocket", socket => {
     const target = new URL(socket.url());
-    if (allowPeer && target.protocol === "wss:" && target.host !== base.host) return;
+    if (allowPeer && log.workers && target.protocol === "wss:" &&
+        relayHosts.includes(target.host) && target.pathname === "/relay") return;
     if (target.host !== base.host || target.pathname !== "/try/live/ws") {
       log.errors.push("Unexpected socket " + target.pathname);
       return;
@@ -203,6 +207,16 @@ async function pair(mode) {
       await host.locator("#leave").click();
     }
     await phase(host, "ready");
+    if (cloud) {
+      // An old invite can open a fresh, empty room. The first pilot must
+      // be able to offer the link again instead of watching a spinner.
+      await guest.locator("#join").click();
+      await guest.locator('#course[data-phase="waiting"][data-seat="1"]').waitFor();
+      await guest.locator("#invite").waitFor();
+      assert.ok(await guest.locator("#link").inputValue() === invite.href);
+      await stopped(guest, "waiting");
+      await guest.locator("#leave").click();
+    }
     assert.deepEqual([...a.errors, ...b.errors], []);
     console.log(mode + " invitation, two seats, bidirectional movement and leave passed");
   } finally {
