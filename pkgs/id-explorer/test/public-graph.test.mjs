@@ -481,6 +481,13 @@ test("player progress is private to the signed-in account and rejects concurrent
   await send(read, 404, bob);
   assert.deepEqual((await send(list, 200, bob)).data, empty);
   assert.equal((await mf.dispatchFetch(api + "?" + new URLSearchParams({ pack: first.head, full: 1 }))).status, 404);
+  // Saving a private checkpoint must not create an activity event, even
+  // under the author's ID. An anonymous site can read public feeds.
+  for (const feed of ["recent","connections","mine"]) {
+    const headers = feed === "mine" ? {cookie:alice.cookie} : {};
+    const events = await ok(mf.dispatchFetch(api+"?feed="+feed,{headers}));
+    assert.deepEqual((await events.json()).items,[]);
+  }
 
   const requests = ["one", "two"].map(state =>
     ({ ...write, base: first.head, payload: JSON.stringify({ state }) }));
