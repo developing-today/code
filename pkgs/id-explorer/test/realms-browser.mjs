@@ -344,6 +344,19 @@ async function exercise(page, mf) {
     await page.locator("#orders").waitFor();
     await fits();
     await page.locator("#mission").waitFor();
+    await page.click("#enterVale");
+    await page.locator('#valeGame[data-rev="0"]').waitFor();
+    await fits();
+    await page.locator('#valeGoal [data-visit="mira"]').click();
+    await page.locator('#valeObject [data-cmd="talk mira"]').click();
+    await page.locator('#valeGame[data-rev="1"]').waitFor();
+    await page.click("#vExit");
+    await page.click("#enterVale");
+    await page.locator('#valeGame[data-rev="1"]').waitFor();
+    await page.locator('#valeGoal [data-visit="wood1"]').waitFor();
+    await page.click("#vExit");
+    await page.locator("#mission").waitFor();
+    console.log("VALE PUBLIC verified signed hall, movement, quest and server reload");
     // The connected account stays on its public map while previewing.
     assert.equal(await page.locator("#world option").count(), 64);
     assert.ok(!await page.isVisible("#partyPanel"));

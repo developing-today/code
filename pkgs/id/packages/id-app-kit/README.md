@@ -12,18 +12,47 @@ import kit.Panel
 data : Panel.Data
 data = { app_id: "count", title: "Count", lines: ["2"], ok: Bool.True, message: "Added" }
 
-expect Commands.parse(" add  2 ", 160) == Submit(["add", "2"])
+expect Commands.read(" add  2 ", 160) == Submit(["add", "2"])
+expect Commands.read("?", 160) == Help
+expect Commands.read("re\nset", 160) == Multiline
 expect Panel.text(data) == "Count\n2\nAdded"
-expect Str.contains(Panel.standard(data, "Try two"), "Try two")
+expect Str.contains(Panel.with_help(data, "Try two"), "How to use")
 ```
 
-- `Commands.parse` checks raw UTF-8 length, sanitizes terminal input, trims
-  whitespace and recognizes whole-line `reset` and `example`. Other text is
-  split on runs of spaces, without quoting. Empty input produces `Submit([])`.
-  Check the argument count before treating `Commands.arg` as a required value.
-- `Panel.render` takes a list of actions. `Panel.standard` supplies example and
-  reset actions. Both emit the ID semantic UI schema. `Panel.text` returns
-  formatted terminal lines. `Panel.records` retains original field values
-  in JSON and uses the existing empty-object fallback on encoding failure.
+## Commands
+
+Use `Commands.read(raw, 160)` for an input field or a terminal line. It checks
+the raw UTF-8 byte budget first, counting a final LF or CRLF. Embedded line
+breaks and a bare CR produce `Multiline`. Show `Commands.multiline_message`
+and preserve the current state for this case. Handle `TooLong` separately.
+
+After terminal sanitization and trimming, the whole line `help` or `?` gives
+`Help`. Return usage instructions without changing the user's inputs.
+`example` and `reset` produce `Example` and `Reset`. Other text is split on
+runs of spaces without quoting. Empty input produces `Submit([])`. Check
+the argument count before treating `Commands.arg` as a required value.
+
+The original `Commands.parse` remains available for hosts that already enforce
+a single line. It delivers help as ordinary words and removes line breaks
+during sanitization, so use `read` for pasted input.
+
+## Results
+
+`Panel.render` accepts a custom action list. `Panel.standard` supplies example
+and reset. `Panel.with_help` starts with those two actions and adds **How to
+use** when there are results or an error. Handle its `help` action via
+`Commands.read`.
+
+On failure, set `ok` to false, put the correction in `message` and retain
+the previous result in `lines`. The semantic panel and `Panel.text` show the
+error first and label any previous result. `Panel.records` keeps the original
+field values in JSON and returns an empty object if encoding fails.
+
+Use `Panel.editable_records(data, entry)` to add a single input field.
+For example, pass `{ label: "Draft", verb: "set", submit: "Save", limit: 120,
+value: draft }` as the entry. A host can display the label, current value
+and submit button from the `input` object and send `set` followed by a
+space and the new text. The numeric limit counts UTF-8 bytes of the value.
+Still validate the command and the value in the update loop.
 
 Run `roc test tests/package.roc` from the package folder with the pinned compiler.

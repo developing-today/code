@@ -80,6 +80,16 @@ The [Roc program](trail/main.roc) assigns a short instruction sequence to each j
 
 With the starter toolchain on Fleet, run `roc test apps/loomdeep/trail/main.roc` and `bash apps/loomdeep/trail/build.sh` in `pkgs/id`. In `pkgs/id-explorer`, run `node test/trail.mjs` for playthrough and reload checks. After the starter build, the browser checks in `test/realms-browser.mjs` cover the solo adventure, classic board and shared world.
 
+## Lantern Vale
+
+Open Realms and choose **Play solo** for a device save. **Enter shared town** uses the signed-in hall you’ve claimed in that realm. For a private town, choose **Play with friends**, start or resume a map, invite friends to halls 2–4 and choose **Enter party town**. The host saves the whole party. Only give a seat to someone you trust with that character. Starting a replacement expedition replaces its town too.
+
+Walk with WASD, arrow keys or the direction pad. Tap a landmark to walk there or use the Atlas. Press E beside a character to talk. Mira needs timber and mint. Feed the remaining mint to Bramble, then collect timber and slate to build the first bridge. The fire restores energy and refreshes the day’s gathering spots and Pip’s orders for your character. The workshop unlocks equipment, the bazaar holds items for trade, and Players lets you send a gift. Read the waystones and keep their signs in order to open the sanctuary seal.
+
+All three modes use the same rules and keep separate progress. Walking stays on the device. Other players see your last interaction site and level. Only the current player receives the contents of their bag. The server or private host checks commands, prerequisites, district gates and inventory, with no per-step distance or speed enforcement. In public play the client refreshes a visible town every six seconds. Conflicting orders require a new choice. In private play the expedition’s local or Iroh connection carries town updates. An invite grants control of that seat, including previously saved gifts.
+
+On Fleet, run `node --test test/vale-*.test.mjs` in `pkgs/id-explorer`. After staging the starter, use `node test/vale-cloud.mjs`, `node test/realms-browser.mjs`, and `node --experimental-transform-types test/vale-browser.mjs` both with and without `--iroh`. The Cloudflare storage test uses an isolated database. The Internet test uses actual relays and two browser contexts.
+
 ## Realms
 
 [Play with friends](https://id-launchpad.developing-today.workers.dev/try/realms/?world=17&party=1) opens a private lobby on the same map terrain as a public world. The two games have independent histories. Up to four players can play together without a Launchpad account.
