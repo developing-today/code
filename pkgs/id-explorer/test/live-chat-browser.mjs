@@ -90,7 +90,11 @@ async function photo(client) {
     await image.decode();
     return [image.naturalWidth,image.naturalHeight,image.currentSrc];
   });
-  assert.deepEqual(result.slice(0,2),[1,1]);
+  assert.deepEqual(result.slice(0,2),[1600,1067]);
+  assert.ok(await img.evaluate(image=>{
+    const {width,height,left,right} = image.getBoundingClientRect();
+    return width>100 && height>60 && left>=0 && right<=innerWidth+1;
+  }),"The photo must be visible and fit the mobile screen");
   assert.ok(await client.page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1));
   return result[2];
 }
@@ -139,17 +143,32 @@ async function exercise() {
 
   // Oracle: a captionless upload decodes into real pixels in another
   // account. The image still loads in both Chat and Forums after reload.
-  const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+  const jpeg = await sender.page.evaluate(()=>{
+    const photo = document.createElement("canvas");
+    photo.width=2160;
+    photo.height=1440;
+    const ctx = photo.getContext("2d");
+    const sky = ctx.createLinearGradient(0,0,0,1440);
+    sky.addColorStop(0,"#205883");
+    sky.addColorStop(1,"#e6ac81");
+    ctx.fillStyle=sky;
+    ctx.fillRect(0,0,2160,1440);
+    ctx.fillStyle="#ffdb7a";
+    ctx.beginPath();
+    ctx.arc(1650,910,250,0,Math.PI*2);
+    ctx.fill();
+    return photo.toDataURL("image/jpeg").split(",")[1];
+  });
   await sender.input.waitFor();
   assert.equal(await sender.input.inputValue(),"");
   await sender.form.locator("input[type=file]").setInputFiles({
-    name:"private-name.png",mimeType:"image/png",buffer:pixel,
+    name:"private-name.jpg",mimeType:"image/jpeg",buffer:Buffer.from(jpeg,"base64"),
   });
   await sender.form.locator("button[type=submit]").tap();
   const src = await photo(reader);
   assert.equal(await photo(sender),src);
   assert.equal(sender.writes.length,2);
-  assert.ok(!JSON.stringify(sender.writes).includes("private-name.png"));
+  assert.ok(!JSON.stringify(sender.writes).includes("private-name.jpg"));
   for (const client of [sender,reader]) {
     await client.page.reload();
     await client.ready();

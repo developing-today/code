@@ -170,6 +170,7 @@ async function exercise(page) {
     assert.ok(!page.url().includes("Orchard"));
     // Oracle: a one-shot or saved pull imports only the named public topic.
     await page.goto(player+"irc&room=links&target="+encodeURIComponent(target));
+    await panel.locator("li details.chat-more > summary").first().click();
     const graph=panel.locator("li details.object-tools").first();
     await graph.locator("summary").click();
     await graph.getByText("Load references").click();
