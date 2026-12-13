@@ -379,6 +379,7 @@ function syncComputer() {
   },480);
 }
 function syncClocks() {
+  if (locked) return;
   syncComputer();
   intervals = [...new Set(parseTickIntervals(app.wants()))].slice(0,8);
   if (id === "loomdeep" && !intervals.length) paused = false;
@@ -911,7 +912,7 @@ function localProgress(instantiate) {
 const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack",
   "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
   "shift-hours","trip-cost","unit-price"]);
-let activity, recoveryOwner, lastCalculation="", scope="local";
+let activity, recoveryOwner, locked=false, lastCalculation="", scope="local";
 function capture() {
   const state=calculators.has(id) ? JSON.stringify([lastCalculation]) : app.snapshot();
   if (!state || state==="{}" || state==="null") throw new Error("No state available");
@@ -921,6 +922,39 @@ function capture() {
     order:scorebook?.seats(),opponent:table?.mode(),alarms:[...deadlines],seed,
   });
   return {source:app,data};
+}
+function lockSession() {
+  if (locked) return;
+  locked = true;
+  document.body.dataset.state = "locked";
+  cancelHold();
+  clearTimers();
+  table?.cancel();
+  progress?.lock();
+  // The public reader can still refresh and check its own viewer. Conceal
+  // local work and prevent edits in this tab until a new owner is loaded.
+  const area = $("local-workspace") || document.querySelector("main");
+  area.inert = true;
+  area.hidden = true;
+  const notice = document.createElement("p");
+  notice.setAttribute("role","alert");
+  const reload = document.createElement("button");
+  reload.textContent = "Reopen app";
+  reload.onclick = ()=>location.reload();
+  notice.append("Launchpad ID changed. Reopen to use the current account. ",reload);
+  area.before(notice);
+}
+function watchOwner() {
+  let checking;
+  const check = ()=>{
+    if (locked || document.hidden || checking) return;
+    checking = progressOwner().then(owner=>{
+      if (owner!==undefined && owner!==recoveryOwner) lockSession();
+    }).finally(()=>{ checking=null; });
+  };
+  document.addEventListener("visibilitychange",check);
+  window.addEventListener("focus",check);
+  window.addEventListener("pageshow",e=>{ if (e.persisted) check(); });
 }
 async function enableRecovery(instantiate,challenge) {
   if (id==="launchpad") return;
@@ -935,7 +969,7 @@ async function enableRecovery(instantiate,challenge) {
     scope=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
   }
   if (challenge) scope+=".deal-"+challenge;
-  const active=()=>!pair?.live;
+  const active=()=>!locked && !pair?.live;
   const forgetDrafts=()=>id==="obsidian" ? forgetVaultDrafts(scope) :
     id==="checklist" ? forgetTaskDrafts(scope) : true;
   async function install(data,stillCurrent,initial) {
@@ -1008,7 +1042,7 @@ function progressHost(instantiate) {
   const allowed = !edition && !hasOverride(new URL(location.href).searchParams);
   if (!allowed || calculators.has(id) || scope.includes(".deal-")) return;
   return installProgress(meta,{
-    ownerAtOpen:recoveryOwner,clearSession:()=>activity?.forget() ?? true,
+    ownerAtOpen:recoveryOwner,lockSession,clearSession:()=>activity?.forget() ?? true,
     hosted:allowed && document.body.hasAttribute("data-launchpad"),
     capture() {
       if (pair?.live) throw Error();
@@ -1264,6 +1298,7 @@ async function start() {
       surface.focus({preventScroll:true});
     };
   }
+  if (recoveryOwner!==undefined) watchOwner();
   progress=progressHost(instantiate);
   $("status").textContent = playable
     ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
@@ -1333,7 +1368,7 @@ window.addEventListener("resize",()=>{
 });
 document.addEventListener("visibilitychange",()=>{
   if (document.hidden) activity?.flush();
-  if (app && document.body.dataset.state === "ready") syncClocks();
+  if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
 window.addEventListener("pagehide",e=>{ activity?.flush(); if (!e.persisted) { table?.cancel(); clearTimers(); } });
 start().catch(fail);

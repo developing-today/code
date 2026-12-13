@@ -207,6 +207,10 @@ async function exercise(browser, server, mf) {
   assert.equal(await phone.isChecked("#auto-cloud"),false);
   assert.equal(copies.length,0);
   await signIn(phone, "bob");
+  await phone.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await phone.waitForSelector('body[data-state="locked"]');
+  assert.equal(await phone.isVisible("#surface"),false);
+  await phone.getByRole("button",{name:"Reopen app"}).waitFor();
   await open(phone, null);
   await freshAccount(phone);
   await phone.context().clearCookies();
@@ -215,6 +219,7 @@ async function exercise(browser, server, mf) {
   assert.match(await phone.textContent("#surface"), /GuestOnly/);
   // A delayed editor must not overwrite the first tab's committed copy.
   const delayed = await phone.context().newPage();
+  delayed.on("dialog", dialog => dialog.accept());
   await open(delayed);
   await restore(delayed, "#auto-resume", batch);
   await command(phone, "add three Call library");

@@ -46,7 +46,7 @@ export async function progressOwner() {
   try { return await account(); } catch { return undefined; }
 }
 
-export function installProgress(meta,{hosted,ownerAtOpen,clearSession,capture,replace}) {
+export function installProgress(meta,{ownerAtOpen,clearSession,hosted,lockSession,capture,replace}) {
   const root = document.getElementById("autosave");
   if (!root || meta.service || meta.permissions?.includes("schedule.at") ||
       ["launchpad","lending"].includes(meta.id)) return;
@@ -55,7 +55,7 @@ export function installProgress(meta,{hosted,ownerAtOpen,clearSession,capture,re
   let owner, slot, row, previousSession = true, active = false;
   let localTimer, cloudTimer, lastUpload = 0, retry = 0;
   let ready = false, pending = false, pendingDisk = 0, busy = false, reading = false;
-  let stopped = "", warning = "", remote, dirty = false, changes = 0;
+  let stopped = "", warning = "", remote, changes = 0;
   let saved = Promise.resolve(), manualOpened = false, parked;
 
   function draw() {
@@ -85,6 +85,7 @@ export function installProgress(meta,{hosted,ownerAtOpen,clearSession,capture,re
   }
   function stop(reason) {
     stopped = reason;
+    if (reason===switched) lockSession();
     clearTimeout(localTimer);
     clearTimeout(cloudTimer);
     draw();
@@ -135,7 +136,6 @@ export function installProgress(meta,{hosted,ownerAtOpen,clearSession,capture,re
     active = true;
     if (!tick) changes++;
     parked = undefined;
-    dirty = true;
     pending = true;
     if (!localTimer) {
       localTimer = setTimeout(flush,tick ? 2000 : 400);
@@ -215,7 +215,9 @@ export function installProgress(meta,{hosted,ownerAtOpen,clearSession,capture,re
   }
   async function restore(source) {
     if (!source || busy || reading || stopped || !ready) return;
-    if ((dirty || source.id) && !confirm("Open this version in place of the current session?")) return;
+    // The session may have auto-recovered a newer file or draft while
+    // history still contains a previously committed version.
+    if (!confirm("Open this version in place of the current session?")) return;
     flush();
     reading = true;
     draw();
@@ -231,7 +233,6 @@ export function installProgress(meta,{hosted,ownerAtOpen,clearSession,capture,re
       await replace(value,()=>!stopped && start===changes);
       pending = false;
       active = true;
-      dirty = false;
       warning = "";
       if (source !== row.copy) {
         previousSession = true;
@@ -254,7 +255,7 @@ export function installProgress(meta,{hosted,ownerAtOpen,clearSession,capture,re
   $("resume").onclick = ()=>restore(row.copy);
   $("previous").onclick = ()=>restore(row.previous);
   async function forget() {
-    active = pending = dirty = false;
+    active = pending = false;
     parked = undefined;
     clearTimeout(localTimer);
     localTimer = null;
@@ -300,9 +301,6 @@ export function installProgress(meta,{hosted,ownerAtOpen,clearSession,capture,re
   window.addEventListener("pagehide",flush);
   document.addEventListener("visibilitychange",()=>{
     if (document.hidden) flush();
-    else if (hosted && ready && !stopped) account().then(id=>{
-      if (owner !== id) stop(switched);
-    }).catch(()=>{});
   });
   async function begin() {
     // A profile outage must not expose the guest slot or attach a guest's
@@ -325,7 +323,7 @@ export function installProgress(meta,{hosted,ownerAtOpen,clearSession,capture,re
     if (owner && row.enabled) reconnect();
   }
   const opened = begin().catch(()=>stop("Device storage unavailable. Save manually."));
-  return {changed,flush,forget,
+  return {changed,flush,forget,lock:()=>stop(switched),
     manual() {
       // Older slots may have been created by a different browser user.
       // Never automatically upload a manual import or a derivative.

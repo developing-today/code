@@ -29,7 +29,7 @@ async function bodies(key, write) {
 
 export function deviceSlot(id, storage=()=>localStorage, body=bodies) {
   const key=prefix+id;
-  let head, blocked=false;
+  let head, blocked=false, generation=0;
   function check() {
     if (head===undefined) throw offline();
     if (storage().getItem(key)!==head) throw conflict();
@@ -67,20 +67,25 @@ export function deviceSlot(id, storage=()=>localStorage, body=bodies) {
         catch (e) { if (e.name!=="QuotaExceededError") throw e; }
       }
       const token=large+id+"/"+crypto.randomUUID();
-      const before=head;
+      const before=head, writing=generation;
       try { await body(token,value); }
       catch {
-        if (head!==before) throw conflict();
+        if (generation!==writing || head!==before) throw conflict();
         return commit(value);
       }
       try {
-        if (head!==before) throw conflict();
+        if (generation!==writing || head!==before) throw conflict();
         commit(token);
       } catch (e) { prune(token); throw e; }
     },
-    remove() { commit(null); },
+    remove() {
+      // On the first large save the pointer is still null. Revoke the
+      // in-flight write even if clearing the pointer would be a no-op.
+      generation++;
+      commit(null);
+    },
     current() { check(); return !blocked; },
-    hasSave() { return head!=null; },
+    available() { return head!==undefined; },
   };
 }
 
@@ -151,7 +156,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
     if (!active() || stopped) return false;
     if (!confirm("Start over on this device? This removes the automatic save and local app drafts. Separate checkpoints, account backups and public posts stay available.")) return false;
     try {
-      if (slot.hasSave()) slot.remove();
+      if (slot.available()) slot.remove();
       if (!forgetDrafts()) throw offline();
       stopped=true;
       pending=null;

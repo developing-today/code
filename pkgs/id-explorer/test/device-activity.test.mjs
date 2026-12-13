@@ -72,3 +72,13 @@ test("missing body never becomes an empty editable save",async()=>{
   b.protect();
   await assert.rejects(b.write("replacement"),/recovery/);
 });
+
+test("clearing the first large save before it commits leaves no pointer or body",async()=>{
+  const {open,bodies}=memory(), slot=open();
+  await slot.read();
+  const first=slot.write("x".repeat(160000));
+  slot.remove();
+  await assert.rejects(first,/Another tab/);
+  assert.equal(await open().read(),null);
+  assert.equal(bodies.size,0);
+});
