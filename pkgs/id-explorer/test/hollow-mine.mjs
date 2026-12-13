@@ -94,6 +94,11 @@ assert.equal(pack.bag.coins,2);
 assert.equal(pack.bag.stone,0);
 assert.ok(validMine(pack,town));
 
+const shortPress = createMine(4);
+frames(shortPress,1,{down:true});
+frames(shortPress,60,{});
+assert.equal(shortPress.bag.stone,1);
+assert.equal(shortPress.tiles[6*shortPress.w+21],2);
 const tapped = createMine(4);
 step(tapped,{aim:{x:21,y:5}},town);
 frames(tapped,65,{});

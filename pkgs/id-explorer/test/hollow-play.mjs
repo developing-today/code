@@ -44,6 +44,8 @@ export async function playHollow(browser, context, origin) {
     await fit();
     await art("#shaft");
     assert.match(await page.textContent("#tracker"),/Nella/);
+    await page.click("[data-key=down]");
+    await page.waitForFunction(()=>document.querySelector('#haul [data-item="stone"]').textContent==="1");
     await down();
     await page.click("#pause");
     await page.locator("#resume").waitFor();

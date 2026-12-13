@@ -283,7 +283,7 @@ function guide() {
   const root = sheet("A miner’s guide","guide");
   root.append(
     el("h3","Your first trip"),
-    el("p","Hold ↓ to dig straight down. The first seam gives you two stone and a copper. Return with them and choose + Build for a storehouse, or talk to Nella and Bram to earn your first rewards."),
+    el("p","Tap ↓ to dig one block or hold to dig straight down. The first seam gives you two stone and a copper. Return with them and choose + Build for a storehouse, or talk to Nella and Bram to earn your first rewards."),
     el("h3","Getting around"),
     el("p","Walk into walls to dig. Hold ↑ to jump and jet over gaps. Use Drill or Space to mine ahead while standing still. Tap a nearby block to dig it, or hold and drag. Dark bedrock is solid. Look sideways for gaps."),
     el("p","Land on creatures from above. Use a flare before you break a hot vent. Glowcaps restore lamp energy. Follow the heart marker to finish a layer and open a new cave."),
@@ -466,6 +466,11 @@ function aim(e) {
   const r = $("shaft").getBoundingClientRect();
   const target = targetAt(mine,shaft,(e.clientX-r.left)*shaft.canvas.width/r.width,
     (e.clientY-r.top)*shaft.canvas.height/r.height);
+  if (e.type==="pointerdown") {
+    const {x,y} = target;
+    if (Math.hypot(mine.p.x-x-.5,mine.p.y-y-.95)>2.25) say("Move closer to dig that block",1000);
+    else if (mine.tiles[y*mine.w+x]===7) say("Bedrock · Look for a gap",1200);
+  }
   hold(e.pointerId,"aim",target);
 }
 $("shaft").onpointerdown = e=>{
@@ -611,6 +616,7 @@ function tick() {
   }
   if (used || mine.elapsed%120===0) persist();
   if (keys.heal && !used && t.tonics) say("Already at full strength");
+  if (keys.flare && !used && mine.light) say("Your flare is still burning");
   for (const event of fx) event.age += 1/60;
   while (fx.length && (fx[0].age>1 || fx.length>56)) fx.shift();
   if (cargo || used || mine.elapsed%6===0) updateHud(cargo || used);

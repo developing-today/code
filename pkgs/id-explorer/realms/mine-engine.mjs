@@ -142,7 +142,8 @@ function target(m, input, walk) {
     const id = tile(m, x, y);
     return id !== AIR && id !== ROCK;
   };
-  // A tap commits one visible tile, never a continuing tunnel.
+  // A tap on a tile or a dig button commits one block. Continuous
+  // excavation requires holding the button.
   // Walking, a directional action or the target leaving reach cancels it.
   const tap = input.aim || (!input.down && !input.dig && !walk && !input.up && m.chip?.tap && m.chip);
   if (tap) {
@@ -156,14 +157,14 @@ function target(m, input, walk) {
     const y = Math.floor(p.y + 0.28);
     for (const dx of [0, -half(p) + EPS, half(p) - EPS]) {
       const x = Math.floor(p.x + dx);
-      if (active(x, y)) return {x,y};
+      if (active(x, y)) return {x,y,tap:true};
     }
   }
   if (input.dig || walk) {
     const x = Math.floor(p.x + p.face * (input.dig ? 0.98 : 0.41));
     for (const dy of [0.1, 0.85]) {
       const y = Math.floor(p.y - dy);
-      if (active(x, y)) return {x,y};
+      if (active(x, y)) return {x,y,tap:!!input.dig};
     }
   }
   return null;
