@@ -453,6 +453,7 @@ function input() {
   return keys;
 }
 for (const b of all("button[data-key]")) {
+  b.oncontextmenu = e=>e.preventDefault();
   b.onpointerdown = e=>{
     if (e.button !== 0) return;
     e.preventDefault();
@@ -473,6 +474,7 @@ function aim(e) {
   }
   hold(e.pointerId,"aim",target);
 }
+$("shaft").oncontextmenu = e=>e.preventDefault();
 $("shaft").onpointerdown = e=>{
   if (!mine || paused || e.button !== 0) return;
   e.preventDefault();
