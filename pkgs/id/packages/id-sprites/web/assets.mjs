@@ -1,37 +1,8 @@
 // ID sprites. All network and file access is opt-in at the host boundary.
 import {art, palettes} from './art.mjs';
 
-export const maxBytes = 8 * 1024 * 1024;
-const hex = /^[0-9a-f]{64}$/;
-const rgba = /^#[\da-f]{6}(?:[\da-f]{2})?$/i;
-const range = (n, a, b) => Number.isInteger(n) && a <= n && n <= b;
-function check(ok, message) {
-  if (!ok) throw new Error(message);
-}
-export function validName(s) {
-  return typeof s === 'string' && s.length <= 240 && s.split('/').every(
-    part => /^[\w.-]+$/.test(part) && part !== '.' && part !== '..'
-  );
-}
-export function validate(sprite) {
-  const {name,slot,width,height,frames} = sprite;
-  check(validName(name) && validName(slot), 'Invalid asset name or slot');
-  check(range(width,1,512) && range(height,1,512), 'Dimensions must be 1–512');
-  check(Array.isArray(frames) && range(frames.length,1,120) &&
-    width * height * frames.length <= 600000, 'Too many pixels or frames');
-  for (const {ms,pixels} of frames) {
-    check(range(ms,20,10000), 'Frame duration must be 20–10000 ms');
-    check(Array.isArray(pixels) && pixels.length === width * height &&
-      pixels.every(p => p === '' || (typeof p === 'string' && rgba.test(p))), 'Invalid pixel data');
-  }
-  return sprite;
-}
-export function encode(sprite) {
-  const {name,slot,width,height,frames} = validate(sprite);
-  return new TextEncoder().encode(JSON.stringify({
-    name,slot,width,height,frames:frames.map(({ms,pixels}) => ({ms,pixels})),
-  }));
-}
+import {maxBytes, hex, rgba, range, check, validName, validate, encode} from './codec.mjs';
+export {maxBytes, validName, validate, encode} from './codec.mjs';
 export async function digest(bytes) {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
   return Array.from(hash,b => b.toString(16).padStart(2,'0')).join('');

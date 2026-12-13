@@ -1,13 +1,16 @@
 <!DOCTYPE html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sprite Studio · ID</title>
 <link rel="stylesheet" href="studio.css">
+</head>
+<body>
 <header>
 <canvas class="brand" id="mark" width="24" height="24"></canvas>
-<h1>Sprite Studio</h1><div class="grow"></div>
-<button id="new">New</button><button id="import">Import</button><button id="save">Save</button><button id="export" class="primary">Export ↗</button>
+<h1>Sprite Studio</h1><a href="/try/store/" id="home" hidden>Launchpad</a><div class="grow"></div>
+<button id="galleryBtn" hidden>Public gallery</button><button id="new">New</button><button id="import">Import</button><button id="save">Save</button><button id="export">Export</button><button class="primary" id="share" hidden>Share ↗</button>
 </header>
 <main>
 <section class="panel stack" id="bank">
@@ -15,6 +18,7 @@
 <input type="search" placeholder="Search names, tags or hashes" id="search" aria-label="Search artwork">
 <select id="group" aria-label="Collection"><option value="all">Originals</option><option value="saved">My sprites</option><option value="packs">Kenney packs</option></select>
 <div id="grid"></div>
+<button id="removeLocal" hidden>Delete device copy</button>
 <small id="caption">Choose a sprite to start a new edit.</small>
 </section>
 <section class="panel">
@@ -46,10 +50,38 @@
 <div class="row"><h3 class="grow">Drawing inks</h3><input type="color" value="#ffc94c" id="color" aria-label="Choose custom ink"><small id="hex">#ffc94c</small></div>
 <div id="palette"></div>
 <div class="row controls"><button id="mirror">Flip ↔</button><button id="clear">Clear frame</button></div>
-<small id="hint">Draw on the grid. Preview effects leave the base untouched until applied.</small>
+<a class="button" id="discuss" target="_blank" rel="noopener noreferrer" hidden>Discuss this sprite ↗</a>
+<a class="button" id="pilot" hidden>Play in Pacifism ↗</a><small id="hint">Draw on the grid. Preview effects leave the base untouched until applied.</small>
 </div>
 </aside>
 </main>
+<dialog id="sharing" aria-labelledby="sharingTitle">
+<div class="section"><h2 class="grow" id="sharingTitle">Share artwork</h2><button data-close>Close</button></div>
+<div class="stack">
+<div class="row"><canvas id="sharePreview" width="24" height="24"></canvas><label class="grow">Public name<input type="text" id="publicName" maxlength="160" spellcheck="false"></label></div>
+<p>Publish the frames shown above and your publisher ID to the public ID graph. Anyone can open, copy and remix this version. Published copies can persist indefinitely. Apply preview effects before sharing to include them.</p>
+<small id="lineage"></small>
+<button id="publish" class="primary">Publish to public gallery</button>
+<button id="signIn" hidden>Sign in to Launchpad</button>
+<output id="sharingMsg" aria-live="polite"></output>
+<div id="receipt" hidden>
+<label>Public link<input id="shareUrl" type="text" readonly></label>
+<div class="row"><button id="copyLink">Copy link</button><button id="systemShare" hidden>Share…</button><a id="tryPilot" class="button" hidden>Play in Pacifism ↗</a></div>
+</div>
+</div></dialog>
+<dialog id="gallery" aria-labelledby="galleryTitle">
+<div class="section"><h2 id="galleryTitle" class="grow">Public gallery</h2><button data-close>Close</button></div>
+<div class="stack">
+<p class="quiet">Open a drawing to make your own version. Publishing your remix will link it to its source.</p>
+<form class="row" id="findPublic">
+<select id="filterBy" aria-label="Look up by"><option value="name">Exact name</option><option value="slot">Slot</option><option value="sha256">SHA-256</option><option value="sprite">Graph ID</option></select>
+<input id="filterText" class="grow" placeholder="user/sunrise" aria-label="Search public artwork" type="search">
+<button type="submit">Find</button><button type="button" id="allPublic">All</button></form>
+<div id="community"></div>
+<output id="galleryMsg" aria-live="polite"></output>
+<div class="row"><button id="backPage">Newer</button><button id="more">Older</button></div>
+</div></dialog>
+<dialog id="modal"><div class="section"><button data-close>Close</button></div><div class="stack" id="form"></div></dialog>
 <dialog id="load">
 <div class="section"><h2 class="grow">Import artwork</h2><button data-close>Close</button></div>
 <div class="stack">
@@ -80,4 +112,5 @@
 <small id="hash"></small>
 <output id="sendmsg"></output></div></dialog>
 <script type="module" src="studio.mjs"></script>
+</body>
 </html>

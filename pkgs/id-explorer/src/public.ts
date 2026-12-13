@@ -111,8 +111,9 @@ export default {
           version: 1,
           visibility: "public",
           endpoint: new URL("/try/graph/api", url).href,
-          rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections" },
+          rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
           roomQueries: ["topics", "thread", "before", "after", "limit", "details", "target", "category", "images", "quoting"],
+          sprites: { editor: new URL("/try/sprites/", url).href, filters: ["sprite", "name", "slot", "sha256"], maxBytes: 1048576 },
           formats: ["id.graph-pack/v1", "id.graph-pack/v2"],
           publication: "launchpad-session",
         },
@@ -186,7 +187,7 @@ export default {
           element(el) {
             el.before(
               '<nav class="graph-links" aria-label="Public graph">' +
-                '<a href="/try/reach/">Aurora Reach</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
+                '<a href="/try/reach/">Aurora Reach</a><a href="/try/sprites/">Sprite Studio</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
                 '<a href="/try/player/?app=phpbb">Forum</a>' +
                 '<a href="/try/graph/">Connections</a>' +
                 '<a href="/try/player/?app=irc&amp;room=links">Link discussions</a></nav>',
@@ -210,12 +211,14 @@ export default {
             el.setAttribute("data-league", "1");
           },
         });
+      if (room === "sprites" && !hasOverride(url.searchParams))
+        rewrite.on("body", { element(el) { el.setAttribute("data-launchpad",""); } });
       if (room === "haven" && !hasOverride(url.searchParams))
         rewrite.on("body", { element(el) { el.setAttribute("data-haven-online",""); } });
       // Dedicated game layouts keep their own controls. Offer a clean
       // discussion link without exposing the current world, ticket or save.
       const discussionHost = new Map([
-        ["reach", "#crew .settings"], ["tables", "header"], ["signal", "header"],
+        ["sprites", "header"], ["reach", "#crew .settings"], ["tables", "header"], ["signal", "header"],
         ["realms", "footer"], ["haven", "footer"], ["crew", "footer"],
       ]).get(room);
       if (discussionHost && !hasOverride(url.searchParams)) {
@@ -233,7 +236,7 @@ export default {
             el.append('<script type="module" src="/try/community/panel.mjs"></script>', { html: true });
           },
         });
-      if (["/try/store/", "/try/realms/", "/try/haven/"].includes(url.pathname) && validClientId(env.GOOGLE_CLIENT_ID)) {
+      if (["/try/store/", "/try/realms/", "/try/haven/", "/try/sprites/"].includes(url.pathname) && validClientId(env.GOOGLE_CLIENT_ID)) {
         // Only public sign-in pages may load Google, after the user opts in.
         const policy = result.headers.get("content-security-policy")!;
         result.headers.set("content-security-policy", policy

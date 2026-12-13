@@ -66,6 +66,7 @@ const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta, scorebook, cpuTimer, table;
 let player = 1;
+let pilotChoice = 0;
 let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
@@ -176,7 +177,7 @@ function controls(kind) {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
       const b=document.createElement("button");
       b.textContent=title;
-      b.onclick=()=>update(()=>app.update(player,key));
+      b.onclick=()=>{pilotChoice++;update(()=>app.update(player,key));};
       $("keys").append(b);
     }
     const file=document.createElement("input");
@@ -191,6 +192,7 @@ function controls(kind) {
       file.value="";
       if (!selected) return;
       try {
+        pilotChoice++;
         if (selected.size>24576) throw Error();
         const raw=await selected.text();
         const patch=JSON.parse(raw);
@@ -203,6 +205,30 @@ function controls(kind) {
       }
     };
     $("keys").append(load,file);
+    if (document.body.hasAttribute("data-launchpad")) {
+      const studio=document.createElement("a");
+      studio.href="/try/sprites/";
+      studio.textContent="Draw a pilot";
+      $("keys").append(studio);
+      const revision=new URL(location.href).searchParams.get("sprite");
+      if (revision && !pilotChoice) {
+        const generation=++pilotChoice;
+        (async()=>{
+          try {
+            const url=new URL("/try/sprites/pilot.mjs",location.href);
+            const {sharedPilot}=await import(url.href);
+            const raw=await sharedPilot(revision);
+            if (pilotChoice!==generation || restoring || !load.isConnected) return;
+            update(()=>app.update(player,raw));
+            if (JSON.parse(app.snapshot()).skin_patch!==raw) throw Error();
+            $("hint").textContent="Playing with a shared pilot. Pilot returns to built-in artwork.";
+          } catch {
+            if (pilotChoice===generation)
+              $("hint").textContent="Shared pilot unavailable or incompatible. Choose an eight-frame 24 × 24 hero in Sprite Studio.";
+          }
+        })();
+      }
+    }
   }
   const note = notebook ? "Ctrl or ⌘ + Enter runs all cells. Save here keeps a copy on this device." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :

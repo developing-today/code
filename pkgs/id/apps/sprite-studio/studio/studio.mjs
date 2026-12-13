@@ -1,3 +1,6 @@
+import {discussionURL} from '../../../../id-explorer/community/discussion.mjs';
+import {readShelf,keepDrawing,deleteDrawing} from './shelf.mjs';
+import {spriteLink,loadSprite,listSprites,publishSprite} from '../../../../id-explorer/graph/sprites.mjs';
 import {art,palettes} from '../../../packages/id-sprites/web/art.mjs';
 import {Library,validate,readURL,hashOf,diff,fileBytes,encode,frameIndex,sliceSheet,compatible} from '../../../packages/id-sprites/web/assets.mjs';
 import {paint,paintAtlas,shade,effects,fromPixels,decodeImage} from '../../../packages/id-sprites/web/paint.mjs';
@@ -13,14 +16,20 @@ const stock = [...art];
 const demoPath = location;
 const demoAssets = demoPath.pathname.endsWith('/try/sprites/') ? './assets/' : '../../../packages/id-sprites/tools/kenney/';
 const saved = new Map();
-const storage = 'id.sprite-studio.saved.v1';
+const online=location.pathname==='/try/sprites/' &&
+  document.body.hasAttribute('data-launchpad');
+const initialLink=new URL(location.href).searchParams.get('sprite');
+const ancestry=new Map();
+let publishedId=null,parentId=null,selection=0,initialSelection=0;
+if(online)for(const id of ['galleryBtn','share','home'])$(id).hidden=false;
 const clone = obj=>structuredClone(obj);
 const defaultInk = '#ffc94c';
 let brush='Pen', ink=defaultInk, playing=false, epoch=0, frame=0;
 let base, sprite, sources, before=[], after=[], dirty=false, packs=[], pack, drag;
 
 function say(text,bad=false) {
-  const node=$('load').open ? $('loadmsg') : $('send').open ? $('sendmsg') : $('status');
+  const node=$('sharing').open ? $('sharingMsg') : $('gallery').open ? $('galleryMsg') :
+    $('load').open ? $('loadmsg') : $('send').open ? $('sendmsg') : $('status');
   node.textContent=text;node.classList.toggle('error',bad);
 }
 function guard(fn) {
@@ -40,9 +49,17 @@ function options(time=0) {
 function resetLook() {
   $('theme').value='grove';$('effect').value='natural';$('shift').value=0;$('degrees').textContent='0°';
 }
-function select(newBase, edited=newBase, indexes) {
+function select(newBase, edited=newBase, indexes, parent=ancestry.get(newBase.name)??null, shared=false) {
   if(dirty&&!confirm('Leave this edit? Save a copy first to keep it.'))return;
   base=newBase; sprite=clone(edited);
+  parentId=parent;publishedId=shared?parent:null;
+  if(selection++)address(publishedId);
+  $('gallery').close();
+  $('discuss').hidden=!publishedId;
+  if(publishedId)$('discuss').href=discussionURL(publishedId);
+  $('pilot').hidden=!publishedId || !isPilot(sprite);
+  if(publishedId)$('pilot').href=spriteLink(publishedId,true);
+  $('removeLocal').hidden=saved.get(base.name)!==base;
   sources=indexes??sprite.frames.map((_,i)=>i);
   frame=0;before=[];after=[];dirty=false;
   resetLook();stop();refresh();
@@ -76,14 +93,18 @@ function browse(){
   if(!rows.length)grid.append(el('small',/^(sha256:)?[0-9a-f]{64}$/.test(query)?'Press Enter to look up this hash':'No matches'));
 }
 function snapshot(){return {sprite:clone(sprite),sources:[...sources],frame};}
+function invalidate(){
+  if(publishedId){publishedId=null;$('pilot').hidden=true;$('discuss').hidden=true;address(null);}
+  dirty=true;
+}
 function checkpoint(){
   before.push(snapshot());after=[];
   if(before.length>Math.min(32,Math.floor(1600000/(sprite.width*sprite.height*sprite.frames.length))))before.shift();
-  dirty=true;
+  invalidate();
 }
 function restore(from,to){
   if(!from.length)return;
-  stop();to.push(snapshot());({sprite,sources,frame}=from.pop());dirty=true;refresh();say('Edit restored');
+  stop();to.push(snapshot());({sprite,sources,frame}=from.pop());invalidate();refresh();say('Edit restored');
 }
 function view(){
   const {width,height}=sprite;
@@ -320,7 +341,8 @@ on('save',async()=>{
   const s=validate({...sprite,name:label.trim()});
   if(lib.entries.has(s.name))throw Error('Choose a fresh name');
   const item=JSON.parse(new TextDecoder().decode(encode(s)));
-  localStorage.setItem(storage,JSON.stringify([...saved.values(),item]));
+  await keepDrawing(item,parentId);
+  ancestry.set(item.name,parentId);
   saved.set(item.name,await lib.add(item));dirty=false;
   $('group').value='saved';$('search').value='';browse();refresh();say('Saved '+item.name);
 });
@@ -409,21 +431,182 @@ $('search').onkeydown=guard(async e=>{
   const value=$('search').value.trim();
   select(await lib.resolve(/^[\da-f]{64}$/.test(value)?'sha256:'+value:value));
 });
+// Publication is explicit. A linked drawing stays separate from local names,
+// so opening an untrusted link cannot shadow a built-in or a device save.
+const resumeKey='id.sprite-studio.signin';
+let filter={}, pageToken=0, cursor, earlier=[], pending=false;
+const isPilot=s=>compatible(lib.get('hero/pilot'),s);
+function showLink(id,s){
+  $('shareUrl').value=spriteLink(id);
+  $('receipt').hidden=false;
+  $('systemShare').hidden=!navigator.share;
+  $('tryPilot').hidden=!isPilot(s);
+  $('tryPilot').href=spriteLink(id,true);
+}
+function address(id){
+  if(!online)return;
+  const url=new URL(location.href);
+  if(id)url.searchParams.set('sprite',id);else url.searchParams.delete('sprite');
+  history.replaceState(null,'',url);
+}
+function openShare(name){
+  stop();
+  $('sharing').showModal();
+  $('publicName').value=name || (publishedId?sprite.name:freshName(sprite.name));
+  $('lineage').textContent=parentId?'Remixing '+parentId.slice(23,35)+'…':'Publish only artwork you have the right to share.';
+  $('sharingMsg').textContent='';$('publish').disabled=false;
+  $('signIn').hidden=true;$('receipt').hidden=true;
+  $('shareUrl').value='';
+  paint($('sharePreview'),sprite,frame);
+  if(publishedId)showLink(publishedId,sprite);
+}
+on('share',()=>openShare());
+$('publicName').oninput=()=>{$('receipt').hidden=true;$('sharingMsg').textContent='';};
+on('publish',async()=>{
+  if(pending)return;
+  const item={...sprite,name:$('publicName').value.trim()};
+  if(!item.name)throw Error('Enter a public name, such as user/sunset.');
+  pending=true;
+  $('publish').disabled=true;$('publicName').disabled=true;$('signIn').hidden=true;
+  $('sharing').querySelector('[data-close]').disabled=true;
+  say('Publishing…');
+  try{
+    const id=await publishSprite(item,parentId);
+    publishedId=parentId=id;
+    sprite.name=item.name;dirty=false;
+    address(id);
+    $('title').textContent=caption(item.name);
+    $('discuss').hidden=false;$('discuss').href=discussionURL(id);
+    $('pilot').hidden=!isPilot(item);$('pilot').href=spriteLink(id,true);
+    showLink(id,item);
+    say('Published. Anyone with the link can open these frames.');
+  }catch(error){
+    if(error.status!==401)throw error;
+    $('signIn').hidden=false;
+    say('Sign in, then choose Publish to share your drawing.');
+  }finally{
+    pending=false;
+    $('publish').disabled=false;$('publicName').disabled=false;
+    $('sharing').querySelector('[data-close]').disabled=false;
+  }
+});
+$('sharing').oncancel=e=>{if(pending)e.preventDefault();};
+on('signIn',async()=>{
+  const moduleUrl=new URL('./account.mjs',location.href);
+  const {accountDialog}=await import(moduleUrl.href);
+  // Sign-in may reload Launchpad. Restore this tab's work once and require a
+  // second, deliberate Publish. No drawing ever goes to the identity service.
+  try{
+    sessionStorage.setItem(resumeKey,JSON.stringify({base,...snapshot(),parentId,name:$('publicName').value,dirty}));
+  }catch{throw Error('Save this drawing and sign in from Launchpad. This tab cannot hold the sign-in draft.');}
+  $('modal').onclose=()=>sessionStorage.removeItem(resumeKey);
+  accountDialog();
+});
+on('copyLink',async()=>{
+  $('shareUrl').select();
+  try{await navigator.clipboard.writeText($('shareUrl').value);say('Link copied');}
+  catch{say('Select Copy on the highlighted link.');}
+});
+on('systemShare',async()=>{
+  try{await navigator.share({title:caption(sprite.name),url:$('shareUrl').value});}
+  catch(error){if(error.name!=='AbortError')throw error;}
+});
+async function gallery(pages){
+  const token=++pageToken;
+  $('more').disabled=$('backPage').disabled=true;
+  const grid=$('community');grid.replaceChildren();say('Loading the public gallery…');
+  const {items,next}=await listSprites(pages.at(-1),fetch,filter);
+  if(token!==pageToken)return;
+  cursor=next;earlier=pages;
+  $('more').disabled=!cursor;$('backPage').disabled=!earlier.length;
+  say(items.length?'Choose artwork to open it.':'No public drawings here yet.');
+  const buttons=items.map(item=>{
+    const b=el('button','Loading…');b.disabled=true;b.title=item.object.label;
+    grid.append(b);return b;
+  });
+  // Limit parallel downloads on phones, while preserving graph event order.
+  let index=0;
+  async function loadNext(){
+    while(index<items.length && token===pageToken){
+      const i=index++,item=items[i],b=buttons[i];
+      try{
+        const s=await loadSprite(item.id,fetch,item);
+        if(token!==pageToken)return;
+        const pic=el('canvas');paint(pic,s);
+        b.replaceChildren(pic,el('span',s.name),el('small',s.slot+' · '+s.frames.length+' frames'));
+        const credit=el('small','By '+String(item.actor).slice(0,12)+'…');
+        credit.title=String(item.actor);b.append(credit);
+        b.disabled=false;
+        b.onclick=()=>{
+          select(s,s,undefined,item.id,true);
+          if(publishedId===item.id)$('hint').textContent=s.name+' · '+s.slot+' · '+credit.textContent;
+        };
+      }catch{b.textContent='Artwork unavailable';}
+    }
+  }
+  await Promise.all([loadNext(),loadNext(),loadNext()]);
+}
+function allPublic(){
+  filter={};$('filterText').value='';return gallery([]);
+}
+on('galleryBtn',()=>{stop();$('gallery').showModal();return allPublic();});
+on('allPublic',allPublic);
+$('findPublic').onsubmit=guard(e=>{
+  e.preventDefault();
+  const key=$('filterBy').value;
+  let value=$('filterText').value.trim();
+  if(key==='sha256')value=value.toLowerCase().replace(/^sha256:/,'');
+  filter={[key]:value};return gallery([]);
+});
+$('filterBy').onchange=()=>{
+  $('filterText').placeholder={name:'user/sunrise',slot:'hero',sha256:'64 hex digits',sprite:'content/raw-blake3-256.…'}[$('filterBy').value];
+};
+$('gallery').onclose=()=>pageToken++;
+on('more',()=>gallery([...earlier,cursor]));
+on('backPage',()=>gallery(earlier.slice(0,-1)));
+on('removeLocal',async()=>{
+  const item=base;
+  if(saved.get(item.name)!==item || !confirm('Delete '+item.name+' from this device?'))return;
+  await deleteDrawing(item.name);
+  saved.delete(item.name);ancestry.delete(item.name);
+  lib.entries.delete(item.name);lib.pins.delete(await hashOf(item));
+  $('removeLocal').hidden=true;browse();refresh();
+  say('Device copy deleted. The open drawing is still editable.');
+});
+async function restoreLink(){
+  let draft;
+  try{
+    draft=sessionStorage.getItem(resumeKey);
+    sessionStorage.removeItem(resumeKey);
+  }catch{}
+  if(draft && !dirty){
+    const d=JSON.parse(draft);
+    select(validate(d.base),validate(d.sprite),d.sources,d.parentId);
+    dirty=d.dirty;frame=d.frame;refresh();openShare(d.name);
+  }else if(initialLink && !dirty && initialSelection===selection){
+    say('Opening shared artwork…');
+    const entry=await loadSprite(initialLink);
+    if(!dirty && initialSelection===selection)select(entry,entry,undefined,initialLink,true);
+  }
+}
+
 async function start(){
   for(const theme of Object.keys(palettes))option('theme',caption(theme),theme);
   for(const effect of effects)option('effect',caption(effect),effect);
   if(demoPath.pathname.endsWith('/try/sprites/')){
     $('fetch').parentElement.hidden=true;$('owner').closest('details').hidden=true;
-    $('load').querySelector('p').textContent+=' This host uses local imports only.';
+    $('load').querySelector('p').textContent+=' Use Public gallery for graph artwork or select a file below.';
   }else if(location.protocol==='file:')$('owner').closest('details').hidden=true;
   for(const g of new Set(art.map(s=>s.name.split('/')[0])))option('group',caption(g),g);
   for(const slot of new Set(['custom',...art.map(s=>s.slot)]))option('slot',slot);
   const scout=lib.get('hero/scout');
   setInk(defaultInk);paint($('mark'),scout);select(scout);browse();requestAnimationFrame(animate);
+  initialSelection=selection;
   const issues=[];
   try{
-    const docs=JSON.parse(localStorage.getItem(storage)||'[]');
-    for(const item of docs)saved.set(item.name,await lib.add(item));
+    for(const {artwork,parent} of await readShelf()){
+      saved.set(artwork.name,await lib.add(artwork));ancestry.set(artwork.name,parent);
+    }
   }catch{issues.push('Local saves unavailable. Export to a file instead.');}
   try{
     packs=globalThis.studioPacks??(await (await fetch(demoAssets+'catalog.json')).json()).packs;
@@ -440,6 +623,7 @@ async function start(){
     browse();
   }catch{issues.push('Kenney sample unavailable');}
   refresh();
+  if(online)await restoreLink();
   if(issues.length)say(issues.join(' '),true);
 }
 guard(start)();

@@ -6,7 +6,7 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
-for source in generate.mjs web/art.mjs web/assets.mjs; do
+for source in generate.mjs web/art.mjs web/assets.mjs web/codec.mjs; do
   if [[ ! -s Gallery.roc || ! -f "$source" || "$source" -nt Gallery.roc ]]; then
     tmp="$(mktemp .Gallery.roc.XXXXXXXX)"
     trap 'rm -f -- "$tmp"' EXIT

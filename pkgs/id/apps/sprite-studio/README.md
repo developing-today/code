@@ -77,3 +77,31 @@ The browser companion under `studio/` shares the artwork and IDSP1 model. On Lau
 - Select **Kenney packs** for the searchable index. The shipping sample is **Tiny Town**. The full game-asset catalog is available on demand, subject to website availability. Legacy entries may need a saved copy.
 
 Use **Export → Sprite JSON** for standalone data and **Original base** when sharing a patch whose underlying sprite is not installed elsewhere. Keep a downloaded copy when using a temporary browser profile. Direct URL loads require HTTPS and CORS. Reading an ID graph through the browser needs the same-origin ID web API. Use graph proposal import/export for offline exchange.
+
+## Launchpad public gallery
+
+Open **Sprite Studio** in Launchpad or visit `/try/sprites/`. The public gallery works without an account. You can search by exact name, slot, SHA-256 or graph object ID. **Save** keeps a named copy in this browser's IndexedDB. Deleting that copy leaves public versions available.
+
+**Share** previews the actual pixels. Apply any preview effects that should become part of the artwork first. Choose **Publish to public gallery** to put up to 1 MiB of canonical frames on the public ID graph. If prompted, sign in with a Launchpad ID and confirm publication. Send the returned URL to anyone. Opening a link, importing a file and playing a game are read-only actions. No account is needed to download, draw, export, or keep a device copy. A remix keeps its public parent even after saving and reopening the device copy.
+
+Choose **Play in Pacifism** for an eight-frame 24 × 24 hero. Pacifism maps custom colors to Grove and imports the smallest compatible skin patch. Very dense edits may exceed its 24 KiB checkpoint budget. The original public image remains unchanged and the game keeps its existing pilot if loading fails.
+
+### Reuse from a Launchpad host
+
+Bundle the graph reader from `pkgs/id-explorer/graph/sprites.mjs` into another same-origin host. Pass only validated graphics into the Roc model. For example, from the graph directory:
+
+```js
+import { publicSprites, listSprites } from './sprites.mjs'
+import { Library, compatible } from '../../id/packages/id-sprites/web/assets.mjs'
+
+const library = new Library({graph: publicSprites()})
+const {items} = await listSprites(null, fetch, {slot: 'hero'})
+for (const {id} of items) {
+  const candidate = await library.resolve({source: 'graph', key: id})
+  if (compatible(library.get('hero/pilot'), candidate)) {
+    // Present this choice. Keep its graph ID in the player's settings.
+  }
+}
+```
+
+Use a descriptor ID for permanent references. The same reader accepts a unique exact name or a `sha256:` digest. Names are discovery labels, so a non-unique match fails. The graph stores a public file descriptor with a content-addressed blob, SHA-256 and dimensions, frame count, slot and a `remix-of` edge when applicable. It never stores local file paths, undo stacks or account credentials in a sprite.
