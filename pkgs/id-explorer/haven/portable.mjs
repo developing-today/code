@@ -24,11 +24,11 @@ for (const name of ["haven","crew","signal"]) {
   const html=(await readFile(join(page,"index.html"),"utf8"))
     .replace(/<link rel="stylesheet" href="\.\/style\.css"\s*\/?>/,()=>policy+"<style>"+css+"</style>")
     .replace('<script type="module" src="./app.mjs"></script>',"")
-    .replace(/<a data-copy [^>]*>[^<]*<\/a>/,"<small>Offline edition · Shared links open Launchpad online.</small>")
+    .replace(/<a\s+data-copy\s+[^>]*>[^<]*<\/a\s*>/,"<small>Offline edition · Shared links open Launchpad online.</small>")
     .replaceAll('href="/try/','href="'+site+'/try/')
     .replace("</body>",()=>"<script>"+script+"</script></body>");
   if (script.includes("/try/store/auth") || script.includes("/try/store/google.mjs")) throw Error("Sign-in dependency in offline edition");
-  if (!html.includes(policy) || html.includes("data-copy ") || /<\/script/i.test(script) ||
+  if (!html.includes(policy) || /<a\s+data-copy\b/.test(html) || /<\/script/i.test(script) ||
       /<script[^>]+src=|<link[^>]+stylesheet/.test(html)) throw Error("Incomplete offline edition: "+name);
   await writeFile(join(dir,name+".download"),html);
 }

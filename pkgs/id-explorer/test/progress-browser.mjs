@@ -39,7 +39,7 @@ async function exercise(browser, server, mf) {
         headers["content-type"] = req.headers["content-type"];
         const cmd = JSON.parse(init.body);
         requests.push(cmd);
-        assert.equal(cmd.owner, owner);
+        assert.equal(cmd.owner, session?.actor);
         assert.equal(cmd.app, "checklist");
         assert.equal(cmd.version, version);
       }
@@ -51,11 +51,24 @@ async function exercise(browser, server, mf) {
       }).end(JSON.stringify(data));
     }
     if (path === "/favicon.ico") return res.writeHead(204).end();
+    // Only the loopback fixture impersonates a private save identity.
+    // Real credential issuance is covered by the public Worker tests.
+    if (path==="/try/community/private-saves.mjs") {
+      res.writeHead(200,{"content-type":mime.mjs});
+      return res.end(`
+        export async function saveOwner() {
+          return (await (await fetch("/try/player/profile")).json()).id;
+        }
+        export async function isDeviceOwner(id) { return id===${JSON.stringify(owner)}; }
+        export function backupsEnabled() { return !localStorage.getItem("pause-test"); }
+      `);
+    }
     assert.ok(path.startsWith(player) || path === "/try/community/target.mjs", path);
     const file = root + (path === player ? path + "index.html" : path);
     const body = await readFile(file);
     res.writeHead(200, {"content-type":mime[file.split(".").pop()]});
-    res.end(path === player ? body.toString().replace("<body", "<body data-launchpad") : body);
+    const marker = new URL(req.url,origin).searchParams.has("fixtureSaves") ? " data-private-saves" : "";
+    res.end(path === player ? body.toString().replace("<body", "<body data-launchpad"+marker) : body);
   }
   server.on("request", (req, res) => serve(req, res).catch(error => {
     console.error(req.url, error);
@@ -81,8 +94,8 @@ async function exercise(browser, server, mf) {
   const signIn = (page, value = "alice") => page.context().addCookies([{url:origin, name:"test-session", value}]);
   const records = async page => JSON.parse(await page.textContent("#records"));
   const status = (page, text) => page.locator("#auto-note").filter({hasText:text}).waitFor();
-  async function open(page, app = "checklist") {
-    if (app) await page.goto(base + "?app=" + app);
+  async function open(page, app = "checklist", automatic=false) {
+    if (app) await page.goto(base+"?app="+app+(automatic?"&fixtureSaves=1":""));
     else await page.reload();
     await page.waitForSelector('body[data-state="ready"]');
     const panel = page.locator("#autosave");
@@ -235,6 +248,68 @@ async function exercise(browser, server, mf) {
   await status(phone, /On this device/);
   assert.equal(await phone.isDisabled("#auto-resume"),true);
   assert.equal((await records(phone)).items,0);
+
+  // Oracle: introduce device-backed private saves to a browser with a
+  // preexisting guest row. Its first upload goes to that device only.
+  const migrated=await device(390);
+  const autoOpen=p=>open(p,"checklist",true);
+  await open(migrated);
+  await command(migrated,"add older Before private saves");
+  await status(migrated,/Saved on device$/);
+  const before=await migrated.textContent("#records");
+  await migrated.click("#copies summary");
+  await migrated.click("#copy-save");
+  await migrated.waitForSelector("#copy-load:enabled");
+  await signIn(migrated);
+  await write(migrated,()=>autoOpen(migrated));
+  assert.equal(await migrated.isChecked("#auto-cloud"),true);
+  assert.equal(await migrated.textContent("#records"),before);
+  assert.equal(await migrated.isEnabled("#copy-load"),true);
+  const firstDeviceCopy=copies[0].id;
+  // Another identity gets neither the device's copy nor its pending edits.
+  await signIn(migrated,"bob");
+  await autoOpen(migrated);
+  await status(migrated,/Private backup on/);
+  assert.equal((await records(migrated)).items,0);
+  assert.equal(await migrated.isEnabled("#copy-load"),false);
+  assert.equal(await migrated.isEnabled("#auto-resume"),false);
+  assert.equal(requests.some(c=>c.owner===bob.actor && c.op==="write"),false);
+  // A clean browser sees the cloud history. Resume fetches the actual
+  // content-addressed revision before replacing the running model.
+  const other=await device(820);
+  await signIn(other);
+  await autoOpen(other);
+  await status(other,/Backup available/);
+  await restore(other,"#auto-resume",before);
+  assert.equal(requests.filter(c=>c.op==="read").at(-1).id,firstDeviceCopy);
+  const preference=enabled=>other.evaluate(enabled=>{
+    if (enabled) localStorage.removeItem("pause-test");
+    else localStorage.setItem("pause-test","1");
+    window.dispatchEvent(new Event("id-backup-preference"));
+  },enabled);
+  await preference(false);
+  const count=requests.filter(c=>c.op==="write").length;
+  await command(other,"add new Hold until enabled");
+  await status(other,/Cloud backups paused/);
+  assert.equal(requests.filter(c=>c.op==="write").length,count);
+  await write(other,()=>preference(true));
+  assert.notEqual(copies[0].id,firstDeviceCopy);
+
+  // A browser can refuse the backup cookie even though the device key
+  // is valid. Retry a rejected request once, then keep editing locally.
+  const blocked=await device(390);
+  await signIn(blocked);
+  let refused=0;
+  await blocked.route(base+"progress",route=>{
+    refused++;
+    return route.fulfill({status:401,body:"{}"});
+  });
+  await autoOpen(blocked);
+  await status(blocked,/retry/i);
+  assert.equal(refused,2);
+  await command(blocked,"add pending Still local");
+  await blocked.waitForSelector("#auto-resume:enabled");
+  assert.equal((await records(blocked)).items,1);
   assert.deepEqual(errors, []);
 }
 

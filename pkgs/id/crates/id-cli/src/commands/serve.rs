@@ -2360,7 +2360,7 @@ mod tests {
         // to its partition; foreign, legacy and malformed worlds read as
         // absent, and it refuses to create over any of them.
         use id_worlds::world::JournalAckMode;
-        use id_worlds::world_store::FileJournal;
+        use id_worlds::world_store::{FileJournal, record_world_tombstone};
 
         let root = tempfile::TempDir::new().unwrap();
         let scoped = root.path().join("partitions/eu/worlds");
@@ -2413,6 +2413,13 @@ mod tests {
             assert!(!world_visible(root.path(), name, Some("eu")), "{name}");
         }
         assert!(world_visible(root.path(), "ours", Some("eu")));
+
+        // Oracle: a durable terminal tombstone removes the name from scoped
+        // discovery while retaining the journal for audit/retention.
+        record_world_tombstone(&scoped.join("ours"), "ours", Some("eu"), 1_700_000_100)
+            .unwrap();
+        assert!(!world_visible(root.path(), "ours", Some("eu")));
+        assert!(visible_worlds(root.path(), Some("eu")).is_empty());
 
         for name in ["theirs", "legacy", "broken"] {
             assert!(

@@ -428,7 +428,29 @@ export function pickSource(): Source {
     : fixtureSource();
 }
 
-export const source = pickSource();
+function failFixtureSourceFacetForTest(source: Source): Source {
+  const facet = process.env.PM_AGG_TEST_FAIL_SOURCE_FACET;
+  if (!facet) return source;
+  if (cfg.source !== "fixtures" || process.env.PM_AGG_DEV !== "1") {
+    throw new Error("PM_AGG_TEST_FAIL_SOURCE_FACET requires fixture source and PM_AGG_DEV=1");
+  }
+  const facets = new Set(["board", "roadmap", "items", "attention", "orchestration", "quota", "usage"]);
+  if (!facets.has(facet)) throw new Error(`unsupported test source facet: ${facet}`);
+  return new Proxy(source, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (property === facet && typeof value === "function") {
+        return () => Promise.reject(new Error(`test source failure: ${facet}`));
+      }
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+// Test-only boot seam: a subprocess can make one fixture facet throw to
+// exercise the real HTTP routes' fail-soft context assembly. It adds no
+// route and is rejected outside the fixture-backed dev server.
+export const source = failFixtureSourceFacetForTest(pickSource());
 
 /** Lazy quota refresh (#1171): stale page/API loads ask the deployed
  *  gatherer unit to run again; single-flight + cooldown live in the module. */

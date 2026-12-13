@@ -110,28 +110,46 @@ public class CatalogTest {
         assertFalse(Catalog.validRoom("a".repeat(49)));
     }
 
-    @Test public void localLaunchRequiresAnInstalledSingleShardFirstPartyModule() throws JSONException {
-        // Oracle: the APK is the only executable inventory, publisher IDs and
-        // redirecting or session-specific links cannot select local code.
-        JSONObject item = listing("chess");
-        assertTrue(Catalog.localPrimary(item, null, true));
-        assertFalse(Catalog.localPrimary(item, null, false));
-        assertFalse(Catalog.localPrimary(listing("chess").put("namespace", "g-cafe"), null, true));
-        assertFalse(Catalog.localPrimary(listing("chess").put("kind", "platform"), null, true));
-        assertFalse(Catalog.localPrimary(listing("chess").put("shards", 2), null, true));
-        assertTrue(Catalog.localPrimary(listing("bill-split").put("launch", "/try/#bill-split"), null, true));
-        for (String path : new String[]{"/try/services/chess/", "/try/player/?app=irc", "https://other.org", ""}) {
-            assertFalse(path, Catalog.localPrimary(item.put("launch", path), null, true));
+    @Test public void installationAddsOfflineWithoutReplacingTheHostedTarget() throws JSONException {
+        // Oracle: the same hosted URL is primary for every allowed catalog ID.
+        for (int n = 1; n <= 80; n++) {
+            String id = "a".repeat(n);
+            for (String path : new String[]{"/try/player/?app=" + id, "/try/#" + id}) {
+                JSONObject item = listing(id).put("launch", path);
+                Catalog.LaunchOptions available = new Catalog.LaunchOptions(item, null, true);
+                Catalog.LaunchOptions onlineOnly = new Catalog.LaunchOptions(item, null, false);
+                assertEquals(Catalog.ORIGIN + path, available.primaryUrl);
+                assertEquals(onlineOnly.primaryUrl, available.primaryUrl);
+                assertEquals("Live", available.primaryLabel);
+                assertEquals(id, available.offlineId);
+                assertNull(onlineOnly.offlineId);
+            }
         }
+    }
+
+    @Test public void offlineRequiresAnInstalledSingleShardFirstPartyModule() throws JSONException {
+        // Oracle: publisher IDs, sharded apps and custom routes cannot select local code.
+        for (JSONObject item : new JSONObject[]{
+                listing("chess").put("namespace", "g-cafe"), listing("chess").put("shards", 2),
+                listing("chess").put("launch", "https://other.org"),
+                listing("chess").put("launch", "/try/player/?app=irc"), listing("chess").put("launch", "")}) {
+            Catalog.LaunchOptions options = new Catalog.LaunchOptions(item, null, true);
+            assertNull(options.offlineId);
+            assertEquals(Catalog.listingUrl("chess"), options.primaryUrl);
+            assertEquals("View in store", options.primaryLabel);
+        }
+        assertNull(new Catalog.LaunchOptions(listing("chess").put("kind", "platform"), null, true).offlineId);
+        assertNull(new Catalog.LaunchOptions(listing("chess").put("launch", "/try/services/chess/"), null, true).offlineId);
     }
 
     @Test public void sharedRoomsAlwaysStayLiveEvenWithAnInstalledPlayer() throws JSONException {
         for (String id : new String[]{"irc", "phpbb"}) {
             JSONObject item = listing(id);
-            assertTrue(Catalog.localPrimary(item, null, true));
-            assertFalse(Catalog.localPrimary(item, "books", true));
-            assertEquals(Catalog.ORIGIN + "/try/player/?app=" + id + "&room=books",
-                    Catalog.destination(item, "books"));
+            assertEquals(id, new Catalog.LaunchOptions(item, null, true).offlineId);
+            Catalog.LaunchOptions room = new Catalog.LaunchOptions(item, "books", true);
+            assertNull(room.offlineId);
+            assertEquals("Join room", room.primaryLabel);
+            assertEquals(Catalog.ORIGIN + "/try/player/?app=" + id + "&room=books", room.primaryUrl);
         }
     }
 }
