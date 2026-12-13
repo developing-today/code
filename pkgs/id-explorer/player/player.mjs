@@ -41,6 +41,7 @@ const id = edition ? (midway.has(selected) || classics.has(selected) ? selected 
 function appLink(appId) {
   const url = new URL(location.href);
   url.searchParams.set("app", appId);
+  if (appId!==id) url.searchParams.delete("sprite");
   if (url.hash.startsWith("#peer=")) url.hash="";
   if (appId!==id && midway.has(id)) url.searchParams.delete("seed");
   return url.href;
@@ -68,6 +69,18 @@ const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta, scorebook, cpuTimer, table;
 let player = 1;
+let pilotChoice = 0, skinPicker;
+function clearSharedPilot() {
+  const url=new URL(location.href);
+  if (!url.searchParams.has("sprite")) return;
+  url.searchParams.delete("sprite");
+  try { history.replaceState(history.state,"",url); } catch {}
+}
+function cyclePilot() {
+  pilotChoice++;
+  skinPicker?.forget();
+  clearSharedPilot();
+}
 let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
@@ -175,6 +188,93 @@ function controls(kind) {
     return b;
   }));
   if (id==="obsidian" || notebook) $("line").hidden=true;
+  if (id==="pacifism") {
+    for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
+      const b=document.createElement("button");
+      b.textContent=title;
+      b.onclick=()=>update(()=>{if(key==="c")cyclePilot();app.update(player,key);});
+      $("keys").append(b);
+    }
+    const file=document.createElement("input");
+    file.type="file";
+    file.accept=".json";
+    file.hidden=true;
+    const load=document.createElement("button");
+    load.textContent="Load pilot diff";
+    load.onclick=()=>file.click();
+    file.onchange=async()=>{
+      const selected=file.files[0];
+      file.value="";
+      if (!selected) return;
+      const generation=++pilotChoice;
+      try {
+        if (selected.size>24576) throw Error();
+        const raw=await selected.text();
+        if (generation!==pilotChoice || !file.isConnected || restoring) return;
+        const patch=JSON.parse(raw);
+        if (patch.v!=="IDSP1" || Object.hasOwn(patch,"cap")) throw Error();
+        update(()=>app.update(player,raw));
+        if (JSON.parse(app.snapshot()).skin_patch!==raw) throw Error();
+        skinPicker?.forget();
+        clearSharedPilot();
+        $("hint").textContent="Custom pilot loaded. Choose Pilot to return to built-in artwork.";
+      } catch {
+        if (generation!==pilotChoice || !file.isConnected) return;
+        $("hint").textContent="Choose a Sprite Studio hero diff with eight frames and stock inks, up to 24 KiB.";
+      }
+    };
+    $("keys").append(load,file);
+    if (document.body.hasAttribute("data-launchpad")) {
+      const studio=document.createElement("a");
+      studio.href="/try/sprites/";
+      studio.textContent="Draw a pilot";
+      const choose=document.createElement("button");
+      choose.textContent="Customize pilot";
+      choose.className="primary";
+      $("keys").prepend(choose);
+      $("keys").append(studio);
+      const revision=new URL(location.href).searchParams.get("sprite");
+      skinPicker?.destroy();
+      skinPicker=null;
+      const first=!pilotChoice;
+      const generation=++pilotChoice;
+      let pausedBefore=false;
+      const notify=text=>{ $("hint").textContent=text; };
+      const apply=(raw,choice)=>{
+        if (restoring || !choose.isConnected || document.body.dataset.state!=="ready") return false;
+        update(()=>app.update(player,raw));
+        const accepted=JSON.parse(app.snapshot()).skin_patch===raw;
+        if (accepted && choice) clearSharedPilot();
+        return accepted;
+      };
+      choose.disabled=true;
+      (async()=>{
+        const url=new URL("/try/sprites/pilot.mjs",location.href);
+        const {referenceSprite,mountPicker,pilotPatch,sharedPilot}=await import(url.href);
+        if (!choose.isConnected) return;
+        skinPicker=mountPicker(choose,{
+          base:"hero/pilot",key:"pacifism/pilot",label:"pilot",prepare:pilotPatch,
+          apply,reference:referenceSprite,notify,
+          onOpen(){ pilotChoice++;cancelHold();pausedBefore=paused;paused=true;syncClocks(); },
+          onClose(){ paused=pausedBefore;syncClocks(); },
+        });
+        choose.disabled=false;
+        if (!first || generation!==pilotChoice || restoring) return;
+        if (!revision) {
+          if (!JSON.parse(app.snapshot()).skin_patch) await skinPicker.restore();
+          return;
+        }
+        try {
+          const raw=await sharedPilot(revision);
+          if (generation!==pilotChoice || !choose.isConnected) return;
+          if (!apply(raw)) throw Error();
+          notify("Playing with a shared pilot. Customize to choose your own.");
+        } catch {
+          if (pilotChoice===generation) notify("Shared pilot unavailable or incompatible. Choose an eight-frame 24 × 24 hero.");
+        }
+      })().catch(()=>{choose.hidden=true;notify("Pilot gallery unavailable. You can still load a pilot diff.");});
+    }
+  }
   const note = notebook ? "Ctrl/⌘ + Enter runs all cells. Ctrl/⌘ + S saves a named notebook. Save here keeps one separate checkpoint." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
@@ -216,6 +316,7 @@ function update(fn,timer=false) {
 function input(text) {
   if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
   update(()=>{
+    if (id==="pacifism" && text.toLowerCase()==="c") cyclePilot();
     join();
     if (game) {
       const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)

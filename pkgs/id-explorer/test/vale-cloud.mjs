@@ -191,6 +191,36 @@ assert.deepEqual(await ok(await read(2)), sale);
 assert.deepEqual(await ok(await read(1,4)), neighbor);
 assert.equal(original(), untouched);
 
+// Cooperative construction, private friendship and appearance survive a cold
+// object reopen. Only the seat receiving supplies can clear that request.
+await placeOrder(2,"dress 216");
+await placeOrder(2,"reply mira 1");
+await placeOrder(2,"request wood");
+await placeOrder(512,"gather wood3");
+const donor=await placeOrder(512,"gift 2 wood");
+const seen=donor.view.neighbors.find(n=>n.id===2);
+assert.equal(seen.look,216);
+assert.equal(seen.request,null);
+assert.equal("bonds" in seen,false);
+await placeOrder(2,"plan plot1 mill");
+await placeOrder(512,"supply plot1 wood");
+await placeOrder(1,"gather stone2");
+const building=await placeOrder(1,"supply plot1 stone");
+assert.equal(building.view.plots.plot1.level,1);
+assert.deepEqual(building.view.plots.plot1.loads,[[2,"wood"],[512,"wood"],[1,"stone"]]);
+assert.equal((await post(1,{command:"trim plot1 jade",version:building.version})).status,422);
+const trimmed=await placeOrder(2,"trim plot1 jade");
+town.host={};
+const after=(await ok(await read(2))).view;
+assert.deepEqual(after,trimmed.view);
+assert.equal(after.player.bonds.mira.path,1);
+assert.equal(after.plots.plot1.trim,"jade");
+assert.equal(after.player.look,216);
+assert.equal((await ok(await read(512))).view.plots.plot1.trim,"jade");
+assert.deepEqual(await ok(await read(1,4)),neighbor);
+assert.equal(original(),untouched);
+console.log("VALE PUBLIC verified 3 shared builders, wardrobe, requests and private friendships after cold reopen");
+
 // A missing player row must never be treated as an empty game or
 // silently replaced by a later write.
 town.db.exec("DELETE FROM realm_vale WHERE seat=1");

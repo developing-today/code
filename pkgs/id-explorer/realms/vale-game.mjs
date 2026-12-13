@@ -1,3 +1,7 @@
+import { friendshipPanel, bondPanel, bondGoal } from "./vale-bonds.mjs";
+import { plotPanel, plotTown } from "./vale-plots.mjs";
+import { validLook, wardrobe, bindWardrobe } from "./vale-look.mjs";
+import { mountCircuit } from "./vale-circuit.mjs";
 import { createWalk } from "./vale-walk.mjs";
 import { land, place, spots } from "./vale-land.mjs";
 import { level, nextXP, vitality, stamina, materials, shortfall, costOf, price, recipes, jobs, goods,
@@ -38,6 +42,7 @@ function aim(v,tracking) {
     const tier=l[tracking];
     return target(v,tracking,costOf(tracking,tier),districts[tracking][0]+" · tier "+(tier+1));
   }
+  for(const id of keys(jobs))if(p.bonds?.[id]&&!p.bonds[id].done)return bondGoal(v,id);
   if(!p.quests.mira)return {id:"mira",title:"The missing fox",detail:"Meet Mira beside the campfire. Tap a person or use the action button."};
   if(p.quests.mira===1)return target(v,"mira",jobs.mira[2],"Repair the fox den");
   if(!p.tamed.includes("fox"))return target(v,"fox",friends.fox[1],"Find Bramble in June Orchard");
@@ -50,7 +55,7 @@ function aim(v,tracking) {
 
 function questPanel(v) {
   const p=v.player, codes=routeCode(v.world,p);
-  let h=heading("Village stories");
+  let h=friendshipPanel(v)+heading("Village jobs");
   for(const [id,[name,,cost,coin]] of Object.entries(jobs)){
     const stage=p.quests[id];
     h+='<div class="v-line">'+row('<strong>'+esc(name)+'</strong>'+(stage===2?'<b>✓ Done</b>':visit(id,(stage?"Return to ":"Meet ")+names[id])))+
@@ -93,7 +98,7 @@ function backpack(v) {
   return h;
 }
 function town(v,seat,item,mode,tracking) {
-  return heading("Rebuild Hearthcross")+note("Every project changes this map for all its residents. Each can rise three tiers.")+
+  return plotTown(v)+heading("Rebuild Hearthcross")+note("Every project changes this map for all its residents. Each can rise three tiers.")+
     keys(districts).map(id=>{
       const n=v.levels[id],cost=costOf(id,n);
       return '<div class="v-line">'+row(visit(id,districts[id][0])+'<b>'+n+' / 3</b>')+
@@ -119,6 +124,14 @@ function people(v,seat,item,mode) {
         action("gift "+n.id+" "+k,"Send 1 "+itemName(k)+" to #"+n.id,false,"primary");
     }else h+=note("Gather materials or cook a meal to share.");
     h+=heading("Trade with players")+visit("market","Visit bazaar · "+v.lots.length+" offers");
+  }
+  if(mode!=="solo"){
+    h+=heading("Requests")+note(p.request?"You asked for 1 "+itemName(p.request)+".":"Ask your neighbors for an item. A matching gift closes your request.")+
+      row(keys(goods).map(k=>action("request "+k,itemName(k),p.request===k)).join("")+(p.request?action("request none","Withdraw"):""));
+    const requests=list.filter(n=>n.request);
+    if(requests.length)h+=heading("Neighbors need help")+requests.map(n=>
+      row("<strong>#"+n.id+" · "+itemName(n.request)+"</strong>"+
+        action("gift "+n.id+" "+n.request,"Give 1",!p.bag[n.request]))).join("");
   }
   return h+heading("Town news")+(v.news.length?v.news.map(note).join(""):note("Your story starts here."));
 }
@@ -156,6 +169,7 @@ function encounter(v,id,code) {
       row(action("use tea","Tea × "+p.bag.tea,!p.bag.tea)+action("use pie","Pie × "+p.bag.pie,!p.bag.pie)+action("move flee","Retreat"));
   }
   if(!id)return "";
+  if(id.startsWith("plot"))return plotPanel(v,id);
   if(id.startsWith("peer"))return heading(title(id))+note("Last known location. Send supplies from Players.")+'<button data-tab="people">See players</button>';
   let h=heading(title(id));
   const k=resource(id);
@@ -168,7 +182,7 @@ function encounter(v,id,code) {
     if(!stage)h+=action("talk "+id,"Accept · "+task,false,"primary");
     if(stage===1)h+=need(cost,"talk "+id,"Deliver · "+coin+" crowns");
     if(id==="pip"&&!p.spent.includes("pip")){const task=daily(v.world,p);h+=heading("Daily order")+need(task.cost,"contract pip","Deliver · "+task.coin+" crowns");}
-    return h;
+    return h+bondPanel(v,id);
   }
   if(districts[id]){
     const tier=v.levels[id];
@@ -206,6 +220,8 @@ function validView(v,world,capacity) {
     if(!Number.isInteger(n?.id)||n.id<1||n.id>capacity||players[n.id]||
        !Number.isSafeInteger(n.level)||!Number.isSafeInteger(n.builds)||
        (n.position!==""&&!spots.includes(n.position))||
+       (n.look!==undefined&&!validLook(n.look))||
+       (n.request!=null&&(typeof n.request!=="string"||!Object.hasOwn(goods,n.request)))||
        ![null,"fox","owl"].includes(n.pet))return false;
     players[n.id]=v.player;
   }
@@ -224,22 +240,33 @@ export function enterVale({root,world,mode,party,exit}) {
   const api="./api?world="+world+"&vale=1";
   const source={solo:"Solo · device",party:"Party · host",cloud:"Shared · realm"}[mode];
   let v, walk, busy=false, tab="journal", selected=null, nearby=null, seat, item, tracking, code=[];
-  let timer, saved, solo, version, etag, polling, gone=false;
+  let timer, saved, solo, version, etag, polling, lap, gone=false, run=false;
+  const present=new Map();
+  const chat=mode==="party"?'<section hidden id="vChat"><h3 id="vChatTitle">Party chat</h3>'+
+    '<p>Only explorers in this party town can see these messages. Leaving the town clears your history here.</p>'+
+    '<div id="vChatLog" role="log" aria-live="polite"></div><form id="vChatForm">'+
+    '<input id="vChatInput" type="text" maxlength="180" autocomplete="off" aria-label="Party message" placeholder="Talk to your party">'+
+    '<button id="vChatSend" type="submit" class="primary">Send</button></form><p id="vChatHint" role="status"></p></section>':"";
   document.body.dataset.vale=mode;
   root.hidden=false;
   delete root.dataset.rev;
   delete root.dataset.wood;
+  root.dataset.live="0";
+  delete root.dataset.look;
   root.innerHTML='<header class="v-top"><button id="vExit">‹ Realms</button>'+
     '<div class="v-brand"><small>LOOMDEEP • '+world+'</small><h1>Lantern Vale</h1></div>'+
     '<span id="vConnection">Opening…</span></header>'+
     '<div class="v-layout"><div class="v-play"><div class="v-stats"></div>'+
-    '<div class="v-scene"><canvas id="valeMap" tabindex="0" aria-label="Vale trails. Walk with arrow keys or WASD. Press E to interact, or choose a destination from the Atlas."></canvas></div>'+
+    '<div class="v-scene"><canvas id="valeMap" tabindex="0" aria-label="Vale trails. Walk with arrow keys or WASD. Press E to interact, or choose a destination from the Atlas."></canvas><b id="vLap" hidden></b></div>'+
     '<div class="v-controls"><div class="v-pad">'+pad("left","◀")+pad("up","▲")+pad("down","▼")+pad("right","▶")+
     '</div><button class="primary" id="valeAct">Explore</button></div>'+
-    '<p class="v-hint">Walk with arrows or WASD · E to interact · Tap a site to walk there</p>'+
+    '<div class="v-tools"><button id="vRun" aria-pressed="false">Sprint</button>'+
+    '<button data-tab="style">Outfit</button><button id="vSprint">Firefly run</button></div>'+
+    '<div class="v-courses"><select id="vCourse" aria-label="Firefly course"><option value="0">Town square</option><option value="1">Apple chase</option><option value="2" disabled>River relay · bridge</option></select><span id="vBest"></span></div>'+
+    '<p class="v-hint">Drag to steer · Tap to walk · WASD or arrows · Shift to sprint · E to interact</p>'+
     '<div id="vMessage" role="status"></div><div id="valeObject" hidden></div><div id="valeGoal"></div></div>'+
     '<aside class="v-side"><nav class="v-tabs" aria-label="Field guide">'+keys(tabNames).map(k=>'<button data-tab="'+k+'">'+tabNames[k]+'</button>').join("")+
-    '</nav><div id="vPanel"></div></aside></div>';
+    '</nav>'+chat+'<div id="vPanel"></div></aside></div>';
   window.scrollTo(0,0);
   const canvas=$("#valeMap"), object=$("#valeObject");
   function tell(message,error=false) {
@@ -250,6 +277,7 @@ export function enterVale({root,world,mode,party,exit}) {
     if(gone)return;
     gone=true;
     clearInterval(timer);
+    lap?.cancel();
     events.abort();
     polling?.abort();
     walk?.destroy();
@@ -279,9 +307,52 @@ export function enterVale({root,world,mode,party,exit}) {
     object.hidden=!object.innerHTML;
     if(busy)lock(true);
   }
+  function social(event){
+    if(gone||mode!=="party")return;
+    if(event.kind==="chat"){
+      const entry=document.createElement("p");
+      const from=document.createElement("b");
+      from.textContent=(event.seat===v?.me?"You":"Hall #"+event.seat)+"  ";
+      entry.append(from,document.createTextNode(event.text));
+      const log=$("#vChatLog");
+      if(log.childElementCount>=60)log.firstElementChild.remove();
+      log.append(entry);
+      log.scrollTop=log.scrollHeight;
+      if(tab!=="people")$('.v-tabs [data-tab="people"]').classList.add("v-unread");
+      return;
+    }
+    if(event.kind==="move")present.set(event.seat,event);
+    else if(event.kind==="leave")present.delete(event.seat);
+    root.dataset.live=String(present.size);
+    walk.setPeers([...present.values()]);
+    $("#vChatTitle").textContent="Party chat · "+(1+present.size)+" here";
+  }
+  if(chat)on($("#vChatForm"),"submit",e=>{
+    e.preventDefault();
+    const input=$("#vChatInput"),msg=input.value.trim();
+    if(!msg)return;
+    if(!party.sayVale(msg)){
+      $("#vChatHint").textContent="Couldn’t send. Check the connection or try again shortly.";
+      return;
+    }
+    input.value="";
+    $("#vChatHint").textContent="";
+  });
   function panel(){
     for(const b of root.querySelectorAll(".v-tabs button"))b.setAttribute("aria-pressed",String(b.dataset.tab===tab));
-    $("#vPanel").innerHTML=({journal:questPanel,atlas:directory,bag:backpack,town,people})[tab](v,seat,item,mode,tracking);
+    $('[data-tab="style"]').setAttribute("aria-pressed",String(tab==="style"));
+    if(chat){
+      $("#vChat").hidden=tab!=="people";
+      if(tab==="people"){
+        $('.v-tabs [data-tab="people"]').classList.remove("v-unread");
+        $("#vChatLog").scrollTop=$("#vChatLog").scrollHeight;
+      }
+    }
+    const panel=$("#vPanel");
+    if(panel.dataset.section!==tab)panel.scrollTop=0;
+    panel.dataset.section=tab;
+    panel.innerHTML=({journal:questPanel,atlas:directory,bag:backpack,town,people,style:wardrobe})[tab](v,seat,item,mode,tracking);
+    if(tab==="style")bindWardrobe(panel,v);
     if(busy)lock(true);
   }
   function reveal(el){
@@ -290,6 +361,8 @@ export function enterVale({root,world,mode,party,exit}) {
   }
   function approach(id) {
     if(!v || v.player.battle)return;
+    if(id==="fire"&&lap.arrive())return;
+    if(lap.active())return;
     if(selected!==id)code=[];
     selected=id;
     inspect();
@@ -304,6 +377,14 @@ export function enterVale({root,world,mode,party,exit}) {
     if(!view){
       lock(true);
       $("#vConnection").textContent="Disconnected";
+      if(chat){
+        present.clear();
+        walk?.setPeers([]);
+        root.dataset.live="0";
+        $("#vChatLog").replaceChildren();
+        $("#vChatInput").disabled=$("#vChatSend").disabled=true;
+        $("#vChatTitle").textContent="Party disconnected";
+      }
       tell(message||"Return to Realms to reconnect.",true);
       return;
     }
@@ -322,12 +403,19 @@ export function enterVale({root,world,mode,party,exit}) {
     if(p.battle)walk.stop();
     canvas.inert=!!p.battle;
     walk.show(land(v));
+    lap.update(v);
+    if(mode==="party"){
+      const pos=walk.position();
+      if(pos)party.moveVale(pos.x,pos.y,p.look??0);
+      if(first)walk.setPeers([...present.values()]);
+    }
     walk.setGoal(goal.id);
     inspect();
     panel();
     lock(pending);
     if(message)tell(message,error);
     else if(first)tell("Follow the gold marker or choose a trail in the Atlas.");
+    root.dataset.look=String(p.look??0);
     root.dataset.wood=String(p.bag.wood);
     root.dataset.rev=String(v.rev);
     if(p.battle)reveal(object);
@@ -400,20 +488,34 @@ export function enterVale({root,world,mode,party,exit}) {
   try {
     walk=createWalk(canvas,{
       interact:approach,blocked,
+      step(x,y){
+        lap.step(x,y);
+        if(mode==="party"&&v)party.moveVale(x,y,v.player.look??0);
+      },
       focus(id){
         nearby=id;
         $("#valeAct").textContent=id?"Explore · "+title(id):"Look around";
         if(selected&&id!==selected){selected=null;code=[];inspect();}
       }
     });
+    lap=mountCircuit(root,world,walk,tell);
     on(root,"click",event=>{
       const b=event.target.closest("button");
       if(!v||!b||b.disabled)return;
       const {visit:id,tab:key,cmd,rune}=b.dataset;
-      if(key){
+      if(b.id==="vRun"){
+        run=!run;
+        b.setAttribute("aria-pressed",String(run));
+        walk.setRun(run);
+      }else if(b.id==="vSprint"){
+        selected=null;
+        inspect();
+        reveal(canvas);
+        lap.toggleRace();
+      }else if(key){
         tab=key;
         panel();
-        $(".v-side").scrollIntoView({block:"nearest"});
+        if(window.innerWidth<880)$(".v-side").scrollIntoView({block:"start"});
       }else if(b.dataset.track){
         tracking=tracking===b.dataset.track?null:b.dataset.track;
         show(v,tracking?"Following "+title(tracking)+".":"Story guidance resumed.",false,busy);
@@ -426,6 +528,7 @@ export function enterVale({root,world,mode,party,exit}) {
         inspect();
       }else if(id||b.id==="valeAct"){
         if(v.player.battle)return reveal(object);
+        lap.cancel();
         if(id)walk.go(id);
         else if(nearby)walk.action();
         else tell("Move alongside a person, resource or building. Or pick a place from the Atlas.");
@@ -448,7 +551,7 @@ export function enterVale({root,world,mode,party,exit}) {
     }
     if(mode==="solo")openSolo();
     else if(mode==="party"){
-      if(!party.openVale(show))show(null,"Unable to open this town. Rejoin the expedition.");
+      if(!party.openVale(show,social))show(null,"Unable to open this town. Rejoin the expedition.");
     }else{
       cloud();
       timer=setInterval(()=>cloud(),6000);

@@ -2,6 +2,7 @@ import { WebWasmApp } from "../runtime.mjs";
 import { peerLink, peerMode } from "../player/club/peers.mjs";
 import { populate, restore, hostWorld, joinWorld } from "./party-engine.mjs";
 
+import { hostSocial, guestSocial } from "./vale-social.mjs";
 import { hostVale, guestVale } from "./vale-peers.mjs";
 
 const $ = selector => document.querySelector(selector);
@@ -16,7 +17,9 @@ export function setupParty({world, show, lock, notify, presence}) {
   const invited = supplied !== null;
   const links = new Map();
   let game, host, guest, guestLink, saving = false, stored, running, wait;
-  let town, townRaw, onTown;
+  let town, townRaw, onTown, social, onSocial;
+  const showSocial = event => onSocial?.(event);
+  const socialMessage = msg => typeof msg?.kind === "string" && msg.kind.startsWith("vale-social-");
   const townKey = key + ".vale";
   const showTown = (...args) => onTown?.(...args);
   function openTown(resume) {
@@ -27,6 +30,7 @@ export function setupParty({world, show, lock, notify, presence}) {
         localStorage.removeItem(townKey);
         townRaw = null;
       }
+      social = hostSocial({show:showSocial, close:disconnect});
       town = hostVale(world, townRaw === null ? null : JSON.parse(townRaw), {
         show:showTown, close:disconnect,
         save(state) {
@@ -39,6 +43,8 @@ export function setupParty({world, show, lock, notify, presence}) {
       });
     } catch {
       town = null;
+      social?.destroy();
+      social = null;
       notify("Unable to open the town save. Your expedition can continue.", true);
     }
   }
@@ -120,6 +126,7 @@ export function setupParty({world, show, lock, notify, presence}) {
           clearTimeout(peer.deadline);
           peer.connected = true;
           town?.attach(id, peer.link.send);
+          social?.attach(id, peer.link.send);
           status("Hall #" + id + " connected via " + (peer.channel === "iroh" ? "Iroh." : "a local tab."));
         }
         peers();
@@ -166,6 +173,7 @@ export function setupParty({world, show, lock, notify, presence}) {
     if (!peer) return;
     links.delete(seat);
     town?.detach(seat);
+    social?.detach(seat);
     clearTimeout(peer.deadline);
     peer.session?.detach();
     peer.link.close();
@@ -201,7 +209,8 @@ export function setupParty({world, show, lock, notify, presence}) {
         if (links.get(seat) !== peer) return;
         if (typeof msg?.kind === "string" && msg.kind.startsWith("vale-")) {
           if (!peer.connected || !town) return disconnect(seat);
-          town.receive(seat, msg);
+          if (socialMessage(msg)) social?.receive(seat, msg);
+          else town.receive(seat, msg);
         } else peer.session?.receive(msg);
       },
       onClose(reason) {
@@ -215,6 +224,8 @@ export function setupParty({world, show, lock, notify, presence}) {
   function closed(reason) {
     clearTimeout(wait);
     guest = guestLink = null;
+    social?.destroy();
+    social = null;
     town = null;
     $("#valeGate").hidden = true;
     showTown(null, reason + " Return to Realms to reconnect.", true, false);
@@ -241,6 +252,7 @@ export function setupParty({world, show, lock, notify, presence}) {
         wait = setTimeout(() => guestLink?.close(), 20000);
         guest = joinWorld(game, world, guestLink, (me, seq, seat, action) => {
           if (seat == null) {
+            social ??= guestSocial({seat:me, send:guestLink.send, show:showSocial, close:() => guestLink?.close()});
             town ??= guestVale({world, seat:me, send:guestLink.send, show:showTown, close:() => guestLink?.close()});
             clearTimeout(wait);
             lock(false);
@@ -257,7 +269,8 @@ export function setupParty({world, show, lock, notify, presence}) {
         }, presence);
       },
       onMessage(msg) {
-        if (typeof msg?.kind === "string" && msg.kind.startsWith("vale-")) town?.receive(msg);
+        if (socialMessage(msg)) social?.receive(msg);
+        else if (typeof msg?.kind === "string" && msg.kind.startsWith("vale-")) town?.receive(msg);
         else guest?.receive(msg);
       },
       onClose:closed,
@@ -323,9 +336,11 @@ export function setupParty({world, show, lock, notify, presence}) {
     guestLink?.close();
   });
   return {
-    openVale(cb) { onTown = cb; return town?.open(); },
+    openVale(cb, events) { onTown = cb; onSocial = events; return town?.open(); },
+    sayVale(text) { return social?.say(text); },
+    moveVale(x,y,look) { social?.move(x,y,look); },
     playVale(cmd) { return town?.play(cmd); },
-    closeVale() { onTown = null; },
+    closeVale() { onTown = onSocial = null; social?.leave(); },
     play(command, success) {
       submitted = command;
       feedback = success;
