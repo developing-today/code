@@ -2448,9 +2448,15 @@ mod tests {
 
         let mut first = pooled.instantiate(7).unwrap();
         let second = clone.instantiate(9).unwrap();
-        first.memory.write(&mut first.store, 60_000, &[0xa5; 32]).unwrap();
+        first
+            .memory
+            .write(&mut first.store, 60_000, &[0xa5; 32])
+            .unwrap();
         let mut tail = [0xff; 32];
-        second.memory.read(&second.store, 60_000, &mut tail).unwrap();
+        second
+            .memory
+            .read(&second.store, 60_000, &mut tail)
+            .unwrap();
         assert_eq!(tail, [0; 32]);
     }
 

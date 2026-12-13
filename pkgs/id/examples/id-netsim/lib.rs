@@ -58,27 +58,50 @@ impl Plan {
         if jitter > MAX_JITTER {
             return Err(PlanError::JitterTooLarge);
         }
-        Ok(Self { rng: seed, latency, jitter, partitions: Vec::new(), pending: Vec::new() })
+        Ok(Self {
+            rng: seed,
+            latency,
+            jitter,
+            partitions: Vec::new(),
+            pending: Vec::new(),
+        })
     }
 
     /// Drop arrivals for this direction during the half-open interval [start,end).
-    pub fn partition(&mut self, direction: Direction, start: u64, end: u64) -> Result<(), PlanError> {
+    pub fn partition(
+        &mut self,
+        direction: Direction,
+        start: u64,
+        end: u64,
+    ) -> Result<(), PlanError> {
         if start >= end || direction.from == direction.to {
             return Err(PlanError::InvalidPartition);
         }
         if self.partitions.len() == MAX_PARTITIONS {
             return Err(PlanError::TooManyPartitions);
         }
-        self.partitions.push(Partition { direction, start, end });
+        self.partitions.push(Partition {
+            direction,
+            start,
+            end,
+        });
         Ok(())
     }
 
-    pub fn send(&mut self, at: u64, direction: Direction, message_id: u64) -> Result<(), PlanError> {
+    pub fn send(
+        &mut self,
+        at: u64,
+        direction: Direction,
+        message_id: u64,
+    ) -> Result<(), PlanError> {
         if self.pending.len() == MAX_EVENTS {
             return Err(PlanError::TooManyEvents);
         }
-        let base = at.checked_add(self.latency).ok_or(PlanError::DeadlineOverflow)?;
-        base.checked_add(self.jitter).ok_or(PlanError::DeadlineOverflow)?;
+        let base = at
+            .checked_add(self.latency)
+            .ok_or(PlanError::DeadlineOverflow)?;
+        base.checked_add(self.jitter)
+            .ok_or(PlanError::DeadlineOverflow)?;
         // SplitMix64 keeps replay independent of platform RNGs or hashing seeds.
         self.rng = self.rng.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut value = self.rng;
@@ -86,18 +109,24 @@ impl Plan {
         value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         let randomized_delay = (value ^ (value >> 31)) % (self.jitter + 1);
         self.pending.push(Observation {
-            arrival: base + randomized_delay, sequence: self.pending.len(),
-            direction, message_id, outcome: Outcome::Delivered,
+            arrival: base + randomized_delay,
+            sequence: self.pending.len(),
+            direction,
+            message_id,
+            outcome: Outcome::Delivered,
         });
         Ok(())
     }
 
     /// Stable (arrival tick, insertion sequence) order. Loss does not enqueue a retry.
     pub fn trace(mut self) -> Vec<Observation> {
-        self.pending.sort_unstable_by_key(|event| (event.arrival, event.sequence));
+        self.pending
+            .sort_unstable_by_key(|event| (event.arrival, event.sequence));
         for event in &mut self.pending {
             if self.partitions.iter().any(|window| {
-                window.direction == event.direction && window.start <= event.arrival && event.arrival < window.end
+                window.direction == event.direction
+                    && window.start <= event.arrival
+                    && event.arrival < window.end
             }) {
                 event.outcome = Outcome::Partitioned;
             }
@@ -121,10 +150,20 @@ mod tests {
         plan.send(3, A_TO_B, 22).unwrap();
         plan.send(3, B_TO_A, 33).unwrap();
         plan.send(5, A_TO_B, 44).unwrap();
-        let trace: Vec<_> = plan.trace().into_iter()
-            .map(|e| (e.message_id, e.arrival, e.outcome)).collect();
-        assert_eq!(trace, vec![(22, 5, Outcome::Partitioned), (33, 5, Outcome::Delivered),
-                               (44, 7, Outcome::Partitioned), (11, 8, Outcome::Delivered)]);
+        let trace: Vec<_> = plan
+            .trace()
+            .into_iter()
+            .map(|e| (e.message_id, e.arrival, e.outcome))
+            .collect();
+        assert_eq!(
+            trace,
+            vec![
+                (22, 5, Outcome::Partitioned),
+                (33, 5, Outcome::Delivered),
+                (44, 7, Outcome::Partitioned),
+                (11, 8, Outcome::Delivered)
+            ]
+        );
     }
 
     #[test]
@@ -147,14 +186,26 @@ mod tests {
 
     #[test]
     fn tiny_plans_are_bounded_and_overflow_is_nonmutating() {
-        assert!(matches!(Plan::new(1, 0, MAX_JITTER + 1), Err(PlanError::JitterTooLarge)));
+        assert!(matches!(
+            Plan::new(1, 0, MAX_JITTER + 1),
+            Err(PlanError::JitterTooLarge)
+        ));
         let mut plan = Plan::new(42, 2, 3).unwrap();
-        assert_eq!(plan.send(u64::MAX - 2, A_TO_B, 0), Err(PlanError::DeadlineOverflow));
-        assert_eq!(plan.partition(A_TO_B, 8, 8), Err(PlanError::InvalidPartition));
+        assert_eq!(
+            plan.send(u64::MAX - 2, A_TO_B, 0),
+            Err(PlanError::DeadlineOverflow)
+        );
+        assert_eq!(
+            plan.partition(A_TO_B, 8, 8),
+            Err(PlanError::InvalidPartition)
+        );
         for _ in 0..MAX_PARTITIONS {
             plan.partition(A_TO_B, 5, 8).unwrap();
         }
-        assert_eq!(plan.partition(A_TO_B, 5, 8), Err(PlanError::TooManyPartitions));
+        assert_eq!(
+            plan.partition(A_TO_B, 5, 8),
+            Err(PlanError::TooManyPartitions)
+        );
         for id in 0..MAX_EVENTS {
             plan.send(0, A_TO_B, id as u64).unwrap();
         }
@@ -189,7 +240,10 @@ mod tests {
                     }
                 }
                 trace.push((
-                    event.arrival, event.message_id, event.outcome, receiver.committed().unwrap().to_vec(),
+                    event.arrival,
+                    event.message_id,
+                    event.outcome,
+                    receiver.committed().unwrap().to_vec(),
                 ));
             }
             trace

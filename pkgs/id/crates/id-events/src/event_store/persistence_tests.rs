@@ -997,7 +997,6 @@ fn tenant_and_native_keep_conflict_proof_and_voided_state_after_reopen() {
     verify_reopened(&tenant, &first, &rival);
 }
 
-
 /// Nested waiting descendants release as a chain, not as separate arrivals.
 #[test]
 fn tenant_and_native_release_nested_waiting_chain_across_two_reopens() {
@@ -1029,7 +1028,10 @@ fn tenant_and_native_release_nested_waiting_chain_across_two_reopens() {
     fn verify_reopen<B: EventStoreStorage>(store: &mut EventStore<B>, chain: &[Event; 3]) {
         for input in chain {
             assert!(store.event_applied(&input.id).unwrap());
-            assert_eq!(store.event_by_id(&input.id).unwrap().unwrap().bytes, input.bytes);
+            assert_eq!(
+                store.event_by_id(&input.id).unwrap().unwrap().bytes,
+                input.bytes
+            );
             assert!(matches!(
                 store.ingest(&input.bytes, 500).unwrap(),
                 Ingest::Duplicate { id, .. } if id == input.id
@@ -1040,8 +1042,14 @@ fn tenant_and_native_release_nested_waiting_chain_across_two_reopens() {
     let key = SigningKey::from_bytes(&[73; 32]);
     let root = event("root", None);
     let child = sign(&key, 1, Some(root.id), None, root.header.extensions.clone()).unwrap();
-    let grandchild =
-        sign(&key, 2, Some(child.id), None, root.header.extensions.clone()).unwrap();
+    let grandchild = sign(
+        &key,
+        2,
+        Some(child.id),
+        None,
+        root.header.extensions.clone(),
+    )
+    .unwrap();
     let chain = [root, child, grandchild];
     let dir = tempfile::tempdir().unwrap();
     let limits = id_core::waiting::WaitingLimits::default;
@@ -1064,13 +1072,15 @@ fn tenant_and_native_release_nested_waiting_chain_across_two_reopens() {
     verify_reopen(&mut tenant, &chain);
 }
 
-
 /// Both row backends must retain the same verified body even if a stored
 /// signed header arrives before its payload.
 #[test]
 fn tenant_and_native_keep_a_late_signed_view_body_after_reopen() {
     fn retained<B: EventStoreStorage>(store: &EventStore<B>, id: &Hash) -> Option<Vec<u8>> {
-        store.db.with_read(|rows| rows.get("writer_set_bodies", id.as_bytes())).unwrap()
+        store
+            .db
+            .with_read(|rows| rows.get("writer_set_bodies", id.as_bytes()))
+            .unwrap()
     }
 
     fn header_first<B: EventStoreStorage>(store: &mut EventStore<B>, signed: &Event) {
@@ -1083,10 +1093,15 @@ fn tenant_and_native_keep_a_late_signed_view_body_after_reopen() {
     }
 
     fn retry<B: EventStoreStorage>(store: &mut EventStore<B>, signed: &Event, body: &[u8]) {
-        let replay = store.ingest_with_body(&signed.bytes, Some(body), 50).unwrap();
+        let replay = store
+            .ingest_with_body(&signed.bytes, Some(body), 50)
+            .unwrap();
         assert!(matches!(replay, Ingest::Duplicate { id, .. } if id == signed.id));
         assert_eq!(retained(store, &signed.id).as_deref(), Some(body));
-        assert_eq!(store.event_by_id(&signed.id).unwrap().unwrap().bytes, signed.bytes);
+        assert_eq!(
+            store.event_by_id(&signed.id).unwrap().unwrap().bytes,
+            signed.bytes
+        );
     }
 
     let descriptor = crate::idset::ViewDescriptor {
@@ -1121,8 +1136,14 @@ fn tenant_and_native_keep_a_late_signed_view_body_after_reopen() {
     }
     let mut native = EventStore::open(dir.path(), limits(), 40).unwrap();
     let mut tenant = TenantEventStore::open_tenant(transport, limits(), 40).unwrap();
-    assert_eq!(retained(&native, &signed.id).as_deref(), Some(body.as_slice()));
-    assert_eq!(retained(&tenant, &signed.id).as_deref(), Some(body.as_slice()));
+    assert_eq!(
+        retained(&native, &signed.id).as_deref(),
+        Some(body.as_slice())
+    );
+    assert_eq!(
+        retained(&tenant, &signed.id).as_deref(),
+        Some(body.as_slice())
+    );
     retry(&mut native, &signed, &body);
     retry(&mut tenant, &signed, &body);
 }
@@ -1158,7 +1179,10 @@ fn test_tenant_retry_after_ambiguous_parent_commit_matches_native_history() {
     ) {
         store.check_invariants_backend().unwrap();
         assert_eq!(store.event_applied(&child.id).unwrap(), applied);
-        assert_eq!(store.first_receipt(&parent.id).unwrap(), applied.then_some(200));
+        assert_eq!(
+            store.first_receipt(&parent.id).unwrap(),
+            applied.then_some(200)
+        );
         let outcome = store.ingest(&parent.bytes, 300).unwrap();
         if applied {
             assert!(matches!(outcome, Ingest::Duplicate { id, .. } if id == parent.id));
@@ -1170,7 +1194,10 @@ fn test_tenant_retry_after_ambiguous_parent_commit_matches_native_history() {
         }
         for item in [parent, child] {
             assert!(store.event_applied(&item.id).unwrap());
-            assert_eq!(store.event_by_id(&item.id).unwrap().unwrap().bytes, item.bytes);
+            assert_eq!(
+                store.event_by_id(&item.id).unwrap().unwrap().bytes,
+                item.bytes
+            );
             assert!(matches!(
                 store.ingest(&item.bytes, 400).unwrap(),
                 Ingest::Duplicate { id, .. } if id == item.id

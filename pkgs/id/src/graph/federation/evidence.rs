@@ -162,7 +162,11 @@ fn inspect_pack(
         "result pack includes unrequested descriptors"
     );
     check_links(request, rows, &selected)?;
-    Ok(Some(InspectedPack { descriptors: selected, bytes, full }))
+    Ok(Some(InspectedPack {
+        descriptors: selected,
+        bytes,
+        full,
+    }))
 }
 
 pub(super) fn import(
@@ -172,7 +176,12 @@ pub(super) fn import(
     content: bool,
     evidence: &Value,
 ) -> Result<usize> {
-    let Some(InspectedPack { descriptors, bytes, full }) = inspect_pack(request, rows, content, evidence)? else {
+    let Some(InspectedPack {
+        descriptors,
+        bytes,
+        full,
+    }) = inspect_pack(request, rows, content, evidence)?
+    else {
         return Ok(0);
     };
     let pin = pack::pin(&descriptors)?;
@@ -280,7 +289,8 @@ mod tests {
             let second = source.insert(file(&cid(b"second"), 6, "second", &[], "text")?)?;
             let neighbor = source.insert(file(&cid(b"near"), 4, "not selected", &[], "text")?)?;
             let edge = source.insert(link(&first, "related", &second, "", false)?)?;
-            let request = crate::graph::syntax::parse("MATCH (a)-[edge:related]->(b) RETURN a,b,edge")?;
+            let request =
+                crate::graph::syntax::parse("MATCH (a)-[edge:related]->(b) RETURN a,b,edge")?;
             let rows = [json!({"a":first,"b":second,"edge":edge})];
             let evidence = export(&source, &rows, false)?;
             (request, rows, evidence, first, second, edge, neighbor)
@@ -291,7 +301,10 @@ mod tests {
         assert!(pack.descriptors.contains_key(&first));
         assert!(pack.descriptors.contains_key(&second));
         assert!(!pack.descriptors.contains_key(&neighbor));
-        let citation = pack.descriptors.get(&edge).context("missing cited relation")?;
+        let citation = pack
+            .descriptors
+            .get(&edge)
+            .context("missing cited relation")?;
         assert_eq!(citation["relation"], "related");
         assert_eq!(citation["from"].as_str(), Some(first.as_str()));
         assert_eq!(citation["to"].as_str(), Some(second.as_str()));

@@ -396,7 +396,9 @@ impl EventStore {
         let mut ids = Vec::new();
         let more = {
             let txn = self.db.begin_read().map_err(StoreError::from)?;
-            let bodies = txn.open_table(WRITER_SET_BODIES).map_err(StoreError::from)?;
+            let bodies = txn
+                .open_table(WRITER_SET_BODIES)
+                .map_err(StoreError::from)?;
             let mut rows = bodies.range((bound, Unbounded)).map_err(StoreError::from)?;
             for row in rows.by_ref().take(limit) {
                 let (key, _) = row.map_err(StoreError::from)?;
@@ -417,7 +419,11 @@ impl EventStore {
                 continue;
             }
             let expanded = self.expand_stored_writer_set(&id, resolution, false)?;
-            hits.push(DiscoveredWriterSet { event_id: id, set, expanded });
+            hits.push(DiscoveredWriterSet {
+                event_id: id,
+                set,
+                expanded,
+            });
         }
         Ok((hits, next))
     }
@@ -557,20 +563,39 @@ mod tests {
                 scope: Some(scope.to_owned()),
                 entries: Vec::new(),
                 excludes: Excludes::default(),
-            }).unwrap();
-            let id = ingest(&mut store, &owner, 0, None, vec![], crate::idset::WRITER_KIND, Some(&body));
+            })
+            .unwrap();
+            let id = ingest(
+                &mut store,
+                &owner,
+                0,
+                None,
+                vec![],
+                crate::idset::WRITER_KIND,
+                Some(&body),
+            );
             ordered.push((id, scope));
         }
         ordered.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
         let resolution = Hash::digest(b"pager");
         let scope = Some(ordered[1].1);
         let one = NonZeroUsize::new(1).unwrap();
-        let (first, next) = store.discover_writer_sets_page(scope, &resolution, None, one).unwrap();
+        let (first, next) = store
+            .discover_writer_sets_page(scope, &resolution, None, one)
+            .unwrap();
         assert!(first.is_empty());
         assert_eq!(next, Some(ordered[0].0));
-        let (second, end) = store.discover_writer_sets_page(scope, &resolution, next.as_ref(), one).unwrap();
-        assert_eq!(second, store.discover_writer_sets(scope, &resolution).unwrap());
-        assert_eq!(second.iter().map(|row| row.event_id).collect::<Vec<_>>(), vec![ordered[1].0]);
+        let (second, end) = store
+            .discover_writer_sets_page(scope, &resolution, next.as_ref(), one)
+            .unwrap();
+        assert_eq!(
+            second,
+            store.discover_writer_sets(scope, &resolution).unwrap()
+        );
+        assert_eq!(
+            second.iter().map(|row| row.event_id).collect::<Vec<_>>(),
+            vec![ordered[1].0]
+        );
         assert_eq!(end, None);
     }
 
@@ -591,8 +616,24 @@ mod tests {
             frontier: vec![Hash::digest(b"frontier")],
         };
         let body = crate::idset::encode_view_body(&view).unwrap();
-        let id = ingest(&mut store, &owner, 0, None, vec![], crate::idset::VIEW_KIND, Some(&body));
-        let unrelated = ingest(&mut store, &owner, 1, Some(id), vec![], "didit.record", None);
+        let id = ingest(
+            &mut store,
+            &owner,
+            0,
+            None,
+            vec![],
+            crate::idset::VIEW_KIND,
+            Some(&body),
+        );
+        let unrelated = ingest(
+            &mut store,
+            &owner,
+            1,
+            Some(id),
+            vec![],
+            "didit.record",
+            None,
+        );
         drop(store);
 
         let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();

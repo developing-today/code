@@ -2416,8 +2416,7 @@ mod tests {
 
         // Oracle: a durable terminal tombstone removes the name from scoped
         // discovery while retaining the journal for audit/retention.
-        record_world_tombstone(&scoped.join("ours"), "ours", Some("eu"), 1_700_000_100)
-            .unwrap();
+        record_world_tombstone(&scoped.join("ours"), "ours", Some("eu"), 1_700_000_100).unwrap();
         assert!(!world_visible(root.path(), "ours", Some("eu")));
         assert!(visible_worlds(root.path(), Some("eu")).is_empty());
 

@@ -105,11 +105,15 @@ pub struct FilingBatchPreviewRow<'a> {
 impl FilingBatchPreviewRow<'_> {
     /// The caller-selected relative path.
     #[must_use]
-    pub fn relative_path(&self) -> &str { &self.entry.relative_path }
+    pub fn relative_path(&self) -> &str {
+        &self.entry.relative_path
+    }
 
     /// Digest distinguishing different revisions at the same path.
     #[must_use]
-    pub fn digest(&self) -> [u8; 32] { self.entry.blake3_digest }
+    pub fn digest(&self) -> [u8; 32] {
+        self.entry.blake3_digest
+    }
 }
 
 /// A local batch proposal; it is not authorization to access or publish files.
@@ -121,7 +125,9 @@ pub struct FilingBatchPreview<'a> {
 impl<'a> FilingBatchPreview<'a> {
     /// Review the rows in selection order before asking for confirmation.
     #[must_use]
-    pub fn rows(&self) -> &[FilingBatchPreviewRow<'a>] { &self.rows }
+    pub fn rows(&self) -> &[FilingBatchPreviewRow<'a>] {
+        &self.rows
+    }
 }
 
 /// Why a local preview or its confirmation could not be completed.
@@ -183,12 +189,18 @@ impl LocalFilingBook {
         Ok(receipts)
     }
 
-    fn check_confirm_batch(&self, entries: &[(&ManifestEntry, FilingLabel)]) -> Result<(), FilingBatchConfirmError> {
+    fn check_confirm_batch(
+        &self,
+        entries: &[(&ManifestEntry, FilingLabel)],
+    ) -> Result<(), FilingBatchConfirmError> {
         if entries.is_empty() {
             return Err(FilingBatchConfirmError::Empty);
         }
-        let count = u64::try_from(entries.len()).map_err(|_| FilingBatchConfirmError::RevisionLimit)?;
-        self.next_revision.checked_add(count).ok_or(FilingBatchConfirmError::RevisionLimit)?;
+        let count =
+            u64::try_from(entries.len()).map_err(|_| FilingBatchConfirmError::RevisionLimit)?;
+        self.next_revision
+            .checked_add(count)
+            .ok_or(FilingBatchConfirmError::RevisionLimit)?;
 
         let mut keys = BTreeSet::new();
         for (index, (entry, _)) in entries.iter().enumerate() {
@@ -211,17 +223,26 @@ impl LocalFilingBook {
         if entries.len() > MAX_FILING_PREVIEW_ROWS {
             return Err(FilingBatchPreviewError::TooManyRows);
         }
-        self.check_confirm_batch(entries).map_err(FilingBatchPreviewError::InvalidBatch)?;
-        let rows = entries.iter().map(|(entry, proposed)| {
-            let current = self.labels.get(&(entry.relative_path.clone(), entry.blake3_digest));
-            FilingBatchPreviewRow {
-                entry,
-                expected_revision: current.map(|row| row.revision),
-                previous: current.map(|row| row.label.clone()),
-                proposed: proposed.clone(),
-            }
-        }).collect();
-        Ok(FilingBatchPreview { scope: self.scope, rows })
+        self.check_confirm_batch(entries)
+            .map_err(FilingBatchPreviewError::InvalidBatch)?;
+        let rows = entries
+            .iter()
+            .map(|(entry, proposed)| {
+                let current = self
+                    .labels
+                    .get(&(entry.relative_path.clone(), entry.blake3_digest));
+                FilingBatchPreviewRow {
+                    entry,
+                    expected_revision: current.map(|row| row.revision),
+                    previous: current.map(|row| row.label.clone()),
+                    proposed: proposed.clone(),
+                }
+            })
+            .collect();
+        Ok(FilingBatchPreview {
+            scope: self.scope,
+            rows,
+        })
     }
 
     /// Apply the proposal only if its selected rows still match the review.
@@ -230,19 +251,27 @@ impl LocalFilingBook {
     /// # Errors
     /// Refuses a foreign book, stale row or exhausted revision range, without changes.
     pub fn confirm_preview(
-        &mut self, preview: FilingBatchPreview<'_>,
+        &mut self,
+        preview: FilingBatchPreview<'_>,
     ) -> Result<Vec<FilingReceipt>, FilingBatchPreviewError> {
         if preview.scope != self.scope {
             return Err(FilingBatchPreviewError::WrongScope);
         }
         for (index, row) in preview.rows.iter().enumerate() {
-            let current = self.labels.get(&(row.entry.relative_path.clone(), row.entry.blake3_digest));
+            let current = self
+                .labels
+                .get(&(row.entry.relative_path.clone(), row.entry.blake3_digest));
             if current.map(|entry| entry.revision) != row.expected_revision {
                 return Err(FilingBatchPreviewError::Stale { index });
             }
         }
-        let entries: Vec<_> = preview.rows.into_iter().map(|row| (row.entry, row.proposed)).collect();
-        self.confirm_batch(&entries).map_err(FilingBatchPreviewError::InvalidBatch)
+        let entries: Vec<_> = preview
+            .rows
+            .into_iter()
+            .map(|row| (row.entry, row.proposed))
+            .collect();
+        self.confirm_batch(&entries)
+            .map_err(FilingBatchPreviewError::InvalidBatch)
     }
 
     fn apply_confirmation(
@@ -252,7 +281,9 @@ impl LocalFilingBook {
         revision: u64,
     ) -> FilingReceipt {
         let key = (entry.relative_path.clone(), entry.blake3_digest);
-        let before = self.labels.insert(key.clone(), LabeledEntry { revision, label });
+        let before = self
+            .labels
+            .insert(key.clone(), LabeledEntry { revision, label });
         self.next_revision = revision;
         FilingReceipt {
             scope: self.scope,
@@ -298,7 +329,10 @@ impl LocalFilingBook {
 
     fn receipt_is_current(&self, receipt: &FilingReceipt) -> bool {
         receipt.scope == self.scope
-            && self.labels.get(&receipt.key).is_some_and(|row| row.revision == receipt.revision)
+            && self
+                .labels
+                .get(&receipt.key)
+                .is_some_and(|row| row.revision == receipt.revision)
     }
 
     fn undo_current(&mut self, receipt: &FilingReceipt) {
@@ -381,9 +415,12 @@ mod tests {
     use crate::{LocalTextCompanion, local_intake_manifest};
 
     fn entry(path: &str, bytes: &[u8]) -> ManifestEntry {
-        local_intake_manifest(&[LocalTextCompanion { relative_path: path, bytes }])
-            .unwrap()
-            .remove(0)
+        local_intake_manifest(&[LocalTextCompanion {
+            relative_path: path,
+            bytes,
+        }])
+        .unwrap()
+        .remove(0)
     }
 
     #[test]
@@ -511,7 +548,9 @@ mod tests {
         book.write_selected_json(&selected, &mut expected).unwrap();
 
         let mut failed = LimitedSink(Vec::new());
-        let error = book.write_selected_json(&selected, &mut failed).unwrap_err();
+        let error = book
+            .write_selected_json(&selected, &mut failed)
+            .unwrap_err();
         assert!(error.is_io());
         assert_eq!(failed.0, expected[..10]);
         assert_eq!(book.label_for(&selected[0]), Some(&label));
@@ -536,7 +575,10 @@ mod tests {
         assert_eq!(book.undo_batch(&[&created, &update]), Ok(()));
         assert_eq!(book.label_for(&first), Some(&prior));
         assert!(book.label_for(&second).is_none());
-        assert_eq!(book.undo_batch(&[&created]), Err(FilingBatchUndoError::NotCurrent { index: 0 }));
+        assert_eq!(
+            book.undo_batch(&[&created]),
+            Err(FilingBatchUndoError::NotCurrent { index: 0 })
+        );
     }
 
     #[test]
@@ -549,13 +591,19 @@ mod tests {
         let one = book.confirm(&first, filed.clone()).unwrap();
         let stale = book.confirm(&second, filed.clone()).unwrap();
         book.confirm(&second, later.clone()).unwrap();
-        assert_eq!(book.undo_batch(&[&one, &stale]), Err(FilingBatchUndoError::NotCurrent { index: 1 }));
+        assert_eq!(
+            book.undo_batch(&[&one, &stale]),
+            Err(FilingBatchUndoError::NotCurrent { index: 1 })
+        );
         assert_eq!(book.label_for(&first), Some(&filed));
         assert_eq!(book.label_for(&second), Some(&later));
 
         let mut other = LocalFilingBook::new([2; 16]);
         let foreign = other.confirm(&second, filed.clone()).unwrap();
-        assert_eq!(book.undo_batch(&[&one, &foreign]), Err(FilingBatchUndoError::NotCurrent { index: 1 }));
+        assert_eq!(
+            book.undo_batch(&[&one, &foreign]),
+            Err(FilingBatchUndoError::NotCurrent { index: 1 })
+        );
         assert_eq!(book.label_for(&first), Some(&filed));
     }
 
@@ -566,7 +614,10 @@ mod tests {
         let mut book = LocalFilingBook::new([1; 16]);
         let receipt = book.confirm(&paper, filed.clone()).unwrap();
         assert_eq!(book.undo_batch(&[]), Err(FilingBatchUndoError::Empty));
-        assert_eq!(book.undo_batch(&[&receipt, &receipt]), Err(FilingBatchUndoError::Repeated { index: 1 }));
+        assert_eq!(
+            book.undo_batch(&[&receipt, &receipt]),
+            Err(FilingBatchUndoError::Repeated { index: 1 })
+        );
         assert_eq!(book.label_for(&paper), Some(&filed));
     }
 
@@ -578,7 +629,9 @@ mod tests {
         let next = FilingLabel::new("New", "filed").unwrap();
         let mut book = LocalFilingBook::new([1; 16]);
         book.confirm(&first, prior.clone()).unwrap();
-        let receipts = book.confirm_batch(&[(&first, next.clone()), (&second, next.clone())]).unwrap();
+        let receipts = book
+            .confirm_batch(&[(&first, next.clone()), (&second, next.clone())])
+            .unwrap();
         assert_eq!(receipts.len(), 2);
         assert_eq!(receipts[0].revision, 2);
         assert_eq!(receipts[1].revision, 3);
@@ -595,7 +648,10 @@ mod tests {
         let revision = entry("paper.txt", b"original");
         let label = FilingLabel::new("New", "filed").unwrap();
         let mut book = LocalFilingBook::new([1; 16]);
-        assert!(matches!(book.confirm_batch(&[]), Err(FilingBatchConfirmError::Empty)));
+        assert!(matches!(
+            book.confirm_batch(&[]),
+            Err(FilingBatchConfirmError::Empty)
+        ));
         assert!(matches!(
             book.confirm_batch(&[(&revision, label.clone()), (&revision, label)]),
             Err(FilingBatchConfirmError::Repeated { index: 1 })
@@ -629,7 +685,9 @@ mod tests {
         let new = FilingLabel::new("New", "filed").unwrap();
         let mut book = LocalFilingBook::new([1; 16]);
         book.confirm(&first, old.clone()).unwrap();
-        let preview = book.preview_batch(&[(&first, new.clone()), (&second, new.clone())]).unwrap();
+        let preview = book
+            .preview_batch(&[(&first, new.clone()), (&second, new.clone())])
+            .unwrap();
         assert_eq!(preview.rows()[0].relative_path(), "paper.txt");
         assert_ne!(preview.rows()[0].digest(), preview.rows()[1].digest());
         assert_eq!(preview.rows()[0].previous.as_ref(), Some(&old));
@@ -651,10 +709,16 @@ mod tests {
         let mut another = LocalFilingBook::new([2; 16]);
         let choices = [(&first, proposed.clone()), (&second, proposed)];
         let foreign = book.preview_batch(&choices).unwrap();
-        assert!(matches!(another.confirm_preview(foreign), Err(FilingBatchPreviewError::WrongScope)));
+        assert!(matches!(
+            another.confirm_preview(foreign),
+            Err(FilingBatchPreviewError::WrongScope)
+        ));
         let stale = book.preview_batch(&choices).unwrap();
         book.confirm(&second, newer.clone()).unwrap();
-        assert!(matches!(book.confirm_preview(stale), Err(FilingBatchPreviewError::Stale { index: 1 })));
+        assert!(matches!(
+            book.confirm_preview(stale),
+            Err(FilingBatchPreviewError::Stale { index: 1 })
+        ));
         assert!(book.label_for(&first).is_none());
         assert_eq!(book.label_for(&second), Some(&newer));
     }
