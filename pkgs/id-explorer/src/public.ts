@@ -237,7 +237,9 @@ export default {
         ["reach", "#crew .settings"], ["tables", "header"], ["signal", "header"],
         ["realms", "footer"], ["haven", "footer"], ["crew", "footer"],
       ]).get(room);
-      if ((discussionHost || room === "store") && !hasOverride(url.searchParams))
+      // Table Workshop has a separate connect-src 'none' policy. Keep its
+      // discussion link in a new tab so it never opens a network composer.
+      if (room !== "tables" && (discussionHost || room === "store") && !hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {
             el.setAttribute("data-graph-room",room);

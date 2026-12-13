@@ -126,7 +126,8 @@ async function exercise(page, mf) {
     assert.equal(workshop.status,200);
     const html = await workshop.text();
     assert.match(html,/Table Workshop/);
-    assert.doesNotMatch(html,/community\/panel|data-graph-room/);
+    assert.doesNotMatch(html,/community\/(?:panel|dock)|data-graph-room/);
+    assert.match(html,/target=id%3Aapp%2Ftables/);
     assert.match(html,/connect-src 'none'/);
     // Device-only guest bookmarks stay out of the new account.
     await page.click("#bookmark");
