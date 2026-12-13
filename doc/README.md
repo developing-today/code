@@ -24,6 +24,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [First schema-to-Roc codegen slice (#21986)](2026-12-13T10-03-12Z_feature_roc_schema_codegen/2026-12-13T10-03-12Z_feature_roc_schema_codegen.md) — pure deterministic mapping for required scalar object fields; CLI, references and broader schema forms remain open.
 - [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 
 - [Password KDF call-site audit (#23709)](2026-12-12T16-08-42Z_audit_password-kdf-sites/2026-12-12T16-08-42Z_audit_password-kdf-sites.md) — password hashing and passphrase wrapping use Argon2id; HKDF-SHA256 sites derive keys, not password hashes; lane agent-next-25-local.
