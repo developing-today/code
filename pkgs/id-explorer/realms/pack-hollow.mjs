@@ -23,10 +23,17 @@ let html = (await text("hollow.html"))
   .replaceAll('href="./expedition.html"', 'href="' + origin + 'realms/expedition.html"')
   .replaceAll('href="./"', 'href="' + origin + 'realms/"')
   .replaceAll('href="../player/', 'href="' + origin + 'player/')
-  .replace(/<a id="offline"[^>]*>.*?<\/a>/, "");
+  .replace(/<a\s+id="offline"[^>]*>[^<]*<\/a\s*>/, "");
 for (const file of ["hollow.css","town-panel.css"]) {
   const css = await text(file);
-  html = html.replace('<link rel="stylesheet" href="./' + file + '">', () => "<style>" + css + "</style>");
+  const tag = /<link\s+rel="stylesheet"\s+href="\.\/([^"]+)"\s*\/?>/g;
+  let embedded = false;
+  html = html.replace(tag, (match, href) => {
+    if (href !== file) return match;
+    embedded = true;
+    return "<style>" + css + "</style>";
+  });
+  if (!embedded) throw Error("Missing Bell Hollow stylesheet " + file);
 }
 if (html.includes('src="./') || html.includes('href="./')) throw Error("Unbundled Bell Hollow asset");
 await writeFile(resolve(dir, "hollow.download"), html);
