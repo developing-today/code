@@ -288,3 +288,22 @@ input[type="time"] { min-width: 0; max-width: 100%; }
   .desk .tools { gap: 0.4rem; }
   .desk .tools button { flex: 1; padding-inline: 0.5rem; }
 }
+
+.save-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.9rem;
+}
+.save-strip button { font-size: 0.9rem; min-height: 44px; }
+#storage-status { margin: 0; font-size: 0.94rem; }
+#storage-status[data-warning="true"] {
+  color: #80320c;
+  font-weight: 650;
+}
+@media (max-width: 42rem) {
+  .save-strip .tools { width: 100%; gap: 0.5rem; }
+  .save-strip button { flex: 1; padding: 0.5rem; }
+}
