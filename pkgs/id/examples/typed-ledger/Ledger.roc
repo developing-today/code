@@ -7,7 +7,7 @@ Row := { quantity : U8 }.{}
 
 decode : List(U8) -> Try(Row, [InvalidRow])
 decode = |bytes| match bytes {
-    [quantity] => Ok({ quantity })
+    [quantity] => Ok({ quantity: quantity })
     _ => Err(InvalidRow)
 }
 
