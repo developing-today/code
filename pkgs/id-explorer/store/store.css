@@ -1082,3 +1082,41 @@ dialog::backdrop {
     padding-inline: 9px;
   }
 }
+
+/* Keep the selected review next to the session it describes. */
+.session-modes {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #101c2d;
+  font-size: 14px;
+}
+.session-modes summary {
+  padding: 12px;
+  font-weight: 650;
+  color: var(--accent);
+}
+.session-modes section, .session-modes .mode-key {
+  padding: 12px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.session-modes small {
+  display: block;
+  margin: 3px 0 6px;
+  color: var(--accent);
+  font-size: 13px;
+}
+.session-modes .matched-mode { background: #16322e; }
+.session-modes .mode-key { color: var(--muted); }
+#directory-mode { flex: 1; min-height: 44px; font-size: 16px; }
+@media (max-width: 590px) {
+  .directory-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px;
+  }
+  .directory-filters select { width: 100%; padding-inline: 5px; }
+  #directory-reset { justify-self: end; }
+}

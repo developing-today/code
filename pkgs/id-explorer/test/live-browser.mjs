@@ -120,6 +120,56 @@ async function touch(page, selector, fractionX, fractionY, check) {
   }
 }
 
+// Fetch an actual browser download and pass its bytes through the same file
+// picker a player uses. No direct calls to the simulator or replay module.
+async function exportRun(page) {
+  await page.locator("#audit summary").click();
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#audit-save").click(),
+  ]);
+  assert.match(file.suggestedFilename(), /-replay\.json$/);
+  const parts = [];
+  for await (const chunk of await file.createReadStream()) parts.push(chunk);
+  const bytes = Buffer.concat(parts);
+  assert.ok(bytes.length > 0 && bytes.length <= 512 * 1024);
+  const contents = JSON.parse(bytes.toString("utf8"));
+  assert.equal(contents.run.format, "id.live.v1");
+  assert.ok(contents.run.actions.length);
+  assert.deepEqual(Object.keys(contents.run), ["format","build","hz","actions","checks","end"]);
+  assert.match(await page.locator("#verdict").textContent(), /^Replay matched/);
+  return bytes;
+}
+
+async function checkFile(page, bytes, match) {
+  await page.locator("#audit-file").setInputFiles({
+    name: "recording.json", mimeType: "application/json", buffer: bytes,
+  });
+  await page.waitForFunction(ok => {
+    const verdict = document.querySelector("#verdict").textContent;
+    return verdict.startsWith(ok ? "Replay matched" : "Could not verify");
+  }, match);
+}
+
+async function soloReplay(page, label) {
+  assert.match(await page.locator("#audit-title").textContent(), /Pure game/);
+  const state = () => page.locator("#course").evaluate(c => [c.dataset.tick,c.dataset.x,c.dataset.score]);
+  const before = await state();
+  const bytes = await exportRun(page);
+  const verdict = await page.locator("#verdict").textContent();
+  assert.ok(verdict.includes("tick " + before[0] + " · " + before[2] + " points"));
+  const edited = JSON.parse(bytes.toString("utf8"));
+  edited.run.end += "0";
+  // Oracle: the bad file fails, the original succeeds, and neither import
+  // changes the paused game. The success cannot be a stale export message.
+  await checkFile(page, Buffer.from(JSON.stringify(edited)), false);
+  await checkFile(page, bytes, true);
+  assert.equal(await page.locator("#verdict").textContent(), verdict);
+  assert.deepEqual(await state(), before);
+  await phase(page, "paused");
+  console.log(label + " replay download, altered checkpoint rejection and fresh import passed");
+}
+
 async function solo(url, device, label, offline = false) {
   const context = await browser.newContext({ ...device, offline });
   try {
@@ -162,6 +212,7 @@ async function solo(url, device, label, offline = false) {
     await advancing(page);
     await page.evaluate(() => window.dispatchEvent(new Event("blur")));
     await stopped(page, "paused");
+    await soloReplay(page, label);
     const log = observations.get(page);
     assert.equal(log.sockets, 0);
     assert.deepEqual(log.errors, []);
@@ -200,6 +251,13 @@ async function pair(mode) {
       await page.keyboard.up(key);
     }
     await Promise.all([advancing(host), advancing(guest)]);
+    // Transport and authority are separate. Only a peer host can record
+    // the applied controls. Cloud room creators are also snapshot clients.
+    for (const p of [host,guest]) {
+      const caption = await p.locator("#audit-title").textContent();
+      assert.match(caption, cloud ? /Trust the server/ : p === host ? /Pure game/ : /Trust the inviting player/);
+      assert.equal(await p.locator("#audit-save").evaluate(b => b.hidden), cloud || p === guest);
+    }
     const a = observations.get(host), b = observations.get(guest);
     assert.equal(a.sockets, cloud ? 1 : 0);
     assert.equal(b.sockets, cloud ? 1 : 0);
@@ -218,6 +276,17 @@ async function pair(mode) {
       await host.locator("#leave").click();
     }
     await phase(host, "ready");
+    if (!cloud) {
+      // A departing host can still share the recording. The independent
+      // guest checks it after disconnecting, without access to host memory.
+      const bytes = await exportRun(host);
+      assert.ok(!bytes.includes(invite.hash.split("=")[1]), "Invitation leaked into replay");
+      await guest.locator("#audit summary").click();
+      await checkFile(guest, bytes, true);
+      assert.equal(await guest.locator("#verdict").textContent(), await host.locator("#verdict").textContent());
+      await phase(guest, "ready");
+      console.log(mode + " host replay independently checked by guest");
+    }
     if (cloud) {
       // An old invite can open a fresh, empty room. The first pilot must
       // be able to offer the link again instead of watching a spinner.

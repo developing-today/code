@@ -641,3 +641,15 @@ body.surfing {
   .wakeFoot {padding:0}
   .wakeModes {margin:5px 0 0}
 }
+
+/* Keep the helm reachable on short displays. */
+#sailing .race-bar { position:absolute; z-index:1; left:10px; top:10px; display:flex; gap:6px; align-items:center; }
+#sprint,#heat { padding:8px 12px; border-radius:14px; background:#17142ded; color:var(--gold); font-size:.87rem; }
+#sprint { border-color:#ffdb8888; }
+#heat { color:var(--paper); }
+#personal,#sprintTarget { color:var(--mint); }
+#sprintClock { font-size:.78rem; color:var(--soft); max-width:8rem; text-align:right; }
+#raceGuide { color:var(--soft); font-size:.84rem; margin-top:4px; }
+#sailing #raceCheck { color:var(--mint); }
+#sailing #oceanTrust { margin:.65rem 0 0; }
+#loadRace { font-size:.8rem; }
