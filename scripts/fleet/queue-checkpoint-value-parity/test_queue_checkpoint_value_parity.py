@@ -15,10 +15,17 @@ SPEC.loader.exec_module(PARITY)
 
 class CheckpointValueParityTest(unittest.TestCase):
     def test_exhaustive_small_maps_match_exact_tuple_oracle(self):
-        keys = [("worker-a", "a"), ("worker-a", "b")]
+        keys = [
+            ("private-worker-4821", "sensitive-checkpoint-key-9384"),
+            ("private-worker-4821", "sensitive-checkpoint-key-1276"),
+        ]
+        values = [
+            ("checkpoint-value-secret-7731", "checkpoint-time-secret-8824"),
+            ("checkpoint-value-secret-4662", "checkpoint-time-secret-1059"),
+        ]
         possible = []
-        for first in [None, ("{}", "t1"), ('{"n":1}', "t2")]:
-            for second in [None, ("{}", "t1"), ('{"n":1}', "t2")]:
+        for first in [None, *values]:
+            for second in [None, *values]:
                 mapping = {}
                 if first is not None:
                     mapping[keys[0]] = first
@@ -69,10 +76,10 @@ class CheckpointValueParityTest(unittest.TestCase):
                     {
                         "results": [
                             {
-                                "worker_id": "w",
-                                "key": "k",
-                                "value": "secret-value",
-                                "updated_at": "secret-time",
+                                "worker_id": "private-worker-4821",
+                                "key": "sensitive-checkpoint-key-9384",
+                                "value": "checkpoint-value-secret-7731",
+                                "updated_at": "checkpoint-time-secret-8824",
                                 "unrelated": "not selected",
                             }
                         ]
@@ -92,10 +99,10 @@ class CheckpointValueParityTest(unittest.TestCase):
                                         *[
                                             {"type": "text", "value": value}
                                             for value in (
-                                                "w",
-                                                "k",
-                                                "secret-value",
-                                                "secret-time",
+                                                "private-worker-4821",
+                                                "sensitive-checkpoint-key-9384",
+                                                "checkpoint-value-secret-7731",
+                                                "checkpoint-time-secret-8824",
                                             )
                                         ]
                                     ]
@@ -106,7 +113,17 @@ class CheckpointValueParityTest(unittest.TestCase):
                 ]
             }
         )
-        self.assertEqual(d1, [("w", "k", "secret-value", "secret-time")])
+        self.assertEqual(
+            d1,
+            [
+                (
+                    "private-worker-4821",
+                    "sensitive-checkpoint-key-9384",
+                    "checkpoint-value-secret-7731",
+                    "checkpoint-time-secret-8824",
+                )
+            ],
+        )
         self.assertEqual(turso, d1)
         self.assertEqual(
             PARITY.CHECKPOINT_QUERY,
@@ -114,7 +131,7 @@ class CheckpointValueParityTest(unittest.TestCase):
         )
 
     def test_duplicate_identities_fail_closed(self):
-        row = ("worker-a", "cursor", "{}", "t1")
+        row = ("private-worker-4821", "cursor", "{}", "t1")
         with self.assertRaisesRegex(ValueError, "duplicate checkpoint identity"):
             PARITY.summarize_rows([row, row], [])
 
