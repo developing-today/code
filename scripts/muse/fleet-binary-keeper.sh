@@ -183,7 +183,14 @@ log() {
 # the pin/running/pending state is visible to the drift census).
 write_state() {
   local status=$1 pending=$2 tmp_state
-  tmp_state="$(mktemp "$(dirname "$STATE_FILE")/.fleet-binary-keeper-state.XXXXXX")"
+  # || tmp_state="" keeps the guard reachable under set -e. An empty
+  # result must fail by name (#24181): continuing would report a status
+  # the drift census cannot see, via an unnamed redirect error.
+  tmp_state="$(mktemp "$(dirname "$STATE_FILE")/.fleet-binary-keeper-state.XXXXXX")" || tmp_state=""
+  if [ -z "$tmp_state" ] || [ ! -f "$tmp_state" ]; then
+    echo "fleet-binary-keeper: mktemp failed creating the state temp file in $(dirname "$STATE_FILE"); refusing to report a status the census cannot see" >&2
+    exit 1
+  fi
   printf 'ts=%s binary=fleet target=%s pin=%s running=%s pending=%s status=%s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$TARGET" "${expected:-unknown}" \
     "$installed" "$pending" "$status" >"$tmp_state"
@@ -238,7 +245,12 @@ fi
 
 target_dir="$(dirname "$TARGET")"
 mkdir -p "$target_dir"
-tmp="$(mktemp "$target_dir/.fleet-binary-keeper.XXXXXX")"
+tmp="$(mktemp "$target_dir/.fleet-binary-keeper.XXXXXX")" || tmp=""
+if [ -z "$tmp" ] || [ ! -f "$tmp" ]; then
+  write_state error none
+  log "error: mktemp failed creating the download temp file in $target_dir; installed binary left untouched"
+  exit 1
+fi
 trap 'rm -f "$tmp"' EXIT
 gh release download "$tag" -R "$REPO" -p "$ASSET" --clobber -O "$tmp"
 actual="$(sha256sum "$tmp" | awk '{print $1}')"

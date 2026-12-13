@@ -200,6 +200,18 @@ class PortableTests(unittest.TestCase):
         self.assertFalse(self.pack.exists())
         self.assertEqual(self.a.pack(self.pack, only=cid(self.data)), 1)
 
+    def test_projection_boundary_shapes_fail_closed(self):
+        # Oracle (BE757): malformed collection / truthy expand / malformed
+        # verifier raise ValueError before any projection work.
+        for bad in (None, object()):
+            with self.assertRaises(ValueError):
+                project(bad)
+            with self.assertRaises(ValueError):
+                searchable(bad)
+        for kwargs in ({"expand": "false"}, {"expand": 1},
+                       {"verifier": 123}, {"verifier": ""}):
+            with self.assertRaises(ValueError):
+                project(self.a, **kwargs)
     def test_ranked_refuses_malformed_collection_and_arguments(self):
         # Oracle (#23500): ranked validates its collection, arguments
         # namespace, and embed_local triple before any file load.

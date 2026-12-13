@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use wasmtime::{
-    Config, Engine, Instance, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
+    Config, Engine, Instance, InstancePre, Linker, Memory, Module, Store, StoreLimits,
+    StoreLimitsBuilder, TypedFunc,
 };
 
 /// Resource bounds applied to each guest invocation.
@@ -45,10 +46,54 @@ pub enum AbiRefusal {
     },
 }
 
+/// Why an explicit guest compiler-dialect or state-codec getter was refused
+/// before `plaza_init`.
+#[derive(Debug, thiserror::Error)]
+pub enum GuestProfileRefusal {
+    /// The guest exported only one half of the profile getter pair.
+    #[error(
+        "guest profile getters must be exported together; `{present}` is present but `{missing}` is absent"
+    )]
+    IncompletePair {
+        /// The getter that was exported.
+        present: &'static str,
+        /// The getter that was absent.
+        missing: &'static str,
+    },
+    /// A present getter did not have the required function signature.
+    #[error("guest `{getter}` must be `() -> i32`: {diagnostic}")]
+    MalformedGetter {
+        /// The rejected getter name.
+        getter: &'static str,
+        /// Wasmtime's type diagnostic.
+        diagnostic: String,
+    },
+    /// A present getter trapped or exhausted startup fuel.
+    #[error("guest `{getter}` failed (trap or fuel exhausted): {diagnostic}")]
+    GetterFailed {
+        /// The getter that failed.
+        getter: &'static str,
+        /// The runtime diagnostic.
+        diagnostic: String,
+    },
+    /// A getter returned a profile version this host does not support.
+    #[error(
+        "unsupported guest `{getter}` version {version}; this runner supports v{supported} only"
+    )]
+    UnsupportedVersion {
+        /// The rejected getter name.
+        getter: &'static str,
+        /// Version returned by the guest, including negative values.
+        version: i32,
+        /// The runner's supported version.
+        supported: u32,
+    },
+}
+
 /// One kind of guest invocation, as counted by [`CallMetrics`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GuestCall {
-    /// Module start function, ABI negotiation and `plaza_init`, run once at instantiation.
+    /// Module start function, ABI/profile negotiation and `plaza_init`, run once at instantiation.
     Init,
     /// `plaza_update`, including the input allocation and free around it.
     Update,
@@ -372,12 +417,26 @@ fn compiled_module(
 }
 
 /// Validated, compiled, import-free Wasm module.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Sandbox {
     engine: Engine,
     module: Module,
+    pooled_pre: Option<std::sync::Arc<InstancePre<StoreLimits>>>,
     limits: SandboxLimits,
     profile: RuntimeProfile,
+}
+
+impl std::fmt::Debug for Sandbox {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Sandbox")
+            .field("engine", &self.engine)
+            .field("module", &self.module)
+            .field("has_pooled_pre", &self.pooled_pre.is_some())
+            .field("limits", &self.limits)
+            .field("profile", &self.profile)
+            .finish()
+    }
 }
 
 /// Environment variable naming the guest-module compilation cache
@@ -661,6 +720,8 @@ impl Sandbox {
                     export.name(),
                     "memory"
                         | "plaza_abi_version"
+                        | "plaza_compiler_dialect_version"
+                        | "plaza_state_codec_version"
                         | "plaza_alloc"
                         | "plaza_init"
                         | "plaza_update"
@@ -699,12 +760,30 @@ impl Sandbox {
             exports.contains("plaza_snapshot") == exports.contains("plaza_restore"),
             "guest must export both `plaza_snapshot` and `plaza_restore`, or neither"
         );
+        let pooled_pre = if profile == RuntimeProfile::PooledHubV1 {
+            Some(Self::prepare_pooled(&engine, &module)?)
+        } else {
+            None
+        };
         Ok(Self {
             engine,
             module,
+            pooled_pre,
             limits,
             profile,
         })
+    }
+
+    fn prepare_pooled(
+        engine: &Engine,
+        module: &Module,
+    ) -> Result<std::sync::Arc<InstancePre<StoreLimits>>> {
+        // Keep the linker empty: it must not close over host imports or
+        // anything tied to one world's store.
+        Linker::<StoreLimits>::new(engine)
+            .instantiate_pre(module)
+            .map(std::sync::Arc::new)
+            .map_err(|e| anyhow::anyhow!("prepare import-free pooled guest: {e}"))
     }
 
     /// Create an isolated, long-lived guest instance for one world.
@@ -725,7 +804,11 @@ impl Sandbox {
         let turn = GuestTurn::default();
         arm_quanta(&mut store, std::sync::Arc::clone(&turn), self.limits.fuel);
 
-        let instance = Instance::new(&mut store, &self.module, &[]).map_err(|e| {
+        let instance = match &self.pooled_pre {
+            Some(prepared) => prepared.instantiate(&mut store),
+            None => Instance::new(&mut store, &self.module, &[]),
+        }
+        .map_err(|e| {
             anyhow::anyhow!("instantiate guest (start functions are fuel-limited): {e}")
         })?;
         // Missing getter means legacy v1. Check export presence, not just
@@ -748,6 +831,7 @@ impl Sandbox {
                 .into());
             }
         }
+        validate_guest_profile(&mut store, &instance)?;
         let memory = instance
             .get_memory(&mut store, "memory")
             .ok_or_else(|| anyhow::anyhow!("guest must export linear memory as `memory`"))?;
@@ -851,8 +935,8 @@ impl Sandbox {
         let model = init.call(&mut store, seed.cast_signed()).map_err(|e| {
             anyhow::anyhow!("guest `plaza_init` failed (trap or fuel exhausted): {e}")
         })?;
-        // One budget covers the start function, ABI getter and `plaza_init`:
-        // all ran on the fuel set above, without a refill between them.
+        // One budget covers the start function, ABI/profile getters and
+        // `plaza_init`: all ran on the fuel set above, without a refill.
         let mut metrics = CallMetrics::default();
         metrics.record(GuestCall::Init, fuel_spent(&store, self.limits.fuel));
         Ok(WorldInstance {
@@ -889,6 +973,62 @@ impl Sandbox {
             poisoned: false,
         })
     }
+}
+
+fn validate_guest_profile(store: &mut Store<StoreLimits>, instance: &Instance) -> Result<()> {
+    const DIALECT: &str = "plaza_compiler_dialect_version";
+    const CODEC: &str = "plaza_state_codec_version";
+    let has_dialect = instance.get_export(&mut *store, DIALECT).is_some();
+    let has_codec = instance.get_export(&mut *store, CODEC).is_some();
+    match (has_dialect, has_codec) {
+        (false, false) => return Ok(()), // Legacy guest profile.
+        (true, false) => {
+            return Err(GuestProfileRefusal::IncompletePair {
+                present: DIALECT,
+                missing: CODEC,
+            }
+            .into());
+        }
+        (false, true) => {
+            return Err(GuestProfileRefusal::IncompletePair {
+                present: CODEC,
+                missing: DIALECT,
+            }
+            .into());
+        }
+        (true, true) => {}
+    }
+
+    for (getter_name, supported) in [
+        (
+            DIALECT,
+            crate::program_bundle::PLAZA_COMPILER_DIALECT_VERSION,
+        ),
+        (CODEC, crate::program_bundle::PLAZA_STATE_CODEC_VERSION),
+    ] {
+        let getter = instance
+            .get_typed_func::<(), i32>(&mut *store, getter_name)
+            .map_err(|error| GuestProfileRefusal::MalformedGetter {
+                getter: getter_name,
+                diagnostic: error.to_string(),
+            })?;
+        let version =
+            getter
+                .call(&mut *store, ())
+                .map_err(|error| GuestProfileRefusal::GetterFailed {
+                    getter: getter_name,
+                    diagnostic: error.to_string(),
+                })?;
+        if version != supported as i32 {
+            return Err(GuestProfileRefusal::UnsupportedVersion {
+                getter: getter_name,
+                version,
+                supported,
+            }
+            .into());
+        }
+    }
+    Ok(())
 }
 
 /// Persistent guest state for a single authoritative world.
@@ -1809,6 +1949,158 @@ mod tests {
         ECHO.replacen("(module", &format!("(module {export}"), 1)
     }
 
+    // Oracle for IDEA-0010's named-profile getters: the Roc platform ABI
+    // records dialect roc-v1 and state codec utf8-text-v1 as version 1.
+    fn profile_guest(exports: &str) -> String {
+        abi_guest(exports)
+    }
+
+    #[test]
+    fn test_guest_profile_negotiation_absent_pair_is_legacy() {
+        let mut world = compile(ECHO, SandboxLimits::default())
+            .unwrap()
+            .instantiate(7)
+            .unwrap();
+        assert_eq!(world.view().unwrap(), b"hello");
+    }
+
+    #[test]
+    fn test_guest_profile_negotiation_v1_pair_runs_once_before_init() {
+        let guest = profile_guest(
+            r#"(global $dialect_called (mut i32) (i32.const 0))
+               (global $codec_called (mut i32) (i32.const 0))
+               (func (export "plaza_compiler_dialect_version") (result i32)
+                 (if (global.get $dialect_called) (then unreachable))
+                 (global.set $dialect_called (i32.const 1))
+                 (i32.const 1))
+               (func (export "plaza_state_codec_version") (result i32)
+                 (if (global.get $codec_called) (then unreachable))
+                 (global.set $codec_called (i32.const 1))
+                 (i32.const 1))"#,
+        )
+        .replace(
+            r#"(func (export "plaza_init") (param i64) (result i32) (i32.const 0))"#,
+            r#"(func (export "plaza_init") (param i64) (result i32)
+                 (if (i32.ne (global.get $dialect_called) (i32.const 1)) (then unreachable))
+                 (if (i32.ne (global.get $codec_called) (i32.const 1)) (then unreachable))
+                 (i32.const 0))"#,
+        );
+        let mut world = compile(&guest, SandboxLimits::default())
+            .unwrap()
+            .instantiate(7)
+            .unwrap();
+        assert_eq!(world.view().unwrap(), b"hello");
+    }
+
+    #[test]
+    fn test_guest_profile_negotiation_refusals_are_classified() {
+        for (getter, supported) in [
+            ("plaza_compiler_dialect_version", 1),
+            ("plaza_state_codec_version", 1),
+        ] {
+            let guest = profile_guest(&format!(
+                r#"(func (export "{getter}") (result i32) (i32.const 2))
+                   (func (export "{}") (result i32) (i32.const 1))"#,
+                if getter == "plaza_compiler_dialect_version" {
+                    "plaza_state_codec_version"
+                } else {
+                    "plaza_compiler_dialect_version"
+                }
+            ));
+            let error = compile(&guest, SandboxLimits::default())
+                .unwrap()
+                .instantiate(7)
+                .unwrap_err();
+            assert!(
+                matches!(
+                    error.downcast_ref::<GuestProfileRefusal>(),
+                    Some(GuestProfileRefusal::UnsupportedVersion {
+                        getter: actual,
+                        version: 2,
+                        supported: expected,
+                    }) if *actual == getter && *expected == supported
+                ),
+                "{error:#}"
+            );
+        }
+
+        let incomplete = profile_guest(
+            r#"(func (export "plaza_compiler_dialect_version") (result i32) (i32.const 1))"#,
+        );
+        let error = compile(&incomplete, SandboxLimits::default())
+            .unwrap()
+            .instantiate(7)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<GuestProfileRefusal>(),
+                Some(GuestProfileRefusal::IncompletePair {
+                    present: "plaza_compiler_dialect_version",
+                    missing: "plaza_state_codec_version",
+                })
+            ),
+            "{error:#}"
+        );
+
+        let malformed = profile_guest(
+            r#"(global (export "plaza_compiler_dialect_version") i32 (i32.const 1))
+               (func (export "plaza_state_codec_version") (result i32) (i32.const 1))"#,
+        );
+        let error = compile(&malformed, SandboxLimits::default())
+            .unwrap()
+            .instantiate(7)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<GuestProfileRefusal>(),
+                Some(GuestProfileRefusal::MalformedGetter {
+                    getter: "plaza_compiler_dialect_version",
+                    ..
+                })
+            ),
+            "{error:#}"
+        );
+
+        let trapped = profile_guest(
+            r#"(func (export "plaza_compiler_dialect_version") (result i32) unreachable)
+               (func (export "plaza_state_codec_version") (result i32) (i32.const 1))"#,
+        );
+        let error = compile(&trapped, SandboxLimits::default())
+            .unwrap()
+            .instantiate(7)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<GuestProfileRefusal>(),
+                Some(GuestProfileRefusal::GetterFailed {
+                    getter: "plaza_compiler_dialect_version",
+                    ..
+                })
+            ),
+            "{error:#}"
+        );
+    }
+
+    mod guest_profile_negotiation_properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            // Oracle: only the pair named in the profile contract (1, 1) is admitted.
+            #[test]
+            fn test_guest_profile_versions_match_v1_model(dialect in any::<i32>(), codec in any::<i32>()) {
+                let guest = profile_guest(&format!(
+                    r#"(func (export "plaza_compiler_dialect_version") (result i32) (i32.const {dialect}))
+                       (func (export "plaza_state_codec_version") (result i32) (i32.const {codec}))"#
+                ));
+                let result = compile(&guest, SandboxLimits::default())
+                    .unwrap()
+                    .instantiate(7);
+                prop_assert_eq!(result.is_ok(), dialect == 1 && codec == 1);
+            }
+        }
+    }
+
     #[test]
     fn test_abi_negotiation_absent_is_legacy_v1() {
         let mut world = compile(ECHO, SandboxLimits::default())
@@ -2046,8 +2338,10 @@ mod tests {
         // dropping one releases admission and its bytes do not survive.
         let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 2).unwrap();
         let wasm = wat::parse_str(ECHO).unwrap();
+        let module = Module::new(&engine, &wasm).unwrap();
         let runner = Sandbox {
-            module: Module::new(&engine, &wasm).unwrap(),
+            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
+            module,
             engine,
             limits: SandboxLimits::default(),
             profile: RuntimeProfile::PooledHubV1,
@@ -2073,16 +2367,53 @@ mod tests {
     }
 
     #[test]
+    fn legacy_worlds_open_while_pooled_slots_are_exhausted() {
+        let wasm = wat::parse_str(ECHO).unwrap();
+        let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 1).unwrap();
+        let module = Module::new(&engine, &wasm).unwrap();
+        let pooled = Sandbox {
+            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
+            module,
+            engine,
+            limits: SandboxLimits::default(),
+            profile: RuntimeProfile::PooledHubV1,
+        };
+        let legacy = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::LegacyV1,
+        )
+        .unwrap();
+
+        let mut occupied = pooled.instantiate(1).unwrap();
+        assert!(pooled.instantiate(2).is_err());
+        let mut independent = legacy.instantiate(2).unwrap();
+        assert_eq!(independent.view().unwrap(), b"hello");
+        assert_eq!(occupied.view().unwrap(), b"hello");
+        assert!(pooled.instantiate(3).is_err());
+
+        drop(occupied);
+        let mut reopened = pooled.instantiate(3).unwrap();
+        assert_eq!(reopened.view().unwrap(), b"hello");
+        assert!(pooled.instantiate(4).is_err());
+        let mut second_independent = legacy.instantiate(4).unwrap();
+        assert_eq!(second_independent.view().unwrap(), b"hello");
+        assert_eq!(independent.view().unwrap(), b"hello");
+    }
+
+    #[test]
     fn pooled_memory_growth_respects_pool_and_store_ceilings() {
         // Oracle: growth succeeds through the lower of the per-store
         // limit and 16 MiB pool ceiling, then fails without growing.
         let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 2).unwrap();
         let wasm = wat::parse_str(ECHO.replace("1 1)", "1 512)")).unwrap();
         let module = Module::new(&engine, &wasm).unwrap();
+        let pooled_pre = Sandbox::prepare_pooled(&engine, &module).unwrap();
         for ceiling in [8 * 1024 * 1024, 32 * 1024 * 1024] {
             let runner = Sandbox {
                 engine: engine.clone(),
                 module: module.clone(),
+                pooled_pre: Some(pooled_pre.clone()),
                 limits: SandboxLimits {
                     memory_bytes: ceiling,
                     ..SandboxLimits::default()
@@ -2094,6 +2425,69 @@ mod tests {
             assert_eq!(world.memory.grow(&mut world.store, pages - 1).unwrap(), 1);
             assert!(world.memory.grow(&mut world.store, 1).is_err());
             assert_eq!(world.memory.size(&world.store), pages);
+        }
+    }
+
+    #[test]
+    fn pooled_handle_reuses_preparation_but_world_stores_remain_distinct() {
+        let wasm = wat::parse_str(ECHO).unwrap();
+        let legacy = Sandbox::compile(&wasm, SandboxLimits::default()).unwrap();
+        assert!(legacy.pooled_pre.is_none());
+
+        let pooled = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::PooledHubV1,
+        )
+        .unwrap();
+        let clone = pooled.clone();
+        assert!(std::sync::Arc::ptr_eq(
+            pooled.pooled_pre.as_ref().unwrap(),
+            clone.pooled_pre.as_ref().unwrap(),
+        ));
+
+        let mut first = pooled.instantiate(7).unwrap();
+        let second = clone.instantiate(9).unwrap();
+        first.memory.write(&mut first.store, 60_000, &[0xa5; 32]).unwrap();
+        let mut tail = [0xff; 32];
+        second.memory.read(&second.store, 60_000, &mut tail).unwrap();
+        assert_eq!(tail, [0; 32]);
+    }
+
+    #[test]
+    #[ignore = "opt-in low-count startup measurement"]
+    fn matched_profile_open_and_reopen_measurement() {
+        // Deliberately a tiny deterministic guest. This measures host open
+        // and release cost, not gameplay, throughput or a production ceiling.
+        let wasm = wat::parse_str(ECHO).unwrap();
+        for profile in [RuntimeProfile::LegacyV1, RuntimeProfile::PooledHubV1] {
+            let sandbox =
+                Sandbox::compile_with_profile(&wasm, SandboxLimits::default(), profile).unwrap();
+            for width in [1_u64, 8, 32] {
+                let mut batches = Vec::with_capacity(2);
+                for _ in 0..2 {
+                    let mut open = Vec::with_capacity(width as usize);
+                    let started = std::time::Instant::now();
+                    for seed in 0..width {
+                        open.push(sandbox.instantiate(seed).unwrap());
+                    }
+                    let open_ns = started.elapsed().as_nanos();
+                    assert_eq!(open.len(), width as usize);
+                    for guest in &mut open {
+                        assert_eq!(guest.view().unwrap(), b"hello");
+                    }
+                    let released = std::time::Instant::now();
+                    drop(open);
+                    let drop_ns = released.elapsed().as_nanos();
+                    batches.push((open_ns, drop_ns));
+                }
+                let [(open, release), (reopen, rerelease)] = batches.as_slice() else {
+                    panic!("two matched batches required");
+                };
+                eprintln!(
+                    "MATCHED_PROFILE_OPEN_OK profile={profile:?} stores={width} open_ns={open} release_ns={release} reopen_ns={reopen} rerelease_ns={rerelease}"
+                );
+            }
         }
     }
 
@@ -2838,6 +3232,7 @@ mod tests {
                 let runner = Sandbox {
                     engine: base.engine.clone(),
                     module: base.module.clone(),
+                    pooled_pre: base.pooled_pre.clone(),
                     limits,
                     profile: base.profile,
                 };

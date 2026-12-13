@@ -4,13 +4,14 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
 
 from unittest.mock import patch
 
-from app_roster import RosterError, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps, scan_manifests, tracked_manifest_paths
+from app_roster import RosterError, coverage, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps, scan_manifests, tracked_manifest_paths
 
 
 def write_app(root: Path, folder: str, app_id: str, hosts: tuple[str, ...]) -> Path:
@@ -129,6 +130,52 @@ class AppRosterTests(unittest.TestCase):
         self.assertEqual(find_apps(rows, rev, [], []), find_apps(rows[::-1], rev, [], []))
         self.assertEqual(find_apps(rows, rev, ["unknown"], [])["manifest_sha256"], rev)
 
+    def test_matrix_with_exact_apps_keeps_historical_scope_and_filter_diagnostics(self):
+        rows = [
+            {"id": "alpha", "hosts": ["web"], "interfaces": ["chat"]},
+            {"id": "beta", "hosts": ["web"], "interfaces": []},
+            {"id": "alpha-extra", "hosts": ["web"], "interfaces": ["chat"]},
+        ]
+        witness = {"app": "alpha", "surface": "host:web", "revision": "e" * 40,
+                   "task": "open", "run": "https://github.com/o/r/actions/runs/7"}
+        with patch("app_roster.tracked_manifest_paths"), patch(
+            "app_roster.scan_manifests", return_value=(rows, "d" * 64)
+        ), patch("app_roster.load_receipts", return_value={("alpha", "host:web"): [witness]}), redirect_stdout(io.StringIO()) as stream:
+            self.assertEqual(main(["--matrix", "--app", "alpha", "--app", "beta",
+                                   "--app", "missing", "--interface", "chat"]), 0)
+        result = json.loads(stream.getvalue())
+        self.assertEqual(result["schema"], "id.app-evidence/1")
+        self.assertEqual(result["requires"]["app_ids"], ["alpha", "beta", "missing"])
+        self.assertEqual(result["unknown_app_ids"], ["missing"])
+        self.assertEqual(result["filtered_out_app_ids"], ["beta"])
+        self.assertEqual(result["apps"], [{"id": "alpha", "surfaces": [
+            {"surface": "host:web", "status": "historical-receipt", "receipts": [witness]},
+            {"surface": "interface:chat", "status": "unverified", "receipts": []},
+        ]}])
+
+    def test_find_named_apps_distinguishes_unknown_from_filter_mismatch(self):
+        rows = [
+            {"id": "alpha", "hosts": ["web"], "interfaces": ["chat"]},
+            {"id": "beta", "hosts": ["web"], "interfaces": []},
+            {"id": "alpha-extra", "hosts": ["web"], "interfaces": ["chat"]},
+        ]
+        result = find_apps(rows, "manifest", ["web"], ["chat"],
+                           apps=["missing", "beta", "alpha", "alpha"])
+        self.assertEqual([app["id"] for app in result["apps"]], ["alpha"])
+        self.assertEqual(result["requires"]["app_ids"], ["alpha", "beta", "missing"])
+        self.assertEqual(result["unknown_app_ids"], ["missing"])
+        self.assertEqual(result["filtered_out_app_ids"], ["beta"])
+        self.assertNotIn("unknown_app_ids", find_apps(rows, "manifest", [], []))
+        with self.assertRaises(RosterError):
+            find_apps(rows, "manifest", [], [], apps=["alpha/extra"])
+        with self.assertRaises(RosterError):
+            find_apps(rows, "manifest", [], [], apps="alpha")
+        with patch("app_roster.tracked_manifest_paths"), patch(
+            "app_roster.scan_manifests", return_value=(rows, "d" * 64)
+        ), redirect_stdout(io.StringIO()) as stream:
+            self.assertEqual(main(["--find", "--app", "alpha", "--interface", "chat"]), 0)
+            self.assertEqual([a["id"] for a in json.loads(stream.getvalue())["apps"]], ["alpha"])
+
     def test_string_requirements_are_not_character_sets(self):
         rows = [{"id": "alpha", "hosts": ["web"], "interfaces": ["chat"], "source": "x"}]
         for hosts, interfaces in (("web", []), ([], "chat"), ([1], []), (None, [])):
@@ -170,6 +217,77 @@ class AppRosterTests(unittest.TestCase):
                          ["historical-receipt", "unverified", "unverified", "unverified"])
         self.assertEqual(result["apps"][1]["surfaces"][0]["receipts"], [])
 
+    def test_coverage_separates_surfaces_and_revisions(self):
+        rows = [
+            {"id": "first", "hosts": ["web", "web"], "interfaces": ["web"]},
+            {"id": "second", "hosts": ["web"], "interfaces": []},
+            {"id": "empty", "hosts": [], "interfaces": []},
+        ]
+        selected = find_apps(rows, "a" * 64, [], [])
+        index = {("first", "host:web"): [{"revision": "b" * 40}, {"revision": "c" * 40}]}
+        historical = coverage(selected, index)
+        self.assertEqual(historical["declared_pairs"], 3)
+        self.assertEqual(historical["recorded_pairs"], 1)
+        self.assertEqual(historical["by_surface"]["interface:web"]["missing"], ["first"])
+        self.assertEqual(historical["no_surfaces"], ["empty"])
+        self.assertFalse(historical["all_pairs_recorded"])
+        filtered = find_apps(rows, "a" * 64, ["web"], [])
+        current = coverage(filtered, index, apps=["first"], revision="c" * 40)
+        self.assertTrue(current["all_pairs_recorded"])
+        self.assertEqual(current["declared_pairs"], 1)
+        prior = coverage(filtered, index, revision="d" * 40)
+        self.assertEqual(prior["by_surface"]["host:web"]["other_revision"], ["first"])
+        self.assertEqual(prior["by_surface"]["host:web"]["missing"], ["second"])
+        self.assertEqual(prior["recorded_pairs"], 0)
+        self.assertFalse(prior["all_pairs_recorded"])
+        unknown = coverage(filtered, index, apps=["first", "third"])
+        self.assertEqual(unknown["unmatched_apps"], ["third"])
+        self.assertFalse(unknown["all_pairs_recorded"])
+        self.assertFalse(coverage(filtered, index, apps=["empty"])["all_pairs_recorded"])
+
+    def test_named_coverage_distinguishes_unknown_and_filtered_without_loosening_gate(self):
+        rows = [
+            {"id": "first", "hosts": ["web"], "interfaces": []},
+            {"id": "filtered", "hosts": ["terminal"], "interfaces": []},
+            {"id": "other", "hosts": ["web"], "interfaces": []},
+        ]
+        revision = "d" * 40
+        index = {("first", "host:web"): [{"revision": revision}]}
+        with patch("app_roster.tracked_manifest_paths"), patch(
+            "app_roster.scan_manifests", return_value=(rows, "a" * 64)
+        ), patch("app_roster.load_receipts", return_value=index), redirect_stdout(io.StringIO()) as stream:
+            status = main(["--coverage", "--require-complete", "--at-revision", revision,
+                           "--host", "web", "--app", "first", "--app", "filtered", "--app", "missing"])
+        self.assertEqual(status, 1)
+        result = json.loads(stream.getvalue())
+        self.assertEqual(result["unmatched_apps"], ["filtered", "missing"])
+        self.assertEqual(result["unknown_app_ids"], ["missing"])
+        self.assertEqual(result["filtered_out_app_ids"], ["filtered"])
+        self.assertEqual(result["apps_matched"], 1)
+        self.assertEqual(result["declared_pairs"], 1)
+        self.assertEqual(result["recorded_pairs"], 1)
+        self.assertFalse(result["all_pairs_recorded"])
+
+    def test_require_complete_is_bound_to_a_revision(self):
+        with patch("app_roster.tracked_manifest_paths") as tracked, redirect_stderr(io.StringIO()):
+            for flags in (["--coverage", "--require-complete"], ["--check", "--app", "abc"],
+                          ["--coverage", "--require-complete", "--at-revision", "a"*40],
+                          ["--matrix", "--at-revision", "f" * 40],
+                          ["--coverage", "--at-revision", "abc"], ["--coverage", "--app", "??"]):
+                with self.assertRaises(SystemExit):
+                    main(flags)
+            tracked.assert_not_called()
+        rows = [{"id": "first", "hosts": ["web"], "interfaces": []}]
+        index = {("first", "host:web"): [{"revision": "a" * 40}]}
+        with patch("app_roster.tracked_manifest_paths"), patch(
+            "app_roster.scan_manifests", return_value=(rows, "d" * 64)
+        ), patch("app_roster.load_receipts", return_value=index):
+            for sha, status in [("a" * 40, 0), ("b" * 40, 1)]:
+                with redirect_stdout(io.StringIO()) as stream:
+                    rc = main(["--coverage", "--require-complete", "--app", "first", "--at-revision", sha])
+                self.assertEqual(rc, status)
+                self.assertEqual(json.loads(stream.getvalue())["all_pairs_recorded"], status == 0)
+
     def test_receipts_require_revision_run_and_scope(self):
         path = self.apps / "receipts.toml"
         receipt = ('[[receipt]]\napp="alpha"\nsurface="host:web"\ntask="read"\n'
@@ -181,6 +299,28 @@ class AppRosterTests(unittest.TestCase):
             path.write_text(invalid)
             with self.assertRaises(RosterError):
                 load_receipts(path)
+
+
+    def test_large_receipt_history_preserves_order_and_rejects_only_exact_duplicates(self):
+        path = self.apps / "receipts.toml"
+        ids = list(range(4096, 0, -1))
+        rows = [
+            f'[[receipt]]\napp="alpha"\nsurface="host:web"\ntask="read"\n'
+            f'revision="{"a" * 40}"\nrun="https://github.com/org/repo/actions/runs/{run}"\n'
+            for run in ids
+        ]
+        # Same app, task and run may legitimately describe another surface.
+        separate = rows[0].replace("host:web", "interface:web")
+        path.write_text("".join(rows) + separate, encoding="utf-8")
+        entries = load_receipts(path)
+        self.assertEqual(
+            [int(row["run"].rsplit("/", 1)[1]) for row in entries[("alpha", "host:web")]],
+            ids,
+        )
+        self.assertEqual(len(entries[("alpha", "interface:web")]), 1)
+        path.write_text("".join(rows) + separate + rows[-1], encoding="utf-8")
+        with self.assertRaisesRegex(RosterError, r"duplicate receipt 4098$"):
+            load_receipts(path)
 
 
     def test_path_arguments_accept_strings_and_refuse_malformed(self):
@@ -374,6 +514,12 @@ class AppRosterTests(unittest.TestCase):
             self.assertEqual(tracked_manifest_paths(root), [])
         env = run.call_args.kwargs["env"]
         self.assertFalse([key for key in env if key.startswith("GIT_")])
+        self.assertEqual(run.call_args.kwargs["timeout"], 60)
+        # Boundary (#24153): hung git fails closed as RosterError.
+        with patch("app_roster.subprocess.run",
+                   side_effect=subprocess.TimeoutExpired("git", 60)):
+            with self.assertRaisesRegex(RosterError, "timed out"):
+                tracked_manifest_paths(root)
 
 
 if __name__ == "__main__":

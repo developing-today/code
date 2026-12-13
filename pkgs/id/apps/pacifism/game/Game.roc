@@ -1,6 +1,8 @@
 import lib.Key
 import lib.RocJson
 import lib.Screen
+import sprites.Sprites
+import studio.App
 
 # Pacifism / Shepard: deterministic fixed-point Geometry Wars Pacifism arena.
 #
@@ -8,7 +10,8 @@ import lib.Screen
 # 64-bit integers (zero floats) for byte-identical deterministic replay.
 #
 # Initial geometry:
-#   - Player starts at (1000, 1000), step = 100 per WASD/arrow press.
+#   - Player starts at (1000, 1000). WASD taps move 100 units. A sampled
+#     stick vector moves up to 36 units without advancing the enemy clock.
 #   - Initial gate centered at (1500, 1000) with lethal posts at (1500, 800)
 #     and (1500, 1200).
 #   - Passing through the gate beam detonates nearby chasers, increments kills
@@ -41,6 +44,9 @@ Model : {
     multiplier : U64,
     kills : U64,
     ticks : U64,
+    skin_patch : Str,
+    pilot : Try(Sprites.Asset, [Missing]),
+    theme : Str,
 }
 
 Game := {}.{
@@ -67,6 +73,9 @@ arena_h = 2000
 
 step_size : I64
 step_size = 100
+
+steer_limit : I64
+steer_limit = 36
 
 post_hit_r : I64
 post_hit_r = 50
@@ -98,21 +107,87 @@ init = |seed| {
         multiplier: 1,
         kills: 0,
         ticks: 0,
+        skin_patch: "",
+        pilot: Sprites.lookup("hero/pilot"),
+        theme: "grove",
     }
 }
 
-update : Model, U64, Str -> Model
-update = |model, _pid, ev|
-    match RocJson.decode(ev) {
-        Ok(event) =>
-            if string_field(event, "cap") == "time.tick" {
-                tick(model)
-            } else {
-                handle_input(model, ev)
-            }
+# Cosmetic choices are stable names, independent of RNG and control events.
+# Resolve only on load or input. Only custom pilots carry an IDSP1 diff in the checkpoint.
+pilot_id : Model -> Str
+pilot_id = |model| match model.pilot {
+    Ok(art) => art.name
+    Err(_) => ""
+}
 
-        Err(_) => handle_input(model, ev)
+restored_pilot : Try(Sprites.Asset, [Missing]), Str -> Try(Sprites.Asset, [Missing])
+restored_pilot = |fallback, name| match fallback {
+    Ok(base) => Ok(Sprites.skin(base, name))
+    Err(_) => fallback
+}
+
+change_pilot : Model -> Model
+change_pilot = |model| match model.pilot {
+    Err(_) => model
+    Ok(current) => {
+        choice = cycle(Sprites.variants(current), current.name)
+        { ..model, skin_patch: "", pilot: Ok(Sprites.skin(current, choice)) }
     }
+}
+
+cycle : List(Str), Str -> Str
+cycle = |choices, current| {
+    next = List.fold_with_index(choices, 0, |n, name, i| if name == current { i + 1 } else { n })
+    List.get(choices, next) ?? (List.first(choices) ?? current)
+}
+
+restart : Model -> Model
+restart = |model| {
+    fresh = init(model.seed)
+    { ..fresh, skin_patch: model.skin_patch, pilot: model.pilot, theme: model.theme }
+}
+
+# The game only permits a custom drawing in its pilot slot. Refused edits
+# leave both the simulation and the previous appearance unchanged.
+install_skin : Model, Str -> Model
+install_skin = |model, raw|
+    if raw == "" or Str.count_utf8_bytes(raw) > 24576 { model }
+    else {
+        # The pinned Wasm backend consumes the input's UTF-8 storage in the
+        # JSON decoder. Retain the bytes for an independent checkpoint string.
+        bytes = Str.to_utf8(raw)
+        match model.pilot {
+            Err(_) => model
+            Ok(stock) => match App.import_asset(Str.from_utf8_lossy(bytes)) {
+                Err(_) => model
+                Ok(art) => if Sprites.compatible(stock, art) {
+                    { ..model, skin_patch: Str.from_utf8_lossy(bytes), pilot: Ok(art) }
+                } else { model }
+            }
+        }
+    }
+
+update : Model, U64, Str -> Model
+update = |model, pid, ev| {
+    # A declined or truncated skin is data. Never replay its letters as keys.
+    if Str.starts_with(Str.trim(ev), "{") {
+        bytes = Str.to_utf8(ev)
+        match RocJson.decode(Str.from_utf8_lossy(bytes)) {
+            Ok(event) =>
+                if string_field(event, "v") == "IDSP1" {
+                    install_skin(model, Str.from_utf8_lossy(bytes))
+                } else if pid == 0 and string_field(event, "cap") == "time.tick" {
+                    tick(model)
+                } else if pid == 1 and string_field(event, "cap") == "steer" {
+                    steer(model, i64_field(event, "dx", steer_limit + 1), i64_field(event, "dy", steer_limit + 1))
+                } else {
+                    model
+                }
+            Err(_) => model
+        }
+    } else { handle_input(model, ev) }
+}
 
 handle_input : Model, Str -> Model
 handle_input = |model, ev| {
@@ -121,8 +196,12 @@ handle_input = |model, ev| {
         { ..model, mode: "shepard" }
     } else if trimmed == "pacifism" or trimmed == "PACIFISM" {
         { ..model, mode: "pacifism" }
+    } else if trimmed == "c" or trimmed == "C" {
+        change_pilot(model)
+    } else if trimmed == "v" or trimmed == "V" {
+        { ..model, theme: cycle(Sprites.themes, model.theme) }
     } else if trimmed == "restart" or trimmed == "reset" {
-        init(model.seed)
+        restart(model)
     } else {
         List.fold(Key.parse(trimmed), model, apply_key)
     }
@@ -132,7 +211,7 @@ apply_key : Model, Key -> Model
 apply_key = |model, key|
     if model.phase != "playing" {
         match key {
-            Enter | Char("r") | Char("R") => init(model.seed)
+            Enter | Char("r") | Char("R") => restart(model)
             _ => model
         }
     } else {
@@ -141,25 +220,51 @@ apply_key = |model, key|
             Down | Char("s") | Char("S") => { ..model, py: clamp_i64(model.py + step_size, 0, arena_h - step_size) }
             Left | Char("a") | Char("A") => { ..model, px: clamp_i64(model.px - step_size, 0, arena_w - step_size) }
             Right | Char("d") | Char("D") => { ..model, px: clamp_i64(model.px + step_size, 0, arena_w - step_size) }
-            Char("r") | Char("R") => init(model.seed)
+            Char("r") | Char("R") => restart(model)
             _ => model
         }
     }
+
+# Only the stick sends fractional-cell inputs. Reject malformed vectors
+# before squaring, including the minimum signed integer. A diagonal gets
+# the same distance budget as a cardinal movement.
+steer : Model, I64, I64 -> Model
+steer = |model, dx, dy|
+    if model.phase != "playing" or (dx == 0 and dy == 0) {
+        model
+    } else if dx < 0 - steer_limit or dx > steer_limit or dy < 0 - steer_limit or dy > steer_limit {
+        model
+    } else if dx * dx + dy * dy > steer_limit * steer_limit {
+        model
+    } else {
+        contact({
+            ..model,
+            px: clamp_i64(model.px + dx, 0, arena_w - step_size),
+            py: clamp_i64(model.py + dy, 0, arena_h - step_size),
+        })
+    }
+
+# Resolve contact on every stick sample, even if the pilot steers away
+# again before the next 100 ms enemy tick. Hazards take priority over gates.
+contact : Model -> Model
+contact = |model| {
+    hit_post = List.any(model.gates, |g|
+        (abs_i64(model.px - g.p1x) <= post_hit_r and abs_i64(model.py - g.p1y) <= post_hit_r)
+        or (abs_i64(model.px - g.p2x) <= post_hit_r and abs_i64(model.py - g.p2y) <= post_hit_r))
+    hit_chaser = List.any(model.chasers, |c|
+        abs_i64(model.px - c.x) <= chaser_hit_r and abs_i64(model.py - c.y) <= chaser_hit_r)
+    if hit_post or hit_chaser { { ..model, phase: "lost" } } else { resolve_gates(model) }
+}
 
 tick : Model -> Model
 tick = |model|
     if model.phase != "playing" {
         model
     } else {
-        hit_post = List.any(model.gates, |g|
-            (abs_i64(model.px - g.p1x) <= post_hit_r and abs_i64(model.py - g.p1y) <= post_hit_r)
-            or (abs_i64(model.px - g.p2x) <= post_hit_r and abs_i64(model.py - g.p2y) <= post_hit_r))
-        hit_chaser = List.any(model.chasers, |c|
-            abs_i64(model.px - c.x) <= chaser_hit_r and abs_i64(model.py - c.y) <= chaser_hit_r)
-        if hit_post or hit_chaser {
-            { ..model, phase: "lost", ticks: model.ticks + 1 }
+        after_gates = contact(model)
+        if after_gates.phase == "lost" {
+            { ..after_gates, ticks: after_gates.ticks + 1 }
         } else {
-            after_gates = resolve_gates(model)
             moved_chasers = List.map(after_gates.chasers, |c| move_chaser(c, after_gates.px, after_gates.py, after_gates.mode))
             r1 = xorshift(after_gates.rng)
             next_ticks = after_gates.ticks + 1
@@ -267,9 +372,18 @@ plain : { fg : U8, bg : U8, bold : Bool }
 plain = { fg: 0, bg: 0, bold: Bool.False }
 
 view : Model -> Str
-view = |model| {
+view = |model| layout(model, 68, 22)
+
+# The unused margin holds the pilot on wide displays. Tall phones get
+# the same panel below the arena. Short, narrow views retain the old grid.
+layout : Model, U64, U64 -> Str
+layout = |model, width, height| {
+    beside = width >= 68
+    below = !beside and height >= 40
+    cols = if beside { 68 } else { 40 }
+    rows = if below { 40 } else { 22 }
     hud = "PACIFISM[${model.mode}] SCORE ${model.score.to_str()} x${model.multiplier.to_str()} K${model.kills.to_str()}"
-    s0 = Screen.put_text(Screen.new(40, 22), 0, 0, hud, { fg: 51, bg: 0, bold: Bool.True })
+    s0 = Screen.put_text(Screen.new(cols, rows), 0, 0, hud, { fg: 51, bg: 0, bold: Bool.True })
     s1 = List.fold(model.gates, s0, |scr, g| {
         p1x = (g.p1x / 100).to_u64_wrap()
         p1y = 1 + (g.p1y / 100).to_u64_wrap()
@@ -290,11 +404,38 @@ view = |model| {
     py_row = 1 + (model.py / 100).to_u64_wrap()
     s3 = Screen.put_text(s2, px_col, py_row, "@", { fg: 46, bg: 0, bold: Bool.True })
     foot = if model.phase == "lost" { "GAME OVER - PRESS R TO RESTART" } else { "WASD move | pass gate | avoid posts" }
-    Screen.render_json(Screen.put_text(s3, 0, 21, foot, plain))
+    board = Screen.put_text(s3, 0, 21, foot, plain)
+    if beside {
+        Screen.render_json(crew_panel(board, model, 40, 2))
+    } else if below {
+        Screen.render_json(crew_panel(board, model, 6, 22))
+    } else {
+        Screen.render_json(board)
+    }
 }
 
-layout : Model, U64, U64 -> Str
-layout = |model, _width, _height| view(model)
+crew_panel : Screen, Model, U64, U64 -> Screen
+crew_panel = |board, model, x, y| {
+    panel = Screen.boxed(board, x, y, 28, 18, " FLIGHT CREW ")
+    match model.pilot {
+        Err(_) => Screen.put_text(panel, x + 2, y + 2, "Pilot art unavailable", plain)
+        Ok(pilot) => {
+            # Reduce before multiplication so even a restored large clock fits.
+            duration = Sprites.duration(pilot)
+            elapsed = if duration > 0 { (model.ticks % duration) * 100 } else { 0 }
+            frame = Sprites.pose(pilot, elapsed)
+            rows = Sprites.icon_rows(model.theme, pilot.width, frame)
+            art = List.fold_with_index(rows, panel, |scr, row, i| {
+                cells = List.map(row, |piece| {
+                    ch: piece.text, fg: piece.style.fg, bg: piece.style.bg, bold: piece.style.bold,
+                })
+                Screen.put_row(scr, y + 1 + i, x + 2, cells)
+            })
+            label = Screen.put_text(art, x + 2, y + 14, "[C] ${pilot.name}", { fg: 51, bg: 0, bold: Bool.True })
+            Screen.put_text(label, x + 2, y + 15, "[V] palette / ${model.theme}", plain)
+        }
+    }
+}
 
 # --- records, wants, snapshot ----------------------------------------------
 
@@ -315,6 +456,8 @@ records = |model| {
             { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
             { key: "gates_count", value: RocJson.Number(List.len(model.gates).to_str()) },
             { key: "chasers_count", value: RocJson.Number(List.len(model.chasers).to_str()) },
+            { key: "gates", value: RocJson.Array(List.map(model.gates, gate_json)) },
+            { key: "chasers", value: RocJson.Array(List.map(model.chasers, chaser_json)) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -349,6 +492,9 @@ snapshot = |model| encode_or_crash(
         { key: "multiplier", value: RocJson.Number(model.multiplier.to_str()) },
         { key: "kills", value: RocJson.Number(model.kills.to_str()) },
         { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
+        { key: "pilot", value: RocJson.String(pilot_id(model)) },
+        { key: "skin_patch", value: RocJson.String(model.skin_patch) },
+        { key: "theme", value: RocJson.String(model.theme) },
     ]),
 )
 
@@ -375,6 +521,8 @@ restore = |text|
                 init(0)
             } else {
                 fresh = init(0)
+                pilot_name = string_field(doc, "pilot")
+                palette_name = string_field(doc, "theme")
                 raw_mode = string_field(doc, "mode")
                 mode = if raw_mode == "shepard" { "shepard" } else { "pacifism" }
                 raw_phase = string_field(doc, "phase")
@@ -389,7 +537,8 @@ restore = |text|
                         Ok(c) => List.append(acc, c)
                         Err(_) => acc
                     })
-                {
+                restored = {
+                    skin_patch: "",
                     seed: u64_field(doc, "seed", fresh.seed),
                     rng: u64_field(doc, "rng", fresh.rng),
                     px: clamp_i64(i64_field(doc, "px", fresh.px), 0, arena_w - step_size),
@@ -402,7 +551,10 @@ restore = |text|
                     multiplier: u64_field(doc, "multiplier", 1),
                     kills: u64_field(doc, "kills", 0),
                     ticks: u64_field(doc, "ticks", 0),
+                    pilot: restored_pilot(fresh.pilot, pilot_name),
+                    theme: if List.any(Sprites.themes, |name| name == palette_name) { palette_name } else { fresh.theme },
                 }
+                install_skin(restored, string_field(doc, "skin_patch"))
             }
     }
 
@@ -540,6 +692,34 @@ expect update(p_post_dead, 1, "r").phase == "playing"
 expect restore(snapshot(p_gate)) == p_gate
 expect restore("<<<bad>>>").phase == "playing"
 
+# Oracle: bounded vector movement changes both coordinates in one action.
+# Rejected, incomplete and host-originated steering must have no effect.
+expect {
+    start = init(888)
+    diagonal = "{\"cap\":\"steer\",\"dx\":25,\"dy\":-25}"
+    moved = update(start, 1, diagonal)
+    moved.px == 1025 and moved.py == 975 and moved.ticks == 0
+    and moved.chasers == start.chasers and moved.rng == start.rng
+    and update(start, 0, diagonal) == start
+    and update(start, 1, "{\"cap\":\"steer\",\"dy\":5}") == start
+    and steer(start, 26, 26) == start
+    and steer(start, 0 - 37, 0) == start
+    and restore(snapshot(moved)) == moved
+}
+
+# Oracle: the first gate clears four pursuers. The same approach aligned
+# with the upper post ends the flight. Neither action spends a tick.
+expect {
+    start = init(888)
+    advance = |m| List.fold(List.repeat(36, 13), m, |state, distance| steer(state, distance, 0))
+    through = advance(start)
+    crash_site = advance({ ..start, py: 800 })
+    through.px == 1468 and through.ticks == 0 and through.kills == 4
+    and through.score == 2250 and through.phase == "playing"
+    and crash_site.phase == "lost" and crash_site.ticks == 0
+    and steer(crash_site, 0, 36) == crash_site
+}
+
 # The real-time starter must carry its spawn schedule and random stream
 # through a checkpoint: the fourth tick after a fresh start spawns once.
 expect {
@@ -554,4 +734,14 @@ expect {
     and List.len(uninterrupted.chasers) == 1
     and resumed == uninterrupted
     and records(resumed) == records(uninterrupted)
+}
+
+
+# Oracle: identical gameplay records across a recolour and a skin swap.
+expect {
+    styled = update(update(p_gate, 1, "c"), 1, "v")
+    pilot_id(styled) != "hero/pilot" and styled.theme != "grove"
+    and restore(snapshot(styled)) == styled
+    and update(styled, 1, "r").pilot == styled.pilot
+    and records(tick(styled)) == records(tick(p_gate))
 }

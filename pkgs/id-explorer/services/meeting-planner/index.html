@@ -1,51 +1,90 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Meeting Planner · ID</title>
-  <link rel="stylesheet" href="../atlas-notes/theme.css">
-  <script type="module" src="./planner.mjs"></script>
-</head>
-<body>
-<main>
-  <header>
-    <small>ID · Browser edition</small>
-    <h1>Meeting Planner</h1>
-    <p>Compare local times and download a calendar invitation. Calculations stay in your browser.</p>
-  </header>
-  <section>
-    <form id="plan">
-      <label>Meeting title<input name="title" required maxlength="120" value="Team meeting"></label>
-      <div class="grid">
-        <label>Local start<input type="datetime-local" name="at" required min="1900-01-01T00:00" max="2099-12-31T23:59"></label>
-        <label>Starting time zone<input name="origin" required value="America/Chicago" list="cities"></label>
-      </div>
-      <datalist id="cities"></datalist>
-      <label>Other IANA zones, separated by commas<input name="zones" value="Europe/London" list="cities"></label>
-      <div class="grid">
-        <label>Duration in minutes<input name="minutes" type="number" required min="1" max="240" value="30"></label>
-        <label>Repeated local time
-          <select name="occurrence">
-            <option value="ask">Ask when needed</option>
-            <option value="earlier">Earlier</option>
-            <option value="later">Later</option>
-          </select>
-        </label>
-      </div>
-      <div class="row">
-        <button class="primary">Find meeting times</button>
-        <button type="button" id="cancel" hidden>Cancel draft</button>
-      </div>
-    </form>
-  </section>
-  <p role="alert" id="error"></p>
-  <section id="requested" hidden></section>
-  <section id="shared" hidden>
-    <h2>Shared working hours</h2>
-    <small>Weekdays from 09:00 to 17:00 in every zone. Checks every 30 minutes for the next 24 hours, without calendars or holidays.</small>
-    <div class="stack" id="slots"></div>
-  </section>
-</main>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Meeting Planner · ID</title>
+    <link rel="stylesheet" href="../atlas-notes/theme.css" />
+    <script type="module" src="./planner.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <small>ID · Browser edition</small>
+        <h1>Meeting Planner</h1>
+        <p>
+          Compare local times and download a calendar invitation. Calculations
+          stay in your browser.
+        </p>
+      </header>
+      <section>
+        <form id="plan">
+          <label
+            >Meeting title<input
+              name="title"
+              required
+              maxlength="120"
+              value="Team meeting"
+          /></label>
+          <div class="grid">
+            <label
+              >Local start<input
+                type="datetime-local"
+                name="at"
+                required
+                min="1900-01-01T00:00"
+                max="2099-12-31T23:59"
+            /></label>
+            <label
+              >Starting time zone<input
+                name="origin"
+                required
+                value="America/Chicago"
+                list="cities"
+            /></label>
+          </div>
+          <datalist id="cities"></datalist>
+          <label
+            >Other IANA zones, separated by commas<input
+              name="zones"
+              value="Europe/London"
+              list="cities"
+          /></label>
+          <div class="grid">
+            <label
+              >Duration in minutes<input
+                name="minutes"
+                type="number"
+                required
+                min="1"
+                max="240"
+                value="30"
+            /></label>
+            <label
+              >Repeated local time
+              <select name="occurrence">
+                <option value="ask">Ask when needed</option>
+                <option value="earlier">Earlier</option>
+                <option value="later">Later</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <button class="primary">Find meeting times</button>
+            <button type="button" id="cancel" hidden>Cancel draft</button>
+          </div>
+        </form>
+      </section>
+      <p role="alert" id="error"></p>
+      <section id="requested" hidden></section>
+      <section id="shared" hidden>
+        <h2>Shared working hours</h2>
+        <small
+          >Weekdays from 09:00 to 17:00 in every zone. Checks every 30 minutes
+          for the next 24 hours, without calendars or holidays.</small
+        >
+        <div class="stack" id="slots"></div>
+      </section>
+    </main>
+  </body>
 </html>

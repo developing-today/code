@@ -238,6 +238,21 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(report["unmatched"][0]["pr"], 13784)
         self.assertEqual(report["exit_code"], 1)
 
+    def test_non_object_change_entry_is_reported_as_defect(self):
+        # Oracle: malformed changes input is rejected as a reportable defect,
+        # not raised as an uncaught AttributeError while checking the ledger.
+        write(self.changes, json.dumps(changes_doc([None])))
+        write(self.ledger, "")
+
+        report = self.run_check()
+
+        self.assertEqual(report["total_changes"], 1)
+        self.assertEqual(report["matched"], 0)
+        self.assertEqual(report["unmatched"], [])
+        self.assertEqual(report["defects"][0]["kind"], "malformed_change")
+        self.assertEqual(report["defects"][0]["entry"], 1)
+        self.assertEqual(report["exit_code"], 1)
+
     def test_duplicate_events_match_once(self):
         write(self.changes, json.dumps(changes_doc([change(pr=13838)])))
         write(
@@ -476,6 +491,34 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(
             any(d["kind"] == "missing_before_snapshot" for d in report["defects"])
         )
+
+    def test_markdown_change_without_config_ref_is_defective(self):
+        # Oracle: a Markdown config-change event must include a matching PR/SHA
+        # and the required fields, rather than silently behaving like no-change.
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        write(self.changes, json.dumps(changes_doc([change(pr=13838)])))
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "",
+                    "## 2026-11-20T01:00Z — change — manual rebalance",
+                    "- Change: rebalanced manually, no PR recorded",
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.run_check()
+
+        self.assertEqual(report["matched"], 0)
+        kinds = {defect["kind"] for defect in report["defects"]}
+        self.assertIn("unmatchable_change", kinds)
+        self.assertIn("missing_before_snapshot", kinds)
+        self.assertIn("missing_expected_effect", kinds)
+        self.assertIn("missing_window", kinds)
+        self.assertEqual(report["exit_code"], 1)
 
     def test_markdown_no_change_does_not_match_a_mentioned_prior_pr(self):
         self.ledger = os.path.join(self.tmp.name, "ledger.md")

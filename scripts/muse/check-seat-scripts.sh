@@ -45,7 +45,20 @@ if [ "$#" -lt 1 ] && [ -z "${HOME:-}" ]; then
   exit 2
 fi
 TOOLS_DIR="${1:-$HOME/tools}"
-TRACKED_DIR="${2:-$(cd "$(dirname "$0")" && pwd)}"
+if [ "$#" -ge 2 ]; then
+  TRACKED_DIR="$2"
+else
+  # Resolve the script file itself first (#24009): dirname of the
+  # invocation path anchors to a symlink's tree, so a symlinked
+  # checker would compare against decoy init.sh/init-ensure.sh
+  # beside the link. Fail closed if unresolvable.
+  _self="$(readlink -f -- "$0")" || _self=""
+  if [ -z "$_self" ] || [ ! -f "$_self" ]; then
+    echo "check-seat-scripts: cannot resolve script path $0 — refusing to certify" >&2
+    exit 1
+  fi
+  TRACKED_DIR="$(dirname "$_self")"
+fi
 fail=0
 for f in init.sh init-ensure.sh; do
   if [ ! -f "$TRACKED_DIR/$f" ]; then
@@ -89,7 +102,11 @@ _marker init-ensure.sh 'gh-shim.sh' 'd: gh -> fleet-gh shim leg'
 # dead-broker startup gate visible in the tracked script.
 _proxy_env_drift_test() {
   local tmp pid expected
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/seat-scripts-heal.XXXXXX") || return 1
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/seat-scripts-heal.XXXXXX") || tmp=""
+  if [ -z "$tmp" ]; then
+    echo "TEST FAIL (#19390): mktemp failed to create heal-oracle temp dir"
+    return 1
+  fi
   _proxy_env_drift_cleanup() {
     if [ -n "${pid:-}" ]; then
       kill "$pid" 2>/dev/null || true

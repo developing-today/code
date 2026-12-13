@@ -125,5 +125,23 @@ class CatalogueTests(unittest.TestCase):
             validate_catalogue(self.path)
 
 
+    def test_provider_name_format_is_enforced(self):
+        # Boundary (#23993): the dotted-identifier format was only a
+        # comment; spaces/slashes/empty segments/leading digits passed.
+        for bad in ("UPPER CASE", "a..b", ".a", "a.", "a/b", "a b",
+                    "9lives", "a_b", "a-b", "caf\u00e9.x"):
+            with self.subTest(name=bad):
+                self.write(self.entry | {"name": bad})
+                with self.assertRaisesRegex(
+                    ValueError, "provider name must be a dotted identifier"
+                ):
+                    validate_catalogue(self.path)
+        for good in ("time.now", "Key", "RocJson", "random.u64",
+                     "client.file.read"):
+            with self.subTest(name=good):
+                self.write(self.entry | {"name": good})
+                self.assertEqual(validate_catalogue(self.path), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

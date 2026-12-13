@@ -33,7 +33,17 @@ build-apk | start-host | drive) ;;
   ;;
 esac
 
-repo=$(cd "$(dirname "$0")/../.." && pwd)
+# Symlink anchor (#24082): resolve the script file before anchoring
+# the repo root, or a symlinked invocation builds/writes in the
+# decoy tree beside the symlink. Fail closed before any side effect.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path || ! -f $script_path ]]; then
+  # %q: a newline-bearing invocation path must not forge a verdict
+  # or workflow-command line at column 0 (#24188).
+  printf 'id-android-tap-demo: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+repo=$(cd "$(dirname "$script_path")/../.." && pwd)
 idroot="$repo/pkgs/id"
 out="${ID_TAP_DEMO_OUT:-$repo/id-android-tap-demo}"
 tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
@@ -47,16 +57,49 @@ mkdir -p "$out"
 # workflow command, and single-quoted `adb shell input text`. Only a
 # single line from a conservative charset is safe in all three: a
 # newline forges workflow commands / extra host.env keys, and a
-# quote breaks out of the device-shell quoting (#23864).
-valid_token() { [[ $1 =~ ^[A-Za-z0-9._@:~+/=-]+$ ]]; }
+# quote breaks out of the device-shell quoting (#23864). The charset
+# is only what live_host can emit (#24086): the address is
+# <endpoint-id>@10.0.2.2:<port> and the capability is minted as
+# <id>.<lowercase hex>, so `~ + / =` and a leading `-` have no
+# legitimate source — and `input text` typing of those symbols is
+# keymap-dependent, so the typed value could differ from the value
+# that was validated and masked. `%` stays excluded, so the `%s`
+# space encoding of `input text` can never occur either.
+valid_token() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._@:-]*$ ]]; }
+valid_addr() {
+  [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*@([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+):([0-9]+)$ ]] || return 1
+  local octet
+  for octet in "${BASH_REMATCH[@]:1:4}"; do
+    # Length first: a huge digit string would wrap bash arithmetic.
+    ((${#octet} <= 3 && 10#$octet <= 255)) || return 1
+  done
+  ((${#BASH_REMATCH[5]} <= 5 && 10#${BASH_REMATCH[5]} >= 1 && 10#${BASH_REMATCH[5]} <= 65535))
+}
+valid_cap() { [[ $1 =~ ^[0-9]+\.[0-9a-f]+$ ]]; }
 
 # extract_one <prefix> <file>: print the value iff exactly one line
-# carries the prefix; fail otherwise (duplicates forge keys).
+# carries the prefix; fail otherwise (duplicates forge keys). The
+# prefix is literal, never a regex: interpolating it into grep/sed
+# patterns let a `.` in the prefix match e.g. `addrX=` lines and
+# undermine the exactly-one guard (#23985).
 extract_one() {
-  local count
-  count=$(grep -c "^$1" "$2" || true)
-  [[ $count == 1 ]] || return 1
-  sed -n "s/^$1//p" "$2"
+  awk -v prefix="$1" '
+    index($0, prefix) == 1 { count++; value = substr($0, length(prefix) + 1) }
+    END { if (count != 1) exit 1; print value }
+  ' "$2"
+}
+
+# require_regular <path> <label>: refuse a pre-planted FIFO/device/
+# symlink where a plain file is truncated, grepped, or read — opening
+# a FIFO blocks forever instead of failing closed (#23985).
+require_regular() {
+  if [[ -L $1 ]] || { [[ -e $1 ]] && [[ ! -f $1 ]]; }; then
+    # %q: $1 is built from $ID_TAP_DEMO_OUT / $RUNNER_TEMP, so a
+    # newline in either env path would forge a PASS/workflow-command
+    # line if echoed raw (#24188).
+    printf 'id-android-tap-demo: %s is not a regular file: %q\n' "$2" "$1" >&2
+    exit 2
+  fi
 }
 
 build_apk() {
@@ -94,7 +137,7 @@ build_apk() {
     sleep $((attempt * 90))
   done
   [[ -s $apk ]] || {
-    echo "id-android-tap-demo: Gradle produced no APK at $apk" >&2
+    printf 'id-android-tap-demo: Gradle produced no APK at %q\n' "$apk" >&2
     exit 1
   }
   bash "$idroot/android/check-android-shell.sh"
@@ -104,6 +147,7 @@ start_host() {
   cd "$idroot"
   # A failed start must not leave a previous run's host.env for a
   # later drive step to pick up.
+  require_regular "$host_log" "host.log"
   rm -f "$host_env"
   : >"$host_log"
   cargo build --locked --release -p id-android-remote --example live_host
@@ -115,7 +159,7 @@ start_host() {
       local addr cap
       addr=$(extract_one 'ANDROID_ENDPOINT_ADDR=' "$host_log") || break
       cap=$(extract_one 'ANDROID_JOIN_CAPABILITY=' "$host_log") || break
-      valid_token "$addr" && valid_token "$cap" || break
+      valid_addr "$addr" && valid_cap "$cap" || break
       # The capability is a bearer secret for this throwaway host: keep
       # it out of the log and the uploaded host.log.
       echo "::add-mask::$cap"
@@ -239,6 +283,18 @@ probe() {
 }
 
 drive() {
+  # Every artifact drive writes under $out is opened by redirect,
+  # printf >>, or Python write_text: a pre-planted FIFO hangs the
+  # step forever (the shell opens the redirect before `timeout`
+  # execs) and a symlink redirects the write outside $out. Refuse
+  # non-regular artifacts up front, before any adb call (#24024).
+  local artifact
+  for artifact in ui-dump.raw ui-dump.xml probes.md evidence.md \
+    field-missing.png connect-failed.png before.png after.png \
+    after-probes.png logcat.txt app-log.txt; do
+    require_regular "$out/$artifact" "$artifact"
+  done
+  require_regular "$host_env" "host.env"
   [[ -f $host_env && -s $host_env ]] || {
     echo "id-android-tap-demo: run start-host first" >&2
     exit 2
@@ -252,7 +308,7 @@ drive() {
     echo "id-android-tap-demo: host.env must carry exactly one cap= line" >&2
     exit 2
   }
-  valid_token "$addr" && valid_token "$cap" || {
+  valid_addr "$addr" && valid_cap "$cap" || {
     echo "id-android-tap-demo: host.env address/capability is not a plain token" >&2
     exit 2
   }

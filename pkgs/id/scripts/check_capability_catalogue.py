@@ -3,6 +3,7 @@
 import argparse
 import csv
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -15,6 +16,10 @@ KINDS = {"Request", "Subscription", "Event", "PlatformModule"}
 SOURCES = ("registry_url", "signature_url", "result_or_interface_source", "refusal_source")
 TARGETS = ("linux", "android", "web", "macos", "windows", "embedded_esp32", "cloudflare_worker")
 REQUIRED_COLUMNS = {"name", "kind", *SOURCES, *TARGETS}
+# Dotted identifiers (#23993): segments start with a letter. The
+# catalogue mixes dotted lowercase (time.now) with PascalCase
+# single segments (Key, RocJson), so case is not restricted.
+PROVIDER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)*")
 
 
 def validate_catalogue(path: Path | str | os.PathLike[str]) -> int:
@@ -71,8 +76,11 @@ def _validate_rows(catalogue: Path) -> int:
                 raise ValueError(
                     f"{prefix}: empty, padded or control-character provider name"
                 )
-            # Provider names are dotted lowercase identifiers; a
-            # case-variant row is the same provider twice (#23916).
+            if PROVIDER_NAME.fullmatch(name) is None:
+                raise ValueError(
+                    f"{prefix}: provider name must be a dotted identifier"
+                )
+            # A case-variant row is the same provider twice (#23916).
             if name.casefold() in names:
                 raise ValueError(f"{prefix}: duplicate provider {name}")
             names.add(name.casefold())

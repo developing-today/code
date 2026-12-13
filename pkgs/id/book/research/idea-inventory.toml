@@ -39,7 +39,8 @@ sources = ["doc/2026-11-01_design_id2028.md"]
 issues = ["https://github.com/developing-today/code/issues/22046"]
 # oc-code-05: discovery confines app.toml to its own canonical app folder;
 # property oracle covers contained/sibling/external targets and failure isolation.
-# Explicit reload and the full core acceptance bundle remain tracked by #22046.
+# code-g: AppCatalog provides explicit deterministic reload of a full snapshot;
+# runtime trigger wiring and the full core acceptance bundle remain tracked by #22046.
 depends_on = "Capability taxonomy; app packaging"
 unblocks = "First ID apps; app discovery; IDEA-0588"
 
@@ -131,7 +132,7 @@ unblocks = "hosted editions, IndexedDB production wiring, offline; outbox delive
 [[idea]]
 id = "IDEA-0008"
 title = "Writer sets v2: view-as-object and set algebra"
-statement = "Writer sets evolve to v2 — views as objects, set algebra, federation and discovery v2 — over the shipped v1 projection and discovery (#5545). First implementation slice: canonical idset.view descriptor bodies (code#22059)."
+statement = "Writer sets evolve to v2 — views as objects, set algebra, federation and discovery v2 — over the shipped v1 projection and discovery (#5545). Current implementation slice: canonical pinned/tracking view-reference entries with unresolved references failing closed (code#22059)."
 area = "authority-and-trust"
 kind = "proposal"
 size = "L"
@@ -442,13 +443,13 @@ issues = [22085]
 [[idea]]
 id = "IDEA-0030"
 title = "Port ingest semantics onto the Turso row layer as an EventStoreBackend"
-statement = "The Turso module is not yet an EventStoreBackend; porting id-events' ingest semantics (verification, fork handling, waiting pool, resolution) onto the row layer without forking the semantics is the remaining E6 work."
+statement = "TenantEventStore wraps the Turso row layer in the same EventStoreBackend implementation used by redb. The parity suite exercises reopen, waiting release, fork proofs and retries after a lost commit reply. Qualify the real hosted transport and tenant lifecycle before cutover."
 area = "store-and-data"
 kind = "todo"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/crates/id-store/src/turso.rs:39", "pkgs/id/tests/turso_table_inventory.rs"]
+sources = ["pkgs/id/crates/id-store/src/turso.rs:39", "pkgs/id/crates/id-events/src/event_store/backend.rs", "pkgs/id/crates/id-events/src/event_store/persistence_tests.rs", "pkgs/id/tests/turso_table_inventory.rs"]
 depends_on = "store_traits backend contract, id-events EventStore semantics"
 unblocks = "hosted/Turso-backed event storage with no facade special cases"
 issues = [22087]
@@ -4324,7 +4325,7 @@ area = "platform-and-language"
 kind = "todo"
 size = "M"
 tier = 3
-status = "partially-landed"
+status = "landed"
 sources = ["pkgs/id/crates/id-events/src/idset.rs:61", "pkgs/id/crates/id-events/src/idset/project.rs"]
 depends_on = "idset expansion (landed)"
 unblocks = "set-size queries for routing decisions"

@@ -3307,9 +3307,11 @@ mod tests {
 
         let anonymous = first_response(&hub, None, "not-present").await;
         let foreign = first_response(&hub, Some("eu"), "not-present").await;
+        let unknown_world = first_response(&hub, Some("us"), "not-present").await;
 
         assert_eq!(anonymous["message"], "unknown world");
         assert_eq!(foreign["message"], anonymous["message"]);
+        assert_eq!(unknown_world["message"], anonymous["message"]);
         assert_eq!(hub.open_count(), 0, "refused callers never look up a world");
 
         hub.create("present").await.unwrap();

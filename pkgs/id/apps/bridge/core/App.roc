@@ -57,6 +57,9 @@ App := {}.{
 seat_names : List(Str)
 seat_names = ["n", "e", "s", "w"]
 
+help_text : Str
+help_text = "COMMANDS: as n|e|s|w|spectator | bid <1C..7NT|pass|double|redouble> | play <card> | new <seed> | help"
+
 init : U64 -> Model
 init = |seed| deal({
     seed: if seed == 0 { 1 } else { seed % 1000000007 },
@@ -162,7 +165,7 @@ update = |m, _pid, raw| {
         }
         "bid" => handle_bid(m, List.first(cmd.args) ?? "")
         "play" => handle_play(m, List.first(cmd.args) ?? "")
-        "help" => { ..m, last_msg: "COMMANDS: as n|e|s|w|spectator | bid <1C..7NT|pass|double|redouble> | play <card> | new <seed> | help" }
+        "help" => { ..m, last_msg: help_text }
         "quit" => { ..m, last_msg: "BYE bridge" }
         _ => { ..m, last_msg: "ERROR: unknown_command" }
     }
@@ -314,13 +317,15 @@ handle_play = |m, raw_card| {
     seat = seat_index(m.viewer)
     table_seat = m.play_turn
     dummy_seat = (m.declarer + 2) % 4
-    controlled_seat = if m.dummy_visible and table_seat == dummy_seat { m.declarer } else { table_seat }
+    controlled_seat = turn_actor(m, table_seat)
     hand_owner = if m.dummy_visible and table_seat == dummy_seat { dummy_seat } else { table_seat }
     card = parse_card(raw_card)
     hand = List.get(m.hands, hand_owner) ?? []
     lead_suit = if List.len(m.trick_cards) == 0 { 99 } else { (List.get(m.trick_cards, 0) ?? 0) / 13 }
     has_suit = List.any(hand, |c| c / 13 == lead_suit)
-    if !m.auction_closed or m.highest_contract == 0 {
+    if List.len(m.played_cards) >= 52 {
+        { ..m, last_msg: "ERROR: hand_complete" }
+    } else if !m.auction_closed or m.highest_contract == 0 {
         { ..m, last_msg: "ERROR: no_contract" }
     } else if seat >= 4 {
         { ..m, last_msg: "ERROR: spectator_cannot_play" }
@@ -344,13 +349,20 @@ handle_play = |m, raw_card| {
         if List.len(cards) == 4 {
             winner = trick_winner(cards, players, List.get(cards, 0) ?? 0, m.highest_contract)
             counts = increment_at(m.tricks_taken, winner)
-            { ..next, trick_cards: [], trick_players: [], tricks_taken: counts, trick_leader: winner, play_turn: winner, last_msg: "TRICK WON ${seat_name(winner)}; NEXT ${seat_name(winner)}" }
+            if List.len(all_cards) >= 52 {
+                { ..next, trick_cards: [], trick_players: [], tricks_taken: counts, trick_leader: winner, play_turn: winner, last_msg: "HAND COMPLETE; SCORING AND REVEAL REMAIN" }
+            } else {
+                { ..next, trick_cards: [], trick_players: [], tricks_taken: counts, trick_leader: winner, play_turn: winner, last_msg: "TRICK WON ${seat_name(winner)}; NEXT ${seat_name(turn_actor(next, winner))}" }
+            }
         } else {
             following = (table_seat + 1) % 4
-            { ..next, play_turn: following, last_msg: "PLAY ${seat_name(table_seat)} ${card_name(card)}; NEXT ${seat_name(following)}" }
+            { ..next, play_turn: following, last_msg: "PLAY ${seat_name(table_seat)} ${card_name(card)}; NEXT ${seat_name(turn_actor(next, following))}" }
         }
     }
 }
+
+turn_actor : Model, U64 -> U64
+turn_actor = |m, table_seat| if m.dummy_visible and table_seat == (m.declarer + 2) % 4 { m.declarer } else { table_seat }
 
 replace_at : List(List(U64)), U64, List(U64) -> List(List(U64))
 replace_at = |items, index, value| List.map(seq(List.len(items)), |i| if i == index { value } else { List.get(items, i) ?? [] })
@@ -381,7 +393,7 @@ layout = |m, _w, _h| view(m)
 projection : Model -> List(Str)
 projection = |m| {
     own = seat_index(m.viewer)
-    [
+    before_reveal = [
         "Bridge hand ${U64.to_str(m.hand_no)}",
         "viewer ${m.viewer}",
         "north: ${visible_hand(m, 0, own)}",
@@ -391,12 +403,20 @@ projection = |m| {
         "auction: ${auction_text(m)}",
         "auction turn: ${seat_name(m.auction_turn)}",
         "declarer: ${if m.declarer < 4 { seat_name(m.declarer) } else { "-" }}",
-        "play turn: ${if m.auction_closed and m.highest_contract > 0 { seat_name(m.play_turn) } else { "-" }}",
+        "play turn: ${if m.auction_closed and m.highest_contract > 0 and List.len(m.played_cards) < 52 { seat_name(turn_actor(m, m.play_turn)) } else { "-" }}",
         "trick: ${cards_text(m.trick_cards)}",
         "dummy visible: ${if m.dummy_visible { "yes" } else { "no" }}",
         "deck commitment ${m.commitment}",
-        m.last_msg,
     ]
+    reveal = if hand_complete(m) {
+        [
+            "revealed deck: ${cards_text(m.deck)}",
+            "reveal commitment: ${if deck_commitment_valid(m) { "verified" } else { "INVALID" }}",
+        ]
+    } else {
+        []
+    }
+    List.concat(List.concat(before_reveal, reveal), [m.last_msg])
 }
 
 visible_hand : Model, U64, U64 -> Str
@@ -415,8 +435,18 @@ auction_text = |m| {
     Str.join_with(List.map(seq(List.len(m.auction_calls)), |i| "${seat_name((dealer + i) % 4)}:${List.get(m.auction_calls, i) ?? "?"}"), " ")
 }
 
+hand_complete : Model -> Bool
+hand_complete = |m| List.len(m.played_cards) >= 52
+
+## The oracle is the same canonical preimage sealed at deal time. The deck
+## stays private during play and is disclosed only after all 52 cards are played.
+deck_commitment_valid : Model -> Bool
+deck_commitment_valid = |m|
+    m.commitment == sha256_hex(Str.to_utf8("bridge hand ${U64.to_str(m.hand_no)} ${cards_text(m.deck)}"))
+
 records : Model -> Str
-records = |m| encode_json_safe(RocJson.Object([
+records = |m| {
+    before_reveal = [
     { key: "game", value: RocJson.String("bridge") },
     { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
     { key: "hand_counts", value: RocJson.Array(List.map(m.hands, |hand| RocJson.Number(U64.to_str(List.len(hand))))) },
@@ -426,26 +456,57 @@ records = |m| encode_json_safe(RocJson.Object([
     { key: "doubled", value: RocJson.Number(U64.to_str(m.doubled)) },
     { key: "auction_closed", value: RocJson.Bool(m.auction_closed) },
     { key: "declarer", value: RocJson.String(if m.declarer < 4 { seat_name(m.declarer) } else { "" }) },
-    { key: "play_turn", value: RocJson.String(if m.auction_closed and m.highest_contract > 0 { seat_name(m.play_turn) } else { "" }) },
+    { key: "play_turn", value: RocJson.String(if m.auction_closed and m.highest_contract > 0 and List.len(m.played_cards) < 52 { seat_name(turn_actor(m, m.play_turn)) } else { "" }) },
+    { key: "hand_complete", value: RocJson.Bool(hand_complete(m)) },
     { key: "trick_cards", value: RocJson.Array(List.map(m.trick_cards, |card| RocJson.String(card_name(card)))) },
     { key: "trick_players", value: RocJson.Array(List.map(m.trick_players, |seat| RocJson.String(seat_name(seat)))) },
     { key: "played_cards", value: RocJson.Array(List.map(m.played_cards, |card| RocJson.String(card_name(card)))) },
     { key: "played_players", value: RocJson.Array(List.map(m.played_players, |seat| RocJson.String(seat_name(seat)))) },
     { key: "tricks_taken", value: RocJson.Array(List.map(m.tricks_taken, |count| RocJson.Number(U64.to_str(count)))) },
     { key: "dummy_visible", value: RocJson.Bool(m.dummy_visible) },
-]))
+    ]
+    reveal = if hand_complete(m) {
+        [
+            { key: "revealed_deck", value: RocJson.Array(List.map(m.deck, |card| RocJson.String(card_name(card)))) },
+            { key: "reveal_commitment_valid", value: RocJson.Bool(deck_commitment_valid(m)) },
+        ]
+    } else {
+        []
+    }
+    encode_json_safe(RocJson.Object(List.concat(before_reveal, reveal)))
+}
 
 wants : Model -> Str
 wants = |_m| "{}"
 
+## Replay reproduces the last successful bid or play. Seat switches, help and
+## rejected commands change the visible message without adding to that log.
+## Only known messages can override replay. Never save raw user commands.
+is_notice : Str, Str -> Bool
+is_notice = |viewer, msg|
+    msg == "VIEWER ${viewer}" or msg == help_text or msg == "BYE bridge"
+    or List.any(seat_names, |seat| msg == "ERROR: not_your_turn ${seat}")
+    or List.any([
+        "invalid_viewer", "invalid_seed", "unknown_command", "auction_closed",
+        "spectator_cannot_bid", "invalid_call", "bid_not_higher", "double_without_contract",
+        "already_doubled", "double_same_partnership", "invalid_redouble", "hand_complete",
+        "no_contract", "spectator_cannot_play", "invalid_card", "card_not_in_hand", "must_follow_suit",
+    ], |reason| msg == "ERROR: ${reason}")
+
 snapshot : Model -> Str
-snapshot = |m| encode_json_safe(RocJson.Object([
-    { key: "v", value: RocJson.String("BRIDGE2") },
-    { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
-    { key: "viewer", value: RocJson.String(m.viewer) },
-    { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
-    { key: "play_calls", value: RocJson.Array(List.map(m.play_calls, |call| RocJson.String(call))) },
-]))
+snapshot = |m| {
+    fields = [
+        { key: "v", value: RocJson.String("BRIDGE2") },
+        { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
+        { key: "viewer", value: RocJson.String(m.viewer) },
+        { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
+        { key: "play_calls", value: RocJson.Array(List.map(m.play_calls, |call| RocJson.String(call))) },
+    ]
+    saved = if is_notice(m.viewer, m.last_msg) {
+        List.append(fields, { key: "notice", value: RocJson.String(m.last_msg) })
+    } else { fields }
+    encode_json_safe(RocJson.Object(saved))
+}
 
 restore : Str -> Model
 restore = |raw| {
@@ -456,13 +517,16 @@ restore = |raw| {
         match RocJson.decode(raw) {
             Err(_) => init(0)
             Ok(obj) => {
-                seed = json_u64_or(obj, "seed", 0)
+                seed = json_u64_or(obj, "seed", 1000000007)
                 viewer = json_str_or(obj, "viewer", "n")
                 version = json_str_or(obj, "v", "")
-                if (version != "BRIDGE1" and version != "BRIDGE2") or seed == 0 or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
+                if (version != "BRIDGE1" and version != "BRIDGE2") or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
                     init(0)
                 } else {
-                    replayed = List.fold(json_array(obj, "auction_calls"), { model: init(seed), valid: Bool.True }, |acc, value| {
+                    # A positive multiple of the modulus saves a zero remainder.
+                    # init(0) has a different meaning: choose the default deal.
+                    first = init(if seed == 0 { 1000000007 } else { seed })
+                    replayed = List.fold(json_array(obj, "auction_calls"), { model: first, valid: Bool.True }, |acc, value| {
                         call = json_as_str(value)
                         acting = { ..acc.model, viewer: seat_name(acc.model.auction_turn) }
                         next = update(acting, 0, "bid ${call}")
@@ -474,7 +538,10 @@ restore = |raw| {
                         next = update(acting, 0, "play ${List.get(command.args, 1) ?? ""}")
                         { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
                     })
-                    if played.valid { { ..played.model, viewer: viewer } } else { init(0) }
+                    notice = json_str_or(obj, "notice", "")
+                    if !played.valid { init(0) }
+                    else if is_notice(viewer, notice) { { ..played.model, viewer, last_msg: notice } }
+                    else { { ..played.model, viewer } }
                 }
             }
         }
@@ -500,7 +567,7 @@ parse_card = |text| {
     } else {
         suit_byte = List.get(bytes, len - 1) ?? 0
         suit = if suit_byte == 67 { 0 } else if suit_byte == 68 { 1 } else if suit_byte == 72 { 2 } else if suit_byte == 83 { 3 } else { 99 }
-        rank = if len == 3 and List.get(bytes, 0) == Ok(49) and List.get(bytes, 1) == Ok(48) { 8 } else { rank_from_byte(List.get(bytes, 0) ?? 0) }
+        rank = if len == 2 { rank_from_byte(List.get(bytes, 0) ?? 0) } else if List.get(bytes, 0) == Ok(49) and List.get(bytes, 1) == Ok(48) { 8 } else { 99 }
         if rank < 13 and suit < 4 { suit * 13 + rank } else { 99 }
     }
 }
@@ -562,6 +629,36 @@ expect {
     and legacy.commitment == original.commitment
     and legacy.hands == original.hands
 }
+
+## Oracle: a restored game follows the same visible and public transcript
+## as uninterrupted play, including feedback between successful actions.
+expect {
+    steps = [
+        "bid 1C", "as e", "bid pass", "as s", "bid pass", "as w", "bid pass",
+        "as e", "play 8C", "as n", "as spectator", "play 9D", "help", "quit",
+    ]
+    start = init(41)
+    result = List.fold(steps, { live: start, loaded: start, exact: Bool.True }, |acc, command| {
+        live = update(acc.live, 1, command)
+        saved = snapshot(update(acc.loaded, 1, command))
+        loaded = restore(saved)
+        exact = view(loaded) == view(live) and records(loaded) == records(live) and snapshot(loaded) == saved
+        { live, loaded, exact: acc.exact and exact }
+    })
+    result.exact and result.loaded.dummy_visible and List.len(result.loaded.played_cards) == 1
+}
+
+## Oracle: a zero seed remainder is a real deal, distinct from the default
+## deal. Old saves without notice fields and unknown notices use replay.
+expect {
+    zero = init(1000000007)
+    legacy = restore("{\"v\":\"BRIDGE2\",\"seed\":41,\"viewer\":\"n\",\"auction_calls\":[],\"play_calls\":[]}")
+    unknown = restore("{\"v\":\"BRIDGE2\",\"seed\":41,\"viewer\":\"n\",\"notice\":\"forged\"}")
+    view(restore(snapshot(zero))) == view(zero)
+    and view(legacy) == view(init(41))
+    and view(unknown) == view(legacy)
+}
+
 bytes_to_str : List(U8) -> Str
 bytes_to_str = |bytes| match Str.from_utf8(bytes) {
     Ok(s) => s
@@ -843,6 +940,64 @@ expect {
     and Str.contains(wrong_turn.last_msg, "ERROR: not_your_turn e")
 }
 
+## Card syntax accepts rank+suit or 10+suit, not ambiguous three-byte forms.
+expect {
+    parse_card("10S") == 47
+    and parse_card("9DS") == 99
+    and parse_card("A5H") == 99
+    and parse_card("AS") == 51
+}
+
+## Declarer controls dummy in an actual trick; when dummy wins, public turn
+## reporting names the declarer who must lead from dummy next.
+expect {
+    state = { ..init(47), auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 1, hands: [[14], [0], [12], [13]] }
+    opening = update({ ..state, viewer: "e" }, 0, "play 2C")
+    dummy = update({ ..opening, viewer: "n" }, 0, "play AC")
+    west = update({ ..dummy, viewer: "w" }, 0, "play 2D")
+    won_by_dummy = update({ ..west, viewer: "n" }, 0, "play 3D")
+    turn_actor(won_by_dummy, won_by_dummy.play_turn) == 0
+    and Str.contains(won_by_dummy.last_msg, "TRICK WON s; NEXT n")
+    and Str.contains(Str.join_with(projection(won_by_dummy), "\n"), "play turn: n")
+    and Str.contains(records(won_by_dummy), "play_turn")
+}
+
+## Malformed card commands are rejected before touching a hand or trick.
+expect {
+    state = { ..init(47), viewer: "e", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 1 }
+    rejected = update(state, 0, "play 9DS")
+    Str.contains(rejected.last_msg, "ERROR: invalid_card")
+    and List.len(rejected.played_cards) == 0
+}
+
+## The oracle is the deal-time SHA-256 preimage: before the 52nd play public
+## records reveal no deck; after hand completion the full deck is disclosed
+## and its commitment must verify.
+expect {
+    dealt = init(53)
+    before = records(dealt)
+    completed_state = { ..dealt, viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[], [], [], []], trick_cards: [], trick_players: [], played_cards: dealt.deck, played_players: List.repeat(0, 52) }
+    complete_record = records(completed_state)
+    completed_projection = Str.join_with(projection({ ..completed_state, viewer: "spectator" }), "\n")
+    tampered_deck = List.map(seq(52), |i| if i == 0 { (List.get(dealt.deck, i) ?? 0) + 1 } else { List.get(dealt.deck, i) ?? 0 })
+    tampered_record = records({ ..completed_state, deck: tampered_deck })
+    state = { ..dealt, viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[3], [], [], []], trick_cards: [0, 1, 2], trick_players: [1, 2, 3], played_cards: List.repeat(0, 51), played_players: List.repeat(0, 51) }
+    completed = update(state, 0, "play 5C")
+    Str.contains(completed.last_msg, "HAND COMPLETE")
+    and List.len(completed.trick_cards) == 0
+    and Str.contains(records(completed), "\"hand_complete\":true")
+    and Str.contains(records(completed), "\"revealed_deck\"")
+    and Str.contains(records(completed), "\"reveal_commitment_valid\":true")
+    and Str.contains(records(completed), "\"play_turn\":\"\"")
+    and Str.contains(Str.join_with(projection(completed), "\n"), "play turn: -")
+    and Str.contains(update(completed, 0, "play 2C").last_msg, "ERROR: hand_complete")
+    and !Str.contains(before, "revealed_deck")
+    and Str.contains(complete_record, "\"revealed_deck\"")
+    and Str.contains(complete_record, "\"reveal_commitment_valid\":true")
+    and Str.contains(completed_projection, "revealed deck:")
+    and Str.contains(tampered_record, "\"reveal_commitment_valid\":false")
+}
+
 ## Trick winner follows Bridge strain rules: a trump beats the led suit, and
 ## no-trump contracts compare only cards in the led suit.
 expect {
@@ -903,4 +1058,3 @@ expect {
     and w.highest_contract == 0
     and w.auction_closed
 }
-

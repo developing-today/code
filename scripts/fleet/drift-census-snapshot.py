@@ -213,6 +213,13 @@ def observe_workers(
         name = worker.get("name")
         if not isinstance(name, str) or not name:
             raise ValueError("in-service Worker is missing its name")
+        if name in observed:
+            # Duplicate in-service name (#24106): plain assignment
+            # silently overwrote the first probe's revision and
+            # diagnostic and undercounted the snapshot. Fail closed
+            # like the nameless case; main maps this to a named
+            # inventory error.
+            raise ValueError(f"duplicate in-service Worker name: {name!r:.80}")
 
         try:
             version, diagnostic = _active_revision_details(name, account_id, api_token)

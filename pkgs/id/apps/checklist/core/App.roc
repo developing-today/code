@@ -1,5 +1,6 @@
 import lib.Ui
 import lib.Line
+import sync.OrderedLog
 import lib.RocJson
 import cal.Icalendar
 import cal.Recurrence
@@ -44,6 +45,7 @@ Op : {
 Replica : { name : Str, ops : List(Op), seq : U64 }
 
 Model : {
+    oversized : Str,
     replicas : List(Replica),
     current : Str,
     list : Str,
@@ -114,6 +116,7 @@ max_items = 500
 
 init : U64 -> Model
 init = |_seed| {
+    oversized: "",
     replicas: [{ name: default_writer, ops: [], seq: 1 }],
     current: default_writer,
     list: default_list,
@@ -131,6 +134,11 @@ wants = |_model| "{}"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
+    if model.oversized != "" { model } else { dispatch(model, raw_ev) }
+}
+
+dispatch : Model, Str -> Model
+dispatch = |model, raw_ev| {
     if Str.starts_with(raw_ev, "{") {
         next = handle_form_result(model, raw_ev)
         { ..next, steps: next.steps + 1 }
@@ -163,7 +171,19 @@ update = |model, _pid, raw_ev| {
         if cmd.command == "" {
             next
         } else {
-            { ..next, steps: next.steps + 1 }
+            # A deleted or out-of-list selection cannot be reopened from
+            # a snapshot. Never carry an edit into another writer's copy.
+            keep = next.current == model.current and (next.selected_uid == "" or (
+                match find_create(current_ops(next), next.selected_uid) {
+                    Ok(item) => item.list == next.list and !is_deleted(current_ops(next), item.uid)
+                    Err(_) => Bool.False
+                }
+            ))
+            if keep {
+                { ..next, steps: next.steps + 1 }
+            } else {
+                { ..next, steps: next.steps + 1, selected_uid: "", editing: Bool.False }
+            }
         }
     }
 }
@@ -414,10 +434,10 @@ handle_sync = |model, args| {
     } else {
         source = find_replica(model, from_name)
         target = find_replica(model, to_name)
-        merged = merge_ops(target.ops, source.ops)
+        merged = OrderedLog.merge(target.ops, source.ops, op_id, op_lt)
         added = List.len(merged) - List.len(target.ops)
         {
-            ..put_replica(model, { ..target, ops: merged }),
+            ..put_replica(model, with_log(target.name, target.seq, merged)),
             last_msg: "SYNCED ${from_name} -> ${to_name} new=${U64.to_str(added)} ops=${U64.to_str(List.len(merged))}",
         }
     }
@@ -425,10 +445,14 @@ handle_sync = |model, args| {
 
 sync_all : Model -> Model
 sync_all = |model| {
-    everything = List.fold(model.replicas, [], |acc, r| merge_ops(acc, r.ops))
+    everything = OrderedLog.merge_all(List.map(model.replicas, |r| r.ops), op_id, op_lt)
+    highest = OrderedLog.high_water(everything, |op| op.writer, |op| op.seq)
     {
         ..model,
-        replicas: List.map(model.replicas, |r| { ..r, ops: everything }),
+        replicas: List.map(model.replicas, |r| {
+            own = Dict.get(highest, r.name) ?? 0
+            { ..r, ops: everything, seq: max_u64(r.seq, own + 1) }
+        }),
         last_msg: "SYNCED all replicas=${U64.to_str(List.len(model.replicas))} ops=${U64.to_str(List.len(everything))}",
     }
 }
@@ -509,20 +533,13 @@ op_lt = |a, b| {
     }
 }
 
-## Insert into a sorted log; an operation already present is a no-op.
-insert_op : List(Op), Op -> List(Op)
-insert_op = |ops, op| {
-    id = op_id(op)
-    if List.any(ops, |o| op_id(o) == id) {
-        ops
-    } else {
-        before = List.keep_if(ops, |o| op_lt(o, op))
-        List.concat(List.append(before, op), List.drop_first(ops, List.len(before)))
-    }
+## A peer can return operations authored before we restored an older
+## snapshot. Advance the writer past those IDs before accepting new edits.
+with_log : Str, U64, List(Op) -> Replica
+with_log = |name, next, ops| {
+    own = List.fold(ops, 0, |acc, o| if o.writer == name { max_u64(acc, o.seq) } else { acc })
+    { name, ops, seq: max_u64(next, own + 1) }
 }
-
-merge_ops : List(Op), List(Op) -> List(Op)
-merge_ops = |into, from| List.fold(from, into, insert_op)
 
 has_replica : Model, Str -> Bool
 has_replica = |model, name| List.any(model.replicas, |r| r.name == name)
@@ -550,9 +567,12 @@ current_ops = |model| find_replica(model, model.current).ops
 author : Model, Op -> Model
 author = |model, fields| {
     replica = find_replica(model, model.current)
-    clock = List.fold(replica.ops, 0, |acc, o| max_u64(acc, o.lamport)) + 1
+    clock = match List.last(replica.ops) {
+        Ok(last) => last.lamport + 1
+        Err(_) => 1
+    }
     op = { ..fields, writer: replica.name, seq: replica.seq, lamport: clock }
-    put_replica(model, { ..replica, ops: insert_op(replica.ops, op), seq: replica.seq + 1 })
+    put_replica(model, { ..replica, ops: List.append(replica.ops, op), seq: replica.seq + 1 })
 }
 
 # --- Projection -------------------------------------------------------------
@@ -630,7 +650,10 @@ shown_items = |model| {
 }
 
 list_names : List(Op) -> List(Str)
-list_names = |ops| List.fold(all_items(ops), [], |acc, it| {
+list_names = |ops| names_of(all_items(ops))
+
+names_of : List(Item) -> List(Str)
+names_of = |items| List.fold(items, [], |acc, it| {
     if List.any(acc, |n| n == it.list) { acc } else { insert_name(acc, it.list) }
 })
 
@@ -647,13 +670,16 @@ count_text : List(Item) -> Str
 count_text = |live| "done=${U64.to_str(done_count(live))}/${U64.to_str(List.len(live))}"
 
 lists_report : List(Op) -> Str
-lists_report = |ops| {
-    names = list_names(ops)
+lists_report = |ops| describe_lists(all_items(ops))
+
+describe_lists : List(Item) -> Str
+describe_lists = |items| {
+    names = names_of(items)
     if List.is_empty(names) {
         "LISTS none"
     } else {
         parts = List.map(names, |n| {
-            live = list_items(ops, n)
+            live = List.keep_if(items, |it| it.list == n)
             "${n}=${U64.to_str(done_count(live))}/${U64.to_str(List.len(live))}"
         })
         "LISTS ${Str.join_with(parts, ",")}"
@@ -668,8 +694,11 @@ conflict_kinds = |it| {
 }
 
 conflict_report : List(Op) -> Str
-conflict_report = |ops| {
-    found = List.fold(all_items(ops), [], |acc, it| List.concat(acc, List.map(conflict_kinds(it), |k| "${it.uid}:${k}")))
+conflict_report = |ops| describe_conflicts(all_items(ops))
+
+describe_conflicts : List(Item) -> Str
+describe_conflicts = |items| {
+    found = List.fold(items, [], |acc, it| List.concat(acc, List.map(conflict_kinds(it), |k| "${it.uid}:${k}")))
     if List.is_empty(found) { "CONFLICTS none" } else { "CONFLICTS ${Str.join_with(found, ",")}" }
 }
 
@@ -808,17 +837,35 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| {
     ops = current_ops(model)
-    live = list_items(ops, model.list)
+    # Every projection comes from one reconciled set. Hosts can search
+    # and filter without parsing table labels or reading deleted text.
+    items = all_items(ops)
+    live = List.keep_if(items, |it| it.list == model.list)
     encode_json_safe(RocJson.Object([
         { key: "app_id", value: RocJson.String("checklist") },
         { key: "replica", value: RocJson.String(model.current) },
         { key: "list", value: RocJson.String(model.list) },
-        { key: "lists", value: RocJson.String(lists_report(ops)) },
+        { key: "lists", value: RocJson.String(describe_lists(items)) },
+        { key: "list_names", value: RocJson.Array(List.map(names_of(items), |name| RocJson.String(name))) },
+        { key: "writers", value: RocJson.Array(List.map(model.replicas, |r| RocJson.String(r.name))) },
+        { key: "selected_uid", value: RocJson.String(model.selected_uid) },
+        { key: "editing", value: RocJson.Bool(model.editing) },
+        { key: "show_done", value: RocJson.Bool(model.show_done) },
+        {
+            key: "tasks",
+            value: RocJson.Array(List.map(live, |it| RocJson.Object([
+                { key: "id", value: RocJson.String(it.uid) },
+                { key: "text", value: RocJson.String(it.text) },
+                { key: "done", value: RocJson.Bool(it.done) },
+                { key: "author", value: RocJson.String(it.author) },
+                { key: "conflicts", value: RocJson.Array(List.map(conflict_kinds(it), |kind| RocJson.String(kind))) },
+            ]))),
+        },
         { key: "items", value: RocJson.Number(U64.to_str(List.len(live))) },
         { key: "done", value: RocJson.Number(U64.to_str(done_count(live))) },
         { key: "replicas", value: RocJson.Number(U64.to_str(List.len(model.replicas))) },
         { key: "ops", value: RocJson.Number(U64.to_str(List.len(ops))) },
-        { key: "conflicts", value: RocJson.String(conflict_report(ops)) },
+        { key: "conflicts", value: RocJson.String(describe_conflicts(items)) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
     ]))
@@ -866,8 +913,18 @@ parse_op_line = |line| {
     }
 }
 
+# Ordinary UI messages keep their default JSON byte limits. A restored
+# history over the local input budget stays intact and read-only.
+snapshot_bytes : U64
+snapshot_bytes = 1048576
+
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| {
+    if model.oversized != "" { model.oversized } else { save_model(model) }
+}
+
+save_model : Model -> Str
+save_model = |model| encode_snapshot(RocJson.Object([
     { key: "v", value: RocJson.String("CHK1") },
     { key: "current", value: RocJson.String(model.current) },
     { key: "list", value: RocJson.String(model.list) },
@@ -887,7 +944,16 @@ snapshot = |model| encode_json_safe(RocJson.Object([
 ]))
 
 restore : Str -> Model
-restore = |raw| match RocJson.decode(raw) {
+restore = |raw| {
+    if List.len(Str.to_utf8(raw)) > snapshot_bytes {
+        { ..init(0), oversized: raw, last_msg: "ERROR: snapshot exceeds 1 MiB, original retained read-only" }
+    } else {
+        restore_model(raw)
+    }
+}
+
+restore_model : Str -> Model
+restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
     Err(_) => init(0)
     Ok(obj) =>
         if json_str_or(obj, "v", "") != "CHK1" {
@@ -903,6 +969,7 @@ restore = |raw| match RocJson.decode(raw) {
                 base
             } else {
                 {
+                    oversized: "",
                     replicas: replicas,
                     current: current,
                     list: if valid_name(list) { list } else { default_list },
@@ -923,12 +990,8 @@ restore_replica = |item| {
         Ok(s) => s
         Err(_) => ""
     })
-    ops = List.fold(lines, [], |acc, line| match parse_op_line(line) {
-        Ok(op) => insert_op(acc, op)
-        Err(_) => acc
-    })
-    own = List.fold(ops, 0, |acc, o| if o.writer == name { max_u64(acc, o.seq) } else { acc })
-    { name: name, ops: ops, seq: max_u64(json_u64_or(item, "seq", 1), own + 1) }
+    ops = OrderedLog.normalize(List.keep_oks(lines, parse_op_line), op_id, op_lt)
+    with_log(name, json_u64_or(item, "seq", 1), ops)
 }
 
 # --- Formatting and parsing helpers ----------------------------------------
@@ -1045,6 +1108,14 @@ bytes_to_str : List(U8) -> Str
 bytes_to_str = |bytes| match Str.from_utf8(bytes) {
     Ok(s) => s
     Err(_) => ""
+}
+
+# A model has fixed shallow nesting and validated numeric fields. Refuse
+# to return a replacement document if those invariants ever change.
+encode_snapshot : RocJson -> Str
+encode_snapshot = |val| match RocJson.encode_document(val) {
+    Ok(s) => s
+    Err(_) => crash "Unable to encode replica snapshot"
 }
 
 encode_json_safe : RocJson -> Str
@@ -1320,3 +1391,45 @@ expect {
 # Dot-separated component boundaries must survive punctuation in a namespace or item.
 expect task_uid("a.b", "c", "d") != task_uid("a", "b", "c.d")
 expect task_uid("a", "b", "task:1") != task_uid("a", "b", "task+58+1")
+
+
+# Oracle: filtering changes presentation only. The live projection excludes
+# removed text and other lists, and deleting the selection keeps saves valid.
+expect {
+    before = run(init(0), ["list home", "add a Home", "list work", "add b Focus", "add c Break", "select b", "check b", "filter open"])
+    after = run(before, ["clear"])
+    before_delete = records(before)
+    after_delete = records(after)
+    Str.contains(before_delete, "\"text\":\"Focus\"")
+    and Str.contains(before_delete, "\"done\":true")
+    and !Str.contains(before_delete, "Home")
+    and !Str.contains(after_delete, "Focus")
+    and Str.contains(after_delete, "\"text\":\"Break\"")
+    and after.selected_uid == ""
+    and records(restore(snapshot(after))) == after_delete
+}
+
+expect {
+    selected = run(shared, ["select m1", "begin_edit"])
+    removed = run(selected, ["delete m1"])
+    swapped = run(selected, ["as carol"])
+    switched = run(selected, ["list work"])
+    List.all([removed, swapped, switched], |m|
+        m.selected_uid == "" and !m.editing and snapshot(restore(snapshot(m))) == snapshot(m)
+    )
+}
+
+# A freshly restored writer recovers its old edits from a peer, then
+# appends under a fresh ID. Neither sync path may acknowledge a lost edit.
+expect {
+    saved = update(init(0), 1, "add first Task first")
+    peer = { name: "bob", seq: 1.U64, ops: current_ops(saved) }
+    stale = restore(snapshot(put_replica(init(0), peer)))
+    List.all(["sync bob alice", "syncall"], |cmd| {
+        caught_up = update(stale, 1, cmd)
+        edited = update(caught_up, 1, "add second Task second")
+        find_replica(caught_up, "alice").seq == 2
+        and List.map(current_ops(edited), op_id) == ["alice#1", "alice#2"]
+        and snapshot(restore(snapshot(edited))) == snapshot(edited)
+    })
+}

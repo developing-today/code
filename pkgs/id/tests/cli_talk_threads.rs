@@ -27,6 +27,12 @@ use p2panda_auth::{
 use p2panda_core::{Hash, SigningKey};
 use tempfile::TempDir;
 
+fn id_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_id")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id")))
+}
+
 /// The founder's secret: the key that creates the group and the note, and runs no node.
 const FOUNDER: [u8; 32] = [7; 32];
 
@@ -42,7 +48,7 @@ struct Node {
 impl Node {
     /// Runs `id` as this node, with its event store.
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_id"))
+        Command::new(id_bin())
             .arg("--data-dir")
             .arg(&self.dir)
             .arg("--event-store")

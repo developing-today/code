@@ -61,6 +61,8 @@ pub use crate::frames::MAX_FRAME_BYTES;
 
 #[cfg(test)]
 mod contract_tests;
+#[cfg(test)]
+mod fanout_tests;
 mod resume;
 #[cfg(test)]
 mod tests;
@@ -163,6 +165,21 @@ struct SendDeadlineIo<'a, I> {
     outbound: std::sync::Arc<crate::world::SessionQueueMetrics>,
 }
 
+impl<I: SessionIo> SendDeadlineIo<'_, I> {
+    async fn timed_send(&mut self, frame: Outbound<'_>) -> bool {
+        if self.closed {
+            return false;
+        }
+        let sent = tokio::time::timeout(self.timeout, frame.write(self.inner))
+            .await
+            .unwrap_or(false);
+        if !sent {
+            self.closed = true;
+        }
+        sent
+    }
+}
+
 impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
     fn recv(&mut self) -> impl std::future::Future<Output = Inbound> + Send {
         async move {
@@ -180,18 +197,11 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
     }
 
     fn send(&mut self, frame: String) -> impl std::future::Future<Output = bool> + Send {
-        async move {
-            if self.closed {
-                return false;
-            }
-            let sent = tokio::time::timeout(self.timeout, self.inner.send(frame))
-                .await
-                .unwrap_or(false);
-            if !sent {
-                self.closed = true;
-            }
-            sent
-        }
+        self.timed_send(Outbound::Text(frame))
+    }
+
+    fn send_shared(&mut self, frame: &str) -> impl std::future::Future<Output = bool> + Send {
+        self.timed_send(Outbound::Shared(frame))
     }
 
     fn supports_bytes(&self) -> bool {
@@ -203,24 +213,20 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
     }
 
     fn send_bytes(&mut self, frame: Vec<u8>) -> impl std::future::Future<Output = bool> + Send {
-        async move {
-            if self.closed {
-                return false;
-            }
-            let sent = tokio::time::timeout(self.timeout, self.inner.send_bytes(frame))
-                .await
-                .unwrap_or(false);
-            if !sent {
-                self.closed = true;
-            }
-            sent
-        }
+        self.timed_send(Outbound::Binary(frame))
     }
 
     fn mark_authorized(&mut self) {
         if !self.closed {
             self.inner.mark_authorized();
         }
+    }
+
+    fn set_revocation_flag(
+        &mut self,
+        revoked: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) {
+        self.inner.set_revocation_flag(revoked);
     }
 
     fn authenticated_caller_account(&self) -> Option<&str> {
@@ -262,10 +268,11 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
     // their bytes go to a throwaway meter rather than being attributed
     // to a world that did not send them.
     let unattributed = WorldMetrics::default();
-    // Refuse a caller outside a server-configured partition before reading a
-    // frame or looking up a world. Anonymous, foreign and unknown-world
-    // requests share one public error; unpartitioned hubs keep capability-only
-    // admission.
+    // A partitioned host admits a session only when the transport has
+    // resolved the caller's jurisdiction from authoritative server-side
+    // identity. Refuse before reading a world name so foreign, anonymous,
+    // and nonexistent-world requests expose the same result. Unpartitioned
+    // self-hosted hubs keep the capability-only behavior.
     if !hub.admits_caller_jurisdiction(io.authenticated_caller_jurisdiction()) {
         let _ = send_error(&unattributed, io, "unknown world").await;
         return;
@@ -995,7 +1002,7 @@ async fn joined<I: SessionIo>(
     let session_id = service.next_session_id();
     // Subscribe before taking the snapshot so no event can fall in the gap;
     // events at or below the cursor are skipped when delivered.
-    let mut events = world.subscribe();
+    let mut events = world.subscribe_live();
     let mut revocations = world.subscribe_revocations();
     let mut provider_requests = world.shared_provider_broker().subscribe_requests();
     let Ok(participant_id) = world
@@ -1020,6 +1027,24 @@ async fn joined<I: SessionIo>(
         let _ = send_error(service.frame_meter(), io, "join denied").await;
         return;
     };
+    let revoked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let revocation_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+    io.set_revocation_flag(Some(std::sync::Arc::clone(&revoked)));
+    let watcher_revoked = std::sync::Arc::clone(&revoked);
+    let watcher_notify = std::sync::Arc::clone(&revocation_notify);
+    let revocation_watcher = tokio::spawn(async move {
+        loop {
+            match revocations.recv().await {
+                Ok(id) if id == participant_id => {
+                    watcher_revoked.store(true, std::sync::atomic::Ordering::Release);
+                    watcher_notify.notify_one();
+                    break;
+                }
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
     io.mark_authorized();
     let mut cursor = snapshot.current_sequence;
     let mut viewport = None;
@@ -1202,7 +1227,8 @@ async fn joined<I: SessionIo>(
                 Inbound::Closed => break,
             },
             event = events.recv() => match event {
-                Ok(event) => {
+                Ok(live) => {
+                    let event = &live.event;
                     if let crate::world::WorldEventKind::ProgramInstalled { ref module_hash, .. } = event.kind {
                         if event.sequence > cursor {
                             pending_view_deadline = None;
@@ -1242,33 +1268,31 @@ async fn joined<I: SessionIo>(
                     // Projecting the event re-validates the capability on every
                     // delivery, which is what disconnects a revoked
                     // participant, and applies what this viewer may see now.
-                    let Ok(projected) = world.project_event(token.clone(), event.clone()).await else {
-                        break;
-                    };
                     // A withheld event still moves the cursor past it.
                     cursor = event.sequence;
+                    let Ok(projected) = world.project_live(token.clone(), live).await else {
+                        break;
+                    };
                     let Some(shown) = projected else {
                         continue;
                     };
-                    if !send_json(service.frame_meter(), io, &ServerFrame::Event { event: &shown }).await {
+                    if !send_live(service.frame_meter(), io, &shown).await {
                         break;
                     }
                     // Agent profile (contract revision 11, #6300 section
                     // 4.2): a subscribed agent session also receives the
                     // event as a semantic diff — what changed in world
                     // terms, scoped to its subscription's event classes.
-                    if let Some((class, change)) = semantic_event_change(&shown) {
-                        if view_state.wants_event_diff(class) {
-                            let diff_frame = ServerFrame::SemanticDiff {
-                                sequence: shown.sequence,
-                                view_revision: view_state.current_revision().unwrap_or(0),
-                                base_view_revision: None,
-                                changes: vec![change],
-                                region: None,
-                            };
-                            if !send_json(service.frame_meter(), io, &diff_frame).await {
-                                break;
-                            }
+                    if let Some(change) = semantic_event_change(&view_state, &shown.live().event) {
+                        let diff_frame = ServerFrame::SemanticDiff {
+                            sequence: shown.live().event.sequence,
+                            view_revision: view_state.current_revision().unwrap_or(0),
+                            base_view_revision: None,
+                            changes: vec![change],
+                            region: None,
+                        };
+                        if !send_json(service.frame_meter(), io, &diff_frame).await {
+                            break;
                         }
                     }
                     pending_view_sequence = cursor;
@@ -1330,16 +1354,23 @@ async fn joined<I: SessionIo>(
                 Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => {}
             },
-            revoked = revocations.recv() => match revoked {
-                Ok(revoked_id) if revoked_id == participant_id => {
-                    let _ = send_error(service.frame_meter(), io, "world capability revoked").await;
-                    break;
+            _ = async {
+                if revoked.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
                 }
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
-                Err(broadcast::error::RecvError::Closed) => break,
+                revocation_notify.notified().await;
+            } => {
+                // Keep the existing protocol signal for idle revocations. A
+                // send already pending at the transport boundary is canceled
+                // by the same flag and closes without exposing its payload.
+                io.set_revocation_flag(None);
+                let _ = send_error(service.frame_meter(), io, "world capability revoked").await;
+                break;
             }
         }
     }
+    revocation_watcher.abort();
+    io.set_revocation_flag(None);
     // F13.7 step 3: a session that ends takes its provider offers
     // with it, and any request still bound to it completes as
     // disconnected — never re-routed to another client.
@@ -1370,43 +1401,34 @@ pub(crate) fn names_uses(value: &serde_json::Value) -> bool {
     }
 }
 
-/// The semantic reading of one projected world event (contract revision
-/// 11, #6300 section 4.2): its subscribable class and the change object a
-/// `semantic_diff` carries for it. The change describes what happened in
-/// world terms, never the raw payload — an input event's bytes and a
-/// system event's JSON stay out of the diff, and a program install's
-/// seed is not a change field at all.
+/// Build a semantic change only when this session subscribes to its
+/// class (contract revision 11, #6300 section 4.2). Never expose input
+/// bytes, system JSON or a program seed in a semantic diff.
 fn semantic_event_change(
+    view: &ViewRevisionState,
     event: &crate::world::WorldEvent,
-) -> Option<(&'static str, serde_json::Value)> {
+) -> Option<serde_json::Value> {
     use crate::world::WorldEventKind;
-    let participant_id = event.participant_id;
-    match &event.kind {
-        WorldEventKind::Chat(text) => Some((
-            "chat_posted",
-            serde_json::json!({"kind": "chat_posted", "participant_id": participant_id, "text": text}),
-        )),
-        WorldEventKind::Input(_) => Some((
-            "input_applied",
-            serde_json::json!({"kind": "input_applied", "participant_id": participant_id}),
-        )),
-        WorldEventKind::EntityInput { entity_ref, .. } => Some((
-            "object_changed",
-            serde_json::json!({"kind": "object_changed", "participant_id": participant_id, "entity_ref": entity_ref}),
-        )),
-        WorldEventKind::System { .. } => Some((
-            "system_event",
-            serde_json::json!({"kind": "system_event", "participant_id": participant_id}),
-        )),
-        WorldEventKind::ProgramInstalled { module_hash, .. } => Some((
-            "program_changed",
-            serde_json::json!({"kind": "program_changed", "participant_id": participant_id, "module_hash": module_hash}),
-        )),
-        WorldEventKind::Notification { text } => Some((
-            "notification",
-            serde_json::json!({"kind": "notification", "participant_id": participant_id, "text": text}),
-        )),
+    let (class, field) = match &event.kind {
+        WorldEventKind::Chat(text) => ("chat_posted", Some(("text", text))),
+        WorldEventKind::Input(_) => ("input_applied", None),
+        WorldEventKind::EntityInput { entity_ref, .. } => {
+            ("object_changed", Some(("entity_ref", entity_ref)))
+        }
+        WorldEventKind::System { .. } => ("system_event", None),
+        WorldEventKind::ProgramInstalled { module_hash, .. } => {
+            ("program_changed", Some(("module_hash", module_hash)))
+        }
+        WorldEventKind::Notification { text } => ("notification", Some(("text", text))),
+    };
+    if !view.wants_event_diff(class) {
+        return None;
     }
+    let mut change = serde_json::json!({"kind": class, "participant_id": event.participant_id});
+    if let Some((key, value)) = field {
+        change[key] = serde_json::Value::String(value.clone());
+    }
+    Some(change)
 }
 
 /// Required scope for a guest operation that may dispatch user code.
@@ -1666,8 +1688,29 @@ async fn handle_client_frame<I: SessionIo>(
             presentation_token,
             action,
             values,
+            attempt_id,
+            revision,
             ..
         } => {
+            if attempt_id.is_some() != revision.is_some() {
+                return send_json(
+                    service.frame_meter(),
+                    io,
+                    &ServerFrame::FormResultStatus {
+                        form_id: &form_id,
+                        ok: false,
+                        attempt_id: attempt_id.as_deref(),
+                        revision,
+                        presentation_token: None,
+                        error: Some("bad_args"),
+                        reason: Some("invalid_submission_attempt"),
+                    },
+                )
+                .await;
+            }
+            let attempt = attempt_id
+                .zip(revision)
+                .map(|(id, revision)| crate::world::FormSubmissionAttempt { id, revision });
             let result = id_core::world_presentation::FormResult {
                 form_id: form_id.clone(),
                 presentation_token,
@@ -1675,11 +1718,12 @@ async fn handle_client_frame<I: SessionIo>(
                 values,
             };
             match world
-                .submit_form_result_for_session(
+                .submit_form_result_for_session_with_attempt(
                     token.clone(),
                     session_id,
                     caller_account.map(str::to_owned),
                     result,
+                    attempt.clone(),
                 )
                 .await
             {
@@ -1690,6 +1734,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: true,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: None,
                             error: None,
                             reason: None,
@@ -1704,6 +1750,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: false,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: Some(&presentation_token),
                             error: Some("bad_args"),
                             reason: Some("field_invalid"),
@@ -1718,6 +1766,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: false,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: None,
                             error: Some(error),
                             reason: Some(reason),

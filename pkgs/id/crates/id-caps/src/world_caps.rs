@@ -364,6 +364,20 @@ pub use purity::{
 };
 
 impl ProviderManifest {
+    /// Proven scalar success payloads for the bounded Roc result experiment.
+    /// Compare the v1 host reply shapes in id-worlds' request execution.
+    /// Missing metadata must not be guessed from request arguments.
+    pub(crate) fn roc_success_u64_field(&self) -> Option<&'static str> {
+        if self.kind != ProviderKind::Request || self.side != ProviderSide::Host {
+            return None;
+        }
+        match (self.name, self.version) {
+            ("time.now", 1) => Some("now"),
+            ("random.u64", 1) => Some("value"),
+            _ => None,
+        }
+    }
+
     /// The F13.7 side contract, enforced by the registry conformance
     /// fixtures: a client-side provider must live in the `client.`
     /// namespace and must stay out of every default ceiling (a world
@@ -1897,7 +1911,7 @@ mod tests {
         let long_cap = "x".repeat(MAX_NAME_BYTES + 1);
         let hidden_cap = format!(r#"{{"requests":[{{"id":"r1","cap":"{long_cap}","cap":"ok"}}]}}"#);
         assert!(parse_wants(&hidden_cap).is_err(), "{hidden_cap:?}");
-        let hidden_id = "{\"requests\":[{\"id\":\"a\\u0001b\",\"id\":\"ok\",\"cap\":\"x\"}]}";
+        let hidden_id = "{\"requests\":[{\"id\":\"a\\^Ab\",\"id\":\"ok\",\"cap\":\"x\"}]}";
         assert!(parse_wants(hidden_id).is_err(), "{hidden_id:?}");
         // #6499 pin: a whole non-conforming requests array hidden behind
         // a duplicate top-level "requests" key.

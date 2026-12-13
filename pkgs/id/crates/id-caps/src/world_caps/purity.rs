@@ -212,9 +212,8 @@ impl fmt::Display for PurityLevel {
     }
 }
 
-/// Exhaustive compile-time 6-level purity map for all 58 registered production
-/// and client providers (14 `L1Pure`, 10 `L3JournalPure`, 24 `L4GraphContained`,
-/// 1 `L5FetchImpure`, 9 `UnscopedImpure`).
+/// Minimum purity level for production and client providers. The platform
+/// conformance kit audits the catalog, including unscoped HTTP and WebSocket I/O.
 ///
 /// Any unknown name, wildcard (`"*"`), dynamic marker (`"<unknown>"`), or the
 /// test-only `RegistryProbe` fails closed as [`PurityLevel::UnscopedImpure`].
@@ -265,8 +264,8 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
         // L5FetchImpure (1): allowlisted, capture-recordable external HTTP fetch.
         b"http.fetch" => PurityLevel::L5FetchImpure,
 
-        // UnscopedImpure (9 known unscoped providers + fail-closed fallback for
-        // RegistryProbe, "*", "<unknown>", and any unregistered provider).
+        // Unscoped providers and the fail-closed fallback for RegistryProbe,
+        // "*", "<unknown>", and any unregistered provider.
         _ => PurityLevel::UnscopedImpure,
     }
 }

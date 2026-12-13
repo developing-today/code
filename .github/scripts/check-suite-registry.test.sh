@@ -103,8 +103,8 @@ expect_shape_fail() {
   local name="$1" json="$2" pat="$3" out rc
   printf '%s' "$json" >"$FIXTURE/.github/test-suite-registry.json"
   out="$(timeout 10 bash "$CHECK" "$FIXTURE" 2>&1)" && rc=0 || rc=$?
-  if [ "$rc" -ne 1 ] || ! grep -q "$pat" <<<"$out" \
-      || grep -q "Traceback" <<<"$out"; then
+  if [ "$rc" -ne 1 ] || ! grep -q "$pat" <<<"$out" ||
+    grep -q "Traceback" <<<"$out"; then
     echo "FAIL $name: exit $rc, want 1 naming $pat without traceback"
     echo "$out" | head -5
     fail_count=$((fail_count + 1))

@@ -70,4 +70,25 @@ if grep -q evil-sourced "$tmp/sourced.log"; then
   echo "evil toolchain was sourced" >&2
   exit 1
 fi
+# #24011: symlinked script file must anchor to its real tree, not
+# the decoy tree beside the link (pwd -P alone did not save it).
+mkdir -p "$tmp/evil/scripts" "$tmp/evil/examples/roc-web-wasm/targets/wasm32"
+touch "$tmp/evil/examples/roc-web-wasm/targets/wasm32/host.wasm"
+ln -s "$script" "$tmp/evil/scripts/build-midway.sh"
+rm -f "$tmp/sourced.log"
+bash "$tmp/evil/scripts/build-midway.sh" "$tmp/tree/apps/demo/web"
+grep -qx sourced "$tmp/sourced.log"
+if grep -q evil-sourced "$tmp/sourced.log"; then
+  echo "evil toolchain was sourced via symlinked script (#24011)" >&2
+  exit 1
+fi
+# And the decoy app path via the symlinked script is still refused.
+if bash "$tmp/evil/scripts/build-midway.sh" "$tmp/evil/apps/demo/web" >"$tmp/output" 2>&1; then
+  echo "unexpected success: decoy app via symlinked script (#24011)" >&2
+  exit 1
+fi
+if grep -q evil-sourced "$tmp/sourced.log"; then
+  echo "evil toolchain was sourced via symlinked script (#24011)" >&2
+  exit 1
+fi
 echo "build-midway-test: PASS"
