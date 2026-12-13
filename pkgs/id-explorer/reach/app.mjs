@@ -1,3 +1,4 @@
+import {mountRescue} from "./rescue.mjs";
 import {WebWasmApp} from "../runtime.mjs";
 import {Water,meeting} from "./world.mjs";
 import {validTicket} from "./mesh.mjs";
@@ -273,15 +274,25 @@ function controls() {
   addEventListener("pagehide",()=>{ halt();persist();water.close(); });
   addEventListener("pageshow",e=>{ if(e.persisted) switchMode("offline"); });
 }
+const deepLink = new URLSearchParams(location.hash.slice(1));
+const ocean = location.hash==="#free" || meeting(location.hash) || validTicket(deepLink.get("invite"));
+$("rescue").hidden=!!ocean;
+$("sailing").hidden=!ocean;
+document.body.classList.toggle("campaign",!ocean);
+addEventListener("hashchange",()=>location.reload());
 try {
   game=guest ? await WebWasmApp.instantiate(Uint8Array.from(atob(guest),c=>c.charCodeAt(0))) :
     await WebWasmApp.load("../player/apps/aurora-reach-web.wasm");
-  restore();
-  read();
-  switchMode("offline");
-  controls();
-  requestAnimationFrame(render);
+  if(ocean) {
+    document.title="Free sail · Aurora Reach";
+    restore();
+    read();
+    switchMode("offline");
+    controls();
+    requestAnimationFrame(render);
+  } else mountRescue(game);
 } catch (error) {
+  text("dispatch","Unable to load the rescue boat. Reload to try again.");
   tell("Unable to load the voyage. Reload Aurora Reach to try again.");
   console.error(error);
 }

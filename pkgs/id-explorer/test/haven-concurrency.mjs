@@ -116,11 +116,13 @@ const read=(p,res,version)=>{
   assert.equal(res.status,200);
   assert.ok(res.tag);
   const frame=JSON.parse(res.body);
-  assert.equal(frame.version,version);
+  if (version!==undefined) assert.equal(frame.version,version);
   assert.equal(frame.me.id,p.seat);
   assert.equal(frame.signedIn,true);
-  assert.doesNotMatch(JSON.stringify(frame.members),/synthetic-|"(owner|energy|stock|refill)":/);
+  assert.doesNotMatch(JSON.stringify(frame.members),/synthetic-|"(owner|energy|stock|refill|seatRevision)":/);
   p.tag=res.tag;
+  p.seatRevision=frame.me.seatRevision;
+  assert.ok(p.seatRevision);
   return frame;
 };
 const disconnect=async()=>{
@@ -174,13 +176,29 @@ try {
   assert.equal(connections,clients);
   assert.equal(report.phases.idle.sql,0);
 
-  // The conflict oracle is one accepted spend per dock, regardless of arrival
+  // Everyone acts on the same full read. Each owner's independent gather
+  // must commit once and every dock revision in the interval must appear.
+  const commits=new Set();
+  await phase("independent",[people],p=>exchange(p,{
+    op:"gather",good:1,version:berths,seatRevision:p.seatRevision,
+  }),(p,res)=>{
+    const previous=p.seatRevision;
+    const frame=read(p,res);
+    assert.notEqual(frame.me.seatRevision,previous);
+    assert.deepEqual(frame.me.stock,[1,2,1]);
+    assert.equal(frame.me.energy,5);
+    assert.ok(frame.version>berths && frame.version<=2*berths);
+    commits.add(p.dock+"-"+frame.version);
+  });
+  assert.equal(commits.size,clients);
+
+  // The legacy conflict oracle is one accepted spend per dock, regardless of arrival
   // order. Every stale sibling must be refused, never retried automatically.
   const winners=new Map();
-  await phase("contended",[people],p=>exchange(p,{op:"gather",good:0,version:berths}),(p,res)=>{
+  await phase("contended",[people],p=>exchange(p,{op:"gather",good:0,version:2*berths}),(p,res)=>{
     if (res.status===409) return;
-    const frame=read(p,res,berths+1);
-    assert.deepEqual(frame.me.stock,[2,1,1]);
+    const frame=read(p,res,2*berths+1);
+    assert.deepEqual(frame.me.stock,[2,2,1]);
     assert.ok(!winners.has(p.dock));
     winners.set(p.dock,p.seat);
   });
@@ -192,9 +210,9 @@ try {
   for (const shard of shards.values()) shard.storage={...shard.storage};
   for (const p of people) p.agent=agent();
   await phase("reconnect",[people],p=>exchange(p,null,true),(p,res)=>{
-    const frame=read(p,res,berths+1);
+    const frame=read(p,res,2*berths+1);
     assert.equal(frame.members.length,berths);
-    assert.deepEqual(frame.me.stock,winners.get(p.dock)===p.seat?[2,1,1]:[1,1,1]);
+    assert.deepEqual(frame.me.stock,winners.get(p.dock)===p.seat?[2,2,1]:[1,2,1]);
   });
   assert.equal(connections,2*clients);
   assert.equal(sockets.size,clients);

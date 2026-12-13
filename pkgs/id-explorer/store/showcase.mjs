@@ -5,16 +5,24 @@ let collection, garden, reach;
 let postcards;
 function sample(id) {
   if (id === "aurora-reach") {
-    reach ??= import("../reach/sea.mjs");
-    return reach.then(({reachPreview,voyageScenes})=>({
-      count:voyageScenes.length, mode:"Solo or shared ocean", label:"Voyage",
-      descriptions:voyageScenes,
-      hint:"Tap the sea or chart to steer. Sail four steps east to light your first beacon. Take the shortest route to each destination to keep your bonus going. Open Crew & ship to join the public ocean or invite friends on a private voyage.",
+    reach ??= import("../reach/rescue-chart.mjs");
+    return reach.then(({renderChart})=>({
+      count:3,mode:"Last Rescue · Free Sail",label:"Rescue",
+      descriptions:["Pip calls for help in Sunbreak Bay","Two krakens cross Coral Strait","The final run through the Midnight Teeth"],
+      hint:"Bring two castaways home before you run out of fuel. Tap a portrait to steer. Jump over a red square to dodge a strike. Take the longer route to rescue everyone or collect a pearl.",
       draw(index,width) {
+        const scenes=[
+          {stage:1,home:82,pos:82,h:0,saved:0,fox:79,rabbit:23,bear:42,pearl:9,can:73,
+            enemies:[39],next:[39],rocks:[3,4,18,19,26,36,37,52,56,57,61,63,70,96,97]},
+          {stage:2,home:93,pos:83,h:1,saved:0,fox:78,rabbit:41,bear:14,pearl:6,can:55,
+            enemies:[38,63],next:[38,62],rocks:[1,9,15,22,26,28,30,31,35,39,46,47,60,61,64,68,70,71,79,85,86]},
+          {stage:3,home:92,pos:69,h:2,saved:0,fox:75,rabbit:23,bear:8,pearl:3,can:49,
+            enemies:[40,57],next:[40,68],rocks:[5,6,12,13,17,20,26,30,31,35,37,46,51,54,59,60,62,66,67,73,74,80,81,82,96]},
+        ];
         const canvas=document.createElement("canvas");
-        canvas.width=width;
-        canvas.height=Math.round(width*.6);
-        return reachPreview(canvas,index);
+        canvas.width=width;canvas.height=Math.round(width*9/11);
+        renderChart(canvas,scenes[index],{time:850*index});
+        return canvas;
       },
     }));
   }
