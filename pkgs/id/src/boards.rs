@@ -4127,6 +4127,56 @@ mod tests {
         assert!(view.objects.contains(&posts[3]));
     }
 
+    #[test]
+    fn supersede_frontier_reactivates_when_suppressor_is_superseded() {
+        let owner = key(90);
+        let author = key(91);
+        let mut graph = BoardGraph::default();
+        let root_hash = graph.insert(board(&owner)).unwrap();
+        let thread_hash = graph
+            .insert(thread(&owner, root_hash.clone(), "General"))
+            .unwrap();
+        let mut posts = Vec::new();
+        for body in ["a", "b", "c", "d"] {
+            posts.push(
+                graph
+                    .insert(post(&author, root_hash.clone(), thread_hash.clone(), body))
+                    .unwrap(),
+            );
+        }
+        let supersede = |seq: u64, previous: ArtifactHash, replacement: ArtifactHash| {
+            SignedBoardObject::sign(
+                &author,
+                seq,
+                "",
+                BoardObject::Supersede(Supersede {
+                    board: root_hash.clone(),
+                    previous,
+                    replacement,
+                }),
+            )
+            .unwrap()
+        };
+        let s1 = graph
+            .insert(supersede(2, posts[0].clone(), posts[1].clone()))
+            .unwrap();
+        let s2 = graph
+            .insert(supersede(3, posts[2].clone(), posts[3].clone()))
+            .unwrap();
+        let s3 = graph.insert(supersede(4, s1, s2.clone())).unwrap();
+        graph.insert(supersede(5, s3, s2)).unwrap();
+
+        let view = graph
+            .compose_view(&root_hash, &ViewLayers::default())
+            .unwrap();
+        // S4 disables S3, so S1 reactivates and still supersedes A; S2
+        // remains active and supersedes C.
+        assert!(!view.objects.contains(&posts[0]));
+        assert!(view.objects.contains(&posts[1]));
+        assert!(!view.objects.contains(&posts[2]));
+        assert!(view.objects.contains(&posts[3]));
+    }
+
     fn listing(
         key: &SigningKey,
         seq: u64,
