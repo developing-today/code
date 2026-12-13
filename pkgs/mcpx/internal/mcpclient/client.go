@@ -397,6 +397,13 @@ func NewWithPreference(ctx context.Context, t Transport, clientName, clientVersi
 }
 
 func newClient(ctx context.Context, t Transport, o Options) (*Client, error) {
+	// A supervised child survives daemon attachments and may replay replies
+	// buffered for the previous Client. Continue above every complete request
+	// ID delivered to that child so no old reply can satisfy a fresh call.
+	var requestIDBase int64
+	if seeded, ok := t.(interface{ initialRequestID() int64 }); ok {
+		requestIDBase = seeded.initialRequestID()
+	}
 	// Opt-in capture wraps the transport before the handshake, so the
 	// recorded session starts at the first frame. Off by default, t
 	// passes through untouched.
@@ -416,6 +423,7 @@ func newClient(ctx context.Context, t Transport, o Options) (*Client, error) {
 		probeTimeout:             o.ProbeTimeout,
 		loopDone:                 make(chan struct{}),
 	}
+	c.nextID.Store(requestIDBase)
 	if len(c.modernVersions) == 0 {
 		c.modernVersions = ModernVersions
 	}

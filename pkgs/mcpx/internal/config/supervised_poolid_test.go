@@ -15,7 +15,7 @@ func TestPoolIDEffectiveSupervised(t *testing.T) {
 		variants := []*config.Extras{nil, {}, {Supervised: &no}, {Supervised: &yes}}
 		ids := make([]string, len(variants))
 		for i, extras := range variants {
-			r := &config.Resolved{Command: command, Args: []string{arg}, Mcpx: extras}
+			r := &config.Resolved{Server: &config.Server{Command: command, Args: []string{arg}, Mcpx: extras}}
 			ids[i] = r.PoolID()
 		}
 		return ids[0] == ids[1] && ids[1] == ids[2] && ids[2] != ids[3]

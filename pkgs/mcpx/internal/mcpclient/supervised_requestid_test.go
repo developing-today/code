@@ -1,0 +1,185 @@
+package mcpclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"sync"
+	"testing"
+	"time"
+)
+
+type requestIDSeedTransport struct {
+	base   int64
+	in     chan []byte
+	mu     sync.Mutex
+	sent   []json.RawMessage
+	closed bool
+}
+
+func (t *requestIDSeedTransport) initialRequestID() int64 { return t.base }
+
+func (t *requestIDSeedTransport) Send(_ context.Context, msg []byte) error {
+	var req struct {
+		ID     int64  `json:"id"`
+		Method string `json:"method"`
+	}
+	if err := json.Unmarshal(msg, &req); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	t.sent = append(t.sent, append(json.RawMessage(nil), msg...))
+	t.mu.Unlock()
+	if req.Method == "server/discover" {
+		// Simulate the supervisor replaying a response for the previous
+		// attachment's request ID before the current reply.
+		stale, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"stale": true}})
+		t.in <- stale
+		resp, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": req.ID,
+			"result": map[string]any{"supportedVersions": []string{"2026-07-28"}, "capabilities": map[string]any{}},
+		})
+		t.in <- resp
+	}
+	return nil
+}
+
+func (t *requestIDSeedTransport) Recv() ([]byte, error) {
+	msg, ok := <-t.in
+	if !ok {
+		return nil, io.EOF
+	}
+	return msg, nil
+}
+
+func (t *requestIDSeedTransport) Close() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.closed {
+		t.closed = true
+		close(t.in)
+	}
+	return nil
+}
+
+func (t *requestIDSeedTransport) Info() string { return "request-id-seed-test" }
+
+func TestRequestIDTrackingWriterTracksOnlyClientRequests(t *testing.T) {
+	// Oracle: the resume base is the maximum successfully written client
+	// request ID, not an ID in a response, notification, or failed write.
+	s := &supervisor{}
+	var dst bytes.Buffer
+	w := requestIDTrackingWriter{supervisor: s, dst: &dst}
+	for _, frame := range []string{
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call"}`,
+		`{"jsonrpc":"2.0","id":99,"result":{}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":"5","method":"ping"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"ping"}`,
+	} {
+		if _, err := w.Write([]byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.lastRequestID != 4 {
+		t.Fatalf("last request ID = %d, want 4", s.lastRequestID)
+	}
+}
+
+func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
+	// Oracle: after one complete request reaches a persistent child, a new
+	// attachment receives that ID as its seed before it can send another.
+	dir := t.TempDir()
+	sock := SupervisorSocketPath(dir, "request-ids")
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- RunSupervisor(SupervisorOptions{SocketPath: sock, Command: "cat"})
+	}()
+	defer func() {
+		select {
+		case runErr := <-runDone:
+			if runErr != nil {
+				t.Errorf("supervisor: %v", runErr)
+			}
+			return
+		default:
+		}
+		if err := TerminateSupervisorSocket(sock); err != nil {
+			t.Errorf("terminate supervisor: %v", err)
+		}
+		select {
+		case runErr := <-runDone:
+			if runErr != nil {
+				t.Errorf("supervisor: %v", runErr)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("supervisor did not exit after termination")
+		}
+	}()
+
+	opts := SupervisedOptions{Name: "test", StateDir: dir, Command: "cat"}
+	attach := func() *SupervisedTransport {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		var lastErr error
+		for time.Now().Before(deadline) {
+			tr, err := attachSupervisor(sock, opts, "")
+			if err == nil {
+				return tr
+			}
+			lastErr = err
+			select {
+			case runErr := <-runDone:
+				t.Fatalf("supervisor exited before attach: %v", runErr)
+			default:
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("supervisor did not accept attachment: %v", lastErr)
+		return nil
+	}
+	first := attach()
+	frame := []byte(`{"jsonrpc":"2.0","id":41,"method":"ping"}`)
+	if err := first.Send(context.Background(), frame); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := first.Recv(); err != nil || !bytes.Equal(got, frame) {
+		t.Fatalf("echo = %s, %v", got, err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second := attach()
+	defer second.Close()
+	if got := second.initialRequestID(); got != 41 {
+		t.Fatalf("reattach request ID base = %d, want 41", got)
+	}
+}
+
+func TestClientSeedsRequestIDsFromTransport(t *testing.T) {
+	// Oracle: a successor client starts above the supervisor's highest
+	// complete request frame, so a buffered old response cannot satisfy a
+	// new request that reuses the same numeric ID.
+	tr := &requestIDSeedTransport{base: 41, in: make(chan []byte, 2)}
+	client, err := NewWithPreference(context.Background(), tr, "test", "1", ForceModern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if len(tr.sent) == 0 {
+		t.Fatal("client sent no probe")
+	}
+	var first struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(tr.sent[0], &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.ID != 42 {
+		t.Fatalf("first request ID = %d, want 42", first.ID)
+	}
+}

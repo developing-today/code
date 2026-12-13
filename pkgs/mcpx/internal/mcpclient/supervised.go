@@ -37,7 +37,7 @@ import (
 
 // SupervisorProtocolVersion is the attach-handshake version. A mismatch
 // is refused with an explicit error; there is no silent fallback.
-const SupervisorProtocolVersion = 1
+const SupervisorProtocolVersion = 2
 
 // SupervisorOwnerEnv names the environment variable that arms the
 // supervisor owner watch: its value is the PID of the process a
@@ -174,9 +174,12 @@ type supervisorReply struct {
 	Error        string `json:"error,omitempty"`
 	PID          int    `json:"pid,omitempty"`
 	DroppedBytes int64  `json:"droppedBytes,omitempty"`
-	ChildState   string `json:"childState,omitempty"` // "running" | "exited"
-	ExitErr      string `json:"exitErr,omitempty"`
-	StderrTail   string `json:"stderrTail,omitempty"`
+	// RequestIDBase is the highest client request delivered to this child.
+	// Child output remains raw/replayable, so a successor must continue above it.
+	RequestIDBase int64  `json:"requestIDBase,omitempty"`
+	ChildState    string `json:"childState,omitempty"` // "running" | "exited"
+	ExitErr       string `json:"exitErr,omitempty"`
+	StderrTail    string `json:"stderrTail,omitempty"`
 }
 
 // SupervisorSocketPath names the socket of a server's primary
@@ -416,6 +419,10 @@ type supervisor struct {
 	// that copier's writes into the same child pipe.
 	stdinPumping bool
 	stdinDirty   bool
+	// lastRequestID is the highest complete client request frame delivered
+	// to this child. It seeds the next attachment's Client so replayed replies
+	// from an earlier attachment cannot match a fresh request.
+	lastRequestID int64
 	// generation increments on every supervisor-side child restart
 	// (#9963): the per-child watcher goroutines capture their
 	// generation and a stale generation's finishWhenDone returns
@@ -845,10 +852,11 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		pid = s.child.Process.Pid
 	}
 	reply := supervisorReply{
-		Version:      SupervisorProtocolVersion,
-		PID:          pid,
-		DroppedBytes: s.buf.Dropped(),
-		ChildState:   "running",
+		Version:       SupervisorProtocolVersion,
+		PID:           pid,
+		DroppedBytes:  s.buf.Dropped(),
+		RequestIDBase: s.lastRequestID,
+		ChildState:    "running",
 	}
 	if s.exited {
 		reply.ChildState = "exited"
@@ -919,6 +927,33 @@ func (w deadlineStdinWriter) Write(p []byte) (int, error) {
 // pending bytes belong to this attachment alone: a clean EOF discards a final
 // incomplete frame, so the next attachment can never complete an old prefix.
 // The same line limit used by stdio receive bounds attachment-local memory.
+type requestIDTrackingWriter struct {
+	supervisor *supervisor
+	dst        io.Writer
+}
+
+func (w requestIDTrackingWriter) Write(frame []byte) (int, error) {
+	n, err := w.dst.Write(frame)
+	if err != nil || n != len(frame) {
+		return n, err
+	}
+	var request struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	if json.Unmarshal(frame, &request) == nil && request.Method != "" {
+		var id int64
+		if json.Unmarshal(request.ID, &id) == nil && id > 0 {
+			w.supervisor.mu.Lock()
+			if id > w.supervisor.lastRequestID {
+				w.supervisor.lastRequestID = id
+			}
+			w.supervisor.mu.Unlock()
+		}
+	}
+	return n, nil
+}
+
 func copyStdinFrames(dst io.Writer, src io.Reader, maxLine int) error {
 	r := bufio.NewReader(src)
 	var pending []byte
@@ -949,7 +984,11 @@ func copyStdinFrames(dst io.Writer, src io.Reader, maxLine int) error {
 }
 
 func (s *supervisor) pumpStdin(w *connWriter, r io.Reader, stdin *os.File, timeout time.Duration) {
-	err := copyStdinFrames(deadlineStdinWriter{stdin: stdin, timeout: timeout}, r, int(defaults.StdioMaxLine))
+	dst := requestIDTrackingWriter{
+		supervisor: s,
+		dst:        deadlineStdinWriter{stdin: stdin, timeout: timeout},
+	}
+	err := copyStdinFrames(dst, r, int(defaults.StdioMaxLine))
 	_ = stdin.SetWriteDeadline(time.Time{})
 	s.mu.Lock()
 	// On failure an arbitrary prefix may already be in the child pipe. A
@@ -1098,6 +1137,7 @@ func (s *supervisor) restartChild() error {
 	s.buf.Drain()
 	s.mu.Lock()
 	s.stdinDirty = false // Only a new child supplies a fresh stdin stream.
+	s.lastRequestID = 0  // Request IDs are scoped to the new child process.
 	s.mu.Unlock()
 
 	// Re-check s.closing before spawning so an owner exit observed while
@@ -1411,12 +1451,13 @@ type SupervisedTransport struct {
 	readMu  sync.Mutex
 	closed  atomic.Bool
 
-	pid        int
-	dropped    int64
-	label      string
-	exited     bool
-	exitErr    string
-	stderrTail string
+	pid           int
+	dropped       int64
+	requestIDBase int64
+	label         string
+	exited        bool
+	exitErr       string
+	stderrTail    string
 }
 
 // NewSupervised attaches to the server's supervisor, spawning it
@@ -1663,16 +1704,17 @@ func attachSupervisorBounded(sock string, opts SupervisedOptions, action string,
 			reply.Version, SupervisorProtocolVersion)}
 	}
 	tr := &SupervisedTransport{
-		conn:       conn,
-		stdout:     r,
-		sock:       sock,
-		opts:       opts,
-		pid:        reply.PID,
-		dropped:    reply.DroppedBytes,
-		label:      strings.TrimSpace(opts.Command+" "+strings.Join(opts.Args, " ")) + " (supervised)",
-		exited:     reply.ChildState == "exited",
-		exitErr:    reply.ExitErr,
-		stderrTail: reply.StderrTail,
+		conn:          conn,
+		stdout:        r,
+		sock:          sock,
+		opts:          opts,
+		pid:           reply.PID,
+		dropped:       reply.DroppedBytes,
+		requestIDBase: reply.RequestIDBase,
+		label:         strings.TrimSpace(opts.Command+" "+strings.Join(opts.Args, " ")) + " (supervised)",
+		exited:        reply.ChildState == "exited",
+		exitErr:       reply.ExitErr,
+		stderrTail:    reply.StderrTail,
 	}
 	return tr, nil
 }
@@ -1845,6 +1887,10 @@ func (t *SupervisedTransport) Close() error {
 	}
 	return t.conn.Close()
 }
+
+// initialRequestID returns the highest client request ID already delivered to
+// this persistent child. Client uses it as the base for this attachment's IDs.
+func (t *SupervisedTransport) initialRequestID() int64 { return t.requestIDBase }
 
 // Info describes the supervised child.
 func (t *SupervisedTransport) Info() string { return t.label }
