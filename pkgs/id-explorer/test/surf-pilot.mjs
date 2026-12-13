@@ -60,7 +60,10 @@ for(const [level,time,hull] of [[0,48,5],[1,35,3],[2,25,2]]) {
   tick(s,{x:e.x-s.boat.x,y:e.y-s.boat.y,dash:true});
   assert.deepEqual([e.mode,s.score,s.hull],["stunned",40,5]);
   for(let i=0;i<25;i++)tick(s,still);
-  assert.equal(s.score,40);
+  // This dash carries the boat through the nearby pearl. Verify that
+  // only the pearl pays out while the same stunned hunter overlaps us.
+  assert.deepEqual([s.rules.stuns,s.rules.pearls,s.score],[1,1,120]);
+  assert.equal(s.rules.cooldown,0);
   assert.equal(e.mode,"stunned");
 }
 console.log("Surf hazard checks passed, including autonomous damage, hull loss and a dash counter");
