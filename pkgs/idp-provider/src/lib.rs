@@ -85,6 +85,7 @@ pub mod heap_queue;
 pub mod hpack_policy;
 pub mod identities;
 pub mod ijson_lint;
+pub mod json_patch;
 pub mod jwks_verify;
 pub mod jws_b64;
 pub mod logql_lint;
