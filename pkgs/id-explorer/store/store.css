@@ -451,8 +451,8 @@ dialog {
   text-decoration: none;
 }
 #android-google {
-  background: #fff;
-  color: #1f1f1f;
+  padding: 4px;
+  color: #9aeacf;
   font:
     500 16px system-ui,
     sans-serif;

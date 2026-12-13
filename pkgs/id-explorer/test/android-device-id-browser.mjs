@@ -139,10 +139,11 @@ try {
   const google=native.locator("#android-google");
   await google.waitFor();
   assert.equal(await google.getAttribute("href"),"/try/store/?native-google=1");
-  assert.equal(await google.innerText(),"Sign in with Google");
+  assert.equal(await google.locator("img").getAttribute("alt"),"Sign in with Google");
+  await native.waitForFunction(()=>document.querySelector("#android-google img")?.naturalWidth===540);
   assert.ok(await google.evaluate(a=>a.getBoundingClientRect().height>=48 && a.getBoundingClientRect().bottom<=innerHeight));
   assert.ok(await native.locator("#modal").evaluate(el=>el.scrollWidth<=el.clientWidth));
-  assert.ok(await native.locator("#device-id:enabled").isVisible() || await native.locator("#device-id").isVisible());
+  await native.locator("#device-id:enabled").waitFor();
   await native.goto(home+"?account=1&pair=1");
   await native.locator("#android-code").waitFor();
   const destination=await native.getAttribute("#android-open","href");
@@ -210,6 +211,29 @@ try {
   assert.deepEqual((await linked(web)).peers,[first.id]);
   assert.deepEqual((await linked(reopened)).peers,[webId]);
   assert.equal((await linked(reopened)).id,first.id);
+  // A signed-in app can choose a different browser login. A dropped
+  // profile read must retry the confirmation, never the consumed grant.
+  await reopened.click("#other-signin");
+  await reopened.click("#android-begin");
+  const request=await reopened.getAttribute("#android-open","href");
+  const pin=await reopened.textContent("#android-code");
+  assert.equal((await linked(reopened)).id,first.id);
+  await web.goto(new URL(request,origin).href);
+  await web.fill("#android-pin",pin);
+  await web.click("#android-approve");
+  await web.getByText("Android connected").waitFor();
+  let finishes=0;
+  reopened.on("request",r=>{
+    if (r.url()===home+"auth" && r.postDataJSON()?.op==="android-finish") finishes++;
+  });
+  await reopened.route(origin+"/try/player/profile",route=>route.abort("internetdisconnected"),{times:1});
+  await reopened.click("#android-finish");
+  await reopened.getByRole("button",{name:"Check signed-in account"}).click();
+  await reopened.locator("#notice").filter({hasText:"Signed in to this app"}).waitFor();
+  assert.equal(finishes,1);
+  assert.equal((await linked(reopened)).id,webId);
+  assert.equal(await reopened.evaluate(async()=>"u-"+await (await import("/try/store/device-id.mjs")).deviceID()),first.id);
+  console.log("Verified non-destructive Android account replacement and confirmation retry");
   await web.goto(home+"?account=1");
   await Promise.all([web.waitForEvent("load"),web.click("#switch-1")]);
   assert.equal((await linked(web)).id,first.id);

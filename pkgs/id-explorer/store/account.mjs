@@ -6,7 +6,13 @@ function googleButton() {
   const link=document.createElement("a");
   link.id="android-google";
   link.href="/try/store/?native-google=1";
-  link.textContent="Sign in with Google";
+  const image=document.createElement("img");
+  image.width=180;
+  image.height=40;
+  image.alt="Sign in with Google";
+  image.src="/try/store/google-android.png";
+  image.onerror=()=>link.textContent=image.alt;
+  link.append(image);
   return link;
 }
 
@@ -28,13 +34,13 @@ async function auth(command) {
   if (!res.ok) throw new Error(value.error || "Could not sign in.");
   return value;
 }
-export function accountDialog({androidApproval="",browser=false}={}) {
+export function accountDialog({androidApproval="",browser=false,switchFrom}={}) {
   const ticket=/^[a-f0-9]{64}$/.test(androidApproval) ? androidApproval : "";
-  proof(undefined,undefined,undefined,ticket);
+  proof(undefined,undefined,undefined,ticket,undefined,switchFrom);
   if (android && browser) document.getElementById("android-begin")?.click();
 }
 
-function proof(step,owner,approval,androidApproval=false,verified) {
+function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
   const modal = document.querySelector("#modal"), box = document.querySelector("#form");
   box.innerHTML = '<h2>Sign in to publish</h2><p>Keep your publisher ID by signing in with the same passkey on your next visit.</p>'+
     '<div class="actions"><button id="login" class="primary">Use a passkey</button><button id="register">Create a publisher ID</button></div>'+
@@ -115,8 +121,8 @@ function proof(step,owner,approval,androidApproval=false,verified) {
       begin.className = picker ? "" : "primary";
       begin.id = "android-begin";
       begin.onclick = run(async ()=>{
-        const request = await auth({op:"android-start"});
-        if (begin.isConnected && modal.open) pair(request);
+        const request = await auth({op:"android-start",owner:switchFrom});
+        if (begin.isConnected && modal.open) pair(request,undefined,switchFrom);
       });
       choices.append(begin);
     }
@@ -144,8 +150,10 @@ function proof(step,owner,approval,androidApproval=false,verified) {
         else note.remove();
         return;
       }
-      device.textContent=(step ? "Confirm" : "Sign in")+" with device ID · "+id.slice(-8);
-      note.textContent="Your device ID keeps private saves while signed out. Anyone using this profile can use it. "+
+      device.textContent=androidApproval ? "Use this browser’s ID · "+id.slice(-8)
+        : (step ? "Confirm" : "Sign in")+" with device ID · "+id.slice(-8);
+      note.textContent=androidApproval ? "This browser has its own ID, separate from your Android device ID." :
+        "Your device ID keeps private saves while signed out. Anyone using this profile can use it. "+
         "Clearing the app or browser data can permanently remove access. Link a second ID for recovery.";
       device.disabled=false;
       device.onclick=run(async ()=>{
@@ -243,16 +251,16 @@ function review(owner,{peer,approval}) {
   button("cancel-link","Cancel",()=>manageIDs(owner));
 }
 
-export async function manageIDs(owner) {
-  const {add,button,error} = panel("Linked IDs");
-  add("p",android ? "Signed in to this app" : "Active ID");
+export async function manageIDs(owner,connected=false) {
+  const {add,button,error} = panel(connected ? "Signed in to Launchpad" : "Linked IDs");
+  add("p",connected ? "Use Close to return to your app. Your active ID is" : android ? "Signed in to this app" : "Active ID");
   add("code",owner);
   try {
     const {root,peers} = await auth({op:"ids",owner});
     if (!error.isConnected) return;
     if (android) {
       if (picker) add("div","").append(googleButton());
-      button("other-signin",picker ? "More sign-in options" : "Sign in with Google or another ID",()=>accountDialog());
+      button("other-signin",picker ? "More sign-in options" : "Sign in with Google or another ID",()=>accountDialog({switchFrom:owner}));
       add("p","Signing in changes the active account. Link IDs to access both sets of saves from either account.");
     } else add("p","Switch IDs to open each ID’s private saves and library. Switching changes who you post as across tabs. Signing out keeps your device ID.");
     if (owner===root) {
@@ -302,7 +310,7 @@ export async function manageIDs(owner) {
 
 // Keep the verifier in the originating WebView closure. Neither browser
 // credentials nor publisher cookies cross an intent or a JavaScript bridge.
-function pair({ticket,verifier,code},linking) {
+function pair({ticket,verifier,code},linking,switchFrom) {
   const {add,button,error}=panel(linking ? "Link your device ID" : "Connect this Android app");
   if (linking) {
     add("p","Link only to your own Google, passkey or browser account. You’ll review both IDs before linking.");
@@ -317,15 +325,21 @@ function pair({ticket,verifier,code},linking) {
   link.id="android-open";
   add("p","After approving, close the tab to return here. If the code expires, go back and request another.");
   const modal=document.querySelector("#modal");
-  let busy=false;
+  let busy=false,connected;
   async function check(manual) {
     if (busy || !pin.isConnected || !modal.open) return;
     busy=back.disabled=true;
     try {
+      if (connected) return await signedIn(connected);
       const result=await auth({op:linking ? "android-link-poll" : "android-finish",
         owner:linking?.owner,response:{verifier}});
       if (!pin.isConnected || !modal.open) return;
-      if (result.id) { stop();await signedIn(result.id); }
+      if (result.id) {
+        stop();
+        connected=result.id;
+        done.textContent="Check signed-in account";
+        await signedIn(connected);
+      }
       else if (linking && result.challenge) {
         stop();
         reviewDeviceLink(linking,verifier,result);
@@ -339,12 +353,13 @@ function pair({ticket,verifier,code},linking) {
     window.removeEventListener("focus",resume);
     modal.removeEventListener("close",stop);
   }
-  button("android-finish",linking ? "Review link" : "I approved this app",()=>check(true));
+  const done=button("android-finish",linking ? "Review link" : "I approved this app",()=>check(true));
   const back=button("android-back",linking ? "Back to Linked IDs" : "Back to sign-in options",()=>{
     if (busy) return;
     stop();
     if (linking) return manageIDs(linking.owner);
-    accountDialog();
+    if (connected) return location.replace("/try/store/?account=1");
+    accountDialog({switchFrom});
   });
   document.addEventListener("visibilitychange",resume);
   window.addEventListener("focus",resume);
