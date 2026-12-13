@@ -1,11 +1,13 @@
 """Exercise the staged artifact readback command with synthetic local files."""
 import hashlib
+import importlib.util
 import json
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 SCRIPT = pathlib.Path(__file__).with_name("verify-release-artifacts.py")
 
@@ -64,6 +66,53 @@ class VerifyReleaseArtifactsTest(unittest.TestCase):
                          hashlib.sha256(compact).hexdigest())
         self.assertNotEqual(json.loads(rebuilt.stdout)["manifest_sha256"],
                             receipt["manifest_sha256"])
+
+    def test_symlink_artifact_is_not_followed(self):
+        target = self.directory / "symlink-target"
+        target.write_bytes(b"guest")
+        self.module.unlink()
+        self.module.symlink_to(target)
+        result = self.call("--receipt")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("regular local files", result.stderr)
+
+    def test_swap_after_check_cannot_be_followed(self):
+        spec = importlib.util.spec_from_file_location("verify_release_artifacts", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        target = self.directory / "swap-target"
+        target.write_bytes(b"evil-bytes")
+        swapped = []
+        original_lstat = pathlib.Path.lstat
+        original_open = pathlib.Path.open
+
+        def swap():
+            if not swapped:
+                swapped.append(True)
+                self.module.unlink()
+                self.module.symlink_to(target)
+
+        def lstat_and_swap(path, *args, **kwargs):
+            result = original_lstat(path, *args, **kwargs)
+            swap()
+            return result
+
+        def open_and_swap(path, *args, **kwargs):
+            swap()
+            return original_open(path, *args, **kwargs)
+
+        refused = False
+        data = None
+        with unittest.mock.patch.object(pathlib.Path, "lstat", lstat_and_swap), \
+                unittest.mock.patch.object(pathlib.Path, "open", open_and_swap):
+            try:
+                with module.open_regular(self.module) as stream:
+                    data = stream.read()
+            except (OSError, ValueError):
+                refused = True
+        self.assertTrue(refused or data == b"guest")
+        self.assertNotEqual(data, b"evil-bytes")
 
     def test_refused_artifact_has_no_receipt(self):
         self.dependency.write_bytes(b"changed")
