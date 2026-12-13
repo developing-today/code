@@ -107,7 +107,7 @@ export function createReadPool({
         controller.abort();
       },job.timeout);
       const value = await job.read(controller.signal);
-      if (timedOut) throw new Error("Background read timed out");
+      if (timedOut) throw controller.signal.reason;
       if (!controller.signal.aborted) {
         job.failures = 0;
         job.notBefore = 0;
@@ -121,7 +121,8 @@ export function createReadPool({
         const backoff = Math.min(Math.max(5*minute,job.interval),job.interval*2**job.failures);
         const hint = Number.isFinite(error?.retryAfterMs) ? Math.min(error.retryAfterMs,maxWait) : 0;
         job.notBefore = now()+Math.max(hint,backoff)+jitter(Math.min(5000,backoff/4));
-        try { job.onError?.(error); } catch (e) { console.error(e); }
+        const reason = timedOut ? new Error("Background read timed out") : error;
+        try { job.onError?.(reason); } catch (e) { console.error(e); }
       }
     } finally {
       if (watchdog !== undefined) clear(watchdog);
@@ -178,6 +179,13 @@ export function createReadPool({
   }
   const stats = () => ({...totals,running,paused,watching:jobs.size,queued:queue.size()});
   return {watch,pause,stats};
+}
+
+// Proxies may return HTML, an empty body or JSON null during overload.
+// Preserve status and retry hints on failures. Malformed successes still fail.
+export async function readJson(response) {
+  if (response.ok) return response.json();
+  return (await response.json().catch(()=>null)) ?? {};
 }
 
 // Lazy so importing a portable bundle in a non-browser host has no effects.

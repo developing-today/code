@@ -1,7 +1,7 @@
 // Public Launchpad injects this module only into its hosted apps. The room
 // lives outside the guest app. Its dedicated composer is the only write path.
 // App commands, local files, records and explicit peer targets never enter it.
-import { retryAfter, watchReads } from "./refresh.mjs";
+import { readJson, retryAfter, watchReads } from "./refresh.mjs";
 import { roomDrafts } from "./drafts.mjs";
 import { followTools, objectTools, startFollowing } from "./follow.mjs";
 import { groupPanel } from "./circles.mjs";
@@ -65,7 +65,7 @@ async function roomRequest(guard, signal, room, filters, post) {
     ...(post ? {method:"POST",headers:{"Content-Type":"application/json","X-ID-Viewer":post.viewer},body:JSON.stringify(post)} : {}),
     signal, cache:"no-store", redirect:"error", credentials:"same-origin", referrerPolicy:"no-referrer",
   });
-  const data = await response.json();
+  const data = await readJson(response);
   signal.throwIfAborted();
   if (!response.ok) {
     const error = new Error(data.error || "Unable to reach the public room.");
@@ -320,11 +320,12 @@ function mount(room,embed) {
 
   // Only a public event can be quoted. Neither attribution nor preview text
   // comes from the URL. A broken destination never falls back to the lobby.
-  async function resolveContext() {
+  async function resolveContext(reader = signal) {
     if (contextError) throw new Error(contextError);
     if (contextLoaded) return;
     if (quote || (target && graphId.test(target))) {
-      const source = await request(room,{id:quote || target});
+      const source = await roomRequest(guard,reader,room,{id:quote || target});
+      reader.throwIfAborted();
       if (quote) {
         if (!source.room) throw new Error("Only published posts can be quoted.");
         quotation.replaceChildren(element("strong","Quoting a public post"),
@@ -582,21 +583,25 @@ function mount(room,embed) {
       for (const control of parent.querySelectorAll("button,input")) control.disabled = value;
   }
 
-  let poll, updates;
+  let poll, updates, readError, needsPage = false;
   async function load(before, publish = false, readSignal) {
     if (busy || signal.aborted) return;
-    const incremental = !!readSignal;
-    if (!incremental) updates?.defer();
+    const automatic = !!readSignal;
+    const incremental = automatic && !needsPage;
+    if (!automatic) {
+      updates?.defer();
+      needsPage = false;
+    }
     const cursor = incremental && list.firstElementChild?.dataset.seq;
     if (incremental && (poll || !contextLoaded)) return;
     // Polls may never consume a tap on Send or replace a newer response.
-    const ticket = incremental ? Symbol() : null;
+    const ticket = automatic ? Symbol() : null;
     poll = ticket;
-    if (!incremental) lock(true);
+    if (!automatic) lock(true);
     let posted = false;
     try {
       if (thread !== null && !graphId.test(thread)) throw new Error("Invalid post link. Return to the room to browse.");
-      await resolveContext();
+      await resolveContext(readSignal);
       if (publish) {
         const text = postText(forum ? "forum" : room,title.value,input.value,replyTo);
         if (needsImage) {
@@ -650,7 +655,10 @@ function mount(room,embed) {
       if (cursor) filters.after = cursor;
       if (readSignal?.aborted) return;
       const page = await roomRequest(guard,readSignal ?? signal,room,filters);
-      if (incremental && (ticket !== poll || readSignal.aborted || !canFollow())) return;
+      if (automatic && (ticket !== poll || readSignal.aborted || !canRead() || (incremental && needsPage))) return;
+      needsPage = false;
+      if (readError && status.textContent === readError) status.textContent = "";
+      readError = undefined;
       // A different tab can change the account between two room reads.
       // Drop both the active composer and drafts parked under other replies
       // before making the refreshed room interactive again.
@@ -701,7 +709,7 @@ function mount(room,embed) {
       status.textContent = notice || (posted ? "Posted publicly." : list.children.length ? "" :
         viewer ? "No posts yet. Start the conversation." : "No posts yet.");
     } catch (error) {
-      if (incremental) throw error;
+      if (automatic) throw error;
       if (error.accountChanged) {
         forgetAccount();
         viewer=null;
@@ -711,7 +719,7 @@ function mount(room,embed) {
       } else if (pending) describeDraft("Delivery unconfirmed. Send again to retry.");
       status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") + error.message;
     } finally {
-      if (!incremental) lock(false);
+      if (!automatic) lock(false);
       else if (ticket === poll) poll = null;
     }
   }
@@ -719,8 +727,16 @@ function mount(room,embed) {
     event.preventDefault();
     if (viewer && !composer.hidden) load(undefined, true);
   };
-  panel.ontoggle = () => { if (panel.open) load(); else updates?.defer(); };
-  panel.open = !!embed || primary || room === "chat" || room === "forum";
+  // The native toggle event also fires when the script opens a panel.
+  // Queue automatic mounts together. A later click is an explicit action.
+  const opening = !!embed || primary || room === "chat" || room === "forum";
+  let initialToggle = opening;
+  panel.ontoggle = () => {
+    if (!panel.open) updates.defer();
+    else if (!initialToggle) load();
+    initialToggle = false;
+  };
+  needsPage = panel.open = opening;
   // Refresh the session on return from Launchpad sign-in in another tab.
   let signingIn = false;
   login.onclick = () => { signingIn = true; };
@@ -735,30 +751,29 @@ function mount(room,embed) {
   // Recheck the publisher when coming back to an unfinished message.
   // A page restored by the browser must not flash the previous user's text.
   const concealDraft = () => {
-    if (viewer && (input.value || title.value || extra.dirty || needsImage)) composer.hidden=true;
+    if (viewer && (input.value || title.value || extra.dirty || needsImage)) {
+      composer.hidden = true;
+      needsPage = true;
+    }
   };
   window.addEventListener("pagehide",concealDraft,{signal});
   window.addEventListener("pageshow",event=>{
-    if (event.persisted && panel.open) load();
+    if (event.persisted && panel.open) needsPage = true;
   },{signal});
-  document.addEventListener("visibilitychange",()=>{
-    if (document.hidden) concealDraft();
-    else if (!busy && viewer && panel.open && composer.hidden) load();
-  },{signal});
+  document.addEventListener("visibilitychange",()=>{ if (document.hidden) concealDraft(); },{signal});
   // Only follow an active chat at the latest page. Never interrupt composition,
   // a selected reply, retries or someone reading the history.
-  function canFollow() {
-    return !busy && !signal.aborted && contextLoaded && thread === null && panel.open &&
-      !document.hidden && guard() && !root.activeElement && !browsingHistory && !replyTo &&
-      !pending && !input.value && !title.value && !extra.dirty && list.scrollTop === 0;
+  function canRead() {
+    if (busy || signal.aborted || !panel.open || document.hidden || !guard() || host.closest("[hidden]")) return false;
+    return needsPage || (!forum && (room === "chat" || primary || !!embed) &&
+      contextLoaded && thread === null && !root.activeElement && !browsingHistory && !replyTo &&
+      !pending && !input.value && !title.value && !extra.dirty && list.scrollTop === 0);
   }
-  if (!forum && (room === "chat" || primary || embed)) {
-    updates = watchReads({
-      interval:30000, signal, enabled:canFollow,
-      read:reader=>load(null,false,reader),
-      onError:error=>{ if (canFollow()) status.textContent = error.message; },
-    });
-  }
+  updates = watchReads({
+    interval:30000, immediate:opening, signal, enabled:canRead,
+    read:reader=>load(null,false,reader),
+    onError:error=>{ if (canRead()) status.textContent = readError = error.message; },
+  });
 }
 
 // Importing this module from an embedded app never mounts a second room.

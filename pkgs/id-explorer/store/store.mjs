@@ -1205,7 +1205,7 @@ async function start() {
     openDirectory(params.get("category") || "",params.get("q") || "");
   }
   // Refresh counters in place. Discard reads overtaken by a user action.
-  let resume = false;
+  let resume = false, readError;
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) resume = true; });
   updates = watchReads({
     interval:60000,
@@ -1213,6 +1213,8 @@ async function start() {
     read:async signal=>({generation,x:selected(),snapshot:await api(undefined,signal)}),
     apply({generation:request,x,snapshot}) {
       if (request !== generation) return;
+      if (readError && $("#notice").textContent === readError) $("#notice").textContent = "";
+      readError = undefined;
       if (snapshot.actor.id !== data.actor.id || snapshot.actor.admin !== data.actor.admin) return location.reload();
       const revisions = catalog => catalog.listings
         .filter(item=>pins.has(item.id) || data.following.includes(item.namespace))
@@ -1235,7 +1237,9 @@ async function start() {
         $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));
       }
     },
-    onError(error) { if (!$("dialog[open]")) report(error); },
+    onError(error) {
+      if (!$("dialog[open]")) { readError = error.message; report(error); }
+    },
   });
 }
 start().catch(e=>report(new Error("Could not load Launchpad. Reload after signing in. "+e.message)));

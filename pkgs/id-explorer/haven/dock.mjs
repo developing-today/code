@@ -1,4 +1,4 @@
-import { retryAfter, watchReads } from "../community/refresh.mjs";
+import { readJson, retryAfter, watchReads } from "../community/refresh.mjs";
 import { dockNumber, lastDock } from "./address.mjs";
 import { accountDialog, signOut } from "./account.mjs";
 import { drawScene } from "./scene.mjs";
@@ -99,7 +99,11 @@ export function setupDock(pets,goods) {
     }
     if (social) open();
   }
-  let fetching=false, updates;
+  let fetching=false, updates, readError;
+  function recovered() {
+    if (readError && $("status").textContent===readError) message("");
+    readError=undefined;
+  }
   async function request(action,readSignal) {
     const passive = !!readSignal;
     if (busy || (passive && fetching)) return;
@@ -124,10 +128,11 @@ export function setupDock(pets,goods) {
       if (ticket!==seq || readSignal?.aborted) return;
       if (!action && res.status===304 && tag && frame) {
         refreshAt=Date.now();
+        recovered();
         if (!passive) message("");
         return;
       }
-      let data=await res.json();
+      let data=await readJson(res);
       if (ticket!==seq || readSignal?.aborted) return;
       if (!res.ok) {
         if (passive) throw Object.assign(new Error(data.error || "The dock is unavailable."),{retryAfterMs:retryAfter(res)});
@@ -159,6 +164,7 @@ export function setupDock(pets,goods) {
         frame.signedIn!==data.signedIn || frame.me?.energy!==data.me?.energy ||
         frame.members.some((p,i)=>p.recent!==data.members[i]?.recent);
       frame=data;
+      recovered();
       if (changed || !passive) render();
       if (!passive) message(action ? "Dock updated." : "");
     } catch (error) {
@@ -344,6 +350,6 @@ export function setupDock(pets,goods) {
     enabled:()=>!busy && !fetching && !$("dock").hidden && Date.now()-lastUse<300000 &&
       Date.now()-refreshAt>14000 && !$("modal").open,
     read:signal=>request(null,signal),
-    onError:()=>message("Can’t reach the dock. Refresh to check the latest changes."),
+    onError:()=>message(readError="Can’t reach the dock. Reconnecting…"),
   });
 }

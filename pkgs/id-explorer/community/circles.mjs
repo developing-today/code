@@ -1,6 +1,6 @@
 // This panel has its own account-bound composer. No public-room drafts,
 // browsing history, guest app state or graph posts enter its request body.
-import { retryAfter, watchReads } from "./refresh.mjs";
+import { readJson, retryAfter, watchReads } from "./refresh.mjs";
 import { hasOverride } from "./target.mjs";
 
 function el(tag, text, attributes = {}) {
@@ -116,7 +116,7 @@ export function groupPanel() {
       ...(command && {method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({...command,viewer})}),
     });
-    const data = await response.json();
+    const data = await readJson(response);
     signal.throwIfAborted();
     if (!response.ok) throw Object.assign(new Error(data.error || "Group unavailable."),{status:response.status,retryAfterMs:retryAfter(response)});
     if (!command && !data.viewer) throw Object.assign(new Error("Sign in to see groups."),{status:401});
@@ -128,6 +128,7 @@ export function groupPanel() {
 
   // One request sequence at a time. Closing or losing access discards
   // everything, including retry nonces and drafts for inactive threads.
+  let readError;
   async function run(label, task, background = false) {
     // Explicit actions supersede a pending refresh immediately.
     if (!background) updates.defer();
@@ -150,14 +151,17 @@ export function groupPanel() {
     let saved;
     try {
       const result = await task(signal, notice => { saved = notice; });
-      if (!signal.aborted && !background) status.textContent = result || "";
+      if (signal.aborted) return;
+      if (!background) status.textContent = result || "";
+      else if (readError && status.textContent === readError) status.textContent = "";
+      readError = undefined;
     } catch (error) {
       if (signal.aborted) return;
       if (saved || [401,403,404,409].includes(error.status) || body.hidden) reset();
       status.textContent = (saved ? saved+" " : "") + error.message;
       login.hidden = error.status !== 401;
       if (!body.childElementCount) body.append(button("Reload groups",()=>load()));
-      if (background) throw error;
+      if (background) { readError = status.textContent; throw error; }
     } finally {
       if (controller?.signal === signal) {
         controller = poll = undefined;
