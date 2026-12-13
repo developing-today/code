@@ -379,6 +379,13 @@ pub fn report_json(rows: &[LedgerRow], from: &str, through: &str) -> Value {
     })
 }
 
+/// One-line rolling share for the morning readout and stewardship log.
+/// The range ends on `through`, even when that day has no terminal rows.
+pub fn summary_line(rows: &[LedgerRow], through: &str) -> String {
+    let _ = (rows, through);
+    String::new()
+}
+
 fn in_window(end: &str, date: &str) -> bool {
     match (day_number(end), day_number(date)) {
         (Some(e), Some(d)) => d <= e && e - d < WINDOW_DAYS,
@@ -415,6 +422,41 @@ mod tests {
 
     fn direct(queue: &str, date: &str) -> LedgerRow {
         LedgerRow::executed(queue, date, ExecutedLane::Direct)
+    }
+
+    // Oracle: hand-computed 7-day window, ending on the requested date;
+    // older rows are excluded and excluded rows stay visible beside share.
+    #[test]
+    fn lane_share_summary_line_reports_current_window_and_no_data() {
+        let rows = vec![
+            oc("code", "2026-10-29"), // outside the 7-day window
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            LedgerRow::excluded("code", "2026-11-04", "terminal-cancelled"),
+        ];
+        assert_eq!(
+            summary_line(&rows, "2026-11-04"),
+            "Lane share (7d through 2026-11-04): 36.4% (4 opencode / 7 direct executed; 1 excluded)"
+        );
+
+        let no_executions = vec![LedgerRow::excluded(
+            "code",
+            "2026-11-04",
+            "terminal-cancelled",
+        )];
+        assert_eq!(
+            summary_line(&no_executions, "2026-11-04"),
+            "Lane share (7d through 2026-11-04): unmeasured (0 opencode / 0 direct executed; 1 excluded)"
+        );
     }
 
     // Oracle: the reconciliation invariant — opencode + direct +
