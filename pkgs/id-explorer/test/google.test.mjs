@@ -69,6 +69,26 @@ test("Google sign-in requires a web client ID and a signed, current nonce for th
   assert.equal(await verify(await token({iss:"accounts.google.com",azp:clientId,email:"different@example.com"})),"subject-A");
   assert.equal(await verify(await token({aud:[clientId],azp:clientId})),"subject-A");
   assert.equal(await verify(await token({sub:"subject-B"})),"subject-B");
+  const androidId = "123456789-android.apps.googleusercontent.com";
+  const native = await token({azp:androidId});
+  await assert.rejects(verify(native));
+  assert.equal(await verifyGoogle(native,clientId,nonce,androidId),"subject-A");
+  await assert.rejects(verifyGoogle(native,clientId,nonce,clientId));
+  await assert.rejects(verifyGoogle(native,clientId,nonce+"x",androidId));
+  await assert.rejects(verifyGoogle(await token({aud:androidId,azp:androidId}),clientId,nonce,androidId));
+  await assert.rejects(verifyGoogle(await token({azp:null}),clientId,nonce,null));
+  const androidAccounts=new PublisherAccounts(storage,clientId,androidId);
+  const send=async command=>{
+    const body=JSON.stringify(command);
+    return androidAccounts.handle(new Request(origin+"/try/store/auth",{method:"POST",body,
+      headers:{origin,"content-type":"application/json","content-length":String(Buffer.byteLength(body))}}));
+  };
+  const challenge=await (await send({op:"google"})).json();
+  const response={id:await token({azp:androidId,nonce:challenge.options.nonce})};
+  const signed=await send({op:"finish",ticket:challenge.ticket,response});
+  assert.equal((await signed.json()).id,publisher);
+  assert.match(signed.headers.get("set-cookie"),/^__Host-launchpad=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800$/);
+  assert.equal((await send({op:"finish",ticket:challenge.ticket,response})).status,401);
   await assert.rejects(verifyGoogle(good,clientId,nonce+"x"));
   await assert.rejects(verifyGoogle(good,"",nonce));
   await assert.rejects(verifyGoogle(good,clientId,""));
