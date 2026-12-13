@@ -8,6 +8,27 @@ const format = "id.player-save/v1";
 const utf8 = new TextEncoder();
 export const maxBytes = 512 * 1024;
 
+const fields = new Set(["state", "player", "seats", "opponent", "seed", "order"]);
+export function validProgress(app, text) {
+  if (typeof text !== "string" || text.length > maxBytes || utf8.encode(text).length > maxBytes) return false;
+  let data;
+  try { data = JSON.parse(text); } catch { return false; }
+  // The guest validates its own snapshot on restore. Midway games also
+  // produce non-JSON replay strings and pipe-delimited world snapshots.
+  if (typeof data?.state !== "string" || !data.state || data.state === "{}" ||
+      Object.keys(data).some(key => !fields.has(key))) return false;
+  const { player, seats, opponent, seed, order } = data;
+  const limit = app === "territory" ? 8 : 4;
+  const seat = n => Number.isInteger(n) && n >= 1 && n <= limit;
+  return (player === undefined || seat(player)) &&
+    (seats === undefined || (Array.isArray(seats) && seats.length <= limit &&
+      seats.every(seat) && new Set(seats).size === seats.length)) &&
+    (opponent === undefined || ["shared", "easy", "tactical"].includes(opponent)) &&
+    (seed === undefined || (typeof seed === "string" && /^\d{1,16}$/.test(seed))) &&
+    (order === undefined || (Array.isArray(order) && order.length === 4 &&
+      order.every(n => Number.isInteger(n) && n >= 0 && n < 4) && new Set(order).size === 4));
+}
+
 export class SaveError extends Error {}
 
 function bounded(text) {

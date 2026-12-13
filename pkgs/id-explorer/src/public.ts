@@ -1,5 +1,6 @@
 import { path as reachPath, routeReach, serveReach } from "./reach.mjs";
 import { routeHaven, serveHaven } from "./haven.mjs";
+import { progressPath, progressInternal, routeProgress, serveProgress } from "./progress.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
@@ -68,6 +69,10 @@ export class PublicLaunchpad {
     if (path === "/try/community/circles")
       return circleResponse(request, this.state.storage, await this.accounts.actor(request),
         (id: string) => this.admitGraph("circles:" + id));
+    if (path === progressInternal)
+      return serveProgress(this.state, this.env.STORE, request, () => this.admitGraph("progress"));
+    if (path === progressPath)
+      return routeProgress(request, this.env.STORE, await this.accounts.actor(request));
     if (path === "/try/player/profile") {
       const actor = await this.accounts.actor(request);
       return Response.json({id:actor.guest ? null : actor.id}, {headers:{"cache-control":"private, no-store"}});
@@ -130,7 +135,7 @@ export default {
       return routeHaven(request, env.STORE, null);
     if (url.pathname === "/try/realms/api" && !request.headers.has("cookie"))
       return routeRealm(request, env.STORE, null);
-    if (["/try/community/circles", "/try/haven/api", "/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
+    if ([progressPath, "/try/community/circles", "/try/haven/api", "/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
