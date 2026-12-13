@@ -176,6 +176,19 @@ async function fetchJson(url) {
   return { ...fallback, access: "browser-user-agent-fallback", initialStatus: initial.status };
 }
 
+// Use the same read and validation rules before and after publication.
+function requireVersion(response) {
+  const sha = response.value?.version;
+  if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) {
+    throw new TypeError("deployed /version response has no complete Git SHA");
+  }
+  return sha;
+}
+
+export async function readLaunchpadVersion(read = fetchJson) {
+  return requireVersion(await read("https://id-launchpad.developing-today.workers.dev/version"));
+}
+
 function readArray(file, label) {
   const value = JSON.parse(fs.readFileSync(file, "utf8"));
   if (!Array.isArray(value)) throw new TypeError(`${label} must contain a JSON array`);
@@ -191,10 +204,7 @@ export async function runCensus(options, { fetchJsonImpl = fetchJson, cwd = proc
     fetchJsonImpl(options.versionUrl),
     fetchJsonImpl(options.catalogUrl),
   ]);
-  const deployedSha = versionResponse.value?.version;
-  if (typeof deployedSha !== "string" || !/^[0-9a-f]{40}$/.test(deployedSha)) {
-    throw new TypeError("deployed /version response has no complete Git SHA");
-  }
+  const deployedSha = requireVersion(versionResponse);
   const report = compareReleaseCensus({
     candidateSha: options.candidateSha,
     deployedSha,

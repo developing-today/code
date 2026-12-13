@@ -102,6 +102,22 @@ export async function checkPair(page,base) {
         await key(guest,first);
         await key(host,first);
         assert.equal(await state(host),finished);
+        if (!boxes) {
+          // Restoring the finished round must not reopen it for another
+          // move. Both guests still agree on the result before a rematch.
+          await guest.tap("#pair-leave");
+          await host.waitForSelector("#pair-resume-local:visible");
+          await host.tap("#pair-resume-local");
+          await host.waitForSelector("#pair-url:visible");
+          await guest.goto(await host.inputValue("#pair-url"));
+          await guest.tap("#pair-join");
+          await guest.waitForSelector("body[data-paired=guest]");
+          await host.waitForSelector("body[data-paired=host]");
+          await agree(host,guest);
+          assert.equal(await state(host),finished);
+          assert.match(await host.textContent("#pair-note"),/Round restored.*You won!/);
+          assert.match(await guest.textContent("#pair-note"),/Round restored.*Your friend won/);
+        }
         await host.tap("#restart");
         await agree(host,guest);
         assert.equal(JSON.parse(await state(guest))[field],0);

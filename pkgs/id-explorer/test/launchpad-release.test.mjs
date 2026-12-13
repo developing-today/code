@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { compareReleaseCensus, parseArgs, runCensus } from "../release-census.mjs";
@@ -13,6 +13,103 @@ const publicWorker = readFileSync(
   new URL("../src/public.ts", import.meta.url),
   "utf8",
 );
+
+const publisher = workflow.split("\n  publish:\n")[1].split("\n  deploy:\n")[0];
+const stepShell = name => publisher.split("\n      - name: ")
+  .find(step => step.startsWith(name + "\n")).split("\n        run: |\n")[1];
+
+test("oracle: build output, ancestry check, publish and census stay in the same order", () => {
+  const build = workflow.split("\n  apps:\n")[1].split("\n  publish:\n")[0];
+  assert.match(build, /name: id-browser-apps\n          path: pkgs\/id-explorer\/built/);
+  assert.doesNotMatch(build, /concurrency:|wrangler\.launchpad/);
+  assert.match(publisher, /needs: apps/);
+  assert.match(publisher, /concurrency:\n      group: id-launchpad-public-publisher\n      cancel-in-progress: false\n      queue: max/);
+  assert.match(publisher, /name: id-browser-apps\n          path: pkgs\/id-explorer\/built/);
+  assert.match(publisher, /id: order\n        if: env\.CLOUDFLARE_ACCOUNT_ID != ''/);
+  assert.ok(publisher.indexOf("id: order") < publisher.indexOf("id: launchpad"));
+  assert.match(workflow, /needs: \[image, apps, publish\]\n    if: .*needs\.publish\.outputs\.released == 'true'/);
+});
+
+test("oracle: the publisher refuses any missing or empty game and peer asset", () => {
+  const dir = mkdtempSync(tmpdir() + "/launchpad-assets-");
+  try {
+    const shell = 'python3() { [[ "$*" == "catalog.py --write" ]]; }\n' +
+      stepShell("Require the tested Launchpad assets");
+    const paths = ["player/catalog.json", "realms/realm.wasm", "garden/rules.wasm",
+      ...["worker.mjs", "relays.mjs", "web.mjs", "web.wasm"].map(file => "player/club/iroh-" + file)];
+    const run = () => spawnSync("bash", ["-c", shell], {cwd: dir}).status;
+    for (const path of paths) {
+      const file = dir + "/built/try/" + path;
+      mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
+      writeFileSync(file, "fixture");
+    }
+    assert.equal(run(), 0);
+    for (const path of paths) {
+      const file = dir + "/built/try/" + path;
+      writeFileSync(file, "");
+      assert.equal(run(), 1, path);
+      rmSync(file);
+      assert.equal(run(), 1, path);
+      writeFileSync(file, "fixture");
+    }
+  } finally {
+    rmSync(dir, {recursive:true, force:true});
+  }
+});
+
+test("oracle: in either completion order only descendants replace a live automatic release", () => {
+  const dir = mkdtempSync(tmpdir() + "/launchpad-order-");
+  // Run the workflow's actual gate and version reader, with no network or credentials.
+  const shell = [
+    'node() {',
+    '  [[ "$1" == --input-type=module && "$2" == -e ]] || return 80',
+    '  command node "$1" "$2" "$STUB_FETCH $3"',
+    '}',
+    'gh() {',
+    '  [[ "$*" == "api repos/owner/repo/compare/$LIVE...$GITHUB_SHA?per_page=1 --jq .status" ]] || return 81',
+    '  [[ "$RELATION" != unavailable ]] || return 82',
+    '  echo "$RELATION"',
+    '}',
+    stepShell("Check release order inside the publisher lock"),
+  ].join("\n");
+  const output = dir + "/out";
+  function decide(live, candidate, relation, event = "push") {
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-c", shell], {
+      cwd: new URL("..", import.meta.url),
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: dir + "/summary",
+        GITHUB_EVENT_NAME: event, GITHUB_REPOSITORY: "owner/repo", GITHUB_SHA: candidate,
+        LIVE: live, RELATION: relation,
+        STUB_FETCH: 'globalThis.fetch = async url => { if (url !== "https://id-launchpad.developing-today.workers.dev/version" || process.env.LIVE === "offline") throw Error("unavailable"); return Response.json({version:process.env.LIVE}); };',
+      },
+    });
+    const decision = readFileSync(output, "utf8").trim();
+    if (result.status !== 0) {
+      assert.equal(decision, "");
+      return "blocked";
+    }
+    return decision;
+  }
+  try {
+    const [base, a, b] = ["0", "a", "b"].map(c => c.repeat(40));
+    // A later unrelated push to main must not disqualify either candidate.
+    assert.equal(decide(base, a, "ahead"), "publish=true");
+    assert.equal(decide(a, b, "ahead"), "publish=true");
+    assert.equal(decide(base, b, "ahead"), "publish=true");
+    assert.equal(decide(b, a, "behind"), "publish=false");
+    assert.equal(decide(b, b, "unavailable"), "publish=true");
+    for (const relation of ["unavailable", "diverged", "", "unexpected"])
+      assert.equal(decide(b, a, relation), "blocked");
+    for (const invalid of ["offline", "", "abc", a + "/bad"])
+      assert.equal(decide(invalid, b, "ahead"), "blocked");
+    assert.equal(decide(b, a, "ahead", "pull_request"), "blocked");
+    assert.equal(decide("offline", a, "unavailable", "workflow_dispatch"), "publish=true");
+  } finally {
+    rmSync(dir, {recursive:true, force:true});
+  }
+});
 
 function launchpadReleaseStep() {
   const name = "      - name: Enable the community store and private package storage\n";
@@ -37,12 +134,11 @@ test("oracle: Launchpad /version reports the complete source commit SHA", () => 
 });
 
 test("oracle: only a successful public publish triggers the census, in the very next step", () => {
-  const apps = workflow.split("\n  apps:\n")[1].split("\n  deploy:\n")[0];
-  const steps = apps.split("\n      - name: ");
+  const steps = publisher.split("\n      - name: ");
   const publish = steps.findIndex((step) => step.includes("deploy -c wrangler.launchpad.jsonc"));
-  assert.ok(publish > 0, "the apps job publishes Launchpad");
+  assert.ok(publish > 0, "the serialized job publishes Launchpad");
   assert.match(steps[publish], /^        id: launchpad$/m);
-  assert.match(steps[publish], /^        if: env\.CLOUDFLARE_ACCOUNT_ID != ''$/m);
+  assert.match(steps[publish], /^        if: steps\.order\.outputs\.publish == 'true'$/m);
   const verify = steps[publish + 1];
   assert.match(verify, /^        if: steps\.launchpad\.outcome == 'success'$/m);
   assert.match(verify, /^        working-directory: pkgs\/id-explorer$/m);
