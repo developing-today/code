@@ -74,6 +74,7 @@ pub mod factors;
 pub mod flow;
 pub mod identities;
 pub mod merge;
+pub mod openmetrics;
 pub mod passkeys;
 pub mod prom_lint;
 pub mod ratelimit;
