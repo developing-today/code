@@ -1092,6 +1092,21 @@ impl std::fmt::Debug for HibernatedWorld {
     }
 }
 
+impl HibernatedWorld {
+    /// Current guest snapshot size, for bounded-memory accounting.
+    pub fn snapshot_bytes(&self) -> usize {
+        self.snapshot.len()
+    }
+
+    /// Rebuild this guest in a fresh pooled slot and restore its state.
+    pub fn wake(self) -> std::result::Result<WorldInstance, HibernationWakeFailure> {
+        Err(HibernationWakeFailure {
+            hibernated: self,
+            reason: "pooled wake is not implemented".to_owned(),
+        })
+    }
+}
+
 /// A failed wake retains the snapshot payload so the caller can retry or
 /// report the failure without losing the hibernated world.
 pub struct HibernationWakeFailure {
