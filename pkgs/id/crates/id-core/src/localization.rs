@@ -12,8 +12,10 @@
 //! is a technical preview; this slice keeps one formatter for both ID surfaces.
 //! See the maintained decision in `pkgs/id/book/design/first-apps.md`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr as _;
+use std::sync::Arc;
 
 use fluent_bundle::types::{FluentNumber, FluentNumberOptions, FluentValue};
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
@@ -51,6 +53,8 @@ pub struct MessageCatalog {
     translatable_ids: BTreeSet<String>,
     protected_ids: BTreeSet<String>,
     variables_by_id: BTreeMap<String, BTreeSet<String>>,
+    // Identity of this immutable validation policy and its exact clones.
+    overlay_scope: Arc<()>,
 }
 
 /// Untrusted, user-selected overlay data. It is not used until
@@ -80,6 +84,7 @@ pub struct ValidatedOverlay {
     overlay: CommunityOverlay,
     locale: LanguageIdentifier,
     message_ids: BTreeSet<String>,
+    overlay_scope: Arc<()>,
 }
 
 /// Whether a result came from the package, an overlay, or a named fallback.
@@ -243,6 +248,7 @@ impl MessageCatalog {
             translatable_ids,
             protected_ids,
             variables_by_id,
+            overlay_scope: Arc::new(()),
         })
     }
 
@@ -295,6 +301,7 @@ impl MessageCatalog {
             overlay,
             locale,
             message_ids: message_variables.keys().cloned().collect(),
+            overlay_scope: Arc::clone(&self.overlay_scope),
         })
     }
 
@@ -310,21 +317,13 @@ impl MessageCatalog {
         if !self.variables_by_id.contains_key(message_id) {
             return Err(LocalizationError::UnknownMessage(message_id.to_owned()));
         }
-        // Revalidate policy if another catalog instance for this same app
-        // accepts the selection. Never apply an already validated selection
-        // to a different app just because the release strings match.
+        // A catalog's immutable clones share its validation scope. An
+        // independently initialized catalog must still verify the policy.
         let selected_overlay = selected_overlay
-            .map(|overlay| {
-                if overlay.app_id != self.app_id {
-                    return Err(LocalizationError::InvalidOverlay(
-                        "selected overlay belongs to a different application".to_owned(),
-                    ));
-                }
-                self.validate_overlay(overlay.overlay.clone())
-            })
+            .map(|overlay| self.overlay_for_catalog(overlay))
             .transpose()?;
         let requested = LanguageIdentifier::from_str(requested_locale).ok();
-        let overlay_matches = selected_overlay.as_ref().filter(|overlay| {
+        let overlay_matches = selected_overlay.as_deref().filter(|overlay| {
             requested
                 .as_ref()
                 .is_some_and(|locale| locale == &overlay.locale)
@@ -376,6 +375,21 @@ impl MessageCatalog {
             provenance: self.packaged_provenance(),
             text,
         })
+    }
+
+    fn overlay_for_catalog<'a>(
+        &self, overlay: &'a ValidatedOverlay,
+    ) -> Result<Cow<'a, ValidatedOverlay>, LocalizationError> {
+        if overlay.app_id != self.app_id {
+            return Err(LocalizationError::InvalidOverlay(
+                "selected overlay belongs to a different application".to_owned(),
+            ));
+        }
+        if Arc::ptr_eq(&self.overlay_scope, &overlay.overlay_scope) {
+            Ok(Cow::Borrowed(overlay))
+        } else {
+            self.validate_overlay(overlay.overlay.clone()).map(Cow::Owned)
+        }
     }
 
     fn packaged_provenance(&self) -> MessageProvenance {
@@ -609,6 +623,30 @@ long-label = عنوان عربي طويل { $value }
 "#
             .to_owned(),
         }
+    }
+
+    #[test]
+    fn overlay_validation_is_reused_only_within_the_same_catalog_scope() {
+        let original = catalog();
+        let selected = original.validate_overlay(arabic_overlay()).unwrap();
+        assert!(matches!(
+            original.overlay_for_catalog(&selected).unwrap(),
+            Cow::Borrowed(value) if std::ptr::eq(value, &selected)
+        ));
+        assert!(matches!(
+            original.clone().overlay_for_catalog(&selected).unwrap(),
+            Cow::Borrowed(_)
+        ));
+        let independent = catalog();
+        assert!(matches!(
+            independent.overlay_for_catalog(&selected).unwrap(),
+            Cow::Owned(_)
+        ));
+        let args = MessageArguments::from([("count".to_owned(), MessageArgument::Number(2))]);
+        assert_eq!(
+            original.resolve("ar", Some(&selected), "checklist-item-count", &args),
+            independent.resolve("ar", Some(&selected), "checklist-item-count", &args),
+        );
     }
 
     #[test]
