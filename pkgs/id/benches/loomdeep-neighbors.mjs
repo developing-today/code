@@ -6,7 +6,10 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { Realm } from "../../id-explorer/src/realms.mjs";
 
-if (process.argv.length !== 2) throw new Error("usage: node benches/loomdeep-neighbors.mjs");
+const boundaryOnly = process.argv[2] === "--boundaries";
+if (process.argv.length !== (boundaryOnly ? 3 : 2)) {
+  throw new Error("usage: node benches/loomdeep-neighbors.mjs [--boundaries]");
+}
 const wasm = new WebAssembly.Module(readFileSync(new URL("../apps/loomdeep/realm/realm.wasm", import.meta.url)));
 const actor = i => "u-" + i.toString(16).padStart(64, "0");
 const now = 1_800_000_000_000;
@@ -35,7 +38,7 @@ function open(world) {
 // Run both populations on the same four worlds with fresh databases.
 // The number of occupied seats determines the tick budget. The world
 // capacity determines the version stride, including in a half-full world.
-for (const owners of [256, 512]) {
+for (const owners of boundaryOnly ? [] : [256, 512]) {
   const rooms = [17, 18, 19, 20].map(open);
   try {
     await exercise(rooms, owners);
@@ -181,4 +184,74 @@ async function exercise(rooms, owners) {
     recoveryReads:rounds, recoveryBytes:bodies, accepted:distribution(deliveries),
     refusedRetries:deliveries.length, quietReads:distribution(idle), quietWritesAfterSetup:0,
   }));
+}
+
+
+// Freeze the 256-owner boundary independently of the long absence
+// profile. Losing the first reply must not duplicate durable game days.
+if (boundaryOnly) {
+  for (const due of [63, 64, 65]) {
+    const room = open(17);
+    try {
+      await checkBoundary(room, due);
+    } finally {
+      room.close();
+    }
+  }
+}
+
+async function checkBoundary(room, due) {
+  const owner = actor(256);
+  const viewer = actor(255);
+  const period = 300_000;
+  let initialVersion;
+  let oldTag;
+  for (let i = 1; i <= 256; i++) {
+    const response = room.play(actor(i), {command:"join",version:0}, now - due * period);
+    assert.equal(response.status, 200);
+    if (i === 256) {
+      const initial = await response.json();
+      assert.equal(initial.day, 0);
+      assert.equal(initial.period, period);
+      initialVersion = initial.version;
+      oldTag = response.headers.get("etag");
+      assert.ok(oldTag);
+    }
+  }
+  assert.equal(room.writes(), 256);
+  // Drop the response after the host has committed. The old tag belongs
+  // to both the pre-cut checkpoint and the other viewer.
+  room.play(owner, null, now, oldTag, true);
+  assert.equal(room.writes(), 257);
+  room.restart();
+
+  const recovered = room.play(viewer, null, now, oldTag, true);
+  assert.equal(recovered.status, 200);
+  const frame = await recovered.json();
+  assert.equal(frame.me, 255);
+  assert.equal(frame.day, due);
+  assert.equal(frame.behind, 0);
+  assert.equal(frame.nextAt, now + period);
+  const catchupWrites = due > 64 ? 2 : 1;
+  assert.equal(room.writes(), 256 + catchupWrites);
+
+  const order = {command:"go 10 100",version:initialVersion};
+  assert.equal(room.play(viewer, order, now).status, 409);
+  assert.equal(room.writes(), 256 + catchupWrites);
+  const accepted = room.play(owner, order, now);
+  assert.equal(accepted.status, 200);
+  const after = await accepted.json();
+  assert.equal(after.me, 256);
+  assert.equal(after.day, due);
+  assert.equal(after.version, initialVersion + after.capacity);
+  const committed = room.raw();
+
+  room.restart();
+  assert.equal(room.play(owner, order, now).status, 409);
+  const reloaded = room.play(owner, null, now, accepted.headers.get("etag"));
+  assert.equal(reloaded.status, 304);
+  assert.equal(reloaded.body, null);
+  assert.equal(room.writes(), 257 + catchupWrites);
+  assert.equal(room.raw(), committed);
+  console.log("RECOVERY_BOUNDARY_OK=" + due + " catchupWrites=" + catchupWrites + " acceptedOrderWrites=1");
 }
