@@ -430,6 +430,51 @@ dialog {
   padding: clamp(16px, 3vw, 30px);
   overflow-wrap: anywhere;
 }
+.actions.account-choices {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#android-google,
+#android-open,
+.account-choices button {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  text-align: center;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+#android-google {
+  background: #fff;
+  color: #1f1f1f;
+  font:
+    500 16px system-ui,
+    sans-serif;
+}
+#android-code {
+  font:
+    700 30px ui-monospace,
+    monospace;
+  letter-spacing: 0.14em;
+  text-align: center;
+  color: var(--mint, #70e1c2);
+  user-select: all;
+}
+#android-pin {
+  font:
+    600 20px ui-monospace,
+    monospace;
+  letter-spacing: 0.1em;
+}
+#form > button {
+  margin: 5px 6px 5px 0;
+}
 dialog::backdrop {
   background: #03070ec9;
 }

@@ -25,7 +25,8 @@ async function verifyDevice(response,challenge) {
 }
 
 export class PublisherAccounts {
-  constructor(storage,googleClientId) {
+  constructor(storage,googleClientId,androidClientId) {
+    this.androidClientId = validClientId(androidClientId) ? androidClientId : null;
     this.clientId = validClientId(googleClientId) ? googleClientId : null;
     this.links = new LinkedIDs(storage);
     this.sql = (query,...params)=>storage.sql.exec(query,...params).toArray();
@@ -257,7 +258,7 @@ export class PublisherAccounts {
       } else if (flow === "google" && this.clientId) {
         let sub;
         try {
-          sub = await verifyGoogle(response.id,this.clientId,pending.challenge);
+          sub = await verifyGoogle(response.id,this.clientId,pending.challenge,this.androidClientId);
         } catch (error) {
           // Malformed JSON/base64 and WebCrypto errors can contain input data.
           const failure = error instanceof GoogleSignInError ? error : new GoogleSignInError();
