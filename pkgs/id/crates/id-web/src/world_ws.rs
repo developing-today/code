@@ -1940,6 +1940,18 @@ mod tests {
         format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(signature))
     }
 
+    fn forged_test_caller_context() -> String {
+        let mut token = test_caller_context("us");
+        let signature_start = token.rfind('.').unwrap() + 1;
+        let replacement = if token.as_bytes()[signature_start] == b'A' {
+            "B"
+        } else {
+            "A"
+        };
+        token.replace_range(signature_start..signature_start + 1, replacement);
+        token
+    }
+
     fn caller_context_sessions() -> HeldHttpsSessions {
         HeldHttpsSessions {
             inner: Arc::new(Mutex::new(std::collections::HashMap::new())),
@@ -2063,7 +2075,9 @@ mod tests {
 
         let mut anonymous = connect_with_caller_context(addr, join("absent"), None).await;
         let anonymous = next_frame(&mut anonymous).await.unwrap();
-        let mut forged = connect_with_caller_context(addr, join("absent"), Some("forged")).await;
+        let mut forged =
+            connect_with_caller_context(addr, join("absent"), Some(&forged_test_caller_context()))
+                .await;
         let forged = next_frame(&mut forged).await.unwrap();
         let mut foreign =
             connect_with_caller_context(addr, join("absent"), Some(&test_caller_context("eu")))
@@ -2099,9 +2113,13 @@ mod tests {
 
         let anonymous =
             post_session_with_caller_context(&router, "anonymous", join("absent"), None).await;
-        let forged =
-            post_session_with_caller_context(&router, "forged", join("absent"), Some("forged"))
-                .await;
+        let forged = post_session_with_caller_context(
+            &router,
+            "forged",
+            join("absent"),
+            Some(&forged_test_caller_context()),
+        )
+        .await;
         let foreign = post_session_with_caller_context(
             &router,
             "foreign",
