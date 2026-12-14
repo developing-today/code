@@ -1830,6 +1830,8 @@ func (p *Pool) callOnce(ctx context.Context, rs config.ResolvedScope, tool strin
 	catalogue := p.tools
 	p.schemaMu.RUnlock()
 	lease.Client().SeedToolExec(catalogue)
+	// Schema validators are client-local too; the serving connection may be
+	// a different lease from the one that refreshed this catalogue.
 	lease.Client().SeedToolSchemas(catalogue)
 
 	cctx, finish := p.upstream(ctx, sessionKey, lease)
