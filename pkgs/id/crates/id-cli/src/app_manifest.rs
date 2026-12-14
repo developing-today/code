@@ -1657,7 +1657,7 @@ route = "/tic-tac-toe"
     }
 
     #[test]
-    fn asset_fallback_resolves_only_named_slots_when_declared() {
+    fn test_asset_fallback_resolves_only_named_slots_when_declared() {
         let absent = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap().assets.unwrap();
         assert!(absent.fallback_for("board_tileset").is_none());
         let source = asset_fallback_manifest("board_tileset = \"board_small\"", "tileset_grid", "");
@@ -1667,7 +1667,7 @@ route = "/tic-tac-toe"
     }
 
     #[test]
-    fn asset_fallback_rejects_missing_slots_cycles_and_incompatible_declarations() {
+    fn test_asset_fallback_rejects_missing_slots_cycles_and_incompatible_declarations() {
         for (mapping, kind, visibility, expected) in [
             ("unknown = \"board_small\"", "tileset_grid", "", "unknown primary slot"),
             ("board_tileset = \"unknown\"", "tileset_grid", "", "unknown fallback slot"),
