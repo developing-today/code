@@ -122,6 +122,7 @@ pub mod quota_limitrange;
 pub mod rack_tlp;
 pub mod ratelimit;
 pub mod registry;pub mod rollout_lint;pub mod rustdoc_gate_lint;
+pub mod rustc_emit_verifier;
 
 
 pub mod revocation_policy;pub mod redirect_policy_lint;
