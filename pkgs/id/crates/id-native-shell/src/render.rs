@@ -14,10 +14,8 @@
 //!   equally-styled cells — whenever the view's sequence changes.
 //!
 //! Colors are the contract's xterm-256 palette indices, mapped to sRGB
-//! by [`palette_color`]. Bold is carried in the model; the UI spans use
-//! the default font, so bold is not yet visually distinct — the model
-//! keeps the flag so a bold font asset can be wired without a contract
-//! or model change.
+//! by [`palette_color`]. Bold runs use an embedded Fira Mono Bold
+//! face with the same cell advance as Bevy’s regular monospace face.
 //!
 //! Every row is drawn at a pinned size ([`CELL_FONT_PX`] in Bevy's
 //! built-in monospace face, [`CELL_HEIGHT_PX`] line height), so one
@@ -26,11 +24,12 @@
 //! window with these metrics (#15022), so the host renders for the
 //! grid the window can actually show.
 
+use bevy::asset::{Assets, Handle};
 use bevy::prelude::{
     App, Color, Commands, Component, Entity, Plugin, PositionType, Query, Res, Resource, Startup,
     Text, TextColor, TextSpan, Update, Val, With, World,
 };
-use bevy::text::{FontSize, LineHeight, TextFont};
+use bevy::text::{Font, FontSize, LineHeight, TextFont};
 use id::world_presentation::WorldSurface;
 
 use crate::form::{FormPresenter, FormStatusOutcome, FormWidgets};
@@ -314,6 +313,13 @@ struct ScreenRoot;
 #[derive(Component)]
 struct ScreenRow;
 
+/// Shared asset handle for styled runs. Embedding the font lets the
+/// release binary present bold without a system font or assets folder.
+#[derive(Debug, Resource)]
+struct BoldCellFont(Handle<Font>);
+
+const BOLD_FONT_BYTES: &[u8] = include_bytes!("../assets/FiraMono-Bold.ttf");
+
 /// Bevy plugin: presents [`PresentedView`] as a UI node tree.
 ///
 /// Register after Bevy's UI/text plugins (the binary uses
@@ -325,7 +331,15 @@ pub struct ShellRenderPlugin;
 
 impl Plugin for ShellRenderPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PresentedView>()
+        // The live app already has this resource through TextPlugin.
+        // Register it here too so the headless model exercises real handles.
+        app.init_resource::<Assets<Font>>();
+        let bold_handle = app
+            .world_mut()
+            .resource_mut::<Assets<Font>>()
+            .add(Font::from_bytes(BOLD_FONT_BYTES.to_vec()));
+        app.insert_resource(BoldCellFont(bold_handle))
+            .init_resource::<PresentedView>()
             .init_resource::<PresentedForm>()
             .add_systems(Startup, spawn_root)
             .add_systems(Update, rebuild_rows);
@@ -365,6 +379,7 @@ fn spawn_root(
 fn rebuild_rows(
     presented: Res<'_, PresentedView>,
     form: Res<'_, PresentedForm>,
+    bold_font: Res<'_, BoldCellFont>,
     mut last_sequence: bevy::prelude::Local<'_, Option<u64>>,
     mut last_form: bevy::prelude::Local<'_, Option<String>>,
     roots: Query<'_, '_, Entity, With<ScreenRoot>>,
@@ -401,11 +416,16 @@ fn rebuild_rows(
             LineHeight::Px(CELL_HEIGHT_PX),
         ));
         row_entity.with_children(|parent| {
-            for (text, fg, _bg, _bold) in ScreenGrid::row_runs(row) {
+            for (text, fg, _bg, bold) in ScreenGrid::row_runs(row) {
+                let font = if bold {
+                    cell_font().with_font(bold_font.0.clone())
+                } else {
+                    cell_font()
+                };
                 parent.spawn((
                     TextSpan::new(text),
                     TextColor(fg),
-                    cell_font(),
+                    font,
                     LineHeight::Px(CELL_HEIGHT_PX),
                 ));
             }
@@ -502,6 +522,51 @@ mod tests {
             .map(|(span, _)| span.0.clone())
             .collect();
         assert_eq!(spans, vec!["hi".to_string()]);
+    }
+
+    #[test]
+    #[allow(clippy::panic)]
+    fn only_bold_runs_use_the_embedded_monospace_face() {
+        use bevy::text::FontSource;
+
+        let mut app = headless_app();
+        app.update();
+        let mut state = crate::session::SessionState::default();
+        state
+            .apply_server_frame(serde_json::json!({
+                "type": "view", "sequence": 8, "data": "fallback",
+                "surface": {"kind": "screen", "version": 1, "width": 2, "height": 1, "cells": [
+                    {"symbol": "a", "fg": 9, "bg": 0, "bold": false, "columns": 1},
+                    {"symbol": "b", "fg": 9, "bg": 0, "bold": true, "columns": 1}
+                ]},
+                "view_revision": 0
+            }))
+            .unwrap();
+        present_in_world(app.world_mut(), state.view().unwrap().clone());
+        app.update();
+
+        let bold = app.world().resource::<BoldCellFont>().0.id();
+        let regular = match cell_font().font {
+            FontSource::Handle(handle) => handle.id(),
+            _ => panic!("expected the default monospace handle"),
+        };
+        assert_ne!(regular, bold);
+        assert!(app.world().resource::<Assets<Font>>().get(bold).is_some());
+
+        let mut query = app.world_mut().query::<(&TextSpan, &TextFont, &LineHeight)>();
+        let mut spans = query
+            .iter(app.world())
+            .map(|(span, font, height)| {
+                let FontSource::Handle(handle) = &font.font else {
+                    panic!("expected a static font handle");
+                };
+                assert_eq!(font.font_size, FontSize::Px(CELL_FONT_PX));
+                assert_eq!(*height, LineHeight::Px(CELL_HEIGHT_PX));
+                (span.0.as_str(), handle.id())
+            })
+            .collect::<Vec<_>>();
+        spans.sort_unstable_by_key(|(text, _)| *text);
+        assert_eq!(spans, vec![("a", regular), ("b", bold)]);
     }
 
     #[test]
