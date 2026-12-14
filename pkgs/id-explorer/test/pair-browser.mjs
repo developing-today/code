@@ -42,9 +42,9 @@ export async function checkPair(page,base) {
       await host.waitForSelector("body[data-state=library]");
       await host.tap(".shelf-invites");
       const ids=await host.locator(".shelf-card:visible").evaluateAll(nodes=>nodes.map(n=>n.dataset.game));
-      assert.equal(new Set(ids).size,54);
+      assert.equal(new Set(ids).size,55);
       titles.push(...ids.filter(id=>!titles.includes(id)));
-      assert.equal(titles.length,54);
+      assert.equal(titles.length,55);
     }
     for (const id of titles) {
       await host.goto(base+"?app="+id+"&seed=10");

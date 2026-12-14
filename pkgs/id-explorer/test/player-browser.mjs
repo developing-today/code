@@ -131,7 +131,8 @@ async function exercise() {
   assert.equal(await page.locator(".shelf-card canvas").count(),midway.size+classics.size+1);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.tap(".shelf-invites");
-  assert.equal(await page.locator(".shelf-card:visible").count(),54);
+  assert.equal(await page.locator(".shelf-card:visible").count(),55);
+  assert.equal(await page.locator('.shelf-card:visible[data-game="slipstream-sleds"]').count(),1);
   await page.tap(".shelf-invites");
   await page.tap(".shelf-four");
   assert.equal(await page.locator(".shelf-card:visible").count(),12);
