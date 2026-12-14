@@ -302,25 +302,23 @@ describe("quota watchdog HOME defaults (#8220)", () => {
     try {
       const home = join(dir, "home");
       const adaptersDir = join(home, ".config", "quota-watchdog", "adapters");
-      const fixtureDir = join(dir, "fixture");
+      const stateDir = join(home, ".local", "state", "pm-aggregator");
       await mkdir(adaptersDir, { recursive: true });
-      await mkdir(fixtureDir, { recursive: true });
-      const latestPath = join(fixtureDir, "latest.json");
+      await mkdir(stateDir, { recursive: true });
+      const heartbeatFile = join(stateDir, "quota-gatherer-heartbeat.json");
       await writeFile(
-        latestPath,
-        JSON.stringify({ service: "fixture", status: "ok", measuredAt: new Date().toISOString() }),
+        heartbeatFile,
+        JSON.stringify({ tickAt: new Date().toISOString(), perProvider: { fixture: { state: "ok" } } }),
       );
       await writeFile(
         join(adaptersDir, "fixture.json"),
-        JSON.stringify({ name: "fixture", latestPath, issueRepo: "developing-today/code" }),
+        JSON.stringify({ name: "fixture", heartbeatKey: "fixture", issueRepo: "developing-today/code" }),
       );
 
       expect(await main([], { HOME: home })).toBe(0);
       const stateFile = join(home, ".local", "state", "pm-aggregator", "quota-watchdog-state.json");
       const historyFile = join(home, ".local", "state", "pm-aggregator", "quota-watchdog-history.jsonl");
-      expect(JSON.parse(await readFile(stateFile, "utf8")).sources.fixture.lastSuccessAt).toBe(
-        JSON.parse(await readFile(latestPath, "utf8")).measuredAt,
-      );
+      expect(JSON.parse(await readFile(stateFile, "utf8")).sources.fixture.consecutiveFailures).toBe(0);
       expect((await readFile(historyFile, "utf8")).trim().split("\n")).toHaveLength(1);
     } finally {
       await rm(dir, { recursive: true, force: true });
