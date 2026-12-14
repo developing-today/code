@@ -2769,16 +2769,16 @@ unblocks = "federation; hosted custody; IDEA-0598"
 [[idea]]
 id = "IDEA-0196"
 title = "Enforce per-entry version requirements at replication accept time"
-statement = "Per-entry version requirements are enforced at journal restore but not yet at accept; the confirmed gap is filed as #7970."
+statement = "Replication admission verifies per-entry journal-version requirements before accepting Snapshot and Tail payloads. Shipped in #10944, closing #7970."
 area = "sync-and-transport"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/crates/id-worlds/src/world/replication.rs:80"]
+status = "landed"
+sources = ["pkgs/id/crates/id-worlds/src/world/replication.rs"]
 depends_on = "#7970, Phase 3 closing audit #4593"
 unblocks = "earlier refusal of version-incompatible journal entries; IDEA-0636"
-issues = [22262]
+issues = [22262, 7970]
 
 [[idea]]
 id = "IDEA-0197"
