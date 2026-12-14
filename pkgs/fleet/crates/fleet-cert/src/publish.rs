@@ -532,6 +532,7 @@ impl Drop for TempPath {
 fn run_git(cwd: &Path, args: &[&str]) -> Result<()> {
     let status = std::process::Command::new("git")
         .current_dir(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
         .args(args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
