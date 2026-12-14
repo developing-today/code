@@ -74,6 +74,7 @@ pub mod bson_framing_guard;
 pub mod buffercache_lint;
 
 pub mod cargo_manifest_lint;
+pub mod cargo_publish_hygiene_lint;
 pub mod conditional;
 pub mod configmap_lint;
 pub mod craq;
