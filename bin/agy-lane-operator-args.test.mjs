@@ -22,7 +22,7 @@ test("automations rejects malformed, unknown, duplicate, and out-of-range option
   try {
     for (const args of [
       ["--dry-rnu"], ["--target"], ["--target", "3junk"],
-      ["--target=3"], ["--target", "65"], ["--target", "2", "--target", "3"],
+      ["--target", "65"], ["--target", "2", "--target", "3"],
     ]) {
       const result = run(AUTOMATIONS, args, home);
       assert.equal(result.status, 2, `${args}: ${result.stderr}`);
@@ -32,10 +32,11 @@ test("automations rejects malformed, unknown, duplicate, and out-of-range option
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test("automations accepts canonical target bounds and --name=value is not silently accepted", () => {
+test("automations accepts canonical target bounds and --name=value values", () => {
   const home = mkdtempSync(join(tmpdir(), "agy-args-"));
   try {
     assert.equal(run(AUTOMATIONS, ["--dry-run", "--target", "0"], home).status, 0);
+    assert.equal(run(AUTOMATIONS, ["--dry-run", "--target=0"], home).status, 0);
     assert.equal(run(AUTOMATIONS, ["--dry-run", "--target", "00"], home).status, 2);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
@@ -44,8 +45,8 @@ test("fire rejects invalid modes and slot values before touching state", () => {
   const home = mkdtempSync(join(tmpdir(), "agy-args-"));
   try {
     for (const args of [
-      ["--typo"], ["--slot"], ["--slot", "5junk"], ["--slot=5"],
-      ["--slot", "64"], ["--slot", "1", "--slot", "2"],
+      ["--typo"], ["--slot"], ["--slot", "5junk"], ["--slot=5junk"],
+      ["--slot", "64"], ["--slot", "00"], ["--slot", "1", "--slot", "2"],
       ["--release", "1", "--prompt-file", "prompt.txt"], ["--slot", "1", "--release", "1"],
       ["--status", "--slot", "1"],
     ]) {
@@ -53,6 +54,8 @@ test("fire rejects invalid modes and slot values before touching state", () => {
       assert.equal(result.status, 2, `${args}: ${result.stderr}`);
     }
     assert.equal(existsSync(join(home, ".local/state/fleet/agy-lanes")), false);
+    assert.equal(run(FIRE, ["--release=0"], home).status, 0);
+    assert.equal(existsSync(join(home, ".local/state/fleet/agy-lanes/slot-0.json")), true);
     assert.equal(run(FIRE, ["--status"], home).status, 0);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
