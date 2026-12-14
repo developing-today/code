@@ -226,6 +226,8 @@ sources = [
   "pkgs/id/ARCHITECTURE.md",
   "pkgs/id/tests/store_port_boundary.rs",
   "pkgs/id/crates/id-store/src/port_adapter.rs",
+  "pkgs/id/browser/src/indexeddb_store.ts",
+  "pkgs/id/browser/test/indexeddb_conformance.test.ts",
 ]
 issues = [22070]
 depends_on = "Crate split"
