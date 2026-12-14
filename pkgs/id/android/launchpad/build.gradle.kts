@@ -24,8 +24,12 @@ val seedCatalog by tasks.registering(Sync::class) {
 android {
     namespace = "org.developingtoday.id.launchpad"
     compileSdk = 35
-    // A CI debug keystore can differ from the one installed on a phone.
-    // Opt into a separate package without changing the release identity.
+    // The original base package shipped as a debug preview. Reserve one
+    // release package so preview installs and their device IDs can survive.
+    buildTypes.getByName("release") {
+        applicationIdSuffix = ".app"
+    }
+    // A slot isolates debug data without changing the launcher label.
     val slot = providers.gradleProperty("launchpadDebugSlot").orNull
     if (slot != null) {
         require(slot.matches(Regex("[a-z][a-z0-9]{0,15}"))) {
@@ -33,16 +37,14 @@ android {
         }
         buildTypes.getByName("debug") {
             applicationIdSuffix = ".slot.$slot"
-            manifestPlaceholders["launchpadTitle"] = "ID Launchpad ($slot)"
         }
     }
     defaultConfig {
         applicationId = "org.developingtoday.id.launchpad"
-        manifestPlaceholders["launchpadTitle"] = "ID Launchpad"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -61,6 +63,9 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

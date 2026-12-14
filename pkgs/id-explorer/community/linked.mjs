@@ -1,4 +1,5 @@
 import { discussionURL, graphId, normalizeCategory, normalizeTarget, quoteURL } from "./discussion.mjs";
+import { openPicture } from "./picture.mjs";
 import { hasOverride } from "./target.mjs";
 
 function el(tag, text, attributes = {}) {
@@ -88,66 +89,137 @@ export function filters(onApply) {
 }
 
 // Re-encode raster pixels, dropping filenames, camera metadata and location.
-// The server independently checks format, dimensions and byte budget.
+// Only a PNG or JPEG is sent. The Worker validates the bytes separately.
+const formats = ["image/jpeg","image/png","image/webp"];
 async function picture(file) {
-  if (!["image/jpeg","image/png"].includes(file.type) || file.size > 8*1024*1024)
-    throw new Error("Choose a PNG or JPEG up to 8 MiB.");
-  const bitmap = await createImageBitmap(file);
+  if (!formats.includes(file.type) || file.size > 8*1024*1024)
+    throw new Error("Choose a PNG, JPEG or WebP up to 8 MiB.");
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); }
+  catch { throw new Error("This picture could not be opened. Choose a different file."); }
   try {
     const canvas = document.createElement("canvas");
+    const type = file.type === "image/jpeg" ? file.type : "image/png";
     let scale = Math.min(1,1600/Math.max(bitmap.width,bitmap.height));
     for (let pass=0;pass<6;pass++,scale*=0.72) {
       canvas.width = Math.max(1,Math.round(bitmap.width*scale));
       canvas.height = Math.max(1,Math.round(bitmap.height*scale));
-      const context = canvas.getContext("2d");
-      context.drawImage(bitmap,0,0,canvas.width,canvas.height);
-      const encoded = canvas.toDataURL(file.type,0.84);
-      if (encoded.startsWith("data:image/") && encoded.length < 699040) return encoded;
+      canvas.getContext("2d").drawImage(bitmap,0,0,canvas.width,canvas.height);
+      const data = canvas.toDataURL(type,0.84);
+      if (!data.startsWith("data:"+type+";base64,") || data.length >= 699040) continue;
+      // Show local pixels without a blob URL or a trip through the server.
+      const thumb = el("canvas",null,{role:"img","aria-label":"Attachment preview"});
+      const size = Math.min(1,128/Math.max(canvas.width,canvas.height));
+      thumb.width = Math.max(1,Math.round(canvas.width*size));
+      thumb.height = Math.max(1,Math.round(canvas.height*size));
+      thumb.getContext("2d").drawImage(canvas,0,0,thumb.width,thumb.height);
+      return {data,thumb};
     }
     throw new Error("Choose a smaller picture.");
   } finally { bitmap.close(); }
 }
 
-export function attachments() {
+export function attachments(viewerOptions) {
   const box = el("details",null,{class:"link-tools"});
   const label = el("summary","Add category or image");
   const category = field("Post category",{maxlength:32,spellcheck:"false"});
-  const file = field("Upload picture",{type:"file",accept:"image/jpeg,image/png"});
+  const file = field("Upload picture",{type:"file",accept:formats.join(",")});
   const existing = field("Public image object ID",{maxlength:100,spellcheck:"false"});
-  const note = el("p");
-  let selected;
+  const note = el("p",null,{role:"status"});
+  const preview = el("div",null,{class:"picture-preview"});
+  let selected, prepared, message;
+  const hasImage = ()=>!!(selected || existing.value.trim());
   function describe() {
-    note.textContent = selected ? "Selected · "+selected.name : "";
-    const parts = [!category.hidden && category.value && "#"+category.value, (selected || existing.value) && "Image attached"];
+    if (message) message.required = !hasImage();
+    const parts = [!category.hidden && category.value && "#"+category.value, hasImage() && "Image attached"];
     label.textContent = parts.filter(Boolean).join(" · ") || (category.hidden ? "Add image" : "Add category or image");
   }
-  file.onchange = () => {
-    selected = file.files[0];
-    if (selected) existing.value = "";
+  function choose(next) {
+    selected = next;
+    preview.replaceChildren();
+    note.textContent = selected ? "Preparing preview…" : "";
+    // Decode once. A previous file must not repaint a different reply or
+    // reappear after Remove, an account change or a successful delivery.
+    prepared = selected ? picture(selected).catch(error=>({error})) : null;
+    const task = prepared;
+    task?.then(({thumb,error})=>{
+      if (prepared !== task) return;
+      note.textContent = error ? error.message : "Selected · "+selected.name;
+      if (thumb) {
+        const edit=action("",async()=>{
+          const source=selected;
+          const options=viewerOptions(true);
+          if (!source || !options.attach) return;
+          try {
+            const bitmap=await createImageBitmap(source);
+            if (source!==selected || options.signal.aborted || !edit.isConnected) return bitmap.close();
+            openPicture(edit.getRootNode(),bitmap,options);
+          } catch { note.textContent="Unable to edit this image."; }
+        });
+        edit.setAttribute("aria-label","Edit picture");
+        edit.append(thumb,"Edit");
+        preview.append(edit);
+      }
+    });
     describe();
+  }
+  file.onchange = () => {
+    if (file.files[0]) existing.value = "";
+    choose(file.files[0]);
   };
-  existing.oninput = () => { file.value = ""; selected = null; describe(); };
+  existing.oninput = () => { file.value = ""; choose(null); };
   category.oninput = describe;
-  box.append(label,category,el("p","Attach a PNG or JPEG, or reuse a public image ID. Describe it in your message."),file,note,existing,
-    action("Remove image",()=>{ file.value = existing.value = ""; selected = null; describe(); }));
+  box.append(label,category,el("p","Attach or paste a PNG, JPEG or WebP up to 8 MiB, or reuse a public image ID."),file,preview,note,existing,
+    action("Remove image",()=>{ file.value = existing.value = ""; choose(null); }));
   return {
     box,
+    bind(input) {
+      message = input;
+      describe();
+      input.addEventListener("paste",event=>{
+        if (file.disabled || event.defaultPrevented) return;
+        const image = Array.from(event.clipboardData?.files ?? []).find(f=>formats.includes(f.type));
+        if (!image) return;
+        event.preventDefault();
+        const files = new DataTransfer();
+        files.items.add(image);
+        file.files = files.files;
+        box.open = true;
+        file.dispatchEvent(new Event("change",{bubbles:true}));
+      });
+    },
+    attach({file:next,image}) {
+      file.value="";
+      existing.value=image;
+      box.open=true;
+      choose(next);
+      if (image) {
+        const img=el("img",null,{alt:"Attached public picture",referrerpolicy:"no-referrer"});
+        img.src="/try/graph/api?image="+encodeURIComponent(image);
+        preview.append(img);
+      }
+    },
+    get hasImage() { return hasImage(); },
     snapshot() { return {file:selected, image:existing.value, category:category.value}; },
     restore(state,reply) {
-      selected = state?.file;
       file.value = "";
       existing.value = state?.image ?? "";
       category.value = state?.category ?? "";
       category.hidden = !!reply;
       box.open = false;
-      describe();
+      choose(state?.file);
     },
     get dirty() { return !!(selected || existing.value || category.value); },
     async fields() {
       const data = {};
       if (!category.hidden && category.value.trim()) data.category = normalizeCategory(category.value.trim().toLowerCase());
-      if (selected) data.imageData = await picture(selected);
-      else if (existing.value.trim()) {
+      if (prepared) {
+        const task = prepared;
+        const result = await task;
+        if (prepared !== task) throw new Error("The attachment changed. Check your message before sending.");
+        if (result.error) throw result.error;
+        data.imageData = result.data;
+      } else if (existing.value.trim()) {
         if (!graphId.test(existing.value.trim())) throw new Error("Enter a complete public image object ID.");
         data.image = existing.value.trim();
       }
@@ -180,19 +252,37 @@ export function preview(source,conversationURL,contentURL) {
   return block;
 }
 
-export function enrich(row,item,conversationURL,contentURL) {
+export function enrich(row,item,conversationURL,contentURL,viewerOptions) {
   if (item.category) row.append(el("span","#"+item.category,{class:"tag"}));
   if (item.target) row.append(targetLink(item.target,"On "+item.target));
   if (item.quoted) row.append(preview(item.quoted,conversationURL,contentURL));
-  if (item.image && graphId.test(item.image) && connected()) {
+  if (typeof item.image === "string" && graphId.test(item.image) && connected()) {
     const figure = el("figure");
-    const image = el("img",null,{loading:"lazy",decoding:"async",alt:"Image attached to this post",
-      src:"/try/graph/api?image="+encodeURIComponent(item.image),referrerpolicy:"no-referrer"});
-    image.onerror = () => image.replaceWith(el("p","Image unavailable."));
+    const href = "/try/graph/api?image="+encodeURIComponent(item.image);
+    const open = link("",href);
+    open.setAttribute("aria-label","Open full picture");
+    const retry = action("Retry picture",()=>{
+      if (!connected()) return;
+      retry.replaceWith(open);
+      show();
+    });
+    function show() {
+      const image = el("img",null,{loading:"lazy",decoding:"async",alt:"Image attached to this post",referrerpolicy:"no-referrer"});
+      image.onerror = ()=>open.replaceWith(retry);
+      open.onclick=event=>{
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+            !image.naturalWidth || !viewerOptions) return;
+        event.preventDefault();
+        openPicture(open.getRootNode(),image,{...viewerOptions(false),href,id:item.image});
+      };
+      open.replaceChildren(image);
+      image.src = href;
+    }
     const caption = el("figcaption",null,{class:"tools"});
     caption.append(targetLink(item.image,"Discuss picture"),el("code",item.image));
-    figure.append(image,caption);
+    figure.append(open,caption);
     row.append(figure);
+    show();
   }
 }
 

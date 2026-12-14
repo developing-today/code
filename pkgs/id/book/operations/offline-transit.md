@@ -24,6 +24,8 @@ cat "$d/matches.json"
 "$board" --html --output "$d/stop-board.html" --favorite "$d/stop-favorite.json" "$d" 2024-07-04
 "$board" --favorite "$d/stop-favorite.json" "$d" 2024-07-03 > "$d/no-service.json"
 "$board" --favorite "$d/stop-favorite.json" "$d" 2024-08-01 > "$d/outside-coverage.json"
+"$board" --html --output "$d/historical-board.html" --as-of 2024-08-01 \
+  --favorite "$d/stop-favorite.json" "$d" 2024-07-04
 printf 'Open this local file in your browser: %s\n' "$d/stop-board.html"
 ```
 
@@ -31,8 +33,14 @@ The search returns `stop-a`, the exact ID you pass to `--create-favorite`. A nam
 
 ## Read the time and coverage
 
-- **`25:10:00` is 1:10 a.m. the next calendar day**, still counted under the July 4 service day. The board also shows UTC. Choose the agency timezone, not your handset timezone, when you make the favorite.
+- **`25:10:00` is 1:10 a.m. the next calendar day**, still counted under the July 4 service day. For this summer example the agency-local column shows July 5 at 01:10 with the Chicago offset, alongside UTC. At a clock change, use the agency-local date and offset rather than interpreting extended GTFS hours as literal wall time. Choose the agency timezone, not your handset timezone, when you make the favorite.
 - **Covered, but no departures** means the selected day falls inside the schedule's date range and no matching service was found. The July 3 sample has this result.
 - **Outside or unknown coverage** means the data does not establish service on that date. The August 1 sample shows this. Do not use it to conclude no bus runs.
+
+The historical board demonstrates a different case: July 4 is covered, but by
+August 1 the feed dates have ended. `--as-of` takes a date you supply, not the
+computer's clock. It adds a separate feed-age warning, without hiding departures
+for the historical service day. Use a current feed when you are planning travel,
+and keep the old board if you need the historical record.
 
 The terminal JSON and local HTML show the first three scheduled services for the selected service day, not a live countdown. Keep your last valid board if a new input fails. The tool supports a bounded subset of schedule files and is not a general-purpose feed importer. It does not download, refresh, or replace schedules for you.

@@ -61,6 +61,7 @@ progress{width:100%;display:block;height:7px;border:0;accent-color:var(--sea)}
 .vitals{margin:9px 0 18px}
 #hearts{color:#ff897d;letter-spacing:.14em;font-size:1.35rem}
 #leg{font-size:.84rem;color:var(--dim)}
+canvas,#dash{-webkit-touch-callout:none}
 #dash{touch-action:none;user-select:none;-webkit-user-select:none}
 #pause{min-height:54px}
 @media(max-width:760px) and (orientation:portrait), (max-width:630px){

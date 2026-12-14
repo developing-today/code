@@ -320,10 +320,17 @@ public final class GraphActivity extends Activity {
             boolean listing = !current.listing.isEmpty();
             if (listing || !current.path.isEmpty()) {
                 if (current.launchable != null) {
-                    Button launch = button("Launch", () -> LaunchpadActivity.launch(this, current.launchable));
+                    Catalog.LaunchOptions options = LaunchpadActivity.options(this, current.launchable, null);
+                    LinearLayout play = row();
+                    Button launch = button(options.primaryLabel, () -> openHosted(current, options.primaryUrl));
                     launch.setBackground(card(MINT));
                     launch.setTextColor(BG);
-                    body.addView(launch);
+                    play.addView(launch, slot());
+                    if (options.offlineId != null) {
+                        play.addView(button("Offline", () -> PlayerActivity.open(this, options.offlineId)), slot());
+                    }
+                    body.addView(play);
+                    if (options.offlineId != null) body.addView(label(options.hint, 13, MUTED));
                 }
                 LinearLayout actions = row();
                 String link = listing ? Catalog.listingUrl(current.listing) : Catalog.ORIGIN + current.path;

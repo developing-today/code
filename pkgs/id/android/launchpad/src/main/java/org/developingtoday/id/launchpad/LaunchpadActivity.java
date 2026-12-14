@@ -20,6 +20,8 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -52,7 +54,8 @@ public final class LaunchpadActivity extends Activity {
     private String filter = "All", status = "Loading…", pending;
     private EditText query;
     private TextView summary, message;
-    private Button refresh;
+    private Button refresh, account;
+    private ImageButton google;
     private ListView results;
     private Dialog dialog;
     private Catalog.Target selected;
@@ -77,9 +80,20 @@ public final class LaunchpadActivity extends Activity {
         title.setCompoundDrawables(mark, null, null, null);
         title.setCompoundDrawablePadding(dp(8));
         bar.addView(title, flex());
-        bar.addView(button("ID", () -> hosted(Catalog.STORE + "?account=1"), true));
-        bar.getChildAt(1).setContentDescription("Sign in or manage linked IDs");
+        account = button("Sign in", () -> hosted(Catalog.STORE + "?account=1"), true);
+        bar.addView(account);
         root.addView(bar);
+        // Google's unmodified Android + Web light button, 3x.
+        google = new ImageButton(this);
+        google.setContentDescription("Sign in with Google");
+        google.setImageResource(R.drawable.google_sign_in);
+        google.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        google.setBackgroundResource(android.R.drawable.list_selector_background);
+        google.setPadding(0, 0, 0, 0);
+        google.setOnClickListener(v -> HostedActivity.google(this));
+        LinearLayout.LayoutParams googleRow = new LinearLayout.LayoutParams(MATCH_PARENT, dp(48));
+        googleRow.topMargin = dp(6);
+        root.addView(google, googleRow);
 
         query = new EditText(this);
         query.setSingleLine(true);
@@ -255,17 +269,9 @@ public final class LaunchpadActivity extends Activity {
         }
     }
 
-    private static boolean local(Context context, JSONObject item, String room) {
-        return Catalog.localPrimary(item, room, PlayerActivity.available(context, item.optString("id")));
-    }
-
-    // Graph and catalog actions use the same installed inventory and trust rules.
-    static void launch(Context context, JSONObject item) {
-        if (local(context, item, null)) {
-            PlayerActivity.open(context, item.optString("id"));
-        } else {
-            openHosted(context, Catalog.destination(item, null));
-        }
+    // The directory and graph must offer the same destinations in the same order.
+    static Catalog.LaunchOptions options(Context context, JSONObject item, String room) {
+        return new Catalog.LaunchOptions(item, room, PlayerActivity.available(context, item.optString("id")));
     }
 
     private void share(String url) {
@@ -284,6 +290,19 @@ public final class LaunchpadActivity extends Activity {
         out.putString("filter", filter);
         out.putString("query", query.getText().toString());
         out.putInt("position", results.getFirstVisiblePosition());
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // The cookie is just a UI hint. The Worker decides which account is active.
+        boolean signedIn = false;
+        try {
+            signedIn = !GoogleSignIn.session().isEmpty();
+        } catch (RuntimeException missingWebView) {
+            // HostedActivity provides a recovery path on devices without WebView.
+        }
+        account.setText(signedIn ? "Account" : "Sign in");
+        google.setVisibility(signedIn ? View.GONE : View.VISIBLE);
     }
 
     @Override protected void onDestroy() {
@@ -357,22 +376,14 @@ public final class LaunchpadActivity extends Activity {
         body.addView(label(x.optString("description"), 16, INK), margin(14));
         if (room != null) body.addView(label("Public room  ·  " + room, 16, MINT), margin(12));
 
-        String destination = Catalog.destination(x, room);
-        boolean review = destination.equals(Catalog.listingUrl(id));
-        boolean local = local(this, x, room);
+        Catalog.LaunchOptions options = options(this, x, room);
         LinearLayout play = row();
-        if (local) {
-            play.addView(button("Launch", () -> launch(this, x), true), flex());
-            play.addView(button("Live", () -> hosted(destination), false), flex());
-        } else {
-            play.addView(button(review ? "View in store" : room == null ? "Launch" : "Join room",
-                    () -> hosted(destination), true), flex());
+        play.addView(button(options.primaryLabel, () -> hosted(options.primaryUrl), true), flex());
+        if (options.offlineId != null) {
+            play.addView(button("Offline", () -> PlayerActivity.open(this, options.offlineId), false), flex());
         }
         body.addView(play, margin(18));
-        body.addView(label(review
-                ? "Review this release in the store before opening it."
-                : local ? "Launch runs on this device, even offline. Live opens the online edition. Each keeps its own saves."
-                : "Opens inside Launchpad. Requires a connection.", 13, MUTED), margin(8));
+        body.addView(label(options.hint, 13, MUTED), margin(8));
 
         String discussion = Catalog.discussion(x);
         if (discussion != null) {

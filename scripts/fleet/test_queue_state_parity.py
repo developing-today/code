@@ -242,5 +242,39 @@ class MainTests(unittest.TestCase):
         self.assertEqual(len(calls), 4)
 
 
+class ClassificationReceiptTests(unittest.TestCase):
+    def test_receipt_classifies_every_measured_table_without_claiming_cause(self):
+        receipt = (
+            SCRIPT.parents[2]
+            / "doc/evidence/2026-12-13_fleet-queue-d1-turso-classification.md"
+        ).read_text()
+        measured = __import__("json").loads(
+            (
+                SCRIPT.parents[2]
+                / "doc/evidence/2026-12-13_fleet-queue-d1-turso-counts.json"
+            ).read_text()
+        )
+        rows = [line for line in receipt.splitlines() if line.startswith("| `")]
+        classified = {line.split("|", 2)[1].strip(" `") for line in rows}
+        measured_names = {row["table"] for row in measured["comparison"]}
+        self.assertEqual(classified, measured_names)
+        self.assertEqual(len(rows), len(measured_names))
+        by_name = {row["table"]: row for row in measured["comparison"]}
+        for line in rows:
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            table = cells[0].strip(" `")
+            counts = cells[1].replace(",", "")
+            expected = by_name[table]
+            d1_count, turso_count = counts.split("/")
+            self.assertEqual(int(d1_count), expected["d1_count"])
+            if expected["turso_count"] is None:
+                self.assertEqual(turso_count.strip(), "—")
+            else:
+                self.assertEqual(int(turso_count), expected["turso_count"])
+            self.assertIn(expected["status"], cells[2].lower())
+        self.assertIn("Count-delta cause remains unresolved", receipt)
+        self.assertIn("does **not** explain any numeric delta", receipt)
+
+
 if __name__ == "__main__":
     unittest.main()

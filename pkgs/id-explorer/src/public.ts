@@ -2,12 +2,15 @@ import { path as livePath, routeLive, serveLive } from "./live-room.mjs";
 import { path as reachPath, routeReach, serveReach } from "./reach.mjs";
 import { routeHaven, serveHaven } from "./haven.mjs";
 import { progressPath, progressInternal, routeProgress, serveProgress } from "./progress.mjs";
+import { routeSaves, savePath, saveInternal, serveSaves, sweepSaves } from "./save-objects.mjs";
+import { sessionPath, saveActor, saveSession } from "./save-session.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
 import { circleResponse } from "./circles.mjs";
 import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
+import { chatPath, chatInternal, routeChat, serveChat, notifyChat, closeReader } from "./chat-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
@@ -24,6 +27,7 @@ interface Env {
   STARTER: Fetcher;
   VERSION?: string;
   GOOGLE_CLIENT_ID?: string;
+  GOOGLE_ANDROID_CLIENT_ID?: string;
 }
 
 export class PublicLaunchpad {
@@ -35,7 +39,7 @@ export class PublicLaunchpad {
     private state: DurableObjectState,
     private env: Env,
   ) {
-    this.accounts = new PublisherAccounts(state.storage, env.GOOGLE_CLIENT_ID);
+    this.accounts = new PublisherAccounts(state.storage, env.GOOGLE_CLIENT_ID, env.GOOGLE_ANDROID_CLIENT_ID);
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
   // window is reusable even after hibernation. Quotas remain provisional.
@@ -57,35 +61,56 @@ export class PublicLaunchpad {
     );
   }
   async alarm() {
+    if (await sweepSaves(this.state, this.env.GRAPH_BLOBS)) return;
     await sweepPackages(this.state.storage, this.env.PACKAGES);
+  }
+  // Only chat accepts hibernating sockets. Existing game actors use
+  // ordinary WebSocket listeners with their own input protocols.
+  webSocketMessage(socket: WebSocket) {
+    closeReader(socket, 1008);
+  }
+  webSocketError(socket: WebSocket) {
+    closeReader(socket, 1011);
+  }
+  webSocketClose(socket: WebSocket) {
+    closeReader(socket);
   }
   async fetch(request: Request) {
     const path = new URL(request.url).pathname;
-    if (path === livePath) return serveLive(this,request,this.liveModule);
-    if (path === reachPath) return serveReach(this,this.state,request);
+    if (path === chatInternal) return serveChat(this.state, this.env.STORE, request);
+    if (path === livePath) return serveLive(this, request, this.liveModule);
+    if (path === reachPath) return serveReach(this, this.state, request);
     if (path.startsWith("/internal/drift-haven/")) return serveHaven(this.state, this.env.STORE, request);
     if (path === "/try/haven/api") {
       const actor = await this.accounts.actor(request);
       if (request.method === "POST" && !actor.guest && !this.admitGraph("haven:" + actor.id))
-        return Response.json({error:"Take a short break and try again in a minute."}, {status:429});
+        return Response.json({ error: "Take a short break and try again in a minute." }, { status: 429 });
       return routeHaven(request, this.env.STORE, actor);
     }
     if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
     if (path === "/try/community/circles")
-      return circleResponse(request, this.state.storage, await this.accounts.actor(request),
-        (id: string) => this.admitGraph("circles:" + id));
+      return circleResponse(request, this.state.storage, await this.accounts.actor(request), (id: string) =>
+        this.admitGraph("circles:" + id),
+      );
+    if (path === sessionPath)
+      return saveSession(request, this.accounts, () =>
+        this.admitGraph("save-login:" + (request.headers.get("x-save-admission") || "other")),
+      );
+    if (path === saveInternal) return serveSaves(this.state, this.env.STORE, request, this.env.GRAPH_BLOBS);
+    if (path === savePath) return routeSaves(request, this.env.STORE, await saveActor(request, this.accounts));
     if (path === progressInternal)
       return serveProgress(this.state, this.env.STORE, request, () => this.admitGraph("progress"));
-    if (path === progressPath)
-      return routeProgress(request, this.env.STORE, await this.accounts.actor(request));
+    if (path === progressPath) return routeProgress(request, this.env.STORE, await saveActor(request, this.accounts));
     if (path === "/try/player/profile") {
       const actor = await this.accounts.actor(request);
-      return Response.json({id:actor.guest ? null : actor.id}, {headers:{"cache-control":"private, no-store"}});
+      return Response.json(
+        { id: actor.guest ? null : actor.id },
+        { headers: { "cache-control": "private, no-store" } },
+      );
     }
     if (path.startsWith("/internal/loomdeep/"))
       return serveRealm(this, this.state, this.env.STORE, request, this.realmModule);
-    if (path === "/try/realms/api")
-      return routeRealm(request, this.env.STORE, await this.accounts.actor(request));
+    if (path === "/try/realms/api") return routeRealm(request, this.env.STORE, await this.accounts.actor(request));
     if (path === "/try/league/api") {
       return leagueResponse(request, this.state.storage, await this.accounts.actor(request), (id: string) =>
         this.admitGraph("league:" + id),
@@ -94,10 +119,17 @@ export class PublicLaunchpad {
     if (path === "/try/store/auth") return this.accounts.handle(request);
     if (new URL(request.url).pathname === "/try/graph/api") {
       if (new URL(request.url).searchParams.has("reference")) {
-        return graphResponse(request, this.env, null,
-          () => this.admitGraph("catalog:" + (request.headers.get("x-catalog-bucket") || "anonymous")));
+        return graphResponse(request, this.env, null, () =>
+          this.admitGraph("catalog:" + (request.headers.get("x-catalog-bucket") || "anonymous")),
+        );
       }
-      return graphResponse(request, this.env, await this.accounts.actor(request), (id: string) => this.admitGraph(id));
+      return graphResponse(
+        request,
+        this.env,
+        await this.accounts.actor(request),
+        (id: string) => this.admitGraph(id),
+        (room: string) => this.state.waitUntil(notifyChat(this.env.STORE, room)),
+      );
     }
     // Explorer can invoke this object over its private binding after verifying
     // the owner. The public ingress constructs its own header allowlist.
@@ -112,12 +144,14 @@ export class PublicLaunchpad {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === livePath) return routeLive(request,env.STORE);
-    if (url.pathname === reachPath) return routeReach(request,env.STORE);
+    const signedIn = /(?:^|;\s*)__Host-launchpad=[a-f0-9]{64}(?:;|$)/.test(request.headers.get("cookie") || "");
+    if (url.pathname === chatPath) return routeChat(request, env.STORE);
+    if (url.pathname === livePath) return routeLive(request, env.STORE);
+    if (url.pathname === reachPath) return routeReach(request, env.STORE);
     if (url.pathname === "/try/garden/api") return gardenResponse(request, env.STORE);
     if (url.pathname === "/try/player/profile") {
-      if (request.method !== "GET") return new Response(null,{status:405});
-      if (!request.headers.has("cookie")) return Response.json({id:null},{headers:{"cache-control":"no-store"}});
+      if (request.method !== "GET") return new Response(null, { status: 405 });
+      if (!signedIn) return Response.json({ id: null }, { headers: { "cache-control": "no-store" } });
     }
     if (url.pathname === "/") return Response.redirect(new URL("/try/store/" + url.search, url), 302);
     if (url.pathname === "/version") return Response.json({ version: env.VERSION || "local" });
@@ -128,33 +162,71 @@ export default {
           visibility: "public",
           endpoint: new URL("/try/graph/api", url).href,
           rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
-          feeds: ["recent","forum","chat","links","connections","room","target"],
-          feedPage: { max:50, cursors:["before","after"], signedIn:["mine"] },
-          roomQueries: ["topics", "thread", "before", "after", "limit", "details", "target", "category", "images", "quoting"],
-          sprites: { editor: new URL("/try/sprites/", url).href, sdk: new URL("/try/sprites/sdk.mjs", url).href,
+          feeds: ["recent", "forum", "chat", "links", "connections", "room", "target"],
+          feedPage: { max: 50, cursors: ["before", "after"], signedIn: ["mine"] },
+          roomQueries: [
+            "topics",
+            "thread",
+            "before",
+            "after",
+            "limit",
+            "details",
+            "target",
+            "category",
+            "images",
+            "quoting",
+          ],
+          sprites: {
+            editor: new URL("/try/sprites/", url).href,
+            sdk: new URL("/try/sprites/sdk.mjs", url).href,
             reference: new URL("/try/graph/api?room=sprites&reference=1", url).href,
-            filters: ["sprite", "name", "slot", "sha256", "q", "origin", "width", "height", "frames"], maxBytes: 1048576 },
+            filters: ["sprite", "name", "slot", "sha256", "q", "origin", "width", "height", "frames"],
+            maxBytes: 1048576,
+          },
           formats: ["id.graph-pack/v1", "id.graph-pack/v2"],
-          activity: { schema:"id.public-action/v1", queries:["pull","actionsFor","verb","activity"] },
-          modules: { embed:"/try/community/embed.mjs", objects:"/try/community/objects.mjs", replica:"/try/community/replica.mjs" },
+          activity: { schema: "id.public-action/v1", queries: ["pull", "actionsFor", "verb", "activity"] },
+          modules: {
+            embed: "/try/community/embed.mjs",
+            objects: "/try/community/objects.mjs",
+            replica: "/try/community/replica.mjs",
+          },
           publication: "launchpad-session",
         },
         { headers: { "Access-Control-Allow-Origin": "*" } },
       );
-    if (url.pathname === "/try/sprites/kenney.png")
-      return kenneyThumbnail(request, env);
+    if (url.pathname === "/try/sprites/kenney.png") return kenneyThumbnail(request, env);
     // Anonymous reads bypass the global catalog actor.
-    if (url.pathname === "/try/graph/api" && request.method === "GET" && !request.headers.has("cookie"))
-      return graphResponse(request, env);
-    if (url.pathname === "/try/haven/api" && !request.headers.has("cookie"))
-      return routeHaven(request, env.STORE, null);
-    if (url.pathname === "/try/realms/api" && !request.headers.has("cookie"))
-      return routeRealm(request, env.STORE, null);
-    if ([progressPath, "/try/community/circles", "/try/haven/api", "/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
+    if (url.pathname === "/try/graph/api" && request.method === "GET" && !signedIn) return graphResponse(request, env);
+    if (url.pathname === "/try/haven/api" && !signedIn) return routeHaven(request, env.STORE, null);
+    if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
+    if (
+      [
+        progressPath,
+        savePath,
+        sessionPath,
+        "/try/community/circles",
+        "/try/haven/api",
+        "/try/player/profile",
+        "/try/store/api",
+        "/try/store/auth",
+        "/try/graph/api",
+        "/try/realms/api",
+        "/try/league/api",
+      ].includes(url.pathname)
+    ) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
+      }
+      if (url.pathname === savePath) {
+        const command = request.headers.get("x-id-save");
+        if (command && command.length <= 8192) headers.set("x-id-save", command);
+      }
+      if (url.pathname === sessionPath) {
+        const client = Math.floor(Date.now() / 60000) + ":" + (request.headers.get("cf-connecting-ip") || "local");
+        const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(client));
+        headers.set("x-save-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
       }
       if (url.pathname === "/try/graph/api" && request.method === "POST" && request.headers.has("x-id-viewer")) {
         headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
@@ -170,10 +242,13 @@ export default {
       if (url.pathname === "/try/graph/api" && url.searchParams.has("reference")) {
         // Rebuild the private admission key at the trusted edge. Never store
         // client IPs or accept the caller's forwarding headers.
-        const minute = Math.floor(Date.now()/60000);
+        const minute = Math.floor(Date.now() / 60000);
         const key = new TextEncoder().encode(minute + ":" + (request.headers.get("cf-connecting-ip") || "anonymous"));
         const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", key));
-        headers.set("x-catalog-bucket", Array.from(digest.slice(0,12), b=>b.toString(16).padStart(2,"0")).join(""));
+        headers.set(
+          "x-catalog-bucket",
+          Array.from(digest.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""),
+        );
       }
       return env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request, { headers }));
     }
@@ -213,16 +288,68 @@ export default {
           }
         },
       });
-      // A local-only page (for example Table Workshop) cannot fetch
+      // Decide the namespace on the server before any synchronous game reads.
+      // Skip static, redirected, public graph, peer and explicitly local pages.
+      const noOverride = !hasOverride(url.searchParams);
+      const saves =
+        noOverride &&
+        /^\/try\/(?:(?:store|sprites|player|flight|tables|crew|signal|live|reach|haven|realms)\/(?:index\.html)?|realms\/(?:hollow|expedition)(?:\.html)?|index\.html)?$/.test(
+          url.pathname,
+        );
+      if (saves) {
+        let scope = "device";
+        if (signedIn) {
+          // Only the actual account session selects the active ID. Never send
+          // bearer cookies or keys to assets or put them in the document.
+          const profile = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
+            new Request(new URL("/try/player/profile", url), { headers: { cookie: request.headers.get("cookie")! } }),
+          );
+          const { id } = await profile.json<{ id: string | null }>();
+          if (id) scope = id;
+        }
+        result.headers.set("Cache-Control", "private, no-store");
+        rewrite.on("body", {
+          element(el) {
+            el.setAttribute("data-private-saves", scope);
+          },
+        });
+        // Some valid documents omit the head tags, including Driftline.
+        // Every staged host declares a charset before its app module.
+        rewrite.on("meta[charset]", {
+          element(el) {
+            el.after(
+              '<link rel="stylesheet" href="/try/community/private-saves.css">' +
+                '<script type="module" src="/try/community/private-saves.mjs"></script>',
+              { html: true },
+            );
+          },
+        });
+      }
+      // A tool with local-only collaboration capabilities cannot fetch
       // discussions. Keep its ordinary link without mounting a broken
       // network panel or starting subscriptions while editing local data.
       let localOnly = false;
-      rewrite.on("meta[http-equiv]", { element(el) {
-        if (el.getAttribute("http-equiv")?.toLowerCase() === "content-security-policy" &&
-            /(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(el.getAttribute("content") ?? "")) localOnly = true;
-      } });
+      rewrite.on("meta[http-equiv]", {
+        element(el) {
+          if (
+            el.getAttribute("http-equiv")?.toLowerCase() === "content-security-policy" &&
+            /(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(el.getAttribute("content") ?? "")
+          ) {
+            localOnly = true;
+            if (saves && /^\/try\/(?:crew|tables)\/(?:index\.html)?$/.test(url.pathname))
+              el.setAttribute(
+                "content",
+                el.getAttribute("content")!.replace(/connect-src\s+'none'/i, "connect-src 'self'"),
+              );
+          }
+        },
+      });
       if (!hasOverride(url.searchParams))
-        rewrite.on("body", { element(el) { if (!localOnly) el.setAttribute("data-public-activity", ""); } });
+        rewrite.on("body", {
+          element(el) {
+            if (!localOnly) el.setAttribute("data-public-activity", "");
+          },
+        });
       if (everyday)
         rewrite.on("noscript", {
           element(el) {
@@ -253,6 +380,20 @@ export default {
             );
           },
         });
+      // Some browsers need an explicit same-origin socket URL in addition
+      // to 'self'. Keep peer selections and private Explorer disconnected.
+      if (
+        room === "player" &&
+        ["irc", "chat"].includes(url.searchParams.get("app") ?? "") &&
+        !hasOverride(url.searchParams)
+      ) {
+        const policy = result.headers.get("content-security-policy")!;
+        const socket = (url.protocol === "https:" ? "wss://" : "ws://") + url.host + chatPath;
+        result.headers.set(
+          "content-security-policy",
+          policy.replace("connect-src 'self'", "connect-src 'self' " + socket),
+        );
+      }
       if (room === "player" && !hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {
@@ -261,16 +402,33 @@ export default {
           },
         });
       if (room === "live" && !hasOverride(url.searchParams))
-        rewrite.on("body", { element(el) { el.setAttribute("data-live-cloud",""); } });
+        rewrite.on("body", {
+          element(el) {
+            el.setAttribute("data-live-cloud", "");
+          },
+        });
       if (room === "sprites" && !hasOverride(url.searchParams))
-        rewrite.on("body", { element(el) { el.setAttribute("data-launchpad",""); } });
+        rewrite.on("body", {
+          element(el) {
+            el.setAttribute("data-launchpad", "");
+          },
+        });
       if (room === "haven" && !hasOverride(url.searchParams))
-        rewrite.on("body", { element(el) { el.setAttribute("data-haven-online",""); } });
+        rewrite.on("body", {
+          element(el) {
+            el.setAttribute("data-haven-online", "");
+          },
+        });
       // Dedicated game layouts keep their own controls. Offer a clean
       // discussion link without exposing the current world, ticket or save.
       const discussionHost = new Map([
-        ["sprites", "header"], ["reach", "#crew .settings"], ["tables", "header"], ["signal", "header"],
-        ["realms", "footer"], ["haven", "footer"], ["crew", "footer"],
+        ["sprites", "header"],
+        ["reach", "#crew .settings"],
+        ["tables", "header"],
+        ["signal", "header"],
+        ["realms", "footer"],
+        ["haven", "footer"],
+        ["crew", "footer"],
       ]).get(room);
       // Table Workshop has a separate connect-src 'none' policy. Keep its
       // discussion link in a new tab so it never opens a network composer.
@@ -278,15 +436,19 @@ export default {
         rewrite.on("body", {
           element(el) {
             if (localOnly) return;
-            el.setAttribute("data-graph-room",room);
-            el.append('<script type="module" src="/try/community/dock.mjs"></script>', { html:true });
+            el.setAttribute("data-graph-room", room);
+            el.append('<script type="module" src="/try/community/dock.mjs"></script>', { html: true });
           },
         });
       if (discussionHost && !hasOverride(url.searchParams)) {
         rewrite.on(discussionHost, {
           element(el) {
-            el.append('<a data-discuss-app target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
-              room + '">Discuss this app ↗</a>', { html: true });
+            el.append(
+              '<a data-discuss-app target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
+                room +
+                '">Discuss this app ↗</a>',
+              { html: true },
+            );
           },
         });
       }
@@ -298,22 +460,32 @@ export default {
             el.append('<script type="module" src="/try/community/panel.mjs"></script>', { html: true });
           },
         });
-      if (["/try/store/", "/try/realms/", "/try/haven/", "/try/sprites/"].includes(url.pathname) && validClientId(env.GOOGLE_CLIENT_ID)) {
+      if (
+        ["/try/store/", "/try/realms/", "/try/haven/", "/try/sprites/"].includes(url.pathname) &&
+        validClientId(env.GOOGLE_CLIENT_ID)
+      ) {
         // Only public sign-in pages may load Google, after the user opts in.
         const policy = result.headers.get("content-security-policy")!;
-        result.headers.set("content-security-policy", policy
-          .replace("script-src 'self'", "script-src 'self' https://accounts.google.com/gsi/client")
-          .replace("img-src 'self'", "img-src 'self' data:")
-          .replace("style-src 'self'", "style-src 'self' https://accounts.google.com/gsi/style")
-          .replace("connect-src 'self'", "connect-src 'self' https://accounts.google.com/gsi/")
-          .replace(/frame-src '(?:none|self)'/, "frame-src 'self' https://accounts.google.com/gsi/"));
+        result.headers.set(
+          "content-security-policy",
+          policy
+            .replace("script-src 'self'", "script-src 'self' https://accounts.google.com/gsi/client")
+            .replace("img-src 'self'", "img-src 'self' data:")
+            .replace("style-src 'self'", "style-src 'self' https://accounts.google.com/gsi/style")
+            .replace("connect-src 'self'", "connect-src 'self' https://accounts.google.com/gsi/")
+            .replace(/frame-src '(?:none|self)'/, "frame-src 'self' https://accounts.google.com/gsi/"),
+        );
         // The GIS button iframe checks its own Referer against the allowed
         // origins. The script element's referrerPolicy only covers that script.
         // Never expose the listing, room, account query or path to Google.
         result.headers.set("Referrer-Policy", "strict-origin");
         // In the shared HTML the private Explorer's meta policy would
         // override this header for subresources created after parsing.
-        rewrite.on('meta[name="referrer"]', { element(el) { el.remove(); } });
+        rewrite.on('meta[name="referrer"]', {
+          element(el) {
+            el.remove();
+          },
+        });
         result.headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
       }
       return rewrite.transform(result);

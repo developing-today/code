@@ -28,9 +28,22 @@ revision, counts, digests, license and artwork provenance again.
 Use `await kenneyCatalog()` on demand. Search the returned rows by name,
 title, pack, kind and slot. Use their `src` values to request only visible
 previews. The same-origin endpoint checks a static allowlist and the exact size,
-Git blob ID, dimensions and format of each PNG. The original image is fetched
-on demand from a fixed HTTPS origin. Missing content fails closed. A preview
-alone never publishes artwork.
+Git blob ID, dimensions and format of each PNG. The Worker first requests the original image from GitHub's raw host. If the
+connection fails, the host throttles the request or the file is unavailable,
+the Worker can fetch the same pinned commit from jsDelivr. Each attempt has
+a six-second deadline. Both sources require a direct HTTP 200 and identical
+Git blob ID, dimensions and byte length. The browser and Android WebView
+continue to load only same-origin thumbnails. A preview never publishes art.
+
+Each Worker isolate can reuse 512 verified PNGs up to a combined 4 MiB.
+Failures, unverified bodies and in-flight I/O stay outside that cache.
+The static allowlist still applies on every lookup. Run the integration
+check from `pkgs/id-explorer` after installing the Worker dependencies and
+generating the packaged catalog with `python3 catalog.py --write`.
+
+```sh
+node --experimental-transform-types --test graph/kenney/kenney.test.mjs test/sprites-graph.test.mjs
+```
 
 The graph host calls `kenneySprite(name,env)` for a first reference. That
 function converts authenticated PNG bytes to canonical RGBA colors including

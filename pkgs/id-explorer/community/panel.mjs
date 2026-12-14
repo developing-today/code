@@ -1,7 +1,8 @@
 // Public Launchpad injects this module only into its hosted apps. The room
 // lives outside the guest app. Its dedicated composer is the only write path.
 // App commands, local files, records and explicit peer targets never enter it.
-import { readJson, retryAfter, watchReads } from "./refresh.mjs";
+import { createReadPool, readJson, retryAfter, watchReads } from "./refresh.mjs";
+import { followChat, chatTimeline } from "./live.mjs";
 import { roomDrafts } from "./drafts.mjs";
 import { followTools, objectTools, startFollowing } from "./follow.mjs";
 import { groupPanel } from "./circles.mjs";
@@ -128,12 +129,22 @@ export function mountEmbeddedRoom(host, options) {
 
 function mount(room,embed) {
   const signal = embed?.signal || new AbortController().signal;
-  const guard = embed?.guard || (() => room === defaultRoom(new URL(location.href),
-    document.body.dataset.graphRoom,navigator.onLine) && pageConnected());
-  const request = (room,filters,post) => roomRequest(guard,signal,room,filters,post);
   const host = embed?.host || document.querySelector("[data-public-room]") || document.createElement("aside");
   if (!host.isConnected) (document.querySelector("main") || document.body).append(host);
   const primary = !embed && host.hasAttribute("data-public-room") && primaryRoom(new URL(location.href));
+  // Android WebView can return onLine=false while serving this HTTPS page.
+  // Only a top-level, first-party Chat or Forums page may check the room
+  // directly. Keep explicit targets, embedded pages and offline apps isolated.
+  const android = primary && window === window.top && location.protocol === "https:" &&
+    location.origin === new URL(import.meta.url).origin && /IDLaunchpadAndroid\//.test(navigator.userAgent);
+  const guard = embed?.guard || (() => {
+    const url = new URL(location.href);
+    if (room !== defaultRoom(url,document.body.dataset.graphRoom)) return false;
+    return pageConnected() || (android && window === window.top &&
+      url.pathname === "/try/player/" && primaryRoom(url));
+  });
+  const request = (room,filters,post) => roomRequest(guard,signal,room,filters,post);
+  let reachable = false;
   if (primary) {
     const local = element("details",null,{id:"local-workspace"});
     document.getElementById("status").before(host,local);
@@ -155,7 +166,22 @@ function mount(room,embed) {
     (primary ? "Public · #" : "Public discussion · #")+room);
   const status = element("p", "", {role:"status"});
   const list = element("ol", null, {"aria-label":"Newest posts first"});
-  const forum = embed ? embed.mode==="forum" : room === "forum" || (room !== "connections" && rooms.get(new URL(location.href).searchParams.get("app")) === "forum");
+  const forum = embed ? embed.mode==="forum" : primary && room!=="connections"
+    ? rooms.get(new URL(location.href).searchParams.get("app"))==="forum" : room==="forum";
+  const chat = primary && !forum && room!=="connections";
+  const badge = element("span","Connecting…",{class:"chat-connection"});
+  const jump = button("New messages ↓",()=>{});
+  jump.className="chat-jump";
+  jump.hidden=true;
+  const timeline = chat && chatTimeline(list,jump,signal);
+  if (chat) {
+    panel.classList.add("conversation");
+    list.dataset.room=room;
+    list.setAttribute("role","log");
+    list.setAttribute("aria-relevant","additions");
+    list.tabIndex=0;
+    summary.append(badge);
+  }
   panel.classList.add(forum ? "forum" : "chat");
   const params = embed ? new URLSearchParams() : new URL(location.href).searchParams;
   const initial = embed ? embed.thread : params.get("thread");
@@ -169,7 +195,7 @@ function mount(room,embed) {
   }
   const subject = target && targetInfo(target,forum);
   const quotation = element("section",null,{class:"quotation"});
-  const extra = attachments();
+  const extra = attachments(viewerOptions);
   const filter = makeFilters(()=>changeView(null,topics));
   let contextLoaded = false;
   let thread = room !== "connections" && (primary || embed) ? initial : null;
@@ -225,6 +251,12 @@ function mount(room,embed) {
   }
   const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/?signin=1",target:"_blank",rel:"noopener"});
   login.className="login";
+  if (android) {
+    login.target = "_self";
+    login.textContent = "Sign in to this app to post";
+    login.append(element("br"),element("small","Choose Google or your device ID, then return here to post."));
+    status.textContent = "Connecting to #"+room+"…";
+  }
   const composer = element("form", null, {autocomplete:"off","aria-label":"Post to #"+room});
   const feedback = element("small", "", {class:"draft-state"});
   const row = element("div", null, {class:"tools delivery"});
@@ -239,6 +271,11 @@ function mount(room,embed) {
   });
   composer.className = "public-composer";
   composer.append(quotation,reply,cancel,title,input,extra.box);
+  extra.bind(input);
+  function draftText(parent, image = extra.hasImage || needsImage) {
+    const body = !input.value.trim() && image ? "Picture" : input.value;
+    return postText(forum ? "forum" : room,title.value,body,parent);
+  }
   // Read only the host's public opening link, never a snapshot or the
   // current URL. A restored game may change or lose its starting deal.
   const deal = document.getElementById("deal");
@@ -300,6 +337,28 @@ function mount(room,embed) {
     tools.before(linkTools(params.get("app") || document.body.dataset.graphRoom || "everyday",forum));
     root.append(groupPanel());
   }
+  if (chat) {
+    // Keep the room and the input adjacent. Graph tools and subscriptions
+    // stay reachable without pushing the conversation below the fold.
+    const top=panel.querySelector(".destinations");
+    const routes=element("nav",null,{class:"tools chat-routes","aria-label":"Explore"});
+    routes.append(...top.querySelectorAll("a"),tools.querySelector("a"));
+    top.append(refresh);
+    // Place discard next to the attachment controls, leaving a single send button.
+    discard.className="chat-discard";
+    composer.append(discard);
+    const feed = element("div",null,{class:"chat-window"});
+    feed.append(list,jump);
+    older.className="chat-history";
+    status.className="chat-status";
+    extra.box.classList.add("chat-attach");
+    input.setAttribute("enterkeyhint","send");
+    guidance.textContent="Anyone can read this room. Messages and pictures are public.";
+    panel.insertBefore(heading,top.nextSibling);
+    heading.after(home,older,feed,status,login,composer,guidance,routes);
+    if (subject) heading.before(subject);
+    tools.hidden=true;
+  }
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
 
   function removeQuote() {
@@ -359,15 +418,15 @@ function mount(room,embed) {
     home.setAttribute("aria-pressed",String(!thread && topics));
     activity.setAttribute("aria-pressed",String(!thread && !topics));
     heading.textContent = thread !== null ? "Conversation" : "";
-    list.setAttribute("aria-label", thread !== null ? "Original post and direct replies" : topics ? "Newest topics first" : "Newest posts first");
-    older.textContent = thread !== null ? "Older replies" : topics ? "Older topics" : "Older posts";
+    list.setAttribute("aria-label", chat ? "Messages, oldest first" : thread !== null ? "Original post and direct replies" : topics ? "Newest topics first" : "Newest posts first");
+    older.textContent = chat ? "Earlier messages" : thread !== null ? "Older replies" : topics ? "Older topics" : "Older posts";
   }
   describeView();
 
   // The room draft, each reply and an interrupted delivery keep independent
   // state. Restoring a draft never triggers a network write.
   function describeDraft(note) {
-    const text = postText(forum ? "forum" : room,title.value,input.value,replyTo);
+    const text = draftText(replyTo);
     const bytes = new TextEncoder().encode(text).length;
     discard.hidden = !title.value && !input.value && !extra.dirty && !needsImage;
     if (needsImage) note = "Image missing. Reattach it or choose Remove image before posting.";
@@ -389,6 +448,19 @@ function mount(room,embed) {
     imageHash=undefined;
     persist();
   }
+  function viewerOptions(local) {
+    const actor=viewer, parent=replyTo, draft=drafts;
+    const attach=actor && !composer.hidden ? picture=>{
+      if (!guard() || busy || composer.hidden || viewer!==actor || replyTo!==parent || drafts!==draft)
+        throw Error("Room or account changed. Open the picture again.");
+      if (!local && (extra.hasImage || needsImage) && !confirm("Replace the picture in your draft?")) return;
+      extra.attach(picture);
+      needsImage=false;
+      edited();
+      return input;
+    } : null;
+    return {signal,local,attach};
+  }
   function imageChanged() {
     const {file,image}=extra.snapshot();
     if (file || image) needsImage=false;
@@ -404,16 +476,17 @@ function mount(room,embed) {
     if (event.target.type==="file") imageChanged();
   });
   extra.box.addEventListener("click",event=>{
-    if (event.target.matches("button")) {
+    if (event.target.matches("button") && !event.target.closest(".picture-preview")) {
       needsImage=false;
       edited();
     }
   });
   input.oninput = title.oninput = edited;
   input.addEventListener("keydown",event=>{
-    if (event.key==="Enter" && !event.isComposing && (event.ctrlKey || event.metaKey) && !busy) {
+    if (event.key==="Enter" && !event.isComposing && event.keyCode!==229 &&
+        (chat ? !event.shiftKey && !event.altKey : event.ctrlKey || event.metaKey)) {
       event.preventDefault();
-      composer.requestSubmit();
+      if (!busy && !event.repeat) composer.requestSubmit();
     }
   });
   function setReply(item, focus = true, restore = false) {
@@ -428,7 +501,7 @@ function mount(room,embed) {
       pending = draft?.nonce ? {room, viewer, replyTo:item?.id, nonce:draft.nonce,
         ...(target ? {target} : {}),...(!item && quote ? {quote} : {}),
         ...(draft.category?.trim() ? {category:draft.category.trim().toLowerCase()} : {}),
-        text:postText(forum ? "forum" : room,title.value,input.value,item?.id)} : undefined;
+        text:draftText(item?.id)} : undefined;
       replyTo = item?.id;
       describeDraft(!input.value && !title.value && !extra.dirty ? "" :
         pending ? "Delivery unconfirmed. Send again to retry." :
@@ -438,14 +511,15 @@ function mount(room,embed) {
     quotation.hidden = !!item;
     cancel.hidden = !item;
     title.hidden = !forum || !!item;
-    input.rows=forum && !item ? 3 : 2;
+    input.rows=chat ? 1 : forum && !item ? 3 : 2;
     input.placeholder = item ? "Write a public reply…" : forum ? "Start a public discussion…" : "Write a public message…";
-    send.textContent = item ? "Reply publicly" : forum ? "Post public topic" : "Post publicly";
+    send.textContent = item ? "Reply publicly" : forum ? "Post public topic" : chat ? "Send" : "Post publicly";
     reply.textContent = item ? "Replying to " + short(item.actor) + " · " + item.id.slice(-9) : "";
     if (item && focus) input.focus();
   }
 
   function forgetAccount() {
+    root.querySelector("dialog.picture-viewer")?.close();
     const discarded = drafts?.clear();
     drafts=undefined;
     pending=undefined;
@@ -461,7 +535,8 @@ function mount(room,embed) {
     describeView();
     setReply(null,false);
     drafts?.select();
-    list.replaceChildren();
+    if (chat) timeline.clear();
+    else list.replaceChildren();
     next = null;
     older.hidden = composer.hidden = true;
     load();
@@ -494,7 +569,7 @@ function mount(room,embed) {
     const date = new Date(item.created);
     const author = element("strong", null, {title:item.actor});
     stamp.append(author,
-      element("time", date.toLocaleString(), {datetime:date.toISOString()}),
+      element("time", chat ? date.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"}) : date.toLocaleString(), {datetime:date.toISOString(),title:date.toLocaleString()}),
       element("small", item.id.slice(-9), {title:item.id}));
     if (item.replyTo) {
       const parent = button("↳ " + item.replyTo.slice(-9), () => {
@@ -509,7 +584,7 @@ function mount(room,embed) {
       stamp.append(parent);
     }
     row.append(stamp);
-    enrich(row,item,conversationURL,contentURL);
+    enrich(row,item,conversationURL,contentURL,viewerOptions);
     // Resolve citations from real publication records on demand. A pack
     // containing a self-declared quote edge cannot manufacture a backlink.
     if (item.hasForumQuotes) {
@@ -536,7 +611,9 @@ function mount(room,embed) {
       mentions.ontoggle = () => { if (mentions.open && !loaded) references(); };
       row.append(mentions);
     }
-    if (typeof item.text === "string") row.append(message(item,item.text));
+    if (typeof item.text === "string") {
+      if (!chat || !item.image || item.text!=="Picture") row.append(message(item,item.text));
+    }
     else if (item.object.kind === "file" && item.object.format === "text") {
       const view = button("Read full message", async () => {
         if (!guard()) return;
@@ -565,7 +642,15 @@ function mount(room,embed) {
     }
     const related = element("div",null,{class:"tools related"});
     addLinks(related,item.id);
-    row.append(related,objectTools(item,{guard,signal}));
+    const objects=objectTools(item,{guard,signal});
+    if (chat) {
+      const actions=row.querySelector(".actions");
+      const more=element("details",null,{class:"chat-more"});
+      const bar=element("div",null,{class:"tools"});
+      bar.append(...Array.from(actions.children).filter(el=>el!==respond));
+      more.append(element("summary","More"),bar,related,objects);
+      actions.append(more);
+    } else row.append(related,objects);
     const identify = () => {
       row.classList.toggle("mine",item.actor===viewer);
       author.textContent = item.actor === viewer ? "You" : short(item.actor);
@@ -578,21 +663,40 @@ function mount(room,embed) {
 
   function lock(value) {
     busy = value;
-    discard.disabled = insert.disabled = refresh.disabled = home.disabled = activity.disabled = older.disabled = send.disabled = title.disabled = input.disabled = cancel.disabled = value;
+    discard.disabled = insert.disabled = refresh.disabled = home.disabled = activity.disabled = older.disabled = send.disabled = title.disabled = cancel.disabled = value;
+    if (chat) input.readOnly=value;
+    else input.disabled=value;
     for (const parent of [list, filter.box, extra.box, quotation])
       for (const control of parent.querySelectorAll("button,input")) control.disabled = value;
   }
 
-  let poll, updates, readError, needsPage = false;
+  let poll, updates, readError, transport, dirty = false, needsPage = false;
+  function invalidate() {
+    if (busy) dirty=true;
+    else updates.invalidate();
+  }
+  function readFailure(error) {
+    if (android && !navigator.onLine && (error instanceof TypeError || error.message==="Background read timed out")) {
+      reachable = false;
+      transport?.sync();
+      return "Could not reach #"+room+". Check your connection and tap Refresh to retry.";
+    }
+    return error.message;
+  }
   async function load(before, publish = false, readSignal) {
     if (busy || signal.aborted) return;
+    if (publish && android && !navigator.onLine && !reachable) {
+      status.textContent = "Tap Refresh to reconnect before sending. Your draft has not been sent.";
+      return;
+    }
     const automatic = !!readSignal;
     const incremental = automatic && !needsPage;
     if (!automatic) {
       updates?.defer();
       needsPage = false;
     }
-    const cursor = incremental && list.firstElementChild?.dataset.seq;
+    let cursor = incremental && (chat ? list.lastElementChild : list.firstElementChild)?.dataset.seq;
+    const refocus = chat && publish && root.activeElement===input;
     if (incremental && (poll || !contextLoaded)) return;
     // Polls may never consume a tap on Send or replace a newer response.
     const ticket = automatic ? Symbol() : null;
@@ -603,7 +707,7 @@ function mount(room,embed) {
       if (thread !== null && !graphId.test(thread)) throw new Error("Invalid post link. Return to the room to browse.");
       await resolveContext(readSignal);
       if (publish) {
-        const text = postText(forum ? "forum" : room,title.value,input.value,replyTo);
+        const text = draftText(replyTo);
         if (needsImage) {
           extra.box.open=true;
           throw new Error("Reattach the missing image or choose Remove image.");
@@ -624,6 +728,8 @@ function mount(room,embed) {
         status.textContent = "Publishing…";
         persist();
         await request(room, null, pending);
+        if (chat && !Object.keys(filter.values).length && (!thread || replyTo===thread))
+          cursor=list.lastElementChild?.dataset.seq;
         filter.clear();
         pending = undefined;
         drafts?.select();
@@ -633,20 +739,20 @@ function mount(room,embed) {
         imageHash=undefined;
         persist();
         if (!replyTo && quote) removeQuote();
-        if (replyTo && (thread || forum)) {
+        if (replyTo && (thread || forum) && !(chat && replyTo===thread)) {
           thread = replyTo;
           composer.hidden = true;
           older.hidden = true;
-          list.replaceChildren();
+          if (chat) timeline.clear(); else list.replaceChildren();
         } else if (!replyTo && thread) {
           thread = null;
-          list.replaceChildren();
+          if (chat) timeline.clear(); else list.replaceChildren();
         }
         describeView();
         setReply(null,false);
         posted = true;
       }
-      if (!incremental) status.textContent = "Reading posts…";
+      if (!incremental) status.textContent = chat ? "Loading messages…" : "Reading posts…";
       const filters = thread ? {thread} : topics ? {topics:1} : {};
       if (target) filters.target = target;
       if (!thread) Object.assign(filters,filter.values);
@@ -656,6 +762,11 @@ function mount(room,embed) {
       if (readSignal?.aborted) return;
       const page = await roomRequest(guard,readSignal ?? signal,room,filters);
       if (automatic && (ticket !== poll || readSignal.aborted || !canRead() || (incremental && needsPage))) return;
+      if (!guard()) return;
+      if (android) {
+        reachable = true;
+        transport?.sync();
+      }
       needsPage = false;
       if (readError && status.textContent === readError) status.textContent = "";
       readError = undefined;
@@ -676,6 +787,28 @@ function mount(room,embed) {
       const notice = discarded ? "Account changed. Unsent drafts were cleared." : "";
       login.hidden = !!viewer;
       composer.hidden = !viewer || room === "connections";
+      if (chat) {
+        if (cursor && !page.items.length && !changed && !posted) return;
+        const rows=page.items.map(card);
+        if (cursor) {
+          const pruned=timeline.append(rows,thread,posted);
+          if (pruned) next=pruned;
+          // A burst larger than one page must not skip the oldest unseen
+          // events. Each read advances the cursor and yields to the pool.
+          if (page.next!=null && rows.length) invalidate();
+        } else {
+          if (before!=null) timeline.previous(rows,thread);
+          else {
+            timeline.install(rows,page.parent && card(page.parent));
+            if (page.parent && !replyTo) setReply(page.parent,false);
+          }
+          next=page.next;
+        }
+        older.hidden=next==null;
+        if (notice || posted || !pending) status.textContent=notice || (posted ? "Posted publicly." :
+          list.childElementCount ? "" : viewer ? "Send the first message." : "No messages yet.");
+        return;
+      }
       const rows = page.items.map(card);
       if (cursor) {
         if (!rows.length && !changed) return;
@@ -717,9 +850,14 @@ function mount(room,embed) {
         composer.hidden=true;
         for (const row of list.children) syncViewer.get(row)();
       } else if (pending) describeDraft("Delivery unconfirmed. Send again to retry.");
-      status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") + error.message;
+      status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") +
+        (publish && !posted ? error.message : readFailure(error));
     } finally {
-      if (!automatic) lock(false);
+      if (!automatic) {
+        lock(false);
+        if (refocus && !composer.hidden) input.focus({preventScroll:true});
+        if (dirty) { dirty=false; updates.invalidate(); }
+      }
       else if (ticket === poll) poll = null;
     }
   }
@@ -732,6 +870,7 @@ function mount(room,embed) {
   const opening = !!embed || primary || room === "chat" || room === "forum";
   let initialToggle = opening;
   panel.ontoggle = () => {
+    transport?.sync();
     if (!panel.open) updates.defer();
     else if (!initialToggle) load();
     initialToggle = false;
@@ -761,19 +900,41 @@ function mount(room,embed) {
     if (event.persisted && panel.open) needsPage = true;
   },{signal});
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) concealDraft(); },{signal});
-  // Only follow an active chat at the latest page. Never interrupt composition,
-  // a selected reply, retries or someone reading the history.
+  // Incremental Chat reads never replace the composer. Other embedded
+  // surfaces keep their original, conservative refresh policy.
   function canRead() {
     if (busy || signal.aborted || !panel.open || document.hidden || !guard() || host.closest("[hidden]")) return false;
-    return needsPage || (!forum && (room === "chat" || primary || !!embed) &&
+    return needsPage || chat || (!forum && (room === "chat" || primary || !!embed) &&
       contextLoaded && thread === null && !root.activeElement && !browsingHistory && !replyTo &&
       !pending && !input.value && !title.value && !extra.dirty && list.scrollTop === 0);
   }
-  updates = watchReads({
-    interval:30000, immediate:opening, signal, enabled:canRead,
+  // Keep background watchers paused on an offline hint. The one foreground
+  // WebView room instead uses its GET as the probe, with the same timeouts,
+  // cancellation and backoff. Never enqueue a write on reconnect.
+  function watchRoom(options) {
+    if (!android) return watchReads(options);
+    const pool = createReadPool({concurrency:1,capacity:1});
+    let away = false;
+    const sync = () => pool.pause(away || document.hidden);
+    window.addEventListener("pagehide",()=>{ away=true; sync(); },{signal});
+    window.addEventListener("pageshow",()=>{ away=false; sync(); },{signal});
+    document.addEventListener("visibilitychange",sync,{signal});
+    window.addEventListener("offline",()=>{ reachable=false; updates.invalidate(); },{signal});
+    window.addEventListener("online",()=>updates.invalidate(),{signal});
+    sync();
+    return pool.watch(options);
+  }
+  updates = watchRoom({
+    interval:chat ? 24000 : 30000, minSpacing:chat ? 180 : 1000,
+    immediate:opening, signal, enabled:canRead,
     read:reader=>load(null,false,reader),
-    onError:error=>{ if (canRead()) status.textContent = readError = error.message; },
+    onError:error=>{ if (canRead()) status.textContent = readError = readFailure(error); },
   });
+  if (chat && !contextError) {
+    transport=followChat({room,badge,invalidate,signal,
+      enabled:()=>panel.open && !document.hidden && !host.closest("[hidden]") && guard() &&
+        (!android || navigator.onLine || reachable)});
+  }
   if (embed && host.parentElement) {
     // A tab switch in the host app can reveal an initially hidden room.
     // Keep the draft and viewer attached while its pane is hidden.

@@ -36,6 +36,7 @@ export function liveControls(target, action, {enabled, blur, togglePause, width=
     const r = target.getBoundingClientRect();
     aim = {id:event.pointerId,x:width*(event.clientX-r.left)/r.width,y:height*(event.clientY-r.top)/r.height};
   }
+  for (const control of [target,action]) listen(control,"contextmenu",event=>event.preventDefault());
   listen(target,"pointerdown",event=>{
     if (!enabled() || aim || event.button !== 0) return;
     target.setPointerCapture(event.pointerId);

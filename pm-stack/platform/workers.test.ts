@@ -14,9 +14,12 @@ import { workersList } from "../console/src/platform.ts";
 
 const ROOT = join(import.meta.dir, "..", "..");
 const listed = workersList(JSON.parse(readFileSync(join(import.meta.dir, "workers.json"), "utf8")));
-const tracked = Bun.spawnSync(["git", "ls-files", "--", "*wrangler.toml", "*wrangler.jsonc", "*wrangler.json", "*wrangler.*.jsonc"], {
-  cwd: ROOT,
-})
+const tracked = Bun.spawnSync(
+  ["git", "ls-files", "--", "*wrangler.toml", "*wrangler.jsonc", "*wrangler.json", "*wrangler.*.jsonc"],
+  {
+    cwd: ROOT,
+  },
+)
   .stdout.toString()
   .split("\n")
   .filter(Boolean);

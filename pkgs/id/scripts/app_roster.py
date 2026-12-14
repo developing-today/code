@@ -358,6 +358,7 @@ def load_receipts(path: Path) -> dict:
         raise RosterError(f"{path}: expected a receipt array")
 
     index = {}
+    seen = set()
     for number, record in enumerate(data["receipt"], start=1):
         if (
             not isinstance(record, dict)
@@ -370,10 +371,12 @@ def load_receipts(path: Path) -> dict:
         ):
             raise RosterError(f"{path}: invalid receipt {number}")
         key = (record["app"], record["surface"])
-        items = index.setdefault(key, [])
-        if record in items:
+        # Use the full validated receipt identity, not a partial match on run or task.
+        identity = (*key, record["task"], record["revision"], record["run"])
+        if identity in seen:
             raise RosterError(f"{path}: duplicate receipt {number}")
-        items.append(record)
+        seen.add(identity)
+        index.setdefault(key, []).append(record)
     return index
 
 
@@ -475,11 +478,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         rows, revision = scan_manifests(tracked_manifest_paths(REPO_ROOT), APPS_ROOT)
         if args.find or args.matrix or args.coverage:
-            result = find_apps(rows, revision, args.host, args.interface,
-                               apps=args.app if args.find or args.matrix else None)
+            selection = find_apps(rows, revision, args.host, args.interface, apps=args.app)
+            result = selection
             if args.coverage:
-                result = coverage(result, load_receipts(RECEIPTS_PATH),
+                result = coverage(selection, load_receipts(RECEIPTS_PATH),
                                   apps=args.app, revision=args.at_revision)
+                if args.app:
+                    result["unknown_app_ids"] = selection["unknown_app_ids"]
+                    result["filtered_out_app_ids"] = selection["filtered_out_app_ids"]
             elif args.matrix:
                 result = execution_matrix(result, load_receipts(RECEIPTS_PATH))
             print(json.dumps(result, sort_keys=True, indent=2))

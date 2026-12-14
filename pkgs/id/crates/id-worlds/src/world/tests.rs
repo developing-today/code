@@ -5641,6 +5641,119 @@ mod tests {
     }
 
     #[test]
+    fn restore_trims_admin_history_to_the_current_retention_limit() {
+        let source_limits = WorldLimits {
+            retained_events: 8,
+            ..WorldLimits::default()
+        };
+        let mut core = WorldCore::new("lower-retention-restore", source_limits).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        for sequence in 1..=5 {
+            core.commit_prepared(WorldEvent {
+                sequence,
+                participant_id: 0,
+                kind: WorldEventKind::Chat(format!("event-{sequence}")),
+            })
+            .unwrap();
+        }
+        let checkpoint = core.checkpoint_entries("snapshot".to_owned()).unwrap();
+
+        let restored = WorldCore::restore(
+            "lower-retention-restore",
+            WorldLimits {
+                retained_events: 2,
+                ..WorldLimits::default()
+            },
+            checkpoint.clone(),
+        )
+        .expect("a lower runtime retention limit should trim valid checkpoint history");
+        assert_eq!(
+            restored
+                .core
+                .admin_history
+                .iter()
+                .map(|event| event.sequence)
+                .collect::<Vec<_>>(),
+            [4, 5]
+        );
+        assert!(!restored.core.admin_history_complete);
+
+        let restored_without_trimming = WorldCore::restore(
+            "lower-retention-restore",
+            WorldLimits {
+                retained_events: 8,
+                ..WorldLimits::default()
+            },
+            checkpoint,
+        )
+        .unwrap();
+        assert_eq!(restored_without_trimming.core.admin_history.len(), 5);
+        assert!(restored_without_trimming.core.admin_history_complete);
+    }
+
+    #[test]
+    fn restore_rejects_admin_history_over_the_stable_event_bound() {
+        let mut core = WorldCore::new("admin-history-event-bound", WorldLimits::default()).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        let mut checkpoint = core.checkpoint_entries("snapshot".to_owned()).unwrap();
+        if let Some(JournalEntry::Checkpoint { admin_history, .. }) = checkpoint.last_mut() {
+            *admin_history = Some(JournalAdminHistory {
+                events: (0..=MAX_ADMIN_HISTORY_EVENTS)
+                    .map(|_| WorldEvent {
+                        sequence: 0,
+                        participant_id: 0,
+                        kind: WorldEventKind::System {
+                            event: "event".to_owned(),
+                        },
+                    })
+                    .collect(),
+                complete: false,
+            });
+        } else {
+            panic!("checkpoint entry missing");
+        }
+
+        assert!(
+            WorldCore::restore(
+                "admin-history-event-bound",
+                WorldLimits::default(),
+                checkpoint
+            )
+            .is_err(),
+            "a checkpoint exceeding the stable admin history bound must be refused"
+        );
+    }
+
+    #[test]
+    fn restore_rejects_out_of_order_admin_history() {
+        let mut core = WorldCore::new("admin-history-order", WorldLimits::default()).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        for sequence in 1..=2 {
+            core.commit_prepared(WorldEvent {
+                sequence,
+                participant_id: 0,
+                kind: WorldEventKind::Chat(format!("event-{sequence}")),
+            })
+            .unwrap();
+        }
+        let mut checkpoint = core.checkpoint_entries("snapshot".to_owned()).unwrap();
+        if let Some(JournalEntry::Checkpoint {
+            admin_history: Some(history),
+            ..
+        }) = checkpoint.last_mut()
+        {
+            history.events.reverse();
+        } else {
+            panic!("checkpoint admin history missing");
+        }
+
+        assert!(
+            WorldCore::restore("admin-history-order", WorldLimits::default(), checkpoint).is_err(),
+            "out-of-order admin history must be refused"
+        );
+    }
+
+    #[test]
     fn restore_rejects_checkpoint_admin_history_over_the_byte_bound() {
         let mut core = WorldCore::new("ledger-restore-bytes", WorldLimits::default()).unwrap();
         core.active_module_hash = Some("h".to_owned());

@@ -11,8 +11,25 @@ export function validClientId(id) {
     /^[0-9]+(?:-[a-zA-Z0-9_-]+)?\.apps\.googleusercontent\.com$/.test(id);
 }
 
-function requireValid(value) {
-  if (!value) throw new Error("Google sign-in could not be verified.");
+// Public errors identify the recovery step without returning provider data.
+const messages = {
+  google_invalid:"We couldn’t verify Google’s response. Start a new sign-in.",
+  google_keys:"Launchpad couldn’t load Google’s verification keys. Try again in a minute or use another sign-in method.",
+  google_client:"This Google sign-in was issued for another app. Reopen Launchpad and try again.",
+  google_nonce:"This Google response belongs to a different sign-in attempt. Start again in this tab.",
+  google_time:"This Google response is outside its valid time. Start a new sign-in.",
+};
+
+export class GoogleSignInError extends Error {
+  constructor(code = "google_invalid") {
+    super(messages[code]);
+    this.code = code;
+    this.status = code === "google_keys" ? 503 : 401;
+  }
+}
+
+function requireValid(value,code) {
+  if (!value) throw new GoogleSignInError(code);
 }
 
 function decode(part) {
@@ -27,10 +44,18 @@ async function signingKey(kid) {
   const now = Date.now();
   let keys = cached?.expires > now ? cached.keys : null;
   if (!keys || (now >= cached.refresh && !keys.some(k=>k.kid === kid))) {
-    const response = await fetch(keyUrl,{redirect:"error",signal:AbortSignal.timeout(8000)});
-    requireValid(response.ok);
-    keys = (await response.json()).keys;
-    requireValid(Array.isArray(keys) && keys.length > 0 && keys.length <= 64);
+    // The deployed 2026-10-01 Worker rejects redirect:"error" at request
+    // construction. Never follow redirects or consume a 3xx body as a key set.
+    let response;
+    try {
+      response = await fetch(keyUrl,{redirect:"manual",signal:AbortSignal.timeout(8000)});
+      requireValid(response.status === 200 && !response.redirected);
+      keys = (await response.json()).keys;
+      requireValid(Array.isArray(keys) && keys.length > 0 && keys.length <= 64 &&
+        keys.every(k=>typeof k?.kid === "string"));
+    } catch {
+      throw new GoogleSignInError("google_keys");
+    }
     const control = response.headers.get("cache-control") || "";
     const age = Math.max(0,Number(response.headers.get("age")));
     const max = Number(control.match(/(?:^|,)\s*max-age=(\d+)/i)?.[1] || 0);
@@ -40,10 +65,14 @@ async function signingKey(kid) {
   }
   const matches = keys.filter(k=>k.kid === kid && k.kty === "RSA" && k.alg === "RS256" && k.use === "sig");
   requireValid(matches.length === 1);
-  return crypto.subtle.importKey("jwk",matches[0],rsa,false,["verify"]);
+  try {
+    return await crypto.subtle.importKey("jwk",matches[0],rsa,false,["verify"]);
+  } catch {
+    throw new GoogleSignInError("google_keys");
+  }
 }
 
-export async function verifyGoogle(credential,clientId,nonce) {
+export async function verifyGoogle(credential,clientId,nonce,androidClientId) {
   requireValid(validClientId(clientId) && typeof credential === "string" && credential.length <= 16384);
   requireValid(typeof nonce === "string" && /^[A-Za-z0-9_-]{16,256}$/.test(nonce));
   const parts = credential.split(".");
@@ -57,10 +86,17 @@ export async function verifyGoogle(credential,clientId,nonce) {
   const c = JSON.parse(decoder.decode(decode(payload)));
   const now = Math.floor(Date.now()/1000);
   requireValid(c.iss === "https://accounts.google.com" || c.iss === "accounts.google.com");
-  requireValid(c.aud === clientId && (c.azp === undefined || c.azp === clientId));
-  requireValid(c.nonce === nonce && typeof c.sub === "string" && /^[!-~]{1,255}$/.test(c.sub));
+  // OIDC allows the audience to be a list. Only this web client is trusted.
+  const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
+  // An Android presenter must be explicitly registered. Its ID never
+  // substitutes for the server audience or comes from the sign-in request.
+  const presenter = c.azp === undefined || c.azp === clientId ||
+    (validClientId(androidClientId) && c.azp === androidClientId);
+  requireValid(aud.length === 1 && aud[0] === clientId && presenter,"google_client");
+  requireValid(c.nonce === nonce,"google_nonce");
+  requireValid(typeof c.sub === "string" && /^[!-~]{1,255}$/.test(c.sub));
   requireValid(Number.isSafeInteger(c.exp) && Number.isSafeInteger(c.iat) &&
-    c.iat > 0 && c.iat <= now+60 && c.exp > now && c.exp > c.iat);
-  requireValid(c.nbf === undefined || (Number.isSafeInteger(c.nbf) && c.nbf <= now));
+    c.iat > 0 && c.iat <= now+60 && c.exp > now && c.exp > c.iat,"google_time");
+  requireValid(c.nbf === undefined || (Number.isSafeInteger(c.nbf) && c.nbf <= now),"google_time");
   return c.sub;
 }

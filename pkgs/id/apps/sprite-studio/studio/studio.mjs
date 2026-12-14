@@ -1,10 +1,11 @@
+import {bulkImport,MAX_IMPORT} from './bulk.mjs';
 import {kenneyCatalog} from '../../../../id-explorer/graph/kenney/catalog.mjs';
 import {matches,searchWords,createCatalog} from '../../../../id-explorer/graph/sdk.mjs';
 import {discussionURL} from '../../../../id-explorer/community/discussion.mjs';
 import {readShelf,keepDrawing,deleteDrawing} from './shelf.mjs';
 import {spriteLink,loadSprite,listSprites,publishSprite,referenceSprite,resolveCatalog} from '../../../../id-explorer/graph/sprites.mjs';
 import {art,palettes} from '../../../packages/id-sprites/web/art.mjs';
-import {Library,validate,readURL,hashOf,diff,fileBytes,encode,frameIndex,sliceSheet,compatible} from '../../../packages/id-sprites/web/assets.mjs';
+import {Library,validate,verified,readURL,hashOf,diff,fileBytes,encode,frameIndex,sliceSheet,compatible} from '../../../packages/id-sprites/web/assets.mjs';
 import {paint,paintAtlas,shade,effects,fromPixels,decodeImage} from '../../../packages/id-sprites/web/paint.mjs';
 import {graphPlan,coreGraph,graphReader} from '../../../packages/id-sprites/web/graph.mjs';
 import {openPack} from '../../../packages/id-sprites/tools/kenney/import-zip.mjs';
@@ -38,9 +39,9 @@ function guard(fn) {
   return async e=>{try{await fn(e);}catch(error){say(error.message,true);}};
 }
 const on=(id,fn)=>$(id).onclick=guard(fn);
-function freshName(s) {
+function freshName(s,prefix='user/') {
   const leaf=s.split('/').pop().replace(/[^a-zA-Z0-9._-]/g,'-').slice(0,100);
-  const name='user/'+(!leaf||leaf==='.'||leaf==='..'?'sprite':leaf);
+  const name=prefix+(!leaf||leaf==='.'||leaf==='..'?'sprite':leaf);
   if(!lib.entries.has(name))return name;
   let i=2;while(lib.entries.has(name+'-'+i))i++;
   return name+'-'+i;
@@ -64,6 +65,7 @@ function select(newBase, edited=newBase, indexes, parent=ancestry.get(newBase.na
     cacheSelected(newBase,edited===newBase);
   }
   $('removeLocal').hidden=saved.get(base.name)!==base;
+  localPilot($('removeLocal').hidden?null:base.name);
   sources=indexes??sprite.frames.map((_,i)=>i);
   frame=0;before=[];after=[];dirty=false;
   resetLook();stop();refresh();
@@ -72,72 +74,247 @@ function select(newBase, edited=newBase, indexes, parent=ancestry.get(newBase.na
   $('hint').textContent=base.name+' · '+base.slot+' slot';
   $('load').close();
   for(const b of $('grid').querySelectorAll('button'))b.classList.toggle('active',b.title===base.name);
-  if(innerWidth<=670 && scrollY>150)$('title').scrollIntoView({block:'start'});
+  closeBank();
   say('Ready');
 }
-let indexPromise, page=0, browsing=0, typing;
-const pageSize=24;
+function localPilot(name){
+  $('playLocal').hidden=!online||!name;
+  $('playLocal').onclick=guard(()=>playInPacifism('localSprite',name));
+}
+function playInPacifism(type,name){
+  if(!name||!online||dirty&&!confirm('Leave this edit? Save a copy first to keep it.'))return;
+  sessionStorage.setItem('id.studio.pilot.v1',name);
+  location.assign('/try/player/?app=pacifism#'+type);
+}
+on('playPack',()=>playInPacifism('pack',$('packFilter').value));
+let indexPromise, page=0, browsing=0, typing, picking=false;
+const pageSize=24, picks=new Map(), labels=new WeakMap();
+const pinnedKey='id.sprite-studio.packs.v1';
+let pinned=new Set();
+try{pinned=new Set(JSON.parse((globalThis.idSaveStorage??localStorage).getItem(pinnedKey)||'[]'));}catch{}
+function expandBank(){ $('bank').classList.add('expanded'); }
+function closeBank(){
+  $('bank').classList.remove('expanded');
+  if(innerWidth<=670 && scrollY>150)$('title').scrollIntoView({block:'start'});
+}
+function changeGroup(group,query='',slug=''){
+  $('group').value=group;$('search').value=query;$('packFilter').value=slug;
+  picks.clear();picking=false;
+  expandBank();resetCatalog();
+}
 function inventory(){
-  if(!indexPromise)indexPromise=kenneyCatalog().catch(err=>{indexPromise=null;throw err;});
+  if(!indexPromise)indexPromise=kenneyCatalog().then(async entries=>{
+    const groups=new Map();
+    // Build once, in chunks so keyboard and drawing events stay responsive.
+    for(let i=0;i<entries.length;i++){
+      const item=entries[i],slug=item.name.split('/')[2];
+      if(!groups.has(slug))groups.set(slug,{slug,title:item.pack,items:[]});
+      groups.get(slug).items.push(item);
+      labels.set(item,[item.name,item.title,item.slot,item.pack].join(' ').toLowerCase().replace(/[-_./]+/g,' '));
+      if(i%2048===2047)await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    const options=[...groups.values()].sort((a,b)=>a.title.localeCompare(b.title));
+    for(const p of options)option('packFilter',p.title+' ('+p.items.length+')',p.slug);
+    return {groups,entries};
+  }).catch(err=>{indexPromise=null;throw err;});
   return indexPromise;
 }
-function resetCatalog(){page=0;browse();}
+function resetCatalog(){clearTimeout(typing);page=0;browse();}
+function rangeMenu(id,items){
+  const input=$(id);
+  input.replaceChildren();
+  input.hidden=items.length<=MAX_IMPORT;
+  if(input.hidden)return;
+  for(let start=0;start<items.length;start+=MAX_IMPORT)
+    option(id,'Images '+(start+1)+'–'+Math.min(start+MAX_IMPORT,items.length)+' of '+items.length,start);
+}
+function batchItems(id,items){
+  const first=+$(id).value;
+  return items.slice(first,first+MAX_IMPORT);
+}
+function choosePack(slug){
+  changeGroup('external','',slug);
+}
+function directory(groups){
+  const list=new Map(packs.map(pack=>[pack.slug,{...pack,items:[]}]));
+  for(const [slug,group] of groups)list.set(slug,{...list.get(slug),...group});
+  const town=list.get('tiny-town');
+  if(town&&!town.items.length)town.items=stock.filter(s=>s.name.startsWith('kenney/tiny-town/'));
+  return [...list.values()].sort((a,b)=>Number(!!b.items.length)-Number(!!a.items.length)||a.title.localeCompare(b.title));
+}
+
+// A page owns one bounded preview queue. Discard pending loads on navigation,
+// retry transient failures once, then offer a retry for just the failed tiles.
+function previews(token){
+  const jobs=[],failed=[];
+  let running=0;
+  const retry=$('retry');
+  function pump(){
+    if(token!==browsing)return;
+    while(running<5&&jobs.length){
+      const job=jobs.shift(),{pic,note,src}=job;
+      running++;pic.dataset.state='loading';pic.hidden=false;note.hidden=true;
+      pic.onload=()=>finish(true);
+      pic.onerror=()=>finish(false);
+      pic.src=src;
+      function finish(ok){
+        if(token!==browsing)return;
+        pic.onload=pic.onerror=null;
+        running--;
+        if(!ok&&!job.attempt++){
+          setTimeout(()=>{jobs.push(job);pump();},400);
+        }else if(!ok){
+          failed.push(job);
+          pic.hidden=true;note.hidden=false;
+          retry.hidden=false;retry.textContent='Retry previews ('+failed.length+')';
+        }else delete pic.dataset.state;
+        pump();
+      }
+    }
+  }
+  retry.onclick=()=>{
+    retry.hidden=true;
+    for(const job of failed.splice(0)){job.attempt=0;jobs.push(job);}
+    pump();
+  };
+  function append(parent,item){
+    if(!item.src){const canvas=el('canvas');paint(canvas,item);parent.append(canvas);return;}
+    const pic=el('img'),note=el('small','No preview');
+    note.className='missing';note.hidden=true;
+    pic.alt='';pic.loading='lazy';pic.decoding='async';pic.referrerPolicy='no-referrer';
+    parent.append(pic,note);
+    jobs.push({pic,note,src:item.src,attempt:0});
+  }
+  return {append,pump};
+}
+
 function browse(){
   const token=++browsing;
   const group=$('group').value,query=$('search').value.trim().toLowerCase();
-  const grid=$('grid');grid.replaceChildren();
   const words=searchWords(query);
-  const search=arr=>arr.filter(s=>matches(s,words));
-  const rows=search(group==='packs'?packs:group==='saved'?[...saved.values()]:
-    stock.filter(s=>group==='all'||s.name.startsWith(group+'/')));
-  const include=online&&(group==='external'||group==='all');
-  $('pages').hidden=true;
-  $('count').textContent=rows.length+' '+(group==='packs'?'packs':'sprites');
-  $('caption').textContent=group==='packs'?'Open a pack page to download it. Import its ZIP to draw.':'Select artwork to start a new edit.';
-  if(include){
-    $('count').textContent='Searching…';
-    $('caption').textContent='Select a catalog item to open it and get its graph ID.';
-    if(rows.length)cards(rows.slice(0,pageSize));
-    inventory().then(entries=>{
-      if(token!==browsing)return;
-      const extra=words.length?search(entries):entries;
-      const total=rows.length+extra.length;
-      const n=Math.max(1,Math.ceil(total/pageSize));
-      page=Math.min(page,n-1);
-      const offset=page*pageSize;
-      $('count').textContent=total.toLocaleString()+' sprites';
-      $('pages').hidden=n<2;
-      $('catalogPrev').disabled=!page;$('catalogNext').disabled=page+1>=n;
-      $('pageNumber').textContent=(page+1).toLocaleString()+' / '+n.toLocaleString();
-      grid.replaceChildren();
-      const slice=rows.slice(offset,offset+pageSize);
-      const start=Math.max(0,offset-rows.length);
-      cards(slice.concat(extra.slice(start,start+pageSize-slice.length)));
-      grid.scrollTop=0;
-    }).catch(()=>{
-      if(token!==browsing)return;
-      grid.replaceChildren();cards(rows);
-      $('count').textContent=rows.length+' available';
-      $('caption').textContent='Remote catalog unavailable. Try again or use the included artwork.';
-    });
-  }else cards(rows);
+  const slug=$('packFilter').value, listing=group==='packs'||group==='pinned';
+  const grid=$('grid');
+  for(const pic of grid.querySelectorAll('img[data-state]'))pic.removeAttribute('src');
+  grid.replaceChildren();
+  $('resetSearch').hidden=!query&&!slug&&group==='all';
+  for(const id of ['bulkTools','choices','packTools','playPack','packFilter','retry','pages'])$(id).hidden=true;
+  $('caption').textContent='';
+  const local=listing||group==='external'||slug?[]:(
+    group==='saved'?[...saved.values()]:group==='all'?[...saved.values(),...stock]:
+      stock.filter(s=>s.name.startsWith(group+'/'))).filter(s=>matches(s,words));
+  const include=online&&(listing||group==='external'||group==='all');
+  if(!include){render([],new Map());return;}
+  $('count').textContent='Searching…';
+  inventory().then(({entries,groups})=>{
+    if(token!==browsing)return;
+    render(entries,groups);
+  }).catch(()=>{
+    if(token!==browsing)return;
+    render([],new Map());
+    $('caption').textContent='Catalog unavailable. You can still import a ZIP or use included artwork.';
+    $('retry').hidden=false;$('retry').textContent='Retry catalog';$('retry').onclick=browse;
+  });
 
-  function cards(items){
-    for(const s of items){
-      if(group==='packs'){
-        const a=el('a',s.title+(s.legacy?' · legacy':''));
-        a.href='https://kenney.nl/assets/'+encodeURIComponent(s.slug);
-        a.target='_blank';a.rel='noopener noreferrer';a.className='button pack';grid.append(a);continue;
+  function render(entries,groups){
+    const previewsForPage=previews(token);
+    const current=groups.get(slug);
+    const candidates=current?.items??entries;
+    const remote=listing?[]:!words.length?candidates:candidates.filter(item=>{
+      const label=labels.get(item);
+      return words.every(term=>label.includes(term));
+    });
+    const packsOnly=listing||(group==='all'&&query&&!local.length&&!remote.length);
+    const collections=packsOnly?directory(groups).filter(p=>
+      (group!=='pinned'||pinned.has(p.slug))&&matches(p,words)):[];
+    const total=packsOnly?collections.length:local.length+remote.length;
+    const size=include||group==='saved'||packsOnly?pageSize:Math.max(total,1);
+    const n=Math.max(1,Math.ceil(total/size));
+    page=Math.min(page,n-1);
+    const start=page*size,offset=Math.max(0,start-local.length);
+    const localPage=local.slice(start,start+size);
+    const remotePage=remote.slice(offset,offset+size-localPage.length);
+    $('count').textContent=total.toLocaleString()+(packsOnly?' packs':' sprites');
+    $('pages').hidden=n<2;
+    $('catalogPrev').disabled=!page;$('catalogNext').disabled=page+1>=n;
+    $('pageNumber').textContent=(page+1).toLocaleString()+' / '+n.toLocaleString();
+    $('packFilter').hidden=!groups.size||listing;
+    $('packTools').hidden=!current;
+    $('playPack').hidden=!current;
+    $('pinPack').ariaPressed=String(pinned.has(slug));
+    $('pinPack').textContent=pinned.has(slug)?'✓ My packs':'+ My packs';
+    $('caption').textContent=packsOnly?'Tap a pack to browse its images.':
+      current?'My packs saves an online shortcut. Add images to keep local copies.':
+      'Tap a sprite to edit it.';
+    if(packsOnly)for(const p of collections.slice(start,start+size))packCard(p);
+    else for(const s of localPage.concat(remotePage))card(s);
+    if(!total)grid.append(el('small',group==='pinned'&&!pinned.size?
+      'Open a pack and tap + My packs to keep it here.':/^(sha256:)?[0-9a-f]{64}$/.test(query)?
+      'Press Enter to look up this hash':'No matches. Try fewer words or reset the filters.'));
+    grid.scrollTop=0;
+    previewsForPage.pump();
+    $('bulkTools').hidden=!remotePage.length&&!picking;
+    $('selectMany').onclick=()=>{picking=!picking;picks.clear();updateChoices();};
+    $('pickPage').onclick=()=>{
+      const all=remotePage.every(item=>picks.has(item.name));
+      for(const s of remotePage)if(all)picks.delete(s.name);else if(picks.size<MAX_IMPORT)picks.set(s.name,s);
+      updateChoices();
+    };
+    $('copyPicks').onclick=guard(()=>addCopies({catalog:[...picks.values()]},slug));
+    $('addPack').onclick=guard(()=>addCopies({catalog:batchItems('ranges',remote)},slug));
+    rangeMenu('ranges',current?remote:[]);
+    updateChoices();
+
+    function updateChoices(){
+      $('selectMany').ariaPressed=String(picking);
+      $('selectMany').textContent=picking?'Cancel':'Select';
+      $('choices').hidden=!picking;
+      $('pickPage').disabled=!remotePage.length;
+      $('pickPage').textContent=remotePage.every(s=>picks.has(s.name))?'Clear page':'Select page';
+      $('copyPicks').textContent='Add '+picks.size;
+      $('copyPicks').disabled=!picks.size;
+      $('addPack').hidden=picking||!current||!remote.length;
+      $('ranges').hidden=picking||!current||remote.length<=MAX_IMPORT;
+      $('addPack').textContent=remote.length>MAX_IMPORT?'Add range':
+        (words.length?'Add matches':'Add pack')+' ('+remote.length+')';
+      for(const button of grid.querySelectorAll('button[title]')){
+        const eligible=button.hasAttribute('data-catalog');
+        button.disabled=picking&&(!eligible||picks.size>=MAX_IMPORT&&!picks.has(button.title));
+        if(picking&&eligible)button.ariaPressed=String(picks.has(button.title));
+        else button.removeAttribute('aria-pressed');
       }
-      const b=el('button'),pic=el(s.src?'img':'canvas');
+    }
+    function packCard(p){
+      const row=el('div');row.className='pack';
+      const b=el('button'),title=el('strong',p.title);
+      b.dataset.pack=p.slug;
+      if(p.items.length){
+        previewsForPage.append(b,p.items[0]);
+        title.append(el('small',p.items.length.toLocaleString()+' images →'));
+        b.onclick=()=>p.items[0].src?choosePack(p.slug):changeGroup('kenney');
+      }else{
+        title.append(el('small','Import ZIP…'));
+        b.onclick=()=>$('import').click();
+      }
+      b.append(title);row.append(b);
+      if(p.url){
+        const link=el('a','↗');
+        link.href='https://kenney.nl/assets/'+encodeURIComponent(p.slug);
+        link.target='_blank';link.rel='noopener noreferrer';link.ariaLabel='Get '+p.title+' from Kenney';
+        row.append(link);
+      }
+      grid.append(row);
+    }
+    function card(s){
+      const b=el('button');
       b.title=s.name;b.setAttribute('aria-label',s.name);b.classList.toggle('active',s.name===base?.name);
-      if(s.src){
-        pic.alt='';pic.loading='lazy';pic.decoding='async';pic.referrerPolicy='no-referrer';
-        pic.onerror=()=>{pic.hidden=true;b.append(el('small','Retry on open'));};
-        pic.src=s.src;
-      }else paint(pic,s);
-      b.append(pic,el('span',s.title||caption(s.name)));
+      if(s.src)b.dataset.catalog='';
+      previewsForPage.append(b,s);
+      b.append(el('span',caption(s.name).replace(/\.png$/i,'')));
       b.onclick=guard(async()=>{
+        if(picking){
+          if(picks.has(s.name))picks.delete(s.name);else picks.set(s.name,s);
+          updateChoices();return;
+        }
         if(!s.src){select(s);return;}
         b.disabled=true;
         const previous=selection;
@@ -154,11 +331,30 @@ function browse(){
       });
       grid.append(b);
     }
-    if(!items.length)grid.append(el('small',/^(sha256:)?[0-9a-f]{64}$/.test(query)?'Press Enter to look up this hash':'No matches'));
   }
 }
+on('pinPack',()=>{
+  const slug=$('packFilter').value,next=new Set(pinned);
+  if(next.has(slug))next.delete(slug);else next.add(slug);
+  try{(globalThis.idSaveStorage??localStorage).setItem(pinnedKey,JSON.stringify([...next]));}
+  catch{$('caption').textContent='Unable to save pack shortcuts on this device.';return;}
+  pinned=next;
+  $('pinPack').ariaPressed=String(pinned.has(slug));
+  $('pinPack').textContent=pinned.has(slug)?'✓ My packs':'+ My packs';
+  $('caption').textContent=pinned.has(slug)?'Saved in My packs. Images need a connection until you add them.':'Removed from My packs.';
+});
+on('clearPack',()=>changeGroup('external',$('search').value));
 on('catalogPrev',()=>{if(page>0)page--;browse();});
 on('catalogNext',()=>{page++;browse();});
+on('resetSearch',()=>changeGroup('all'));
+on('packMode',()=>changeGroup('packs',$('search').value));
+on('bankjump',event=>{event.preventDefault();expandBank();$('bank').scrollIntoView();$('search').focus();});
+on('closeBank',closeBank);
+on('onlinePacks',()=>{$('load').close();changeGroup('packs');$('bank').scrollIntoView();});
+$('packFilter').onchange=()=>{
+  const slug=$('packFilter').value;
+  if(slug)choosePack(slug);else changeGroup('external',$('search').value);
+};
 function showRevision(id){
   $('assetRef').hidden=!id;
   $('assetID').value=id||'';
@@ -190,6 +386,7 @@ function cacheSelected(entry,untouched){
 function snapshot(){return {sprite:clone(sprite),sources:[...sources],frame};}
 function invalidate(){
   editGeneration++;
+  localPilot(null);
   if(publishedId){publishedId=null;showRevision(null);address(null);}
   dirty=true;
 }
@@ -432,7 +629,7 @@ on('atlasPng',()=>atlas(true));
 on('atlasMap',()=>atlas(false));
 on('pack',()=>download('id-originals.json',JSON.stringify(art)));
 on('save',async()=>{
-  const label=prompt('Save a local copy as',freshName(sprite.name));
+  const label=prompt(globalThis.idSaveStorage?'Save a private copy as':'Save a local copy as',freshName(sprite.name));
   if(!label)return;
   const s=validate({...sprite,name:label.trim()});
   if(lib.entries.has(s.name))throw Error('Choose a fresh name');
@@ -443,7 +640,8 @@ on('save',async()=>{
   await keepDrawing(item,parentId);
   ancestry.set(item.name,parentId);
   saved.set(item.name,await lib.add(item));dirty=false;
-  $('group').value='saved';$('search').value='';browse();refresh();say('Saved '+item.name);
+  localPilot(item.name);
+  changeGroup('saved');refresh();say('Saved '+item.name);
 });
 on('new',()=>{
   const scout=lib.get('hero/scout');
@@ -474,9 +672,79 @@ async function loadBytes(key,filename='asset',nested=false){
   const loaded=await lib.add(s);
   select(loaded);
 }
+// Keep the original single-file picker usable in older Android shells.
+const oldPicker=/IDLaunchpadAndroid\//.test(navigator.userAgent)&&!/IDMultiPick\//.test(navigator.userAgent);
+if(oldPicker){
+  $('file').multiple=false;
+  $('fileLabel').textContent='Choose an image, ZIP or sprite file';
+  $('fileHint').textContent='Use Open ZIP for several images at once on this version of Launchpad.';
+}
+$('folderButton').hidden=oldPicker||!('webkitdirectory' in $('folder'));
+on('folderButton',()=>$('folder').click());
+on('zipButton',()=>$('zip').click());
+let controller;
+function cancelBatch(){
+  if(!controller)return;
+  controller.abort();
+  $('cancelBatch').disabled=true;
+  $('batchStatus').textContent='Canceling…';
+}
+on('cancelBatch',cancelBatch);
+$('batch').oncancel=e=>{if(controller){e.preventDefault();cancelBatch();}};
+on('doneBatch',()=>$('batch').close());
+on('viewSaved',()=>{
+  $('batch').close();$('load').close();changeGroup('saved');$('bank').scrollIntoView();
+});
+async function addCopies(source,folder=''){
+  if(controller)return;
+  controller=new AbortController();
+  $('batchTitle').textContent='Adding to My sprites';
+  $('batchStatus').textContent='Preparing images…';
+  $('batchErrors').textContent='';
+  $('progress').removeAttribute('value');
+  $('progress').hidden=$('cancelBatch').hidden=$('cancelBatch').disabled=false;
+  $('doneBatch').hidden=$('viewSaved').hidden=true;
+  $('batch').showModal();
+  const slug=folder.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,80);
+  try{
+    const result=await bulkImport(source,{
+      library:lib,slot:$('slot').value,pin:Array.isArray(source)?pin():'',signal:controller.signal,
+      freshName:name=>freshName(name,slug?'user/'+slug+'/':'user/'),
+      async save(item,filename,parent){
+        await keepDrawing(item,parent);
+        ancestry.set(item.name,parent);
+        saved.set(item.name,await lib.add(item));
+        picks.delete(filename);
+      },
+      onProgress({done,total,name,failed}){
+        $('progress').max=total;$('progress').value=done;
+        $('batchStatus').textContent=done+' / '+total+' · '+name+(failed?' · '+failed+' failed':'');
+      },
+    });
+    $('batchTitle').textContent=result.canceled?'Import canceled':result.saved?'Saved on this device':'No images added';
+    $('batchStatus').textContent=result.saved+' of '+result.total+' added to My sprites'+(result.failed?' · '+result.failed+' failed':'');
+    $('batchErrors').textContent=result.errors.join('\n');
+    $('viewSaved').hidden=!result.saved;
+    if(result.saved){
+      if(!picks.size)picking=false;
+      refresh();browse();
+    }
+  }catch(error){
+    $('batchTitle').textContent='Could not finish import';
+    $('batchStatus').textContent=error.message;
+  }finally{
+    controller=null;
+    $('progress').hidden=$('cancelBatch').hidden=true;
+    $('doneBatch').hidden=false;
+  }
+}
 $('file').onchange=guard(async e=>{
-  const file=e.target.files[0];e.target.value='';
-  if(file)await loadBytes(await fileBytes(file),file.name);
+  const files=Array.from(e.target.files);e.target.value='';
+  const [file]=files;if(!file)return;
+  if(files.length>1)return addCopies(files);
+  if(/\.zip$/i.test(file.name))return readZip(file);
+  if(/\.json$/i.test(file.name)&&(await file.slice(0,64).text()).trimStart().startsWith('['))return addCopies(files);
+  await loadBytes(await fileBytes(file),file.name);
 });
 function readRemote(url){
   if(!demoPath.pathname.endsWith('/try/sprites/'))return readURL(url);
@@ -520,25 +788,51 @@ on('slice',async()=>{
   const result=sliceSheet(sprite,rects,freshName('clip'),$('slot').value);
   select(await lib.add(result));
 });
-function showPack(p){
-  pack=p;$('entries').replaceChildren();
-  pack.assets=pack.assets.filter(a=>/\.(png|gif|webp|jpe?g)$/i.test(a.name));
-  pack.assets.forEach((a,i)=>option('entries',a.name,i));
-  $('entries').onchange();say(pack.assets.length+' raster images');
+function filterPack(){
+  const words=searchWords($('packSearch').value);
+  const filtered=pack.assets.filter(a=>matches(a,words));
+  $('entries').replaceChildren();
+  for(const row of filtered)option('entries',row.name,row.index);
+  $('entries').onchange();
+  rangeMenu('zipRanges',filtered);
+  $('use').disabled=$('addZip').disabled=!filtered.length;
+  $('addZip').textContent=filtered.length>MAX_IMPORT?'Add range to My sprites':
+    'Add '+(words.length?'matches':'pack')+' ('+filtered.length+') to My sprites';
+  $('addZip').onclick=guard(()=>addCopies({assets:batchItems('zipRanges',filtered),read:pack.read},pack.slug));
+}
+function showPack(p,slug){
+  const assets=p.assets.filter(a=>/\.(png|gif|webp|jpe?g)$/i.test(a.name)).map((a,index)=>({...a,index}));
+  if(!assets.length)throw Error('No supported images in this pack');
+  pack={assets,read:p.read,slug};
+  $('zipDetails').hidden=false;$('packName').textContent=slug;
+  $('packSearch').value='';
+  filterPack();say(assets.length+' images. Save the whole pack or search to add only matches.');
+}
+async function readZip(file){
+  if(!file)return;
+  const slug=file.name.toLowerCase().replace(/\.zip$/,'').replace(/^kenney[_-]/,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'local';
+  $('zipDetails').hidden=true;
+  say('Reading ZIP…');
+  if(pin())await verified(await fileBytes(file),pin());
+  showPack(await openPack(file,slug),slug);
 }
 $('zip').onchange=guard(async e=>{
-  const file=e.target.files[0];e.target.value='';if(!file)return;
-  const slug=file.name.toLowerCase().replace(/\.zip$/,'').replace(/^kenney[_-]/,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
-  say('Reading ZIP…');showPack(await openPack(file,slug||'local'));
+  const file=e.target.files[0];e.target.value='';await readZip(file);
 });
+$('packSearch').oninput=filterPack;
 $('folder').onchange=guard(async e=>{
-  const files=new Map([...e.target.files].map(f=>[f.webkitRelativePath.split('/').slice(1).join('/'),f]));
+  const selected=Array.from(e.target.files);e.target.value='';
+  if(!selected.length)return;
+  const folder=selected[0].webkitRelativePath.split('/')[0];
+  const files=new Map(selected.map(f=>[f.webkitRelativePath.split('/').slice(1).join('/'),f]));
+  if(!files.has('manifest.json'))return addCopies(selected.filter(f=>/\.(png|gif|webp|jpe?g|json)$/i.test(f.name)),folder);
   const manifest=JSON.parse(new TextDecoder().decode(await fileBytes(files.get('manifest.json'))));
   if(!Array.isArray(manifest.assets)||manifest.assets.length>20000)throw Error('Invalid manifest');
-  showPack({assets:manifest.assets,read:path=>fileBytes(files.get(path))});
+  showPack({assets:manifest.assets,read:path=>fileBytes(files.get(path))},folder);
 });
 $('entries').onchange=()=>{
   $('regions').replaceChildren();option('regions','Full sheet','');
+  if($('entries').value==='')return;
   pack.assets[+$('entries').value]?.frames?.forEach((r,i)=>option('regions',r.name,i));
 };
 on('use',async()=>{
@@ -548,8 +842,11 @@ on('use',async()=>{
   if(r!=='')s.name+='/'+r;
   select(await lib.add(s));
 });
-$('group').onchange=()=>{$('search').value='';resetCatalog();};
+$('group').onchange=()=>changeGroup($('group').value);
+$('group').onclick=expandBank;
+$('search').onfocus=expandBank;
 $('search').oninput=()=>{
+  expandBank();
   clearTimeout(typing);
   typing=setTimeout(resetCatalog,40);
 };
@@ -559,6 +856,9 @@ $('search').onkeydown=guard(async e=>{
   if(!value)return;
   const previous=selection;
   const pin=/^(?:sha256:)?([a-f0-9]{64})$/i.exec(value)?.[1]?.toLowerCase();
+  if(!pin&&!lib.entries.has(value)&&!/^content\/raw-blake3-256\.[a-f0-9]{64}$/.test(value)&&!value.startsWith('kenney/')){
+    resetCatalog();$('search').blur();return;
+  }
   if(pin || lib.entries.has(value) || !online || $('group').value==='saved'){
     const entry=await lib.resolve(pin?'sha256:'+pin:value).catch(error=>{
       if(!pin || !online || $('group').value==='saved')throw error;
@@ -704,12 +1004,13 @@ on('more',()=>gallery([...earlier,cursor]));
 on('backPage',()=>gallery(earlier.slice(0,-1)));
 on('removeLocal',async()=>{
   const item=base;
-  if(saved.get(item.name)!==item || !confirm('Delete '+item.name+' from this device?'))return;
+  if(saved.get(item.name)!==item || !confirm('Delete '+item.name+(globalThis.idSaveStorage?' and its private backup?':' from this device?')))return;
   await deleteDrawing(item.name);
   saved.delete(item.name);ancestry.delete(item.name);
   lib.entries.delete(item.name);lib.pins.delete(await hashOf(item));
+  localPilot(null);
   $('removeLocal').hidden=true;browse();refresh();
-  say('Device copy deleted. The open drawing is still editable.');
+  say('Saved copy deleted. The open drawing is still editable.');
 });
 async function restoreLink(){
   let draft;
@@ -735,7 +1036,7 @@ async function start(){
     $('owner').closest('details').hidden=true;
     $('load').querySelector('p').textContent+=' Use Public gallery for graph artwork or select a file below.';
   }else if(location.protocol==='file:')$('owner').closest('details').hidden=true;
-  if(online)option('group','Kenney images','external');
+  if(online){option('group','Kenney images','external');option('group','My packs','pinned');}
   for(const g of new Set(art.map(s=>s.name.split('/')[0])))option('group',caption(g),g);
   for(const slot of new Set(['custom',...art.map(s=>s.slot)]))option('slot',slot);
   const scout=lib.get('hero/scout');
@@ -764,5 +1065,27 @@ async function start(){
   refresh();
   if(online)await restoreLink();
   if(issues.length)say(issues.join(' '),true);
+}
+if (globalThis.idSaveStorage) {
+  $('removeLocal').textContent='Delete saved sprite';
+  $('fileHint').textContent='Open one file to edit, or save several to My sprites. Private backups follow your save settings.';
+  window.addEventListener('id-saves-restored',guard(async event=>{
+    const {kind,names}=event.detail;
+    if (kind==='app' && names.includes(pinnedKey)) {
+      pinned=new Set(JSON.parse(globalThis.idSaveStorage.getItem(pinnedKey)||'[]'));
+      browse();
+    }
+    if (kind!=='sprite')return;
+    const rows=new Map((await readShelf()).map(row=>[row.name,row]));
+    for(const name of names) {
+      const old=saved.get(name);
+      if(old && lib.entries.get(name)===old)lib.entries.delete(name);
+      saved.delete(name);ancestry.delete(name);
+      const row=rows.get(name);
+      if(row){saved.set(name,await lib.add(row.artwork));ancestry.set(name,row.parent);}
+    }
+    // A running edit is independent of the backing shelf.
+    browse();
+  }));
 }
 guard(start)();

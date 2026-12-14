@@ -423,7 +423,7 @@ async function exercise(browser, width) {
 
     // Direct links keep their destination. Discover opens the everyday apps first.
     await page.goto(home+"?id=flight");
-    await page.locator("#title").filter({hasText:"Flight Recorder"}).waitFor();
+    await page.locator("#title").filter({hasText:"Flight Simulator"}).waitFor();
     await page.goto(home);
     await page.locator("#title").filter({hasText:"Chat"}).waitFor();
     await checkView("home");

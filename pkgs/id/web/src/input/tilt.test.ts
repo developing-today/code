@@ -136,6 +136,40 @@ describe("browser tilt activation", () => {
     provider.stop();
   });
 
+  it("defers added or re-added motion listeners and respects removal within delivery", async () => {
+    const listeners = new Set<(event: BrowserMotionEvent) => void>();
+    const provider = createBrowserTiltProvider({
+      addMotionListener: (listener) => listeners.add(listener),
+      removeMotionListener: (listener) => listeners.delete(listener),
+      now: () => 0,
+      permission: async () => "granted",
+    });
+    const seen: string[] = [];
+    const replaced = () => seen.push("replaced");
+    let removeOld: () => boolean;
+    let first = true;
+    provider.subscribe(() => {
+      seen.push("first");
+      if (first) {
+        first = false;
+        expect(removeOld()).toBe(true);
+        provider.subscribe(replaced);
+        provider.subscribe(() => seen.push("new"));
+      }
+    });
+    removeOld = provider.subscribe(replaced);
+    const deliver = () => {
+      for (const listener of listeners) listener({ rotationRate: { alpha: 0, beta: 0, gamma: 0 } });
+    };
+    expect(await provider.activate()).toEqual({ status: "active" });
+    deliver();
+    expect(seen).toEqual(["first"]);
+    expect(removeOld()).toBe(false);
+    deliver();
+    expect(seen).toEqual(["first", "first", "replaced", "new"]);
+    provider.stop();
+  });
+
   it("does not register or emit when activation is denied or support is missing", async () => {
     const listeners = new Set<(event: BrowserMotionEvent) => void>();
     const denied = createBrowserTiltProvider({

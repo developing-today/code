@@ -21,13 +21,13 @@ import { classics } from "./club/classics.mjs";
 import { mountGarden } from "./club/garden.mjs";
 import { installPair } from "./club/pair.mjs";
 import { hasOverride } from "../community/target.mjs";
-import { installHold } from "./hold.mjs";
+import { installHold, installArcade } from "./hold.mjs";
 import { installFlight } from "./club/flight.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
 import { installSaves, portable, stageCopy } from "./saves.mjs";
-import { installProgress, progressOwner } from "./progress.mjs";
+import { installProgress, progressOwner, deviceOwner } from "./progress.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
@@ -88,7 +88,7 @@ let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {};
-let pilot;
+let pilot, pilotScreen, arcadeControls;
 let restoring = false;
 let intervals = [];
 const seated = new Set();
@@ -135,6 +135,7 @@ const hints = {
   "light-trails":"WASD steers A. IJKL steers B.",
   "paddle-ball":"Use W/S for the left paddle and I/K for the right.",
   "trio-drop":"A/D move, W rotates, S descends and X drops.",
+  "slipstream-sleds":"Choose one action for each rider; the round resolves when both have chosen.",
 };
 const buttons = {
   "chess":["a","w","s","d"," "], "checkers":["a","w","s","d"," "],
@@ -146,6 +147,7 @@ const buttons = {
   "connect-four":[..."0123456"], "mancala":[..."123456"], "backgammon":["roll"],
   "farkle":["roll","bank"], "go":["pass"],
   "patience":["draw","auto"], "yacht":["roll",..."12345","chance"],
+  "slipstream-sleds":["a","s","d","j","k","l"],
 
 };
 const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
@@ -156,6 +158,7 @@ const touchLabels = {
   "bricks":["←","→"], "paddle-ball":["Left ↑","Left ↓","Right ↑","Right ↓"],
   "light-trails":["A ↑","A ←","A ↓","A →","B ↑","B ←","B ↓","B →","C ↑","C ←","C ↓","C →","D ↑","D ←","D ↓","D →","2 riders","3 riders","4 riders"],
   "trio-drop":["←","→","Rotate","↓","Drop"], "craps":["Pass","Don't pass","Roll"],
+  "slipstream-sleds":["P1 Coast","P1 Draft","P1 Boost","P2 Coast","P2 Draft","P2 Boost"],
 };
 const screenKeys = [...arrowNames,"Enter"," "];
 const controlLabels = {ArrowLeft:"←", ArrowUp:"↑", ArrowDown:"↓", ArrowRight:"→", " ":"Space"};
@@ -175,14 +178,31 @@ function configureRiders() {
   const list=$("keys").children;
   for(let i=0;i<list.length;i++) list[i].hidden=i>=16?Boolean(state.ticks)||pair?.live:i>=4*seats;
 }
+// A long press is gameplay input. Keep browser menus on links (including
+// links inside the pad), text and form controls. The pad survives restores.
+const keyPad = $("keys");
+keyPad.addEventListener("contextmenu", event => {
+  if (event.target.closest("button[data-key]")) event.preventDefault();
+});
+keyPad.addEventListener("touchstart", event => {
+  // Only a successfully captured pointer has already sent its action.
+  // Leave click synthesis intact for tap-only controls and capture failure.
+  if (event.cancelable && event.target.closest("button[data-held]")) event.preventDefault();
+}, {passive:false});
+
 function controls(kind) {
+  // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
+  // listeners and pointer owners before mounting the replacement deck.
+  arcadeControls?.destroy();
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
   $("keys").replaceChildren(...keys.map((key,i)=>{
     const b = document.createElement("button");
     b.dataset.key = key;
     b.textContent = pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key;
     if (game?.family) b.dataset.bind=key.toUpperCase();
-    b.title = key === " " ? "Space" : key;
+    const shortcut = key === " " ? "Space" : key;
+    if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
+    if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
     b.onclick = () => {
       if (id==="basalt-borough" && key==="retry" && !confirm("Start this district over? Earlier stars will stay.")) return;
       input(!pad && screenKeys.includes(key) ? encode(key) : key);
@@ -233,8 +253,14 @@ function controls(kind) {
       studio.textContent="Draw a pilot";
       const choose=document.createElement("button");
       choose.textContent="Customize pilot";
+      const saved=document.createElement("button");
+      saved.textContent="My sprites";
+      saved.id="mySprites";
+      saved.disabled=true;
+      saved.onclick=()=>skinPicker?.open("device");
+      saved.setAttribute("aria-haspopup","dialog");
       choose.className="primary";
-      $("keys").prepend(choose);
+      $("keys").prepend(saved,choose);
       $("keys").append(studio);
       const revision=new URL(location.href).searchParams.get("sprite");
       skinPicker?.destroy();
@@ -253,16 +279,28 @@ function controls(kind) {
       choose.disabled=true;
       (async()=>{
         const url=new URL("/try/sprites/pilot.mjs",location.href);
-        const {referenceSprite,mountPicker,pilotPatch,sharedPilot}=await import(url.href);
+        const {referenceSprite,mountPicker,pilotPatch,sharedPilot,localPilot,pilotPacks}=await import(url.href);
         if (!choose.isConnected) return;
         skinPicker=mountPicker(choose,{
           base:"hero/pilot",key:"pacifism/pilot",label:"pilot",prepare:pilotPatch,
+          adaptDevice:localPilot,packs:pilotPacks,
           apply,reference:referenceSprite,notify,
           onOpen(){ pilotChoice++;cancelHold();pausedBefore=paused;paused=true;syncClocks(); },
           onClose(){ paused=pausedBefore;syncClocks(); },
         });
-        choose.disabled=false;
+        choose.disabled=saved.disabled=false;
         if (!first || generation!==pilotChoice || restoring) return;
+        if (!revision && (location.hash==="#localSprite" || location.hash==="#pack")) {
+          const source=location.hash==="#pack"?"pack":"device";
+          let query="";
+          try {
+            query=sessionStorage.getItem("id.studio.pilot.v1")||"";
+            sessionStorage.removeItem("id.studio.pilot.v1");
+            history.replaceState(history.state,"",location.pathname+location.search);
+          } catch {}
+          skinPicker.open(source,query);
+          return;
+        }
         if (!revision) {
           if (!JSON.parse(app.snapshot()).skin_patch) await skinPicker.restore();
           return;
@@ -275,7 +313,7 @@ function controls(kind) {
         } catch {
           if (pilotChoice===generation) notify("Shared pilot unavailable or incompatible. Choose an eight-frame 24 × 24 hero.");
         }
-      })().catch(()=>{choose.hidden=true;notify("Pilot gallery unavailable. You can still load a pilot diff.");});
+      })().catch(()=>{choose.hidden=saved.hidden=true;notify("Pilot gallery unavailable. You can still load a pilot diff.");});
     }
   }
   const note = notebook ? "Ctrl/⌘ + Enter runs all cells. Ctrl/⌘ + S saves a named notebook. Save here keeps one separate checkpoint." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
@@ -295,6 +333,28 @@ function controls(kind) {
     $("hint").textContent+=" Before your first move, tap Level to choose difficulty"+
       (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats. B auto is for practice in the terminal.");
   }
+  if (classic) {
+    const active=()=>!restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
+    arcadeControls=installArcade({
+      id,pad:$("keys"),surface,encode,
+      begin(){
+        if (!active()) return false;
+        // Starting the first movement also starts a fresh round. A deliberate
+        // pause remains a pause and preserves the single-step controls.
+        if (awaitingStart) {
+          paused=awaitingStart=false;
+          syncClocks();
+        }
+        return !paused;
+      },
+      active:()=>active() && !paused,
+      send(key,repeating) {
+        if (id==="pacifism") update(()=>app.update(1,key),repeating,true);
+        else input(key,repeating);
+      },
+    });
+    if (arcadeControls) cancelHold=arcadeControls.cancel;
+  }
   $("controls").hidden = false;
   if(id==="light-trails") configureRiders();
 }
@@ -313,14 +373,17 @@ function fail(error) {
   $("status").textContent = "Unable to run this app. " + error.message;
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
-function update(fn,timer=false) {
+function update(fn,timer=false,steering=false) {
   if (restoring || document.body.dataset.state !== "ready") return;
-  try { fn(); paint(); activity?.save(timer); if (!pair?.live) progress?.changed(timer); } catch (error) { fail(error); }
+  try { fn(); paint(false,steering); activity?.save(timer); if (!pair?.live) progress?.changed(timer); } catch (error) { fail(error); }
 }
-function input(text) {
+function input(text,repeating=false) {
   if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
   update(()=>{
-    if (id==="pacifism" && text.toLowerCase()==="c") cyclePilot();
+    if (id==="pacifism") {
+      if (text.toLowerCase()==="c") cyclePilot();
+      if (["r","R","restart","reset"].includes(text)) cancelHold();
+    }
     join();
     if (game) {
       const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
@@ -350,7 +413,7 @@ function input(text) {
         location.assign(appLink(next));
       }
     }
-  });
+  },repeating);
 }
 function presence(event) {
   app.sendHostEvent({cap:"players",event,participant:{id:player,name:"p"+player}});
@@ -543,7 +606,7 @@ function socialControls() {
     }
   }
 }
-function paint(preserve = false) {
+function paint(preserve = false, steering = false) {
   settle();
   if (notebook) {
     if (!preserve) {
@@ -561,25 +624,30 @@ function paint(preserve = false) {
     $("records").textContent=app.recordsRaw();
     return "semantic";
   }
-  if (id==="asteroids" && illustrated) {
-    // The flight simulation exposes its entire scene in records. Draw into
-    // one persistent canvas, avoiding 880 new DOM cells on every clock tick.
-    // The Text toggle still requests the full native guest screen.
+  if ((id==="asteroids" || id==="pacifism") && illustrated) {
+    // These games expose sub-cell positions in records. Reuse the canvas
+    // through every input, including when a finger is being dragged.
     const raw=app.recordsRaw();
     const state=JSON.parse(raw);
-    const art=drawClassic(null,state);
+    if (id==="pacifism") {
+      // Only the 100 ms guest clock and pilot changes affect the portrait.
+      // Steering at 40 Hz never needs the expensive 68 × 22 terminal view.
+      if (!steering || !pilotScreen) pilotScreen=JSON.parse(app.view());
+      if (state.phase==="lost") cancelHold();
+    }
+    const art=drawClassic(pilotScreen || null,state);
     if (art) {
       if (surface.firstElementChild!==art) {
         surface.replaceChildren(art);
         surface.dataset.kind="screen";
         art.removeAttribute("aria-hidden");
         art.setAttribute("role","img");
-        art.setAttribute("aria-label","Rock field. Select Text to read the game board.");
+        art.setAttribute("aria-label",(id==="pacifism" ? "Gate arena." : "Rock field.")+" Select Text to read the game board.");
       }
       $("graphics").hidden=false;
       $("records").textContent=raw;
-      syncClocks();
-      profile?.finished(state.app_result);
+      if (!steering) syncClocks();
+      if (!steering || state.phase==="lost") profile?.finished(state.app_result);
       return "screen";
     }
   }
@@ -724,7 +792,7 @@ function gameShelf(instantiate) {
     for (const name of ["slot","save","resume"]) $(name).hidden=true;
     return;
   }
-  const bank = checkpoints(meta,()=>localStorage);
+  const bank = checkpoints(meta,manualStorage);
   const slot = $("slot"), save = $("save"), load = $("resume");
   for (const name of slots) slot.add(new Option(name,name));
   slot.value = slots.find(bank.exists) ?? "A";
@@ -749,6 +817,7 @@ function gameShelf(instantiate) {
   }
   slot.onchange = refresh;
   window.addEventListener("storage",()=>{ if (!slot.disabled) refresh(); });
+  window.addEventListener("id-saves-restored",e=>{ if (e.detail?.kind==="app" && !slot.disabled) refresh(); });
   refresh();
   async function checkpoint(writing) {
     if (pair?.live) return;
@@ -760,6 +829,7 @@ function gameShelf(instantiate) {
       if (writing) {
         const seed = $("deal").hidden ? undefined : new URL($("deal-url").value).searchParams.get("seed");
         const durable = await bank.save(name,app.snapshot(),seed,instantiate,scorebook.seats());
+        if (durable) progress?.checkpoint();
         status.textContent = durable ? "Saved to "+name+" in this browser." :
           "Storage unavailable. "+name+" is saved only until you leave this page.";
       } else {
@@ -819,12 +889,12 @@ function localProgress(instantiate) {
   const save = $("save-local"), load = $("load-local"), forget = $("forget-local");
   const notice = $("progress-note");
   let stored = null, transient = false;
-  try { stored = localStorage.getItem(slot); } catch { transient = true; }
+  try { stored = manualStorage().getItem(slot); } catch { transient = true; }
   // Serialize cooperating tabs. Re-read inside the lock after async guest validation.
-  const exclusive = fn => !transient && navigator.locks ? navigator.locks.request(slot, fn) : fn();
+  const exclusive = fn => !transient && navigator.locks ? navigator.locks.request(manualPrefix+slot, fn) : fn();
   function unchanged() {
     if (transient) return true;
-    const latest = localStorage.getItem(slot);
+    const latest = manualStorage().getItem(slot);
     if (stored === latest) return true;
     stored = latest;
     notice.textContent = "Another tab changed this save. Your session is unchanged. Restore the latest copy or try again to replace it.";
@@ -837,6 +907,16 @@ function localProgress(instantiate) {
   $("progress").hidden = false;
   busy(false);
   if (stored !== null) notice.textContent = "A save is available for this version.";
+  window.addEventListener("id-saves-restored",e=>{
+    if (e.detail?.kind!=="app" || save.disabled || transient || locked) return;
+    try {
+      const copy=manualStorage().getItem(slot);
+      if (copy===stored) return;
+      stored=copy;
+      busy(false);
+      notice.textContent="Checkpoint updated. Your open session is unchanged.";
+    } catch {}
+  });
 
   const validSeat = n=>Number.isInteger(n) && n >= 1 && n <= seatLimit;
   async function checkpoint(writing) {
@@ -876,8 +956,9 @@ function localProgress(instantiate) {
           if (stored && notebook && !confirm("Replace the saved notebook in this browser?")) return;
           if (!unchanged()) return;
           if (!transient) {
-            localStorage.setItem(slot,next);
+            manualStorage().setItem(slot,next);
             notebook?.saved();
+            progress?.checkpoint();
           }
           stored = next;
           notice.textContent = transient ? "Saved for this session only. Browser storage is unavailable." : "Progress saved in this browser.";
@@ -924,7 +1005,7 @@ function localProgress(instantiate) {
       await exclusive(()=>{
         if (!unchanged() || (notebook && !confirm("Remove the browser save? The open notebook stays here."))) return;
         if (!unchanged()) return;
-        if (!transient) localStorage.removeItem(slot);
+        if (!transient) manualStorage().removeItem(slot);
         stored = null;
         notice.textContent = "Save removed. The current session is still open.";
       });
@@ -940,6 +1021,45 @@ const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack"
   "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
   "shift-hours","trip-cost","unit-price"]);
 let activity, recoveryOwner, locked=false, lastCalculation="", scope="local";
+let device=false, manualPrefix="", notebookScope="";
+// Only the original device ID inherits legacy device checkpoints. A web
+// login and each linked ID get a separate set of manual and named saves.
+function manualStorage() {
+  if (locked) throw Error("Reopen the app after switching ID.");
+  return {
+    getItem(key) { return localStorage.getItem(manualPrefix+key); },
+    setItem(key,value) {
+      localStorage.setItem(manualPrefix+key,value);
+      globalThis.idSaveChanged?.("app",key);
+    },
+    removeItem(key) {
+      localStorage.removeItem(manualPrefix+key);
+      globalThis.idSaveChanged?.("app",key);
+    },
+  };
+}
+async function chooseStorage() {
+  if (edition || hasOverride(new URL(location.href).searchParams) ||
+      !document.body.hasAttribute("data-launchpad") || id==="launchpad") return;
+  recoveryOwner=await progressOwner();
+  device=await deviceOwner(recoveryOwner);
+  scope=device || recoveryOwner===null ? "local" : recoveryOwner || "unverified";
+  if (document.body.hasAttribute("data-private-saves") && !device) {
+    manualPrefix="id-owner/v1/"+scope+"/";
+    notebookScope="/"+scope;
+  }
+  if (document.body.hasAttribute("data-private-saves") && recoveryOwner) {
+    const note="Saves use this ID’s private backup settings. The local copy stays on this device.";
+    const explain=(selector,text)=>{
+      const target=document.querySelector(selector);
+      if (target) target.textContent=text;
+    };
+    explain("#manage-slots p","Choose A, B or C. Saving replaces only that slot. "+note);
+    explain("#progress small",note+" Each save replaces the last for this version.");
+    explain("#copies p",note+" Files may include earlier edits or deleted items. Public posts stay separate.");
+    explain("#recovery p","Your session reopens on this device."+(device ? " Link a second ID before clearing app data to keep access to private backups." : ""));
+  }
+}
 function capture() {
   const state=calculators.has(id) ? JSON.stringify([lastCalculation]) : app.snapshot();
   if (!state || state==="{}" || state==="null") throw new Error("No state available");
@@ -975,22 +1095,19 @@ function watchOwner() {
   let checking;
   const check = ()=>{
     if (locked || document.hidden || checking) return;
-    checking = progressOwner().then(owner=>{
+    checking = progressOwner(true).then(owner=>{
       if (owner!==undefined && owner!==recoveryOwner) lockSession();
     }).finally(()=>{ checking=null; });
   };
   document.addEventListener("visibilitychange",check);
   window.addEventListener("focus",check);
+  window.addEventListener("online",check);
   window.addEventListener("pageshow",e=>{ if (e.persisted) check(); });
 }
 async function enableRecovery(instantiate,challenge) {
   if (id==="launchpad") return;
   const params=new URL(location.href).searchParams;
   const directed=hasOverride(params);
-  if (!directed && !edition && document.body.hasAttribute("data-launchpad")) {
-    recoveryOwner=await progressOwner();
-    scope=recoveryOwner===null ? "local" : recoveryOwner || "unverified";
-  }
   if (directed) {
     const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(params.toString()));
     scope=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
@@ -1063,16 +1180,19 @@ async function enableRecovery(instantiate,challenge) {
   });
 }
 
-// Only the guest model and numeric seat metadata can cross this boundary.
-// The saved deal link comes from the player, never the current page URL.
+// Calculators require their one input, and timers and calendars require the
+// pending alarms. Reuse the validated activity codec only for these hosts.
 function progressHost(instantiate) {
   const allowed = !edition && !hasOverride(new URL(location.href).searchParams);
-  if (!allowed || calculators.has(id) || scope.includes(".deal-")) return;
+  const session=calculators.has(id) || meta.permissions?.includes("schedule.at") || id==="lending";
+  if (!allowed || scope.includes(".deal-") || (session && !document.body.hasAttribute("data-private-saves"))) return;
+  const snapshot=capture;
   return installProgress(meta,{
-    ownerAtOpen:recoveryOwner,lockSession,clearSession:()=>activity?.forget() ?? true,
+    ownerAtOpen:recoveryOwner,device,lockSession,clearSession:()=>activity?.forget() ?? true,
     hosted:allowed && document.body.hasAttribute("data-launchpad"),
     capture() {
       if (pair?.live) throw Error();
+      if (session) return {state:snapshot().data};
       return {
         state:app.snapshot(), player, seats:[...seated], opponent:table?.mode(),
         seed:game && !$("deal").hidden ? new URL($("deal-url").value).searchParams.get("seed") : undefined,
@@ -1081,6 +1201,7 @@ function progressHost(instantiate) {
     },
     async replace(value,unchanged) {
       if (restoring || pair?.live || notebook?.busy() || (notebook && !notebook.canReplace())) throw Error();
+      if (session) return activity.replace(value.state,unchanged);
       const revision = notebook?.revision();
       cancelHold();
       restoring = true;
@@ -1188,9 +1309,11 @@ async function start() {
   }
   const instantiate = () => WebWasmApp.instantiate(bytes,seed);
   app = await instantiate();
+  await chooseStorage();
   if (id==="checklist") checklistFactory = instantiate;
   if (id==="notebook") {
     notebook = notebookEditor(surface,{
+      scope:notebookScope,
       changed:()=>activity?.save(),
       onOpen:()=>progress?.manual(),
       current:()=>app, instantiate,
@@ -1221,6 +1344,7 @@ async function start() {
   if (!game) {
     if (!portable.has(id)) localProgress(instantiate);
     else installSaves(meta,{
+      storage:manualStorage, saved:()=>progress?.checkpoint(),
       current:()=>app, instantiate,
       replace(candidate) {
         const previous = app;
@@ -1335,7 +1459,7 @@ async function start() {
       surface.focus({preventScroll:true});
     };
   }
-  if (recoveryOwner!==undefined) watchOwner();
+  if (recoveryOwner!==undefined || document.body.hasAttribute("data-private-saves") && id!=="launchpad") watchOwner();
   progress=progressHost(instantiate);
   $("status").textContent = playable
     ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
@@ -1389,11 +1513,11 @@ $("pause").onclick = () => {
   paused = !paused;
   syncClocks();
   activity?.flush();
-  if (pilot) surface.focus({preventScroll:true});
+  if (pilot || classic) surface.focus({preventScroll:true});
 };
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
-  if (pilot) return; // The flight controller handles press, repeat and release.
+  if (pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
   // The vault interprets unstructured key input as a replacement note.
   if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;

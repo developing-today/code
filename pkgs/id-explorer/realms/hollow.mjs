@@ -453,6 +453,7 @@ function input() {
   return keys;
 }
 for (const b of all("button[data-key]")) {
+  b.oncontextmenu = e=>e.preventDefault();
   b.onpointerdown = e=>{
     if (e.button !== 0) return;
     e.preventDefault();
@@ -473,6 +474,7 @@ function aim(e) {
   }
   hold(e.pointerId,"aim",target);
 }
+$("shaft").oncontextmenu = e=>e.preventDefault();
 $("shaft").onpointerdown = e=>{
   if (!mine || paused || e.button !== 0) return;
   e.preventDefault();
@@ -648,7 +650,8 @@ document.addEventListener("visibilitychange",()=>{ if(document.hidden) away(); }
 window.addEventListener("blur",away);
 window.addEventListener("pagehide",away);
 window.addEventListener("storage",event=>{
-  if (event.key==="id.loomdeep.hollow.v1."+slot) {
+  const name="id.loomdeep.hollow.v1."+slot;
+  if (event.key===null || event.key===(globalThis.idSaveStorage?.keyFor(name) ?? name)) {
     away();
     message("warning","Another tab changed this town. Download a backup or reopen the slot.");
     unsaved = true;
@@ -659,7 +662,7 @@ try {
   const response = await fetch("./hollow.wasm");
   if (!response.ok) throw Error("Town rules unavailable");
   module = await WebAssembly.compile(await response.arrayBuffer());
-  try { store=localStorage; } catch { store=null; }
+  try { store=globalThis.idSaveStorage ?? localStorage; } catch { store=null; }
   saves = createSaves(store,module);
   for (const canvas of all("[data-icon]")) icon(canvas,Number(canvas.dataset.icon));
   let selected=0;

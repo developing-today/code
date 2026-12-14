@@ -89,7 +89,7 @@ use id_core::discovery::{
 };
 use id_core::waiting::AuthorKey;
 use id_events::groups::{Key as GroupKey, Projection};
-use id_groups::groups::log::{FILE_NAME as GROUPS_FILE_NAME, GroupLog};
+use id_groups::groups::log::GroupLog;
 use id_groups::groups::warnings::{Evaluator, Observation, Warning};
 use id_store::store::{load_or_create_keypair, open_store_with_gc};
 use id_store::tags::TagStore;
@@ -114,9 +114,7 @@ pub use web_bindings::{
 };
 
 use gossip::{
-    GROUP_WARNING_INTERVAL, GroupWarningWatcher, MAX_STALE_PROBES_PER_PASS,
-    evaluate_group_warnings, presence_heartbeat_period, receive_presence_heartbeat,
-    run_gossip_loop, select_stale_probe_batch, unix_now,
+    GROUP_WARNING_INTERVAL, GroupWarningWatcher, evaluate_group_warnings, run_gossip_loop, unix_now,
 };
 use protocols::{
     ProtocolLockInfo, ProtocolServeOptions, bind_protocol_listeners, validate_protocol_options,
@@ -128,9 +126,7 @@ pub use startup::{
     StartedServerConfig, seed_world_directory, start_server_config, start_server_config_persisted,
 };
 #[cfg(feature = "world-state")]
-use startup::{
-    serve_freshness_window, serve_pull_policy, server_config_directory_path, world_protocol_for,
-};
+use startup::{server_config_directory_path, world_protocol_for};
 pub use worlds::{
     DEFAULT_HOST_IDLE_SECS, DEFAULT_WORLD_IDLE_SECS, build_access_policy, resolve_world_idle_secs,
 };
@@ -138,8 +134,8 @@ pub use worlds::{
 // imports split the same way so the no-world build compiles (#13843).
 #[cfg(feature = "world-state")]
 use worlds::{
-    OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, discover_platform_dir, mail_sink,
-    partition_create_refused, resolve_compiler, visible_worlds, world_visible,
+    OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, mail_sink, partition_create_refused,
+    resolve_compiler,
 };
 #[cfg(feature = "world-state")]
 pub use worlds::{WORLDS_DIR, world_dir};
@@ -869,7 +865,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     let event_sync_policy = {
         #[cfg(feature = "world-state")]
         {
-            serve_pull_policy(started_server_config.as_ref())
+            startup::serve_pull_policy(started_server_config.as_ref())
         }
         #[cfg(not(feature = "world-state"))]
         {
@@ -2017,7 +2013,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
                 id_directory::directory::Directory::open(&server_config_directory_path(
                     &groups_log,
                 ))?,
-                serve_freshness_window(started_server_config.as_ref()),
+                startup::serve_freshness_window(started_server_config.as_ref()),
             );
             #[cfg(not(feature = "world-state"))]
             let seitan_state = id_web::SeitanState::default();
@@ -2424,7 +2420,16 @@ impl id_sync::forwarding_sink::NextPeers for DiscoveredRelayPeers {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    // Keep test-only helpers here. Fixing unused imports on the normal
+    // library target must not remove dependencies of this test target.
+    use super::gossip::{
+        MAX_STALE_PROBES_PER_PASS, presence_heartbeat_period, receive_presence_heartbeat,
+        select_stale_probe_batch,
+    };
+    #[cfg(feature = "world-state")]
+    use super::worlds::{discover_platform_dir, visible_worlds, world_visible};
     use super::*;
+    use id_groups::groups::log::FILE_NAME as GROUPS_FILE_NAME;
     use proptest::prelude::*;
     use proptest::test_runner::{Config as ProptestConfig, TestCaseError};
 
@@ -2435,7 +2440,7 @@ mod tests {
         // to its partition; foreign, legacy and malformed worlds read as
         // absent, and it refuses to create over any of them.
         use id_worlds::world::JournalAckMode;
-        use id_worlds::world_store::FileJournal;
+        use id_worlds::world_store::{FileJournal, record_world_tombstone};
 
         let root = tempfile::TempDir::new().unwrap();
         let scoped = root.path().join("partitions/eu/worlds");
@@ -2488,6 +2493,13 @@ mod tests {
             assert!(!world_visible(root.path(), name, Some("eu")), "{name}");
         }
         assert!(world_visible(root.path(), "ours", Some("eu")));
+
+        // Oracle: a durable terminal tombstone removes the name from scoped
+        // discovery while retaining the journal for audit/retention.
+        record_world_tombstone(&scoped.join("ours"), "ours", Some("eu"), 1_700_000_100)
+            .unwrap();
+        assert!(!world_visible(root.path(), "ours", Some("eu")));
+        assert!(visible_worlds(root.path(), Some("eu")).is_empty());
 
         for name in ["theirs", "legacy", "broken"] {
             assert!(
@@ -4186,7 +4198,7 @@ mod tests {
     #[test]
     fn serve_pull_policy_defaults_to_open_without_a_config() {
         assert_eq!(
-            serve_pull_policy(None),
+            startup::serve_pull_policy(None),
             id_events::pull_policy::PullPolicy::Open
         );
     }
@@ -4201,7 +4213,7 @@ mod tests {
         std::fs::write(&path, "[policy]\npull_policy = \"members\"\n").unwrap();
         let started = start_server_config(&path).unwrap();
         assert_eq!(
-            serve_pull_policy(Some(&started)),
+            startup::serve_pull_policy(Some(&started)),
             id_events::pull_policy::PullPolicy::Members
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -4213,7 +4225,7 @@ mod tests {
     #[test]
     fn serve_freshness_window_defaults_without_a_config() {
         assert_eq!(
-            serve_freshness_window(None),
+            startup::serve_freshness_window(None),
             id_directory::seitan::DEFAULT_WINDOW
         );
     }
@@ -4229,7 +4241,7 @@ mod tests {
         std::fs::write(&path, "[policy]\nfreshness_window_seconds = 60\n").unwrap();
         let started = start_server_config(&path).unwrap();
         assert_eq!(
-            serve_freshness_window(Some(&started)),
+            startup::serve_freshness_window(Some(&started)),
             std::time::Duration::from_secs(60)
         );
         let _ = std::fs::remove_dir_all(&dir);

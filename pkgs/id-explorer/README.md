@@ -29,12 +29,12 @@ check it on another device and race its ghost.
 the same Roc simulation for every host. Steer with a drag, the arrow keys,
 WASD or a gamepad. Dash through rocks with Space, the on-screen button or A.
 
-| Choose | Who runs the simulation | What to expect |
-| --- | --- | --- |
-| Start solo | This browser | Pause on blur. The downloadable HTML works offline. |
-| Pair tabs | Inviting browser | Open the link in another window in the same profile. Keep both visible. |
-| Iroh peer | Inviting browser | Send a temporary link to another device. Keep the host active. Browser traffic uses an Iroh relay. |
-| Cloud room | One Launchpad Durable Object per room | Both browsers submit controls. A pilot can rejoin while the other stays connected. |
+| Choose     | Who runs the simulation               | What to expect                                                                                     |
+| ---------- | ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Start solo | This browser                          | Pause on blur. The downloadable HTML works offline.                                                |
+| Pair tabs  | Inviting browser                      | Open the link in another window in the same profile. Keep both visible.                            |
+| Iroh peer  | Inviting browser                      | Send a temporary link to another device. Keep the host active. Browser traffic uses an Iroh relay. |
+| Cloud room | One Launchpad Durable Object per room | Both browsers submit controls. A pilot can rejoin while the other stays connected.                 |
 
 Opening a link requires a separate Join action. Treat the link as an invitation
 for anyone who holds it. Both seats must be filled to start. Cloud rooms expire
@@ -72,14 +72,26 @@ Notes Wall tutorial explicitly because it lives outside the app directory.
 
 ## Public graph
 
-[Chat](https://id-launchpad.developing-today.workers.dev/try/player/?app=irc),
-[Forum](https://id-launchpad.developing-today.workers.dev/try/player/?app=phpbb)
+[Chat](https://id-launchpad.developing-today.workers.dev/try/player/?app=chat),
+[Forums](https://id-launchpad.developing-today.workers.dev/try/player/?app=forums)
 and [Connections](https://id-launchpad.developing-today.workers.dev/try/graph/)
 share a public graph. Read as a guest. Sign in at the store to post under
-your Launchpad ID. Use the **Public discussion** composer to publish. The
+your Launchpad ID. Send a message or publish a topic from the public composer. The
 app's local input and records stay local. Switch rooms with `?room=your-room`.
 For example, add `&room=books` to the chat link. Room names use 1–48 lower-case
 ASCII letters, numbers, underscores or hyphens and start with a letter or digit.
+
+In Chat, **Enter** sends and **Shift+Enter** inserts a line break. Messages
+appear oldest first, with new arrivals at the bottom. Scroll up to read
+history, then tap the new-message count to catch up. Under **More** you can
+open a post link, quote a message in Forums or inspect its graph references.
+
+**Live** means the public room is connected by WebSocket. The room actor
+sends a notification after a graph commit. Clients read the messages from
+the graph by sequence number, including any missed while disconnected.
+**Checking for messages** means Chat is using short HTTP polls. Closing
+the panel, hiding the page or losing connectivity pauses the live connection.
+Private groups, peer destinations and Forums keep their own readers.
 
 Choose **Topics** for original forum posts and **All posts** for recent activity.
 **View replies** opens a post with its direct children. Follow a reply to open
@@ -107,8 +119,20 @@ full address you post. Remove private parameters before sharing.
 - **Read as forum** and **Read as chat** switch views of the same target.
 - **Quote in forum** starts a topic citing a public post. **Quoted in Forum**
   takes you back from the comment to the topics that cite it.
-- **Add category or image** accepts a category and an uploaded PNG or JPEG
-  or an existing public image ID. **Filter posts** narrows the timeline.
+- **Add category or image** accepts PNG, JPEG and WebP files up to 8 MiB or
+  a public image ID. You can also paste a picture. Check its preview, then
+  send with or without a caption. Only the re-encoded picture is uploaded.
+  Drafts require you to reattach files after a reload. Tap a picture to open
+  it or **Retry picture** if it fails to load. **Filter posts** narrows the timeline.
+- Pinch, double-tap, use the wheel or press + and − to zoom. Drag to pan.
+  **Fit** resets the view. **Download** saves the original or the current edit.
+  The Android hosted app can hand downloads off to the system browser.
+- Start with **Edit** on an upload preview or tap a posted picture. Drag in
+  **Crop** and choose **Apply crop**. **Draw** offers pen colors, widths and
+  **Undo**. Edits stay in memory. **Use edits** updates an attachment.
+  **Add to message** prepares a draft, reusing the original graph ID when
+  unchanged. Only sending the draft publishes it. Edits create a new image
+  and leave the source post intact.
 - **Groups** has its own composer and membership list. The host and all
   current members, including new members, can read prior messages. Group
   text and replies stay out of the public graph.
@@ -117,6 +141,10 @@ Native ID offers signed discussions at `/talk/threads?group=HEX`. Treat
 signed native messages as public to peers that sync the event log.
 See the [app integration guide](../../doc/2026-12-13T00-15-00Z_feature_linked_discussions/2026-12-13T00-15-00Z_feature_linked_discussions.md)
 for the shared target format, membership rules and verification steps.
+
+Run `node test/live-chat-browser.mjs` after staging the player. It exercises
+separate HTTPS browser sessions against an isolated Worker, D1 and R2.
+`test/chat-stream.test.mjs` checks socket admission and room isolation.
 
 ### Read API
 
@@ -133,13 +161,13 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 | Query                                            | Result                                                                                   |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | `?room=chat`, `?room=forum`, `?room=connections` | Public posts or collection cards with publisher ID and time                              |
-| `?room=links&target=ID&details=1`                | Object discussion with quote, image and category details. URL-encode the target.          |
-| `?room=forum&quoting=ID`                         | Forum posts that quote this public post                                                   |
-| `?room=links&images=1&category=maps`             | Posts matching both filters                                                               |
+| `?room=links&target=ID&details=1`                | Object discussion with quote, image and category details. URL-encode the target.         |
+| `?room=forum&quoting=ID`                         | Forum posts that quote this public post                                                  |
+| `?room=links&images=1&category=maps`             | Posts matching both filters                                                              |
 | `?image=FILE_ID`                                 | Same-origin PNG or JPEG preview                                                          |
-| `?room=forum&topics=1`                           | Top-level posts only                                                                      |
-| `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`              |
-| `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                         |
+| `?room=forum&topics=1`                           | Top-level posts only                                                                     |
+| `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`            |
+| `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                       |
 | `?id=ID`                                         | Single descriptor or collection card                                                     |
 | `?blob=FILE_ID`                                  | Verified content download using the file descriptor ID                                   |
 | `?hash=CONTENT_ID`                               | File descriptors naming the same bytes                                                   |
@@ -421,20 +449,20 @@ can use **U** and **V** for the same settings. Computers take turns
 automatically in Launchpad. In the terminal, **C** advances a computer
 seat and **B** plays one practice move for a human.
 
-| Game | What to try |
-| --- | --- |
-| [Euchre Table](../id/apps/euchre-table/README.md) | P1 and P3 partner against P2 and P4. Call trump, go alone, or pass. Play to ten. |
-| [Harbor Auction](../id/apps/harbor-auction/README.md) | Save a high bid for a prize carried forward after a tie. |
-| [Summit Bluff](../id/apps/summit-bluff/README.md) | Raise the bid or challenge the last player in Liar’s Dice. |
-| [Coral Casino](../id/apps/coral-casino/README.md) | Play six rounds of Twenty-One with fictional chips. |
-| [Quarry Four](../id/apps/quarry-four/README.md) | Drop stones into columns and connect four before three rivals do. |
-| [Compass Flip](../id/apps/compass-flip/README.md) | Trap multiple lines of discs in a single turn. |
-| [Citadel Race](../id/apps/citadel-race/README.md) | Advance a pawn across the board or eliminate all rival armies. |
-| [Domino Docks](../id/apps/domino-docks/README.md) | Claim two adjacent crates, scoring extra for matching colors. |
-| [Ice Crown](../id/apps/ice-crown/README.md) | Close off a rival's path as the ice melts behind your skater. |
-| [Brass Darts](../id/apps/brass-darts/README.md) | Count down from 101 to zero with a double or a bull. |
-| [Vault Dice](../id/apps/vault-dice/README.md) | Save dice between rolls and decide when to spend each contract. |
-| [Lantern Lanes](../id/apps/lantern-lanes/README.md) | Adjust aim, spin and power to pick up a spare over ten frames. |
+| Game                                                  | What to try                                                                      |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [Euchre Table](../id/apps/euchre-table/README.md)     | P1 and P3 partner against P2 and P4. Call trump, go alone, or pass. Play to ten. |
+| [Harbor Auction](../id/apps/harbor-auction/README.md) | Save a high bid for a prize carried forward after a tie.                         |
+| [Summit Bluff](../id/apps/summit-bluff/README.md)     | Raise the bid or challenge the last player in Liar’s Dice.                       |
+| [Coral Casino](../id/apps/coral-casino/README.md)     | Play six rounds of Twenty-One with fictional chips.                              |
+| [Quarry Four](../id/apps/quarry-four/README.md)       | Drop stones into columns and connect four before three rivals do.                |
+| [Compass Flip](../id/apps/compass-flip/README.md)     | Trap multiple lines of discs in a single turn.                                   |
+| [Citadel Race](../id/apps/citadel-race/README.md)     | Advance a pawn across the board or eliminate all rival armies.                   |
+| [Domino Docks](../id/apps/domino-docks/README.md)     | Claim two adjacent crates, scoring extra for matching colors.                    |
+| [Ice Crown](../id/apps/ice-crown/README.md)           | Close off a rival's path as the ice melts behind your skater.                    |
+| [Brass Darts](../id/apps/brass-darts/README.md)       | Count down from 101 to zero with a double or a bull.                             |
+| [Vault Dice](../id/apps/vault-dice/README.md)         | Save dice between rolls and decide when to spend each contract.                  |
+| [Lantern Lanes](../id/apps/lantern-lanes/README.md)   | Adjust aim, spin and power to pick up a spare over ten frames.                   |
 
 The solo games use the same level selector. Guide a growing tail past a
 beetle in [Ribbon Rush](../id/apps/ribbon-rush/README.md) or catch
@@ -579,8 +607,9 @@ start the container.
   is an ID Willow Area, with no access rights. See the
   [comparison contract](../../doc/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer.md).
 - **[Connections](https://id-explorer.developing-today.workers.dev/try/graph/)** opens [portable graph collections](../id/scripts/graph/README.md). Try the field notebook, add your own files, or merge a pack. Select an object to see up to six neighbors, then follow any relationship from the list. Add a link with an optional annotation. Download references or a complete copy before leaving. Reference packs still carry names, sources and annotations. Contents remain in memory in this tab. The editor accepts up to 1,000 objects and 16 MiB including the header.
-- **Flight recorder** lets you follow a bird in the built-in sample or
-  inspect a local recording.
+- **[Flight Simulator](https://id-launchpad.developing-today.workers.dev/try/flight/)** starts two live flocks. Drag the numbered centers to steer or the flag to move a start. Use **New flock** for independent settings and **Flights** to resume a local save. Historical recordings open in [Flight Recorder](https://id-launchpad.developing-today.workers.dev/try/flight/recordings/).
+- **[Sprite Studio](https://id-launchpad.developing-today.workers.dev/try/sprites/)** searches names, packs and tags. In **Browse packs**, choose **+ My packs** to pin a shortcut or **Add pack** to copy images locally. **Import → Open ZIP** supports older Android pickers. Use **Play saved sprite in Pacifism** or select **My sprites** in the game. Open both through **Live** on Android to share device storage. A browser and the bundled player each have separate storage.
+- **Android sign-in** starts at **ID**. Choose **Create a device ID** for a new, app-only identity. Its private key stays in the app, so clearing app data or uninstalling can permanently lose it. To use an existing account, choose **Google, passkey or browser ID**, continue to the browser and approve the code shown by the app. Return to the app and reopen the room to post. Opening a page with **Browser** alone leaves the sign-in in the browser.
 
 - **[Floor Pack](https://id-launchpad.developing-today.workers.dev/try/#floor-pack)** — Price whole boxes for a room.
 - **[Drive Time](https://id-launchpad.developing-today.workers.dev/try/#drive-time)** — Include stops in an arrival estimate.

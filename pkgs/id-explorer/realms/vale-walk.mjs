@@ -566,6 +566,7 @@ export function createWalk(canvas,{interact,focus,arrive,blocked,step}={}) {
     resize();
   }
 
+  on(canvas,"contextmenu",event=>event.preventDefault());
   on(canvas,"pointerdown",event=>{
     if (event.button!==0 || !event.isPrimary || stick || !visible() || modal()) return;
     suppressClick=true;

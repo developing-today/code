@@ -551,6 +551,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
       return html(
         renderBoard(board, items, prov(), counts, provDetail(), act, {
           showAllDone: url.searchParams.get("done") === "all",
+          viewParams: url.searchParams,
         }),
       );
     }
@@ -558,6 +559,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     return html(
       renderBoard(keptBoard, keptItems, prov(), counts, provDetail(), act, {
         showAllDone: url.searchParams.get("done") === "all",
+        viewParams: url.searchParams,
       }),
     );
   }
@@ -572,7 +574,16 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     const fragUrl = fragBoardUrl(url.searchParams);
     const resolved = await resolveView(url);
     const view = resolved ? filterBoardForView(board, items, act.poolByRef, resolved.filters) : { board, items };
-    const wrapped = `<div id="board-main" data-frag data-on:dashrefresh__window="@get('${fragUrl}')">${renderBoardBody(view.board, view.items, counts, act, { showAllDone: url.searchParams.get("done") === "all" })}</div>`;
+    const wrapped = `<div id="board-main" data-frag data-on:dashrefresh__window="@get('${fragUrl}')">${renderBoardBody(
+      view.board,
+      view.items,
+      counts,
+      act,
+      {
+        showAllDone: url.searchParams.get("done") === "all",
+        viewParams: url.searchParams,
+      },
+    )}</div>`;
     return sseResponse(ssePatch("#board-main", wrapped));
   }
 

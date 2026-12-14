@@ -32,6 +32,31 @@ Selection := {}.{
         }
     }
 
+    ## Rebase an anchored selection after the caller removes one row from the
+    ## old list. Keep every surviving selected row and the extension direction.
+    ## When the only selected row disappears, select its successor or the last
+    ## remaining row. An invalid deletion only normalizes stale endpoints.
+    after_remove : U64, [Empty, Selected(Range)], U64 -> [Empty, Selected(Range)]
+    after_remove = |total, current, removed| {
+        normalized = Selection.resize(total, current)
+        if removed >= total {
+            normalized
+        } else if total == 1 {
+            Empty
+        } else {
+            match normalized {
+                Empty => Empty
+                Selected(span) => {
+                    remaining = total - 1
+                    Selected({
+                        anchor: remove_endpoint(span.anchor, span.cursor, removed, remaining),
+                        cursor: remove_endpoint(span.cursor, span.anchor, removed, remaining),
+                    })
+                }
+            }
+        }
+    }
+
     ## Normalize either drag direction into the same half-open interval as Page.
     bounds : U64, [Empty, Selected(Range)] -> Bounds
     bounds = |total, current| match Selection.resize(total, current) {
@@ -43,5 +68,18 @@ Selection := {}.{
                 { start: span.cursor, end: span.anchor + 1 }
             }
         }
+    }
+}
+
+remove_endpoint : U64, U64, U64, U64 -> U64
+remove_endpoint = |endpoint, other, removed, remaining| {
+    if endpoint > removed {
+        endpoint - 1
+    } else if endpoint < removed {
+        endpoint
+    } else if other < removed or removed == remaining {
+        removed - 1
+    } else {
+        removed
     }
 }

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -10,7 +9,9 @@ const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const deployScript = join(packageRoot, "deploy.mjs");
 
 test("deploy stamps full source SHA and census-readable version metadata", () => {
-  const temp = mkdtempSync(join(tmpdir(), "id-explorer-version-metadata-"));
+  // Keep git's real checkout but isolate deploy.mjs from the installed
+  // node_modules/.bin/wrangler, which takes precedence over PATH in CI.
+  const temp = mkdtempSync(join(packageRoot, ".version-metadata-"));
   try {
     const capture = join(temp, "wrangler-args.json");
     const fakeWrangler = join(temp, "wrangler");
@@ -20,7 +21,9 @@ test("deploy stamps full source SHA and census-readable version metadata", () =>
     );
     chmodSync(fakeWrangler, 0o755);
 
-    const run = spawnSync(process.execPath, [deployScript, "--dry-run"], {
+    const script = join(temp, "deploy.mjs");
+    copyFileSync(deployScript, script);
+    const run = spawnSync(process.execPath, [script, "--dry-run"], {
       cwd: packageRoot,
       encoding: "utf8",
       env: {

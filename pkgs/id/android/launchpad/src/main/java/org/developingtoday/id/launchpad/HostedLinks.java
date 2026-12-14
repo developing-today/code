@@ -39,6 +39,11 @@ final class HostedLinks {
         return resource(value) && PAGE.matcher(URI.create(value).getRawPath()).matches();
     }
 
+    static boolean google(String from, String to, boolean tap) {
+        return tap && (Catalog.STORE + "?native-google=1").equals(to) && page(from)
+                && "/try/store/".equals(URI.create(from).getRawPath()) && !handoff(from);
+    }
+
     static boolean handoff(String url) {
         String prefix = Catalog.STORE + "?android=";
         return url != null && url.startsWith(prefix) && url.substring(prefix.length()).matches("[0-9a-f]{64}");

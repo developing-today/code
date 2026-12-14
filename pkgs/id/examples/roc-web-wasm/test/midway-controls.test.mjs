@@ -19,6 +19,19 @@ test("oracle: every labeled touch control is also a legal keyboard command",()=>
     ["a","w","s","d","x","x",null]);
 });
 
+test("oracle: Slipstream exposes both riders' three manual actions without a clock",()=>{
+  const sleds = midway.get("slipstream-sleds");
+  assert.deepEqual(sleds.keys, [
+    ["a","P1 Coast"],["s","P1 Draft"],["d","P1 Boost"],
+    ["j","P2 Coast"],["k","P2 Draft"],["l","P2 Boost"],
+  ]);
+  assert.deepEqual(sleds.caps, []);
+  assert.match(sleds.hint, /hotseat/i);
+  assert.match(sleds.hint, /both/i);
+  assert.match(sleds.hint, /heat/i);
+  assert.match(sleds.hint, /turn/i);
+});
+
 test("oracle: press edges fire once, each standard race controller owns distinct keys",()=>{
   const pad = button=>({mapping:"standard",buttons:{[button]:{pressed:true}}});
   const devices = [null,pad(14),pad(0)];

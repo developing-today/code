@@ -193,7 +193,7 @@ jobs:
       # test target is compiled as part of the same invocation.
       - name: Run the checked-in session snapshot test natively
         run: >-
-          nix develop ./pkgs/id --command cargo test
+          nix develop ./pkgs/id --command cargo test --locked
           --manifest-path pkgs/id/Cargo.toml --lib
           world_fixture::tests::replay_tests::checked_in_session_snapshot_hashes_are_stable
           -- --exact
@@ -220,7 +220,7 @@ jobs:
           use-flakehub: false
           use-gha-cache: true
       - name: Check id without default/world features
-        run: nix develop ./pkgs/id --command cargo check -p id --manifest-path pkgs/id/Cargo.toml --no-default-features
+        run: nix develop ./pkgs/id --command cargo check --locked -p id --manifest-path pkgs/id/Cargo.toml --no-default-features
 
   # Full tier (Phase 2, #1781): run the complete pkgs/id flake check on
   # schedule and manual dispatch. It includes every check in

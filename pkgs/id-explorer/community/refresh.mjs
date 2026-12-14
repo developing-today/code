@@ -93,7 +93,7 @@ export function createReadPool({
     return now()+jitter(Math.min(job.interval,5000));
   }
   function soon(job) {
-    return Math.max(now(),job.lastStart+Math.min(1000,job.interval));
+    return Math.max(now(),job.lastStart+Math.min(job.minSpacing,job.interval));
   }
   async function run(job) {
     const controller = new AbortController();
@@ -145,12 +145,12 @@ export function createReadPool({
     }
     queue.remove(job);
   }
-  function watch({read, apply, interval, enabled = ()=>true, signal, onError, timeout = 15000, immediate = false}) {
+  function watch({read, apply, interval, enabled = ()=>true, signal, onError, timeout = 15000, immediate = false, minSpacing = 1000}) {
     if (typeof read !== "function" || typeof enabled !== "function" ||
-        ![timeout,interval].every(n=>Number.isSafeInteger(n) && n>=1 && n<=maxWait))
+        ![timeout,interval,minSpacing].every(n=>Number.isSafeInteger(n) && n>=1 && n<=maxWait))
       throw new TypeError("Provide a reader and positive timer durations in milliseconds");
     if (jobs.size >= capacity) throw new RangeError("Read pool is full");
-    const job = {read,apply,interval,enabled,onError,timeout,failures:0,notBefore:0,lastStart:-Infinity,index:-1};
+    const job = {read,apply,interval,minSpacing,enabled,onError,timeout,failures:0,notBefore:0,lastStart:-Infinity,index:-1};
     function stop() {
       if (!jobs.delete(job)) return;
       signal?.removeEventListener("abort",stop);

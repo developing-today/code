@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "d41137c2d6adfcc8c48c0a158d73d9099f51133b"
+      "lastDeployedCommit": "92dfa50c74641b229c969bb03b1a9cabe4404bfc"
     },
     {
       "name": "voice-line",
@@ -157,7 +157,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "6a5c8bf473d1e4fcf8e25a896dc67b73c4481576"
+      "lastDeployedCommit": "4cc1948013e76576804759e1a5333777f4ea40de"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -167,10 +167,10 @@
       "does": "The fleet conductor's hosted control plane (#16851, programme #14866) \u2014 scaffold slice: health and version endpoints, an authenticated /driver read of the conductor_driver lease row in the fleet-conductor D1 store, and a 15-minute heartbeat cron recording the observed lease holder in its own conductor_hosted_meta table. No cycle decisions: the laptop conductor remains the only conductor.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
-      "next": "Stood up 2026-11-30 (#16851, PR #17635); deployed by CF-1 versions release at 53bd6854f0ba on 2026-12-12: it bootstraps an undeployed Worker with a wrangler deploy at 100% and verifies /version's commit before recording. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
-      "lastDeployedCommit": "53bd6854f0ba786d0c45b6a8171ccf37e39315e5"
+      "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
+      "lastDeployedCommit": "4cc1948013e76576804759e1a5333777f4ea40de"
     },
     {
       "name": "drive-door",
@@ -180,9 +180,9 @@
       "does": "The fleet's hosted read door to the Google Drive patch-exchange folders: roots, folder children, file metadata and streamed file bytes, through a dedicated service account.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "drive-door-deploy.yml",
       "address": "https://drive-door.developing-today.workers.dev",
-      "next": "Deploys through the CF-1 versions standard only: versions upload, versions deploy, /health gate, with rollback as a version promotion. Caller provisioning installs the CALLER_TOKEN_SHA256 table; Drive routes answer 503 until the Google service-account key lands from the vault."
+      "next": "Main pushes touching pkgs/fleet/drive-door use the CF-1 versions build, health gate, and promotion path; manual workflow_dispatch remains the rollback surface. Caller provisioning installs the CALLER_TOKEN_SHA256 table; Drive routes answer 503 until the Google service-account key lands from the vault."
     },
     {
       "name": "atlas-search",

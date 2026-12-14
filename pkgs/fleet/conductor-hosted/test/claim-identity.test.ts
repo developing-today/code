@@ -24,7 +24,7 @@ test("the current session can claim a fresh lane but cannot reuse the stale cond
   // Model oracle: claim_preamble auto-registers a missing lane to this
   // worker, but an existing lane remains owned by its recorded worker.
   const previousSessionLaneOwner = "conductor-ses_e5df44a0a8af";
-  const owners = new Map([['conductor', previousSessionLaneOwner]]);
+  const owners = new Map([["conductor", previousSessionLaneOwner]]);
   const claim = (identity: { worker: string; lane: string }): boolean => {
     const owner = owners.get(identity.lane);
     if (owner === undefined) {
@@ -49,19 +49,15 @@ test("a missing current session id fails closed instead of reusing a shared lane
 test("the identity command prefers the current OpenCode session over a stale Fleet session", () => {
   // Oracle: the returned session stamp and worker/lane pair derive from the
   // fresh OpenCode session; a stale FLEET_SESSION_ID cannot shadow it.
-  const result = spawnSync(
-    process.execPath,
-    [resolve(import.meta.dir, "../client/conductor.ts"), "identity"],
-    {
-      encoding: "utf8",
-      env: {
-        PATH: process.env.PATH ?? "",
-        HOME: process.env.HOME ?? "",
-        OPENCODE_SESSION_ID: currentSession,
-        FLEET_SESSION_ID: priorSession,
-      },
+  const result = spawnSync(process.execPath, [resolve(import.meta.dir, "../client/conductor.ts"), "identity"], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH ?? "",
+      HOME: process.env.HOME ?? "",
+      OPENCODE_SESSION_ID: currentSession,
+      FLEET_SESSION_ID: priorSession,
     },
-  );
+  });
 
   expect(result.status).toBe(0, result.stderr);
   const current = resolveConductorClaimIdentity(currentSession);

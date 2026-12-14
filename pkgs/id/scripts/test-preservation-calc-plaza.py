@@ -5,9 +5,10 @@ Run in the ID development shell with Node on PATH. The Wasm guest and its
 adapter are built exclusively from verified archived files; Node and the
 checked-out JavaScript runtime are the test host, not archived dependencies.
 Stage a verified guest with --stage-wasm NEW_FILE and retain its SHA-256.
-Later --staged-wasm FILE --sha256 HEX reuses it without a compiler. The host
-still needs the verified fixture, checked-out runtime, Python and Node.
-This does not provision an offline toolchain or launch a native ID node.
+Later --staged-wasm FILE --sha256 HEX reuses it without a compiler. The replay runs from a detached
+directory with a copied saved tape and checked-out runtime. The harness
+still needs the verified fixture, Python and Node to prepare that directory.
+It does not provision a toolchain, enforce network isolation or launch a node.
 """
 import argparse
 import hashlib
@@ -129,18 +130,29 @@ def main() -> None:
             guest = read_guest(program / "calc-basic.wasm")
 
         # Replay the same bytes we checked, not a path the caller can replace.
-        verified = Path(scratch) / "verified.wasm"
+        detached = Path(scratch) / "replay"
+        detached.mkdir()
+        verified = detached / "verified.wasm"
         verified.write_bytes(guest)
+        source_snapshot = FIXTURE / "save/calc-basic.snapshot.json"
+        original = source_snapshot.read_bytes()
+        snapshot = detached / "snapshot.json"
+        snapshot.write_bytes(original)
+        shutil.copyfile(RUNTIME, detached / "runtime.mjs")
+        (detached / "replay.mjs").write_text(ORACLE, encoding="utf-8")
+        # Pass only relative paths from the fresh directory; the replay
+        # driver imports the copied runtime, not the repository file.
         subprocess.run(
-            ["node", "--input-type=module", "-", str(verified),
-             str(FIXTURE / "save/calc-basic.snapshot.json"), str(RUNTIME)],
-            input=ORACLE, text=True, check=True, cwd=scratch,
+            ["node", "replay.mjs", verified.name, snapshot.name, "runtime.mjs"],
+            check=True, cwd=detached,
         )
         if native_host is not None:
             subprocess.run(
-                [str(native_host), str(verified), str(FIXTURE / "save/calc-basic.snapshot.json")],
-                check=True, cwd=scratch,
+                [str(native_host), verified.name, snapshot.name],
+                check=True, cwd=detached,
             )
+        if source_snapshot.read_bytes() != original or snapshot.read_bytes() != original:
+            raise SystemExit("Calculator recovery changed the saved tape")
         if args.stage_wasm is not None:
             stage_guest(args.stage_wasm, guest)
             print(f"ARCHIVED_CALC_STAGED_SHA256={hashlib.sha256(guest).hexdigest()}")
