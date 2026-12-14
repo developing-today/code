@@ -84,6 +84,25 @@ class SigningTests(unittest.TestCase):
                     pub.publish(files, "0.7.0", SHA, 123)
                 release.assert_not_called()
 
+    def test_interrupted_publish_recovers_only_with_verified_previous_version(self):
+        # Oracle: losing the pointer cannot turn a rollback into a fresh install.
+        value = dict(schema=1, package=pub.PACKAGE, versionCode=8, versionName="0.8.0", commit=SHA)
+        raw = json.dumps(value).encode()
+        assets = []
+        info = dict(draft=False, prerelease=False, assets=assets)
+        with self.assertRaises(ValueError):
+            pub.read_channel(info)
+        assets.append(dict(name="previous.json", size=len(raw), id=1,
+                           digest="sha256:" + hashlib.sha256(raw).hexdigest()))
+        with patch.object(pub.subprocess, "check_output", return_value=raw):
+            current = pub.read_channel(info)
+            self.assertEqual(value, current)
+            self.assertFalse(pub.advances(current, 7, "0.7.0"))
+            self.assertTrue(pub.advances(current, 9, "0.9.0"))
+        with patch.object(pub.subprocess, "check_output", return_value=b"bad"):
+            with self.assertRaises(ValueError):
+                pub.read_channel(info)
+
     def test_automatic_and_explicit_release_planning(self):
         # Run the real gate against a fake HTTP response. The current version
         # will change, so derive the expected tag from the checked-in file.

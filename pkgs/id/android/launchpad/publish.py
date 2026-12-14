@@ -96,6 +96,10 @@ def read_channel(info):
         return None
     require(not info["draft"] and not info["prerelease"], "Unexpected channel type")
     meta = next((a for a in info["assets"] if a["name"] == "latest.json"), None)
+    if not meta:
+        # An interrupted clobber can remove latest.json. Never treat a missing
+        # pointer as permission to forget the last verified Android version.
+        meta = next((a for a in info["assets"] if a["name"] == "previous.json"), None)
     require(meta and 0 < meta["size"] <= 4096, "Incomplete update channel")
     raw = subprocess.check_output([
         "gh", "api", "-H", "Accept: application/octet-stream",
@@ -191,6 +195,10 @@ def publish(files, name, sha, run):
         current = read_channel(channel)
         if not advances(current, value["versionCode"], name):
             return
+        if any(a["name"] == "latest.json" for a in channel["assets"]):
+            previous = meta.with_name("previous.json")
+            previous.write_text(json.dumps(current) + "\n")
+            release("upload", CHANNEL, str(previous), "--clobber")
         release("edit", CHANNEL, "--notes", notes, "--latest=false")
         release("upload", CHANNEL, str(meta), "--clobber")
     else:
@@ -206,12 +214,13 @@ def main():
     state = Path.home() / ".local/state/id-launchpad"
     state.mkdir(parents=True, exist_ok=True)
     last = state / "published"
-    done = int(last.read_text()) if last.exists() else 0
+    done = set(last.read_text().split()) if last.exists() else set()
     artifacts = api(f"actions/artifacts?name={ARTIFACT}&per_page=20")["artifacts"]
+    # A rerun of an older commit can finish after the next version. Record
+    # individual receipts so a late older build cannot hide a pending update.
+    done.intersection_update(str(a["id"]) for a in artifacts)
     for item in sorted(artifacts, key=lambda a: a["id"], reverse=True):
-        if item["id"] <= done:
-            break
-        if item["expired"]:
+        if str(item["id"]) in done or item["expired"]:
             continue
         run = api(f"actions/runs/{item['workflow_run']['id']}")
         if not trusted(run, item):
@@ -237,7 +246,8 @@ def main():
                 files = prepare(work, code, name, sha)
                 publish(files, name, sha, run["id"])
         tmp = last.with_suffix(".tmp")
-        tmp.write_text(str(item["id"]))
+        done.add(str(item["id"]))
+        tmp.write_text("\n".join(sorted(done)) + "\n")
         tmp.replace(last)
         break
 
