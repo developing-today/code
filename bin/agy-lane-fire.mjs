@@ -78,7 +78,7 @@ function parseArgs(argv, env = process.env) {
 }
 
 function parseSlot(value, option) {
-  if (!/^\d+$/.test(value)) throw new Error(`${option} must be an integer from 0 through 63`);
+  if (!/^(0|[1-9]\d*)$/.test(value)) throw new Error(`${option} must be a canonical integer from 0 through 63`);
   const slot = Number(value);
   if (!Number.isSafeInteger(slot) || slot > 63) throw new Error(`${option} must be an integer from 0 through 63`);
   return slot;

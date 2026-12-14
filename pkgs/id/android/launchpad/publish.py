@@ -164,6 +164,29 @@ def missing_assets(info, files):
     return [str(p) for p in files if p.name not in assets]
 
 
+def list_artifacts():
+    """Read every page so pending receipts cannot be hidden by newer artifacts."""
+    result = []
+    page = 1
+    while True:
+        items = api(
+            f"actions/artifacts?name={ARTIFACT}&per_page=100&page={page}"
+        )["artifacts"]
+        result.extend(items)
+        if len(items) < 100:
+            return result
+        page += 1
+
+
+def pending_artifacts(artifacts, done):
+    """Keep the existing newest-first processing order across all pages."""
+    return sorted(
+        (item for item in artifacts if str(item["id"]) not in done and not item["expired"]),
+        key=lambda item: item["id"],
+        reverse=True,
+    )
+
+
 def check_tag(tag, sha):
     require(api(f"commits/{tag}")["sha"] == sha, "Version tag points at a different commit")
 
@@ -215,13 +238,12 @@ def main():
     state.mkdir(parents=True, exist_ok=True)
     last = state / "published"
     done = set(last.read_text().split()) if last.exists() else set()
-    artifacts = api(f"actions/artifacts?name={ARTIFACT}&per_page=20")["artifacts"]
-    # A rerun of an older commit can finish after the next version. Record
-    # individual receipts so a late older build cannot hide a pending update.
+    artifacts = list_artifacts()
+    # Keep receipts only while GitHub still retains their artifacts. A rerun of
+    # an older commit can finish after the next version, so process all pages
+    # newest-first rather than allowing newer completed items to hide it.
     done.intersection_update(str(a["id"]) for a in artifacts)
-    for item in sorted(artifacts, key=lambda a: a["id"], reverse=True):
-        if str(item["id"]) in done or item["expired"]:
-            continue
+    for item in pending_artifacts(artifacts, done):
         run = api(f"actions/runs/{item['workflow_run']['id']}")
         if not trusted(run, item):
             continue

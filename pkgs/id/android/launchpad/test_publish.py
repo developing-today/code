@@ -16,6 +16,24 @@ SHA = "a" * 40
 HERE = Path(__file__).resolve().parent
 
 
+class ArtifactPaginationTests(unittest.TestCase):
+    def test_pending_artifact_after_first_page_is_not_hidden_by_receipts(self):
+        # Oracle: a completed newest page cannot hide an older unprocessed item.
+        first_page = [dict(id=200 - index, expired=False) for index in range(100)]
+        pending = dict(id=99, expired=False)
+        with patch.object(pub, "api", side_effect=[
+            {"artifacts": first_page}, {"artifacts": [pending]},
+        ]) as api:
+            artifacts = pub.list_artifacts()
+
+        done = {str(item["id"]) for item in first_page}
+        self.assertEqual([item["id"] for item in pub.pending_artifacts(artifacts, done)], [99])
+        self.assertEqual(api.call_args_list[0].args[0],
+                         f"actions/artifacts?name={pub.ARTIFACT}&per_page=100&page=1")
+        self.assertEqual(api.call_args_list[1].args[0],
+                         f"actions/artifacts?name={pub.ARTIFACT}&per_page=100&page=2")
+
+
 class SigningTests(unittest.TestCase):
     def test_trust_requires_our_successful_main_workflow_and_origin(self):
         # Oracle: any one origin, branch or status mismatch is fatal.
@@ -111,7 +129,7 @@ class SigningTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             curl = root / "curl"
-            curl.write_text('#!/bin/bash\nwhile [[ $1 != -o ]];do shift;done\n'
+            curl.write_text('#!/usr/bin/env bash\nwhile [[ $1 != -o ]];do shift;done\n'
                             'printf "%s" "$BODY" >"$2"\necho "$STATUS"\n')
             curl.chmod(0o755)
             output = root / "output"
