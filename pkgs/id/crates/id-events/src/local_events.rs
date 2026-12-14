@@ -1854,6 +1854,46 @@ mod tests {
     }
 
     #[test]
+    fn test_reopened_writer_preserves_backlink_at_the_after_boundary() {
+        // The v1 after cap trims dependency names, not stored author heads.
+        // The writer's own latest event must survive separately as its backlink.
+        for foreign in [32u8, 33] {
+            let dir = tempfile::TempDir::new().unwrap();
+            for byte in 1..=foreign {
+                foreign_claim(dir.path(), byte, id(200), "topic");
+            }
+            let mut writer = LocalEvents::open(dir.path(), key(0)).unwrap();
+            let first = writer.create_note("text/plain", b"first").unwrap();
+            let author = writer.author();
+            let before: Vec<_> = writer
+                .frontier()
+                .unwrap()
+                .into_iter()
+                .filter(|head| head.author != author)
+                .collect();
+            assert_eq!(before.len(), usize::from(foreign));
+            let expected: Vec<_> = before.iter().take(MAX_AFTER).map(|head| head.event).collect();
+            drop(writer);
+
+            let mut writer = LocalEvents::open(dir.path(), key(0)).unwrap();
+            let second = writer.create_note("text/plain", b"second").unwrap();
+            let applied = writer
+                .read_store(|store| store.applied_events(&author, None, None, usize::MAX))
+                .unwrap();
+            let event = applied.iter().find(|event| event.id == second).unwrap();
+            assert_eq!(event.header.backlink, Some(first));
+            assert_eq!(event.header.extensions.after, expected);
+            assert!(!event.header.extensions.after.contains(&first));
+            let frontier = writer.frontier().unwrap();
+            assert!(frontier.iter().any(|head| head.author == author && head.event == second));
+            assert_eq!(
+                frontier.into_iter().filter(|head| head.author != author).collect::<Vec<_>>(),
+                before
+            );
+        }
+    }
+
+    #[test]
     fn test_clear_spanning_more_authors_than_the_cap_clears_exactly_its_claims() {
         // Regression for #1736: 40 authors hold a claim named "topic" on the
         // subject -- more distinct authors than MAX_AFTER, so the clear must

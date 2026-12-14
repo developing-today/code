@@ -15,12 +15,14 @@ const aborted = signal=>{ if (signal.aborted) throw new DOMException('Cancelled'
 
 // Only the public tab issues search queries. Device drawings never cross the
 // network, even when restoring a preference or building a graph reference.
-export function skinCatalog({base,policy={},stock=art,shelf=readShelf,send=fetch,reference}) {
+export function skinCatalog({base,policy={},stock=art,shelf=readShelf,send=fetch,reference,adaptDevice,packs}) {
   const original = typeof base==='string' ? stock.find(s=>s.name===base) : base;
   if (!original) throw Error('Unknown default artwork');
   const fits = sprite=>sprite && compatible(original,sprite,policy);
-  function check(sprite) {
-    if (!fits(validate(sprite))) throw Error('This artwork no longer fits the selected slot.');
+  const flexible=source=>adaptDevice && (source==='device'||source==='pack');
+  function check(sprite,source) {
+    validate(sprite);
+    if (!flexible(source) && !fits(sprite)) throw Error('This artwork no longer fits the selected slot.');
     return sprite;
   }
   const request = signal=>(url,init)=>send(url,{...init,signal});
@@ -44,17 +46,19 @@ export function skinCatalog({base,policy={},stock=art,shelf=readShelf,send=fetch
       }));
       return {items,next:result.next};
     }
-    if (source!=='stock' && source!=='device') throw Error('Unknown source');
-    const candidates=source==='stock' ? stock : (await shelf()).map(row=>row.artwork);
+    if (source!=='stock' && source!=='device' && !(packs && source==='pack')) throw Error('Unknown source');
+    const candidates=source==='pack'?await packs.list(q):source==='stock' ? stock : (await shelf()).map(row=>row.artwork);
     aborted(signal);
     const terms=q.split(/\s+/);
     const matches=candidates.filter(s=>{
-      if (!fits(s)) return false;
-      const index=[s.name,title(s.name),s.slot,...(s.tags||[])].join(' ').toLowerCase();
+      if (!s?.name || (!flexible(source) && !fits(s))) return false;
+      const index=[s.name,title(s.name),s.slot,s.pack,...(s.tags||[])].join(' ').toLowerCase();
       return terms.every(term=>index.includes(term));
     });
+    if(source==='device' && q)matches.sort((a,b)=>Number(b.name.toLowerCase()===q)-Number(a.name.toLowerCase()===q));
     const start=cursor??0,end=start+pageSize;
-    const items=matches.slice(start,end).map(s=>({source,name:s.name,read:()=>check(s)}));
+    const items=matches.slice(start,end).map(s=>({source,name:s.name,
+      read:async()=>check(source==='pack'?await packs.read(s.name,signal):s,source)}));
     return {items,next:end<matches.length ? end : null,total:matches.length};
   }
   async function restore(choice,signal) {
@@ -66,15 +70,17 @@ export function skinCatalog({base,policy={},stock=art,shelf=readShelf,send=fetch
       sprite=stock.find(s=>s.name===choice.name);
     } else if (choice.source==='device') {
       sprite=(await shelf()).find(row=>row.name===choice.name)?.artwork;
+    } else if (choice.source==='pack' && packs) {
+      sprite=await packs.read(choice.name,signal);
     }
-    if (!sprite || sprite.name!==choice.name || await hashOf(check(sprite))!==choice.hash)
+    if (!sprite || sprite.name!==choice.name || await hashOf(check(sprite,choice.source))!==choice.hash)
       throw Error('Your saved artwork has changed or is missing. Choose it again.');
     aborted(signal);
     return sprite;
   }
   async function selection(item,sprite,signal) {
     aborted(signal);
-    const choice={source:item.source,name:sprite.name,hash:await hashOf(check(sprite))};
+    const choice={source:item.source,name:sprite.name,hash:await hashOf(check(sprite,item.source))};
     aborted(signal);
     if (item.source==='public') choice.id=item.id;
     if (item.source==='stock' && reference) {
@@ -100,15 +106,21 @@ export function skinCatalog({base,policy={},stock=art,shelf=readShelf,send=fetch
 export function mountPicker(button,options) {
   const {key,label='skin',prepare=s=>s,apply,notify=()=>{},onOpen,onClose}=options;
   if (!key || typeof apply!=='function') throw Error('Provide a preference key and apply function');
-  const catalog=skinCatalog(options);
+  // Reuse a single read while filtering a large shelf. Reopen and restore
+  // always do a fresh read, including the original hash verification.
+  let shelfRows;
+  const catalog=skinCatalog({...options,shelf:()=>shelfRows??=(options.shelf??readShelf)()});
+  const adapt=(sprite,source)=>options.adaptDevice && (source==='device'||source==='pack')
+    ? options.adaptDevice(sprite) : null;
+  const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
   const storageKey='id.skins.v1.'+key;
   function stored() {
-    try { return JSON.parse(localStorage.getItem(storageKey)); } catch { return null; }
+    try { return JSON.parse(saveStorage().getItem(storageKey)); } catch { return null; }
   }
   function remember(choice) {
     try {
-      if (choice) localStorage.setItem(storageKey,JSON.stringify(choice));
-      else localStorage.removeItem(storageKey);
+      if (choice) saveStorage().setItem(storageKey,JSON.stringify(choice));
+      else saveStorage().removeItem(storageKey);
       return true;
     } catch { return false; }
   }
@@ -132,7 +144,7 @@ export function mountPicker(button,options) {
   const head=element('header','skin-row');
   const heading=element('div','skin-heading');
   const {width,height,frames,slot}=catalog.original;
-  heading.append(element('small','skin-sub',width+' × '+height+'  ·  '+frames.length+' frames  ·  '+slot),
+  heading.append(element('small','skin-sub',options.adaptDevice?'Your sprites are fitted to the pilot':width+' × '+height+'  ·  '+frames.length+' frames  ·  '+slot),
     element('h2','','Choose your '+label));
   head.append(heading,makeButton('skin-close','Close',()=>modal.close()));
   const tabs=element('div','skin-tabs');
@@ -200,18 +212,21 @@ export function mountPicker(button,options) {
       busy(false);
       if (!items.length) {
         status.textContent=search.value.trim()?'No matches. Try a shorter search.':
+          source==='pack'?'Pin a pack in Sprite Studio to see it here.':
+          source==='device' && options.adaptDevice && globalThis.idSaveStorage?'Save a sprite in Studio under this ID.':
+          source==='device' && options.adaptDevice?'Save a sprite in Studio in this app or browser.':
           source==='device'?'Save a compatible drawing in Sprite Studio first.':'No compatible artwork here yet.';
         return;
       }
       const caption=pages.length || next!=null ? 'Page '+(pages.length+1) :
         items.length+(items.length===1?' choice':' choices');
-      status.textContent=source==='device' ? caption+' · Only on this device' : caption;
+      status.textContent=source==='device' && !globalThis.idSaveStorage ? caption+' · Only on this device' : caption;
       const rows=items.map(item=>{
         const canvas=element('canvas','');
         canvas.setAttribute('aria-hidden','true');
         const name=title(item.name);
         const card=makeButton('skin-card','',()=>{
-          selected={item,sprite:row.sprite};
+          selected=row;
           for (const other of grid.children) other.setAttribute('aria-pressed',String(card===other));
           use.disabled=false;
           status.textContent=item.name;
@@ -235,9 +250,13 @@ export function mountPicker(button,options) {
           try {
             row.sprite=await row.item.read();
             if (signal.aborted) return;
-            paint(row.canvas,row.sprite);
+            row.fitted=await adapt(row.sprite,row.item.source);
+            if (signal.aborted) return;
+            const preview=row.fitted?.sprite??row.sprite;
+            paint(row.canvas,preview);
             row.card.disabled=false;
-            if (row.sprite.frames.length>1) animations.push({...row,frame:0});
+            if (preview.frames.length>1) animations.push({canvas:row.canvas,sprite:preview,frame:0});
+            if (source==='device' && search.value===row.item.name)row.card.click();
           } catch {
             if (signal.aborted) return;
             failed++;
@@ -255,13 +274,15 @@ export function mountPicker(button,options) {
       retry.hidden=false;
     }
   }
-  function showSource(id) {
-    source=id;pages=[];search.value='';
+  function showSource(id,query='') {
+    source=id;pages=[];search.value=query;
     for (const tab of tabs.children) tab.setAttribute('aria-pressed',String(tab.dataset.source===id));
     search.placeholder=id==='public'?'Search names or paste an ID or hash':'Search names and tags';
     refresh();
   }
-  for (const [id,name] of Object.entries(sources)) {
+  const tabsForHost=options.packs?{stock:'Included',device:'My sprites',pack:'Packs',public:'Community'}:sources;
+  if(options.packs)tabs.classList.add('with-packs');
+  for (const [id,name] of Object.entries(tabsForHost)) {
     const tab=makeButton('',name,()=>showSource(id));tab.dataset.source=id;tabs.append(tab);
   }
   search.oninput=()=>{
@@ -279,7 +300,7 @@ export function mountPicker(button,options) {
     cancelLoad();busy(true);status.textContent='Applying artwork…';
     try {
       const sprite=row?.sprite??catalog.original;
-      const value=await prepare(sprite);
+      const value=row?.fitted?.value??await prepare(sprite);
       if (signal.aborted) return;
       const choice=row ? await catalog.selection(row.item,sprite,signal) :
         {source:'stock',name:sprite.name,reset:true};
@@ -302,7 +323,7 @@ export function mountPicker(button,options) {
     const signal=begin();
     try {
       const sprite=await catalog.restore(choice,signal);
-      const value=await prepare(sprite);
+      const value=(await adapt(sprite,choice.source))?.value??await prepare(sprite);
       if (signal.aborted || !button.isConnected) return false;
       if (apply(value,choice)===false) throw Error();
       installed=choice;
@@ -310,16 +331,17 @@ export function mountPicker(button,options) {
     } catch {
       if (!signal.aborted) notify('Saved '+label+' unavailable. You can choose another.');
       return false;
-    }
+    } finally {shelfRows=null;}
   }
-  function open() {
+  function open(id='stock',query='') {
     if (active || destroyed) return;
     job?.abort();modal.showModal();active=true;onOpen?.();
-    showSource('stock');
+    shelfRows=null;
+    showSource(typeof id==='string' && Object.hasOwn(tabsForHost,id)?id:'stock',query);
   }
   function cleanup() {
     if (!active) return;
-    active=false;cancelLoad();job?.abort();grid.replaceChildren();selected=null;
+    active=false;cancelLoad();job?.abort();grid.replaceChildren();selected=null;shelfRows=null;
     onClose?.();
   }
   modal.onclose=cleanup;

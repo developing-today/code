@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `e0c58b4e8757dddb893ac06f8b501f74d76ccdcec16cf42f61f882f46c003f9f` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `86e56535b2ec094404f66f89f46c2104e852a93050663b4ffdde33740dd78673` (sorted paths and manifest contents).
 
-Tracked app manifests: **152**.
+Tracked app manifests: **154**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -16,6 +16,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `battleship` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `bellhop-peak` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `bill-split` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `bookmarks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `brass-darts` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `bricks` | `program/` | roc-world, roc-web-wasm |
 | `bridge` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -135,6 +136,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `shutter-nine` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `sketch` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sky-courier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `slipstream-sleds` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `space-invaders` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `spades` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sprite-studio` | `program/` | roc-world, roc-web-wasm, roc-stdio |

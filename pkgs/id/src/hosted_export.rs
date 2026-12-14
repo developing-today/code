@@ -474,6 +474,8 @@ pub enum ExportError {
     ObjectSignatureInvalid,
     /// The same object hash appears twice.
     DuplicateObject,
+    /// The same blob hash appears twice.
+    DuplicateBlob,
     /// A blob's hash is not SHA-256 of its bytes (§6.2 step 3).
     BlobHashMismatch,
     /// A blob no verified object references (§6.2 step 3).
@@ -565,6 +567,7 @@ impl std::fmt::Display for ExportError {
                 )
             }
             Self::DuplicateObject => write!(f, "duplicate object hash in export"),
+            Self::DuplicateBlob => write!(f, "duplicate blob hash in export"),
             Self::BlobHashMismatch => {
                 write!(f, "blob hash is not the SHA-256 of its bytes")
             }
@@ -1153,7 +1156,9 @@ pub fn verify_import(
         if sha256_hex(&blob.bytes) != blob.hash {
             return Err(ExportError::BlobHashMismatch);
         }
-        carried_blobs.insert(blob.hash.clone());
+        if !carried_blobs.insert(blob.hash.clone()) {
+            return Err(ExportError::DuplicateBlob);
+        }
         blob_names_by_citation.insert(
             p2panda_core::Hash::digest(&blob.bytes).to_hex(),
             blob.hash.clone(),
@@ -2460,6 +2465,25 @@ mod tests {
         assert_eq!(
             verify_import(&export, false),
             Err(ExportError::DuplicateObject)
+        );
+    }
+
+    #[test]
+    fn duplicate_blob_is_refused() {
+        let (_svc, mut export) = sample_export(None);
+        // Clone the one valid blob record: its hash still verifies,
+        // and the manifest is re-signed over the updated count, so
+        // only the duplicate rule can fail.
+        export.blobs.push(export.blobs[0].clone());
+        export.manifest.blob_count = 2;
+        export.manifest.signature = hex_encode(
+            &root_key(21)
+                .sign(&export.manifest.canonical_bytes())
+                .to_bytes(),
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::DuplicateBlob)
         );
     }
 

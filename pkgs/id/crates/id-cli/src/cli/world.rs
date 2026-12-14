@@ -352,7 +352,12 @@ pub struct WorldJoinArgs {
     pub invitation: Option<String>,
     /// Write a private, create-only JSON receipt after the invitation joins
     /// and receives the world's first snapshot.
-    #[arg(long, requires = "invitation", value_name = "PATH")]
+    #[arg(
+        long,
+        requires = "invitation",
+        conflicts_with = "after",
+        value_name = "PATH"
+    )]
     pub receipt: Option<PathBuf>,
     /// Replay events after this sequence instead of a full snapshot.
     #[arg(long)]

@@ -101,3 +101,60 @@ for (const input of [longPatch.slice(0,-2), '  {"v":"IDSP2","base":"hero/scout"}
   web.update(1,input);
   assert.equal(web.snapshot(),world.snapshot(),"unrecognized data must not move, reset or tick the game");
 }
+
+// Oracle: steering is one bounded vector per sample. Validate the actual
+// guest coordinates, including values between text cells, on both hosts.
+const stick = (dx, dy) => JSON.stringify({ cap: "steer", dx, dy });
+for (const host of [web, world]) {
+  host.restore(initial);
+  for (const input of [
+    stick(0, 0), stick(26, 26), stick(-37, 0), stick(1, 36),
+    stick(2.5, 3), stick("3", 2), stick(1), stick(null, 1),
+    '{"cap":"steer","dx":-9223372036854775808,"dy":1}',
+  ]) {
+    host.update(1, input);
+    assert.equal(host.snapshot(), initial, input);
+  }
+  host.update(0, stick(25, -25));
+  assert.equal(host.snapshot(), initial, "the clock is not a player");
+  host.update(1, stick(25, -25));
+  const moved = host.records();
+  assert.deepEqual([moved.px, moved.py, moved.ticks], [1025, 975, 0]);
+  assert.deepEqual(moved.gates, stock.gates);
+  assert.deepEqual(moved.chasers, stock.chasers);
+}
+
+// Model the 25 ms held input before each 100 ms enemy tick. Restoring
+// mid-flight must lead to the same crossing and exact future random stream.
+for (const host of [web, world]) host.restore(initial);
+for (let i = 1; i <= 13; i++) {
+  for (const host of [web, world]) {
+    host.update(1, stick(36, 0));
+    if (i % 4 === 0) host.update(0, JSON.stringify({ cap: "time.tick", interval: 100, now: 25 * i }));
+  }
+  assert.equal(web.snapshot(), world.snapshot());
+  if (i === 6) world.restore(web.snapshot());
+}
+const crossed = web.records();
+assert.equal(crossed.px, 1468);
+assert.equal(crossed.ticks, 3);
+assert.equal(crossed.phase, "playing");
+assert.equal(crossed.kills, 4);
+assert.deepEqual(crossed.chasers, []);
+assert.equal(crossed.score, 2250);
+assert.deepEqual(crossed, world.records());
+
+// A post and an enemy are both lethal between ticks, and a dead pilot
+// cannot reverse out of contact before the next scheduled update.
+for (const host of [web, world]) {
+  for (const [px, py] of [[1430, 800], [1580, 1000]]) {
+    host.restore(JSON.stringify({ ...stock, px, py }));
+    host.update(1, stick(36, 0));
+    const hit = host.records();
+    assert.equal(hit.phase, "lost");
+    assert.equal(hit.ticks, 0);
+    host.update(1, stick(-36, 0));
+    assert.deepEqual(host.records(), hit);
+  }
+}
+console.log("Verified vector steering, contact between ticks and checkpoint parity.");

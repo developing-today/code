@@ -424,17 +424,27 @@ impl Snapshot {
         &self,
         previous: &[StoredAssertion],
     ) -> (Vec<StoredAssertion>, Vec<StoredAssertion>) {
-        let previous_ids: std::collections::HashSet<_> =
-            previous.iter().map(stored_assertion_ref).collect();
+        let previous_by_id: HashMap<_, _> = previous
+            .iter()
+            .map(|assertion| (stored_assertion_ref(assertion), assertion))
+            .collect();
         let added = self
             .assertions
             .iter()
-            .filter(|(key, _)| !previous_ids.contains(&assertion_ref(key)))
+            .filter(|(key, _)| {
+                previous_by_id
+                    .get(&assertion_ref(key))
+                    .is_none_or(|previous| assertion_key(previous) != *key)
+            })
             .map(|(_, assertion)| assertion.clone())
             .collect();
         let removed = previous
             .iter()
-            .filter(|assertion| !self.by_id.contains_key(&stored_assertion_ref(assertion)))
+            .filter(|assertion| {
+                self.by_id
+                    .get(&stored_assertion_ref(assertion))
+                    .is_none_or(|&at| self.assertions[at].0 != assertion_key(assertion))
+            })
             .cloned()
             .collect();
         (added, removed)

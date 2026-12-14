@@ -6,6 +6,7 @@ import {createMusic} from "./surf-music.mjs";
 
 const $=id=>document.getElementById(id);
 const text=(id,value)=>{const node=$(id);if(node.textContent!==String(value))node.textContent=String(value);};
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const key="aurora.wake.v1";
 const bays=["Sunbreak Bay","Coral Strait","Midnight Teeth"];
 const levels=["Calm","Arcade","Storm"];
@@ -13,7 +14,7 @@ const names={fox:"Pip",rabbit:"Rue",bear:"Bo"};
 const colors=["Coral","Mint","Gold","Lilac","Sky","Rose"];
 function profile() {
   try {
-    const raw=localStorage.getItem(key);
+    const raw=saveStorage().getItem(key);
     if(raw&&raw.length<14000) return JSON.parse(raw)??{};
   } catch {}
   return {};
@@ -45,7 +46,7 @@ export function mountSurf(game) {
     crew.set(animal,icon);
   }
   function save() {
-    try {localStorage.setItem(key,JSON.stringify({sound,level,paint,best,run:mode==="ready"?null:storeSurf(s)}));}
+    try {saveStorage().setItem(key,JSON.stringify({sound,level,paint,best,run:mode==="ready"?null:storeSurf(s)}));}
     catch {saved=false;}
   }
   function announce(str,seconds=2) {tip=str;until=s.elapsed+seconds;}

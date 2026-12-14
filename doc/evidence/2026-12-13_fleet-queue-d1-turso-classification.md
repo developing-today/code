@@ -21,49 +21,49 @@ A family label establishes the checked-in code's table purpose/owner only. It do
 
 `D1/Turso` shows the observed counts. The signed delta is D1 minus Turso; `—` means there was no same-named Turso table in the inventory, not a zero-row table.
 
-| Table | D1/Turso | Delta and observed status | Schema family |
-|---|---:|---|---|
-| `_fleet_queue_backup_meta` | 1 / — | D1-only | queue-backup metadata |
-| `actions_exec_commands` | 756 / 49 | +707 (D1-ahead) | queue-extensions |
-| `actions_exec_io` | 1,191 / 48 | +1,143 (D1-ahead) | queue-extensions |
-| `actions_exec_sessions` | 622 / 49 | +573 (D1-ahead) | queue-extensions |
-| `agent_events_pg_history` | 203,004 / 203,004 | 0 (equal) | queue-mirror/telemetry |
-| `agent_repo_snapshots` | 4 / 4 | 0 (equal) | queue-mirror/telemetry |
-| `agent_watermarks` | 10 / 6 | +4 (D1-ahead) | queue-mirror/telemetry |
-| `checkpoints` | 15,124 / 11,209 | +3,915 (D1-ahead) | queue-core |
-| `creation_outbox` | 8 / 8 | 0 (equal) | queue-core |
-| `creation_outbox_circuit` | 1 / 1 | 0 (equal) | queue-core |
-| `creation_outbox_control` | 0 / 0 | 0 (equal) | queue-core |
-| `creation_outbox_events` | 0 / 0 | 0 (equal) | queue-core |
-| `decisions_drafts` | 15 / — | D1-only | decisions-store |
-| `decisions_events` | 476 / — | D1-only | decisions-store |
-| `decisions_sets` | 178 / — | D1-only | decisions-store |
-| `events` | 508,752 / 431,185 | +77,567 (D1-ahead) | queue-core |
-| `github_issue_history` | 66,189 / 1,834 | +64,355 (D1-ahead) | queue-mirror/telemetry |
-| `github_label_history` | 22,499 / 860 | +21,639 (D1-ahead) | queue-mirror/telemetry |
-| `github_mirror_deleted_notes` | 3 / 0 | +3 (D1-ahead) | queue-mirror/telemetry |
-| `github_mirror_issues` | 13,005 / 9,519 | +3,486 (D1-ahead) | queue-mirror/telemetry |
-| `github_mirror_meta` | 4 / 4 | 0 (equal) | queue-mirror/telemetry |
-| `github_mirror_pull_requests` | 17,572 / 10,904 | +6,668 (D1-ahead) | queue-mirror/telemetry |
-| `github_mirror_tombstones` | 0 / 0 | 0 (equal) | queue-mirror/telemetry |
-| `lanes` | 349 / 263 | +86 (D1-ahead) | queue-core |
-| `leases` | 19 / 50 | -31 (Turso-ahead) | queue-core |
-| `merge_intents` | 5 / 3 | +2 (D1-ahead) | queue-extensions |
-| `origination_mappings` | 0 / — | D1-only | queue-core |
-| `placement_budgets` | 1 / — | D1-only | queue-placement |
-| `placement_claims` | 4,109 / — | D1-only | queue-placement |
-| `placement_owner_state` | 3 / — | D1-only | queue-placement |
-| `placement_sessions` | 8,555 / 1,404 | +7,151 (D1-ahead) | queue-placement |
-| `queue_links` | 36,840 / — | D1-only | queue-core |
-| `queue_schema_migrations` | 1 / — | D1-only | queue-core |
-| `repo_task_lane_ledger` | 10,959 / 9,748 | +1,211 (D1-ahead) | queue-core |
-| `reprioritize_sync_outbox` | 1 / — | D1-only | queue-core |
-| `task_deps` | 851 / — | D1-only | queue-core |
-| `task_history` | 13,240 / — | D1-only | queue-core |
-| `task_notes` | 211 / — | D1-only | queue-core |
-| `tasks` | 25,606 / 21,183 | +4,423 (D1-ahead) | queue-core |
-| `worker_session_assignments` | 30 / — | D1-only | queue-core |
-| `workers` | 152 / 129 | +23 (D1-ahead) | queue-core |
+| Table                         |          D1/Turso | Delta and observed status | Schema family          |
+| ----------------------------- | ----------------: | ------------------------- | ---------------------- |
+| `_fleet_queue_backup_meta`    |             1 / — | D1-only                   | queue-backup metadata  |
+| `actions_exec_commands`       |          756 / 49 | +707 (D1-ahead)           | queue-extensions       |
+| `actions_exec_io`             |        1,191 / 48 | +1,143 (D1-ahead)         | queue-extensions       |
+| `actions_exec_sessions`       |          622 / 49 | +573 (D1-ahead)           | queue-extensions       |
+| `agent_events_pg_history`     | 203,004 / 203,004 | 0 (equal)                 | queue-mirror/telemetry |
+| `agent_repo_snapshots`        |             4 / 4 | 0 (equal)                 | queue-mirror/telemetry |
+| `agent_watermarks`            |            10 / 6 | +4 (D1-ahead)             | queue-mirror/telemetry |
+| `checkpoints`                 |   15,124 / 11,209 | +3,915 (D1-ahead)         | queue-core             |
+| `creation_outbox`             |             8 / 8 | 0 (equal)                 | queue-core             |
+| `creation_outbox_circuit`     |             1 / 1 | 0 (equal)                 | queue-core             |
+| `creation_outbox_control`     |             0 / 0 | 0 (equal)                 | queue-core             |
+| `creation_outbox_events`      |             0 / 0 | 0 (equal)                 | queue-core             |
+| `decisions_drafts`            |            15 / — | D1-only                   | decisions-store        |
+| `decisions_events`            |           476 / — | D1-only                   | decisions-store        |
+| `decisions_sets`              |           178 / — | D1-only                   | decisions-store        |
+| `events`                      | 508,752 / 431,185 | +77,567 (D1-ahead)        | queue-core             |
+| `github_issue_history`        |    66,189 / 1,834 | +64,355 (D1-ahead)        | queue-mirror/telemetry |
+| `github_label_history`        |      22,499 / 860 | +21,639 (D1-ahead)        | queue-mirror/telemetry |
+| `github_mirror_deleted_notes` |             3 / 0 | +3 (D1-ahead)             | queue-mirror/telemetry |
+| `github_mirror_issues`        |    13,005 / 9,519 | +3,486 (D1-ahead)         | queue-mirror/telemetry |
+| `github_mirror_meta`          |             4 / 4 | 0 (equal)                 | queue-mirror/telemetry |
+| `github_mirror_pull_requests` |   17,572 / 10,904 | +6,668 (D1-ahead)         | queue-mirror/telemetry |
+| `github_mirror_tombstones`    |             0 / 0 | 0 (equal)                 | queue-mirror/telemetry |
+| `lanes`                       |         349 / 263 | +86 (D1-ahead)            | queue-core             |
+| `leases`                      |           19 / 50 | -31 (Turso-ahead)         | queue-core             |
+| `merge_intents`               |             5 / 3 | +2 (D1-ahead)             | queue-extensions       |
+| `origination_mappings`        |             0 / — | D1-only                   | queue-core             |
+| `placement_budgets`           |             1 / — | D1-only                   | queue-placement        |
+| `placement_claims`            |         4,109 / — | D1-only                   | queue-placement        |
+| `placement_owner_state`       |             3 / — | D1-only                   | queue-placement        |
+| `placement_sessions`          |     8,555 / 1,404 | +7,151 (D1-ahead)         | queue-placement        |
+| `queue_links`                 |        36,840 / — | D1-only                   | queue-core             |
+| `queue_schema_migrations`     |             1 / — | D1-only                   | queue-core             |
+| `repo_task_lane_ledger`       |    10,959 / 9,748 | +1,211 (D1-ahead)         | queue-core             |
+| `reprioritize_sync_outbox`    |             1 / — | D1-only                   | queue-core             |
+| `task_deps`                   |           851 / — | D1-only                   | queue-core             |
+| `task_history`                |        13,240 / — | D1-only                   | queue-core             |
+| `task_notes`                  |           211 / — | D1-only                   | queue-core             |
+| `tasks`                       |   25,606 / 21,183 | +4,423 (D1-ahead)         | queue-core             |
+| `worker_session_assignments`  |            30 / — | D1-only                   | queue-core             |
+| `workers`                     |         152 / 129 | +23 (D1-ahead)            | queue-core             |
 
 ## Result and limit
 

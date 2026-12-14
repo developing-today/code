@@ -12,8 +12,8 @@ const base = "https://id.test/try/player/";
 const web = "../id/examples/roc-web-wasm/web/";
 const assets = {
   async fetch(req) {
-    if(req.url===new URL("../community/target.mjs",base).href) {
-      return new Response(await readFile("community/target.mjs"),{headers:{"Content-Type":"text/javascript"}});
+    for(const asset of ["community/target.mjs","community/portraits.mjs"]) if(req.url===new URL("../"+asset,base).href) {
+      return new Response(await readFile(asset),{headers:{"Content-Type":"text/javascript"}});
     }
     assert.ok(req.url.startsWith(base),req.url);
     const path = req.url.slice(base.length) || "index.html";

@@ -161,4 +161,106 @@ mod tests {
         assert_eq!(plan.send(0, A_TO_B, 0), Err(PlanError::TooManyEvents));
         assert_eq!(plan.trace().len(), MAX_EVENTS);
     }
+
+    #[test]
+    fn test_rejected_entries_do_not_shift_a_seeded_schedule() {
+        fn run(with_rejected_entries: bool) -> Vec<Observation> {
+            let mut plan = Plan::new(7, 2, 7).unwrap();
+            plan.send(1, A_TO_B, 1).unwrap();
+            if with_rejected_entries {
+                assert_eq!(
+                    plan.send(u64::MAX - 2, A_TO_B, 99),
+                    Err(PlanError::DeadlineOverflow),
+                );
+                assert_eq!(
+                    plan.partition(B_TO_A, 12, 11),
+                    Err(PlanError::InvalidPartition),
+                );
+            }
+            plan.send(2, B_TO_A, 2).unwrap();
+            plan.send(4, A_TO_B, 3).unwrap();
+            plan.trace()
+        }
+
+        let expected = run(false);
+        assert_eq!(expected.len(), 3);
+        assert_eq!(run(true), expected);
+    }
+
+    #[test]
+    fn test_overlapping_outages_heal_at_the_last_boundary_per_direction() {
+        let mut plan = Plan::new(0, 0, 0).unwrap();
+        plan.partition(A_TO_B, 4, 8).unwrap();
+        plan.partition(A_TO_B, 6, 10).unwrap();
+        plan.partition(B_TO_A, 8, 9).unwrap();
+
+        for tick in 3..=10 {
+            plan.send(tick, A_TO_B, tick).unwrap();
+            plan.send(tick, B_TO_A, tick).unwrap();
+        }
+        let trace = plan.trace();
+        assert_eq!(trace.len(), 16);
+        let routes: Vec<_> = trace.chunks_exact(2).map(|both| {
+            assert_eq!(both[0].arrival, both[1].arrival);
+            assert_eq!(both[0].direction, A_TO_B);
+            assert_eq!(both[1].direction, B_TO_A);
+            (both[0].arrival, both[0].outcome, both[1].outcome)
+        }).collect();
+        use Outcome::{Delivered, Partitioned};
+        assert_eq!(routes, [
+            (3, Delivered, Delivered),
+            (4, Partitioned, Delivered),
+            (5, Partitioned, Delivered),
+            (6, Partitioned, Delivered),
+            (7, Partitioned, Delivered),
+            (8, Partitioned, Partitioned),
+            (9, Partitioned, Delivered),
+            (10, Delivered, Delivered),
+        ]);
+    }
+
+    #[test]
+    fn link_and_journal_replay_preserves_only_committed_prefix() {
+        type Snapshot = (u64, u64, Outcome, Vec<Vec<u8>>);
+
+        fn replay() -> Vec<Snapshot> {
+            let mut plan = Plan::new(0, 2, 0).unwrap();
+            plan.partition(A_TO_B, 4, 8).unwrap();
+            plan.send(0, A_TO_B, 1).unwrap(); // Durable before the interruption.
+            plan.send(1, A_TO_B, 2).unwrap(); // Delivered, but receiver crashes before commit.
+            plan.send(2, A_TO_B, 2).unwrap(); // Retry arrives during the outage.
+            plan.send(6, A_TO_B, 2).unwrap(); // Retry arrives exactly as the link recovers.
+
+            let mut receiver = journal::VirtualJournal::default();
+            let mut trace = Vec::new();
+            for event in plan.trace() {
+                if event.outcome == Outcome::Delivered {
+                    receiver.stage(&event.message_id.to_le_bytes()).unwrap();
+                    if event.sequence == 1 {
+                        receiver.crash();
+                        assert_eq!(receiver.committed(), Err(journal::JournalError::Offline));
+                        receiver.reopen();
+                        assert_eq!(receiver.commit(), Err(journal::JournalError::NothingStaged));
+                    } else {
+                        receiver.commit().unwrap();
+                    }
+                }
+                trace.push((
+                    event.arrival, event.message_id, event.outcome, receiver.committed().unwrap().to_vec(),
+                ));
+            }
+            trace
+        }
+
+        let first = 1_u64.to_le_bytes().to_vec();
+        let second = 2_u64.to_le_bytes().to_vec();
+        let expected = vec![
+            (2, 1, Outcome::Delivered, vec![first.clone()]),
+            (3, 2, Outcome::Delivered, vec![first.clone()]),
+            (4, 2, Outcome::Partitioned, vec![first.clone()]),
+            (8, 2, Outcome::Delivered, vec![first, second]),
+        ];
+        assert_eq!(replay(), expected);
+        assert_eq!(replay(), expected);
+    }
 }

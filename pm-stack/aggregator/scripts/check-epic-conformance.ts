@@ -32,7 +32,7 @@ function hasDefinitionOfDone(body: string): boolean {
 }
 
 function hasNamedOwner(body: string): boolean {
-  return /^\s*owner\s*:\s*\S/im.test(body);
+  return /^[ \t]*owner[ \t]*:[ \t]*\S/im.test(body);
 }
 
 export function epicConformanceFindings(

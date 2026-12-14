@@ -1,3 +1,7 @@
+import java.util.Properties
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
 plugins {
     id("com.android.application")
 }
@@ -9,7 +13,8 @@ val seedCatalog by tasks.registering(Sync::class) {
     // Both the player and its gallery statically import this shared policy.
     // A Fleet handoff may contain only built/try/player, so take the exact
     // source file from this checkout, just as build-starter.sh does.
-    from(rootProject.file("../../id-explorer/community/target.mjs")) {
+    from(rootProject.file("../../id-explorer/community")) {
+        include("target.mjs", "appearance.mjs", "appearance.css", "portraits.mjs")
         into("try/community")
     }
     // Compile once in the web job and pass the verified tree to the
@@ -21,28 +26,38 @@ val seedCatalog by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("generated/catalogAssets"))
 }
 
+val slot = providers.gradleProperty("launchpadDebugSlot").orNull
+if (slot != null) {
+    require(slot.matches(Regex("[a-z][a-z0-9]{0,15}"))) {
+        "launchpadDebugSlot must be 1-16 lowercase letters or digits and start with a letter"
+    }
+}
+val debugSuffix = ".debug" + (slot?.let { ".slot.$it" } ?: "")
+val transportOnly = providers.gradleProperty("launchpadUnsignedInputs").orNull == "true"
+
+// Read the same release identity as the Worker and APK publishers.
+val releaseIdentity = Properties().apply {
+    file("release.properties").inputStream().use { load(it) }
+}
+
 android {
-    namespace = "org.developingtoday.id.launchpad"
+    namespace = "today.developing.id.launchpad"
     compileSdk = 35
-    // A CI debug keystore can differ from the one installed on a phone.
-    // Opt into a separate package without changing the release identity.
-    val slot = providers.gradleProperty("launchpadDebugSlot").orNull
-    if (slot != null) {
-        require(slot.matches(Regex("[a-z][a-z0-9]{0,15}"))) {
-            "launchpadDebugSlot must be 1-16 lowercase letters or digits and start with a letter"
-        }
-        buildTypes.getByName("debug") {
-            applicationIdSuffix = ".slot.$slot"
-            manifestPlaceholders["launchpadTitle"] = "ID Launchpad ($slot)"
-        }
+    // AGP must never use its generated debug keystore. Both variants go
+    // through the same certificate-pinned signer after packaging.
+    buildTypes.getByName("release") {
+        signingConfig = null
+    }
+    buildTypes.getByName("debug") {
+        applicationIdSuffix = debugSuffix
+        signingConfig = null
     }
     defaultConfig {
-        applicationId = "org.developingtoday.id.launchpad"
-        manifestPlaceholders["launchpadTitle"] = "ID Launchpad"
+        applicationId = "today.developing.id.launchpad"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = releaseIdentity.getProperty("versionCode").toInt()
+        versionName = releaseIdentity.getProperty("versionName")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -53,6 +68,37 @@ android {
 
 tasks.named("preBuild").configure { dependsOn(seedCatalog) }
 
+// A Fleet job may export unsigned inputs only. Ordinary assemble tasks
+// require the vault and stop on failure. No secret enters Gradle settings,
+// task arguments, configuration cache or an unrelated :app build.
+if (!transportOnly) {
+    for (variant in listOf("debug", "release")) {
+        val tag = if (variant == "release") variant else "debug" + (slot?.let { ".slot.$it" } ?: "")
+        val input = layout.buildDirectory.file("outputs/apk/$variant/launchpad-$variant-unsigned.apk")
+        val output = layout.buildDirectory.file("outputs/signed/ID-Launchpad-$tag.apk")
+        val signer = layout.projectDirectory.file("sign-apk.sh")
+        val sdk = androidComponents.sdkComponents.sdkDirectory
+        val buildTools = android.buildToolsVersion
+        val assemble = "assemble" + variant.replaceFirstChar { it.uppercaseChar() }
+        tasks.matching { it.name == assemble }.configureEach {
+            doLast {
+                val destination = output.get().asFile
+                destination.parentFile.mkdirs()
+                val ready = temporaryDir.resolve("verified.apk")
+                if (ready.exists()) check(ready.delete())
+                project.exec {
+                    environment("ANDROID_BUILD_TOOLS", sdk.get().dir("build-tools/$buildTools").asFile.absolutePath)
+                    commandLine("bash", signer.asFile, tag, input.get().asFile, ready)
+                }
+                Files.move(
+                    ready.toPath(), destination.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        }
+    }
+}
+
 tasks.withType<Test>().configureEach {
     dependsOn(seedCatalog)
     val assets = layout.buildDirectory.dir("generated/catalogAssets")
@@ -61,6 +107,10 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation("androidx.core:core:1.15.0")
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

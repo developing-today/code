@@ -6,7 +6,7 @@ const key = "id.recent-apps.v1";
 const routes = new Map([
   ["/try/","Everyday"], ["/try/graph/","Connections"], ["/try/reach/","Aurora Reach"],
   ["/try/crew/","Crew Calls"], ["/try/signal/","Signal Loom"], ["/try/haven/","Sky Courier"],
-  ["/try/flight/","Flight Recorder"], ["/try/tables/","Tables"], ["/try/realms/","Realms"],
+  ["/try/flight/","Flight Simulator"], ["/try/tables/","Tables"], ["/try/realms/","Realms"],
   ["/try/peers/","Peers"], ["/try/realms/expedition.html","Lantern Trail"],
 ]);
 const labels = new Map([["irc","Chat"],["phpbb","Forum"],["obsidian","Vault"]]);

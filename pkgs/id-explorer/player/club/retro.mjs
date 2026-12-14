@@ -440,30 +440,64 @@ function drawPilot(c,frame,x,y,size) {
 }
 
 function gate(c,lines,s,screen) {
-  gradient(c,"#122b46","#221e42");
+  const safe=s.initial?.walls==="safe", contrast=s.backdrop==="contrast";
+  if (contrast) box(c,0,0,480,288,"#010309");
+  else gradient(c,"#122b46","#221e42");
   boundary(c,50);
   meter(c,"PTS "+s.score,"× "+s.multiplier,"CLEARED "+s.kills);
-  for (let i=1;i<30;i++) box(c,60+12*i,36,1,H,"#94ffe717");
-  for (let i=1;i<20;i++) box(c,60,36+12*i,360,1,"#94ffe717");
-  for (let i=0;i<12;i++) for (const x of [20,442]) {
-    poly(c,"#526885",x,47+19*i,x+9,38+19*i,x+18,47+19*i,x+9,44+19*i);
+  if (!contrast && s.backdrop!=="plain") {
+    for (let i=1;i<30;i++) box(c,60+12*i,36,1,H,"#94ffe717");
+    for (let i=1;i<20;i++) box(c,60,36+12*i,360,1,"#94ffe717");
+    for (let i=0;i<12;i++) for (const x of [20,442]) {
+      poly(c,"#526885",x,47+19*i,x+9,38+19*i,x+18,47+19*i,x+9,44+19*i);
+    }
   }
-  for (let j=0;j<20;j++) for (let i=0;i<30;i++) {
-    const ch=lines[j+1][i],x=66+i*12,y=row(j);
-    if (ch==="|") {
-      box(c,x-2,y-17,4,35,gold);
-      for (const dy of [-10,0,10]) {
-        box(c,x-6,y+dy,12,2,"#fff9d5");
-        box(c,x+4,y+dy-2,2,6,"#fff9d5");
-      }
-    } else if (ch==="o") {
-      disk(c,x,y,7,"#fa69885e");
-      disk(c,x,y,5,coral);
-      box(c,x-3,y-1,6,2,ink);
-    } else if (ch==="*") {
-      poly(c,"#e695ff",x-6,y,x,y-6,x+6,y,x,y+6);
-      disk(c,x,y,3,"#632680");
-      disk(c,x,y,1,white);
+  if (safe) {
+    panel(c,5,131,48,34,ink);
+    label(c,"SAFE",29,141,12,mint,42);
+    label(c,"WALLS",29,155,12,mint,42);
+  }
+  function post(x,y) {
+    if (safe) {
+      ring(c,x,y,5,mint,2);
+      return;
+    }
+    if (contrast) ring(c,x,y,7,white,1.5);
+    disk(c,x,y,7,"#fa69885e");
+    disk(c,x,y,5,coral);
+    box(c,x-3,y-1,6,2,ink);
+  }
+  function chaser(x,y) {
+    if (contrast) poly(c,white,x-8,y,x,y-8,x+8,y,x,y+8);
+    poly(c,"#e695ff",x-6,y,x,y-6,x+6,y,x,y+6);
+    disk(c,x,y,3,"#632680");
+    disk(c,x,y,1,white);
+  }
+  function beam(x,y,horizontal=false) {
+    if (horizontal) box(c,x-17,y-2,35,4,gold);
+    else box(c,x-2,y-17,4,35,gold);
+    for (const d of [-10,0,10]) {
+      if (horizontal) box(c,x+d,y-6,2,12,"#fff9d5");
+      else box(c,x-6,y+d,12,2,"#fff9d5");
+    }
+  }
+  if (Array.isArray(s.gates) && Array.isArray(s.chasers)) {
+    // World geometry shares the pilot's origin. A chaser or beam never
+    // disappears when the text renderer draws another actor in its cell.
+    const X=u=>60+360*u/s.arena_w, Y=v=>36+240*v/s.arena_h;
+    for (const [a,b,d,e] of s.gates) {
+      beam(X((a+d)/2),Y((b+e)/2),b===e);
+      post(X(a),Y(b));
+      post(X(d),Y(e));
+    }
+    for (const [u,v] of s.chasers) chaser(X(u),Y(v));
+  } else {
+    // Existing offline snapshots of the catalog still use text boards.
+    for (let j=0;j<20;j++) for (let i=0;i<30;i++) {
+      const ch=lines[j+1][i],x=66+i*12,y=row(j);
+      if (ch==="|") beam(x,y);
+      else if (ch==="o") post(x,y);
+      else if (ch==="*") chaser(x,y);
     }
   }
   const x=60+360*s.px/s.arena_w,y=36+240*s.py/s.arena_h;

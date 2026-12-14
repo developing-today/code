@@ -316,6 +316,24 @@
       "notes": "Manual dispatch with Chromium and locked Playwright. The job builds the Study Cards WASM module before serving it."
     },
     {
+      "id": "id.roc.bridge",
+      "paths": [
+        "pkgs/id/apps/bridge/core/App.roc",
+        "pkgs/id/apps/bridge/program/main.roc",
+        "pkgs/id/apps/bridge/README.md"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/bridge/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "board-games / Bridge tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [21455],
+      "notes": "The in-source Roc expect suite verifies Bridge secrecy before the last play, deal-commitment revelation after the 52nd card, and rejection of a mismatched reveal."
+    },
+    {
       "id": "id.roc.codenames",
       "paths": ["pkgs/id/apps/codenames/program/main.roc"],
       "invocation": "roc test pkgs/id/apps/codenames/program/main.roc",
@@ -481,7 +499,8 @@
         "state": "active",
         "dispatchable": true
       },
-      "status": "mapped"
+      "status": "mapped",
+      "notes": "pasted_invitation_normal_cli_receipt in id-cli world.rs is explicitly ignored: it requires the built normal id executable and UDP loopback. Run via Fleet dispatch: cd pkgs/id && cargo build -p id --bin id && ID_CLI_BIN=\"${CARGO_TARGET_DIR:-$PWD/target}/debug/id\" cargo test -p id-cli --lib pasted_invitation_normal_cli_receipt -- --ignored --nocapture. This is an on-demand witness, not coverage supplied by the generic unit workflow. Optional ID_CLI_RECEIPT_PATH retains its CLI-created private bearer-free receipt for artifact publication."
     },
     {
       "id": "id.rust.integration",
@@ -606,6 +625,25 @@
       "status": "mapped",
       "related_issues": [5957, 19948, 21986],
       "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986)."
+    },
+    {
+      "id": "id.roc.slipstream-sleds",
+      "paths": [
+        "pkgs/id/apps/slipstream-sleds/game/Game.roc",
+        "pkgs/id/apps/slipstream-sleds/program/main.roc",
+        "pkgs/id/apps/slipstream-sleds/web/main.roc",
+        "pkgs/id/apps/slipstream-sleds/stdio/main.roc"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/slipstream-sleds/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "game / Slipstream Sleds game tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23599],
+      "notes": "Inline Roc expects name the simultaneous-input oracle, straight drafting, turn boost overtake, finish tie/reset, replay and bounded snapshot behavior. The game job also builds program, web and stdio hosts."
     },
     {
       "id": "id.roc.examples",
@@ -1036,7 +1074,7 @@
       "invocation": "bash .github/scripts/id-bench-compare.test.sh",
       "venue": {
         "workflow": ".github/workflows/id-bench.yml",
-        "job_step": "Test the compare script",
+        "job_step": "Test benchmark reporting scripts",
         "state": "active",
         "dispatchable": true
       },
@@ -1044,6 +1082,20 @@
       "phase3_issue": 6187,
       "related_issues": [1619, 17876],
       "notes": "Truthed by #17876: the id-bench workflow is active (Actions API, 2026-11-30) and its scheduled runs on main conclude success (run 46503580383, 2026-11-30T20:12:27Z; also 46282830061 on 2026-11-29), while this entry still read uncovered-in-fact / disabled_manually from the 2026-11-05 audit. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.bench.pipeline-failure",
+      "paths": [".github/scripts/id-bench-pipeline.test.sh"],
+      "invocation": "bash .github/scripts/id-bench-pipeline.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-bench.yml",
+        "job_step": "Test benchmark reporting scripts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25515],
+      "notes": "Runs a failing benchmark command through the workflow's explicit bash pipeline with a successful tee, then verifies the failed-run warning path is selected."
     },
     {
       "id": "id.planted-bug.preflight",
@@ -2502,6 +2554,20 @@
       "notes": "Current workflow YAML has workflow_dispatch plus push/pull_request path filters for external-comms; the registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "pm-stack.external-comms.force-rls",
+      "paths": ["pm-stack/external-comms/test-force-rls.sh"],
+      "invocation": "bash pm-stack/external-comms/test-force-rls.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test external-comms FORCE RLS migration",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24669, 24834],
+      "notes": "Disposable PostgreSQL 16 oracle verifies unsafe-owner refusal, FORCE catalog state, owner and BYPASSRLS service writes, and data-preserving rollback; the Turso table remains outside PostgreSQL RLS."
+    },
+    {
       "id": "pm-stack.scheduled-history.collect",
       "paths": ["pm-stack/scheduled-history/**"],
       "invocation": "python3 pm-stack/scheduled-history/test_collect.py",
@@ -3840,11 +3906,16 @@
     {
       "id": "roc.cli-template",
       "paths": ["pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh"],
-      "invocation": "bash pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6185,
-      "reason": "Standalone template test driver; product-boundary disposition and venue need Phase 2 follow-up."
+      "invocation": "cd pkgs/roc/platforms/rust-basic-cli-template && nix develop -c sh -c 'roc ./build.roc' && nix develop -c sh -c 'export ROC=roc && export EXAMPLES_DIR=./examples/ && ./ci/all_tests.sh'",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "rust-basic-cli-template / Run all template tests (flake-pinned Roc)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25409],
+      "notes": "Runs in the existing nightly/manual Roc workflow using the template flake lock (Roc revision 90db3b2db013de6f1e69d2dcd54be39e83ffacd8); builds platform prebuilt hosts, then runs all_tests.sh from the template directory with explicit ROC and EXAMPLES_DIR. No push or PR trigger is added under the current CI policy."
     },
     {
       "id": "hello.nix-prelude",
@@ -5759,6 +5830,20 @@
       "status": "uncovered",
       "related_issues": [22076],
       "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+    },
+    {
+      "id": "id-explorer.unit-price-packaged-browser",
+      "paths": ["pkgs/id-explorer/test/unit-price-browser.mjs"],
+      "invocation": "cd pkgs/id-explorer && npm install --no-save --no-audit --no-fund playwright-core@1.63.0 && ID_CANDIDATE_SHA=\"$(git rev-parse HEAD)\" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN=\"$(command -v chromium)\" node test/unit-price-browser.mjs'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps before releasing the Worker",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24400],
+      "notes": "After build-starter.sh, opens the exact packaged stable id=unit-price at 360px, checks all three visible lines for the documented 3.75/12 versus 6.50/24 comparison, and reports target checkout SHA plus stable app ID (not runner GITHUB_SHA)."
     },
     {
       "id": "id.peer-explorer.view",

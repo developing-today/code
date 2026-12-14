@@ -3362,11 +3362,7 @@
           "group": "id"
         }
       ],
-      "body": [
-        [
-          "just --justfile pkgs/id/justfile crash-gate"
-        ]
-      ],
+      "body": [["just --justfile pkgs/id/justfile crash-gate"]],
       "dependencies": [],
       "doc": "Run the identity module crash-safety gate through its module justfile.",
       "name": "crash-gate",
@@ -3872,22 +3868,7 @@
         }
       ],
       "body": [
-        [
-          "just --justfile pkgs/id/justfile test-shard-sandbox ",
-          [
-            [
-              "variable",
-              "SHARD"
-            ]
-          ],
-          " ",
-          [
-            [
-              "variable",
-              "COUNT"
-            ]
-          ]
-        ]
+        ["just --justfile pkgs/id/justfile test-shard-sandbox ", [["variable", "SHARD"]], " ", [["variable", "COUNT"]]]
       ],
       "dependencies": [],
       "doc": "Run one identity test shard through its module justfile.",

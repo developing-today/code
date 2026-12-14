@@ -10,7 +10,8 @@ import studio.App
 # 64-bit integers (zero floats) for byte-identical deterministic replay.
 #
 # Initial geometry:
-#   - Player starts at (1000, 1000), step = 100 per WASD/arrow press.
+#   - Player starts at (1000, 1000). WASD taps move 100 units. A sampled
+#     stick vector moves up to 36 units without advancing the enemy clock.
 #   - Initial gate centered at (1500, 1000) with lethal posts at (1500, 800)
 #     and (1500, 1200).
 #   - Passing through the gate beam detonates nearby chasers, increments kills
@@ -38,6 +39,7 @@ Model : {
     gates : List(Gate),
     chasers : List(Chaser),
     mode : Str,
+    walls : Str,
     phase : Str,
     score : U64,
     multiplier : U64,
@@ -73,6 +75,9 @@ arena_h = 2000
 step_size : I64
 step_size = 100
 
+steer_limit : I64
+steer_limit = 36
+
 post_hit_r : I64
 post_hit_r = 50
 
@@ -98,6 +103,7 @@ init = |seed| {
             { x: 1650, y: 1000 },
         ],
         mode: "pacifism",
+        walls: "classic",
         phase: "playing",
         score: 0,
         multiplier: 1,
@@ -141,7 +147,7 @@ cycle = |choices, current| {
 restart : Model -> Model
 restart = |model| {
     fresh = init(model.seed)
-    { ..fresh, skin_patch: model.skin_patch, pilot: model.pilot, theme: model.theme }
+    { ..fresh, walls: model.walls, skin_patch: model.skin_patch, pilot: model.pilot, theme: model.theme }
 }
 
 # The game only permits a custom drawing in its pilot slot. Refused edits
@@ -173,8 +179,18 @@ update = |model, pid, ev| {
             Ok(event) =>
                 if string_field(event, "v") == "IDSP1" {
                     install_skin(model, Str.from_utf8_lossy(bytes))
+                } else if pid == 1 and string_field(event, "cap") == "pacifism.start" {
+                    # A rule change always begins a run. Never change collision
+                    # behaviour under a pilot with points already on the board.
+                    rule = string_field(event, "walls")
+                    if rule == "classic" or rule == "safe" {
+                        fresh = restart(model)
+                        { ..fresh, walls: rule }
+                    } else { model }
                 } else if pid == 0 and string_field(event, "cap") == "time.tick" {
                     tick(model)
+                } else if pid == 1 and string_field(event, "cap") == "steer" {
+                    steer(model, i64_field(event, "dx", steer_limit + 1), i64_field(event, "dy", steer_limit + 1))
                 } else {
                     model
                 }
@@ -219,20 +235,46 @@ apply_key = |model, key|
         }
     }
 
+# Only the stick sends fractional-cell inputs. Reject malformed vectors
+# before squaring, including the minimum signed integer. A diagonal gets
+# the same distance budget as a cardinal movement.
+steer : Model, I64, I64 -> Model
+steer = |model, dx, dy|
+    if model.phase != "playing" or (dx == 0 and dy == 0) {
+        model
+    } else if dx < 0 - steer_limit or dx > steer_limit or dy < 0 - steer_limit or dy > steer_limit {
+        model
+    } else if dx * dx + dy * dy > steer_limit * steer_limit {
+        model
+    } else {
+        contact({
+            ..model,
+            px: clamp_i64(model.px + dx, 0, arena_w - step_size),
+            py: clamp_i64(model.py + dy, 0, arena_h - step_size),
+        })
+    }
+
+# Resolve contact on every stick sample, even if the pilot steers away
+# again before the next 100 ms enemy tick. Hazards take priority over gates.
+contact : Model -> Model
+contact = |model| {
+    hit_post = List.any(model.gates, |g|
+        (abs_i64(model.px - g.p1x) <= post_hit_r and abs_i64(model.py - g.p1y) <= post_hit_r)
+        or (abs_i64(model.px - g.p2x) <= post_hit_r and abs_i64(model.py - g.p2y) <= post_hit_r))
+    hit_chaser = List.any(model.chasers, |c|
+        abs_i64(model.px - c.x) <= chaser_hit_r and abs_i64(model.py - c.y) <= chaser_hit_r)
+    if (hit_post and model.walls == "classic") or hit_chaser { { ..model, phase: "lost" } } else { resolve_gates(model) }
+}
+
 tick : Model -> Model
 tick = |model|
     if model.phase != "playing" {
         model
     } else {
-        hit_post = List.any(model.gates, |g|
-            (abs_i64(model.px - g.p1x) <= post_hit_r and abs_i64(model.py - g.p1y) <= post_hit_r)
-            or (abs_i64(model.px - g.p2x) <= post_hit_r and abs_i64(model.py - g.p2y) <= post_hit_r))
-        hit_chaser = List.any(model.chasers, |c|
-            abs_i64(model.px - c.x) <= chaser_hit_r and abs_i64(model.py - c.y) <= chaser_hit_r)
-        if hit_post or hit_chaser {
-            { ..model, phase: "lost", ticks: model.ticks + 1 }
+        after_gates = contact(model)
+        if after_gates.phase == "lost" {
+            { ..after_gates, ticks: after_gates.ticks + 1 }
         } else {
-            after_gates = resolve_gates(model)
             moved_chasers = List.map(after_gates.chasers, |c| move_chaser(c, after_gates.px, after_gates.py, after_gates.mode))
             r1 = xorshift(after_gates.rng)
             next_ticks = after_gates.ticks + 1
@@ -352,6 +394,7 @@ layout = |model, width, height| {
     rows = if below { 40 } else { 22 }
     hud = "PACIFISM[${model.mode}] SCORE ${model.score.to_str()} x${model.multiplier.to_str()} K${model.kills.to_str()}"
     s0 = Screen.put_text(Screen.new(cols, rows), 0, 0, hud, { fg: 51, bg: 0, bold: Bool.True })
+    post_color = if model.walls == "safe" { 51 } else { 196 }
     s1 = List.fold(model.gates, s0, |scr, g| {
         p1x = (g.p1x / 100).to_u64_wrap()
         p1y = 1 + (g.p1y / 100).to_u64_wrap()
@@ -360,8 +403,8 @@ layout = |model, width, height| {
         cx = ((g.p1x + g.p2x) / 200).to_u64_wrap()
         cy = 1 + ((g.p1y + g.p2y) / 200).to_u64_wrap()
         with_beam = Screen.put_text(scr, cx, cy, "|", { fg: 226, bg: 0, bold: Bool.True })
-        with_p1 = Screen.put_text(with_beam, p1x, p1y, "o", { fg: 196, bg: 0, bold: Bool.True })
-        Screen.put_text(with_p1, p2x, p2y, "o", { fg: 196, bg: 0, bold: Bool.True })
+        with_p1 = Screen.put_text(with_beam, p1x, p1y, "o", { fg: post_color, bg: 0, bold: Bool.True })
+        Screen.put_text(with_p1, p2x, p2y, "o", { fg: post_color, bg: 0, bold: Bool.True })
     })
     s2 = List.fold(model.chasers, s1, |scr, c| {
         cx = (c.x / 100).to_u64_wrap()
@@ -371,7 +414,9 @@ layout = |model, width, height| {
     px_col = (model.px / 100).to_u64_wrap()
     py_row = 1 + (model.py / 100).to_u64_wrap()
     s3 = Screen.put_text(s2, px_col, py_row, "@", { fg: 46, bg: 0, bold: Bool.True })
-    foot = if model.phase == "lost" { "GAME OVER - PRESS R TO RESTART" } else { "WASD move | pass gate | avoid posts" }
+    foot = if model.phase == "lost" { "GAME OVER - PRESS R TO RESTART" }
+        else if model.walls == "safe" { "SAFE WALLS | pass gate | avoid chasers" }
+        else { "WASD move | pass gate | avoid posts" }
     board = Screen.put_text(s3, 0, 21, foot, plain)
     if beside {
         Screen.render_json(crew_panel(board, model, 40, 2))
@@ -410,8 +455,15 @@ crew_panel = |board, model, x, y| {
 records : Model -> Str
 records = |model| {
     outcome = if model.phase == "lost" { "game_over" } else { "in_progress" }
+    rule_label = if model.walls == "safe" { " · Safe walls" } else { "" }
     encode_or_crash(
         RocJson.Object([
+            # Keep U64 seeds lossless even when a JavaScript host parses the JSON.
+            { key: "seed", value: RocJson.String(model.seed.to_str()) },
+            { key: "initial", value: RocJson.Object([
+                { key: "cap", value: RocJson.String("pacifism.start") },
+                { key: "walls", value: RocJson.String(model.walls) },
+            ]) },
             { key: "arena_w", value: RocJson.Number(arena_w.to_str()) },
             { key: "arena_h", value: RocJson.Number(arena_h.to_str()) },
             { key: "px", value: RocJson.Number(model.px.to_str()) },
@@ -424,6 +476,8 @@ records = |model| {
             { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
             { key: "gates_count", value: RocJson.Number(List.len(model.gates).to_str()) },
             { key: "chasers_count", value: RocJson.Number(List.len(model.chasers).to_str()) },
+            { key: "gates", value: RocJson.Array(List.map(model.gates, gate_json)) },
+            { key: "chasers", value: RocJson.Array(List.map(model.chasers, chaser_json)) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -432,7 +486,7 @@ records = |model| {
                     { key: "players", value: RocJson.Array([RocJson.String("pilot")]) },
                     { key: "score", value: RocJson.Number(model.score.to_str()) },
                     { key: "outcome", value: RocJson.String(outcome) },
-                    { key: "summary", value: RocJson.String("Pacifism(${model.mode}) score ${model.score.to_str()} x${model.multiplier.to_str()} kills=${model.kills.to_str()}") },
+                    { key: "summary", value: RocJson.String("Pacifism(${model.mode}) score ${model.score.to_str()} x${model.multiplier.to_str()} kills=${model.kills.to_str()}${rule_label}") },
                 ]),
             },
         ]),
@@ -443,8 +497,10 @@ wants : Model -> Str
 wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
 
 snapshot : Model -> Str
-snapshot = |model| encode_or_crash(
-    RocJson.Object([
+snapshot = |model| {
+    # Classic is implicit in v1. Omitting the default keeps older checkpoints
+    # byte-identical under the player's canonical round-trip check.
+    fields = [
         { key: "v", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "rng", value: RocJson.Number(model.rng.to_str()) },
@@ -461,8 +517,12 @@ snapshot = |model| encode_or_crash(
         { key: "pilot", value: RocJson.String(pilot_id(model)) },
         { key: "skin_patch", value: RocJson.String(model.skin_patch) },
         { key: "theme", value: RocJson.String(model.theme) },
-    ]),
-)
+    ]
+    saved = if model.walls == "safe" {
+        List.append(fields, { key: "walls", value: RocJson.String(model.walls) })
+    } else { fields }
+    encode_or_crash(RocJson.Object(saved))
+}
 
 gate_json : Gate -> RocJson
 gate_json = |g| RocJson.Array([
@@ -512,6 +572,7 @@ restore = |text|
                     gates: gates,
                     chasers: chasers,
                     mode: mode,
+                    walls: if string_field(doc, "walls") == "safe" { "safe" } else { "classic" },
                     phase: phase,
                     score: u64_field(doc, "score", 0),
                     multiplier: u64_field(doc, "multiplier", 1),
@@ -658,6 +719,34 @@ expect update(p_post_dead, 1, "r").phase == "playing"
 expect restore(snapshot(p_gate)) == p_gate
 expect restore("<<<bad>>>").phase == "playing"
 
+# Oracle: bounded vector movement changes both coordinates in one action.
+# Rejected, incomplete and host-originated steering must have no effect.
+expect {
+    start = init(888)
+    diagonal = "{\"cap\":\"steer\",\"dx\":25,\"dy\":-25}"
+    moved = update(start, 1, diagonal)
+    moved.px == 1025 and moved.py == 975 and moved.ticks == 0
+    and moved.chasers == start.chasers and moved.rng == start.rng
+    and update(start, 0, diagonal) == start
+    and update(start, 1, "{\"cap\":\"steer\",\"dy\":5}") == start
+    and steer(start, 26, 26) == start
+    and steer(start, 0 - 37, 0) == start
+    and restore(snapshot(moved)) == moved
+}
+
+# Oracle: the first gate clears four pursuers. The same approach aligned
+# with the upper post ends the flight. Neither action spends a tick.
+expect {
+    start = init(888)
+    advance = |m| List.fold(List.repeat(36, 13), m, |state, distance| steer(state, distance, 0))
+    through = advance(start)
+    crash_site = advance({ ..start, py: 800 })
+    through.px == 1468 and through.ticks == 0 and through.kills == 4
+    and through.score == 2250 and through.phase == "playing"
+    and crash_site.phase == "lost" and crash_site.ticks == 0
+    and steer(crash_site, 0, 36) == crash_site
+}
+
 # The real-time starter must carry its spawn schedule and random stream
 # through a checkpoint: the fourth tick after a fresh start spawns once.
 expect {
@@ -682,4 +771,25 @@ expect {
     and restore(snapshot(styled)) == styled
     and update(styled, 1, "r").pilot == styled.pilot
     and records(tick(styled)) == records(tick(p_gate))
+}
+
+# Oracle: replaying a run from its initial walls event preserves stock
+# movement, gate scoring and chaser damage while softening only the posts.
+expect {
+    rule = "{\"cap\":\"pacifism.start\",\"walls\":\"safe\"}"
+    base = init(888)
+    safe = update(base, 1, rule)
+    at_post = { ..safe, px: 1500, py: 800 }
+    at_chaser = { ..safe, px: 1700, py: 900 }
+    scored = tick({ ..safe, px: 1500 })
+    safe.walls == "safe" and safe.rng == base.rng
+    and contact(at_post).phase == "playing" and contact(at_post).score == 0
+    and contact(at_chaser).phase == "lost"
+    and scored.score == p_gate.score and scored.kills == p_gate.kills
+    and restore(snapshot(scored)) == scored
+    and update(scored, 1, "restart") == safe
+    and update(p_gate, 1, rule) == safe
+    and update(base, 0, rule) == base
+    and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"unknown\"}") == scored
+    and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"classic\"}") == base
 }

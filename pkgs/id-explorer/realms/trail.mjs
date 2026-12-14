@@ -2,6 +2,7 @@ import { WebWasmApp } from "../runtime.mjs";
 import { cavern, portrait, uniforms } from "./cavern.mjs";
 
 const $ = selector => document.querySelector(selector);
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const slot = "id.loomdeep.lantern.LT1";
 const liverySlot = "id.loomdeep.lantern.livery";
 const companions = [
@@ -112,11 +113,11 @@ function fresh(raw) {
 }
 function persist() {
   try {
-    if (localStorage.getItem(slot) !== saved)
+    if (saveStorage().getItem(slot) !== saved)
       saveIssue = "Another tab changed this game. Download this copy before reloading.";
     if (!saveIssue) {
       const raw = app.snapshot();
-      localStorage.setItem(slot, raw);
+      saveStorage().setItem(slot, raw);
       saved = raw;
     }
   } catch { saveIssue = "Browser storage is unavailable. Download a save before leaving."; }
@@ -421,7 +422,7 @@ function orderButton(key, image, name, effect) {
 function selectCoat(i) {
   coat = i;
   let message = uniforms[coat][0] + " · Saved on this device.";
-  try { localStorage.setItem(liverySlot, String(i)); }
+  try { saveStorage().setItem(liverySlot, String(i)); }
   catch { message = uniforms[coat][0] + " · Browser storage unavailable. Colors last for this visit."; }
   $("#coatInfo").textContent = message;
   for (const button of document.querySelectorAll("[data-coat]"))
@@ -516,7 +517,9 @@ $("#help").onclick = () => $("#rules").showModal();
 for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => b.closest("dialog").close();
 $("#menu").onclick = () => {
   if (!app) return;
-  $("#save-info").textContent = saveIssue || "Saved after every decision on this device. Use a file to continue elsewhere.";
+  $("#save-info").textContent = saveIssue || (globalThis.idSaveStorage
+    ? "Every decision saves locally. Launchpad backs up your trail privately when sync is on."
+    : "Saved after every decision on this device. Use a file to continue elsewhere.");
   $("#file-status").textContent = "";
   $("#settings").showModal();
 };
@@ -560,14 +563,14 @@ try {
   const response = await fetch("./trail.wasm");
   if (!response.ok) throw new Error();
   module = await WebAssembly.compile(await response.arrayBuffer());
-  try { saved = localStorage.getItem(slot); } catch { saveIssue = "Storage unavailable. Use a save file."; }
+  try { saved = saveStorage().getItem(slot); } catch { saveIssue = "Storage unavailable. Use a save file."; }
   try { app = fresh(saved); }
   catch {
     app = fresh();
     saveIssue = "Could not read your old save. It was kept. Download a file to save this game.";
   }
   try {
-    const selected = Number(localStorage.getItem(liverySlot));
+    const selected = Number(saveStorage().getItem(liverySlot));
     if (Number.isInteger(selected) && uniforms[selected]) coat = selected;
   } catch { /* Colors still work for this visit. */ }
   scene = cavern($("#cavern"));

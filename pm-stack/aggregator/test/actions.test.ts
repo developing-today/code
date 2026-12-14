@@ -3,7 +3,14 @@ import { spawn, type Subprocess } from "bun";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ActionsStore, latestInFamily, validateNewAction, type DashAction, type NewAction } from "../src/actions.ts";
+import {
+  ActionsStore,
+  latestInFamily,
+  validateNewAction,
+  type ActionsRemote,
+  type DashAction,
+  type NewAction,
+} from "../src/actions.ts";
 import { cardState } from "../src/card-state.ts";
 import { buildAttention } from "../src/derive.ts";
 import type { OrchestrationSection, ProjectPoolItem, SessionRecord, TierItem } from "../src/model.ts";
@@ -352,6 +359,78 @@ describe("dashboard actions store", () => {
     await store.add(newAction({ objectRef: "orch:payload-test" }));
     const persisted = JSON.parse(readFileSync(file, "utf8")) as { actions: { id: string }[] };
     expect(persisted.actions.map((a) => a.id)).not.toContain("payload-null");
+  });
+});
+
+// --- Failed-add publication (#24807) ---------------------------------------
+// Oracle: an ActionsRemote whose saveAll can be told to fail or to block.
+// The store must publish a new action only after its persist succeeds.
+
+class FlakyActionsRemote implements ActionsRemote {
+  rows: DashAction[] = [];
+  failures = 0;
+  gate: Promise<void> | null = null;
+  async loadAll(): Promise<DashAction[]> {
+    return structuredClone(this.rows);
+  }
+  async saveAll(actions: readonly DashAction[]): Promise<void> {
+    if (this.gate) await this.gate;
+    if (this.failures > 0) {
+      this.failures--;
+      throw new Error("injected persist failure (#24807 test)");
+    }
+    this.rows = structuredClone([...actions]);
+  }
+}
+
+describe("actions store failed-add publication (#24807)", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "agg-actions-24807-")), "actions.json");
+
+  test("a failed add is never visible, never persisted later, and leaves the superseded action unchanged", async () => {
+    const remote = new FlakyActionsRemote();
+    const store = new ActionsStore(file, undefined, remote);
+    const first = await store.add(newAction());
+    expect(first.created).toBe(true);
+
+    remote.failures = 1;
+    const failedInput = newAction({ supersedes: first.action.id });
+    await expect(store.add(failedInput)).rejects.toThrow(/injected persist failure/);
+
+    // Not visible to readers, and the predecessor was not superseded.
+    expect((await store.all()).map((a) => a.id)).toEqual([first.action.id]);
+    expect((await store.all())[0].state).toBe("new");
+    expect(await store.byClientToken(failedInput.clientToken)).toBeNull();
+
+    // A later successful write must not persist the failed record.
+    const later = await store.add(newAction());
+    expect(later.created).toBe(true);
+    expect(remote.rows.map((a) => a.id)).toEqual([first.action.id, later.action.id]);
+
+    // Retrying the same clientToken after recovery creates exactly one
+    // record, and only now does the supersede take effect.
+    const retry = await store.add(failedInput);
+    expect(retry.created).toBe(true);
+    const all = await store.all();
+    expect(all.filter((a) => a.clientToken === failedInput.clientToken)).toHaveLength(1);
+    expect(all.find((a) => a.id === first.action.id)?.state).toBe("superseded");
+    expect(remote.rows.filter((a) => a.clientToken === failedInput.clientToken)).toHaveLength(1);
+  });
+
+  test("an add whose persist is still pending is not visible to readers", async () => {
+    const remote = new FlakyActionsRemote();
+    const store = new ActionsStore(file, undefined, remote);
+    let release!: () => void;
+    remote.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pending = store.add(newAction());
+    // Give doAdd time to reach the blocked persist.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await store.all()).toEqual([]);
+    release();
+    const res = await pending;
+    expect(res.created).toBe(true);
+    expect((await store.all()).map((a) => a.id)).toEqual([res.action.id]);
   });
 });
 

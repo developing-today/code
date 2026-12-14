@@ -31,6 +31,19 @@ async function assets(req) {
     throw error;
   }
 }
+// Keys and credentials exist only in this isolated workerd fixture.
+const googleKeys=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",hash:"SHA-256",
+  modulusLength:2048,publicExponent:new Uint8Array([1,0,1])},true,["sign","verify"]);
+const jwk={...await crypto.subtle.exportKey("jwk",googleKeys.publicKey),kid:"demo",use:"sig"};
+async function signedCredential(nonce) {
+  const now=Math.floor(Date.now()/1000);
+  const json=data=>Buffer.from(JSON.stringify(data)).toString("base64url");
+  const input=json({alg:"RS256",kid:jwk.kid})+"."+json({iss:"https://accounts.google.com",
+    aud:options.workers[0].bindings.GOOGLE_CLIENT_ID,sub:"fixture-android-user",iat:now-1,exp:now+120,nonce});
+  const sig=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",googleKeys.privateKey,Buffer.from(input));
+  return input+"."+Buffer.from(sig).toString("base64url");
+}
+
 const options = {
   host: "127.0.0.1", port: 0, https: true, cf: {},
   workers: [{
@@ -41,6 +54,10 @@ const options = {
     bindings: { GOOGLE_CLIENT_ID:"123456789-demo.apps.googleusercontent.com" },
     durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
     serviceBindings: {STARTER: assets},
+    outboundService(req) {
+      if (req.url!=="https://www.googleapis.com/oauth2/v3/certs") return new Response(null,{status:403});
+      return Response.json({keys:[jwk]},{headers:{"Cache-Control":"public, max-age=300"}});
+    },
     d1Databases: {GRAPH:"demo-test"},
     r2Buckets: {GRAPH_BLOBS:"public-test", PACKAGES: "launchpad-test-packages"},
   }],
@@ -76,6 +93,82 @@ async function graphPage(mf, params) {
   const response = await mf.dispatchFetch(origin + "/try/graph/api?" + new URLSearchParams(params));
   assert.equal(response.status, 200);
   return response.json();
+}
+
+// Local GIS stand-in. Only tests can invoke the callback. The browser
+// and Worker use local fixtures for the provider script and signing keys.
+const provider = "https://accounts.google.com/gsi/";
+async function fakeGoogle(page) {
+  await page.route(provider+"client", route=>route.fulfill({
+    contentType:"text/javascript",
+    body:`window.google = {accounts:{id:{
+      initialize(options) { window.mockGoogle = options; },
+      renderButton(container) {
+        const frame = document.createElement("iframe");
+        frame.src = "${provider}button";
+        container.append(frame);
+      }
+    }}};`,
+  }));
+  await page.route(provider+"button",route=>route.fulfill({contentType:"text/html",body:"Continue with Google"}));
+}
+
+async function androidBrowser(browser) {
+  const context = await browser.newContext({ignoreHTTPSErrors:true, viewport:{width:360,height:800}});
+  try {
+    const tab = await context.newPage();
+    await tab.clock.install();
+    await fakeGoogle(tab);
+    const ticket = "c".repeat(64);
+    await tab.goto(home+"?android="+ticket);
+    await tab.locator("#google iframe").waitFor();
+    const first = await tab.evaluate(()=>window.mockGoogle.nonce);
+    await tab.clock.fastForward(181000);
+    await tab.locator("#google").getByText(/expired/).waitFor();
+    assert.equal(await tab.locator("#google iframe").count(),0);
+    await tab.getByRole("button",{name:"Retry Google sign-in"}).click();
+    await tab.locator("#google iframe").waitFor();
+    assert.notEqual(await tab.evaluate(()=>window.mockGoogle.nonce),first);
+    assert.equal(new URL(tab.url()).search,"?android="+ticket);
+    assert.ok(await tab.locator("#modal").evaluate(el=>el.scrollWidth <= el.clientWidth));
+    console.log("Verified expired browser challenge is replaced without losing the Android request");
+  } finally { await context.close(); }
+}
+
+async function androidGoogle(browser) {
+  const app=await browser.newPage({ignoreHTTPSErrors:true,userAgent:"Android IDLaunchpadAndroid/1.0 IDGoogle/1"});
+  const tab=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:360,height:760}});
+  try {
+    await fakeGoogle(tab);
+    await app.goto(home+"?account=1&pair=1");
+    const href=await app.getAttribute("#android-open","href");
+    const code=await app.textContent("#android-code");
+    await tab.goto(new URL(href,origin).href);
+    await tab.locator("#google iframe").waitFor();
+    const nonce=await tab.evaluate(()=>window.mockGoogle.nonce);
+    // Even a history rewrite during a successful popup must not lose consent.
+    await tab.evaluate(()=>history.replaceState(null,"","?id=irc"));
+    await tab.evaluate(credential=>{void window.mockGoogle.callback({credential});},await signedCredential(nonce));
+    await tab.locator("#android-pin").waitFor();
+    const profile=page=>page.evaluate(async()=>(await (await fetch("/try/player/profile")).json()).id);
+    const id=await profile(tab);
+    assert.match(id,/^u-[a-f0-9]{64}$/);
+    assert.equal(await profile(app),null);
+    await tab.fill("#android-pin",code);
+    await tab.click("#android-approve");
+    await tab.getByText("Android connected").waitFor();
+    await app.click("#android-finish");
+    await app.locator("#notice").filter({hasText:"Signed in to this app"}).waitFor();
+    assert.equal(await profile(app),id);
+    const session=async page=>(await page.context().cookies(origin)).find(c=>c.name==="__Host-launchpad");
+    assert.notEqual((await session(app)).value,(await session(tab)).value);
+    await app.goto(origin+"/try/player/?app=chat");
+    await app.locator("[data-public-room] .public-composer textarea:enabled").waitFor();
+    console.log("Verified signed Google fixture through approval, independent app cookie and writable Chat");
+  } finally {
+    await app.close();
+    await tab.close();
+  }
 }
 
 async function exercise(page, mf) {
@@ -118,9 +211,11 @@ async function exercise(page, mf) {
     assert.ok([401,403].includes(denied.status), "Guest publication must be refused");
     await denied.text();
 
+    await fakeGoogle(page);
     await page.goto(home);
     await page.locator("#title").waitFor();
     await signedIn(false);
+    assert.equal(await page.locator('script[src*="accounts.google.com"]').count(),0);
     // The local table tool has no public composer or injected room client.
     const workshop = await mf.dispatchFetch(origin+"/try/tables/");
     assert.equal(workshop.status,200);
@@ -128,7 +223,7 @@ async function exercise(page, mf) {
     assert.match(html,/Table Workshop/);
     assert.doesNotMatch(html,/community\/(?:panel|dock)|data-graph-room|data-public-activity/);
     assert.match(html,/data-discuss-app[^>]+target=id%3Aapp%2Ftables/);
-    assert.match(html,/connect-src 'none'/);
+    assert.match(html,/connect-src 'self'/);
     // Device-only guest bookmarks stay out of the new account.
     await page.click("#bookmark");
     assert.deepEqual((await catalog()).library,[]);
@@ -141,32 +236,28 @@ async function exercise(page, mf) {
     await loginLink.waitFor();
     const signIn = new URL(await loginLink.getAttribute("href"),origin);
     assert.equal(signIn.pathname,"/try/store/");
+    // A requested sign-in dialog shows the provider's real button directly.
+    // Its iframe receives only the authorized origin, never a Launchpad path.
+    const buttonLoad = page.waitForResponse(provider+"button");
     const signInResponse = await page.goto(signIn.href);
     assert.match(await signInResponse.headerValue("content-security-policy"), /img-src [^;]*data:/);
-    // The client library loads only on demand. A configured Worker must
-    // advertise the Google option without changing passkey sign-in.
-    await page.locator("#google").waitFor();
-    assert.equal(await page.locator('script[src*="accounts.google.com"]').count(),0);
-    // Browser oracle: a dynamically created GIS button receives only the
-    // authorized origin. No network connection or real Google account.
-    const provider = "https://accounts.google.com/gsi/";
-    await page.route(provider+"client", route=>route.fulfill({
-      contentType:"text/javascript",
-      body:`window.google = {accounts:{id:{
-        initialize() {},
-        renderButton(container) {
-          const frame = document.createElement("iframe");
-          frame.src = "${provider}button";
-          container.append(frame);
-        }
-      }}};`,
-    }));
-    await page.route(provider+"button", route=>route.fulfill({contentType:"text/html",body:"Sign in"}));
-    const buttonLoad = page.waitForResponse(provider+"button");
-    await page.click("#google");
     const buttonRequest = (await buttonLoad).request();
-    assert.equal(await buttonRequest.headerValue("referer"), origin+"/");
-    console.log("Verified Google button receives only the Launchpad origin");
+    assert.equal(await buttonRequest.headerValue("referer"),origin+"/");
+    await page.locator("#google iframe").waitFor();
+    assert.equal(await page.locator("#google > button").count(),0);
+    const nonce = await page.evaluate(()=>window.mockGoogle.nonce);
+    assert.match(nonce,/^[0-9a-f]{64}$/);
+    // The real Worker rejects the malformed credential. A retry must get a
+    // new nonce. A passkey must still work in the same dialog.
+    await page.evaluate(()=>window.mockGoogle.callback({credential:"not-a-token"}));
+    const retry = page.getByRole("button",{name:"Retry Google sign-in"});
+    await retry.waitFor();
+    assert.deepEqual(errors.splice(0),["/try/store/auth 401"]);
+    assert.equal((await catalog()).actor.guest,true);
+    await retry.click();
+    await page.locator("#google iframe").waitFor();
+    assert.notEqual(await page.evaluate(()=>window.mockGoogle.nonce),nonce);
+    console.log("Verified on-demand Google button, origin and fresh retry after failure");
     await page.click("#register");
     await signedIn(true);
     const {actor, namespaces, maxPackageBytes} = await catalog();
@@ -190,7 +281,10 @@ async function exercise(page, mf) {
       await tab.getByText("Android connected").waitFor();
       await tab.close();
       await app.click("#android-finish");
-      await app.waitForFunction(async id=>(await (await fetch("/try/store/api")).json()).actor.id===id,actor.id);
+      // The cookie is set before the app confirms the profile and navigates.
+      // Closing Chromium's context mid-navigation can hang its shutdown.
+      await app.locator("#notice").filter({hasText:"Signed in to this app"}).waitFor();
+      assert.equal(await app.evaluate(async()=>(await (await fetch("/try/store/api")).json()).actor.id),actor.id);
       const appCookie=(await androidContext.cookies(origin)).find(c=>c.name==="__Host-launchpad");
       const browserCookie=(await page.context().cookies(origin)).find(c=>c.name==="__Host-launchpad");
       assert.ok(appCookie.httpOnly && appCookie.secure && appCookie.value!==browserCookie.value);
@@ -209,14 +303,14 @@ async function exercise(page, mf) {
     await signedIn(true);
     assert.equal((await catalog()).actor.id, actor.id);
 
-    // The same signed-in browser opts in after a local edit. Observe the
+    // The same signed-in browser automatically backs up a local edit. Observe the
     // actual Worker responses so IndexedDB alone cannot satisfy this test.
     await page.goto(origin+"/try/player/?app=sheets");
     await page.waitForSelector('body[data-state="ready"]');
     const autosave = page.locator("#autosave");
     if (!await autosave.evaluate(el=>el.open)) await autosave.locator("summary").click();
     await page.waitForSelector("#auto-cloud:enabled");
-    assert.equal(await page.isChecked("#auto-cloud"),false);
+    assert.equal(await page.isChecked("#auto-cloud"),true);
     const sheet = async ()=>JSON.parse(await page.textContent("#records")).values.A2;
     const editSheet = async value=>{
       await page.fill("#command","set A2 "+value);
@@ -235,9 +329,8 @@ async function exercise(page, mf) {
       assert.match(await res.headerValue("cache-control"),/no-store/);
       return res.json();
     };
-    await editSheet(86);
+    const first = await progress("write",()=>editSheet(86));
     await page.waitForSelector("#auto-resume:enabled");
-    const first = await progress("write",()=>page.check("#auto-cloud"));
     assert.deepEqual(first.history.map(item=>item.id),[first.head]);
     await page.waitForSelector("#auto-history button:enabled");
     // The second automatic write may wait for the ten-second upload window.
@@ -259,10 +352,16 @@ async function exercise(page, mf) {
     assert.equal(await page.isChecked("#auto-cloud"),false);
     assert.equal(await page.locator("#auto-history button").count(),0);
     assert.equal(await sheet(),86);
-    console.log("Verified private Sheets backups, version recovery and cloud deletion without losing local work");
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    if (!await autosave.evaluate(el=>el.open)) await autosave.locator("summary").click();
+    await page.waitForSelector("#auto-cloud:enabled");
+    assert.equal(await page.isChecked("#auto-cloud"),false,"Deleting backups opts out across reloads");
+    assert.equal(await sheet(),86);
+    console.log("Verified automatic private Sheets backups, version recovery, opt-out and cloud deletion without losing local work");
 
     // Oracle: the account used for publication follows the player across
-    // game types. The local alias survives navigation without joining a peer.
+    // game types. Switching games must preserve a confirmed public profile.
     for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {
       await page.goto(origin+"/try/player/?app="+game);
       const card=page.locator(".player-card");
@@ -272,8 +371,27 @@ async function exercise(page, mf) {
       assert.ok((await card.innerText()).includes(actor.id.slice(-6)),game+" sign-in");
       if(game==="chess"){
         await card.locator("input").fill("Otter 32");
+        const receipt=page.waitForResponse(r=>r.url()===origin+"/try/community/profiles" &&
+          r.request().method()==="POST" && r.request().postDataJSON().op==="profile",{timeout:7000});
         await card.locator("button").click();
-      } else assert.equal(await card.locator("input").inputValue(),"Otter 32",game+" alias");
+        const saved=await receipt.catch(async error=>{
+          console.error("Player save status",await card.innerText());
+          throw error;
+        });
+        assert.equal(saved.status(),200);
+        const record=await saved.json();
+        assert.equal(record.viewer,actor.id);
+        assert.equal(record.people[0].alias,"Otter 32");
+        await card.getByText("Public profile saved.",{exact:true}).waitFor();
+      } else {
+        assert.equal(await card.locator("input").inputValue(),"Otter 32",game+" alias");
+        const saved=await page.evaluate(async id=>{
+          const res=await fetch("/try/community/profiles",{method:"POST",headers:{"content-type":"application/json"},
+            body:JSON.stringify({op:"lookup",ids:[id]})});
+          return (await res.json()).people[0].alias;
+        },actor.id);
+        assert.equal(saved,"Otter 32",game+" server-confirmed alias");
+      }
     }
     await page.goto(home);
     await signedIn(true);
@@ -660,6 +778,7 @@ async function exercise(page, mf) {
     await page.click("#link-id");
     await page.click("#login");
     await page.getByText("2 · Prove your other ID").waitFor();
+    await page.locator("#google > button").waitFor(); // Do not consume the linking approval.
     await page.click("#register");
     await page.locator("#confirm-link").waitFor();
     assert.equal((await catalog()).actor.id,actor.id);
@@ -704,6 +823,8 @@ try {
     args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
   });
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  await androidBrowser(browser);
+  await androidGoogle(browser);
   await exercise(await context.newPage(), mf);
 } finally {
   await browser?.close();

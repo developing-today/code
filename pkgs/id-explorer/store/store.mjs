@@ -1,3 +1,5 @@
+import { installIDLinks } from "../community/id-open.mjs";
+import { inspectPerson, personBadge } from "../community/people.mjs";
 import { presenceClient } from "../community/presence.mjs";
 import { retryAfter, watchReads } from "../community/refresh.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
@@ -90,12 +92,15 @@ async function bookmark(x, keep) {
     else pins.delete(x.id);
     data.library = [...pins.values()].sort((a,b)=>a.id<b.id?-1:1);
   }
-  // Never upload old browser-only saves or a guest's choices implicitly.
+  // A guest uses their private device backup. Signed-in bookmarks follow their active account.
   if (data.actor.guest && keep) localSaves.add(x.id);
   else localSaves.delete(x.id);
   generation++;
   saved = new Set([...pins.keys(),...localSaves]);
-  try { localStorage.setItem(key(),JSON.stringify([...localSaves])); }
+  try {
+    localStorage.setItem(key(),JSON.stringify([...localSaves]));
+    if (data.actor.guest) globalThis.idSaveChanged?.("app",key());
+  }
   catch {
     memoryOnly = true;
     if (data.actor.guest || localOnly) report(new Error("Device storage unavailable. This change lasts for this tab."));
@@ -316,8 +321,8 @@ for (const id of ["connect-four","tic-tac-toe","mancala","go","reversi","farkle"
 }
 for (const id of ["checklist","obsidian","notebook"]) {
   review(id,"0.1.0","/try/player/?app="+id,[
-    ["Device copy","local","Work stays on this device until you choose to transfer it. A saved copy captures state without a complete edit log."],
-    ["Optional backup","central hybrid effects","Private graph links and hashes check the saved bytes. You rely on Cloudflare to retain the available revisions. Restoring one cannot establish authorship."],
+    ["Device copy","local","Launchpad keeps a local copy while you work. A checkpoint captures the current state without a complete edit log."],
+    ["Private backup","central hybrid effects","Launchpad saves locally and backs up to Cloudflare by default. Private graph links and hashes check the saved bytes. Restoring a revision cannot establish authorship."],
   ]);
 }
 for (const id of ["phpbb","irc"]) {
@@ -326,7 +331,7 @@ for (const id of ["phpbb","irc"]) {
   ]);
 }
 review("sprite-studio","0.1.0","/try/sprites/",[
-  ["Drawing and publishing","local hybrid effects","Draw on this device. Publishing writes a shared object. Identical bytes can be checked separately from who posted them or whether they remain available."],
+  ["Drawing and publishing","local hybrid effects","Draw on this device. Cloudflare keeps private backups by default. Publishing separately creates a shared object."],
 ]);
 function sessionRows(x) {
   const known = sessions.get(x.id);
@@ -405,8 +410,15 @@ function scanCopies() {
   activity.clear();
   indexCatalog();
   try {
-    const scope = data.actor.guest ? "local" : data.actor.id;
-    for (const key of Object.keys(localStorage)) {
+    // Activity and draft keys carry their own scope. Manual save keys
+    // use the same prefix as the active private file cache.
+    const scoped=globalThis.idSaveSuffix;
+    const scope = scoped===undefined ? (data.actor.guest ? "local" : data.actor.id) : scoped.slice(1)||"local";
+    const prefix=scoped ? "id-owner/v1"+scoped+"/" : "";
+    for (const raw of Object.keys(localStorage)) {
+      const activityKey = /^(?:id-activity|id[.]vault-draft|id[.]task-draft)\/v1\//.test(raw);
+      if (!activityKey && !raw.startsWith(prefix)) continue;
+      const key=activityKey ? raw : raw.slice(prefix.length);
       const workspace = key==="id.tables.workspace.v1" ? "table-workshop" :
         key.startsWith("id.vault-draft/v1/"+scope+"/") ? "obsidian" :
         key.startsWith("id.task-draft/v1/"+scope+"/") ? "checklist" : null;
@@ -602,7 +614,7 @@ function discussion(room) {
         const post = link(headline.slice(0,140),player("phpbb",{thread:item.id}));
         post.dir = "auto";
         const row = el("div");
-        row.append(post,el("small",short(item.actor)));
+        row.append(post,document.body.hasAttribute("data-people") ? personBadge(item.actor,data.actor.guest?null:data.actor.id) : el("small",short(item.actor)));
         list.append(row);
       }
       if (!items.length) list.textContent = "No topics yet. Open Forums to start one.";
@@ -633,12 +645,12 @@ function browse(prefer = app.snapshot()) {
     b.setAttribute("aria-pressed",String(b.dataset.shelf===shelf));
     if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
   }
-  $("#sync-label").textContent = shelf === "device" ? "Apps with progress saved in this browser, even after you sign out." :
-    !signedIn ? "Guest bookmarks stay in this browser." :
+  $("#sync-label").textContent = shelf === "device" ? "Apps with progress saved for this ID on this device." :
+    !signedIn ? (document.body.hasAttribute("data-private-saves") ? "Bookmarks use your device ID while signed out." : "Guest bookmarks stay in this browser.") :
     shelf === "following" ? "All releases from publishers you follow. Your follows are private to this ID." :
     shelf === "published" ? "Releases you can update under your ID or a group." :
     shelf === "updates" ? "Saved releases whose version or package changed." :
-    "Bookmarks sync to this ID. Local progress stays in this browser.";
+    "Bookmarks sync to this ID. Switch IDs to see another library.";
   const banner = $("#publisher");
   banner.hidden = !publisher;
   banner.replaceChildren();
@@ -839,7 +851,7 @@ function show() {
   url.search = new URLSearchParams({id:x.id});
   if (publisher) url.searchParams.set("publisher",publisher);
   if (community) url.searchParams.set("community","1");
-  if (!directory.open) history.replaceState(null,"",roomLink(url.href,x.id));
+  if (!directory.open && !$("#modal").open) history.replaceState(null,"",roomLink(url.href,x.id));
   const title = el("h1",x.title);
   title.id = "title";
   const body = el("div",null,"body");
@@ -893,7 +905,7 @@ function show() {
     const keep = !saved.has(x.id);
     const save = button(keep ? "+ Library" : "✓ Saved",()=>bookmark(x,keep),"bookmark");
     save.setAttribute("aria-pressed",String(!keep));
-    save.title = keep ? (data.actor.guest ? "Save on this device" : "Save to your ID") : "Remove from your library";
+    save.title = keep ? (data.actor.guest ? "Save to your device library" : "Save to your ID") : "Remove from your library";
     actions.append(save);
     if (!data.actor.guest && !keep && !pins.has(x.id))
       actions.append(button("Sync this save",()=>bookmark(x,true),"sync-save"));
@@ -1197,9 +1209,17 @@ async function ping(target) {
 setInterval(()=>{ if (session) ping(session); },30000);
 
 async function start() {
+  // Keep the transport fragment before browse() selects a catalog listing.
+  const incomingID = location.hash;
   const params = new URLSearchParams(location.search);
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
   libraryState();
+  window.addEventListener("id-saves-restored",({detail})=>{
+    if (detail?.kind!=="app") return;
+    const bookmarks=data.actor.guest && detail.names?.includes(key());
+    if (bookmarks) libraryState();
+    if (bookmarks || shelf==="device") browse();
+  });
   for (const button of $("#shelf").querySelectorAll("button")) {
     button.onclick = ()=>{
       shelf = button.dataset.shelf;
@@ -1233,6 +1253,15 @@ async function start() {
   $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
   if (accounts) {
     $(".home").hidden = true;
+    if (document.body.hasAttribute("data-people") && !hasOverride(params)) {
+      const owner=data.actor.guest ? null : data.actor.id;
+      const strip=el("div",null,"id-account-strip");
+      strip.id="active-profile";
+      if (owner) strip.append(el("small","Signed in"),personBadge(owner,owner));
+      else strip.append(el("small","Signed out · device saves stay separate"));
+      strip.append(button(owner?"Edit profile":"Names & colors",()=>inspectPerson(owner,owner),"profile-settings"));
+      $("main").prepend(strip);
+    }
     $("#manage-ids").hidden = !!data.actor.guest;
     $("#manage-ids").onclick = ()=>manageIDs(data.actor.id);
     $("#account").hidden = false;
@@ -1240,7 +1269,17 @@ async function start() {
     $("#account").onclick = ()=>data.actor.guest ? accountDialog() : signOut().catch(report);
     if (data.actor.guest) {
       $("#copy").hidden = true;
-      $("#identity").textContent = "Guest · Sign in to publish";
+      $("#identity").textContent = "Guest · Sign in to post or publish";
+      if (!hasOverride(params)) {
+        import("./device-id.mjs").then(provider=>provider.ensureDeviceID()).then(id=>{
+          $("#identity").textContent = "Device ID · "+id.slice(-8);
+          $("#copy").hidden = false;
+          $("#copy").onclick = async ()=>{
+            try { await navigator.clipboard.writeText("u-"+id); $("#copy").textContent = "Copied"; }
+            catch { $("#identity").textContent = "u-"+id; }
+          };
+        }).catch(()=>{ $("#identity").textContent = "Device ID unavailable · Sign in for your account"; });
+      }
     }
   }
   if (data.actor.admin && hasCommunity) {
@@ -1250,8 +1289,30 @@ async function start() {
     swap.href = community ? "./" : "?community=1";
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
-  $("#search").oninput = $("#platform").onchange = ()=>browse();
+  const showID = installIDLinks({
+    listings:entries, actor:()=>data.actor,
+    people:document.body.hasAttribute("data-people") && !hasOverride(params),
+    chooseListing(item) {
+      if (!entries().includes(item)) return;
+      tab = "all";
+      publisher = "";
+      $("#search").value = $("#platform").value = "";
+      browse(item.id);
+      if (item.namespace === "id" && item.launch && item.shards === 1 && selected() === item)
+        launch(item,1).catch(report);
+      else $("#detail").scrollIntoView({block:"start"});
+    },
+  });
+  $("#platform").onchange = ()=>browse();
+  $("#search").oninput = event=>{
+    if (!/^id:/i.test(event.target.value.trim())) browse();
+  };
   $("#search").onkeydown = event=>{
+    if (event.key === "Enter" && !event.isComposing && /^id:/i.test(event.target.value.trim())) {
+      event.preventDefault();
+      showID.open(event.target.value.trim());
+      return;
+    }
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !visible.length) return;
     if (event.key === "ArrowDown" || event.key === "Enter") {
       event.preventDefault();
@@ -1297,17 +1358,28 @@ async function start() {
       // browse() canonicalizes the URL to a listing. Preserve only this
       // public request ID across the reload following a fresh sign-in.
       history.replaceState(null,"",location.pathname+"?android="+params.get("android"));
-      accountDialog();
+      accountDialog({androidApproval:params.get("android")});
     }
     else approveAndroid(params.get("android"),data.actor.id);
+  } else if (accounts && params.get("profile")==="1" && document.body.hasAttribute("data-people")) {
+    const owner=data.actor.guest ? null : data.actor.id;
+    inspectPerson(owner,owner);
   } else if (accounts && params.get("account")==="1") {
-    if (data.actor.guest) accountDialog();
-    else manageIDs(data.actor.id);
+    const app=/IDLaunchpadAndroid\//.test(navigator.userAgent);
+    if (app && params.get("pair")==="1") accountDialog({browser:true,switchFrom:data.actor.guest ? undefined : data.actor.id});
+    else if (data.actor.guest) {
+      accountDialog();
+      if (app && params.get("connected")==="1")
+        $("#form-error").textContent="Launchpad couldn’t confirm your session. Try another sign-in option.";
+    } else manageIDs(data.actor.id,app && params.get("connected")==="1");
   } else if (accounts && data.actor.guest && params.get("signin")==="1") {
     accountDialog();
+  } else if (accounts && params.get("connected")==="1" && !data.actor.guest) {
+    $("#notice").textContent="Signed in to this app · "+short(data.actor.id)+". Return to your game or chat.";
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
   }
+  if (!document.querySelector("dialog[open]")) showID.fragment(incomingID);
   // Refresh counters in place. Discard reads overtaken by a user action.
   let resume = false, readError;
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) resume = true; });

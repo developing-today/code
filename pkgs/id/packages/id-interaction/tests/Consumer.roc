@@ -107,3 +107,34 @@ expect match Page.window(18446744073709551615, 2, 18446744073709551615) {
     Ok(view) => view.start == 18446744073709551614 and view.end == 18446744073709551615
     _ => Bool.False
 }
+
+is_selection : [Empty, Selected(Selection.Range)], U64, U64 -> Bool
+is_selection = |selection, anchor, cursor| match selection {
+    Empty => Bool.False
+    Selected(span) => span.anchor == anchor and span.cursor == cursor
+}
+
+expect {
+    reversed = Selected({ anchor: 5, cursor: 2 })
+    is_selection(Selection.after_remove(8, reversed, 0), 4, 1) and
+        is_selection(Selection.after_remove(8, reversed, 3), 4, 2) and
+        is_selection(Selection.after_remove(8, reversed, 7), 5, 2)
+}
+
+expect {
+    forward = Selected({ anchor: 2, cursor: 5 })
+    reversed = Selected({ anchor: 5, cursor: 2 })
+    is_selection(Selection.after_remove(8, forward, 5), 2, 4) and
+        is_selection(Selection.after_remove(8, reversed, 2), 4, 2)
+}
+
+expect {
+    empty = match Selection.after_remove(1, Selected({ anchor: 0, cursor: 0 }), 0) {
+        Empty => Bool.True
+        Selected(_) => Bool.False
+    }
+    empty and
+        is_selection(Selection.after_remove(4, Selected({ anchor: 3, cursor: 3 }), 3), 2, 2) and
+        is_selection(Selection.after_remove(4, Selected({ anchor: 0, cursor: 0 }), 0), 0, 0) and
+        is_selection(Selection.after_remove(4, Selected({ anchor: 10, cursor: 9 }), 4), 3, 3)
+}

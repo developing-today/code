@@ -52,7 +52,7 @@ async function serveThumbnail(route, dest) {
     assert.equal(url, "https://raw.githubusercontent.com/shorepine/kenney/" +
       "3694c6879e487c108f55677be7dd2ca75b07cc3b/2d/1-Bit%20Platformer%20Pack/Tiles/Transparent/tile_0001.png");
     assert.equal(options.credentials, "omit");
-    assert.equal(options.redirect, "error");
+    assert.equal(options.redirect, "manual");
     return new Response(sample);
   });
   assert.equal(result.status, 200);
@@ -111,7 +111,8 @@ async function openPage(url, mobile, identity) {
       assert.equal(req.method(), "GET");
       if (dest.pathname === "/favicon.ico") return await route.fulfill({ status: 204 });
       if (dest.pathname === "/try/sprites/kenney.png") return await serveThumbnail(route, dest);
-      assert.ok(dest.pathname.startsWith(home.pathname), dest.pathname);
+      assert.ok(dest.pathname.startsWith(home.pathname) ||
+        ["/try/store/device-id.mjs", "/try/community/target.mjs"].includes(dest.pathname), dest.pathname);
       // Exercise the release headers too. In particular a publication must
       // carry its same-origin envelope under Launchpad's default referrer policy.
       const response = await starterResponse(new Request(dest), {
@@ -278,6 +279,77 @@ async function checkKenney(page) {
     const actual = canvas.getContext("2d").getImageData(0, 0, 16, 16).data;
     return canvas.width === 16 && canvas.height === 16 && expected.every((v, i) => v === actual[i]);
   }));
+}
+
+async function checkPackWorkflow() {
+  const page = await openPage(home, true, null);
+  const prior = references.length;
+  const pack = page.locator('#grid [data-pack="cartography-pack"]');
+  const cards = page.locator('#grid button[data-catalog]');
+  // This pack and both retina and regular houseChimney.png are in the staged index.
+  // Start in the compact phone layout, then exercise search in both directions.
+  const search = await page.locator("#search").boundingBox();
+  assert.ok(search && search.y >= 0 && search.y + search.height <= 844);
+  await page.tap("#packMode");
+  await page.fill("#search", "map cartography");
+  await pack.tap();
+  await page.locator("#packTools").waitFor();
+  assert.equal(await page.inputValue("#packFilter"), "cartography-pack");
+  await page.tap("#pinPack");
+  assert.equal(await page.getAttribute("#pinPack", "aria-pressed"), "true");
+  await page.tap("#clearPack");
+  assert.equal(await page.inputValue("#packFilter"), "");
+  await page.reload();
+  await ready(page);
+  await page.selectOption("#group", "pinned");
+  await pack.tap();
+  await page.locator("#packTools").waitFor();
+  let attempts = 0;
+  const chimney = "kenney/2d/cartography-pack/housechimney.png";
+  await page.route(url => url.searchParams.get("name") === chimney, route => {
+    if (++attempts <= 2) return route.fulfill({ status: 503 });
+    return route.fulfill({ contentType:"image/png", body:sample });
+  });
+  await page.fill("#search", "chimney cartography house");
+  await page.locator("#retry").waitFor();
+  assert.equal(attempts, 2, "Each failed preview gets one automatic retry");
+  assert.equal(await cards.count(), 2);
+  await page.tap("#retry");
+  await page.waitForFunction(() => [...document.querySelectorAll("#grid img")].every(img => img.naturalWidth > 0));
+  assert.equal(attempts, 3);
+  await page.tap("#selectMany");
+  await cards.first().tap();
+  assert.equal(await page.textContent("#copyPicks"), "Add 1");
+  await page.tap("#pickPage");
+  assert.equal(await page.textContent("#copyPicks"), "Add 2");
+  await page.tap("#copyPicks");
+  await page.locator("#viewSaved").waitFor();
+  assert.match(await page.textContent("#batchStatus"), /2 of 2 added/);
+  await page.tap("#viewSaved");
+  assert.equal(await page.locator('#grid button[title^="user/cartography-pack/"]').count(), 2);
+  assert.equal(references.length, prior, "Browsing and adding local copies must not post graph references");
+
+  await page.tap("#import");
+  const file = { name:"small.png", mimeType:"image/png", buffer:sample };
+  await page.setInputFiles("#file", [file, file, { ...file, name:"broken.png", buffer:Buffer.from("broken") }]);
+  await page.locator("#viewSaved").waitFor();
+  assert.match(await page.textContent("#batchStatus"), /2 of 3 added.*1 failed/);
+  assert.match(await page.textContent("#batchErrors"), /broken\.png/);
+  await page.tap("#viewSaved");
+  await page.reload();
+  await ready(page);
+  await page.selectOption("#group", "saved");
+  assert.equal(await page.locator("#grid button").count(), 4);
+  await page.locator('#grid button[title="user/small-2"]').tap();
+  assert.match(await page.textContent("#hint"), /user\/small-2/);
+  assert.equal(references.length, prior);
+  assert.equal(published.length, 0);
+  await page.route(url => url.pathname === "/try/player/", route =>
+    route.fulfill({ contentType:"text/html", body:"<title>Player</title>" }));
+  await page.tap("#playLocal");
+  await page.waitForURL(new URL("/try/player/?app=pacifism#localSprite", home).href);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("id.studio.pilot.v1")), "user/small-2");
+  await page.context().close();
 }
 
 // The actual Launchpad graph handler processes publication, pagination and
@@ -716,6 +788,7 @@ try {
   assert.equal(references.length,0);
   assert.equal(published.length,0);
   await importer.context().close();
+  await checkPackWorkflow();
   const stockId = await checkCatalog();
   const page = await openPage(home, true, actor);
   await checkKenney(page);
@@ -724,7 +797,7 @@ try {
   const sharedId = await checkSharing(page, patch);
   await checkPicker(page, patch, stockId, sharedId);
   assert.deepEqual(errors, []);
-  console.log("Verified catalog IDs and graph reuse, touch drawing, Nocturne, timing, PNG, Tiny Town, IDSP1, local reload, graph links, picker persistence, gallery remix, guest access and sign-in draft recovery.");
+  console.log("Verified pack search and pinning, preview retries, multi-file imports, private pilot handoff, catalog IDs and graph reuse, touch drawing, Nocturne, timing, PNG, Tiny Town, IDSP1, local reload, graph links, picker persistence, gallery remix, guest access and sign-in draft recovery.");
 } catch (error) {
   for (const context of browser.contexts()) {
     for (const page of context.pages()) {

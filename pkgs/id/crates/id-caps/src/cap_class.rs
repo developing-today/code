@@ -472,6 +472,7 @@ mod tests {
             ("speech.transcribe", CLASS_DEVICE_MICROPHONE),
             ("speech.capture", CLASS_DEVICE_MICROPHONE_CAPTURE),
             ("speech.synthesize", CLASS_DEVICE_SPEAKER),
+            ("AudioOut", CLASS_DEVICE_SPEAKER),
             ("client.file.read", CLASS_FS_READ_SELECTED),
             ("client.notify", CLASS_DEVICE_NOTIFY),
             // Multi-platform, layout introspection & composition assignments (table version 3).

@@ -41,6 +41,7 @@
 //! | `curator` | Carried only (#18845): an optional table of `namespace`, `kinds` and `quota`, unknown fields rejected. Its values are checked against the curator's kinds by `id_platform_gemini::curator::CuratorDeclaration`, not here. |
 //! | `bridge` | Carried only (#18845): an optional table of `namespace`, `kinds`, `quota`, `channels` and `capture_ttl_seconds`, unknown fields rejected. Its values are checked against the bridge's kinds and the IRC channel-name rules by `id_bridge_irc::bridge::BridgeDeclaration`, not here. |
 //! | `assets` | Gated (parse, #21983): full BLAKE3 default-pack reference, unique named slots, closed kind/visibility, positive byte ceilings, MIME tokens, ordered positive dimensions, paired positive grid axes, and optional image alpha-coverage minimum. Missing visibility is local-only. Declarations only: no media admission, fetching, or visibility enforcement. Unsupported constraint fields are rejected. |
+//! | `performance` and `assets.slots.performance` | Optional static ceilings for blob bytes, entities, audio sources and complexity tier. An absent section means no additional performance cutoff; absent individual fields are unbounded. Schema only: shells do not yet select fallbacks from these declarations. |
 //! | Unknown fields, any level | Gated (parse): `deny_unknown_fields` on every struct; missing required fields fail the TOML parse. |
 //! | Root read (discovery) | Gated: a root that cannot be canonicalized or read, missing included, is one named error entry naming the root, and zero apps; a readable empty root is zero apps and zero errors, so the three states stay distinguishable. |
 //! | Entry filtering (discovery) | Immediate children only, no recursion. Non-directories and folders without `app.toml` are skipped silently, deliberately: not every folder is an app. An entry that errors while iterating is a named error, not a silent skip. |
@@ -102,7 +103,7 @@
 
 #[cfg(test)]
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -142,6 +143,9 @@ pub struct AppManifest {
     /// carries it.
     #[serde(default)]
     pub bridge: Option<Bridge>,
+    /// Optional app-wide static performance budget. Absence means no additional cutoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<PerformanceBudget>,
     /// Optional asset slot declarations; validated syntax, not admitted media.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assets: Option<Assets>,
@@ -153,6 +157,60 @@ pub struct AppManifest {
 pub struct Assets {
     pub default_pack: String,
     pub slots: Vec<AssetSlot>,
+    /// Direct primary-to-fallback slot IDs; absence preserves the original loader contract.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fallbacks: BTreeMap<String, String>,
+}
+
+/// Optional static performance limits for an app or asset slot.
+///
+/// Missing limits are unbounded. An absent budget section therefore means
+/// the host applies no additional performance cutoff based on this schema.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PerformanceBudget {
+    /// Maximum encoded asset blob size in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_blob_bytes: Option<u64>,
+    /// Maximum number of entities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_entity_count: Option<u32>,
+    /// Maximum number of simultaneous audio sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_audio_sources: Option<u32>,
+    /// Maximum shader/draw complexity supported by this declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complexity_tier: Option<ComplexityTier>,
+}
+
+impl PerformanceBudget {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.max_blob_bytes != Some(0),
+            "performance.max_blob_bytes must be positive when specified"
+        );
+        ensure!(
+            self.max_entity_count != Some(0),
+            "performance.max_entity_count must be positive when specified"
+        );
+        ensure!(
+            self.max_audio_sources != Some(0),
+            "performance.max_audio_sources must be positive when specified"
+        );
+        Ok(())
+    }
+}
+
+/// Coarse shader/draw complexity classification for static budgets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComplexityTier {
+    /// Minimal shader and draw complexity.
+    Low,
+    /// Moderate shader and draw complexity.
+    Medium,
+    /// High shader and draw complexity.
+    High,
 }
 
 /// Closed media vocabulary from the Track F declaration contract.
@@ -215,6 +273,9 @@ pub struct AssetSlot {
     /// Minimum fraction of image pixels with nonzero alpha, in basis points.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_alpha_coverage_bps: Option<u16>,
+    /// Optional static performance limits for this slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<PerformanceBudget>,
 }
 
 const FULL_ALPHA_COVERAGE_BPS: u16 = 10_000;
@@ -459,6 +520,14 @@ impl AssetSlot {
 }
 
 impl Assets {
+    /// Look up a declared one-hop fallback in parsed asset declarations.
+    /// This does not load the candidate or verify it fits a host budget.
+    #[must_use]
+    pub fn fallback_for(&self, primary: &str) -> Option<&AssetSlot> {
+        let fallback = self.fallbacks.get(primary)?;
+        self.slots.iter().find(|slot| &slot.id == fallback)
+    }
+
     fn validate(&self) -> Result<()> {
         let reference = self.default_pack.strip_prefix("id://blob/blake3:");
         let valid_reference = reference.is_some_and(|reference| {
@@ -546,6 +615,25 @@ impl Assets {
                 ),
                 "asset slot {:?} grid_cols/grid_rows must be paired and positive",
                 slot.id
+            );
+        }
+        let slots: HashMap<_, _> = self.slots.iter().map(|slot| (slot.id.as_str(), slot)).collect();
+        for (primary, alternate) in &self.fallbacks {
+            let declared_primary = slots.get(primary.as_str()).with_context(|| {
+                format!("assets.fallbacks names unknown primary slot {primary:?}")
+            })?;
+            let declared_alternate = slots.get(alternate.as_str()).with_context(|| {
+                format!("assets.fallbacks names unknown fallback slot {alternate:?}")
+            })?;
+            ensure!(primary != alternate, "asset fallback cannot refer to itself");
+            ensure!(
+                !self.fallbacks.contains_key(alternate),
+                "asset fallback chains are not allowed"
+            );
+            ensure!(
+                declared_primary.kind == declared_alternate.kind
+                    && declared_primary.visibility == declared_alternate.visibility,
+                "asset fallback must have the same kind and visibility as its primary"
             );
         }
         Ok(())
@@ -736,11 +824,93 @@ pub struct AppDiscovery {
     pub errors: Vec<String>,
 }
 
+/// Changes in accepted manifest metadata across one explicit reload.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppCatalogDelta {
+    /// Newly discovered app IDs, sorted.
+    pub added: Vec<String>,
+    /// Previously accepted app IDs no longer discovered, sorted.
+    pub removed: Vec<String>,
+    /// Existing IDs with changed accepted manifests or paths, sorted.
+    pub changed: Vec<String>,
+    /// Whether the catalog's discovery errors changed.
+    pub errors_changed: bool,
+}
+
+/// An in-memory app catalog that can refresh discovery without rebuilding
+/// the host process. Each reload replaces the full snapshot, including
+/// per-app errors, with the result of scanning the catalog's root again.
+#[derive(Clone, Debug)]
+pub struct AppCatalog {
+    root: PathBuf,
+    discovery: AppDiscovery,
+}
+
+impl AppCatalog {
+    /// Scan `root` and retain it as the source for later explicit reloads.
+    pub fn load(root: impl AsRef<Path>) -> Self {
+        let root = root.as_ref().to_path_buf();
+        let discovery = discover_apps(&root);
+        Self { root, discovery }
+    }
+
+    /// Return the latest complete discovery snapshot.
+    #[must_use]
+    pub fn snapshot(&self) -> &AppDiscovery {
+        &self.discovery
+    }
+
+    /// Replace the current snapshot with a fresh scan of the same root.
+    pub fn reload(&mut self) -> &AppDiscovery {
+        self.discovery = discover_apps(&self.root);
+        &self.discovery
+    }
+
+    /// Refresh discovery and return a stable difference from the prior snapshot.
+    /// This compares accepted manifests and paths; it does not hash program
+    /// bytes, watch the filesystem, or update a running service's routes.
+    pub fn reload_with_delta(&mut self) -> AppCatalogDelta {
+        fn by_id(discovery: &AppDiscovery) -> std::collections::BTreeMap<&str, &DiscoveredApp> {
+            discovery.apps.iter().map(|app| (app.manifest.app.id.as_str(), app)).collect()
+        }
+
+        let refreshed = discover_apps(&self.root);
+        let previous = by_id(&self.discovery);
+        let next = by_id(&refreshed);
+        let mut delta = AppCatalogDelta {
+            errors_changed: self.discovery.errors != refreshed.errors,
+            ..AppCatalogDelta::default()
+        };
+        for (&id, app) in &next {
+            match previous.get(id) {
+                None => delta.added.push(id.to_owned()),
+                Some(old) if old != app => delta.changed.push(id.to_owned()),
+                Some(_) => {}
+            }
+        }
+        for &id in previous.keys() {
+            if !next.contains_key(id) {
+                delta.removed.push(id.to_owned());
+            }
+        }
+        self.discovery = refreshed;
+        delta
+    }
+}
+
 /// Parse and validate a manifest against its containing folder name.
 pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest> {
     let manifest: AppManifest = toml::from_str(source).context("parse app.toml")?;
     if let Some(assets) = &manifest.assets {
         assets.validate()?;
+        for slot in &assets.slots {
+            if let Some(performance) = &slot.performance {
+                performance.validate()?;
+            }
+        }
+    }
+    if let Some(performance) = &manifest.performance {
+        performance.validate()?;
     }
     ensure!(
         is_kebab_id(&manifest.app.id),
@@ -1389,6 +1559,76 @@ route = "/tic-tac-toe"
     }
 
     #[test]
+    fn app_catalog_reload_delta_separates_additions_removals_and_manifest_edits() {
+        let root = tempfile::tempdir().unwrap();
+        let removed = CLI_MANIFEST.replace("tic-tac-toe", "retire");
+        let changed = CLI_MANIFEST.replace("tic-tac-toe", "edit");
+        write_discoverable_app(root.path(), "retire", &removed);
+        write_discoverable_app(root.path(), "edit", &changed);
+        let mut catalog = AppCatalog::load(root.path());
+
+        fs::remove_file(root.path().join("retire/app.toml")).unwrap();
+        fs::write(root.path().join("edit/app.toml"), changed.replace("Tic Tac Toe", "New title")).unwrap();
+        for id in ["z-added", "a-added"] {
+            write_discoverable_app(root.path(), id, &CLI_MANIFEST.replace("tic-tac-toe", id));
+        }
+        write_discoverable_app(root.path(), "invalid", &CLI_MANIFEST);
+        assert_eq!(
+            catalog.reload_with_delta(),
+            AppCatalogDelta {
+                added: vec!["a-added".to_owned(), "z-added".to_owned()],
+                removed: vec!["retire".to_owned()],
+                changed: vec!["edit".to_owned()],
+                errors_changed: true,
+            }
+        );
+        assert_eq!(catalog.snapshot().apps.len(), 3);
+        assert_eq!(catalog.snapshot().errors.len(), 1);
+        assert_eq!(catalog.reload_with_delta(), AppCatalogDelta::default());
+    }
+
+    #[test]
+    fn app_catalog_reload_replaces_snapshot_deterministically_without_recreating_catalog() {
+        // Oracle: design_id2028 §4.1 and acceptance criterion 2 require
+        // an explicit reload to discover app changes deterministically while
+        // isolating malformed apps. The same catalog instance models the host's
+        // long-lived catalog; recreating it would only test startup discovery.
+        let root = tempfile::tempdir().unwrap();
+        write_discoverable_app(
+            root.path(),
+            "z-valid",
+            &CLI_MANIFEST.replace("tic-tac-toe", "z-valid"),
+        );
+        let mut catalog = AppCatalog::load(root.path());
+        assert_eq!(catalog.snapshot().apps.len(), 1);
+
+        write_discoverable_app(
+            root.path(),
+            "a-valid",
+            &CLI_MANIFEST.replace("tic-tac-toe", "a-valid"),
+        );
+        write_discoverable_app(
+            root.path(),
+            "m-invalid",
+            &CLI_MANIFEST.replace("tic-tac-toe", "wrong-id"),
+        );
+
+        let refreshed = catalog.reload().clone();
+        let repeated = catalog.reload().clone();
+
+        assert_eq!(
+            refreshed
+                .apps
+                .iter()
+                .map(|app| app.manifest.app.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a-valid", "z-valid"]
+        );
+        assert_eq!(refreshed.errors.len(), 1);
+        assert_eq!(repeated, refreshed, "reloading unchanged files is stable");
+    }
+
+    #[test]
     fn parses_app_manifest_and_matches_folder() {
         let manifest = parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap();
         assert_eq!(manifest.app.id, "tic-tac-toe");
@@ -1405,6 +1645,41 @@ route = "/tic-tac-toe"
             "{MANIFEST}\n[assets]\ndefault_pack = \"id://blob/blake3:{}#classic\"\n\n[[assets.slots]]\nid = \"board_tileset\"\nkind = \"tileset_grid\"\nmime_allow = [\"image/png\", \"image/webp\"]\nmax_encoded_bytes = 262144\nmax_decoded_bytes = 4194304\ntile_width = [16, 64]\ntile_height = 32\ngrid_cols = 6\ngrid_rows = 2\n",
             "a".repeat(64)
         )
+    }
+
+    fn asset_fallback_manifest(mapping: &str, alternate_kind: &str, visibility: &str) -> String {
+        let primary = asset_manifest();
+        let (_, slot) = primary.split_once("[[assets.slots]]").unwrap();
+        let alternate = slot
+            .replace("board_tileset", "board_small")
+            .replace("tileset_grid", alternate_kind);
+        format!("{primary}\n[[assets.slots]]{alternate}{visibility}\n[assets.fallbacks]\n{mapping}\n")
+    }
+
+    #[test]
+    fn test_asset_fallback_resolves_only_named_slots_when_declared() {
+        let absent = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap().assets.unwrap();
+        assert!(absent.fallback_for("board_tileset").is_none());
+        let source = asset_fallback_manifest("board_tileset = \"board_small\"", "tileset_grid", "");
+        let assets = parse_app_manifest(&source, "tic-tac-toe").unwrap().assets.unwrap();
+        assert_eq!(assets.fallback_for("board_tileset").unwrap().id, "board_small");
+        assert!(assets.fallback_for("board_small").is_none());
+    }
+
+    #[test]
+    fn test_asset_fallback_rejects_missing_slots_cycles_and_incompatible_declarations() {
+        for (mapping, kind, visibility, expected) in [
+            ("unknown = \"board_small\"", "tileset_grid", "", "unknown primary slot"),
+            ("board_tileset = \"unknown\"", "tileset_grid", "", "unknown fallback slot"),
+            ("board_tileset = \"board_tileset\"", "tileset_grid", "", "cannot refer to itself"),
+            ("board_tileset = \"board_small\"\nboard_small = \"board_tileset\"", "tileset_grid", "", "chains are not allowed"),
+            ("board_tileset = \"board_small\"", "single_image", "", "same kind and visibility"),
+            ("board_tileset = \"board_small\"", "tileset_grid", "visibility = \"opt-in-peers\"\n", "same kind and visibility"),
+        ] {
+            let source = asset_fallback_manifest(mapping, kind, visibility);
+            let error = parse_app_manifest(&source, "tic-tac-toe").unwrap_err();
+            assert!(format!("{error:#}").contains(expected), "{mapping}: {error:#}");
+        }
     }
 
     #[test]
@@ -1461,6 +1736,52 @@ route = "/tic-tac-toe"
             parse_app_manifest(&roundtrip, "tic-tac-toe").unwrap(),
             parsed
         );
+    }
+
+    #[test]
+    fn performance_budgets_are_optional_on_apps_and_asset_slots() {
+        // Oracle: TOML's parsed representation preserves each declared limit;
+        // absent declarations stay absent, so hosts add no performance cutoff.
+        let absent = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap();
+        assert_eq!(absent.performance, None);
+        assert_eq!(absent.assets.unwrap().slots[0].performance, None);
+
+        let source = format!(
+            "{}\n[performance]\nmax_blob_bytes = 1000\nmax_entity_count = 80\nmax_audio_sources = 4\ncomplexity_tier = \"medium\"\n\n[assets.slots.performance]\nmax_blob_bytes = 500\nmax_entity_count = 20\nmax_audio_sources = 2\ncomplexity_tier = \"low\"\n",
+            asset_manifest()
+        );
+        let parsed = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+        assert_eq!(
+            parsed.performance,
+            Some(PerformanceBudget {
+                max_blob_bytes: Some(1000),
+                max_entity_count: Some(80),
+                max_audio_sources: Some(4),
+                complexity_tier: Some(ComplexityTier::Medium),
+            })
+        );
+        assert_eq!(
+            parsed.assets.unwrap().slots[0].performance,
+            Some(PerformanceBudget {
+                max_blob_bytes: Some(500),
+                max_entity_count: Some(20),
+                max_audio_sources: Some(2),
+                complexity_tier: Some(ComplexityTier::Low),
+            })
+        );
+    }
+
+    #[test]
+    fn performance_budget_numeric_limits_must_be_positive() {
+        // Oracle: zero is not a usable resource ceiling and must fail parsing.
+        for declaration in [
+            "max_blob_bytes = 0",
+            "max_entity_count = 0",
+            "max_audio_sources = 0",
+        ] {
+            let source = format!("{}\n[performance]\n{declaration}\n", asset_manifest());
+            assert!(parse_app_manifest(&source, "tic-tac-toe").is_err());
+        }
     }
 
     #[test]

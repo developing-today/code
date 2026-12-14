@@ -7,6 +7,7 @@
     <title>Launchpad · ID Explorer</title>
     <link rel="stylesheet" href="./store.css" />
     <link rel="stylesheet" href="./publish.css" />
+    <link rel="stylesheet" href="../community/id-open.css" />
     <script type="module" src="./store.mjs"></script>
   </head>
   <body>
@@ -14,7 +15,9 @@
       <div class="bar">
         <a class="logo" href="/try/store/"><b>ID</b> Launchpad</a>
         <a class="home" href="/">Workspace ↗</a>
-        <button type="button" data-activity-open aria-haspopup="dialog" hidden>Activity</button>
+        <button type="button" data-activity-open aria-haspopup="dialog" hidden>
+          Activity
+        </button>
         <button id="manage-ids" hidden>Linked IDs</button>
         <button id="account" hidden>Sign in</button>
         <button id="manage" hidden>Groups</button>
@@ -32,13 +35,19 @@
         <input
           type="search"
           id="search"
-          placeholder="Search apps and games"
+          placeholder="Search apps or enter id:"
           aria-label="Search catalog"
         />
-        <select id="platform" aria-label="Availability, session mode or platform">
+        <select
+          id="platform"
+          aria-label="Availability, session mode or platform"
+        >
           <option value="">All platforms</option>
         </select>
       </div>
+      <button type="button" id="open-id" aria-haspopup="dialog" hidden>
+        Open ID link
+      </button>
       <section id="shelf" aria-label="My library" hidden>
         <div>
           <button data-shelf="saved">Bookmarks</button>
@@ -80,7 +89,11 @@
             </span>
             <span id="count" role="status"></span>
           </div>
-          <div id="cards" role="group" aria-label="Releases. Use arrow keys to browse, then Tab for details."></div>
+          <div
+            id="cards"
+            role="group"
+            aria-label="Releases. Use arrow keys to browse, then Tab for details."
+          ></div>
         </aside>
         <article id="detail" aria-live="polite"></article>
       </div>
@@ -111,10 +124,12 @@
         <small id="directory-count" role="status"></small>
         <button id="directory-reset">Reset</button>
       </div>
-      <a id="game-gallery" href="/try/player/?app=midway" hidden>Browse Midway games by genre →</a>
+      <a id="game-gallery" href="/try/player/?app=midway" hidden
+        >Browse Midway games by genre →</a
+      >
       <ul id="directory-list" aria-label="Available releases"></ul>
     </dialog>
-    <dialog id="modal" aria-label="Publishing tools">
+    <dialog id="modal" aria-label="Account and publishing tools">
       <button id="close" aria-label="Close">×</button>
       <div id="form"></div>
     </dialog>
