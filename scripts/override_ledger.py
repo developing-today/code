@@ -42,6 +42,8 @@ CLI:
       Load the whole ledger fail-closed; print the entry count.
   override_ledger.py list --ledger-dir PATH [--open-only]
       Load fail-closed and print entries as JSON lines.
+  override_ledger.py guard --ledger-dir PATH --host HOST --user USER
+      Unprivileged, read-only conservative hold for open local records.
 
 Exit codes: 0 ok, 1 ledger/validation failure, 2 usage error (argparse).
 """
@@ -309,7 +311,9 @@ def main(argv: list[str] | None = None) -> int:
     p_list.add_argument("--open-only", action="store_true")
 
     p_guard = sub.add_parser(
-        "guard", help="hold for open local overrides; never run probes"
+        "guard",
+        help="hold for open local overrides; never run probes",
+        allow_abbrev=False,
     )
     p_guard.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
     p_guard.add_argument("--host", required=True)
