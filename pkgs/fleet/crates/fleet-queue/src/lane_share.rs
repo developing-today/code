@@ -315,8 +315,9 @@ fn per_queue_json(per_queue: &BTreeMap<String, Tally>) -> Value {
 /// The publishable `lane-share.json` document for one measurement
 /// run over the inclusive range `from`..=`through`: per-day tallies,
 /// the rolling `WINDOW_DAYS`-day shares, the below-floor alert fire
-/// dates with a per-alert miss breakdown, and the latest day's rolling
-/// share as the headline. Every tally in the document reconciles (see
+/// dates with a per-alert miss breakdown, and the requested `through`
+/// date's rolling share as the headline (even when that date has no
+/// terminal rows). Every tally in the document reconciles (see
 /// `Tally::reconciles`).
 pub fn report_json(rows: &[LedgerRow], from: &str, through: &str) -> Value {
     let days = tally_by_day(rows);
@@ -341,11 +342,16 @@ pub fn report_json(rows: &[LedgerRow], from: &str, through: &str) -> Value {
             })
         })
         .collect::<Vec<_>>();
-    let latest = rolling.last().map(|day| {
-        json!({
-            "date": day.date,
-            "rolling_share": day.fleet_share(),
-        })
+    let mut through_tally = Tally::default();
+    for row in rows
+        .iter()
+        .filter(|row| in_window(through, &row.completed_on))
+    {
+        through_tally.add(row);
+    }
+    let latest = json!({
+        "date": through,
+        "rolling_share": through_tally.executed_share(),
     });
     json!({
         "from": from,
