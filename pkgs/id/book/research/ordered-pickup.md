@@ -9,11 +9,26 @@ Use the [18 priorities](#december-12-2026-priorities) below with these newer res
 | Priority | Why now | Smallest check that changes the decision |
 | --- | --- | --- |
 | P0 · Keep one release together | [#24498](https://github.com/developing-today/code/issues/24498) records an overwritten Explorer image tag, not an observed old running container. [#25260](https://github.com/developing-today/code/pull/25260) ran the checked-in gate against real local Git ancestry for both build orders and a docs-only tip. It rejected mixed evidence from modeled image, Worker and catalog observations. | Read the actual running container’s digest, Worker revision and public catalog together. Compare them with the release’s expected immutable image and catalog before treating a changed mutable tag as a deployment rollback. The fixture did not deploy or prove that production is pinned. |
-| P0 · Reopen the world immediately | [#24487](https://github.com/developing-today/code/pull/24487) made the shutdown reply wait for journal teardown. [#25261](https://github.com/developing-today/code/pull/25261) reopened the journal in a second process with the parent handle still in scope and matched sequence 12 and all eight retained events in a synthetic run. | Repeat the 128-seat, 512 inputs/s case and compare completion after the next slot and driver debt across passes, not just average throughput. Keep the 256-seat cap unchanged; the second-process fixture was graceful shutdown, not crash recovery or live-network capacity evidence. |
+| P0 · Reopen the world immediately | [#24487](https://github.com/developing-today/code/pull/24487) made shutdown wait for journal teardown. [#25261](https://github.com/developing-today/code/pull/25261) confirmed the sequence and eight retained events in a second process. The [128-seat repeat](#native-128-seat-repeat) showed variable deadline misses despite complete delivery. | Separate delays before sending from delays in the actor or receiver on two controlled runners. Keep the 256-seat cap unchanged; these tests cover graceful shutdown and local delivery, not crash recovery or live capacity. |
 | P1 · Keep a crowded map responsive | [#25248](https://github.com/developing-today/code/pull/25248) replaced the busy world’s Node worker and reopened its SQLite checkpoint. [#25259](https://github.com/developing-today/code/pull/25259) covered 63, 64 and 65 days: 17, 17 and 18 active writes including 16 accepted orders, hall 256 accepted, and zero quiet-world writes. | Under [#24502](https://github.com/developing-today/code/issues/24502), compare overlapping orders and another viewer’s map under real transport. Separate local MessagePort evidence from Cloudflare Worker scheduling, browser latency and physical-device behavior. |
 | P1 · Recover a real edit after an upgrade | [#24494](https://github.com/developing-today/code/pull/24494) exercised two player builds with the same Checklist module. A version incompatibility was simulated. | Use two different released guest schemas when available. Recover a stored copy the newer guest cannot read. Open it on a clean compatible host. A changed slot and the current edit must both survive a cancelled replacement. |
 | P1 · Turn a selected date into one draft | [#24495](https://github.com/developing-today/code/pull/24495) exports only the chosen date from Atlas Notes. A copied file cannot be recalled. | Test a live, revocable offer separately from file import. Revoke between preview and confirmation, then retry a lost confirmation. Require a refusal before import or one durable draft. Never copy the surrounding note. |
 | P2 · Fill missing app checks | [#24489](https://github.com/developing-today/code/pull/24489) raised historical app and host coverage from 157 to 196 of 858. A compiled guest can still have a broken mobile interface. | Partition the remaining 662 pairs by host. Run actual user tasks on each candidate, checking a visible result, refusal, reset and return to the directory. Keep historical receipts separate from the release verdict under [#24400](https://github.com/developing-today/code/issues/24400). |
+
+### Native 128-seat repeat
+
+The [first repeat](https://github.com/dezren39/fleet/actions/runs/49175010252/job/151274402268) and the [deadline-stage repeat](https://github.com/dezren39/fleet/actions/runs/49177579282/job/151282571704) each ran the same 128 seats at 512 inputs/s three times. Each pass committed and recovered 5,120 inputs and verified 655,360 in-process deliveries.
+
+| Pass | Late inputs | Already late at send | Became late after send | Peak overdue slots | Slot-to-last-receiver p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First 1 | 189 | Not measured | Not measured | 145 | 194 ms |
+| First 2 | 566 | Not measured | Not measured | 254 | 440 ms |
+| First 3 | 165 | Not measured | Not measured | 148 | 200 ms |
+| Staged 1 | 11 | 8 | 3 | 6 | 0.918 ms |
+| Staged 2 | 1 | 0 | 1 | 0 | 0.889 ms |
+| Staged 3 | 0 | 0 | 0 | 0 | 0.790 ms |
+
+The later counters cannot retrospectively classify the first run. A late send may reflect spillover from earlier work as well as wake-up scheduling. The next measurement should hold the guest, runner class, journal mode, and offered rate fixed, record dispatch, append and send-to-receiver timing, and repeat on a second runner before interpreting differences. Report complete delivery and deadline misses separately. This does not support raising the seat cap.
 
 ### Continuing cross-host work
 
