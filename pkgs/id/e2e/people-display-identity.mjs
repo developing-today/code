@@ -1,6 +1,6 @@
 // Mirrors shipped Explorer presentation behavior with synthetic account IDs.
 import assert from "node:assert/strict";
-import { colorCSS, defaultAlias, displayName, personID, pickedColor, shortID, trueColor } from "../../id-explorer/player/club/identity.mjs";
+import { colorCSS, defaultAlias, displayName, drawAvatar, personID, pickedColor, shortID, trueColor } from "../../id-explorer/player/club/identity.mjs";
 
 const generated = Array.from({ length: 8 }, (_, n) => defaultAlias(n).split(" ")[0]);
 assert.deepEqual(generated, ["Sprout", "Comet", "Otter", "Finch", "Dawn", "Ember", "Moth", "Clover"]);
@@ -26,4 +26,56 @@ assert.equal(displayName(a, "Fern", "Pip"), "Pip");
 assert.equal(pickedColor(a, 241, false), 241);
 assert.equal(pickedColor(a, 241, true), 82);
 assert.notEqual(colorCSS(82, "soft"), colorCSS(82, "bold"));
+// Exercise the existing draw routine against a recording canvas. The same
+// visible hue is held fixed; this isolates the geometric cue, not contrast.
+function captureDefaultMark(id) {
+  const marks = [];
+  const canvas = {
+    getContext(kind) {
+      assert.equal(kind, "2d");
+      return { fillRect: (...rectangle) => marks.push(rectangle) };
+    },
+  };
+  const attributes = new Map();
+  const classes = new Set();
+  const node = {
+    style: {},
+    classList: { add: key => classes.add(key) },
+    setAttribute: (key, value) => attributes.set(key, value),
+    replaceChildren: value => assert.equal(value, canvas),
+  };
+  const prior = globalThis.document;
+  globalThis.document = {
+    createElement(kind) {
+      assert.equal(kind, "canvas");
+      return canvas;
+    },
+  };
+  try {
+    drawAvatar(node, id, "", 82, "standard");
+  } finally {
+    if (prior === undefined) delete globalThis.document;
+    else globalThis.document = prior;
+  }
+  assert.equal(canvas.width, 9);
+  assert.equal(canvas.height, 9);
+  assert.equal(attributes.get("aria-hidden"), "true");
+  assert(classes.has("id-avatar"));
+  assert(marks.length > 0);
+  const cells = new Set(marks.map(([x, y]) => `${x},${y}`));
+  for (const [x, y, width, height] of marks) {
+    assert(width === 1 && height === 1);
+    assert(x >= 1 && x <= 7 && y >= 1 && y <= 7);
+    assert(cells.has(`${8 - x},${y}`));
+  }
+  return { marks, color: node.style.backgroundColor };
+}
+
+const markA = captureDefaultMark(a);
+const markB = captureDefaultMark(b);
+assert.equal(markA.color, markB.color);
+assert.deepEqual(captureDefaultMark(a), markA);
+assert.notDeepEqual(markA.marks, markB.marks);
+console.log("ID_AVATAR_NON_COLOR_CUE_OK");
+
 console.log("ID_PEOPLE_DISPLAY_IDENTITY_OK");
