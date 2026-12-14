@@ -159,6 +159,22 @@ class DecideTests(unittest.TestCase):
         with self.assertRaises(post.ProbeError):
             post.decide([record], bad)
 
+    def test_contradictory_exact_value_pass_fails_closed(self):
+        """Oracle: U4 verification cannot accept evidence contradicting its probe."""
+        for kind, expected, observed in (
+            ("version", "1.2.0", "1.1.0"),
+            ("file-hash", "sha256:abc123", "sha256:def456"),
+        ):
+            with self.subTest(kind=kind):
+                record = make_record(
+                    probe={"kind": kind, "target": "live target", "expected": expected}
+                )
+                with self.assertRaisesRegex(post.ProbeError, "observed.*expected"):
+                    post.decide(
+                        [record],
+                        make_manifest([make_result(record, observed=observed)]),
+                    )
+
     def test_pass_without_observed_fails_closed(self):
         record = make_record()
         result = make_result(record)
