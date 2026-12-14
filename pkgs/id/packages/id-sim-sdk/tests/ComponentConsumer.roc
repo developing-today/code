@@ -81,3 +81,38 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    allocated = List.fold_with_index(List.repeat(Bool.True, 4096), new_component_world(4096, 2048), |world, _, index| {
+        entry = spawn_component_entity(world)
+        if index % 2 == 0 { put_component(entry.world, entry.handle, index) }
+        else { entry.world }
+    })
+    match ComponentWorld.component_rows(allocated, 4096, 2048) {
+        Err(_) => Bool.False
+        Ok(initial) => {
+            oldest = List.first(initial) ?? crash "even slots have components"
+            changed = spawn_component_entity(retire_component_entity(allocated, oldest.handle))
+            updated = put_component(changed.world, changed.handle, 9999)
+            match (
+                ComponentWorld.component_rows(updated, 4096, 2048),
+                ComponentWorld.component_rows(updated, 4095, 2048),
+                ComponentWorld.component_rows(updated, 4096, 2047),
+            ) {
+                (Ok(rows), Err(OverBudget), Err(OverBudget)) => {
+                    valid = List.fold_with_index(rows, Bool.True, |ok, row, index| {
+                        expected_id = index * 2
+                        expected_value = if index == 0 { 9999 } else { expected_id }
+                        expected_generation = if index == 0 { 2 } else { 1 }
+                        ok and row.handle.id == expected_id and row.handle.generation == expected_generation
+                            and row.value == expected_value
+                    })
+                    List.len(initial) == 2048 and List.len(rows) == 2048 and valid
+                        and ComponentWorld.get(updated, oldest.handle) == Err(Stale)
+                        and ComponentWorld.get(allocated, oldest.handle) == Ok(0)
+                }
+                _ => Bool.False
+            }
+        }
+    }
+}
