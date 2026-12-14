@@ -61,8 +61,8 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
             if x >= grid.columns or y >= grid.rows { Err(Outside) }
             else if width > grid.columns - x or height > grid.rows - y { Err(Outside) }
             else {
-                copied = List.fold_with_index(List.repeat(Bool.True, height), List.with_capacity(count), |values, _, row|
-                    List.concat(values, List.take_first(List.drop_first(grid.cells, (y + row) * grid.columns + x), width))
+                copied = List.fold_with_index(List.repeat(Bool.True, height), List.with_capacity(count), |collected, _, row|
+                    List.concat(collected, List.take_first(List.drop_first(grid.cells, (y + row) * grid.columns + x), width))
                 )
                 Ok({ columns: width, rows: height, cells: copied })
             }
