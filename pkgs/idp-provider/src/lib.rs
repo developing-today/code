@@ -100,6 +100,7 @@ pub mod otel_batch;
 pub mod owner_ref_lint;
 pub mod passkeys;
 pub mod paxos_faults;
+pub mod pg_event_trigger_lint;
 pub mod pg_migration_lint;
 pub mod prepared_xacts;
 pub mod prom_lint;
