@@ -279,6 +279,19 @@ pub fn apply_staging(bundle_dir: &Path, staging_dir: &Path) -> Result<PublishApp
     })
 }
 
+/// Apply the two live backends in one explicit order. The Pages repository is
+/// the durable publish source; R2 mirrors the accumulated source tree.
+fn publish_live_backends(
+    publish_pages: impl FnOnce() -> Result<bool>,
+    sync_r2: impl FnOnce() -> Result<Vec<String>>,
+) -> Result<(bool, Vec<String>)> {
+    // Keep the current order while the regression oracle is introduced; the
+    // test requires the source push to precede the public mirror writes.
+    let uploaded = sync_r2()?;
+    let repository_changed = publish_pages()?;
+    Ok((repository_changed, uploaded))
+}
+
 /// Publish a prepared local tree to the explicitly selected public backends.
 /// The repo is fixed to the Pages artifacts source for this program; the R2
 /// bucket and endpoint are operator inputs, while credentials are resolved by
@@ -332,44 +345,53 @@ pub fn apply_live(
     // mirror on every run, so the two serving targets stay in parity.
     let files = collect_repo_artifacts(&clone.0)?;
 
-    // R2 accepts the same relative object keys as Pages. Each PUT carries the
-    // spec MIME type and SHA-256 signed headers. The tree is small and files
-    // are uploaded individually to keep per-object metadata exact.
-    for (relative, bytes) in &files {
-        let key = relative.to_string_lossy().replace('\\', "/");
-        r2_put_object(
-            r2_endpoint,
-            r2_bucket,
-            &key,
-            media_type_for(&key),
-            r2_access_key,
-            r2_secret_key,
-            bytes,
-        )
-        .map_err(crate::error::CertError::engine)?;
-    }
-
-    if !changed.is_empty() {
-        run_git(
-            &clone.0,
-            &[
-                "-c",
-                "user.name=Fleet cert publisher",
-                "-c",
-                "user.email=fleet-cert@users.noreply.github.com",
-                "commit",
-                "-m",
-                "Publish synthetic PKI artifacts",
-            ],
-        )?;
-        run_git(&clone.0, &["push", "origin", &format!("HEAD:{branch}")])?;
-    }
+    let (repository_changed, uploaded) = publish_live_backends(
+        || {
+            if !changed.is_empty() {
+                run_git(
+                    &clone.0,
+                    &[
+                        "-c",
+                        "user.name=Fleet cert publisher",
+                        "-c",
+                        "user.email=fleet-cert@users.noreply.github.com",
+                        "commit",
+                        "-m",
+                        "Publish synthetic PKI artifacts",
+                    ],
+                )?;
+                run_git(&clone.0, &["push", "origin", &format!("HEAD:{branch}")])?;
+            }
+            Ok(!changed.is_empty())
+        },
+        || {
+            // R2 accepts the same relative object keys as Pages. Each PUT
+            // carries the spec MIME type and SHA-256 signed headers. The tree
+            // is small and files are uploaded individually for exact metadata.
+            let mut uploaded = Vec::with_capacity(files.len());
+            for (relative, bytes) in &files {
+                let key = relative.to_string_lossy().replace('\\', "/");
+                r2_put_object(
+                    r2_endpoint,
+                    r2_bucket,
+                    &key,
+                    media_type_for(&key),
+                    r2_access_key,
+                    r2_secret_key,
+                    bytes,
+                )
+                .map_err(crate::error::CertError::engine)?;
+                uploaded.push(relative.display().to_string());
+            }
+            Ok(uploaded)
+        },
+    )?;
     Ok(LivePublishReport {
         artifacts_repo: artifacts_repo.to_string(),
         branch,
         r2_bucket: r2_bucket.to_string(),
-        uploaded: files.iter().map(|(p, _)| p.display().to_string()).collect(),
-        repository_changed: !changed.is_empty(),
+        uploaded,
+        repository_changed,
     })
 }
 
@@ -1042,6 +1064,76 @@ pub fn published_path(published_dir: &Path, source: &str) -> std::path::PathBuf 
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn live_apply_pushes_pages_source_before_r2_mirroring() {
+        // Oracle: the Pages repo is the single publish source, so R2 must not
+        // change before that source commit/push succeeds.
+        use std::cell::RefCell;
+        let calls = RefCell::new(Vec::new());
+        let result = publish_live_backends(
+            || {
+                calls.borrow_mut().push("pages");
+                Ok(true)
+            },
+            || {
+                calls.borrow_mut().push("r2");
+                Ok(vec!["certs/test.crt".to_owned()])
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(*calls.borrow(), ["pages", "r2"]);
+    }
+
+    #[test]
+    fn live_apply_does_not_touch_r2_when_pages_push_fails() {
+        // Oracle: a failed source push must happen before any public R2 write.
+        use std::cell::{Cell, RefCell};
+        let calls = RefCell::new(Vec::new());
+        let r2_called = Cell::new(false);
+        let result = publish_live_backends(
+            || {
+                calls.borrow_mut().push("pages");
+                Err(crate::error::CertError::engine(
+                    "synthetic Pages push failure",
+                ))
+            },
+            || {
+                calls.borrow_mut().push("r2");
+                r2_called.set(true);
+                Ok(Vec::new())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(*calls.borrow(), ["pages"]);
+        assert!(!r2_called.get());
+    }
+
+    #[test]
+    fn live_apply_reports_r2_partial_failure_after_pages_source_is_ready() {
+        // Oracle: after the Pages source is pushed, an R2 failure is explicitly
+        // reported as a potentially partial mirror update with a safe retry.
+        use std::cell::RefCell;
+        let calls = RefCell::new(Vec::new());
+        let error = publish_live_backends(
+            || {
+                calls.borrow_mut().push("pages");
+                Ok(true)
+            },
+            || {
+                calls.borrow_mut().push("r2");
+                Err(crate::error::CertError::engine("synthetic R2 failure"))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(*calls.borrow(), ["pages", "r2"]);
+        let message = error.to_string();
+        assert!(
+            message.contains("R2 mirror synchronization failed"),
+            "{message}"
+        );
+        assert!(message.contains("retry publish apply"), "{message}");
+    }
 
     #[test]
     fn url_and_mime_rules() {
