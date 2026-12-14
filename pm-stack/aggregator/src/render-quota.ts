@@ -639,22 +639,23 @@ export function sessionCard(
   const publishedItem = e.tier === "needs-drew" ? e.publishedTierItem : undefined;
   const publishedObjectRef = publishedItem ? tierItemObjectRef(publishedItem) : undefined;
   const publishedActions = publishedObjectRef ? act?.actionsByObject?.get(publishedObjectRef) : undefined;
-  const publishedState = cardState(publishedActions);
-  const publishedContract = publishedItem
-    ? `${needsUserBodyHtml(publishedItem, publishedActions)}${
-        act?.identities && publishedObjectRef
-          ? actboxHtml(
-              {
-                identities: act.identities,
-                ...(act.publishedTierDisabledReason
-                  ? { disabledReason: act.publishedTierDisabledReason }
-                  : {}),
-              },
-              needsUserFormsHtml(publishedItem, publishedObjectRef, Date.now(), publishedState),
-            )
-          : ""
-      }`
-    : "";
+  const publishedState = cardState(publishedActions, Date.now(), publishedItem);
+  // All sessions remains visible even when its published queue item is
+  // hidden; do not leave that hidden contract's controls actionable there.
+  const publishedContract =
+    publishedItem && !publishedState.suppressed
+      ? `${needsUserBodyHtml(publishedItem, publishedActions)}${
+          act?.identities && publishedObjectRef
+            ? actboxHtml(
+                {
+                  identities: act.identities,
+                  ...(act.publishedTierDisabledReason ? { disabledReason: act.publishedTierDisabledReason } : {}),
+                },
+                needsUserFormsHtml(publishedItem, publishedObjectRef, Date.now(), publishedState),
+              )
+            : ""
+        }`
+      : "";
   // #1445/#1446: inline detail (state + full action history) and the
   // per-card comment box ride the session card too.
   const detail = `<details class="carddetail"><summary>Details &amp; history</summary><dl><dt>Session</dt><dd><code>${esc(e.sessionId)}</code></dd><dt>State</dt><dd>${esc(STATE_LABELS[e.state] ?? e.state)}</dd><dt>Last activity</dt><dd>${esc(fmtDate(e.lastActivityAt))}</dd><dt>Ref</dt><dd><code>${esc(objectRef)}</code></dd></dl>${actionHistoryHtml(own)}</details>`;

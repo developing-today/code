@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { validateNewAction, type DashAction, type NewAction } from "../src/actions.ts";
 import { loadConfig } from "../src/config.ts";
 import { buildAttention } from "../src/derive.ts";
+import { materialFactsSnapshot, materialFingerprint } from "../src/card-state.ts";
 import { isOrchestrationSection } from "../src/feed.ts";
 import type { OrchestrationSection, SessionFeedEntry, TierItem } from "../src/model.ts";
 import { STANDING_IDENTITIES } from "../src/registry.ts";
@@ -892,6 +893,74 @@ describe("needs-user card rendering (#1291/#1293)", () => {
     expect(html).toContain("Recommend CSV");
     expect(html).toContain('data-verb="approve-proposal"');
     expect(html).toContain('data-verb="reject-proposal"');
+  });
+
+  test("matched-session dismissal follows published identity and material facts (oracle: queue counts, restore identity, and contract visibility)", async () => {
+    for (const ref of [undefined, BASE.ref]) {
+      for (const state of ["new", "applied"] as const) {
+        const item: TierItem = {
+          ...proposalItem(recent()),
+          id: "dismissed-session-item",
+          kind: "session",
+          sessionId: "dismissed-session",
+          ref,
+        };
+        const objectRef = ref ? `gh:${ref}` : `orch:${item.id}`;
+        const session: SessionFeedEntry = {
+          sessionId: "dismissed-session",
+          source: "opencode-laptop",
+          title: "Session with a dismissed published contract",
+          lastActivityAt: recent(),
+          activeToolCalls: 0,
+          awaitingQuestion: "Which export format should I use?",
+        };
+        const dismiss: DashAction = {
+          id: "da-session-published-dismiss",
+          clientToken: "ct-session-published-dismiss",
+          kind: "triage",
+          verb: "dismiss",
+          objectRef,
+          payload: {
+            reason: "No longer needed",
+            dismissedFingerprint: materialFingerprint(item),
+            dismissedFacts: materialFactsSnapshot(item),
+          },
+          author: { kind: "drew", id: "drew", label: "Drew" },
+          createdAt: recent(),
+          state,
+        };
+        const actions = new Map([[objectRef, [dismiss]]]);
+        const hidden = await page([item], actions, false, [session]);
+        expect(hidden).toContain("Needs User (0)");
+        expect(hidden).toContain("Dismissed / done by you (1)");
+        expect(hidden).toContain(`data-object="${objectRef}"`);
+        expect(hidden).toContain('data-verb="restore"');
+        expect(hidden).toContain(`data-supersedes="${dismiss.id}"`);
+        expect(hidden).not.toContain('name="answers:audience"');
+        expect(hidden).not.toContain('data-verb="approve-proposal"');
+
+        const restore: DashAction = {
+          ...dismiss,
+          id: "da-session-published-restore",
+          clientToken: "ct-session-published-restore",
+          verb: "restore",
+          supersedes: dismiss.id,
+          payload: {},
+          state: "new",
+        };
+        const restored = await page([item], new Map([[objectRef, [dismiss, restore]]]), false, [session]);
+        expect(restored).toContain("Needs User (1)");
+        expect(restored).not.toContain("Dismissed / done by you (1)");
+        expect(restored).toContain('name="answers:audience"');
+
+        const changed = await page([{ ...item, reason: "A new material decision is needed" }], actions, false, [
+          session,
+        ]);
+        expect(changed).toContain("Needs User (1)");
+        expect(changed).not.toContain("Dismissed / done by you (1)");
+        expect(changed).toContain('name="answers:audience"');
+      }
+    }
   });
 
   test("option and survey controls share answered state without blocking other partial-survey questions", async () => {
