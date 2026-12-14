@@ -146,6 +146,7 @@ pub mod uri_template_policy;
 pub mod vap_lint;
 pub mod vecdeque_ring;
 pub mod verify;
+pub mod websocket_frame_lint;
 
 use audit::AuditLog;
 use axum::{Json, Router, routing::get};
