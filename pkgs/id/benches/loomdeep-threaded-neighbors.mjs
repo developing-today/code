@@ -18,6 +18,7 @@ const actor = id => "u-" + id.toString(16).padStart(64, "0");
 if (isMainThread) {
   if (process.argv.length !== 2) throw new Error("usage: node benches/loomdeep-threaded-neighbors.mjs");
   for (const days of [63, 64, 65]) await runBoundary(days);
+  await runProgressComparison();
 } else {
   runWorker();
 }
@@ -152,6 +153,70 @@ async function runBoundary(days) {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  }
+}
+
+async function runProgressComparison() {
+  // Same world ID, clock and members, but independent stores. Revision
+  // tokens may differ; compare visible game state and actual upsert counts.
+  const days = 129;
+  const legacy = openWorker(17);
+  const compact = openWorker(17);
+  try {
+    const [legacyStart, compactStart] = await Promise.all([
+      legacy.call({ op: "seed", days }),
+      compact.call({ op: "seed", days }),
+    ]);
+    assert.deepEqual(legacyStart.versions, compactStart.versions);
+    let compactTag = compactStart.tag;
+    let legacyBytes = 0;
+    let compactBytes = 0;
+    let finalLegacy;
+    let finalCompact;
+    for (const [index, behind] of [65, 1, 0].entries()) {
+      const [full, reduced] = await Promise.all([
+        legacy.call({ op: "play", seat: owners }),
+        compact.call({ op: "play", seat: owners, tag: compactTag, progress: true }),
+      ]);
+      assert.equal(full.status, 200);
+      assert.equal(full.frame.day, days - behind);
+      assert.equal(full.frame.behind, behind);
+      assert.equal(full.writes, owners + index + 1);
+      assert.equal(reduced.writes, full.writes);
+      legacyBytes += full.bytes;
+      compactBytes += reduced.bytes;
+      if (behind) {
+        assert.equal(reduced.status, 202);
+        assert.deepEqual(Object.keys(reduced.frame).sort(), ["behind", "nextTag"]);
+        assert.equal(reduced.frame.behind, behind);
+        assert.notEqual(reduced.frame.nextTag, compactTag);
+        compactTag = reduced.frame.nextTag;
+      } else {
+        assert.equal(reduced.status, 200);
+        assert.deepEqual(reduced.frame, full.frame);
+        finalLegacy = full.frame;
+        finalCompact = reduced.frame;
+      }
+    }
+    assert.ok(compactBytes < legacyBytes, "progress must send fewer response bytes");
+    const next = (room, frame) => room.call({
+      op: "play", seat: owners, order: { command: "go 120 102", version: frame.version },
+    });
+    const [legacyOrder, compactOrder] = await Promise.all([next(legacy, finalLegacy), next(compact, finalCompact)]);
+    assert.equal(legacyOrder.status, 200);
+    assert.equal(compactOrder.status, 200);
+    assert.deepEqual(legacyOrder.frame, compactOrder.frame);
+    assert.equal(compactOrder.frame.me, owners);
+    assert.equal(compactOrder.frame.version, finalCompact.version + finalCompact.capacity);
+    assert.equal(legacyOrder.writes, owners + 4);
+    assert.equal(compactOrder.writes, legacyOrder.writes);
+    console.log("THREADED_PROGRESS_BYTES_OK", JSON.stringify({
+      days, owners, legacyBytes, compactBytes, savedBytes: legacyBytes - compactBytes,
+      progressPasses: 2, fullPassesWithoutProgress: 3, equalFinalView: true,
+      acceptedSeat: compactOrder.frame.me, writesAfterSetup: compactOrder.writes - owners,
+    }));
+  } finally {
+    await Promise.all([legacy.close(), compact.close()]);
   }
 }
 
