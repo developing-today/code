@@ -32,6 +32,7 @@ func TestCallerScopedClientUsesCatalogueSchemas(t *testing.T) {
 		Mcpx:    &config.Extras{Sharing: config.SharingExclusive, Scope: config.ScopeSession},
 	})
 	p := pool.New(r)
+	p.Hooks = &pool.Hooks{}
 	defer p.Close()
 
 	// RefreshSchemas uses the pool's catalogue instance; the call below uses
