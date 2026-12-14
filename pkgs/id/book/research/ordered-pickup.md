@@ -30,6 +30,21 @@ The [first repeat](https://github.com/dezren39/fleet/actions/runs/49175010252/jo
 
 The later counters cannot retrospectively classify the first run. A late send may reflect spillover from earlier work as well as wake-up scheduling. The next measurement should hold the guest, runner class, journal mode, and offered rate fixed, record dispatch, append and send-to-receiver timing, and repeat on a second runner before interpreting differences. Report complete delivery and deadline misses separately. This does not support raising the seat cap.
 
+### Acknowledgment and receiver timing
+
+Two separate GitHub-hosted jobs ran the [same instrumented commit](https://github.com/developing-today/code/pull/25374) on the same Ubuntu runner image. Each used 128 seats, 512 offered inputs/s, and the same journal mode. Per pass, all 5,120 inputs were recovered and all 655,360 in-process deliveries were verified.
+
+| Pass | Late before send | Late at acknowledgment | Late during receiver drain | Slot-to-last-receiver p99 |
+| --- | ---: | ---: | ---: | ---: |
+| [First run](https://github.com/dezren39/fleet/actions/runs/49204231724/job/151368671361) 1 | 644 | 13 | 0 | 386.763 ms |
+| First 2 | 139 | 3 | 0 | 118.929 ms |
+| First 3 | 369 | 7 | 0 | 396.079 ms |
+| [Matched repeat](https://github.com/dezren39/fleet/actions/runs/49205821081/job/151373858288) 1 | 324 | 3 | 0 | 246.942 ms |
+| Repeat 2 | 36 | 4 | 1 | 1.216 ms |
+| Repeat 3 | 288 | 2 | 1 | 405.003 ms |
+
+In these six passes, 1,800 of 1,834 misses were already late before send. That does not identify the cause: the sequential driver can inherit delays from past acknowledgments, receiver work, or host scheduling. Separate the open-loop clock from submission and observe queue wait, acknowledgment, and drain on the same event timeline before diagnosing the actor. Keep the 256-seat cap; these are not network or production capacity measurements.
+
 ### Continuing cross-host work
 
 | Order | User task | Evidence and next decision |
