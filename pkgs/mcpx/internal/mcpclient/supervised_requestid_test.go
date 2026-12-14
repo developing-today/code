@@ -96,7 +96,7 @@ func TestSupervisorTracksChildRequestIDsAcrossOutputChunks(t *testing.T) {
 	if s.lastRequestID != 0 {
 		t.Fatalf("partial child request advanced base to %d", s.lastRequestID)
 	}
-	s.trackChildRequestIDsLocked([]byte("\n" + `{"jsonrpc":"2.0","id":12000,"result":{}}` + "\n" + `{"jsonrpc":"2.0","method":"notifications/message"}` + "\n"))
+	s.trackChildRequestIDsLocked([]byte("}\n" + `{"jsonrpc":"2.0","id":12000,"result":{}}` + "\n" + `{"jsonrpc":"2.0","method":"notifications/message"}` + "\n"))
 	if s.lastRequestID != 9001 {
 		t.Fatalf("child request ID base = %d, want 9001", s.lastRequestID)
 	}
