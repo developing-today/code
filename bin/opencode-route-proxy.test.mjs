@@ -865,7 +865,7 @@ const configureCloudflareAudio = (p) => {
     },
     "cloudflareB": {
       "instanceOf": "leafB",
-      "options": { "endpoints": {
+      "options": { "apiKey": "key-b", "endpoints": {
         "transcribe": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" },
         "speak": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" }
       } },

@@ -86,22 +86,28 @@ fn documented_ratio_absorbs_a_four_batch_burst() {
 
 #[test]
 fn invalid_configs_are_rejected() {
-    assert!(BatchProcessor::new(BatchConfig {
-        max_queue_size: 0,
-        max_export_batch_size: 1,
-    })
-    .is_err());
-    assert!(BatchProcessor::new(BatchConfig {
-        max_queue_size: 8,
-        max_export_batch_size: 0,
-    })
-    .is_err());
+    assert!(
+        BatchProcessor::new(BatchConfig {
+            max_queue_size: 0,
+            max_export_batch_size: 1,
+        })
+        .is_err()
+    );
+    assert!(
+        BatchProcessor::new(BatchConfig {
+            max_queue_size: 8,
+            max_export_batch_size: 0,
+        })
+        .is_err()
+    );
     // maxExportBatchSize must not exceed maxQueueSize (OTel spec).
-    assert!(BatchProcessor::new(BatchConfig {
-        max_queue_size: 4,
-        max_export_batch_size: 8,
-    })
-    .is_err());
+    assert!(
+        BatchProcessor::new(BatchConfig {
+            max_queue_size: 4,
+            max_export_batch_size: 8,
+        })
+        .is_err()
+    );
 }
 
 #[test]

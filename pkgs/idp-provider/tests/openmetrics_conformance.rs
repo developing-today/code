@@ -7,8 +7,8 @@
 //! exemplar budget counted in code points, not bytes.
 
 use idp_provider::openmetrics::{
-    is_openmetrics_content_type, render, validate, Exemplar, MetricFamily, MetricKind, Sample,
-    Violation, CONTENT_TYPE, MAX_EXEMPLAR_CODE_POINTS,
+    CONTENT_TYPE, Exemplar, MAX_EXEMPLAR_CODE_POINTS, MetricFamily, MetricKind, Sample, Violation,
+    is_openmetrics_content_type, render, validate,
 };
 
 fn counter_family() -> MetricFamily {
@@ -67,14 +67,18 @@ fn crlf_framing_is_a_violation() {
 fn missing_eof_and_trailing_content_are_violations() {
     let text = render(&[counter_family()]);
     let no_eof = text.replace("# EOF\n", "");
-    assert!(validate(&no_eof)
-        .unwrap_err()
-        .contains(&Violation::MissingEof));
+    assert!(
+        validate(&no_eof)
+            .unwrap_err()
+            .contains(&Violation::MissingEof)
+    );
 
     let trailing = format!("{text}extra_sample 1\n");
-    assert!(validate(&trailing)
-        .unwrap_err()
-        .contains(&Violation::TrailingAfterEof));
+    assert!(
+        validate(&trailing)
+            .unwrap_err()
+            .contains(&Violation::TrailingAfterEof)
+    );
 }
 
 #[test]

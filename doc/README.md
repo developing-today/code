@@ -24,6 +24,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [World-blob R2 binding resolver — first slice of #9935](2026-12-13T22-35-45Z_feature_world_blob_r2_binding/2026-12-13T22-35-45Z_feature_world_blob_r2_binding.md) — initial fail-closed binding selector from the immutable world jurisdiction; route wiring and world-scoped authorization remain open; lane oc-code-04.
 - [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 
 - [Password KDF call-site audit (#23709)](2026-12-12T16-08-42Z_audit_password-kdf-sites/2026-12-12T16-08-42Z_audit_password-kdf-sites.md) — password hashing and passphrase wrapping use Argon2id; HKDF-SHA256 sites derive keys, not password hashes; lane agent-next-25-local.

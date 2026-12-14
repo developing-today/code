@@ -13,6 +13,19 @@
 //! The linter works on the typed model below rather than raw YAML
 //! so the rules can be tested in the crate's normal test path with
 //! violating and compliant fixtures per rule.
+//!
+//! Federation rules (issue #25114): a job that scrapes a
+//! `/federate` endpoint only receives the target's own label
+//! set when it sets `honor_labels: true` — without it the
+//! scraped labels are rewritten and federation silently loses
+//! the upstream identity it exists to preserve. And a
+//! federation job's `match[]` parameters decide what is pulled
+//! across: a catch-all matcher (`{__name__=~".+"}`, `.*`, an
+//! empty selector) re-exports every series on the target
+//! instead of the narrow, recording-rule-shaped aggregates
+//! federation is meant to carry, so catch-all matchers are
+//! findings; a matcher narrowed by an exact label equality or
+//! a specific metric name is compliant.
 
 /// One `scrape_config` job, reduced to the fields the rules read.
 /// `None` for a limit means the field is absent from the config,
@@ -31,6 +44,11 @@ pub struct ScrapeConfig {
     /// `"1m"`, `"1m30s"`; parsed by [`parse_duration`].
     pub scrape_interval: Option<String>,
     pub scrape_timeout: Option<String>,
+    /// The job's `metrics_path`; `/federate` marks a federation
+    /// job regardless of its name.
+    pub metrics_path: Option<String>,
+    /// The job's federation `params.match[]` values, as written.
+    pub match_patterns: Vec<String>,
 }
 
 /// Prometheus's default `scrape_interval` when a job omits it.
@@ -43,6 +61,8 @@ pub enum LintRule {
     MissingBodySizeLimit,
     MissingLabelValueLengthLimit,
     HonorLabelsOutsideFederation,
+    FederationMissingHonorLabels,
+    FederationCatchAllMatch,
     ScrapeTimeoutExceedsInterval,
     InvalidDuration,
 }
@@ -67,7 +87,9 @@ pub fn parse_duration(text: &str) -> Result<u64, String> {
     let mut total_ms: u64 = 0;
     let mut rest = text;
     while !rest.is_empty() {
-        let digit_len = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        let digit_len = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
         if digit_len == 0 {
             return Err(format!("duration {text:?} has a unit with no magnitude"));
         }
@@ -119,6 +141,57 @@ fn limit_is_set(limit: Option<u64>) -> bool {
     matches!(limit, Some(v) if v > 0)
 }
 
+/// Whether a job is a federation job: it scrapes a `/federate`
+/// endpoint (by `metrics_path`) or is named for federation.
+/// Pushgateway jobs are not federation jobs — they honour
+/// labels for a different reason and take no `match[]`.
+pub fn is_federation_job(cfg: &ScrapeConfig) -> bool {
+    if let Some(path) = &cfg.metrics_path {
+        if path.trim_end_matches('/') == "/federate" {
+            return true;
+        }
+    }
+    let name = cfg.job_name.to_ascii_lowercase();
+    name.contains("federation") || name.contains("federate")
+}
+
+/// Whether one `match[]` value selects (nearly) everything on
+/// the target instead of a narrowed series set. A value is a
+/// catch-all when it is a bare wildcard regex (`.*`, `.+`), an
+/// empty selector (`{}`, ``), or a selector whose matchers are
+/// all full-match regexes on `__name__` with no exact label
+/// equality narrowing the set.
+pub fn is_catch_all_match(pattern: &str) -> bool {
+    let pattern = pattern.trim();
+    if pattern.is_empty() || pattern == ".*" || pattern == ".+" || pattern == "{}" {
+        return true;
+    }
+    let inner = pattern
+        .strip_prefix('{')
+        .and_then(|p| p.strip_suffix('}'))
+        .unwrap_or(pattern);
+    let mut saw_matcher = false;
+    for matcher in inner.split(',') {
+        let matcher = matcher.trim();
+        if matcher.is_empty() {
+            continue;
+        }
+        saw_matcher = true;
+        // An exact equality on any label narrows the set.
+        if matcher.contains("=\"") && !matcher.contains("=~") && !matcher.contains("!=") {
+            return false;
+        }
+        let is_full_regex = (matcher.contains("=~\".*\"") || matcher.contains("=~\".+\""))
+            && matcher.contains("__name__");
+        if !is_full_regex {
+            // A matcher naming a specific metric or a narrower
+            // regex is a deliberate selection, not a catch-all.
+            return false;
+        }
+    }
+    saw_matcher
+}
+
 /// Lint one scrape_config; returns every finding, in rule order.
 pub fn lint_scrape_config(cfg: &ScrapeConfig) -> Vec<LintFinding> {
     let mut findings = Vec::new();
@@ -134,8 +207,7 @@ pub fn lint_scrape_config(cfg: &ScrapeConfig) -> Vec<LintFinding> {
         if !limit_is_set(cfg.sample_limit) {
             push(
                 LintRule::MissingSampleLimit,
-                "production job sets no explicit sample_limit (absent or 0 = no limit)"
-                    .to_string(),
+                "production job sets no explicit sample_limit (absent or 0 = no limit)".to_string(),
             );
         }
         if !limit_is_set(cfg.body_size_limit) {
@@ -161,6 +233,26 @@ pub fn lint_scrape_config(cfg: &ScrapeConfig) -> Vec<LintFinding> {
         );
     }
 
+    if is_federation_job(cfg) {
+        if !cfg.honor_labels {
+            push(
+                LintRule::FederationMissingHonorLabels,
+                "federation job does not set honor_labels: true, so scraped                  labels are rewritten instead of honoured"
+                    .to_string(),
+            );
+        }
+        for pattern in &cfg.match_patterns {
+            if is_catch_all_match(pattern) {
+                push(
+                    LintRule::FederationCatchAllMatch,
+                    format!(
+                        "federation match[] {pattern:?} is a catch-all; narrow it                          to recording-rule aggregates or specific series"
+                    ),
+                );
+            }
+        }
+    }
+
     // scrape_timeout defaults to scrape_interval in Prometheus, so
     // only an explicit timeout can violate the bound; the interval
     // it is compared against defaults to 60s.
@@ -174,9 +266,7 @@ pub fn lint_scrape_config(cfg: &ScrapeConfig) -> Vec<LintFinding> {
                 if t > i {
                     push(
                         LintRule::ScrapeTimeoutExceedsInterval,
-                        format!(
-                            "scrape_timeout {timeout} exceeds scrape_interval {interval_text}"
-                        ),
+                        format!("scrape_timeout {timeout} exceeds scrape_interval {interval_text}"),
                     );
                 }
             }

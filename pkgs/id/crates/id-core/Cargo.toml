@@ -133,6 +133,9 @@ unused_qualifications = "warn"
 # unused_imports = "deny"
 
 [lints.clippy]
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = 0 }
 # Enable standard lint groups
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }

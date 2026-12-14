@@ -8,14 +8,14 @@ the entry states what changed (unit / package / config), where (host,
 user, path), why, the issue link, when, and a verification probe that
 proves the fix is live.
 
-This CLI provides the record schema, fail-closed validation, and a
-Home Manager switch wrapper that records before applying. The pre-switch
-gate, reapply/rectify, post-switch probe closure and the three-cycle
-escalation sequence after U2 (#18338) lands its rebuild/switch engine;
-they are NOT implemented here and this module never pretends to run them.
+This CLI provides record validation, a record-before-apply wrapper and a
+conservative production guard that holds for open local overrides. It does
+not execute probes or prove absorption/reapply. Cooperative apply/switch
+locking uses the fixed root-owned inode /run/fleet-overrides/activation.lock;
+manifest integration and lifecycle automation remain follow-up work.
 
-Form (picked by this slice, per section 3.2's delegation to U4): one
-small JSON file per override under `nixos/overrides/`, named
+Form: one small JSON file per override in the persistent live directory
+`/home/user/.local/state/fleet/overrides`, named
 `<timestamp>-<slug>.json`. A single ledger file was rejected: concurrent
 applies from two hosts would rewrite the same file, and a malformed entry
 must not be able to hide inside an otherwise-parseable document.
@@ -43,6 +43,8 @@ CLI:
       Load the whole ledger fail-closed; print the entry count.
   override_ledger.py list --ledger-dir PATH [--open-only]
       Load fail-closed and print entries as JSON lines.
+  override_ledger.py guard --ledger-dir PATH --host HOST --user USER
+      Unprivileged, read-only conservative hold for open local records.
 
 Exit codes: 0 ok, 1 ledger/validation failure, 2 usage error (argparse).
 """
@@ -50,15 +52,24 @@ Exit codes: 0 ok, 1 ledger/validation failure, 2 usage error (argparse).
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
+import grp
 import json
+import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 
-DEFAULT_LEDGER_DIR = pathlib.Path("nixos/overrides")
+# Shared with amd-agent-rebuild.nix; never resolve relative to a checkout or
+# root's HOME. Deployment deliberately does not create an empty ledger.
+DEFAULT_LEDGER_DIR = pathlib.Path("/home/user/.local/state/fleet/overrides")
+DEFAULT_LOCK_PATH = pathlib.Path("/run/fleet-overrides/activation.lock")
 
 CHANGED_KINDS = ("unit", "package", "config")
 PROBE_KINDS = ("version", "file-hash", "behaviour")
@@ -120,6 +131,8 @@ def validate_record(record: object) -> dict:
 
     for field in ("host", "user", "path", "reason"):
         _require_str(record, field)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", record["host"]):
+        raise LedgerError("host must be a hostname, not a path")
 
     issue = _require_str(record, "issue")
     if not (_ISSUE_RE.match(issue) or _ISSUE_URL_RE.match(issue)):
@@ -162,22 +175,77 @@ def validate_record(record: object) -> dict:
 
 def entry_filename(record: dict) -> str:
     """Deterministic entry filename for a validated record."""
-    stamp = record["timestamp"].replace(":", "").replace("+00:00", "Z")
+    stamp = datetime.fromisoformat(
+        record["timestamp"].replace("Z", "+00:00")
+    ).isoformat()
+    stamp = stamp.replace(":", "").replace("+0000", "Z")
     slug = _SLUG_RE.sub("-", record["changed"]["name"].lower()).strip("-")
     return f"{stamp}-{record['host']}-{slug}.json"
 
 
-def append_record(ledger_dir: pathlib.Path, record: object) -> pathlib.Path:
-    """Validate, then append `record` as a new entry file. Never overwrites."""
+def append_record(
+    ledger_dir: pathlib.Path,
+    record: object,
+    *,
+    _before_publish=None,
+    _link=os.link,
+    _fsync=os.fsync,
+) -> pathlib.Path:
+    """Validate and atomically publish a complete new entry without replace.
+
+    A unique same-directory temporary is fully written and fsynced first.
+    `link(2)` publishes it atomically and fails with EEXIST instead of
+    replacing a competing writer's entry. A directory fsync is required
+    before reporting durable success; unsupported/failed fsync raises.
+    Private hooks are deterministic test seams, not CLI options.
+    """
     validate_record(record)
     ledger_dir.mkdir(parents=True, exist_ok=True)
     target = ledger_dir / entry_filename(record)
-    if target.exists():
-        raise LedgerError(f"ledger entry already exists: {target.name}")
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
-    tmp.rename(target)
-    return target
+    payload = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=ledger_dir
+    )
+    temp_path = pathlib.Path(temp_name)
+    published = False
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            _fsync(stream.fileno())
+        if _before_publish is not None:
+            _before_publish(temp_path, target)
+        try:
+            _link(temp_path, target)
+        except FileExistsError as exc:
+            raise LedgerError(f"ledger entry already exists: {target.name}") from exc
+        published = True
+        try:
+            dir_fd = os.open(ledger_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                _fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError as exc:
+            raise LedgerError(
+                f"entry published at {target}, but directory durability could not be confirmed: {exc}"
+            ) from exc
+        return target
+    except LedgerError:
+        raise
+    except OSError as exc:
+        stage = "after publication" if published else "before publication"
+        raise LedgerError(
+            f"could not publish ledger entry {target.name} ({stage}): {exc}"
+        ) from exc
+    finally:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            # The unique owned temporary may remain, but is never parsed as an entry.
+            pass
 
 
 def load_ledger(ledger_dir: pathlib.Path) -> list[dict]:
@@ -185,10 +253,17 @@ def load_ledger(ledger_dir: pathlib.Path) -> list[dict]:
     if not ledger_dir.is_dir():
         raise LedgerError(f"ledger directory does not exist: {ledger_dir}")
     records = []
-    for path in sorted(ledger_dir.glob("*.json")):
+    try:
+        # glob can suppress scandir errors; an unreadable ledger is not empty.
+        paths = sorted(
+            path for path in ledger_dir.iterdir() if path.name.endswith(".json")
+        )
+    except OSError as exc:
+        raise LedgerError(f"cannot enumerate ledger {ledger_dir}: {exc}") from exc
+    for path in paths:
         try:
-            record = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError) as exc:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise LedgerError(f"unparseable ledger entry {path.name}: {exc}") from exc
         try:
             validate_record(record)
@@ -198,10 +273,103 @@ def load_ledger(ledger_dir: pathlib.Path) -> list[dict]:
     return records
 
 
+def conservative_guard(ledger_dir: pathlib.Path, host: str, user: str) -> None:
+    """Hold forward activation for every open local override; never run probes.
+
+    No production manifest yet proves absorption or safe reapply. Validate the
+    entire directory before scope filtering, including foreign records.
+    """
+    records = load_ledger(ledger_dir)
+    pending = [
+        record
+        for record in records
+        if record["host"] == host
+        and record["user"] == user
+        and record.get("status", "open") == "open"
+    ]
+    if pending:
+        report = "; ".join(
+            f"{record['changed']['name']} ({record['issue']})" for record in pending
+        )
+        raise LedgerError(f"conservative override hold for {host}/{user}: {report}")
+
+
+@contextlib.contextmanager
+def activation_lock(lock_path: pathlib.Path = DEFAULT_LOCK_PATH, *, owner=None):
+    """Existing stable inode only: no create, truncate, unlink or fallback.
+
+    Production identity is root:users and a root:root 0755 parent. `owner`
+    is an explicit in-process fixture seam, never a CLI/environment option.
+    """
+    fd = None
+    try:
+        uid, gid = owner if owner is not None else (0, grp.getgrnam("users").gr_gid)
+        parent_gid = owner[1] if owner is not None else 0
+        parent = lock_path.parent.lstat()
+        if not (
+            stat.S_ISDIR(parent.st_mode)
+            and parent.st_uid == uid
+            and parent.st_gid == parent_gid
+            and stat.S_IMODE(parent.st_mode) == 0o755
+        ):
+            raise LedgerError(
+                "unsafe activation lock parent; expected trusted 0755 directory"
+            )
+        fd = os.open(
+            lock_path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        )
+        info = os.fstat(fd)
+        if not (
+            stat.S_ISREG(info.st_mode)
+            and info.st_uid == uid
+            and info.st_gid == gid
+            and stat.S_IMODE(info.st_mode) == 0o660
+            and info.st_nlink == 1
+        ):
+            raise LedgerError(
+                "malformed activation lock; expected stable root:users 0660 regular file"
+            )
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise LedgerError(
+                "activation lock busy; apply/rebuild already running"
+            ) from exc
+    except (OSError, KeyError) as exc:
+        if fd is not None:
+            os.close(fd)
+        raise LedgerError(f"activation lock unavailable: {lock_path}: {exc}") from exc
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        raise
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
 def apply_with_home_manager(
     ledger_dir: pathlib.Path,
     record: object,
     switch_args: list[str],
+    *,
+    lock_factory=None,
+) -> tuple[pathlib.Path, int]:
+    # CLI parsing finishes before this point. Validation, publication and the
+    # foreground HM process all run under the same lock as the system wrapper.
+    with (lock_factory or activation_lock)() as lock_fd:
+        return _apply_with_home_manager_locked(
+            ledger_dir, record, switch_args, lock_fd=lock_fd
+        )
+
+
+def _apply_with_home_manager_locked(
+    ledger_dir: pathlib.Path,
+    record: object,
+    switch_args: list[str],
+    *,
+    lock_fd: int | None,
 ) -> tuple[pathlib.Path, int]:
     """Record first so a partial or uncertain switch cannot go untracked.
 
@@ -212,6 +380,10 @@ def apply_with_home_manager(
     if not switch_args or switch_args[0] != "switch":
         raise LedgerError("apply requires a Home Manager 'switch' command")
     validate_record(record)
+    if record.get("status", "open") != "open":
+        raise LedgerError(
+            "apply requires an open record; closed overrides cannot protect activation"
+        )
     if ledger_dir.exists():
         load_ledger(ledger_dir)
     executable = shutil.which("home-manager")
@@ -221,7 +393,12 @@ def apply_with_home_manager(
         )
     written = append_record(ledger_dir, record)
     try:
-        result = subprocess.run([executable, *switch_args], check=False)
+        # Retain the same open description in foreground HM as well, so a
+        # killed recorder cannot unlock while its HM child is still applying.
+        inherited_lock = {"pass_fds": (lock_fd,)} if lock_fd is not None else {}
+        result = subprocess.run(
+            [executable, *switch_args], check=False, **inherited_lock
+        )
     except OSError as exc:
         raise LedgerError(
             f"could not start Home Manager switch; record retained at {written}: {exc}"
@@ -253,7 +430,9 @@ def main(argv: list[str] | None = None) -> int:
     p_record.add_argument("--record", required=True, help="JSON file, or - for stdin")
 
     p_apply = sub.add_parser(
-        "apply", help="record an override, then run Home Manager switch"
+        "apply",
+        help="record an override, then run Home Manager switch",
+        allow_abbrev=False,
     )
     p_apply.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
     p_apply.add_argument(
@@ -269,11 +448,31 @@ def main(argv: list[str] | None = None) -> int:
     p_list.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
     p_list.add_argument("--open-only", action="store_true")
 
+    p_guard = sub.add_parser(
+        "guard",
+        help="hold for open local overrides; never run probes",
+        allow_abbrev=False,
+    )
+    p_guard.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
+    p_guard.add_argument("--host", required=True)
+    p_guard.add_argument("--user", required=True)
+
     args = parser.parse_args(parse_argv)
     if args.command == "apply":
         args.switch_args = switch_args
     try:
-        if args.command == "record":
+        if args.command == "guard":
+            if os.geteuid() == 0:
+                raise LedgerError(
+                    "guard must run as the unprivileged ledger user, never root"
+                )
+            if not args.host.strip() or not args.user.strip():
+                raise LedgerError("guard host and user must be non-empty")
+            conservative_guard(args.ledger_dir, args.host, args.user)
+            print(
+                f"override ledger clear for {args.host}/{args.user}: {args.ledger_dir}"
+            )
+        elif args.command == "record":
             raw = (
                 sys.stdin.read()
                 if args.record == "-"

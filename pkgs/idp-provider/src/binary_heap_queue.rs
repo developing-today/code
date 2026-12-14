@@ -141,8 +141,7 @@ impl SchedulerQueue {
 /// Drain `values` through a `BinaryHeap<Reverse<i64>>` min-heap,
 /// yielding them in ascending order.
 pub fn drain_min_first(values: &[i64]) -> Vec<i64> {
-    let mut heap: BinaryHeap<Reverse<i64>> =
-        values.iter().map(|&v| Reverse(v)).collect();
+    let mut heap: BinaryHeap<Reverse<i64>> = values.iter().map(|&v| Reverse(v)).collect();
     let mut out = Vec::with_capacity(heap.len());
     while let Some(Reverse(v)) = heap.pop() {
         out.push(v);

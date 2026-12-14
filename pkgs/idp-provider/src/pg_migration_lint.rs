@@ -83,7 +83,12 @@ fn strip_comments(sql: &str) -> String {
 fn statements(sql: &str) -> Vec<String> {
     strip_comments(sql)
         .split(';')
-        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ").to_uppercase())
+        .map(|s| {
+            s.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_uppercase()
+        })
         .filter(|s| !s.is_empty())
         .collect()
 }
@@ -187,7 +192,12 @@ pub fn lint_migration(sql: &str) -> Vec<MigrationFinding> {
                 || (stmt.contains("ADD CONSTRAINT") && stmt.contains(" REFERENCES"));
             let not_valid = stmt.contains("NOT VALID");
             if adds_check && !not_valid {
-                push(&mut findings, MigrationRule::CheckWithoutNotValid, idx, stmt);
+                push(
+                    &mut findings,
+                    MigrationRule::CheckWithoutNotValid,
+                    idx,
+                    stmt,
+                );
             }
             if adds_fk && !not_valid {
                 push(

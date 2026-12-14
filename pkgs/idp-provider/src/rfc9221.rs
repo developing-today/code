@@ -234,11 +234,7 @@ impl DatagramSendQueue {
     /// `cwnd_available`. Expired datagrams are dropped first, so a
     /// saturated window converts waiting datagrams into drops, not
     /// into late sends. Returns the payload and its frame length.
-    pub fn next_sendable(
-        &mut self,
-        now: u64,
-        cwnd_available: usize,
-    ) -> Option<(Vec<u8>, usize)> {
+    pub fn next_sendable(&mut self, now: u64, cwnd_available: usize) -> Option<(Vec<u8>, usize)> {
         self.purge_expired(now);
         let front = self.queue.front()?;
         if front.frame_len > cwnd_available {

@@ -57,7 +57,7 @@
 ## 4. Checkpoint intervals and bounds
 
 - Every replica emits a checkpoint after every **K** agreed sequence
-  numbers (the checkpoint interval). A checkpoint becomes *stable* when
+  numbers (the checkpoint interval). A checkpoint becomes _stable_ when
   **2f + 1** signed checkpoint messages for the same sequence number and
   state digest agree; the stable checkpoint is the proof a lagging or
   recovering replica may trust for state transfer.

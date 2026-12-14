@@ -28,7 +28,11 @@ use std::io::{self, IoSlice, Write};
 pub enum PushError {
     /// The ring is at capacity; the producer must drain first.
     /// Nothing is written on this error (no partial pushes).
-    Full { capacity: usize, len: usize, offered: usize },
+    Full {
+        capacity: usize,
+        len: usize,
+        offered: usize,
+    },
 }
 
 /// Cumulative cost counters for one ring buffer.

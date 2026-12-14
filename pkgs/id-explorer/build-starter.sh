@@ -24,7 +24,7 @@ cp graph/{index.html,graph.css} "$dest/graph/"
 node_modules/.bin/esbuild graph/pack.mjs --bundle --format=esm --outfile="$dest/graph/pack.mjs"
 node_modules/.bin/esbuild graph/app.mjs --bundle --format=esm --outfile="$dest/graph/app.mjs"
 mkdir -p "$dest/store"
-cp store/{index.html,store.mjs,showcase.mjs,account.mjs,device-id.mjs,google.mjs,store.css,publish.mjs,publish.css} "$dest/store/"
+cp store/{index.html,store.mjs,showcase.mjs,account.mjs,device-id.mjs,google.mjs,google-android.png,store.css,publish.mjs,publish.css} "$dest/store/"
 cp "$dest/runtime.mjs" "$dest/store/"
 # Regenerate on every release so new app manifests cannot silently disappear.
 python3 catalog.py --write

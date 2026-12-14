@@ -8,7 +8,7 @@
 //! reserved set, reserved/fragment expansion passes it through.
 
 use idp_provider::uri_template_policy::{
-    audit, expand, required_level, Operator, ParseError, Violation,
+    Operator, ParseError, Violation, audit, expand, required_level,
 };
 
 #[test]
@@ -57,12 +57,24 @@ fn reserved_characters_in_untrusted_values_are_escaped_by_safe_operators() {
     // An attacker-shaped path parameter: it tries to grow a
     // path segment, start a query and start a fragment.
     let hostile = [("id", "a/b?x=1#frag")];
-    assert_eq!(expand("/users/{id}", &hostile).unwrap(), "/users/a%2Fb%3Fx%3D1%23frag");
-    assert_eq!(expand("/users{/id}", &hostile).unwrap(), "/users/a%2Fb%3Fx%3D1%23frag");
+    assert_eq!(
+        expand("/users/{id}", &hostile).unwrap(),
+        "/users/a%2Fb%3Fx%3D1%23frag"
+    );
+    assert_eq!(
+        expand("/users{/id}", &hostile).unwrap(),
+        "/users/a%2Fb%3Fx%3D1%23frag"
+    );
     // Reserved expansion passes the same value through raw —
     // the exact failure the policy exists to forbid.
-    assert_eq!(expand("/users/{+id}", &hostile).unwrap(), "/users/a/b?x=1#frag");
-    assert_eq!(expand("/users{#id}", &hostile).unwrap(), "/users#a/b?x=1#frag");
+    assert_eq!(
+        expand("/users/{+id}", &hostile).unwrap(),
+        "/users/a/b?x=1#frag"
+    );
+    assert_eq!(
+        expand("/users{#id}", &hostile).unwrap(),
+        "/users#a/b?x=1#frag"
+    );
 }
 
 #[test]
@@ -101,12 +113,18 @@ fn audit_requires_an_explicit_correct_level_declaration() {
     // Declared below the level actually relied on.
     assert_eq!(
         audit("/search{?q,page}", Some(1), &[]),
-        vec![Violation::LevelMismatch { declared: 1, required: 3 }]
+        vec![Violation::LevelMismatch {
+            declared: 1,
+            required: 3
+        }]
     );
     // Declared above it is still a wrong declaration.
     assert_eq!(
         audit("/users/{id}", Some(3), &["id"]),
-        vec![Violation::LevelMismatch { declared: 3, required: 1 }]
+        vec![Violation::LevelMismatch {
+            declared: 3,
+            required: 1
+        }]
     );
     // Exact declarations pass.
     assert!(audit("/search{?q,page}", Some(3), &[]).is_empty());

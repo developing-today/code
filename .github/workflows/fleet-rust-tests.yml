@@ -33,6 +33,9 @@ concurrency:
   group: fleet-rust-tests-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   fleet-rust-tests:
     name: "basic: fleet Rust workspace tests"

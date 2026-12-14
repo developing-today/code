@@ -353,3 +353,30 @@ expect Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 2, y
 
 expect Grid.obstacle_distance({ columns: 256, rows: 1 }, { x: 0, y: 0 }, { x: 255, y: 0 }, Grid.Edges.Stop, [], 257) == Ok(255) and
     Grid.obstacle_distance({ columns: 257, rows: 1 }, { x: 0, y: 0 }, { x: 255, y: 0 }, Grid.Edges.Stop, [], 257) == Err(OverCellBudget)
+
+
+route_result = |route, distance, x, y| match route {
+    Ok(found) => found.distance == distance and found.next.x == x and found.next.y == y
+    Err(_) => Bool.False
+}
+
+expect route_result(Grid.obstacle_route({ columns: 3, rows: 3 }, { x: 0, y: 1 }, { x: 2, y: 1 }, Grid.Edges.Stop, [{ x: 1, y: 1 }], 9), 4, 0, 0)
+
+expect route_result(Grid.obstacle_route({ columns: 3, rows: 3 }, { x: 0, y: 1 }, { x: 2, y: 1 }, Grid.Edges.Stop, [{ x: 1, y: 1 }, { x: 0, y: 0 }], 9), 4, 0, 2)
+
+expect route_result(Grid.obstacle_route({ columns: 6, rows: 1 }, { x: 0, y: 0 }, { x: 3, y: 0 }, Grid.Edges.Wrap, [], 6), 3, 1, 0) and
+    route_result(Grid.obstacle_route({ columns: 6, rows: 1 }, { x: 0, y: 0 }, { x: 5, y: 0 }, Grid.Edges.Wrap, [], 6), 1, 5, 0)
+
+expect route_result(Grid.obstacle_route({ columns: 3, rows: 1 }, { x: 1, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [], 3), 0, 1, 0)
+
+expect {
+    no_route = match Grid.obstacle_route({ columns: 3, rows: 1 }, { x: 0, y: 0 }, { x: 2, y: 0 }, Grid.Edges.Stop, [{ x: 1, y: 0 }], 3) {
+        Err(NoPath) => Bool.True
+        _ => Bool.False
+    }
+    budget_refused = match Grid.obstacle_route({ columns: 3, rows: 1 }, { x: 0, y: 0 }, { x: 2, y: 0 }, Grid.Edges.Stop, [], 2) {
+        Err(OverCellBudget) => Bool.True
+        _ => Bool.False
+    }
+    no_route and budget_refused
+}
