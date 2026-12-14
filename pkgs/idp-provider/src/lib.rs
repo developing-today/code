@@ -82,7 +82,8 @@ pub mod deprecation;
 pub mod doors;
 pub mod dra_claims;
 pub mod endpoint_routing;
-pub mod ephemeral_rbac_lint;
+pub mod ephemeral_rbac_lint;pub mod etp_local_lint;
+
 pub mod factors;pub mod ffdhe_lint;
 
 pub mod flow;
@@ -102,7 +103,8 @@ pub mod nd_validator;
 pub mod negotiation_audit;
 pub mod openmetrics;
 pub mod otel_batch;
-pub mod owner_ref_lint;
+pub mod owner_ref_lint;pub mod otel_filter_lint;
+
 pub mod passkeys;
 pub mod paxos_faults;
 pub mod pg_migration_lint;
@@ -116,7 +118,8 @@ pub mod rack_tlp;
 pub mod ratelimit;
 pub mod registry;pub mod rollout_lint;
 
-pub mod revocation_policy;
+pub mod revocation_policy;pub mod redirect_policy_lint;
+
 pub mod rfc7523;
 pub mod rfc8693;
 pub mod rfc8701;
@@ -130,7 +133,8 @@ pub mod session;
 pub mod signing;
 pub mod stepup;
 pub mod storageclass_lint;
-pub mod traffic_distribution;
+pub mod traffic_distribution;pub mod time_source_lint;
+
 pub mod upstream;
 pub mod uri_template_policy;
 pub mod vap_lint;
