@@ -82,7 +82,8 @@ pub mod doors;
 pub mod dra_claims;
 pub mod endpoint_routing;
 pub mod ephemeral_rbac_lint;
-pub mod factors;
+pub mod factors;pub mod ffdhe_lint;
+
 pub mod flow;
 pub mod heap_queue;
 pub mod histogram_rule_lint;
