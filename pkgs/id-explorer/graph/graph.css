@@ -441,3 +441,18 @@ summary {
     padding: 1.5rem 0.75rem;
   }
 }
+
+.graph-account {
+  display: flex;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 0.9rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.graph-account a {
+  margin-left: auto;
+  color: var(--green);
+  font-weight: 700;
+}
