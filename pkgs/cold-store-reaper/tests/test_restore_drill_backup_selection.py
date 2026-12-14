@@ -72,6 +72,16 @@ class RestoreDrillBackupSelection(unittest.TestCase):
                 self.assertEqual(selected, MANIFEST, result.stdout + result.stderr)
                 self.assertIn(f"DRILL PASS: d1 backup {MANIFEST}", result.stdout)
 
+    def test_cli_listing_columns_preserve_exact_manifest_name(self):
+        result, selected = self.run_drill(
+            [
+                "2026-12-14T12:00:01Z  d1  12.0 MB  "
+                "d1-20261214T120001Z-fleet-platform.db.gz  (gateway-id)",
+                f"2026-12-14T12:00:00Z  d1  1.0 MB  {MANIFEST}  (manifest-id)",
+            ]
+        )
+        self.assertEqual(selected, MANIFEST, result.stdout + result.stderr)
+
     def test_no_manifest_does_not_download_another_database(self):
         for names in ([], ["d1-20261214T120001Z-fleet-platform.db.gz"]):
             with self.subTest(names=names):
