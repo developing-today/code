@@ -15,7 +15,7 @@ use std::{
 
 use crate::blob_gate::RefreshingWorlds;
 use anyhow::{Context, Result};
-use futures_util::StreamExt;
+use futures_lite::StreamExt;
 use id_events::world_access::WorldAccess;
 use iroh_blobs::{
     Hash,

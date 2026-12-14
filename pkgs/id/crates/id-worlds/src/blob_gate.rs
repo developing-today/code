@@ -230,7 +230,7 @@ impl RefreshingWorlds {
     /// returned fold remains unchanged even if the live gate refreshes later.
     #[must_use]
     pub fn snapshot(&self) -> Option<Arc<FoldedWorlds>> {
-        self.inner.read().ok().map(Arc::clone)
+        self.inner.read().ok().map(|folded| Arc::clone(&folded))
     }
 
     /// Replaces the folded worlds every later decision reads.
