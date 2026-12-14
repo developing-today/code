@@ -1,6 +1,6 @@
 import {avatarPicker,presetGallery} from "./portrait-editor.mjs";
 import {formatIdLink} from "./id-links.mjs";
-import {avatarSide,colorCSS,colorPolicy,defaultAlias,displayName,drawAvatar,personID,pickedColor,policyKey,savePolicy,shortID,trueColor,validAbout,validName} from "../player/club/identity.mjs";
+import {avatarSide,colorCSS,colorPolicy,defaultAlias,displayName,drawAvatar,personID,pickedColor,policyKey,quickHues,savePolicy,shortID,trueColor,validAbout,validName} from "../player/club/identity.mjs";
 import {conversationURL} from "./discussion.mjs";
 import {hasOverride} from "./target.mjs";
 
@@ -307,9 +307,14 @@ export async function inspectPerson(id,expected,mount=null){
     field.append(input);
     editor.append(field,el("small",own?"Other people see this name. Clear it to use your generated name.":
       "Only you see this nickname. Leave it blank to follow changes to their public name."));
+    const swatches=el("div",null,"id-quick-hues");
     const reset=el("input"),slider=el("input"),sample=el("i",null,"id-swatch");
     function showChoice(){
       slider.disabled=reset.checked;
+      for(const option of swatches.children){
+        option.setAttribute("aria-pressed",String(!reset.checked && option.value===slider.value));
+        paint(option,Number(option.value));
+      }
       sample.parentNode.lastChild.textContent=reset.checked?"True color":"Hue "+slider.value+"°";
       paint(sample,reset.checked?trueColor(id)%360:Number(slider.value));
       const value=pickedColor(id,reset.checked?null:Number(slider.value),policy.strict);
@@ -333,8 +338,18 @@ export async function inspectPerson(id,expected,mount=null){
       const choice=el("div",null,"id-color-line");choice.append(sample,el("span"));
       slider.type="range";slider.min=0;slider.max=359;slider.value=row.hue??trueColor(id)%360;
       slider.setAttribute("aria-label","Choose my hue");
+      for(const h of quickHues){
+        const option=button("",()=>{
+          if(reset.disabled)return;
+          slider.value=h;reset.checked=false;showChoice();
+        });
+        option.value=String(h);
+        option.setAttribute("aria-label","Choose hue "+h+" degrees");
+        option.title=h+"°";
+        swatches.append(option);
+      }
       slider.oninput=reset.onchange=showChoice;showChoice();
-      editor.append(auto,choice,slider);
+      editor.append(auto,choice,swatches,slider);
     }
     const save=button(own?"Save public profile":"Save nickname",async()=>{
       const value=input.value.normalize("NFC").trim();

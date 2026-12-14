@@ -1,7 +1,7 @@
 import {collab, getVersion, sendableSteps} from "prosemirror-collab";
 import {EditorState, Selection} from "prosemirror-state";
 import {Decoration, DecorationSet, EditorView} from "prosemirror-view";
-import {colorCSS, colorPolicy, displayName, pickedColor} from "../player/club/identity.mjs";
+import {colorCSS, colorPolicy, cursorHues, displayName} from "../player/club/identity.mjs";
 import {lookupPeople} from "../community/people.mjs";
 import {schema, validateDoc} from "./schema.mjs";
 import {mapSelection, MAX_STEP_BYTES, outbound, receive, sizeOf} from "./collaboration.mjs";
@@ -12,6 +12,9 @@ function remoteCursors(state, peers, people, confirmed) {
   if (!peers.length) return DecorationSet.empty;
   const decorations = [];
   const {strict, palette} = colorPolicy();
+  const hues = cursorHues(peers.filter(p=>p.id).map(({id})=>({
+    id,hue:people.find(row=>row.id===id)?.hue,
+  })),strict);
   const local = sendableSteps(state)?.steps || [];
   for (const peer of peers) {
     if (!peer.id) continue;
@@ -20,7 +23,7 @@ function remoteCursors(state, peers, people, confirmed) {
     const {anchor, head} = selection;
     const person = people.find(row => row.id === peer.id);
     const name = displayName(peer.id, person?.alias, person?.pet);
-    const tint = colorCSS(pickedColor(peer.id, person?.hue, strict), palette);
+    const tint = colorCSS(hues.get(peer.id), palette);
     if (anchor !== head) decorations.push(Decoration.inline(Math.min(head, anchor), Math.max(head, anchor),
       {class:"page-peer-range"}));
     decorations.push(Decoration.widget(head, () => {

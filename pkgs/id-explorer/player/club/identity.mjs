@@ -42,6 +42,33 @@ export function colorCSS(h,palette){
   return "hsl("+h+" "+s+"% "+(l+lift)+"%)";
 }
 
+// Quick choices span the wheel. They are an editing aid, not a guarantee
+// of perceptual separation. The picker also supports every integer hue.
+export const quickHues = Object.freeze([0,30,54,88,128,160,185,207,237,267,295,329]);
+
+// Coordinate only the live cursor flags. Never change the profile, swatch or
+// strict mode. Use ID order so packet arrival order cannot settle a collision.
+export function cursorHues(rows,strict=false){
+  const result=new Map(), used=new Set();
+  const distance=(a,b)=>Math.min(Math.abs(a-b),360-Math.abs(a-b));
+  const sorted=[...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  for(const {id,hue} of sorted){
+    if(result.has(id))continue;
+    const preferred=pickedColor(id,hue,strict);
+    if(strict || used.size===quickHues.length){result.set(id,preferred);continue;}
+    const free=quickHues.filter(h=>!used.has(h));
+    let next=free.reduce((a,b)=>distance(preferred,b)<distance(preferred,a)?b:a);
+    // When two people chose the same shade, prefer the widest remaining gap.
+    if(Array.from(used).some(h=>distance(h,preferred)<16)){
+      const room=h=>Math.min(...Array.from(used,k=>distance(k,h)));
+      next=free.reduce((a,b)=>room(b)>room(a)?b:a);
+    }
+    result.set(id,next);
+    used.add(next);
+  }
+  return result;
+}
+
 // Uploaded pictures are exactly 32×32 raw RGB pixels. The server accepts
 // no URLs, encoded files, metadata, HTML, CSS or scriptable image formats.
 export const avatarSide=32;

@@ -80,6 +80,8 @@ try{
   assert.equal(await page.locator(".id-preview canvas").evaluate(c=>c.width),9);
   await page.getByRole("button",{name:"Revert",exact:true}).tap();
   assert.equal(await page.locator(".id-preview canvas").evaluate(c=>c.width),32);
+  await page.getByLabel("Choose hue 267 degrees",{exact:true}).tap();
+  assert.equal(await page.getByLabel("Choose my hue").inputValue(),"267");
   await style.selectOption("pinned");
   await page.locator(".id-traits summary").tap();
   const base=page.locator('select[aria-label="Animal"]'),hat=page.locator('select[aria-label="Headwear"]');

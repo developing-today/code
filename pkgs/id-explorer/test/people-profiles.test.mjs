@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { avatarBits, colorCSS, defaultAlias, pickedColor, shortID, trueColor, validAvatar, validName } from "../player/club/identity.mjs";
+import { cursorHues, avatarBits, colorCSS, defaultAlias, pickedColor, shortID, trueColor, validAvatar, validName } from "../player/club/identity.mjs";
 import {encodePortrait, portraitFor} from "../community/portraits.mjs";
 import { peopleResponse } from "../src/people.mjs";
 import { catalogDb } from "./catalog-db.mjs";
@@ -36,6 +36,15 @@ test("oracle: over 1,600 different generated stems fit the profile field and pre
   }
   assert.ok(stems.size>=1600);
   assert.equal(defaultAlias(82),"Otter 82");
+});
+
+test("oracle: the first twelve coauthors have separate cursor hues even when their ID colors collide",()=>{
+  const rows=Array.from({length:12},(_,n)=>({id:"u-"+(n+1).toString(16).padStart(58,"0")+"000052",hue:82}));
+  const colors=cursorHues(rows);
+  assert.equal(new Set(colors.values()).size,12);
+  assert.deepEqual(colors,cursorHues([...rows].reverse()));
+  assert.deepEqual([...cursorHues(rows,true).values()],Array(12).fill(82));
+  assert.deepEqual(cursorHues([...rows,rows[0]]),colors);
 });
 
 function post(db,resolve,data){

@@ -516,3 +516,20 @@ i.id-swatch.id-avatar {
     }
   }
 }
+.id-inspector .id-quick-hues {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.id-inspector .id-quick-hues button {
+  padding: 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.25rem;
+  border: 1px solid transparent;
+}
+.id-inspector .id-quick-hues button[aria-pressed="true"]::after {
+  content: "✓";
+  color: #061522;
+  font-weight: 800;
+}
