@@ -134,6 +134,7 @@ pub mod quic_v2;
 pub mod quota_limitrange;
 pub mod rack_tlp;
 pub mod ratelimit;
+pub mod record_size_limit_lint;
 pub mod registry;
 pub mod rollout_lint;
 pub mod rustc_emit_verifier;
