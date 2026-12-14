@@ -8,6 +8,7 @@ possibly applied fix.
 Run with: python3 -I scripts/test_override_apply.py
 """
 
+import contextlib
 import importlib.util
 import json
 import pathlib
@@ -43,6 +44,15 @@ def valid_record() -> dict:
 
 
 class HomeManagerApplyTests(unittest.TestCase):
+    def setUp(self):
+        # These record/HM ordering tests isolate the lock. The real descriptor
+        # protocol and cross-process exclusion live in test_override_lock.py.
+        patcher = patch.object(
+            ledger, "activation_lock", side_effect=contextlib.nullcontext
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def write_record(self, root: pathlib.Path, record: dict) -> pathlib.Path:
         path = root / "record.json"
         path.write_text(json.dumps(record))

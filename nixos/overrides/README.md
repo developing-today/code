@@ -62,8 +62,38 @@ production manifest producer yet, so the guard does **not** infer absorption,
 reapply fixes, run probes or auto-close entries. Resolve/verify a fix and
 its ledger status deliberately; do not close records merely to force a switch.
 
-**Bounded protection, not a complete no-silent-revert guarantee:** apply and
-activation do not yet share a lock. A record/apply can race after the final
-check. Avoid concurrent override applies and rebuilds until shared locking
-lands. Complete manifest integration, proven absorption/reapply, post-switch
-probe closure, and three-cycle escalation remain U4 work with U2 (#18338).
+## Cooperative apply/activation lock
+
+New recorder and root-wrapper versions serialize on the **same existing inode**
+`/run/fleet-overrides/activation.lock`. Nix tmpfiles provisions a root:root
+0755 directory and root:users 0660 regular file, without cleanup/replacement
+rules. Users can open/lock the file but cannot replace it. Never delete,
+rotate or recreate an in-use lock. The lock file is not a ledger and does
+not initialize or migrate live override records. Deployment/enrollment is
+not performed by this change.
+
+The root wrapper validates the trusted directory, file and opened descriptor,
+opens read-only, and holds nonblocking exclusive flock across the entire gated
+rebuild, final ledger check, switch, health checks and any rollback. Apply
+opens the existing inode with no-follow/nonblocking flags and validates
+ownership, mode, type and link count; it holds exclusive flock from record
+validation through recording and foreground Home Manager completion or
+exception. Foreground Home Manager also inherits the locked descriptor so
+killing its recorder cannot unlock early; descendants retaining descriptors
+can conservatively prolong contention. Neither client creates a missing lock
+or falls back elsewhere.
+Missing, malformed, inaccessible or busy locks fail closed with a reason;
+retry later after a competing operation finishes. CLI parsing completes
+before lock side effects. Membership of `users` is required for apply.
+
+This closes the final-check/apply race **only for cooperating new clients**.
+Older recorders, direct Home Manager calls, administrative record edits and
+unrecorded changes do not take this lock. Explicit alternate ledger directories
+still use the production lock but are not examined by the production guard.
+Do not call the root rebuild wrapper from inside Home Manager apply: the
+nested acquisition fails promptly rather than deadlocking. The lock covers
+foreground command lifetimes, not detached work launched by Home Manager.
+This is serialization, not protection against a group member deliberately
+holding the lock indefinitely. Complete manifest integration, proven
+absorption/reapply, post-switch probe closure, and three-cycle escalation
+remain U4 work with U2 (#18338).
