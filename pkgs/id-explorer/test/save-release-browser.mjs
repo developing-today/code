@@ -25,8 +25,8 @@ async function open(context, build) {
   page.on("pageerror",err=>errors.push(err.message));
   const assets = {
     async fetch(req) {
-      if (req.url===new URL("../community/target.mjs",base).href) {
-        const target=build==="previous" ? join(previous,"../community/target.mjs") : "community/target.mjs";
+      for(const asset of ["community/target.mjs","community/portraits.mjs"]) if(req.url===new URL("../"+asset,base).href) {
+        const target=build==="previous" ? join(previous,"..",asset) : asset;
         return new Response(await readFile(target),{headers:{"Content-Type":"text/javascript"}});
       }
       assert.ok(req.url.startsWith(base),req.url);

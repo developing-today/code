@@ -249,9 +249,10 @@ public final class PlayerActivity extends Activity {
         String path = history.browserPath(player.getUrl());
         if (path == null) return;
         new AlertDialog.Builder(this).setTitle("Offline · Local saves")
-                .setItems(new String[]{"Open live in Launchpad", "Open in browser", "View settings"},
+                .setItems(new String[]{"Open live in Launchpad", "Open in browser", "View settings", "Appearance"},
                         (d, which) -> {
                             if (which == 2) viewer.settings();
+                            else if (which == 3) HostedActivity.open(this, HostedLinks.APPEARANCE);
                             else handoff(path, which == 0);
                         })
                 .setNegativeButton("Cancel", null).show();
@@ -266,7 +267,7 @@ public final class PlayerActivity extends Activity {
                 .setPositiveButton(inApp ? "Open live" : "Open page", (dialog, which) -> {
                     if (player == null || !path.equals(history.browserPath(player.getUrl()))) return;
                     if (inApp) HostedActivity.open(this, Catalog.ORIGIN + path);
-                    else HostedActivity.signed(this, Catalog.ORIGIN + path);
+                    else HostedActivity.externalBrowser(this, Catalog.ORIGIN + path);
                 }).show();
     }
 
@@ -302,6 +303,7 @@ public final class PlayerActivity extends Activity {
             view.clearHistory();
             options.setEnabled(true);
             files.attach(view, url);
+            NativeAppearance.offline(player);
         }
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -374,8 +376,10 @@ public final class PlayerActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        NativeAppearance.apply(this);
         if (player != null) {
             player.onResume();
+            NativeAppearance.offline(player);
             viewer.resume();
         }
     }

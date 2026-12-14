@@ -973,7 +973,7 @@ export function applyScreenPatchV2(previous: ScreenSurfaceV2, patch: ScreenPatch
   // validated cells written in — so version/kind, dimensions, cell count
   // and per-cell tag sets all still hold. This removes one full
   // cell-by-cell pass per patch (6000 cell validations on a 120x50 frame,
-  // measured at ~117 µs/patch → ~11 µs/patch for a 3-cell patch).
+  // measured at ~117 µs/patch → ~59 µs/patch for a 3-cell patch).
   return { ...previous, cells };
 }
 

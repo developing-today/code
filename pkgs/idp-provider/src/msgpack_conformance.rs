@@ -96,7 +96,10 @@ pub fn decode_int(bytes: &[u8], strict: bool) -> Result<(i64, usize), MsgpackErr
     let (value, used): (i64, usize) = match marker {
         0x00..=0x7f => (i64::from(marker), 1),
         0xe0..=0xff => ((marker as i8) as i64, 1),
-        0xcc => (i64::from(*bytes.get(1).ok_or(MsgpackError::UnexpectedEof)?), 2),
+        0xcc => (
+            i64::from(*bytes.get(1).ok_or(MsgpackError::UnexpectedEof)?),
+            2,
+        ),
         0xcd => (
             i64::from(u16::from_be_bytes([
                 *bytes.get(1).ok_or(MsgpackError::UnexpectedEof)?,
@@ -120,7 +123,10 @@ pub fn decode_int(bytes: &[u8], strict: bool) -> Result<(i64, usize), MsgpackErr
             }
             (raw as i64, 9)
         }
-        0xd0 => ((*bytes.get(1).ok_or(MsgpackError::UnexpectedEof)? as i8) as i64, 2),
+        0xd0 => (
+            (*bytes.get(1).ok_or(MsgpackError::UnexpectedEof)? as i8) as i64,
+            2,
+        ),
         0xd1 => (
             i64::from(i16::from_be_bytes([
                 *bytes.get(1).ok_or(MsgpackError::UnexpectedEof)?,
@@ -243,8 +249,20 @@ pub fn decode_bytes_header(bytes: &[u8]) -> Result<(Family, usize, usize), Msgpa
         )),
         0xdb => Ok((
             Family::Str,
-            read_u64(&[0, 0, 0, 0, *len_at(1)?, *len_at(2)?, *len_at(3)?, *len_at(4)?], 0)
-                .unwrap_or(0) as usize,
+            read_u64(
+                &[
+                    0,
+                    0,
+                    0,
+                    0,
+                    *len_at(1)?,
+                    *len_at(2)?,
+                    *len_at(3)?,
+                    *len_at(4)?,
+                ],
+                0,
+            )
+            .unwrap_or(0) as usize,
             5,
         )),
         0xc4 => Ok((Family::Bin, usize::from(*len_at(1)?), 2)),
@@ -255,8 +273,20 @@ pub fn decode_bytes_header(bytes: &[u8]) -> Result<(Family, usize, usize), Msgpa
         )),
         0xc6 => Ok((
             Family::Bin,
-            read_u64(&[0, 0, 0, 0, *len_at(1)?, *len_at(2)?, *len_at(3)?, *len_at(4)?], 0)
-                .unwrap_or(0) as usize,
+            read_u64(
+                &[
+                    0,
+                    0,
+                    0,
+                    0,
+                    *len_at(1)?,
+                    *len_at(2)?,
+                    *len_at(3)?,
+                    *len_at(4)?,
+                ],
+                0,
+            )
+            .unwrap_or(0) as usize,
             5,
         )),
         other => Err(MsgpackError::UnknownMarker(other)),

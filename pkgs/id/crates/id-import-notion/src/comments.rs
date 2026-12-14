@@ -32,8 +32,8 @@
 //!   `false`; a transport that cannot see resolution records no
 //!   resolved facts rather than inventing them.
 //!
-//! Comment attachments are blobs (§4) named by the comment claim; the
-//! fetch itself is a follow-up slice, not this one.
+//! Attachment status preserves what the response reported. Comment claims
+//! do not store temporary URLs, download files, or attest to blob acquisition.
 
 use std::collections::BTreeMap;
 
@@ -87,6 +87,14 @@ pub struct CommentClaim {
     /// default when the transport cannot see resolution (§2.4).
     #[serde(default)]
     pub resolved: bool,
+    /// Number of attachment descriptors reported by the response, not
+    /// the number of acquired blobs. Absent when not reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_attachment_count: Option<usize>,
+    /// Whether the response says uploads were still pending. Absence does
+    /// not imply that all attachments were available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_pending_attachments: Option<bool>,
 }
 
 /// The result of converting one page's comments: its claims plus the
@@ -364,6 +372,13 @@ fn parse_comment(
             created_time,
             body,
             resolved,
+            reported_attachment_count: raw
+                .get("attachments")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            has_pending_attachments: raw
+                .get("has_pending_attachments")
+                .and_then(Value::as_bool),
         },
         order: 0,
     })
@@ -446,6 +461,52 @@ mod tests {
             Inventory::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn test_comment_reports_attachment_state_without_retaining_urls() {
+        let manifest = empty_manifest();
+        let mut raw = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
+        raw["attachments"] = json!([{
+            "category": "image",
+            "file": {"url": "https://example.invalid/temporary?opaque=not-persisted"}
+        }]);
+        raw["has_pending_attachments"] = json!(true);
+        let claim = parse_comment(&raw, "note-1", "page-1", "page-1", &manifest)
+            .unwrap()
+            .claim;
+        let serialized = serde_json::to_string(&claim).unwrap();
+        assert_eq!(claim.reported_attachment_count, Some(1));
+        assert_eq!(claim.has_pending_attachments, Some(true));
+        assert!(!serialized.contains("not-persisted"));
+        assert_eq!(
+            serde_json::from_str::<CommentClaim>(&serialized).unwrap(),
+            claim
+        );
+    }
+
+    #[test]
+    fn test_comment_distinguishes_no_attachments_from_unreported_state() {
+        let manifest = empty_manifest();
+        let mut raw = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
+        let older = parse_comment(&raw, "note-1", "page-1", "page-1", &manifest)
+            .unwrap()
+            .claim;
+        let older_json = serde_json::to_value(&older).unwrap();
+        assert!(older_json.get("reported_attachment_count").is_none());
+        assert!(older_json.get("has_pending_attachments").is_none());
+        assert_eq!(
+            serde_json::from_value::<CommentClaim>(older_json).unwrap(),
+            older
+        );
+
+        raw["attachments"] = json!([]);
+        raw["has_pending_attachments"] = json!(false);
+        let explicit = parse_comment(&raw, "note-1", "page-1", "page-1", &manifest)
+            .unwrap()
+            .claim;
+        assert_eq!(explicit.reported_attachment_count, Some(0));
+        assert_eq!(explicit.has_pending_attachments, Some(false));
     }
 
     #[test]

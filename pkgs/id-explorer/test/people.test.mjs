@@ -53,7 +53,14 @@ test("oracle: public name follows the ID, only its viewer can read or change a p
   await call(a,set("Renamed",309));
   for(const user of [a,c,null])assert.deepEqual(await read(user),{id:a,alias:"Renamed",hue:309});
   assert.deepEqual(await read(b),{id:a,alias:"Renamed",hue:309,pet:"Pine"});
+  const contacts={op:"contacts",owner:b};
+  for(const viewer of [a,c,null])assert.equal((await call(viewer,contacts)).status,409);
+  assert.equal((await call(b,{...contacts,subject:a})).status,400);
+  const response=await call(b,contacts);
+  assert.equal(response.headers.get("cache-control"),"private, no-store");
+  assert.deepEqual(await response.json(),{viewer:b,contacts:[{id:a,pet:"Pine"}],more:false});
   await call(b,pet(""));
+  assert.deepEqual((await (await call(b,contacts)).json()).contacts,[]);
   assert.deepEqual(await read(b),await read(null));
   await call(a,set("",null));
   assert.deepEqual(await read(b),{id:a,alias:"",hue:null});

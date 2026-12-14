@@ -285,9 +285,7 @@ impl NeighborEntry {
             (NudState::Incomplete, NudEvent::ResolutionConfirmed) => {
                 self.enter(NudState::Reachable)
             }
-            (NudState::Incomplete, NudEvent::ResolutionUnconfirmed) => {
-                self.enter(NudState::Stale)
-            }
+            (NudState::Incomplete, NudEvent::ResolutionUnconfirmed) => self.enter(NudState::Stale),
             (NudState::Incomplete, NudEvent::ResolutionFailed) => self.enter(NudState::Deleted),
             (NudState::Reachable, NudEvent::ReachableTimeExpired) => self.enter(NudState::Stale),
             (NudState::Reachable, NudEvent::ReachabilityConfirmation) => {

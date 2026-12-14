@@ -67,7 +67,11 @@ pub fn check_keys(keys: &[String]) -> Vec<JcsFinding> {
     let mut sorted: Vec<&String> = keys.iter().collect();
     sorted.sort();
     for w in sorted.windows(2) {
-        if w[0] == w[1] && !out.iter().any(|f| f.rule == JcsRule::DuplicateKey && f.detail.contains(w[0].as_str())) {
+        if w[0] == w[1]
+            && !out
+                .iter()
+                .any(|f| f.rule == JcsRule::DuplicateKey && f.detail.contains(w[0].as_str()))
+        {
             out.push(JcsFinding {
                 rule: JcsRule::DuplicateKey,
                 detail: format!("duplicate key {:?}", w[0]),
