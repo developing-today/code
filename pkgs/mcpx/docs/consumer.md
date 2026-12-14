@@ -229,19 +229,37 @@ prints `requested run, clamped to propose by autonomy.max (...)` on stderr.
 The same ceiling bounds `repair.autonomy` (whether a failed call carries
 diagnostics) and `hooks.autonomy` (whether configured script hooks run).
 
-At `repair.autonomy: propose` or higher, a directly failed `POST /v1/call` can also
-return `repairProposal.artifact`, an artifact containing a repaired
-TypeScript script. The proposal is generated only when the failed call has a
-deterministic diagnostic, a configured provider answers, the script passes
-the existing validator, and preserves the original namespace and tool.
-Artifacts must be enabled. Read it through the artifact API before deciding
-what to do with it. This path applies only to a direct synchronous `/v1/call`;
+At `repair.autonomy: ask`, a directly failed synchronous `/v1/call` with a
+deterministic `InvalidParams` diagnostic opens a confirmation through the
+existing elicitation broker before the configured repair provider receives the
+failed call and diagnostic. The default is decline. Declining, timing out, a
+missing broker, or a provider/validation failure leaves the original error and
+diagnostics intact. Consent at `ask` permits only a validated proposal artifact;
+it is not consent to execute or retry the repaired call.
+
+At `repair.autonomy: propose` or `apply`, a directly failed `/v1/call` may
+return `repairProposal.artifact`, a repaired TypeScript script. The proposal is
+generated only when a configured provider answers, the script passes the
+existing validator, and preserves the original namespace and tool. Artifacts
+must be enabled; read the artifact through the artifact API before deciding
+what to do with it. These rungs never execute the proposal.
+
+At `repair.autonomy: run`, the explicit run setting permits at most one retry,
+and only for a deterministic `InvalidParams` refusal that proves the original
+call did not take effect (a local validation refusal or the upstream's explicit
+`InvalidParams` response). Automatic retry further requires the repaired output
+to be exactly one call to the same tool with a JSON-object argument literal; the
+TypeScript program itself is never executed. Timeouts, lost replies and other
+uncertain failures are not repaired or replayed. If the provider, validation,
+artifact, or retry fails, the original deterministic error and diagnostics are
+retained. When a retry itself fails, `repairRetried` records that it was
+attempted and `repairRetryError` carries the retry failure without replacing
+the original diagnostic. A successful retry returns the ordinary result with
+`repairRetried: true`.
+
+This repair path applies only to a direct synchronous `/v1/call`;
 generated-script calls, reporting calls, background tasks, MCP tool calls,
-and the per-tool call routes keep their deterministic error response. This
-path never executes the proposal or retries the failed call; provider,
-validation, or storage failure leaves the ordinary call error and diagnostics
-intact. The `ask` warning and consent rung and the `run` retry rung remain
-unimplemented; `apply` and `run` currently stop at the proposal.
+and the per-tool call routes keep their deterministic error response.
 
 ## Running a script from the daemon
 

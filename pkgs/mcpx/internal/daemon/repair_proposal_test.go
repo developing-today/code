@@ -27,7 +27,10 @@ func TestRepairProposalGateUsesEffectiveAutonomyCeiling(t *testing.T) {
 		t.Fatalf("oracle: request run should be lowered by autonomy.max=ask, got %q", policy.RepairAutonomy)
 	}
 	if settings.AutonomyAtLeast(policy.RepairAutonomy, "propose") {
-		t.Fatal("clamped ask must not reach the repair proposal rung")
+		t.Fatal("clamped ask must not reach the repair proposal rung without consent")
+	}
+	if settings.AutonomyAtLeast(policy.RepairAutonomy, "run") {
+		t.Fatal("clamped ask must not reach the automatic retry rung")
 	}
 }
 
