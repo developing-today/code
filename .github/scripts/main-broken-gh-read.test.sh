@@ -134,12 +134,29 @@ set -e
 [ ! -f "$FAKE_GH_CALLS" ] || fail "write command must be rejected before invoking gh"
 grep -Fq 'only gh api (GET), gh issue list, and gh pr list are read-only' "$TMP/write.err" ||
   fail "write rejection should explain the read-only contract"
-set +e
-main_broken_gh_read api repos/developing-today/code/issues -f title=duplicate >/dev/null 2>"$TMP/method.err"
-status=$?
-set -e
-[ "$status" -eq 2 ] || fail "request-body flags must be rejected by the read helper"
-[ ! -f "$FAKE_GH_CALLS" ] || fail "request-body flags must be rejected before invoking gh"
+# Oracle: every spelling capable of changing gh api's HTTP method is
+# rejected with usage status 2 and zero subprocess calls, not merely no retry.
+assert_api_flags_rejected() {
+  reset
+  set +e
+  main_broken_gh_read api repos/developing-today/code/issues "$@" >/dev/null 2>"$TMP/method.err"
+  status=$?
+  set -e
+  [ "$status" -eq 2 ] || fail "unsafe API flags must be rejected: $*"
+  [ ! -f "$FAKE_GH_CALLS" ] || fail "unsafe API flags must not invoke gh: $*"
+}
+for flag in --field --raw-field -f -F --method -X --input; do
+  case "$flag" in
+  --method | -X) value=POST ;;
+  --input) value=payload.json ;;
+  *) value=title=duplicate ;;
+  esac
+  assert_api_flags_rejected "$flag" "$value"
+  case "$flag" in
+  --*) assert_api_flags_rejected "$flag=$value" ;;
+  *) assert_api_flags_rejected "$flag$value" ;;
+  esac
+done
 
 WATCHER_YML="$SCRIPT_DIR/../workflows/main-broken.yml"
 FIND_EXISTING="$SCRIPT_DIR/main-broken-find-existing.sh"
