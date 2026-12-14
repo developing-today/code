@@ -24,6 +24,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [#3899 verified new-ID migration candidate, first Phase 4 slice](2026-12-14T10-33-47Z_design_3899_verified_migration_candidate/2026-12-14T10-33-47Z_design_3899_verified_migration_candidate.md) — source-signed export staged under a new ID without host registration; membership reissue and source tombstone remain later steps; lane oc-code-05.
 - [World-blob R2 binding resolver — first slice of #9935](2026-12-13T22-35-45Z_feature_world_blob_r2_binding/2026-12-13T22-35-45Z_feature_world_blob_r2_binding.md) — initial fail-closed binding selector from the immutable world jurisdiction; route wiring and world-scoped authorization remain open; lane oc-code-04.
 - [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 
