@@ -102,7 +102,8 @@ pub mod nd_validator;
 pub mod negotiation_audit;
 pub mod openmetrics;
 pub mod otel_batch;
-pub mod owner_ref_lint;
+pub mod owner_ref_lint;pub mod otel_filter_lint;
+
 pub mod passkeys;
 pub mod paxos_faults;
 pub mod pg_migration_lint;
