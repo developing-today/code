@@ -1101,5 +1101,31 @@ mod tests {
             assert!(html.contains("color: red"), "{html}");
             assert!(!html.contains("src=\"assets/app.js\""), "{html}");
         }
+
+        #[tokio::test]
+        async fn bundle_download_headers_sanitize_and_encode_filename() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut manifest = demo_app(dir.path());
+            manifest.version = "v1/\"β\u{0001}".to_owned();
+
+            let (status, headers, _) =
+                get(&manifest, "/v1/apps/demo/bundle?format=zip", LOCAL).await;
+
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+            let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+            assert!(disposition.starts_with("attachment; "), "{disposition}");
+            assert!(
+                disposition.contains("filename=\"demo-v1_.zip\""),
+                "{disposition}"
+            );
+            assert!(
+                disposition.contains("filename*=UTF-8''demo-v1%CE%B2.zip"),
+                "{disposition}"
+            );
+            assert!(!disposition.contains('/'), "{disposition}");
+            assert!(!disposition.contains('\\'), "{disposition}");
+            assert!(!disposition.contains('\u{0001}'), "{disposition}");
+        }
     }
 }
