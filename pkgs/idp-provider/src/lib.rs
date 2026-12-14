@@ -79,10 +79,12 @@ pub mod cronjob_lint;
 pub mod csv_rfc4180;
 pub mod daemonset_lint;
 pub mod deprecation;
+pub mod digest_auth_policy;
 pub mod doors;
 pub mod dra_claims;
 pub mod endpoint_routing;
-pub mod ephemeral_rbac_lint;pub mod etp_local_lint;
+pub mod ephemeral_rbac_lint;
+pub mod est_client_policy;pub mod etp_local_lint;
 
 pub mod factors;pub mod ffdhe_lint;
 
@@ -114,6 +116,7 @@ pub mod pg_migration_lint;
 pub mod pg_replication_slots_lint;pub mod pg_stat_wal_lint;
 
 pub mod prepared_xacts;
+pub mod postgres_fdw_lint;
 pub mod prom_lint;
 pub mod proto_lint;
 pub mod pushgateway;
@@ -151,6 +154,7 @@ pub mod vap_lint;
 pub mod vecdeque_ring;
 pub mod verify;
 pub mod websocket_frame_lint;
+pub mod yaml_core_schema;
 
 use audit::AuditLog;
 use axum::{Json, Router, routing::get};
