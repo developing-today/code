@@ -41,7 +41,7 @@ func TestFailedCallRepairEligibility(t *testing.T) {
 	}
 }
 
-func TestHandleCallProposalPreservesFailureAndDoesNotRetry(t *testing.T) {
+func TestHandleCallProposalPreservesFailureAndDoesNotExecute(t *testing.T) {
 	var toolCalls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
@@ -137,14 +137,14 @@ func TestHandleCallProposalPreservesFailureAndDoesNotRetry(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode call error: %v (%s)", err, w.Body.String())
 	}
-	if body.Upstream == nil || body.Upstream.Code != diagnose.InvalidParams || body.Error == "" {
-		t.Fatalf("oracle: original upstream failure and diagnostics remain visible: %+v", body)
+	if !strings.HasPrefix(body.Error, "Invalid params:") || len(body.Diagnostics) == 0 {
+		t.Fatalf("oracle: original deterministic failure and its diagnostic remain visible: %+v", body)
 	}
 	if body.RepairProposal == nil || body.RepairProposal.Artifact.ID == "" {
 		t.Fatalf("oracle: validated proposal is attached as an artifact: %+v", body)
 	}
-	if got := toolCalls.Load(); got != 1 {
-		t.Fatalf("oracle: proposal creation never replays the failed call, upstream calls = %d", got)
+	if got := toolCalls.Load(); got != 0 {
+		t.Fatalf("oracle: a locally refused call is never dispatched upstream, calls = %d", got)
 	}
 	if got := providerCalls.Load(); got != 1 {
 		t.Fatalf("oracle: one proposal requires one provider completion, provider calls = %d", got)
