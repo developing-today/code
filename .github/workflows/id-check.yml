@@ -248,11 +248,10 @@ jobs:
             # throttles (HTTP 418), fall back to building from source
             # instead of hard-failing the check on the narinfo fetch.
             fallback = true
-            # #20442: the full check lost the runner ("received a shutdown
-            # signal") while several Rust workspace derivations compiled
-            # at once under max-jobs 4 / cores 0 (all 4 vCPUs each). Two
-            # builds of two cores each keep about the same CPU in use with
-            # half as many rustc processes resident.
+            # #21916: one build at four cores remained connected but hit
+            # the 350-minute step limit while compiling late checks. Split
+            # the same four-vCPU budget across two builds to reduce wall
+            # time; disk reclaim, swap, and watchdog telemetry remain on.
             max-jobs = 2
             cores = 2
       # #20442: drop preinstalled toolchains this job never uses (the
@@ -303,11 +302,11 @@ jobs:
       # Watchdog + log capture (#12658, mirroring id-e2e-nightly.yml's
       # #1372 shape): heartbeat every 5 minutes naming the phase,
       # output tee'd to flake-check.log (uploaded below even when the
-      # job is cancelled), step timeout 330 < job timeout 360 so the
-      # always() upload still runs and an overrun concludes as a named
+      # job is cancelled), step timeout 350 < job timeout 360 so the
+      # always() upload still has time to run and an overrun concludes as a named
       # failure of this step, not a silent job cancellation.
       - name: Run full nix flake check
-        timeout-minutes: 330
+        timeout-minutes: 350
         run: |
           set -uo pipefail
           set +e

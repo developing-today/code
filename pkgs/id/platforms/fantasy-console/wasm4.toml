@@ -83,10 +83,7 @@ required = [
   "storage.disk",
   "program.cartridge",
 ]
-optional = [
-  "input.pointer",
-  "netplay.rollback",
-]
+optional = ["input.pointer", "netplay.rollback"]
 
 # Declared optional specializations (IDEA-0526): a cartridge that
 # uses the pointer or netplay integrates with a declared optional

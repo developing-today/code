@@ -14,12 +14,12 @@ world or device.
 
 ## Current Rust seams
 
-| Surface | Current interface | Status |
-| --- | --- | --- |
-| Manifest and registry | `id_caps::world_caps::{ProviderManifest, ProviderRegistry, PROVIDER_REGISTRY}` | Public Rust crate surface in this workspace. The production registry is assembled from static catalog entries. |
-| Shell executor | `id_native_shell::{ClientProviderExecutor, ProviderAdapter, LocalBounds}` | Public Rust crate surface in this workspace. `ClientProviderExecutor` is the shell's local execution seam. |
-| Host broker | `id-worlds/src/world/provider_broker.rs` | Crate-internal implementation. It is not an SDK entry point. |
-| Cross-language SDK or external plugin loader | None | Not shipped. The static manifest registry does not dynamically load third-party providers. |
+| Surface                                      | Current interface                                                              | Status                                                                                                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| Manifest and registry                        | `id_caps::world_caps::{ProviderManifest, ProviderRegistry, PROVIDER_REGISTRY}` | Public Rust crate surface in this workspace. The production registry is assembled from static catalog entries. |
+| Shell executor                               | `id_native_shell::{ClientProviderExecutor, ProviderAdapter, LocalBounds}`      | Public Rust crate surface in this workspace. `ClientProviderExecutor` is the shell's local execution seam.     |
+| Host broker                                  | `id-worlds/src/world/provider_broker.rs`                                       | Crate-internal implementation. It is not an SDK entry point.                                                   |
+| Cross-language SDK or external plugin loader | None                                                                           | Not shipped. The static manifest registry does not dynamically load third-party providers.                     |
 
 These are Rust source interfaces, not a promise of a separately versioned or
 cross-language SDK. A shell may register an in-process executor with
@@ -103,13 +103,13 @@ ceiling and local revocation fail closed. The surrounding cases also exercise
 the shipped file-read executor against a temporary root. The assertions
 establish these outcomes:
 
-| Case | Expected result |
-| --- | --- |
-| Local opt-in, world ceiling, and world grant all allow the provider | The request succeeds and returns the bytes from the fixture file. |
+| Case                                                                                    | Expected result                                                           |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Local opt-in, world ceiling, and world grant all allow the provider                     | The request succeeds and returns the bytes from the fixture file.         |
 | World ceiling excludes the provider, even when the local shell and world grant allow it | The host returns `outside_ceiling`; the local adapter records no request. |
-| No shell opt-in, or a different session's offer | The request fails as unavailable; offers do not cross sessions. |
-| Shell revokes its grant after a successful request | The next request fails with `provider_revoked`. |
-| World revokes its grant | The next request is refused at the host before reaching the shell. |
+| No shell opt-in, or a different session's offer                                         | The request fails as unavailable; offers do not cross sessions.           |
+| Shell revokes its grant after a successful request                                      | The next request fails with `provider_revoked`.                           |
+| World revokes its grant                                                                 | The next request is refused at the host before reaching the shell.        |
 
 The command runs all cases in one bounded local fixture, including traversal,
 oversized-result, and disclosure refusals. A passing transcript proves only

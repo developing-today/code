@@ -2428,19 +2428,18 @@ fn main() -> Result<()> {
 /// deadlines, in schedule order, each kept by the blocking sleep —
 /// never early, and late by at most a generous bound (a broken
 /// ticker that slept the whole phase at once would breach it).
-async fn check_precise_ticker_delivers_the_schedule_in_order() {
+async fn check_precise_ticker_delivers_the_schedule_in_order() -> Result<()> {
     let ticks = 10_u64;
     let interval_nanos = 2_000_000_u64;
     let start = Instant::now() + Duration::from_millis(5);
-    let (mut rx, ticker) =
-        spawn_precise_ticker(start, ticks, interval_nanos).expect("spawn ticker");
+    let (mut rx, ticker) = spawn_precise_ticker(start, ticks, interval_nanos)?;
     let mut received = Vec::new();
     while let Some(deadline) = rx.recv().await {
         let lateness = Instant::now().saturating_duration_since(deadline);
         received.push((deadline, lateness));
     }
     let _ = ticker.join();
-    assert_eq!(received.len(), ticks as usize);
+    assert_eq!(u64::try_from(received.len())?, ticks);
     for (index, (deadline, lateness)) in received.iter().enumerate() {
         let expected = start + Duration::from_nanos(index as u64 * interval_nanos);
         assert_eq!(*deadline, expected);
@@ -2456,17 +2455,19 @@ async fn check_precise_ticker_delivers_the_schedule_in_order() {
             Duration::from_nanos(interval_nanos)
         );
     }
+    Ok(())
 }
 
 /// Oracle: dropping the receiver ends the ticker thread promptly
 /// instead of letting it sleep out the whole schedule.
-async fn check_precise_ticker_stops_when_the_driver_is_gone() {
+fn check_precise_ticker_stops_when_the_driver_is_gone() -> Result<()> {
     let start = Instant::now() + Duration::from_millis(5);
-    let (rx, ticker) = spawn_precise_ticker(start, 10_000, 10_000_000).expect("spawn ticker");
+    let (rx, ticker) = spawn_precise_ticker(start, 10_000, 10_000_000)?;
     drop(rx);
     std::thread::sleep(Duration::from_millis(200));
     assert!(ticker.is_finished());
     let _ = ticker.join();
+    Ok(())
 }
 
 /// Run the precise-ticker oracles as a bench dispatch
@@ -2477,9 +2478,9 @@ fn bench_ticker_selfcheck() -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(check_precise_ticker_delivers_the_schedule_in_order());
+    runtime.block_on(check_precise_ticker_delivers_the_schedule_in_order())?;
     println!("selfcheck precise_ticker_delivers_the_schedule_in_order ... ok");
-    runtime.block_on(check_precise_ticker_stops_when_the_driver_is_gone());
+    check_precise_ticker_stops_when_the_driver_is_gone()?;
     println!("selfcheck precise_ticker_stops_when_the_driver_is_gone ... ok");
     Ok(())
 }
@@ -2490,12 +2491,12 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn precise_ticker_delivers_the_schedule_in_order() {
-        check_precise_ticker_delivers_the_schedule_in_order().await;
+    async fn precise_ticker_delivers_the_schedule_in_order() -> Result<()> {
+        check_precise_ticker_delivers_the_schedule_in_order().await
     }
 
-    #[tokio::test]
-    async fn precise_ticker_stops_when_the_driver_is_gone() {
-        check_precise_ticker_stops_when_the_driver_is_gone().await;
+    #[test]
+    fn precise_ticker_stops_when_the_driver_is_gone() -> Result<()> {
+        check_precise_ticker_stops_when_the_driver_is_gone()
     }
 }

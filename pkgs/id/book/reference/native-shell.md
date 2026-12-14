@@ -45,13 +45,13 @@ using `--suggest-tags`; normal shell startup remains inference-free.
 
 ## Arguments
 
-| Argument             | Value             | Rule                                                                          |
-| -------------------- | ----------------- | ----------------------------------------------------------------------------- |
-| `--node <node-id>`   | 64-hex node ID    | Must be given together with `--capability`.                                   |
-| `--capability <cap>` | Capability string | Must be given together with `--node`.                                         |
-| `--world <name>`     | World name        | Selects the world on the node.                                                |
-| `--addr <ip:port>`   | Socket address    | Repeatable. Each occurrence adds a direct address and skips discovery for it. |
-| `--no-relay`         | Flag, no value    | Direct connections only; relay use is disabled.                               |
+| Argument                | Value             | Rule                                                                                                |
+| ----------------------- | ----------------- | --------------------------------------------------------------------------------------------------- |
+| `--node <node-id>`      | 64-hex node ID    | Must be given together with `--capability`.                                                         |
+| `--capability <cap>`    | Capability string | Must be given together with `--node`.                                                               |
+| `--world <name>`        | World name        | Selects the world on the node.                                                                      |
+| `--addr <ip:port>`      | Socket address    | Repeatable. Each occurrence adds a direct address and skips discovery for it.                       |
+| `--no-relay`            | Flag, no value    | Direct connections only; relay use is disabled.                                                     |
 | `--suggest-tags <file>` | One selected file | Starts the separate local-only suggestion flow; requires an interactive terminal and fresh consent. |
 
 ### The pairing rule

@@ -515,7 +515,7 @@ fn c1_negative_security_probes_fail_closed() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn purity_level_provider_bijection_and_fail_closed_probe() {
+fn purity_level_60_provider_bijection_and_fail_closed_probe() {
     let mut counts: BTreeMap<PurityLevel, usize> = BTreeMap::new();
     let mut names = BTreeSet::new();
     let mut unscoped = BTreeSet::new();

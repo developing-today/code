@@ -78,10 +78,10 @@ operations), 3 samples of at least 100 ms each, debug/dev profile, 1 update/s
 preflight budget. Both profile assessments verified the signed sidecar against
 base declaration digest `d41e5bf12fc06cf055218bd75a2df4c6b0e33e50ca873e83fd9134a7640197b7`, required the exact named host, and returned `MeetsBudget`.
 
-| Named host profile | Observed CPU / OS | Process-visible CPUs | `/proc` MemTotal | Signed minimum updates/s | Evidence / run |
-| --- | --- | ---: | ---: | ---: | --- |
-| `fleet-laptop-amd-ryzen-7-7840u` | AMD Ryzen 7 7840U with Radeon 780M / NixOS 26.11 (Zokor) | 16 | 132,749,258,752 bytes | 54,329,091 | [`fleet-laptop-amd-ryzen-7-7840u.json`](platform-performance-evidence/fleet-laptop-amd-ryzen-7-7840u.json); laptop job `652ffa3fefe8` |
-| `fleet-actions-linux-x86_64` | Intel Xeon 6975P-C / Ubuntu 24.04.3 LTS | 4 | 16,464,273,408 bytes | 88,197,207 | [`fleet-actions-linux-x86_64.json`](platform-performance-evidence/fleet-actions-linux-x86_64.json); `dezren39/fleet#48831877609` ([run](https://github.com/dezren39/fleet/actions/runs/48831877609)) |
+| Named host profile               | Observed CPU / OS                                        | Process-visible CPUs |      `/proc` MemTotal | Signed minimum updates/s | Evidence / run                                                                                                                                                                                       |
+| -------------------------------- | -------------------------------------------------------- | -------------------: | --------------------: | -----------------------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fleet-laptop-amd-ryzen-7-7840u` | AMD Ryzen 7 7840U with Radeon 780M / NixOS 26.11 (Zokor) |                   16 | 132,749,258,752 bytes |               54,329,091 | [`fleet-laptop-amd-ryzen-7-7840u.json`](platform-performance-evidence/fleet-laptop-amd-ryzen-7-7840u.json); laptop job `652ffa3fefe8`                                                                |
+| `fleet-actions-linux-x86_64`     | Intel Xeon 6975P-C / Ubuntu 24.04.3 LTS                  |                    4 |  16,464,273,408 bytes |               88,197,207 | [`fleet-actions-linux-x86_64.json`](platform-performance-evidence/fleet-actions-linux-x86_64.json); `dezren39/fleet#48831877609` ([run](https://github.com/dezren39/fleet/actions/runs/48831877609)) |
 
 Reproduce either profile with the same command and replace only `--profile` with
 the exact profile name (run on that host):

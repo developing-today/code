@@ -934,7 +934,7 @@ async fn test_shared_hosted_topic_fixture_matches_native_topic_store_across_a_fo
             .unwrap()
             .iter()
             .find(|event| event["name"] == name)
-            .unwrap_or_else(|| panic!("shared fixture is missing {name}"))["bytes_hex"]
+            .expect("shared fixture event is present")["bytes_hex"]
             .as_str()
             .unwrap()
             .as_bytes()

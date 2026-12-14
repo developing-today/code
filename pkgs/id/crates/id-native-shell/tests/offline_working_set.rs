@@ -138,7 +138,11 @@ fn native_readback_requires_exact_utf8_value_at_the_byte_limit() {
     assert_eq!(ready.ready_objects, 1);
     assert_eq!(ready.ready_bytes, request.max_bytes);
     assert_eq!(ready.items[0].status, Status::Ready);
-    assert!(ready.items[1..].iter().all(|item| item.status == Status::Missing));
+    assert!(
+        ready.items[1..]
+            .iter()
+            .all(|item| item.status == Status::Missing)
+    );
 
     let stale_value = serde_json::Value::String("ö".repeat((request.max_bytes - 2) / 2));
     let stale = BTreeMap::from([(id.clone(), stale_value)]);
@@ -147,8 +151,7 @@ fn native_readback_requires_exact_utf8_value_at_the_byte_limit() {
     assert_eq!(not_ready.items[0].status, Status::Missing);
     assert_eq!(not_ready.ready_bytes, 0);
 
-    let oversized_value =
-        serde_json::Value::String("é".repeat((request.max_bytes - 2) / 2) + "a");
+    let oversized_value = serde_json::Value::String("é".repeat((request.max_bytes - 2) / 2) + "a");
     let oversized = BTreeMap::from([(id, oversized_value)]);
     let facts =
         observations_from_selected_response(&request, &selection, &oversized, &oversized).unwrap();

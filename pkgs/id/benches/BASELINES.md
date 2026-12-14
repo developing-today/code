@@ -1057,21 +1057,21 @@ above the median target:
 
 | Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs <=1.10x | Throughput, commands/s (median; range) |
 | ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | -----------: | -------------------------------------: |
-| `fuel_spin_isolation`  |                 1.314 (1.192–2.150) |                  62.196 (23.970–481.066) | 47.327 (14.389–403.733) |          0/5 |                     94.10 (82.44–94.43) |
-| `fuel_spin_persistent` |                 1.527 (1.451–1.690) |                    1.905 (1.487–2.120) |        1.231 (0.880–1.420) |          1/5 |                     96.93 (96.87–96.96) |
+| `fuel_spin_isolation`  |                 1.314 (1.192–2.150) |                 62.196 (23.970–481.066) |   47.327 (14.389–403.733) |          0/5 |                    94.10 (82.44–94.43) |
+| `fuel_spin_persistent` |                 1.527 (1.451–1.690) |                     1.905 (1.487–2.120) |       1.231 (0.880–1.420) |          1/5 |                    96.93 (96.87–96.96) |
 
-| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Commands/s |
-| ---------------------- | --: | -----------: | ---------------: | ----: | ---------: |
-| `fuel_spin_isolation`  |   1 |        1.255 |           92.376 | 73.593 |      94.43 |
-| `fuel_spin_isolation`  |   2 |        1.314 |           62.196 | 47.327 |      93.63 |
+| Workload               | Run | Calm p99, ms | Spinning p99, ms |   Ratio | Commands/s |
+| ---------------------- | --: | -----------: | ---------------: | ------: | ---------: |
+| `fuel_spin_isolation`  |   1 |        1.255 |           92.376 |  73.593 |      94.43 |
+| `fuel_spin_isolation`  |   2 |        1.314 |           62.196 |  47.327 |      93.63 |
 | `fuel_spin_isolation`  |   3 |        1.192 |          481.066 | 403.733 |      82.44 |
-| `fuel_spin_isolation`  |   4 |        2.150 |           30.938 | 14.389 |      94.10 |
-| `fuel_spin_isolation`  |   5 |        1.597 |           23.970 | 15.005 |      94.13 |
-| `fuel_spin_persistent` |   1 |        1.527 |            2.008 | 1.315 |      96.93 |
-| `fuel_spin_persistent` |   2 |        1.493 |            2.120 | 1.420 |      96.87 |
-| `fuel_spin_persistent` |   3 |        1.451 |            1.787 | 1.231 |      96.93 |
-| `fuel_spin_persistent` |   4 |        1.690 |            1.487 | 0.880 |      96.96 |
-| `fuel_spin_persistent` |   5 |        1.612 |            1.905 | 1.182 |      96.93 |
+| `fuel_spin_isolation`  |   4 |        2.150 |           30.938 |  14.389 |      94.10 |
+| `fuel_spin_isolation`  |   5 |        1.597 |           23.970 |  15.005 |      94.13 |
+| `fuel_spin_persistent` |   1 |        1.527 |            2.008 |   1.315 |      96.93 |
+| `fuel_spin_persistent` |   2 |        1.493 |            2.120 |   1.420 |      96.87 |
+| `fuel_spin_persistent` |   3 |        1.451 |            1.787 |   1.231 |      96.93 |
+| `fuel_spin_persistent` |   4 |        1.690 |            1.487 |   0.880 |      96.96 |
+| `fuel_spin_persistent` |   5 |        1.612 |            1.905 |   1.182 |      96.93 |
 
 The paired profiles report isolation spinning wake p99 median 52.196 ms
 (13.971–471.068), versus input-ack p99 median 17.070 ms
@@ -1106,25 +1106,25 @@ Exact invocations:
 /tmp/agent-next-22-local-27221-run-47536207415/world_bench --only fuel_spin_persistent
 ```
 
-| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs <=1.10x | Victim throughput, commands/s (median; range) | Spinner throughput (median; range) |
-| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | -----------: | --------------------------------------------: | ---------------------------------: |
-| `fuel_spin_isolation`  |                 1.507 (1.330–3.104) |                    1.946 (1.686–3.646) |        1.463 (0.551–2.722) |          2/5 |                              94.34 (94.25–94.82) |             158.7 spins/s (149.2–169.3) |
-| `fuel_spin_persistent` |                 1.293 (1.232–1.707) |                    1.760 (1.310–2.207) |        1.429 (0.784–1.765) |          2/5 |                              96.93 (96.56–96.96) | 8,204.8 updates/s (7,369.3–8,499.4) |
+| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs <=1.10x | Victim throughput, commands/s (median; range) |  Spinner throughput (median; range) |
+| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | -----------: | --------------------------------------------: | ----------------------------------: |
+| `fuel_spin_isolation`  |                 1.507 (1.330–3.104) |                     1.946 (1.686–3.646) |       1.463 (0.551–2.722) |          2/5 |                           94.34 (94.25–94.82) |         158.7 spins/s (149.2–169.3) |
+| `fuel_spin_persistent` |                 1.293 (1.232–1.707) |                     1.760 (1.310–2.207) |       1.429 (0.784–1.765) |          2/5 |                           96.93 (96.56–96.96) | 8,204.8 updates/s (7,369.3–8,499.4) |
 
 Per-run latency, ratio, and delivered throughput:
 
-| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Victim commands/s | Spinner work/s |
-| ---------------------- | --: | -----------: | ---------------: | ----: | ----------------: | -------------: |
-| `fuel_spin_isolation`  |   1 |        1.507 |            2.274 | 1.509 |             94.28 |          165.3 spins |
-| `fuel_spin_isolation`  |   2 |        1.330 |            1.946 | 1.463 |             94.34 |          155.7 spins |
-| `fuel_spin_isolation`  |   3 |        1.339 |            3.646 | 2.722 |             94.25 |          149.2 spins |
-| `fuel_spin_isolation`  |   4 |        3.104 |            1.710 | 0.551 |             94.82 |          158.7 spins |
-| `fuel_spin_isolation`  |   5 |        1.869 |            1.686 | 0.902 |             94.43 |          169.3 spins |
-| `fuel_spin_persistent` |   1 |        1.251 |            2.207 | 1.765 |             96.56 |       7,806.6 updates |
-| `fuel_spin_persistent` |   2 |        1.232 |            1.760 | 1.429 |             96.93 |       8,337.0 updates |
-| `fuel_spin_persistent` |   3 |        1.707 |            1.339 | 0.784 |             96.96 |       8,499.4 updates |
-| `fuel_spin_persistent` |   4 |        1.342 |            1.310 | 0.976 |             96.93 |       8,204.8 updates |
-| `fuel_spin_persistent` |   5 |        1.293 |            1.975 | 1.528 |             96.93 |       7,369.3 updates |
+| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Victim commands/s |  Spinner work/s |
+| ---------------------- | --: | -----------: | ---------------: | ----: | ----------------: | --------------: |
+| `fuel_spin_isolation`  |   1 |        1.507 |            2.274 | 1.509 |             94.28 |     165.3 spins |
+| `fuel_spin_isolation`  |   2 |        1.330 |            1.946 | 1.463 |             94.34 |     155.7 spins |
+| `fuel_spin_isolation`  |   3 |        1.339 |            3.646 | 2.722 |             94.25 |     149.2 spins |
+| `fuel_spin_isolation`  |   4 |        3.104 |            1.710 | 0.551 |             94.82 |     158.7 spins |
+| `fuel_spin_isolation`  |   5 |        1.869 |            1.686 | 0.902 |             94.43 |     169.3 spins |
+| `fuel_spin_persistent` |   1 |        1.251 |            2.207 | 1.765 |             96.56 | 7,806.6 updates |
+| `fuel_spin_persistent` |   2 |        1.232 |            1.760 | 1.429 |             96.93 | 8,337.0 updates |
+| `fuel_spin_persistent` |   3 |        1.707 |            1.339 | 0.784 |             96.96 | 8,499.4 updates |
+| `fuel_spin_persistent` |   4 |        1.342 |            1.310 | 0.976 |             96.93 | 8,204.8 updates |
+| `fuel_spin_persistent` |   5 |        1.293 |            1.975 | 1.528 |             96.93 | 7,369.3 updates |
 
 The default-bound profiles attribute the remaining tail mainly to input
 acknowledgement: isolation spinning wake-p99 median was 1.436 ms versus
@@ -1194,25 +1194,25 @@ Exact invocations:
 /tmp/27221-artifact-47555403514/world_bench --only fuel_spin_persistent
 ```
 
-| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs <=1.10x | Victim throughput, commands/s (median; range) | Spinner throughput (median; range) |
-| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | -----------: | --------------------------------------------: | ---------------------------------: |
-| `fuel_spin_isolation`  |                 2.184 (1.237–4.816) |                    1.813 (1.483–2.225) |        0.679 (0.425–1.640) |          3/5 |                              94.46 (94.04–94.70) |             163.1 spins/s (154.2–167.6) |
-| `fuel_spin_persistent` |                 1.514 (1.327–2.155) |                   1.627 (1.269–12.727) |        1.012 (0.755–9.593) |          3/5 |                              96.97 (96.68–97.00) | 8,674.3 updates/s (6,481.1–9,547.8) |
+| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs <=1.10x | Victim throughput, commands/s (median; range) |  Spinner throughput (median; range) |
+| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | -----------: | --------------------------------------------: | ----------------------------------: |
+| `fuel_spin_isolation`  |                 2.184 (1.237–4.816) |                     1.813 (1.483–2.225) |       0.679 (0.425–1.640) |          3/5 |                           94.46 (94.04–94.70) |         163.1 spins/s (154.2–167.6) |
+| `fuel_spin_persistent` |                 1.514 (1.327–2.155) |                    1.627 (1.269–12.727) |       1.012 (0.755–9.593) |          3/5 |                           96.97 (96.68–97.00) | 8,674.3 updates/s (6,481.1–9,547.8) |
 
 Per-run latency, ratio, and delivered throughput:
 
-| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Victim commands/s | Spinner work/s |
-| ---------------------- | --: | -----------: | ---------------: | ----: | ----------------: | -------------: |
-| `fuel_spin_isolation`  |   1 |        1.237 |            1.493 | 1.208 |             94.19 |          161.1 spins |
-| `fuel_spin_isolation`  |   2 |        4.816 |            2.046 | 0.425 |             94.52 |          167.6 spins |
-| `fuel_spin_isolation`  |   3 |        1.357 |            2.225 | 1.640 |             94.04 |          154.2 spins |
-| `fuel_spin_isolation`  |   4 |        2.802 |            1.813 | 0.647 |             94.46 |          163.1 spins |
-| `fuel_spin_isolation`  |   5 |        2.184 |            1.483 | 0.679 |             94.70 |          163.8 spins |
-| `fuel_spin_persistent` |   1 |        1.528 |            6.832 | 4.472 |             96.84 |      7,413.0 updates |
-| `fuel_spin_persistent` |   2 |        1.481 |            1.499 | 1.012 |             96.97 |      9,547.8 updates |
-| `fuel_spin_persistent` |   3 |        1.514 |            1.269 | 0.838 |             97.00 |      8,674.3 updates |
-| `fuel_spin_persistent` |   4 |        1.327 |           12.727 | 9.593 |             96.68 |      6,481.1 updates |
-| `fuel_spin_persistent` |   5 |        2.155 |            1.627 | 0.755 |             96.97 |      8,723.1 updates |
+| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Victim commands/s |  Spinner work/s |
+| ---------------------- | --: | -----------: | ---------------: | ----: | ----------------: | --------------: |
+| `fuel_spin_isolation`  |   1 |        1.237 |            1.493 | 1.208 |             94.19 |     161.1 spins |
+| `fuel_spin_isolation`  |   2 |        4.816 |            2.046 | 0.425 |             94.52 |     167.6 spins |
+| `fuel_spin_isolation`  |   3 |        1.357 |            2.225 | 1.640 |             94.04 |     154.2 spins |
+| `fuel_spin_isolation`  |   4 |        2.802 |            1.813 | 0.647 |             94.46 |     163.1 spins |
+| `fuel_spin_isolation`  |   5 |        2.184 |            1.483 | 0.679 |             94.70 |     163.8 spins |
+| `fuel_spin_persistent` |   1 |        1.528 |            6.832 | 4.472 |             96.84 | 7,413.0 updates |
+| `fuel_spin_persistent` |   2 |        1.481 |            1.499 | 1.012 |             96.97 | 9,547.8 updates |
+| `fuel_spin_persistent` |   3 |        1.514 |            1.269 | 0.838 |             97.00 | 8,674.3 updates |
+| `fuel_spin_persistent` |   4 |        1.327 |           12.727 | 9.593 |             96.68 | 6,481.1 updates |
+| `fuel_spin_persistent` |   5 |        2.155 |            1.627 | 0.755 |             96.97 | 8,723.1 updates |
 
 The profiles show the epoch-yield change working: isolation spinners
 yielded 1,922–2,187 times per run (median 2,084; the Dec 3 merged-main
@@ -1264,9 +1264,9 @@ comparable to the laptop baseline above; they are a same-host
 sanity check of the new driver:
 
 | Workload               | Calm victim p99, ms | Spinning victim p99, ms | p99 ratio | Calm wake p99, ms | Spinning wake p99, ms | Calm input-ack p99, ms | Spinning input-ack p99, ms |
-| ---------------------- | ------------------: | ----------------------: | --------: | -----------------: | ---------------------: | -----------------------: | ---------------------------: |
-| `fuel_spin_isolation`  |               0.942 |                   1.059 |     1.124 |              0.268 |                  0.108 |                    0.726 |                        0.804 |
-| `fuel_spin_persistent` |               0.964 |                   0.769 |     0.797 |              0.408 |                  0.316 |                    0.784 |                        0.588 |
+| ---------------------- | ------------------: | ----------------------: | --------: | ----------------: | --------------------: | ---------------------: | -------------------------: |
+| `fuel_spin_isolation`  |               0.942 |                   1.059 |     1.124 |             0.268 |                 0.108 |                  0.726 |                      0.804 |
+| `fuel_spin_persistent` |               0.964 |                   0.769 |     0.797 |             0.408 |                 0.316 |                  0.784 |                      0.588 |
 
 Same run, same host, the `many_worlds` driver — still on tokio
 `sleep_until` — recorded wake p50 1.191 ms / p95 1.946 ms / p99

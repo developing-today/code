@@ -37,7 +37,10 @@
           noGossip = true;
           noMdns = true;
           environmentFile = "/etc/id-world.env";
-          extraArgs = [ "--world-name" "spare" ];
+          extraArgs = [
+            "--world-name"
+            "spare"
+          ];
           world = {
             enable = true;
             host = true;

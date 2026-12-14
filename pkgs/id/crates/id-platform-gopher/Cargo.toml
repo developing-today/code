@@ -8,10 +8,19 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 anyhow = "1"
-id-core = { path = "../id-core", default-features = false, features = ["world"] }
+id-core = { path = "../id-core", default-features = false, features = [
+  "world",
+] }
 id-platform-html = { path = "../id-platform-html" }
 id-render = { path = "../id-render" }
-tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "macros", "time"] }
+tokio = { version = "1", features = [
+  "io-util",
+  "net",
+  "rt",
+  "sync",
+  "macros",
+  "time",
+] }
 
 [lints.rust]
 unsafe_code = "warn"

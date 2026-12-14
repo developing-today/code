@@ -94,7 +94,10 @@ mod tests {
         assert_eq!(local.commit(), Ok(1));
         local.crash();
         local.reopen();
-        assert_eq!(local.committed().unwrap(), &[b"first".to_vec(), b"replacement".to_vec()]);
+        assert_eq!(
+            local.committed().unwrap(),
+            &[b"first".to_vec(), b"replacement".to_vec()]
+        );
         assert_eq!(other.committed().unwrap(), &[b"other peer".to_vec()]);
     }
 
@@ -102,7 +105,10 @@ mod tests {
     fn bounds_refuse_without_replacing_a_valid_stage_or_durable_prefix() {
         let mut journal = VirtualJournal::default();
         assert_eq!(journal.stage(&[]), Err(JournalError::InvalidLength));
-        assert_eq!(journal.stage(&[0; MAX_RECORD_BYTES + 1]), Err(JournalError::InvalidLength));
+        assert_eq!(
+            journal.stage(&[0; MAX_RECORD_BYTES + 1]),
+            Err(JournalError::InvalidLength)
+        );
         journal.stage(&[42; MAX_RECORD_BYTES]).unwrap();
         assert_eq!(journal.stage(b"another"), Err(JournalError::AlreadyStaged));
         assert_eq!(journal.commit(), Ok(0));
@@ -120,4 +126,3 @@ mod tests {
         assert_eq!(records[MAX_RECORDS - 1], vec![(MAX_RECORDS - 1) as u8]);
     }
 }
-

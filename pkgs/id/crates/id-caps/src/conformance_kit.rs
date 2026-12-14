@@ -112,7 +112,9 @@ impl ConformanceReport {
             return false;
         }
         let expected: BTreeSet<_> = expected.iter().copied().collect();
-        let executed: BTreeSet<_> = self.results.iter()
+        let executed: BTreeSet<_> = self
+            .results
+            .iter()
             .map(|row| (row.suite, row.id.as_str()))
             .collect();
         expected.len() == self.total && executed.len() == self.total && expected == executed
@@ -1121,12 +1123,16 @@ mod tests {
             total: 2,
             passed: 2,
             failed: 0,
-            results: expected.iter().rev().map(|(suite, id)| ConformanceCaseResult {
-                id: (*id).to_owned(),
-                suite: *suite,
-                passed: true,
-                detail: String::new(),
-            }).collect(),
+            results: expected
+                .iter()
+                .rev()
+                .map(|(suite, id)| ConformanceCaseResult {
+                    id: (*id).to_owned(),
+                    suite: *suite,
+                    passed: true,
+                    detail: String::new(),
+                })
+                .collect(),
         };
         assert!(report.passes_exact_cases(&expected));
         assert!(!report.passes_exact_cases(&[expected[0], expected[0]]));

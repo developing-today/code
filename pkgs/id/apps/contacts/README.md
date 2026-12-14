@@ -15,18 +15,18 @@ roc-stdio, plus the line-mode text surfaces).
 
 ## Commands
 
-| Line | Effect |
-| --- | --- |
-| `add <key> <petname>` | Add a contact. Keys are 16 to 128 letters and digits; petnames are 1 to 32 of `a-z 0-9 - _ .`, unique in the book. |
-| `rename <petname> <new>` | Change your name for a contact. |
-| `suggest <petname> <from> <name>` | Record the name someone else uses for them (newest per person, eight kept). Warns on a clash. |
-| `who <key>` | The name to show for a key, with its verification state. |
-| `show <petname>`, `list`, `find <text>` | Read the book. `find` is case-insensitive over names, key, email, phone, note and suggestions. |
-| `verify <petname> <fingerprint>` | Mark verified when at least 8 leading characters typed from the other device match the key (dashes, spaces and colons ignored). `unverify <petname>` clears it. |
-| `email`, `phone`, `note <petname> <text>` | Set a field; empty text clears it. |
-| `remove <petname>` | Delete a contact. |
-| `export <petname>` / `export all` | vCard 4.0 with `X-ID-KEY` and `X-ID-VERIFIED`. |
-| `import` | Paste vCard lines; `END:VCARD` adds the card, `cancel` stops. |
+| Line                                      | Effect                                                                                                                                                          |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `add <key> <petname>`                     | Add a contact. Keys are 16 to 128 letters and digits; petnames are 1 to 32 of `a-z 0-9 - _ .`, unique in the book.                                              |
+| `rename <petname> <new>`                  | Change your name for a contact.                                                                                                                                 |
+| `suggest <petname> <from> <name>`         | Record the name someone else uses for them (newest per person, eight kept). Warns on a clash.                                                                   |
+| `who <key>`                               | The name to show for a key, with its verification state.                                                                                                        |
+| `show <petname>`, `list`, `find <text>`   | Read the book. `find` is case-insensitive over names, key, email, phone, note and suggestions.                                                                  |
+| `verify <petname> <fingerprint>`          | Mark verified when at least 8 leading characters typed from the other device match the key (dashes, spaces and colons ignored). `unverify <petname>` clears it. |
+| `email`, `phone`, `note <petname> <text>` | Set a field; empty text clears it.                                                                                                                              |
+| `remove <petname>`                        | Delete a contact.                                                                                                                                               |
+| `export <petname>` / `export all`         | vCard 4.0 with `X-ID-KEY` and `X-ID-VERIFIED`.                                                                                                                  |
+| `import`                                  | Paste vCard lines; `END:VCARD` adds the card, `cancel` stops.                                                                                                   |
 
 ## Import rules
 
