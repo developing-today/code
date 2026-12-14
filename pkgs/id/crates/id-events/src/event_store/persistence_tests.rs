@@ -1236,3 +1236,146 @@ fn test_tenant_retry_after_ambiguous_parent_commit_matches_native_history() {
         retry(&mut tenant, &parent, &child, applied);
     }
 }
+
+/// Oracle: commitment-key lookup returns the exact opaque bytes, identical
+/// writes are idempotent, conflicting bytes are rejected, and removal leaves
+/// the commitment absent. Both backends retain the row across reopen.
+#[test]
+fn tenant_and_native_talk_body_material_is_commitment_keyed_and_durable() {
+    use id_core::id_shape::{ContentId, HashProfile};
+
+    let commitment = ContentId::of_bytes(HashProfile::RawBlake3_256, b"commitment one").unwrap();
+    let other_commitment =
+        ContentId::of_bytes(HashProfile::RawBlake3_256, b"commitment two").unwrap();
+    let material = [b"opaque salt bytes".as_slice(), b"opaque body bytes"].concat();
+    let dir = tempfile::tempdir().unwrap();
+    let transport = SqliteEndpoint::new();
+    let limits = id_core::waiting::WaitingLimits::default;
+
+    fn write_and_check<B: EventStoreStorage>(
+        store: &EventStore<B>,
+        commitment: &ContentId,
+        other_commitment: &ContentId,
+        material: &[u8],
+    ) {
+        store
+            .store_talk_body_material(commitment, material)
+            .unwrap();
+        // Oracle: reading by the exact commitment key yields byte-for-byte material.
+        assert_eq!(
+            store.talk_body_material(commitment).unwrap(),
+            Some(material.to_vec())
+        );
+        assert_eq!(store.talk_body_material(other_commitment).unwrap(), None);
+        // Oracle: an identical retry succeeds without changing the stored bytes.
+        store
+            .store_talk_body_material(commitment, material)
+            .unwrap();
+        assert_eq!(
+            store.talk_body_material(commitment).unwrap(),
+            Some(material.to_vec())
+        );
+        assert!(matches!(
+            store.store_talk_body_material(commitment, b"different material"),
+            Err(StoreError::Corrupt(_))
+        ));
+    }
+
+    fn remove_and_check<B: EventStoreStorage>(
+        store: &EventStore<B>,
+        commitment: &ContentId,
+        material: &[u8],
+    ) {
+        // Oracle: transaction commit and reopen preserve the exact row.
+        assert_eq!(
+            store.talk_body_material(commitment).unwrap(),
+            Some(material.to_vec())
+        );
+        // Oracle: remove reports the removed row and subsequent lookup is absent.
+        assert!(store.remove_talk_body_material(commitment).unwrap());
+        assert_eq!(store.talk_body_material(commitment).unwrap(), None);
+        assert!(!store.remove_talk_body_material(commitment).unwrap());
+    }
+
+    {
+        let native = EventStore::open(dir.path(), limits(), 0).unwrap();
+        let tenant = TenantEventStore::open_tenant(transport.clone(), limits(), 0).unwrap();
+        write_and_check(&native, &commitment, &other_commitment, &material);
+        write_and_check(&tenant, &commitment, &other_commitment, &material);
+    }
+
+    let native = EventStore::open(dir.path(), limits(), 0).unwrap();
+    let tenant = TenantEventStore::open_tenant(transport.clone(), limits(), 0).unwrap();
+    remove_and_check(&native, &commitment, &material);
+    remove_and_check(&tenant, &commitment, &material);
+    drop(native);
+    drop(tenant);
+    let native = EventStore::open(dir.path(), limits(), 0).unwrap();
+    let tenant = TenantEventStore::open_tenant(transport, limits(), 0).unwrap();
+    assert_eq!(native.talk_body_material(&commitment).unwrap(), None);
+    assert_eq!(tenant.talk_body_material(&commitment).unwrap(), None);
+}
+
+/// Oracle: opening a pre-sidecar v9 store adds the missing table without
+/// changing its format marker; an absent commitment reads as absence.
+#[test]
+fn test_talk_body_material_table_is_added_to_existing_native_store() {
+    use id_core::id_shape::{ContentId, HashProfile};
+
+    let dir = tempfile::tempdir().unwrap();
+    let limits = id_core::waiting::WaitingLimits::default;
+    {
+        let store = EventStore::open(dir.path(), limits(), 0).unwrap();
+        let txn = store.db.begin_write().unwrap();
+        assert!(
+            txn.delete_table(TableDefinition::<&[u8], &[u8]>::new(body_material::TABLE))
+                .unwrap()
+        );
+        txn.commit().unwrap();
+    }
+    let store = EventStore::open(dir.path(), limits(), 0).unwrap();
+    let commitment = ContentId::new(HashProfile::RawBlake3_256, [9; 32]);
+    assert_eq!(store.talk_body_material(&commitment).unwrap(), None);
+    let txn = store.db.begin_read().unwrap();
+    assert_eq!(
+        txn.open_table(META)
+            .unwrap()
+            .get(FORMAT_KEY)
+            .unwrap()
+            .unwrap()
+            .value(),
+        FORMAT
+    );
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(16))]
+    /// Oracle: full ContentId identity (profile plus digest) selects exact
+    /// opaque bytes independently; removing one profile leaves the other intact.
+    #[test]
+    fn test_talk_body_material_preserves_arbitrary_bytes_and_profile_identity(
+        digest in proptest::array::uniform32(proptest::prelude::any::<u8>()),
+        material in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..512),
+    ) {
+        use id_core::id_shape::{ContentId, HashProfile};
+
+        fn check<B: EventStoreStorage>(store: &EventStore<B>, digest: [u8; 32], material: &[u8]) {
+            let first = ContentId::new(HashProfile::RawBlake3_256, digest);
+            let second = ContentId::new(HashProfile::AtlasChunkSha256Utf8, digest);
+            assert_eq!(store.talk_body_material(&first).unwrap(), None);
+            assert!(!store.remove_talk_body_material(&first).unwrap());
+            store.store_talk_body_material(&first, material).unwrap();
+            store.store_talk_body_material(&second, b"other profile").unwrap();
+            assert_eq!(store.talk_body_material(&first).unwrap().as_deref(), Some(material));
+            assert!(store.remove_talk_body_material(&first).unwrap());
+            assert_eq!(store.talk_body_material(&first).unwrap(), None);
+            assert_eq!(store.talk_body_material(&second).unwrap().as_deref(), Some(b"other profile".as_slice()));
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let native = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let tenant = TenantEventStore::open_tenant(SqliteEndpoint::new(), WaitingLimits::default(), 0).unwrap();
+        check(&native, digest, &material);
+        check(&tenant, digest, &material);
+    }
+}

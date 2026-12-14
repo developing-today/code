@@ -5775,6 +5775,7 @@ dependencies = [
  "parquet",
  "postcard",
  "proptest",
+ "rand 0.10.4",
  "redb 5.0.1",
  "reqwest",
  "ring",
