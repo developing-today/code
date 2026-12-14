@@ -57,7 +57,15 @@ GoText := {}.{
     ## token. The text parser still accepts only coordinates and passes,
     ## so replay plays the recorded move rather than rerunning a policy.
     computer_turn : Go9.State -> Try(ComputerTurn, Failure)
-    computer_turn = |state| match Go9.suggest_action(state) {
+    computer_turn = |state| play_suggestion(state, Go9.suggest_action(state))
+
+    ## Try the optional policy that avoids immediately vulnerable groups.
+    ## Both policies use exactly the same coordinate and pass record syntax.
+    computer_turn_safer : Go9.State -> Try(ComputerTurn, Failure)
+    computer_turn_safer = |state| play_suggestion(state, Go9.suggest_safer_action(state))
+
+    play_suggestion : Go9.State, Try(Go9.Action, Go9.Failure) -> Try(ComputerTurn, Failure)
+    play_suggestion = |state, suggestion| match suggestion {
         Err(Go9.Failure.Finished) => Err(Failure.Finished)
         Err(reason) => Err(Failure.TurnRefused(reason))
         Ok(action) => {
@@ -284,4 +292,34 @@ expect match text_replay(completed_moves, 0, Go9.start) {
 expect match GoText.play(Go9.start, "computer") {
     Err(GoText.Failure.BadCoordinate) => Bool.True
     _ => Bool.False
+}
+
+expect {
+    above = List.set(Go9.start.board, 31, 2) ?? crash "valid fixture point"
+    left = List.set(above, 39, 2) ?? crash "valid fixture point"
+    three_white = List.set(left, 41, 2) ?? crash "valid fixture point"
+    state = { ..Go9.start, board: three_white }
+    match (GoText.computer_turn(state), GoText.computer_turn_safer(state)) {
+        (Ok(greedy), Ok(safer)) => match GoText.play(state, safer.command) {
+            Ok(replayed) => greedy.command == "E5" and safer.command == "E4"
+                and safer.accepted.state.board == replayed.state.board
+                and safer.accepted.state.ply == replayed.state.ply
+            Err(_) => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    full = { ..Go9.start, board: List.repeat(1, 81) }
+    match GoText.computer_turn_safer(full) {
+        Err(_) => Bool.False
+        Ok(passed) => match GoText.computer_turn_safer(passed.accepted.state) {
+            Err(_) => Bool.False
+            Ok(last) => match GoText.computer_turn_safer(last.accepted.state) {
+                Err(GoText.Failure.Finished) => passed.command == "pass" and last.command == "pass"
+                _ => Bool.False
+            }
+        }
+    }
 }
