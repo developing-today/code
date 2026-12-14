@@ -8,14 +8,13 @@ the entry states what changed (unit / package / config), where (host,
 user, path), why, the issue link, when, and a verification probe that
 proves the fix is live.
 
-This CLI provides the record schema, fail-closed validation, and a
-Home Manager switch wrapper that records before applying. The pre-switch
-gate, reapply/rectify, post-switch probe closure and the three-cycle
-escalation sequence after U2 (#18338) lands its rebuild/switch engine;
-they are NOT implemented here and this module never pretends to run them.
+This CLI provides record validation, a record-before-apply wrapper and a
+conservative production guard that holds for open local overrides. It does
+not execute probes or prove absorption/reapply. Shared apply/switch locking,
+manifest integration and lifecycle automation remain follow-up work.
 
-Form (picked by this slice, per section 3.2's delegation to U4): one
-small JSON file per override under `nixos/overrides/`, named
+Form: one small JSON file per override in the persistent live directory
+`/home/user/.local/state/fleet/overrides`, named
 `<timestamp>-<slug>.json`. A single ledger file was rejected: concurrent
 applies from two hosts would rewrite the same file, and a malformed entry
 must not be able to hide inside an otherwise-parseable document.
@@ -51,6 +50,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -58,7 +58,9 @@ import subprocess
 import sys
 from datetime import datetime
 
-DEFAULT_LEDGER_DIR = pathlib.Path("nixos/overrides")
+# Shared with amd-agent-rebuild.nix; never resolve relative to a checkout or
+# root's HOME. Deployment deliberately does not create an empty ledger.
+DEFAULT_LEDGER_DIR = pathlib.Path("/home/user/.local/state/fleet/overrides")
 
 CHANGED_KINDS = ("unit", "package", "config")
 PROBE_KINDS = ("version", "file-hash", "behaviour")
@@ -120,6 +122,8 @@ def validate_record(record: object) -> dict:
 
     for field in ("host", "user", "path", "reason"):
         _require_str(record, field)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", record["host"]):
+        raise LedgerError("host must be a hostname, not a path")
 
     issue = _require_str(record, "issue")
     if not (_ISSUE_RE.match(issue) or _ISSUE_URL_RE.match(issue)):
@@ -162,7 +166,10 @@ def validate_record(record: object) -> dict:
 
 def entry_filename(record: dict) -> str:
     """Deterministic entry filename for a validated record."""
-    stamp = record["timestamp"].replace(":", "").replace("+00:00", "Z")
+    stamp = datetime.fromisoformat(
+        record["timestamp"].replace("Z", "+00:00")
+    ).isoformat()
+    stamp = stamp.replace(":", "").replace("+0000", "Z")
     slug = _SLUG_RE.sub("-", record["changed"]["name"].lower()).strip("-")
     return f"{stamp}-{record['host']}-{slug}.json"
 
@@ -185,10 +192,17 @@ def load_ledger(ledger_dir: pathlib.Path) -> list[dict]:
     if not ledger_dir.is_dir():
         raise LedgerError(f"ledger directory does not exist: {ledger_dir}")
     records = []
-    for path in sorted(ledger_dir.glob("*.json")):
+    try:
+        # glob can suppress scandir errors; an unreadable ledger is not empty.
+        paths = sorted(
+            path for path in ledger_dir.iterdir() if path.name.endswith(".json")
+        )
+    except OSError as exc:
+        raise LedgerError(f"cannot enumerate ledger {ledger_dir}: {exc}") from exc
+    for path in paths:
         try:
-            record = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError) as exc:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise LedgerError(f"unparseable ledger entry {path.name}: {exc}") from exc
         try:
             validate_record(record)
@@ -196,6 +210,27 @@ def load_ledger(ledger_dir: pathlib.Path) -> list[dict]:
             raise LedgerError(f"invalid ledger entry {path.name}: {exc}") from exc
         records.append(record)
     return records
+
+
+def conservative_guard(ledger_dir: pathlib.Path, host: str, user: str) -> None:
+    """Hold forward activation for every open local override; never run probes.
+
+    No production manifest yet proves absorption or safe reapply. Validate the
+    entire directory before scope filtering, including foreign records.
+    """
+    records = load_ledger(ledger_dir)
+    pending = [
+        record
+        for record in records
+        if record["host"] == host
+        and record["user"] == user
+        and record.get("status", "open") == "open"
+    ]
+    if pending:
+        report = "; ".join(
+            f"{record['changed']['name']} ({record['issue']})" for record in pending
+        )
+        raise LedgerError(f"conservative override hold for {host}/{user}: {report}")
 
 
 def apply_with_home_manager(
@@ -212,6 +247,10 @@ def apply_with_home_manager(
     if not switch_args or switch_args[0] != "switch":
         raise LedgerError("apply requires a Home Manager 'switch' command")
     validate_record(record)
+    if record.get("status", "open") != "open":
+        raise LedgerError(
+            "apply requires an open record; closed overrides cannot protect activation"
+        )
     if ledger_dir.exists():
         load_ledger(ledger_dir)
     executable = shutil.which("home-manager")
@@ -269,11 +308,29 @@ def main(argv: list[str] | None = None) -> int:
     p_list.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
     p_list.add_argument("--open-only", action="store_true")
 
+    p_guard = sub.add_parser(
+        "guard", help="hold for open local overrides; never run probes"
+    )
+    p_guard.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
+    p_guard.add_argument("--host", required=True)
+    p_guard.add_argument("--user", required=True)
+
     args = parser.parse_args(parse_argv)
     if args.command == "apply":
         args.switch_args = switch_args
     try:
-        if args.command == "record":
+        if args.command == "guard":
+            if os.geteuid() == 0:
+                raise LedgerError(
+                    "guard must run as the unprivileged ledger user, never root"
+                )
+            if not args.host.strip() or not args.user.strip():
+                raise LedgerError("guard host and user must be non-empty")
+            conservative_guard(args.ledger_dir, args.host, args.user)
+            print(
+                f"override ledger clear for {args.host}/{args.user}: {args.ledger_dir}"
+            )
+        elif args.command == "record":
             raw = (
                 sys.stdin.read()
                 if args.record == "-"

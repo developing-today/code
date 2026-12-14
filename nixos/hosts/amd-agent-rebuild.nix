@@ -17,6 +17,13 @@ let
   # cannot inject other nix.conf settings into a root nix invocation.
   tokenFile = "/home/user/auth";
 
+  # Immutable reviewed code, not an agent-writable checkout. Same fixed live
+  # ledger default as the Home Manager recorder; never create it on deploy.
+  overrideLedger = pkgs.writeText "override_ledger.py" (
+    builtins.readFile ../../scripts/override_ledger.py
+  );
+  liveOverrideLedger = "/home/user/.local/state/fleet/overrides";
+
   agentRebuildSwitch = pkgs.writeShellApplication {
     name = "agent-rebuild-switch";
     # No inherited PATH: the caller's environment must never decide
@@ -109,6 +116,15 @@ let
         fi
         set -e
         return "$rc"
+      }
+
+      agent_rebuild_override_guard() {
+        # Read user-controlled data only as that user. Python is isolated;
+        # the guard validates records but never executes their probes.
+        run_logged ${pkgs.util-linux}/bin/runuser -u user -- \
+          ${pkgs.python3}/bin/python3 -I ${overrideLedger} guard \
+          --ledger-dir ${liveOverrideLedger} \
+          --host ${pkgs.lib.escapeShellArg config.networking.hostName} --user user
       }
 
       # lib/auth.sh raises this for large evaluations too.

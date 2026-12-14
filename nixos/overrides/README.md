@@ -1,32 +1,69 @@
-# Override ledger
+# Override ledger and conservative production hold
 
-One JSON file per Home Manager override, written by the apply action in
-the same action that applies the override (#18342, design of record
-`doc/2026-11-24T06-25-30Z_design_auto-update-system/` §3.2).
+U4 (#18342), design of record
+`doc/2026-11-24T06-25-30Z_design_auto-update-system/` §3.2.
+One validated JSON file per Home Manager override records what changed,
+host/user/path, reason, issue, timestamp and verification probe.
 
-Each entry states what changed (unit / package / config), where (host,
-user, path), why, the issue link, when, and a verification probe that
-proves the fix is live. Use the apply wrapper to validate and write the
-record before Home Manager can change the live generation:
+## Live location and enrollment
+
+The **live amd/user ledger is `/home/user/.local/state/fleet/overrides`**,
+not this checkout directory. The recorder defaults to that absolute path,
+independent of cwd, HOME or environment. The root switch wrapper pins that
+same path, `config.networking.hostName` (not the flake attribute `amd`),
+and user `user`. Host/user matching is exact and case-sensitive: use the
+configured hostname, not a hostname alias. Historical examples used
+`amd-6`; that is not necessarily the deployed hostname.
+
+Deployment does **not** create an empty ledger. Missing, non-directory,
+unreadable or malformed ledgers hold forward activation. Before initial
+use, as `user`, audit existing live overrides and **every historical
+checkout's `nixos/overrides/*.json`**. Copy applicable records to the live
+location without overwriting duplicates, reconcile host/user identities,
+and validate. Only after that audit, if there truly are no records, create
+the empty directory deliberately (`mkdir -p /home/user/.local/state/fleet/overrides`).
+Do not initialize an empty directory to evade a hold. This migration is an
+operator step; this change neither migrates records nor activates the host.
+
+## Applying a tracked override
+
+As `user`, from a reviewed checkout, use:
 
 ```sh
-python3 -I scripts/override_ledger.py apply --ledger-dir nixos/overrides --record entry.json -- switch --flake .#user
+python3 -I scripts/override_ledger.py apply --ledger-dir /home/user/.local/state/fleet/overrides --record entry.json -- switch --flake .#user
+python3 -I scripts/override_ledger.py validate --ledger-dir /home/user/.local/state/fleet/overrides
 ```
 
-The wrapper accepts only `home-manager switch` after `--`, and parses
-its own options before writing the ledger or starting a subprocess. The
-record remains open if Home Manager fails or cannot start: an interrupted
-switch may have applied part of the requested fix, so dropping the record
-could leave that fix untracked. For ledger administration, entries can
-also be created and validated fail-closed with `scripts/override_ledger.py`:
+The wrapper strictly parses its options before side effects, accepts only
+`switch` after `--`, requires an **open** record and records before Home
+Manager runs. Failed/partial applies retain their open records. The probe
+is recorded, not executed by this wrapper. `record`, `validate` and `list`
+remain available for administration. An explicit alternate `--ledger-dir`
+is for fixtures/offline use: **it is not covered by the production guard**.
+Direct Home Manager calls, older checkout-relative recorder versions and
+unrecorded edits are likewise not protected. Do not mix recorder locations.
 
-```sh
-python3 -I scripts/override_ledger.py record --ledger-dir nixos/overrides --record entry.json
-python3 -I scripts/override_ledger.py validate --ledger-dir nixos/overrides
-```
+## Production forward-activation guard
 
-A malformed or unverifiable entry is rejected at write time, and loading
-the ledger fails on any malformed file — an entry is never silently
-skipped. The pre-switch gate, reapply/rectify, post-switch probe closure
-and three-cycle escalation land with/after the U2 rebuild engine
-(#18338); they are not part of this directory yet.
+`agent-rebuild-switch` runs the reviewed immutable store copy of
+`override_ledger.py guard` using store-pinned Python `-I`, via `runuser -u user`.
+The guard refuses root execution; no writable checkout code or ledger probe
+runs as root (and this guard never executes probes at all). Its report goes
+to the existing run log/journal. It validates **all** records before scope
+filtering; malformed foreign records also hold. Any matching open record
+(including omitted status) holds with its changed name and issue reference.
+Closed records and valid records for other hosts/users do not hold.
+An existing empty ledger allows the normal gates to continue.
+
+The check runs before fetching/building and again immediately before the
+forward switch, catching records written during the build. Holds fail the
+run without activation; rollback paths remain available. There is no
+production manifest producer yet, so the guard does **not** infer absorption,
+reapply fixes, run probes or auto-close entries. Resolve/verify a fix and
+its ledger status deliberately; do not close records merely to force a switch.
+
+**Bounded protection, not a complete no-silent-revert guarantee:** apply and
+activation do not yet share a lock. A record/apply can race after the final
+check. Avoid concurrent override applies and rebuilds until shared locking
+lands. Complete manifest integration, proven absorption/reapply, post-switch
+probe closure, and three-cycle escalation remain U4 work with U2 (#18338).
