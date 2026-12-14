@@ -10,7 +10,7 @@ const moduleAt = (file) => readFile(new URL("../apps/lending/" + file, import.me
 const checkout = "checkout DRILL-01 BORROWER-ALICE";
 const correctReturn = "return DRILL-01 BORROWER-ALICE";
 const snapshotLoans = app => JSON.parse(app.snapshot()).loans;
-const deskRecords = app => JSON.parse(app.records());
+const deskRecords = app => app.records();
 const expectedLoan = [{ equipment: "DRILL-01", borrower: "BORROWER-ALICE" }];
 
 if (process.argv[2] === "--produce") {
@@ -53,9 +53,9 @@ if (process.argv[2] === "--produce") {
   assert.equal(cold.snapshot(), returned);
   cold.update(1, "glance");
   const publicView = cold.records();
-  const drill = JSON.parse(publicView).equipment.find(item => item.code === "DRILL-01");
+  const drill = publicView.equipment.find(item => item.code === "DRILL-01");
   assert.equal(drill.available, true);
-  assert.doesNotMatch(publicView, /borrower|BORROWER/i);
+  assert.doesNotMatch(JSON.stringify(publicView), /borrower|BORROWER/i);
   assert.deepEqual(JSON.parse(source.stdout).loans, expectedLoan);
   console.log("LENDING_PLAZA_WEB_ONCE_OK");
 }
