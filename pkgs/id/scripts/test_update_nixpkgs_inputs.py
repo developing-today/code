@@ -108,5 +108,99 @@ class NonHydraBoundaryTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.root.iterdir()], ["flake.lock"])
 
 
+class DisplayAndDecodeTests(unittest.TestCase):
+    def test_format_lines_escape_forged_values(self):
+        lines = gate["format_result_lines"]([{
+            "url": "u\nRESULT forged", "status": "failed",
+            "name": "n\nforged", "old_rev": "r\rforged",
+            "new_rev": None, "ref": "x\x1b[31mforged"}])
+        for line in lines:
+            self.assertNotIn("\n", line)
+            self.assertNotIn("\r", line)
+            self.assertNotIn("\x1b", line)
+        # Ordinary values print unchanged.
+        self.assertEqual(gate["_display"]("nixpkgs-master"), "nixpkgs-master")
+
+    def test_non_utf8_nix_output_returns_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "nix"
+            fake.write_bytes(b"#!/bin/sh\nprintf '\\377\\376'\n")
+            fake.chmod(0o755)
+            with patch.dict(os.environ, {"PATH": tmp}):
+                self.assertIsNone(gate["fetch_locked_for_rev"]("a" * 40))
+
+    def test_hydra_base_url_is_repr_quoted_in_error(self):
+        with self.assertRaises(gate["HydraGateError"]) as ctx:
+            gate["hydra_cached_revision"]("http://127.0.0.1:9/x\nERROR forged")
+        self.assertNotIn("\nERROR", str(ctx.exception))
+
+
+class LockedEntryTests(unittest.TestCase):
+    """Non-scalar/unknown/wrong locked fields must never reach flake.lock."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        lock = {"nodes": {"root": {"inputs": {"nixpkgs": "nixpkgs"}},
+                          "nixpkgs": {"locked": {"rev": "a" * 40}}},
+                "root": "root"}
+        (self.root / "flake.lock").write_text(json.dumps(lock))
+        self.original = (self.root / "flake.lock").read_text()
+
+    def valid(self, **over):
+        locked = {"lastModified": 1700000000, "narHash": "sha256-x",
+                  "owner": "NixOS", "repo": "nixpkgs", "rev": "b" * 40,
+                  "type": "github"}
+        locked.update(over)
+        return locked
+
+    def fetch(self, locked):
+        import types
+        done = types.SimpleNamespace(
+            returncode=0, stdout=json.dumps({"locked": locked}))
+        with patch("subprocess.run", return_value=done):
+            return gate["fetch_locked_for_rev"]("b" * 40)
+
+    def test_fetch_accepts_complete_valid_locked(self):
+        locked = dict(self.valid(), __final=True)
+        self.assertEqual(self.fetch(locked), self.valid())
+
+    def test_fetch_and_pin_refuse_bad_locked_fields(self):
+        bad = [
+            self.valid(lastModified={"evil": 1}),
+            self.valid(lastModified=[1700000000]),
+            self.valid(lastModified="1700000000"),
+            self.valid(lastModified=True),
+            self.valid(lastModified=-1),
+            self.valid(type=["github"]),
+            self.valid(type="tarball"),
+            self.valid(owner={"x": 1}),
+            self.valid(owner="evil"),
+            self.valid(repo=None),
+            self.valid(repo="other"),
+            self.valid(extra={"deep": [1]}),
+            {k: v for k, v in self.valid().items() if k != "lastModified"},
+            {k: v for k, v in self.valid().items() if k != "owner"},
+        ]
+        for locked in bad:
+            with self.subTest(locked=locked):
+                self.assertIsNone(self.fetch(locked))
+                # pin refuses the same shapes (except merely-incomplete
+                # ones, covered by the minimal-pin contract) and the
+                # lock stays byte-identical either way it refuses.
+                if set(locked) == set(self.valid()) or "extra" in locked:
+                    self.assertFalse(
+                        gate["pin_input"]("nixpkgs", self.root, locked))
+                    self.assertEqual(
+                        (self.root / "flake.lock").read_text(), self.original)
+
+    def test_pin_accepts_complete_valid_locked(self):
+        self.assertTrue(
+            gate["pin_input"]("nixpkgs", self.root, self.valid()))
+        after = json.loads((self.root / "flake.lock").read_text())
+        self.assertEqual(after["nodes"]["nixpkgs"]["locked"], self.valid())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -173,7 +173,17 @@ export async function handlePmServiceFetch(
     });
     return new Response(null, {
       status: 303,
-      headers: { location: "/login", "set-cookie": cookie, "cache-control": "no-store" },
+      headers: {
+        location: "/login",
+        "set-cookie": cookie,
+        "cache-control": "no-store",
+        // Issue #24036: quoted Clear-Site-Data for cache + storage.
+        // "cookies" is deliberately omitted: the session cookie is
+        // already dropped by the clearing Set-Cookie above, and a
+        // Clear-Site-Data "cookies" directive would also clear cookies
+        // for sibling apps sharing the registrable domain.
+        "clear-site-data": '"cache", "storage"',
+      },
     });
   }
   if (isSurfaceCPath(path)) {

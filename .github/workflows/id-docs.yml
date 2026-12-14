@@ -19,11 +19,11 @@ name: id docs
 on:
   pull_request:
     paths:
-      - '.github/workflows/id-docs.yml'
-      - 'pkgs/id/apps/**/app.toml'
-      - 'pkgs/id/book/reference/app-roster.md'
-      - 'pkgs/id/scripts/app_roster.py'
-      - 'pkgs/id/scripts/test_app_roster.py'
+      - ".github/workflows/id-docs.yml"
+      - "pkgs/id/apps/**/app.toml"
+      - "pkgs/id/book/reference/app-roster.md"
+      - "pkgs/id/scripts/app_roster.py"
+      - "pkgs/id/scripts/test_app_roster.py"
   push:
     branches: [main]
   schedule:

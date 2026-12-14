@@ -74,7 +74,6 @@ cp "$SCRIPT_DIR/doc/fleet-schedule-registry.md" "$FIX/doc/"
 rm "$FIX/scripts/muse/fleet-binary-keeper.sh"
 expect_leg_failure "keeper missing" "required file missing: scripts/muse/fleet-binary-keeper.sh"
 
-
 # Argument contract: empty/extra/non-directory/option-like ROOT is a
 # usage error (exit 2), never a silent default or an ignored argument.
 expect_usage_error() { # expect_usage_error <label> [args...]
@@ -92,6 +91,30 @@ expect_usage_error "empty ROOT" ""
 expect_usage_error "extra argument" "$FIX" extra
 expect_usage_error "non-directory ROOT" "$TMP/does-not-exist"
 expect_usage_error "option-like ROOT" --root
+
+# A newline-bearing path must not forge a GitHub workflow-command line.
+forge_root="$TMP/does-not-exist"$'\n::error::FORGED-static'
+forge_out="$(bash "$CHECK" "$forge_root" 2>&1)" || forge_rc=$?
+forge_rc=${forge_rc:-0}
+if [ "$forge_rc" -ne 2 ] || printf '%s\n' "$forge_out" | grep -qx '::error::FORGED-static'; then
+  note_fail "newline-bearing ROOT must not forge a workflow error"
+else
+  echo "ok: newline ROOT diagnostic is escaped"
+fi
+
+# Unresolvable newline-bearing BASH_SOURCE must not forge a workflow command.
+mkdir -p "$TMP/fakebin"
+printf '#!/bin/sh\nexit 1\n' >"$TMP/fakebin/readlink"
+chmod +x "$TMP/fakebin/readlink"
+forge_script="$TMP/"$'check\n::error::FORGED-static-script.sh'
+cp "$CHECK" "$forge_script"
+forge_out="$(PATH="$TMP/fakebin:/usr/bin:/bin" "$BASH" "$forge_script" 2>&1)" || forge_rc=$?
+forge_rc=${forge_rc:-0}
+if [ "$forge_rc" -ne 2 ] || printf '%s\n' "$forge_out" | grep -qx '::error::FORGED-static-script.sh'; then
+  note_fail "newline BASH_SOURCE must not forge a workflow error"
+else
+  echo "ok: newline BASH_SOURCE diagnostic is escaped"
+fi
 
 cp "$SCRIPT_DIR/scripts/muse/fleet-binary-keeper.sh" "$FIX/scripts/muse/"
 # Registry shape (#23760): duplicate rows and misshapen JSON fail by
@@ -147,6 +170,17 @@ if bash "$CHECK" "$FIX" >/dev/null 2>&1; then
   echo "ok: restored contents-only grant passes"
 else
   note_fail "restored contents-only grant should pass"
+fi
+
+# Symlink anchor (#23967): invoking a symlinked copy with no ROOT must
+# check the script's own fixture tree, not the decoy tree.
+mkdir -p "$FIX/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$CHECK" "$FIX/.github/scripts/check-fleet-static-release.sh"
+ln -s "$FIX/.github/scripts/check-fleet-static-release.sh" "$TMP/decoy/.github/scripts/check-fleet-static-release.sh"
+if bash "$TMP/decoy/.github/scripts/check-fleet-static-release.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation checks the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should check the script tree"
 fi
 
 if [ "$failures" -ne 0 ]; then

@@ -14,7 +14,15 @@ if [[ $# -eq 1 && -z $1 ]]; then
   echo "::error::id-pr-checks-matrix: list-file argument must not be empty" >&2
   exit 2
 fi
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "::error::id-pr-checks-matrix: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+script_dir="$(cd "$(dirname "$script_path")" && pwd)"
 list_file="${1:-$script_dir/id-pr-checks.txt}"
 # Argument contract (#3352, #23748): an option-like argument must not
 # reach sed as its own flag (--help emitted sed usage as a JSON

@@ -38,7 +38,10 @@ function parseArgs(argv) {
     if (seen.has(arg)) throw new Error(`duplicate argument: ${arg}\n${USAGE}`);
     seen.add(arg);
     const value = argv[i + 1];
-    if (typeof value !== 'string' || value === '' || value.startsWith('--')) {
+    if (
+      typeof value !== 'string' || value === '' || value.startsWith('--') ||
+      value !== value.trim()
+    ) {
       throw new Error(`${arg} requires a value\n${USAGE}`);
     }
     const optionName = arg === '--provider-json' ? 'providerJson' : arg.slice(2);
@@ -52,6 +55,16 @@ function parseArgs(argv) {
   return options;
 }
 
+function isCleanId(value) {
+  // A padded ID (" meta") never equals the disabled "meta", so drift
+  // would be silently missed (#23872); control characters can forge
+  // extra lines in the watchdog journal.
+  return (
+    typeof value === 'string' && value.length > 0 && value === value.trim() &&
+    ![...value].some((ch) => ch.codePointAt(0) < 0x20 || ch.codePointAt(0) === 0x7f)
+  );
+}
+
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -61,7 +74,7 @@ function validateDisabledProviders(config) {
     throw new Error('tracked config must contain a disabled_providers array');
   }
   const disabledProviders = config.disabled_providers;
-  if (disabledProviders.some((id) => typeof id !== 'string' || id.length === 0)) {
+  if (disabledProviders.some((id) => !isCleanId(id))) {
     throw new Error('tracked disabled_providers must contain only non-empty strings');
   }
   if (new Set(disabledProviders).size !== disabledProviders.length) {
@@ -75,12 +88,20 @@ export function inspectProviderSwitchboard({ config, providerPayload }) {
   if (!isRecord(providerPayload) || !Array.isArray(providerPayload.data)) {
     throw new Error('provider response must contain a data array');
   }
+  if (providerPayload.data.length === 0) {
+    // An empty live list proves nothing about the disabled set; a
+    // serving server always lists providers. Inconclusive, not OK.
+    throw new Error('provider response data is empty; the live list proves nothing');
+  }
   const effectiveProviderIds = [];
   for (const provider of providerPayload.data) {
-    if (!isRecord(provider) || typeof provider.id !== 'string' || provider.id.length === 0) {
+    if (!isRecord(provider) || !isCleanId(provider.id)) {
       throw new Error('provider response data entries must have a non-empty string id');
     }
     effectiveProviderIds.push(provider.id);
+  }
+  if (new Set(effectiveProviderIds).size !== effectiveProviderIds.length) {
+    throw new Error('provider response data contains duplicate provider IDs');
   }
   const effectiveSet = new Set(effectiveProviderIds);
   const drift = [...new Set(disabledProviders)].filter((id) => effectiveSet.has(id)).sort();
@@ -93,6 +114,15 @@ export function inspectProviderSwitchboard({ config, providerPayload }) {
 
 async function readProviderPayload(options, env) {
   if (options.providerJson !== null) return JSON.parse(fs.readFileSync(options.providerJson, 'utf8'));
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(options.url);
+  } catch {
+    throw new ProviderProbeError(`GET ${options.url} could not be read: invalid URL`);
+  }
+  if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+    throw new ProviderProbeError(`GET ${options.url} could not be read: not http(s)`);
+  }
   const headers = { Accept: 'application/json' };
   const password = env.OPENCODE_SERVER_PASSWORD;
   if (password) {
@@ -143,7 +173,18 @@ export async function run(argv = process.argv.slice(2), env = process.env) {
   return 0;
 }
 
-const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+// Entry-point check: compare realpaths, not raw strings (#23872, the
+// #4694 sibling pattern). process.argv[1] keeps the path as invoked,
+// so through any symlink the raw compare never matched and the guard
+// exited 0 without checking anything.
+const isMain = (() => {
+  try {
+    if (!process.argv[1]) return false;
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
 if (isMain) {
   run().then((code) => {
     process.exitCode = code;

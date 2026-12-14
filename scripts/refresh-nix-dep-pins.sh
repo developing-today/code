@@ -66,6 +66,11 @@
 #      closed: an unreadable tree is never "refreshed").
 set -euo pipefail
 
+# Strip caller git-redirection env (#24142): inherited GIT_DIR etc.
+# would redirect git -C "$repo" diff/status/hash-object/checkout to a
+# decoy repo/index instead of the named --repo tree.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
+
 usage() {
   cat <<'EOF'
 Usage: scripts/refresh-nix-dep-pins.sh [options]
@@ -116,7 +121,15 @@ pkgs/id|flake.nix|flake-lock|
 EOF
 }
 
-default_repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Resolve symlinks before anchoring (#23949): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would use the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "::error::refresh-nix-dep-pins: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+default_repo="$(cd "$(dirname "$script_path")/.." && pwd)"
 base="origin/main"
 head="HEAD"
 repo="$default_repo"
@@ -420,6 +433,10 @@ refresh_npm() {
   # Rewrite the single assignment line in place.
   local tmp
   tmp="$(mktemp)"
+  if [[ -z $tmp || ! -f $tmp ]]; then
+    echo "::error::Refresh FAILED for $dir: mktemp failed creating the rewrite temp file (pin left untouched)." >&2
+    return 1
+  fi
   sed -E "s|(${attr}[[:space:]]*=[[:space:]]*\")sha256-[A-Za-z0-9+/]+={0,2}(\")|\1${computed}\2|" "$cfile" >"$tmp"
   if ! grep -qF "${attr}" "$tmp" || ! grep -qF "$computed" "$tmp"; then
     rm -f "$tmp"

@@ -79,6 +79,22 @@ The installer verifies downloaded archive checksums and preserves its existing
 skip-if-installed behavior; this is not a live-upgrade or service-restart hook.
 Fleet retains its separate release pin and environment overrides below.
 
+The read-only drift report can include the pending candidate from a stage made
+by `pinned-binaries.sh --stage`:
+
+```bash
+scripts/muse/pinned-binaries.sh --report --stage-dir "$STAGE_DIR"
+```
+
+Each line keeps `pin`, `running`, and installed `status`, and adds
+`pending=<reported-version|none>` plus `pending_status`. A `pin-match` means
+the staged executable reports the table's pin; `mismatch`, `missing`, and
+`unreadable` remain visible rather than being presented as a ready candidate.
+Without `--stage-dir`, the report says `pending_status=not-checked`. The report
+only reads the selected stage and invokes its version argument; it does not
+re-download, re-check the archive checksum, publish, or install. The checksum
+and staged-version verification happened when `--stage` created the directory.
+
 ## Publishing a new fleet build for Muse
 
 On a host with Nix and `gh` logged in to this repo:

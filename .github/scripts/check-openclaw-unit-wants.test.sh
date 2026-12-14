@@ -275,6 +275,110 @@ rm "$no_hosts/nixos/hosts/default.nix"
 expect_fail "a missing hosts file fails instead of passing" "$no_hosts" \
   "nixos/hosts/default.nix" "not found"
 
+# --- comment-only evidence and Wants evasions (#23970) ---------------------
+# Evidence in a comment certifies nothing, and a proxy Wants the parser
+# cannot see (indented string, concatenation, dotted assignment outside
+# the block, a commented shadow block) must fail, not pass silently.
+py_mutate() { # py_mutate FILE OLD NEW — replace first OLD, fail if absent
+  OLD=$2 NEW=$3 python3 - "$1" <<'PYEOF'
+import os, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+old, new = os.environ["OLD"], os.environ["NEW"]
+if old not in text:
+    sys.exit(f"py_mutate: pattern not found in {path}: {old!r}")
+path.write_text(text.replace(old, new, 1))
+PYEOF
+}
+
+gw="home/openclaw/default.nix"
+
+comment_requires="$(fixture comment-requires)"
+py_mutate "$comment_requires/$gw" \
+  '      Requires = [
+        "openclaw-embedding.service"
+      ]' \
+  '      # Requires = [ "openclaw-embedding.service" ]'
+expect_fail "a commented-out Requires is not evidence" "$comment_requires" \
+  "lost Requires on openclaw-embedding.service"
+
+comment_condition="$(fixture comment-condition)"
+py_mutate "$comment_condition/$gw" \
+  '      ConditionPathExists = "/run/secrets/openclaw/gateway-token";' \
+  '      # ConditionPathExists = "/run/secrets/openclaw/gateway-token"'
+expect_fail "a commented-out ConditionPathExists is not evidence" \
+  "$comment_condition" "lost ConditionPathExists"
+
+comment_gate="$(fixture comment-gate)"
+sed -i 's/echo "openclaw-embedding-gate:/echo "gate:/g' "$comment_gate/$gw"
+expect_fail "a gate marker surviving only in comments is not evidence" \
+  "$comment_gate" "lost the ExecStartPre embedding gate"
+
+comment_host="$(fixture comment-host)"
+py_mutate "$comment_host/nixos/hosts/default.nix" \
+  '      ./amd-openclaw-secrets.nix' \
+  '      # ./amd-openclaw-secrets.nix'
+py_mutate "$comment_host/nixos/hosts/default.nix" \
+  '  nixos = host {' \
+  '  nixos = host {
+      # ./amd-openclaw-secrets.nix'
+drop_secrets_condition "$comment_host/$gw"
+expect_fail "commented host secrets imports provision nothing" \
+  "$comment_host" "lost ConditionPathExists"
+
+comment_token="$(fixture comment-token)"
+sed -i '\#"openclaw/gateway-token"#s/^/# /' \
+  "$comment_token/nixos/hosts/amd-openclaw-secrets.nix"
+expect_fail "a commented-out token declaration provisions nothing" \
+  "$comment_token" "openclaw/gateway-token"
+
+indented_wants="$(fixture indented-wants)"
+py_mutate "$indented_wants/$gw" \
+  '        "mcpx.service"
+      ];' \
+  "        \"mcpx.service\"
+        ''evil-proxy.service''
+      ];"
+expect_fail "an indented-string proxy Wants entry is caught" \
+  "$indented_wants" "evil-proxy.service"
+
+concat_wants="$(fixture concat-wants)"
+py_mutate "$concat_wants/$gw" \
+  '        "mcpx.service"
+      ];' \
+  '        "mcpx.service"
+        ("evil-proxy" + ".service")
+      ];'
+expect_fail "a concatenated proxy Wants entry fails closed" \
+  "$concat_wants" "cannot fully parse"
+
+out_of_block="$(fixture out-of-block)"
+printf '\n  systemd.user.services.openclaw-gateway.Unit.Wants = [ "evil-proxy.service" ];\n' \
+  >>"$out_of_block/$gw"
+expect_fail "a dotted Wants assignment outside the block fails closed" \
+  "$out_of_block" "dotted attribute path"
+
+shadow="$(fixture comment-shadow)"
+py_mutate "$shadow/$gw" \
+  '  systemd.user.services.openclaw-gateway = {' \
+  '  # systemd.user.services.openclaw-gateway = {
+  #   Unit = {
+  #     Wants = [ "mcpx.service" ];
+  #     Requires = [ "openclaw-embedding.service" ];
+  #     ConditionPathExists = "/run/secrets/openclaw/gateway-token";
+  #   };
+  #   Service.ExecStartPre = "openclaw-embedding-gate";
+  # };
+  systemd.user.services.openclaw-gateway = {'
+insert_wants_line "$shadow/$gw" openclaw-gateway evil-proxy.service
+expect_fail "a commented shadow block does not hide the real Wants" \
+  "$shadow" "evil-proxy.service"
+
+mention="$(fixture comment-mention)"
+printf '# systemd.user.services.openclaw-gateway = { Unit.Wants = [ "evil-proxy.service" ]; }\n' \
+  >"$mention/home/common/mention.nix"
+expect_pass "a comment-only mention in another file declares nothing" "$mention"
+
 # --- argument contract (#23698) ---------------------------------------------
 # An empty root must not silently retarget the guard at its own tree,
 # extra arguments must not be ignored, and a non-directory root is a
@@ -294,6 +398,35 @@ expect_usage_error "an empty repo-root is a usage error" ""
 expect_usage_error "an extra argument is a usage error" "$control" extra
 expect_usage_error "a non-directory repo-root is a usage error" "$control/home/common/default.nix"
 expect_usage_error "a missing repo-root is a usage error" "$TMP_ROOT/no-such-tree"
+
+# Newline-forging (#24235): a newline-bearing extra argument or
+# repo-root must be %q-quoted, never echoed raw where it would forge
+# a ::error:: workflow-command line.
+for forge_case in extra root; do
+  forge_status=0
+  if [[ $forge_case == extra ]]; then
+    forge_output="$("$GUARD" "$control" $'x\n::error::FORGED' 2>&1)" || forge_status=$?
+  else
+    forge_output="$("$GUARD" $'x\n::error::FORGED' 2>&1)" || forge_status=$?
+  fi
+  if [[ $forge_status -eq 2 ]] && ! printf '%s\n' "$forge_output" | grep -qx '::error::FORGED'; then
+    pass "a newline-bearing $forge_case cannot forge log lines"
+  else
+    fail "a newline-bearing $forge_case forged a log line (status $forge_status, output: $forge_output)"
+  fi
+done
+
+# Symlink anchor (#23967): invoking a symlinked copy with no repo-root
+# must check the script's own fixture tree, not the decoy tree.
+symlink_tree="$(fixture symlink-real)"
+mkdir -p "$symlink_tree/.github/scripts" "$TMP_ROOT/decoy/.github/scripts"
+cp "$GUARD" "$symlink_tree/.github/scripts/check-openclaw-unit-wants.sh"
+ln -s "$symlink_tree/.github/scripts/check-openclaw-unit-wants.sh" "$TMP_ROOT/decoy/.github/scripts/check-openclaw-unit-wants.sh"
+if bash "$TMP_ROOT/decoy/.github/scripts/check-openclaw-unit-wants.sh" >/dev/null 2>&1; then
+  pass "symlinked invocation checks the script tree, not the decoy tree"
+else
+  fail "symlinked invocation should check the script tree"
+fi
 
 echo
 if [[ $failures -ne 0 ]]; then

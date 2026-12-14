@@ -106,3 +106,34 @@ test('unknown arguments are rejected before fixture paths are read', () => {
   assert.match(result.stderr, /unknown argument.*--bogus/i);
   assert.doesNotMatch(result.stderr, /ENOENT/);
 });
+
+test('invocation through a symlink still runs the guard (#23872)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-switchboard-link-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const link = path.join(dir, 'switchboard.mjs');
+  fs.symlinkSync(SCRIPT, link);
+  const result = spawnSync(process.execPath, [link, '--bogus'], { encoding: 'utf8' });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /unknown argument/);
+});
+
+test('padded provider IDs and an empty live list fail closed (#23872)', (t) => {
+  for (const providers of [
+    { data: [{ id: ' meta' }] },
+    { data: [{ id: 'openai' }, { id: 'openai' }] },
+    { data: [] },
+  ]) {
+    const { configPath, providerPath } = withFixtures(t, {
+      config: { disabled_providers: ['meta'] },
+      providers,
+    });
+    const result = runCheck(configPath, providerPath);
+    assert.equal(result.status, 2, JSON.stringify(providers));
+    assert.doesNotMatch(result.stdout, /OK:/);
+  }
+  const { configPath, providerPath } = withFixtures(t, {
+    config: { disabled_providers: [' meta'] },
+    providers: { data: [{ id: 'openai' }] },
+  });
+  assert.equal(runCheck(configPath, providerPath).status, 2);
+});

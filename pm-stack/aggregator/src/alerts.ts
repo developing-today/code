@@ -834,7 +834,7 @@ export class AlertsStore {
       `update ${this.ledgerTables.incidents} set status = 'acked', acked_at = now()
        where id = ${sqlStr(id)} and status = 'open' returning *`,
     );
-    const incident = rows[0] ?? await this.getIncident(id);
+    const incident = rows[0] ?? (await this.getIncident(id));
     if (!incident || incident.status !== "acked") return { incident, transitioned: false };
 
     // Each write is idempotent. If a later write fails, retrying reaches

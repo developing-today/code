@@ -3,7 +3,7 @@ import lib.RocJson
 import lib.Ui
 import layout.Layout
 
-## Obsidian Vault / Zettelkasten / Wiki.
+## Vault / Zettelkasten / Wiki.
 ##
 ## Features:
 ## - Notes with verbatim YAML frontmatter extraction (leading `---\n...\n---`
@@ -61,7 +61,7 @@ init = |_seed| {
     events: 0,
     last_participant: 0,
     last_payload: "",
-    stdio_reply: "READY obsidian",
+    stdio_reply: "READY Vault",
 }
 
 stdio_init : U64 -> Model
@@ -405,18 +405,18 @@ layout = |model, width, _height| {
     ])
 
     body = match bp {
-        SM => Ui.section("Obsidian Compact", [editor_panel, graph_panel])
+        SM => Ui.section("Vault", [editor_panel, graph_panel])
         MD => Ui.split("h", [30, 70], [sidebar_node, editor_panel])
         _ => Ui.split("h", [22, 52, 26], [sidebar_node, editor_panel, graph_panel])
     }
 
     status = Ui.status_bar_text(
-        "vault",
+        "Vault",
         "notes=${U64.to_str(List.len(model.notes))} edges=${U64.to_str(count_edges(model.notes))} panes=${U64.to_str(slot_count)} bp=${bp_str}",
     )
     doc = Ui.doc(
-        "Obsidian Vault",
-        Ui.document([Ui.page("Obsidian Vault", [body, status])]),
+        "Vault",
+        Ui.document([Ui.page("Vault", [body, status])]),
         [Ui.action("save", "save_note", "Save Note"), Ui.action("graph", "toggle_graph", "Graph")],
     )
     Ui.render_json(doc)
@@ -487,7 +487,7 @@ restore = |text| match RocJson.decode(text) {
                 events: u64_field(doc, "events"),
                 last_participant: u64_field(doc, "lp"),
                 last_payload: str_field(doc, "pl"),
-                stdio_reply: "READY obsidian",
+                stdio_reply: "READY Vault",
             }
         }
 }

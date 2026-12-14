@@ -65,6 +65,7 @@ mod tests {
         inbound: mpsc::Receiver<Inbound>,
         outbound: mpsc::Sender<String>,
         authenticated_caller_account: Option<String>,
+        authenticated_caller_jurisdiction: Option<String>,
     }
 
     impl SessionIo for ChannelIo {
@@ -77,6 +78,10 @@ mod tests {
 
         fn authenticated_caller_account(&self) -> Option<&str> {
             self.authenticated_caller_account.as_deref()
+        }
+
+        fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+            self.authenticated_caller_jurisdiction.as_deref()
         }
     }
 
@@ -116,6 +121,15 @@ mod tests {
             config: SessionConfig,
             authenticated_caller_account: Option<String>,
         ) -> Self {
+            Self::connect_hub_with_context(hub, config, authenticated_caller_account, None)
+        }
+
+        fn connect_hub_with_context(
+            hub: WorldHub,
+            config: SessionConfig,
+            authenticated_caller_account: Option<String>,
+            authenticated_caller_jurisdiction: Option<String>,
+        ) -> Self {
             let (to_server, inbound) = mpsc::channel(16);
             let (outbound, from_server) = mpsc::channel(64);
             let task = tokio::spawn(async move {
@@ -123,6 +137,7 @@ mod tests {
                     inbound,
                     outbound,
                     authenticated_caller_account,
+                    authenticated_caller_jurisdiction,
                 };
                 run_session_with(&hub, &mut io, config).await;
             });
@@ -3228,6 +3243,83 @@ mod tests {
             WorldHub::new(dyn_opener, Some("admin".to_owned()), "lobby", limits),
             opener,
         )
+    }
+
+    #[tokio::test]
+    async fn partitioned_session_refuses_missing_or_foreign_callers_before_world_lookup() {
+        use crate::world_hub::{OpenFuture, WorldOpener};
+
+        struct PartitionedOpener(Arc<crate::world_hub::testing::MemoryOpener>);
+
+        impl WorldOpener for PartitionedOpener {
+            fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
+                self.0.open(name, create)
+            }
+
+            fn exists(&self, name: &str) -> bool {
+                self.0.exists(name)
+            }
+
+            fn list(&self) -> Vec<String> {
+                self.0.list()
+            }
+
+            fn partition(&self) -> Option<&str> {
+                Some("us")
+            }
+
+            fn durable(&self) -> bool {
+                self.0.durable()
+            }
+        }
+
+        let opener = Arc::new(PartitionedOpener(
+            crate::world_hub::testing::MemoryOpener::new(false),
+        ));
+        let hub = WorldHub::new(
+            opener,
+            Some("admin".to_owned()),
+            "lobby",
+            crate::world_hub::HubLimits::default(),
+        );
+
+        async fn first_response(
+            hub: &WorldHub,
+            jurisdiction: Option<&str>,
+            world: &str,
+        ) -> serde_json::Value {
+            let mut peer = Peer::connect_hub_with_context(
+                hub.clone(),
+                SessionConfig::default(),
+                None,
+                jurisdiction.map(str::to_owned),
+            );
+            peer.say(serde_json::json!({
+                "type": "join",
+                "world": world,
+                "capability": "invalid",
+            }))
+            .await;
+            let response = peer.next().await.unwrap();
+            peer.close().await;
+            response
+        }
+
+        let anonymous = first_response(&hub, None, "not-present").await;
+        let foreign = first_response(&hub, Some("eu"), "not-present").await;
+        let unknown_world = first_response(&hub, Some("us"), "not-present").await;
+
+        assert_eq!(anonymous["message"], "unknown world");
+        assert_eq!(foreign["message"], anonymous["message"]);
+        assert_eq!(unknown_world["message"], anonymous["message"]);
+        assert_eq!(hub.open_count(), 0, "refused callers never look up a world");
+
+        hub.create("present").await.unwrap();
+        let matching = first_response(&hub, Some("us"), "present").await;
+        assert_eq!(
+            matching["message"], "join denied",
+            "matching jurisdiction reaches normal capability checks"
+        );
     }
 
     /// Invite `name` into `world` (creating it) and return the capability.

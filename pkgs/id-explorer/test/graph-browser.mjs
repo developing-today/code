@@ -1,5 +1,5 @@
 // Run from pkgs/id-explorer after building the starter assets. Every context
-// is a clean device and only the three static files may be requested.
+// is a clean device and only the graph and its static Activity modules may load. No feed calls.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
@@ -10,7 +10,12 @@ const allowed = new Map([
   [home, ["index.html", "text/html; charset=utf-8"]],
   [home + "graph.css", ["graph.css", "text/css"]],
   [home + "app.mjs", ["app.mjs", "text/javascript"]],
+  [new URL("../community/activity.css", home).href, ["../community/activity.css", "text/css"]],
 ]);
+for (const module of ["activity","discussion","recents","target"]) {
+  const file = "../community/" + module + ".mjs";
+  allowed.set(new URL(file, home).href, [file, "text/javascript"]);
+}
 const assets = {
   async fetch(request) {
     const [file, mime] = allowed.get(request.url);

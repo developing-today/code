@@ -36,11 +36,23 @@ usage_error() {
 }
 
 [[ $# -le 1 ]] || usage_error
-if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+if [[ $# -eq 1 && (-z $1 || $1 == -*) ]]; then
   usage_error
 fi
 
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path ]]; then
+    printf 'check-fleet-static-release: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 WF="$ROOT/.github/workflows/fleet-static-release.yml"
 REGISTRY="$ROOT/.github/test-suite-registry.json"
 SCHEDULES="$ROOT/doc/fleet-schedule-registry.md"
@@ -48,7 +60,7 @@ KEEPER="$ROOT/scripts/muse/fleet-binary-keeper.sh"
 PUBLISHER="$ROOT/scripts/muse/publish-fleet.sh"
 
 if [ ! -d "$ROOT" ]; then
-  echo "check-fleet-static-release: ROOT is not a directory: $ROOT" >&2
+  printf 'check-fleet-static-release: ROOT is not a directory: %q\n' "$ROOT" >&2
   exit 2
 fi
 

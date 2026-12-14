@@ -39,7 +39,8 @@ sources = ["doc/2026-11-01_design_id2028.md"]
 issues = ["https://github.com/developing-today/code/issues/22046"]
 # oc-code-05: discovery confines app.toml to its own canonical app folder;
 # property oracle covers contained/sibling/external targets and failure isolation.
-# Explicit reload and the full core acceptance bundle remain tracked by #22046.
+# code-g: AppCatalog provides explicit deterministic reload of a full snapshot;
+# runtime trigger wiring and the full core acceptance bundle remain tracked by #22046.
 depends_on = "Capability taxonomy; app packaging"
 unblocks = "First ID apps; app discovery; IDEA-0588"
 
@@ -131,7 +132,7 @@ unblocks = "hosted editions, IndexedDB production wiring, offline; outbox delive
 [[idea]]
 id = "IDEA-0008"
 title = "Writer sets v2: view-as-object and set algebra"
-statement = "Writer sets evolve to v2 — views as objects, set algebra, federation and discovery v2 — over the shipped v1 projection and discovery (#5545). First implementation slice: canonical idset.view descriptor bodies (code#22059)."
+statement = "Writer sets evolve to v2 — views as objects, set algebra, federation and discovery v2 — over the shipped v1 projection and discovery (#5545). Current implementation slice: canonical pinned/tracking view-reference entries with unresolved references failing closed (code#22059)."
 area = "authority-and-trust"
 kind = "proposal"
 size = "L"
@@ -442,13 +443,13 @@ issues = [22085]
 [[idea]]
 id = "IDEA-0030"
 title = "Port ingest semantics onto the Turso row layer as an EventStoreBackend"
-statement = "The Turso module is not yet an EventStoreBackend; porting id-events' ingest semantics (verification, fork handling, waiting pool, resolution) onto the row layer without forking the semantics is the remaining E6 work."
+statement = "TenantEventStore wraps the Turso row layer in the same EventStoreBackend implementation used by redb. The parity suite exercises reopen, waiting release, fork proofs and retries after a lost commit reply. Qualify the real hosted transport and tenant lifecycle before cutover."
 area = "store-and-data"
 kind = "todo"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/crates/id-store/src/turso.rs:39", "pkgs/id/tests/turso_table_inventory.rs"]
+sources = ["pkgs/id/crates/id-store/src/turso.rs:39", "pkgs/id/crates/id-events/src/event_store/backend.rs", "pkgs/id/crates/id-events/src/event_store/persistence_tests.rs", "pkgs/id/tests/turso_table_inventory.rs"]
 depends_on = "store_traits backend contract, id-events EventStore semantics"
 unblocks = "hosted/Turso-backed event storage with no facade special cases"
 issues = [22087]
@@ -1091,12 +1092,12 @@ issues = [22128]
 [[idea]]
 id = "IDEA-0076"
 title = "Plain audio-out provider in the capability catalog"
-statement = "The Bevy presenter's audio output is granted through speech.synthesize only because the catalog carries no plain audio-out provider yet."
+statement = "The capability catalog offers a device.speaker AudioOut platform module for presenter output, without granting speech synthesis; existing speech-based presenter policies remain compatible."
 area = "capabilities"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/crates/id-bevy-presenter/src/provider.rs:20"]
 depends_on = "id-caps catalog addition"
 unblocks = "non-speech audio in presenter worlds; IDEA-0642"
@@ -1916,16 +1917,16 @@ unblocks = "familiar login ceremony, #5684; own IdP #13658; real account login b
 [[idea]]
 id = "IDEA-0135"
 title = "Local passphrase-wrapped identity key envelope"
-statement = "The local identity key is stored wrapped in a passphrase-derived envelope format with explicit security decisions."
+statement = "Offline id key export/import uses a passphrase-wrapped identity envelope (#5322, #2279). The envelope protects exported bytes, not the default live key file; importing preserves owner-only storage and refuses replacement unless explicitly requested."
 area = "identity"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["doc/2026-11-04T06-07-11Z_feature_local_key_envelope/2026-11-04T06-07-11Z_feature_local_key_envelope.md"]
 depends_on = "Identity key storage"
 unblocks = "Safer key export/import; recovery codes"
-issues = [22198]
+issues = [22198, 2279]
 
 [[idea]]
 id = "IDEA-0136"
@@ -2768,16 +2769,16 @@ unblocks = "federation; hosted custody; IDEA-0598"
 [[idea]]
 id = "IDEA-0196"
 title = "Enforce per-entry version requirements at replication accept time"
-statement = "Per-entry version requirements are enforced at journal restore but not yet at accept; the confirmed gap is filed as #7970."
+statement = "Replication admission verifies per-entry journal-version requirements before accepting Snapshot and Tail payloads. Shipped in #10944, closing #7970."
 area = "sync-and-transport"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/crates/id-worlds/src/world/replication.rs:80"]
+status = "landed"
+sources = ["pkgs/id/crates/id-worlds/src/world/replication.rs"]
 depends_on = "#7970, Phase 3 closing audit #4593"
 unblocks = "earlier refusal of version-incompatible journal entries; IDEA-0636"
-issues = [22262]
+issues = [22262, 7970]
 
 [[idea]]
 id = "IDEA-0197"
@@ -3415,11 +3416,14 @@ area = "graph-and-query"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2240.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2240.md", "pkgs/id/crates/id-store/src/session_checkpoint.rs"]
 depends_on = "signed event graph; Event kinds registry"
 unblocks = "journal replication, replay tooling; Session replay; transcript exports; IDEA-0559"
 issues = [22304]
+# #3794 / PR #4627 shipped the combined signed header and segment in session.checkpoint.
+# #25621 verified the pinned vector and documented the difference from the proposed
+# standalone session.start. Independent replay remains separate.
 
 [[idea]]
 id = "IDEA-0243"
@@ -4081,12 +4085,12 @@ issues = [22347]
 [[idea]]
 id = "IDEA-0290"
 title = "Documents as a session frame pair for web/CLI parity"
-statement = "Represent documents as a session frame pair so web and CLI surfaces share one document model."
+statement = "The web panel and SSH shell share the session documents/document frames for bounded, read-only advertised text documents (#7678 and #14926). This is not a per-world document store or arbitrary filesystem access."
 area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["doc/2026-11-01T16-05-00Z_design_documents_session_frames/2026-11-01T16-05-00Z_design_documents_session_frames.md"]
 depends_on = "World session frames"
 unblocks = "Surface parity for documents and notes"
@@ -4324,7 +4328,7 @@ area = "platform-and-language"
 kind = "todo"
 size = "M"
 tier = 3
-status = "partially-landed"
+status = "landed"
 sources = ["pkgs/id/crates/id-events/src/idset.rs:61", "pkgs/id/crates/id-events/src/idset/project.rs"]
 depends_on = "idset expansion (landed)"
 unblocks = "set-size queries for routing decisions"
@@ -4851,12 +4855,12 @@ unblocks = "board games / GUI rendering; IDEA-0606"
 [[idea]]
 id = "IDEA-0345"
 title = "Bold font asset in the native shell renderer"
-statement = "Bold is carried in the render model but not yet visually distinct because UI spans use the default font; a bold font asset needs wiring."
+statement = "Native-shell screen spans use an embedded Fira Mono Bold face when the validated cell style requests bold; regular spans and pinned cell metrics are unchanged."
 area = "clients-and-shells"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/crates/id-native-shell/src/render.rs:18"]
 depends_on = "font asset packaging in the Bevy shell"
 unblocks = "faithful terminal styling in the native shell"

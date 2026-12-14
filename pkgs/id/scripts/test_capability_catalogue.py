@@ -1,6 +1,7 @@
 """Regression tests for capability-catalogue snapshot validation."""
 
 import csv
+import json
 import os
 import runpy
 import tempfile
@@ -26,6 +27,63 @@ class CatalogueTests(unittest.TestCase):
             writer = csv.DictWriter(stream, fieldnames=self.header)
             writer.writeheader()
             writer.writerows(rows)
+
+    def write_history_for_drift(self, *names):
+        self.header.extend([
+            "version", "side", "required_actor_scope", "default_ceiling", "disclosure_class"
+        ])
+        metadata = dict(
+            version="1", side="Host", required_actor_scope="ChatRead",
+            default_ceiling="Excluded", disclosure_class="cap.none",
+        )
+        self.write(*(self.entry | metadata | {"name": name} for name in names))
+
+    def write_registry(self, *rows):
+        path = self.path.with_name("registry.json")
+        path.write_text(json.dumps({"format": validator["REGISTRY_FORMAT"], "providers": rows}),
+                        encoding="utf-8")
+        return path
+
+    @staticmethod
+    def registry_row(name, version=1):
+        return dict(
+            name=name, version=version, kind="request", side="host",
+            required_scope="chat_read", default_ceiling="excluded",
+            **{"class": "cap.none"},
+        )
+
+    def test_registry_drift_reports_structure_without_support_evidence(self):
+        self.write_history_for_drift("test.provider", "other.provider", "gone.provider")
+        registry = self.write_registry(
+            self.registry_row("other.provider"), self.registry_row("test.provider", 2),
+            self.registry_row("fresh.provider"),
+        )
+        before = self.path.read_bytes()
+        result = validator["compare_registry"](self.path, registry)
+        self.assertEqual(result, {
+            "format": "id.provider-catalogue.summary-drift.v1",
+            "historical_count": 3, "registry_count": 3, "added": ["fresh.provider"],
+            "removed": ["gone.provider"], "shared_order_changed": True,
+            "changed_summary_fields": {"test.provider": {"version": {"historical": 1, "current": 2}}},
+        })
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_registry_drift_refuses_duplicates_and_unknown_kinds(self):
+        self.write_history_for_drift("test.provider")
+        row = self.registry_row("test.provider")
+        with self.assertRaisesRegex(ValueError, "duplicate registry provider"):
+            validator["compare_registry"](self.path, self.write_registry(row, row))
+        with self.assertRaisesRegex(ValueError, "invalid registry kind"):
+            validator["compare_registry"](self.path, self.write_registry(row | {"kind": "mystery"}))
+
+    def test_registry_drift_refuses_case_variant_duplicates(self):
+        self.write_history_for_drift("test.provider")
+        lower = self.registry_row("test.provider")
+        upper = self.registry_row("TEST.Provider")
+        for first, second in ((lower, upper), (upper, lower)):
+            with self.subTest(first=first["name"]):
+                with self.assertRaisesRegex(ValueError, "duplicate registry provider"):
+                    validator["compare_registry"](self.path, self.write_registry(first, second))
 
     def test_checked_in_snapshot(self):
         self.assertGreater(validate_catalogue(validator["DEFAULT_CATALOGUE"]), 0)
@@ -110,6 +168,37 @@ class CatalogueTests(unittest.TestCase):
         self.write(self.entry | {"web": " "})
         with self.assertRaisesRegex(ValueError, "web needs an explicit disposition"):
             validate_catalogue(self.path)
+
+
+    def test_padded_control_dispositions_and_case_variant_duplicates_fail(self):
+        # Boundary (#23916): dispositions are unpadded printable
+        # text, and a case-variant provider name is a duplicate.
+        for disposition in ("  padded  ", "garbage\nforged: OK", "\x1b[31mred"):
+            with self.subTest(disposition=repr(disposition)):
+                self.write(self.entry | {"web": disposition})
+                with self.assertRaisesRegex(ValueError, "web needs an explicit disposition"):
+                    validate_catalogue(self.path)
+        self.write(self.entry, self.entry | {"name": "TEST.PROVIDER"})
+        with self.assertRaisesRegex(ValueError, "duplicate provider"):
+            validate_catalogue(self.path)
+
+
+    def test_provider_name_format_is_enforced(self):
+        # Boundary (#23993): the dotted-identifier format was only a
+        # comment; spaces/slashes/empty segments/leading digits passed.
+        for bad in ("UPPER CASE", "a..b", ".a", "a.", "a/b", "a b",
+                    "9lives", "a_b", "a-b", "caf\u00e9.x"):
+            with self.subTest(name=bad):
+                self.write(self.entry | {"name": bad})
+                with self.assertRaisesRegex(
+                    ValueError, "provider name must be a dotted identifier"
+                ):
+                    validate_catalogue(self.path)
+        for good in ("time.now", "Key", "RocJson", "random.u64",
+                     "client.file.read"):
+            with self.subTest(name=good):
+                self.write(self.entry | {"name": good})
+                self.assertEqual(validate_catalogue(self.path), 1)
 
 
 if __name__ == "__main__":

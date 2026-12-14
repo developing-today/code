@@ -134,3 +134,47 @@ fn checklist_package_keeps_protocol_help_out_of_the_overlay() {
         Err(LocalizationError::ProtectedMessage(id)) if id == "checklist-command-hint"
     ));
 }
+
+#[test]
+fn checklist_package_covers_english_and_arabic_plural_categories() {
+    let (catalog, demo) = catalogue();
+    let overlay = catalog.validate_overlay(demo).expect("Arabic example");
+
+    for (count, arabic_ending, english) in [
+        (0, "لا عناصر", "0 items"),
+        (1, "عنصر واحد", "1 item"),
+        (2, "عنصران", "2 items"),
+        (3, "عناصر", "3 items"),
+        (11, "عنصرًا", "11 items"),
+        (100, "عنصر", "100 items"),
+    ] {
+        let args = MessageArguments::from([("count".to_owned(), MessageArgument::Number(count))]);
+        let arabic = catalog
+            .resolve("ar", Some(&overlay), "checklist-item-count", &args)
+            .expect("selected Arabic overlay");
+        assert!(
+            arabic.text.ends_with(arabic_ending),
+            "Arabic count {count}: {:?}",
+            arabic.text,
+        );
+        assert!(matches!(arabic.provenance, MessageProvenance::Community { .. }));
+
+        for locale in ["en-US", "ar"] {
+            let packaged = catalog
+                .resolve(locale, None, "checklist-item-count", &args)
+                .expect("packaged English with no selected overlay");
+            let visible: String = packaged
+                .text
+                .chars()
+                .filter(|c| !matches!(c, '\u{2068}' | '\u{2069}'))
+                .collect();
+            assert_eq!(visible, english, "count {count} with locale {locale}");
+            assert!(matches!(packaged.provenance, MessageProvenance::Packaged { .. }));
+        }
+    }
+    let help = catalog
+        .resolve("ar", Some(&overlay), "checklist-command-hint", &MessageArguments::new())
+        .expect("protected help with a selected overlay");
+    assert_eq!(help.text, "Commands: add, tick, edit");
+    assert!(matches!(help.provenance, MessageProvenance::Packaged { .. }));
+}

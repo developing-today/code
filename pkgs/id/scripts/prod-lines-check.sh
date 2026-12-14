@@ -38,7 +38,15 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 
-pkg_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Resolve symlinks before anchoring (#23949): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would use the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "prod-lines-check: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+pkg_dir="$(cd "$(dirname "$script_path")/.." && pwd)"
 # Explicitly-empty seam env is a caller error, not a request for the
 # default: silently substituting the default certifies a tree/limit
 # the caller never named.

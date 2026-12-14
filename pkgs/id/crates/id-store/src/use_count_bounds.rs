@@ -95,7 +95,7 @@ pub enum UseDecision {
     /// The use is admitted under the host's local policy.
     Admitted {
         /// Uses this host has admitted for the grant, including
-        /// this one.
+        /// this one, saturating at `u64::MAX` for unlimited policies.
         used: u64,
         /// Uses this host will still admit after this one, or
         /// `None` when the local policy is unlimited.
@@ -121,7 +121,9 @@ pub struct HostUseEnforcer {
     pub grant_id: String,
     /// This host's local policy for the grant.
     pub policy: LocalUsePolicy,
-    /// Uses this host has admitted so far.
+    /// Uses this host has admitted so far, saturating at `u64::MAX`
+    /// under an unlimited policy. Saturation preserves the exhausted
+    /// count if the host later applies a finite limit.
     pub used: u64,
 }
 
@@ -141,11 +143,13 @@ impl HostUseEnforcer {
     /// Oracle for the policy: a use is admitted exactly when this
     /// host's own admitted count is below its own local limit (or
     /// the local policy is unlimited). A refused use is not
-    /// counted, so a denial never consumes budget.
+    /// counted, so a denial never consumes budget. Unlimited policies
+    /// continue admitting at counter exhaustion, but their count
+    /// saturates at `u64::MAX` rather than panicking or wrapping.
     pub fn record_use(&mut self) -> UseDecision {
         match self.policy.max_uses {
             None => {
-                self.used += 1;
+                self.used = self.used.saturating_add(1);
                 UseDecision::Admitted {
                     used: self.used,
                     remaining: None,
@@ -175,7 +179,10 @@ impl HostUseEnforcer {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn grant() -> CapabilityGrant {
@@ -261,6 +268,69 @@ mod tests {
             );
         }
         assert!(host.would_admit());
+    }
+
+    /// Oracle: persisted unlimited counters stay at MAX across repeated
+    /// admissions; an unlimited policy never invents a remaining budget.
+    #[test]
+    fn test_deserialized_unlimited_counter_saturates() {
+        let mut host: HostUseEnforcer = serde_json::from_str(
+            r#"{"grant_id":"g1","policy":{"max_uses":null},"used":18446744073709551615}"#,
+        )
+        .expect("valid persisted maximum counter");
+        for _ in 0..3 {
+            assert!(host.would_admit());
+            assert_eq!(
+                host.record_use(),
+                UseDecision::Admitted {
+                    used: u64::MAX,
+                    remaining: None,
+                }
+            );
+            assert_eq!(host.used, u64::MAX);
+        }
+        let json = serde_json::to_string(&host).expect("serialize saturated counter");
+        let restored: HostUseEnforcer = serde_json::from_str(&json).expect("restore counter");
+        assert_eq!(restored, host);
+
+        // A finite policy must not see fresh budget after overflow.
+        host.policy = LocalUsePolicy::limited(u64::MAX);
+        assert!(!host.would_admit());
+        assert_eq!(
+            host.record_use(),
+            UseDecision::DeniedLocalLimit { limit: u64::MAX }
+        );
+        assert_eq!(host.used, u64::MAX);
+    }
+
+    proptest! {
+        /// Oracle: u128 accounting clamps to the u64 representation;
+        /// finite policies admit iff the pre-use count is below the limit.
+        #[test]
+        fn test_counter_matches_wide_model(
+            start in prop_oneof![any::<u64>(), (u64::MAX - 3)..=u64::MAX],
+            limit in prop_oneof![Just(None), any::<u64>().prop_map(Some), Just(Some(u64::MAX))],
+            uses in 1usize..16,
+        ) {
+            let mut host = HostUseEnforcer::new(&grant(), LocalUsePolicy { max_uses: limit });
+            host.used = start;
+            let mut model = u128::from(start);
+            for _ in 0..uses {
+                let admits = limit.is_none_or(|max| model < u128::from(max));
+                prop_assert_eq!(host.would_admit(), admits);
+                let expected = if admits {
+                    model = (model + 1).min(u128::from(u64::MAX));
+                    UseDecision::Admitted {
+                        used: model as u64,
+                        remaining: limit.map(|max| max - model as u64),
+                    }
+                } else {
+                    UseDecision::DeniedLocalLimit { limit: limit.expect("finite denial") }
+                };
+                prop_assert_eq!(host.record_use(), expected);
+                prop_assert_eq!(u128::from(host.used), model);
+            }
+        }
     }
 
     /// Oracle: partition safety — two hosts enforcing the same

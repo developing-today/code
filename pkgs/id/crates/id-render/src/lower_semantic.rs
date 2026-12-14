@@ -143,6 +143,13 @@ pub struct GeminiLowerOutput {
     pub input_prompts: Vec<(String, String, bool)>,
 }
 
+// UAX #9 embedding, override and isolate controls are format characters,
+// not is_control(). Strip these from authored display text without
+// removing ordinary characters in right-to-left scripts.
+pub(crate) const fn is_directional_formatting(ch: char) -> bool {
+    matches!(ch, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 fn escape_html(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
@@ -152,13 +159,7 @@ fn escape_html(raw: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
-            // UAX #9 / Trojan-Source: strip BiDi embedding, override and
-            // isolate controls (LRE/RLE/PDF/LRO/RLO, LRI/RLI/FSI/PDI).
-            // They are format characters, not `char::is_control()`, so the
-            // control arm below does not catch them; left in emitted text
-            // or attribute values they can visually reorder surrounding
-            // content and disguise spoofed labels, links and code.
-            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {}
+            c if is_directional_formatting(c) => {}
             c if c.is_control() && c != '\n' && c != '\t' => {}
             c => out.push(c),
         }
@@ -211,6 +212,34 @@ fn contains_wasm_embed(node: &SemanticDocNode) -> bool {
     }
 }
 
+// Language metadata is explicit. This is a conservative shape check for
+// language tags, not a locale registry or language inference system.
+fn document_html_metadata(root: &SemanticDocNode) -> (&str, &'static str) {
+    let SemanticDocNode::Element { attrs, .. } = root else {
+        return ("en", "");
+    };
+    let valid_language = |value: &str| {
+        if value.len() > 63 {
+            return false;
+        }
+        let mut subtags = value.split('-');
+        subtags.next().is_some_and(|first| {
+            (1..=8).contains(&first.len()) && first.bytes().all(|byte| byte.is_ascii_alphabetic())
+        }) && subtags.all(|part| {
+            (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+    };
+    let language = attrs.get("lang").map(String::as_str).filter(|value| valid_language(value))
+        .unwrap_or("en");
+    let direction = match attrs.get("dir").map(String::as_str) {
+        Some("ltr") => " dir=\"ltr\"",
+        Some("rtl") => " dir=\"rtl\"",
+        Some("auto") => " dir=\"auto\"",
+        _ => "",
+    };
+    (language, direction)
+}
+
 /// Lower a [`SemanticDoc`] into native semantic HTML5 + ARIA **without WASM**
 /// and **without any terminal emulator**.
 ///
@@ -240,6 +269,7 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
         return body;
     }
 
+    let (language, direction) = document_html_metadata(&doc.root);
     let has_wasm = contains_wasm_embed(&doc.root);
     let embed_script = if has_wasm {
         opts.wasm_embed_script
@@ -257,7 +287,7 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
     };
 
     format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+        "<!doctype html>\n<html lang=\"{language}\"{direction}>\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
          <title>{}</title>\n\
          <style>body{{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;margin:0;padding:1rem}}\
@@ -1473,6 +1503,33 @@ mod tests {
         );
         assert!(fragment.contains("New Topic"));
         assert!(!fragment.contains("<style>"));
+    }
+
+    #[test]
+    fn native_html_uses_explicit_root_language_and_direction_only_for_the_full_document() {
+        let mut doc = sample_doc(false);
+        let default = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(default.contains("<html lang=\"en\">"));
+
+        if let SemanticDocNode::Element { attrs, .. } = &mut doc.root {
+            attrs.insert("lang".into(), "ar-EG".into());
+            attrs.insert("dir".into(), "rtl".into());
+        }
+        let full = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(full.contains("<html lang=\"ar-EG\" dir=\"rtl\">"));
+        let fragment = lower_semantic_html(
+            &doc,
+            &HtmlLowerOptions { full_document: false, ..HtmlLowerOptions::default() },
+        );
+        assert!(!fragment.contains("<html"));
+
+        if let SemanticDocNode::Element { attrs, .. } = &mut doc.root {
+            attrs.insert("lang".into(), "en_US".into());
+            attrs.insert("dir".into(), "right-to-left".into());
+        }
+        let fallback = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(fallback.contains("<html lang=\"en\">"));
+        assert!(!fallback.contains("en_US") && !fallback.contains("right-to-left"));
     }
 
     #[test]

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 import unittest
 
 SPEC = importlib.util.spec_from_file_location(
@@ -145,6 +146,23 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(
                 MODULE.validate(MODULE.loads(MODULE.read_receipt(good))),
                 (12, 60))
+
+    def test_duplicate_key_error_cannot_forge_or_break_encoding(self):
+        # Boundary (#23973): duplicate newline/surrogate keys must
+        # produce a single-line, encodable diagnostic, and a receipt
+        # that vanishes/is unreadable at open raises ValueError.
+        for encoded in (b'{"a\\nforged ok": 1, "a\\nforged ok": 2}',
+                        b'{"\\ud800": 1, "\\ud800": 2}'):
+            with self.assertRaisesRegex(ValueError, "duplicate receipt key") as caught:
+                MODULE.loads(encoded)
+            self.assertNotIn("\n", str(caught.exception))
+            str(caught.exception).encode("utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            good = Path(tmp) / "receipt.json"
+            good.write_bytes(b"{}")
+            with patch.object(Path, "open", side_effect=PermissionError("denied")):
+                with self.assertRaisesRegex(ValueError, "readable regular file"):
+                    MODULE.read_receipt(good)
 
 
 if __name__ == "__main__":

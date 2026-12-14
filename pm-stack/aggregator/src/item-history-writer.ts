@@ -36,16 +36,8 @@
 //   the failure is logged. The panel itself is never broken by a
 //   writer failure.
 
-import {
-  captureItemHistory,
-  type ItemHistoryCoverage,
-  type ItemHistoryCutoff,
-} from "./item-history.ts";
-import {
-  COVERAGE_WEEK_MS,
-  isValidAnchorAt,
-  type CoverageSnapshotFile,
-} from "./coverage.ts";
+import { captureItemHistory, type ItemHistoryCoverage, type ItemHistoryCutoff } from "./item-history.ts";
+import { COVERAGE_WEEK_MS, isValidAnchorAt, type CoverageSnapshotFile } from "./coverage.ts";
 import type { ProjectPoolItem } from "./model.ts";
 
 /** The collector/source name recorded on every written cutoff. */
@@ -69,17 +61,13 @@ export function weeklyItemHistoryCutoff(
 ): string | null {
   if (!next.anchorAt) return null;
   if (!stored) return next.anchorAt;
-  const prevAnchor = isValidAnchorAt(stored.anchorAt)
-    ? stored.anchorAt
-    : stored.current.generatedAt;
+  const prevAnchor = isValidAnchorAt(stored.anchorAt) ? stored.anchorAt : stored.current.generatedAt;
   if (next.anchorAt === prevAnchor) return null;
   // A rotation from a snapshot whose anchor was poisoned or predates
   // anchors (#5196): no trustworthy anchor to derive a boundary
   // from, so the new anchor itself is the cutoff.
   if (!isValidAnchorAt(stored.anchorAt)) return next.anchorAt;
-  return new Date(
-    new Date(stored.anchorAt).getTime() + COVERAGE_WEEK_MS,
-  ).toISOString();
+  return new Date(new Date(stored.anchorAt).getTime() + COVERAGE_WEEK_MS).toISOString();
 }
 
 export interface WeeklyCaptureInput {

@@ -263,12 +263,17 @@ stays behind its own port boundary.
 | world | `id-worlds` — `crates/id-worlds/src/world_store.rs`                                   | `FileJournal`, `ModuleDir`                                                           | fsynced `journal.jsonl` plus content-addressed `modules/<blake3>.wasm`                                              | durable world state: journal replay and installed modules  |
 | sync  | `id-sync` — `crates/id-sync/src/envelope_outbox.rs`, `crates/id-sync/src/log_sync.rs` | `Outbox`, `SyncProtocol`                                                             | append-only outbox journal file, replayed on open                                                                   | pending envelope delivery only; no stored-data authority   |
 | record | `id-store` — `crates/id-store/src/port_adapter.rs`                                     | `StoreProfile` (`redb_profile()`, `turso_profile()`)                                  | capability declaration; this seam does not implement record IO                                                      | record-store capability declarations: transaction scope, commit ambiguity, retry rules |
+| message-stream | `id-transport-nats` — `crates/id-transport-nats/src/lib.rs` | `NatsStream` | in-memory NATS JetStream-shaped contract model | ordered message delivery and per-consumer acknowledgement |
 
 Non-authority is part of the boundary: the event store decides nothing
 about blob bytes, the world journal decides nothing about event-log
 heads, and sync owns no stored data at all — it moves envelopes and log
 entries between the other ports and records only what is still pending
-delivery. Treating any row's backing storage (redb, journal files) as
+delivery. The message-stream model owns ordered delivery and per-consumer
+acknowledgement only; it is not blob range-read, atomic outbox, or request
+transport authority, and its in-memory NATS-shaped implementation makes no
+hosted-service or deployment durability claim. Treating any row's backing
+storage (redb, journal files) as
 the identity of the port is the flattening error this map exists to
 prevent: the blob and event ports both use redb today and remain
 different ports with different authorities.
