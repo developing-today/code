@@ -10,7 +10,8 @@ proves the fix is live.
 
 This CLI provides record validation, a record-before-apply wrapper and a
 conservative production guard that holds for open local overrides. It does
-not execute probes or prove absorption/reapply. Shared apply/switch locking,
+not execute probes or prove absorption/reapply. Cooperative apply/switch
+locking uses the fixed root-owned inode /run/fleet-overrides/activation.lock;
 manifest integration and lifecycle automation remain follow-up work.
 
 Form: one small JSON file per override in the persistent live directory
@@ -51,11 +52,15 @@ Exit codes: 0 ok, 1 ledger/validation failure, 2 usage error (argparse).
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
+import grp
 import json
 import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from datetime import datetime
@@ -63,6 +68,7 @@ from datetime import datetime
 # Shared with amd-agent-rebuild.nix; never resolve relative to a checkout or
 # root's HOME. Deployment deliberately does not create an empty ledger.
 DEFAULT_LEDGER_DIR = pathlib.Path("/home/user/.local/state/fleet/overrides")
+DEFAULT_LOCK_PATH = pathlib.Path("/run/fleet-overrides/activation.lock")
 
 CHANGED_KINDS = ("unit", "package", "config")
 PROBE_KINDS = ("version", "file-hash", "behaviour")
@@ -235,7 +241,75 @@ def conservative_guard(ledger_dir: pathlib.Path, host: str, user: str) -> None:
         raise LedgerError(f"conservative override hold for {host}/{user}: {report}")
 
 
+@contextlib.contextmanager
+def activation_lock(lock_path: pathlib.Path = DEFAULT_LOCK_PATH, *, owner=None):
+    """Existing stable inode only: no create, truncate, unlink or fallback.
+
+    Production identity is root:users and a root:root 0755 parent. `owner`
+    is an explicit in-process fixture seam, never a CLI/environment option.
+    """
+    fd = None
+    try:
+        uid, gid = owner if owner is not None else (0, grp.getgrnam("users").gr_gid)
+        parent_gid = owner[1] if owner is not None else 0
+        parent = lock_path.parent.lstat()
+        if not (
+            stat.S_ISDIR(parent.st_mode)
+            and parent.st_uid == uid
+            and parent.st_gid == parent_gid
+            and stat.S_IMODE(parent.st_mode) == 0o755
+        ):
+            raise LedgerError(
+                "unsafe activation lock parent; expected trusted 0755 directory"
+            )
+        fd = os.open(
+            lock_path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        )
+        info = os.fstat(fd)
+        if not (
+            stat.S_ISREG(info.st_mode)
+            and info.st_uid == uid
+            and info.st_gid == gid
+            and stat.S_IMODE(info.st_mode) == 0o660
+            and info.st_nlink == 1
+        ):
+            raise LedgerError(
+                "malformed activation lock; expected stable root:users 0660 regular file"
+            )
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise LedgerError(
+                "activation lock busy; apply/rebuild already running"
+            ) from exc
+    except (OSError, KeyError) as exc:
+        if fd is not None:
+            os.close(fd)
+        raise LedgerError(f"activation lock unavailable: {lock_path}: {exc}") from exc
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        raise
+    try:
+        yield
+    finally:
+        os.close(fd)
+
+
 def apply_with_home_manager(
+    ledger_dir: pathlib.Path,
+    record: object,
+    switch_args: list[str],
+    *,
+    lock_factory=None,
+) -> tuple[pathlib.Path, int]:
+    # CLI parsing finishes before this point. Validation, publication and the
+    # foreground HM process all run under the same lock as the system wrapper.
+    with (lock_factory or activation_lock)():
+        return _apply_with_home_manager_locked(ledger_dir, record, switch_args)
+
+
+def _apply_with_home_manager_locked(
     ledger_dir: pathlib.Path,
     record: object,
     switch_args: list[str],
@@ -294,7 +368,9 @@ def main(argv: list[str] | None = None) -> int:
     p_record.add_argument("--record", required=True, help="JSON file, or - for stdin")
 
     p_apply = sub.add_parser(
-        "apply", help="record an override, then run Home Manager switch"
+        "apply",
+        help="record an override, then run Home Manager switch",
+        allow_abbrev=False,
     )
     p_apply.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
     p_apply.add_argument(

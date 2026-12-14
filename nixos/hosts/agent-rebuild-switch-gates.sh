@@ -129,7 +129,7 @@ agent_rebuild_run() {
     return 1
   fi
   # Re-read after the build: an override may have been recorded while it ran.
-  # This is not a shared apply/activation lock; see overrides/README.md.
+  # The outer production wrapper holds the shared apply/activation lock.
   if ! agent_rebuild_override_guard; then
     say "agent-rebuild-switch: override ledger changed or could not be validated before switch; refusing activation"
     return 1

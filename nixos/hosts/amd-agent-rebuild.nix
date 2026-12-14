@@ -51,10 +51,10 @@ let
         exit 1
       fi
 
-      # One rebuild at a time.
-      exec 9>/run/agent-rebuild-switch.lock
-      if ! flock -n 9; then
-        echo "agent-rebuild-switch: another rebuild is already running" >&2
+      # One cooperative Home Manager apply or system rebuild at a time.
+      # Trusted helper opens the pre-provisioned root-owned inode read-only.
+      ${builtins.readFile ./agent-rebuild-override-lock.sh}
+      if ! agent_rebuild_lock_overrides; then
         exit 1
       fi
 
@@ -194,6 +194,13 @@ in
   # Either way the run's output is also in /var/log/agent-rebuild/
   # (latest.log is the newest), readable by wheel, so `user` can read it.
   environment.systemPackages = [ agentRebuildSwitch ];
+
+  # Persistent inode for cooperative locking, not ledger initialization.
+  # No age/cleanup/replace rule: users may flock it, never replace its name.
+  systemd.tmpfiles.rules = [
+    "d /run/fleet-overrides 0755 root root -"
+    "f /run/fleet-overrides/activation.lock 0660 root users -"
+  ];
 
   security.sudo.extraRules = [
     {
