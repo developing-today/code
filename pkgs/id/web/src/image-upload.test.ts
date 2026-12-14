@@ -303,6 +303,9 @@ describe("uploadImageFile", () => {
 // handlePaste / handleDrop size filtering (#1321)
 // ============================================================================
 
+// Oracle: a mixed input is claimed and uploads its accepted image while a
+// polite status region names every skipped oversized file and the 10 MiB cap;
+// oversized-only input stays unclaimed and creates no notice.
 describe("handlePaste/handleDrop oversized filtering", () => {
   const plugin = createImageUploadPlugin(richSchema);
   if (!plugin) throw new Error("rich schema must have an image node");
