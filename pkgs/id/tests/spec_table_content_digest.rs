@@ -48,7 +48,7 @@ fn published_digest_vectors_verify_through_the_id_profile() {
         (
             HashProfile::RawBlake3_256,
             &blake_multi,
-            "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444f4",
+            "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444",
         ),
         (
             HashProfile::AtlasChunkSha256Utf8,
