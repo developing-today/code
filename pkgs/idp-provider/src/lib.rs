@@ -87,6 +87,7 @@ pub mod dra_claims;
 pub mod endpoint_routing;
 pub mod ephemeral_rbac_lint;
 pub mod est_client_policy;
+pub mod expect_continue_policy;
 pub mod etp_local_lint;
 
 pub mod factors;
