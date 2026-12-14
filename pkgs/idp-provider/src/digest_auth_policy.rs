@@ -172,9 +172,7 @@ pub fn parse_challenge(header: &str) -> Option<Challenge> {
             "realm" => realm = Some(value.to_string()),
             "nonce" => nonce = Some(value.to_string()),
             "algorithm" => algorithms.push(Algorithm::parse(value)?),
-            "qop" => {
-                qop_options = Some(value.split(',').map(|s| s.trim().to_string()).collect())
-            }
+            "qop" => qop_options = Some(value.split(',').map(|s| s.trim().to_string()).collect()),
             "userhash" => userhash_offered = value.eq_ignore_ascii_case("true"),
             _ => {}
         }

@@ -1,5 +1,5 @@
 use idp_provider::yaml_core_schema::{
-    expanded_node_count, is_yaml11_bool_spelling, resolve_plain_scalar, Node, Scalar,
+    Node, Scalar, expanded_node_count, is_yaml11_bool_spelling, resolve_plain_scalar,
 };
 
 #[test]
@@ -52,7 +52,10 @@ fn core_floats() {
     assert_eq!(resolve_plain_scalar(".5"), Scalar::Float(0.5));
     assert_eq!(resolve_plain_scalar("1e2"), Scalar::Float(100.0));
     assert_eq!(resolve_plain_scalar(".inf"), Scalar::Float(f64::INFINITY));
-    assert_eq!(resolve_plain_scalar("-.Inf"), Scalar::Float(f64::NEG_INFINITY));
+    assert_eq!(
+        resolve_plain_scalar("-.Inf"),
+        Scalar::Float(f64::NEG_INFINITY)
+    );
     match resolve_plain_scalar(".nan") {
         Scalar::Float(f) => assert!(f.is_nan()),
         other => panic!("expected NaN float, got {other:?}"),
@@ -69,7 +72,10 @@ fn plain_strings_pass_through() {
 
 #[test]
 fn alias_expansion_within_budget_counts_fully() {
-    let anchors = vec![Node::Seq(vec![Node::Scalar("a".into()), Node::Scalar("b".into())])];
+    let anchors = vec![Node::Seq(vec![
+        Node::Scalar("a".into()),
+        Node::Scalar("b".into()),
+    ])];
     let doc = Node::Seq(vec![Node::Alias(0), Node::Alias(0)]);
     // root seq (1) + two expansions of (seq 1 + 2 scalars) = 7.
     assert_eq!(expanded_node_count(&doc, &anchors, 100), Ok(7));

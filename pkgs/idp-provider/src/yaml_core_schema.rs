@@ -190,7 +190,9 @@ pub fn expanded_node_count(
                 Ok(total)
             }
             Node::Alias(idx) => {
-                let target = anchors.get(*idx).ok_or(ExpansionBudgetExceeded { budget })?;
+                let target = anchors
+                    .get(*idx)
+                    .ok_or(ExpansionBudgetExceeded { budget })?;
                 count(target, anchors, budget, depth + 1)
             }
         }

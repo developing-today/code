@@ -1,9 +1,12 @@
-use idp_provider::postgres_fdw_lint::{lint, FdwRule, ForeignServer, ForeignTable};
+use idp_provider::postgres_fdw_lint::{FdwRule, ForeignServer, ForeignTable, lint};
 
 fn server(name: &str, options: &[(&str, &str)], cross_region: bool) -> ForeignServer {
     ForeignServer {
         name: name.into(),
-        options: options.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        options: options
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
         cross_region,
     }
 }
@@ -12,7 +15,10 @@ fn table(name: &str, server: &str, options: &[(&str, &str)]) -> ForeignTable {
     ForeignTable {
         name: name.into(),
         server: server.into(),
-        options: options.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        options: options
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
     }
 }
 
@@ -45,7 +51,10 @@ fn default_use_remote_estimate_is_local() {
     // optionless server still needs ANALYZE coverage.
     let servers = vec![server("s1", &[], false)];
     let tables = vec![table("t1", "s1", &[])];
-    assert_eq!(rules(&lint(&servers, &tables, &[])), vec![FdwRule::AnalyzeCoverageMissing]);
+    assert_eq!(
+        rules(&lint(&servers, &tables, &[])),
+        vec![FdwRule::AnalyzeCoverageMissing]
+    );
 }
 
 #[test]
@@ -68,7 +77,10 @@ fn cross_region_unset_tuning_is_flagged() {
     // cross-region server.
     let servers = vec![server("remote", &[("use_remote_estimate", "true")], true)];
     let findings = lint(&servers, &[], &[]);
-    assert_eq!(rules(&findings), vec![FdwRule::FetchSizeUnset, FdwRule::BatchSizeUnset]);
+    assert_eq!(
+        rules(&findings),
+        vec![FdwRule::FetchSizeUnset, FdwRule::BatchSizeUnset]
+    );
 }
 
 #[test]
@@ -79,7 +91,10 @@ fn cross_region_default_tuning_is_flagged() {
         true,
     )];
     let findings = lint(&servers, &[], &[]);
-    assert_eq!(rules(&findings), vec![FdwRule::FetchSizeDefault, FdwRule::BatchSizeDefault]);
+    assert_eq!(
+        rules(&findings),
+        vec![FdwRule::FetchSizeDefault, FdwRule::BatchSizeDefault]
+    );
 }
 
 #[test]

@@ -8,11 +8,11 @@
 
 The intake binding constraint "ML-DSA-44 is the baseline signature scheme" is amended for the CA hierarchy:
 
-| Tier | Parameter set | NIST category |
-| --- | --- | --- |
-| Root | **ML-DSA-87** | 5 |
-| Issuers / intermediates | **ML-DSA-65** | 3 |
-| Leaves | **ML-DSA-44** | 2 |
+| Tier                    | Parameter set | NIST category |
+| ----------------------- | ------------- | ------------- |
+| Root                    | **ML-DSA-87** | 5             |
+| Issuers / intermediates | **ML-DSA-65** | 3             |
+| Leaves                  | **ML-DSA-44** | 2             |
 
 ML-DSA-44 remains the floor (leaf tier, and the minimum anywhere ML-DSA appears). Rationale, in brief: the root is offline, signs rarely, lives 20 years, and is the most expensive tier to replace (rebuilding the cross-sign web and redistributing anchors); margin is cheapest exactly there. Forging a leaf requires breaking its issuer (Category 3), which is proportionate for 5-year issuers. Mixing parameter sets in one chain is permitted (FIPS 204 / X.509 impose no same-set rule).
 
@@ -25,7 +25,7 @@ Consequences:
 
 ## 2. Distribution URLs — verified present in the plan
 
-Checked against `sources/fleet_architecture_spec_v0_3.md` §§4, 24.7–24.9 on 2026-12-14: the triple-mirror profile (primary `http://pki.developing.today`, secondary `http://pki.developing-today.com`, internal `http://pki.developing-today.internal`), the full path layout (`certs/roots|…`, `certs/cross/…`, `certs/issuers/…`, `certs/chains/…`, `crl/roots|…`, `crl/issuers/…`, `/ocsp`), the AIA-names-the-issuer construction rules, CDP-per-issuer rules (cross-cert serials tracked in the signer's CRL), MIME types, immutability, the real-signed-CRL-before-CDP rule, and the gated-OCSP rule are all specified. The hostname remains *proposed* (spec §4.1, §43 table): DNS target, hosting, and CDN are operator-confirmed at provisioning time, behind the same gate as the roots.
+Checked against `sources/fleet_architecture_spec_v0_3.md` §§4, 24.7–24.9 on 2026-12-14: the triple-mirror profile (primary `http://pki.developing.today`, secondary `http://pki.developing-today.com`, internal `http://pki.developing-today.internal`), the full path layout (`certs/roots|…`, `certs/cross/…`, `certs/issuers/…`, `certs/chains/…`, `crl/roots|…`, `crl/issuers/…`, `/ocsp`), the AIA-names-the-issuer construction rules, CDP-per-issuer rules (cross-cert serials tracked in the signer's CRL), MIME types, immutability, the real-signed-CRL-before-CDP rule, and the gated-OCSP rule are all specified. The hostname remains _proposed_ (spec §4.1, §43 table): DNS target, hosting, and CDN are operator-confirmed at provisioning time, behind the same gate as the roots.
 
 ## 3. Static vs dynamic, and hosting (GitHub Pages assessment)
 

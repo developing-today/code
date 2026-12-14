@@ -87,7 +87,9 @@ pub fn lint_toml(text: &str) -> Vec<TomlFinding> {
         let lineno = idx + 1;
         let (code, comment) = split_comment(raw_line);
         if let Some(c) = comment {
-            if c.chars().any(|ch| (ch < '\u{20}' && ch != '\t') || ch == '\u{7f}') {
+            if c.chars()
+                .any(|ch| (ch < '\u{20}' && ch != '\t') || ch == '\u{7f}')
+            {
                 out.push(finding(
                     TomlRule::ControlCharInComment,
                     lineno,

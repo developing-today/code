@@ -69,7 +69,8 @@ pub mod account;
 pub mod audit;
 pub mod authorization_details;
 pub mod avro_lint;
-pub mod binary_heap_queue;pub mod buffercache_lint;
+pub mod binary_heap_queue;
+pub mod buffercache_lint;
 
 pub mod cargo_manifest_lint;
 pub mod conditional;
@@ -84,9 +85,11 @@ pub mod doors;
 pub mod dra_claims;
 pub mod endpoint_routing;
 pub mod ephemeral_rbac_lint;
-pub mod est_client_policy;pub mod etp_local_lint;
+pub mod est_client_policy;
+pub mod etp_local_lint;
 
-pub mod factors;pub mod ffdhe_lint;
+pub mod factors;
+pub mod ffdhe_lint;
 
 pub mod flow;
 pub mod heap_queue;
@@ -95,10 +98,11 @@ pub mod hpack_policy;
 pub mod identities;
 pub mod ijson_lint;
 pub mod ixdtf;
-pub mod json_patch;
 pub mod jcs_canonical_lint;
+pub mod json_patch;
 pub mod jwks_verify;
-pub mod jws_b64;pub mod k8s_job_lint;
+pub mod jws_b64;
+pub mod k8s_job_lint;
 
 pub mod logql_lint;
 pub mod merge;
@@ -106,17 +110,20 @@ pub mod msgpack_conformance;
 pub mod nd_validator;
 pub mod negotiation_audit;
 pub mod openmetrics;
-pub mod otel_batch;pub mod otel_batch_lint;
+pub mod otel_batch;
+pub mod otel_batch_lint;
 
-pub mod owner_ref_lint;pub mod otel_filter_lint;
+pub mod otel_filter_lint;
+pub mod owner_ref_lint;
 
 pub mod passkeys;
 pub mod paxos_faults;
 pub mod pg_migration_lint;
-pub mod pg_replication_slots_lint;pub mod pg_stat_wal_lint;
+pub mod pg_replication_slots_lint;
+pub mod pg_stat_wal_lint;
 
-pub mod prepared_xacts;
 pub mod postgres_fdw_lint;
+pub mod prepared_xacts;
 pub mod prom_lint;
 pub mod proto_lint;
 pub mod pushgateway;
@@ -124,11 +131,13 @@ pub mod quic_v2;
 pub mod quota_limitrange;
 pub mod rack_tlp;
 pub mod ratelimit;
-pub mod registry;pub mod rollout_lint;pub mod rustdoc_gate_lint;
+pub mod registry;
+pub mod rollout_lint;
 pub mod rustc_emit_verifier;
+pub mod rustdoc_gate_lint;
 
-
-pub mod revocation_policy;pub mod redirect_policy_lint;
+pub mod redirect_policy_lint;
+pub mod revocation_policy;
 
 pub mod rfc7523;
 pub mod rfc8693;
@@ -143,10 +152,11 @@ pub mod session;
 pub mod signing;
 pub mod stepup;
 pub mod storageclass_lint;
-pub mod traffic_distribution;pub mod time_source_lint;pub mod tls_fallback_lint;
+pub mod time_source_lint;
 pub mod tls_alpn_conformance;
+pub mod tls_fallback_lint;
 pub mod toml_conformance_lint;
-
+pub mod traffic_distribution;
 
 pub mod upstream;
 pub mod uri_template_policy;
