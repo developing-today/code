@@ -129,6 +129,40 @@ Go9 := {}.{
         }
     }
 
+    ## A second local-play policy: prefer avoiding self-atari (one liberty)
+    ## when possible, then prefer captures, center proximity, and row-major
+    ## order. This is one-move advice, not life-and-death analysis.
+    suggest_safer_action : State -> Try(Action, Failure)
+    suggest_safer_action = |state| match state.status {
+        Status.ScoringReady => Err(Failure.Finished)
+        Status.ToMove(player) => {
+            selected = List.fold_with_index(state.board, Err(NoPlacement), |best, stone, index|
+                if index >= 81 or stone != 0 { best }
+                else match placing(state, player, index) {
+                    Err(_) => best
+                    Ok(move) => {
+                        point = { x: index % 9, y: index / 9 }
+                        safer = has_two_liberties(move.state.board, code(player), index)
+                        candidate = { point, safer, captures: move.captured }
+                        match best {
+                            Err(NoPlacement) => Ok(candidate)
+                            Ok(chosen) =>
+                                if (safer and !chosen.safer) or
+                                    (safer == chosen.safer and (candidate.captures > chosen.captures or
+                                        (candidate.captures == chosen.captures and center_gap(point) < center_gap(chosen.point)))) {
+                                    Ok(candidate)
+                                } else { best }
+                        }
+                    }
+                }
+            )
+            match selected {
+                Err(NoPlacement) => Ok(Action.Pass(player))
+                Ok(chosen) => Ok(Action.Place({ player, at: chosen.point }))
+            }
+        }
+    }
+
     center_gap : Position -> U64
     center_gap = |point| {
         dx = if point.x < 4 { 4 - point.x } else { point.x - 4 }
@@ -169,6 +203,18 @@ neighbors = |position| {
     above = if position < 9 { [] } else { [position - 9] }
     below = if position >= 72 { [] } else { [position + 9] }
     List.concat(List.concat(left, right), List.concat(above, below))
+}
+
+has_two_liberties : List(U64), U64, U64 -> Bool
+has_two_liberties = |board, color, origin| {
+    connected = group(board, color, origin)
+    found = List.fold_until(connected.stones, [], |known, stone| {
+        around = List.fold(neighbors(stone), known, |acc, point|
+            if cell(board, point) == 0 and !listed(acc, point) { List.append(acc, point) } else { acc }
+        )
+        if List.len(around) >= 2 { Break(around) } else { Continue(around) }
+    })
+    List.len(found) >= 2
 }
 
 paint : List(U64), List(U64), U64 -> List(U64)
@@ -632,6 +678,33 @@ expect {
 expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
     Err(_) => Bool.False
     Ok(auto_finished) => match Go9.suggest_action(auto_finished) {
+        Err(Go9.Failure.Finished) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match Go9.suggest_safer_action(Go9.start) {
+    Ok(Go9.Action.Place(move)) => move.at.x == 4 and move.at.y == 4
+    _ => Bool.False
+}
+
+expect {
+    surrounded = fixture([], [31, 39, 41])
+    match (Go9.suggest_action(surrounded), Go9.suggest_safer_action(surrounded)) {
+        (Ok(Go9.Action.Place(greedy)), Ok(Go9.Action.Place(safer))) => {
+            applied = match Go9.apply(surrounded, Go9.Action.Place(safer)) {
+                Ok(entry) => entry.state.ply == surrounded.ply + 1
+                Err(_) => Bool.False
+            }
+            greedy.at.x == 4 and greedy.at.y == 4 and safer.at.x == 4 and safer.at.y == 5 and applied
+        }
+        _ => Bool.False
+    }
+}
+
+expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
+    Err(_) => Bool.False
+    Ok(done) => match Go9.suggest_safer_action(done) {
         Err(Go9.Failure.Finished) => Bool.True
         _ => Bool.False
     }
