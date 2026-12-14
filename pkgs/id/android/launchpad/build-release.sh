@@ -4,7 +4,8 @@ set -euo pipefail
 if (($#)); then echo 'Usage: bash build-release.sh' >&2; exit 2; fi
 cd "$(dirname "$0")/.."
 : "${ANDROID_HOME:?Android SDK required}"
-export JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME:?JDK 17 required}}"
+if [[ -n ${JAVA_HOME_17_X64:-} ]]; then export JAVA_HOME="$JAVA_HOME_17_X64"; fi
+command -v java >/dev/null
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
 url=https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
