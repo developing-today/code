@@ -2,6 +2,7 @@
 // guest. Both hosts are local fixtures; no browser, deployment, or user data.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { open } from "../examples/roc-web-wasm/test/continuation-fixtures.mjs";
@@ -70,6 +71,43 @@ async function compare() {
   console.log("CHECKLIST_PLAZA_WEB_EDIT_HANDOFF_OK");
 }
 
-if (process.argv.length === 2) await compare();
+async function compareSnapshotLimit() {
+  const bytes = { plaza: await readFile(plaza), web: await readFile(web) };
+  const source = await open(bytes, "plaza", 0);
+  for (const key of ["add m1 Milk", "select m1", "begin_edit"]) source.update(1, key);
+  const original = source.snapshot();
+  const limit = 1024 * 1024;
+  const paddingBytes = limit - Buffer.byteLength(original);
+  assert.ok(paddingBytes > 0);
+  const atLimit = original + " ".repeat(paddingBytes);
+  const overLimit = atLimit + " ";
+  assert.equal(Buffer.byteLength(atLimit), limit);
+  assert.equal(Buffer.byteLength(overLimit), limit + 1);
+  const digest = value => createHash("sha256").update(value).digest("hex");
+
+  for (const host of ["plaza", "web"]) {
+    const accepted = await open(bytes, host, 17);
+    accepted.restore(atLimit);
+    assert.equal(accepted.snapshot(), original, host + " did not normalize the valid save");
+    accepted.update(1, save);
+    assert.match(accepted.view(), /Oat milk/);
+
+    const preserved = await open(bytes, host, 18);
+    preserved.restore(overLimit);
+    assert.match(preserved.view(), /original retained read-only/);
+    preserved.update(1, save);
+    const readback = preserved.snapshot();
+    assert.equal(Buffer.byteLength(readback), limit + 1);
+    assert.equal(digest(readback), digest(overLimit), host + " altered the rejected bytes");
+    assert.match(preserved.view(), /original retained read-only/);
+  }
+  assert.equal(source.snapshot(), original);
+  console.log("CHECKLIST_BOTH_HOSTS_SNAPSHOT_LIMIT_OK");
+}
+
+if (process.argv.length === 2) {
+  await compare();
+  await compareSnapshotLimit();
+}
 else if (process.argv.length === 3 && process.argv[2] === "--produce-plaza") await produce();
 else throw new Error("unexpected test arguments");
