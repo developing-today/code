@@ -118,7 +118,8 @@ pub mod rack_tlp;
 pub mod ratelimit;
 pub mod registry;pub mod rollout_lint;
 
-pub mod revocation_policy;
+pub mod revocation_policy;pub mod redirect_policy_lint;
+
 pub mod rfc7523;
 pub mod rfc8693;
 pub mod rfc8701;
