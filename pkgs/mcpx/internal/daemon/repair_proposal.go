@@ -117,6 +117,13 @@ func createCallRepairProposal(ctx context.Context, source string, diagnostics []
 	return &CallRepairProposal{Artifact: meta}, nil
 }
 
+// failedCallRepairEligible limits proposals to the direct synchronous call
+// surface. Generated calls and background calls keep their established error
+// contract; reporting calls return from handleCall before reaching this gate.
+func failedCallRepairEligible(req callReq) bool {
+	return req.LazyLanguage == "" && req.Task == nil
+}
+
 func marshalCallArgs(args any) (string, error) {
 	data, err := json.Marshal(args)
 	if err != nil {

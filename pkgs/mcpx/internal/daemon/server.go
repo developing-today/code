@@ -1539,7 +1539,7 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Printf("call %s.%s failed in %s: %v", req.Server, req.Tool, dur, err)
 		body := failureBody(err)
-		if callBody, ok := body.(CallErrorBody); ok {
+		if callBody, ok := body.(CallErrorBody); ok && failedCallRepairEligible(req) {
 			callBody.RepairProposal = s.proposeFailedCallRepair(
 				ctx, req.Server, req.Tool, args, err, cc.SessionID, r.Header.Get("X-Mcpx-Run"),
 			)
