@@ -98,6 +98,73 @@ pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result
     Ok(source)
 }
 
+/// Generate a closed result alias for requests with proven scalar outputs.
+///
+/// The explicit refusal constructor is a typed composer seam, not a wire
+/// decoder or a grant. Providers without result metadata remain unsupported.
+pub fn generate_cap_result(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result<String> {
+    // Use the same declaration, scope and purity admission as the request side.
+    generate_cap_req(doc, purity)?;
+    let mut names = BTreeSet::new();
+    collect_requests(&doc.required, &mut names)?;
+    for clause in &doc.optional {
+        collect_requests(&clause.expr, &mut names)?;
+    }
+    let mut source = String::from("# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n");
+    for name in names {
+        let field = PROVIDER_REGISTRY.entries().iter()
+            .find(|entry| entry.name == name)
+            .and_then(|entry| entry.roc_success_u64_field())
+            .ok_or_else(|| anyhow::anyhow!("no typed result schema: {name}"))?;
+        source.push_str("    Got");
+        for byte in name.bytes() {
+            write!(source, "{byte:02X}")?;
+        }
+        writeln!(source, "({{ {field} : U64 }}),")?;
+    }
+    source.push_str("    Refused({ code : Str }),\n].{}\n");
+    Ok(source)
+}
+
+/// A complete typed declaration pair for one composed capability surface.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RocCapabilityDeclarations {
+    /// Closed request union generated from the selected provider set.
+    pub cap_req: String,
+    /// Closed result union, including the required refusal case.
+    pub cap_result: String,
+}
+
+/// Compose both declaration modules, or omit the pair for a pure platform.
+///
+/// `None` means the requirements select no request providers, so the platform
+/// must omit the capability module and `wants` entrypoint altogether. A
+/// non-empty surface is returned only when both request and result schemas are
+/// supported; failure never exposes a partial pair.
+pub fn compose_capability_declarations(
+    doc: &CapRequirementsDoc,
+    purity: PurityLevel,
+) -> Result<Option<RocCapabilityDeclarations>> {
+    validate_requirements_doc(doc)?;
+    let mut names = BTreeSet::new();
+    collect_requests(&doc.required, &mut names)?;
+    for clause in &doc.optional {
+        collect_requests(&clause.expr, &mut names)?;
+    }
+    if names.is_empty() {
+        return Ok(None);
+    }
+
+    // Build both before returning so callers cannot publish a request-only
+    // module when result metadata is absent or invalid.
+    let cap_req = generate_cap_req(doc, purity)?;
+    let cap_result = generate_cap_result(doc, purity)?;
+    Ok(Some(RocCapabilityDeclarations {
+        cap_req,
+        cap_result,
+    }))
+}
+
 fn collect_requests<'a>(expr: &'a CapExpr, names: &mut BTreeSet<&'a str>) -> Result<()> {
     match expr {
         CapExpr::Atom { cap, params } => {
@@ -151,6 +218,51 @@ mod tests {
             required: CapExpr::AllOf(caps.iter().map(|cap| CapExpr::atom(*cap)).collect()),
             optional: vec![],
         }
+    }
+
+    #[test]
+    fn test_scalar_result_golden_and_unknown_schema_refusal() {
+        let input = doc(&["time.now", "random.u64"]);
+        assert_eq!(
+            generate_cap_result(&input, PurityLevel::UnscopedImpure).unwrap(),
+            "# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n    Got72616E646F6D2E753634({ value : U64 }),\n    Got74696D652E6E6F77({ now : U64 }),\n    Refused({ code : Str }),\n].{}\n"
+        );
+        let unsupported = generate_cap_result(&doc(&["http.fetch"]), PurityLevel::UnscopedImpure)
+            .unwrap_err();
+        assert!(unsupported.to_string().contains("no typed result schema: http.fetch"));
+        assert!(generate_cap_result(&input, PurityLevel::L1Pure).is_err());
+    }
+
+    #[test]
+    fn pure_profile_composition_omits_the_capability_pair() {
+        // Oracle: platform-pure.roc omits RocCap and wants for an empty surface.
+        assert_eq!(
+            compose_capability_declarations(&doc(&[]), PurityLevel::L1Pure).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn composed_profile_returns_a_closed_request_result_pair() {
+        // Oracle: registry v1 time.now metadata and the explicit refusal constructor.
+        let expected = RocCapabilityDeclarations {
+            cap_req: "# Generated from PROVIDER_REGISTRY; not a capability grant.\nCapReq := [\n    Req74696D652E6E6F77,\n].{}\n".into(),
+            cap_result: "# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n    Got74696D652E6E6F77({ now : U64 }),\n    Refused({ code : Str }),\n].{}\n".into(),
+        };
+        assert_eq!(
+            compose_capability_declarations(&doc(&["time.now"]), PurityLevel::UnscopedImpure)
+                .unwrap(),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn unsupported_result_schema_never_returns_a_partial_pair() {
+        // Oracle: PROVIDER_REGISTRY has no proven typed success schema for http.fetch.
+        assert!(
+            compose_capability_declarations(&doc(&["http.fetch"]), PurityLevel::UnscopedImpure)
+                .is_err()
+        );
     }
 
     #[test]

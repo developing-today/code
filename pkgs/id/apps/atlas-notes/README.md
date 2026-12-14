@@ -82,12 +82,46 @@ Use a local notebook. The sample and HTML-only views have no card store. In the 
 
 Copy the handoff ID into **Review handoff** in Atlas Notes on the same service as Reader B. Check the source, revision, question, answer, context and remaining time. Choose **Save reference only** or **Cancel preview**. To start in the browser instead, create or paste a citation, type the question and choose **Preview card from citation**. In the terminal use `review ID`, `confirm ID` or `cancel ID`. If a reply is lost, retry the **same ID**. A new preview creates a new ID.
 
-- Use `cards`, then `reveal ID` or **List my cards** and **Reveal with current access**. The app checks the current reader and the exact publication, revision, note digest and selector again. Replacing a note even with identical words makes an earlier reference unavailable. It keeps the question. A previously viewed answer cannot be recalled.
+- Use `cards`, then `reveal ID` or **List my cards** and **Reveal with current access**. The app checks the current reader and the exact publication, revision, note digest and selector again. Replacing a note even with identical words makes an earlier reference unavailable. It keeps the question and any grade. A previously viewed answer cannot be recalled.
+- After revealing a due card, choose **Remembered** or **Missed** within five minutes. In the terminal type `remember` or `miss` after `reveal ID`. The app rechecks access when grading. A restart, revoked grant, replacement or expired review requires a fresh reveal. The last accepted grade survives restart.
+- Study days are manual. Use **List my cards** or `cards` to see the day, box and next due day. **Next study day** or `day 1` advances from day zero to one. Use the next consecutive number each time. Each reader has an independent day. Remembering schedules the next review in 1, 2, 4, 7 or 14 days. A miss resets to box zero and schedules tomorrow.
+- Export private grades separately with **Download progress** or `progress new-file.json`. Restore this progress in Study Cards after importing the matching reference deck. Export both files again if the cards change. Removing a reference also removes its local grade. There is no automatic sync back to Atlas Notes.
 - Use `deck new-file.json` or **Download reference deck** to get a Study Cards v2 deck. In [Study Cards](../study/README.md), back up your existing deck and progress before importing. Import replaces the deck. Keep the Atlas Notes service for authorized reveal. The standalone guest cannot resolve a live reference or grade an unavailable answer.
 - To practice one card offline, **Download with answer** or `copy-answer ID new-file.json` creates a separate card with the answer in plaintext. Anyone with the file can read it after revocation. The local reference stays unchanged. Keep private text out of questions. Source identifiers and digests can reveal information about the note.
 - Up to 16 previews per reader last five minutes in memory. A service restart drops unconfirmed previews. Revoking a grant clears pending previews. Each reader can save 16 cards with questions up to 256 UTF-8 bytes. **Remove reference** or `forget ID` frees a slot without touching other copies or Study Cards progress. The local database beside the notebook ends in `.study.sqlite3`. Back it up with the corresponding notebook while the service is stopped. Demo accounts share the local machine. Use only practice material.
 
 Run `python3 verify_study.py` for the store checks. The complete `verify_hosts.sh` includes the cross-host Playwright scenario. After building the two Study Cards hosts, `node verify_study_hosts.mjs` exercises real deck export and import at the supported limits.
+
+## Bring one date into Meeting Planner
+
+In a local notebook, write a note such as `Orchard walk on 2028-02-29 or 2028-03-02`.
+Search for `orchard`, open the revision and choose one date. The picker appears
+only for standalone dates in YYYY-MM-DD format. Repeated dates appear once.
+Choose **Preview date**, then **Download date for Meeting Planner** or
+**Cancel date preview**. The terminal offers the same workflow after a search.
+
+```text
+search orchard
+open 1
+date 1 2028-02-29
+save-date meeting-date.json
+```
+
+Use `cancel-date` to discard a preview. Saving requires a new filename.
+In a source checkout, run the following from the repository root with the
+downloaded file's path before the five-minute preview expires.
+
+```sh
+python3 pkgs/id/apps/meeting-planner/planner.py review --selection-file meeting-date.json --date-destinations both
+python3 pkgs/id/apps/meeting-planner/planner.py draft --selection-file meeting-date.json --date-destinations both --recipient meeting-planner-utc
+```
+
+Atlas reopens the revision with current access at preview and export. Each
+session holds one preview in memory, with a service limit of 128. A replacement
+note, revoked grant or service restart invalidates pending reviews. The portable
+v1 file contains the selected date, format, action and expiration. The original
+note, identifiers and session stay in Atlas. Opening a draft is a separate
+decision. A copied file remains readable after expiry or revocation.
 
 ## Export one revision
 
@@ -117,6 +151,11 @@ The app binds to loopback and uses locally generated demo accounts; choosing Rea
 
 ## Verification
 
+From this app directory run `python3 -B verify_date.py -v` and, with
+`playwright-core` and matching browsers installed, `node verify_date_browser.mjs`.
+These tests use synthetic grants and search results with the actual Atlas Notes
+HTTP service, terminal, web interface and Meeting Planner draft importer.
+
 Run from the repo root with absolute executable paths. The policy oracle starts the real launcher, checks exact text access and links, rejects a forged receipt, changes reader policy, and proves that opening the previous hit fails.
 
 ```sh
@@ -142,3 +181,42 @@ run. The card does not replace the device receipts.
 Open `/atlas-notes`, follow **Search using basic HTML**, choose a local reader and submit the search form. Ranked results include the exact source, revision, match terms, provenance and permitted one-hop links. **Open exact revision** rechecks the current reader grant before displaying the note. This read surface uses native HTML forms and works with JavaScript disabled. The terminal or interactive web host can publish sample notes and manage grants on the same service.
 
 The Playwright case in `e2e/atlas-notes/basic-html.spec.ts` disables JavaScript for the entire browser context. With a running loopback app, published sample notes, and Lynx installed, `ATLAS_NOTES_BASE_URL=http://127.0.0.1:18690 python3 pkgs/id/e2e/atlas-notes/lynx.py` exercises the same search and open operation with the Lynx client.
+
+### Bounded Web Annotation exchange adapter
+
+`web_annotation.export_collection(snapshot, collection_id, records, documents,
+namespace=notebook_id)` exports one collection as a single Web Annotation page.
+`web_annotation.import_collection(text, records, documents, namespace=notebook_id)`
+returns a **new in-memory reference-only shelf snapshot and separate copied citation
+records**. Re-export the returned pair to preserve collection/citation IDs, names,
+tags and selectors. Use the same stable notebook namespace on both calls.
+
+This is a Python library adapter, not a browser/terminal import command or a
+cross-host synchronization service. It accepts only the canonical subset emitted
+by this exporter, not arbitrary JSON-LD. Input/output are bounded to 1 MiB UTF-8,
+100 annotations and 1,000 tag-body assignments. Unknown properties, duplicate JSON
+keys/identities/tags, foreign namespaces, noncanonical IDs, mismatched targets or
+selectors, and incomplete or excessive pages are refused as a whole.
+
+The export omits the original citation digest, so the importer requires the
+**original citation records separately**; it never fabricates a digest from the
+current text. Both calls require documents freshly filtered by the caller's
+current session permissions and invoke the existing citation resolver. Neither
+call authenticates that caller-provided authority snapshot, writes to the shelf,
+imports grants, or fetches remote contexts. Persist only the returned reference
+snapshot after the eventual application-level authorization/merge step; citation
+records and exchange JSON contain quotation text. Revocation makes new reads and
+exports fail when fresh permitted documents exclude the source, but cannot recall
+already exported copies. No cross-host or end-to-end authority claim is made here.
+
+Run `python3 pkgs/id/apps/atlas-notes/verify_web_annotation.py` from the repo root
+for the synthetic round-trip, boundary, malformed-input and current-access oracles.
+
+### Find a private shelf collection
+
+Run `python3 shelf.py PATH --collections` from this directory to see local
+collection names and IDs without reading any source. If the page includes
+`next_after`, pass that ID to `--after` for the next page. Use a returned ID
+with `--collection ID` (without `--collections`) to list that collection's
+opaque citation IDs. This does not grant access to the source or export the
+shelf. Collection names are private metadata.

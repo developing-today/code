@@ -51,7 +51,10 @@ const STALE_PAGES = `${PAGES_PREFIX}v1-zzzzzzzz-00000000`;
 const ID_BIN = resolve(process.env.ID_E2E_BIN ?? "../target/debug/id");
 const OWN_PORT = (Number(process.env.TEST_PORT) || 4173) + 7;
 const OWN_ORIGIN = `http://localhost:${OWN_PORT}`;
-const SANDBOX_FLAGS = process.env.NIX_BUILD_TOP ? ["--no-mdns", "--no-relay", "--no-gossip"] : [];
+const LOOPBACK_WORKER_WITNESS = process.env.ID_E2E_LOOPBACK_WORKER === "1";
+const SANDBOX_FLAGS = process.env.NIX_BUILD_TOP || LOOPBACK_WORKER_WITNESS
+  ? ["--no-mdns", "--no-relay", "--no-gossip"]
+  : [];
 
 /** A disposable `id serve --web --ephemeral` the spec can stop and restart. */
 class OwnServer {
@@ -134,13 +137,22 @@ async function pageIsCached(page: Page, url: string): Promise<boolean> {
 
 test.describe("Offline service worker", () => {
   test("serves a visited page offline and shows the offline page for an unvisited one", async ({ page }) => {
-    test.skip(!existsSync(ID_BIN), `no local id binary at ${ID_BIN} (remote-server mode)`);
+    if (LOOPBACK_WORKER_WITNESS) {
+      expect(existsSync(ID_BIN), "the witness requires the built local ID binary").toBe(true);
+    } else {
+      test.skip(!existsSync(ID_BIN), `no local id binary at ${ID_BIN} (remote-server mode)`);
+    }
     const server = new OwnServer();
     try {
       await server.start();
       const visited = `${OWN_ORIGIN}${VISITED}`;
       const unvisited = `${OWN_ORIGIN}${UNVISITED}`;
-      test.skip(!(await openControlled(page, visited)), "service workers need a secure context");
+      const controlled = await openControlled(page, visited);
+      if (LOOPBACK_WORKER_WITNESS) {
+        expect(controlled, "WebKit must load the worker on the local secure context").toBe(true);
+      } else {
+        test.skip(!controlled, "service workers need a secure context");
+      }
 
       // The first load ran before the worker controlled the page; this
       // navigation goes through it and keeps the page for offline reading.

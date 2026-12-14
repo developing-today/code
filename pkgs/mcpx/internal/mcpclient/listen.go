@@ -142,7 +142,13 @@ func (l *listener) open(f ListenFilter) (int64, <-chan *rpcResponse, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	params, _ := json.Marshal(map[string]any{"notifications": f})
 	params, _ = c.withMeta(ctx, params, c.metaVersion)
-	id := c.nextID.Add(1)
+	id, err := c.allocateRequestID()
+	if err != nil {
+		cancel()
+		ch := make(chan *rpcResponse, 1)
+		ch <- &rpcResponse{sendErr: err}
+		return 0, ch, func() {}
+	}
 	l.mu.Lock()
 	// Recorded before the request goes out: the acknowledgement can arrive
 	// before the send returns.

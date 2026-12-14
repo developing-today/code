@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {installHold} from "../player/hold.mjs";
+import {installHold,installArcade,steerVector} from "../player/hold.mjs";
 
 // A manual clock allows exact checks of start, repeat and cancellation
 // independent of runner speed. Each fire executes one pending timer per lane.
@@ -110,5 +110,55 @@ test("only non-consuming cursor movement and queued steering may repeat", () => 
     }
     assert.deepEqual(p.events, [...keys]);
     assert.equal(p.pending.size, 0);
+  }
+});
+
+test("every sampled stick angle has one movement budget and a symmetric return",()=>{
+  // Oracle: the integer vector satisfies the Roc guest's squared-distance
+  // guard even with simultaneous stick and directional-button inputs.
+  assert.equal(steerVector(0,0),null);
+  assert.deepEqual(steerVector(0.5,0),{cap:"steer",dx:18,dy:0});
+  for (let i=-48;i<=48;i++) for (let j=-48;j<=48;j++) {
+    if (!i && !j) continue;
+    const v=steerVector(i/24,j/24), r=steerVector(-i/24,-j/24);
+    const distance=Math.hypot(v.dx,v.dy);
+    const ideal=36*Math.min(1,Math.hypot(i/24,j/24));
+    assert.ok(distance<=36 && distance>=ideal-Math.SQRT2);
+    assert.ok(v.dx===-r.dx && v.dy===-r.dy);
+  }
+});
+
+test("independent paddle controls, repeated flight actions and no repeat for board games",()=>{
+  // Oracle: a manual clock yields the exact sequence sent to each guest.
+  for (const [id,first,second,expected] of [
+    ["paddle-ball","w","k",["w","k","w","k","k"]],
+    ["space-invaders","d"," ",["d"," ","d"," "]],
+    ["trio-drop","a","s",["a","s","s","s"]],
+    ["bricks","a","d",["a","d"]],
+    ["chess","a","d",[]],
+  ]) {
+    let clock;
+    const win=Object.assign(new EventTarget(),{
+      setInterval(fn,ms) { assert.equal(ms,25); clock=fn; return 1; },
+      clearInterval() { clock=null; },
+    });
+    const doc=Object.assign(new EventTarget(),{hidden:false,defaultView:win});
+    const button=key=>Object.assign(new EventTarget(),{dataset:{key},setPointerCapture(){}});
+    const a=button(first), b=button(second);
+    const pad={ownerDocument:doc,querySelectorAll:()=>[a,b],isConnected:true};
+    const sent=[];
+    installArcade({id,pad,surface:{focus(){}},active:()=>true,begin:()=>true,send:key=>sent.push(key)});
+    function pointer(target,type,pointerId) {
+      target.dispatchEvent(Object.assign(new Event(type),{button:0,pointerId}));
+    }
+    pointer(a,"pointerdown",1);
+    pointer(b,"pointerdown",2);
+    for (let i=0;i<3;i++) clock?.();
+    pointer(a,"pointerup",1);
+    for (let i=0;i<3;i++) clock?.();
+    win.dispatchEvent(new Event("blur"));
+    assert.deepEqual(sent,expected);
+    assert.ok(!clock);
+    assert.equal(b.dataset.held,undefined);
   }
 });

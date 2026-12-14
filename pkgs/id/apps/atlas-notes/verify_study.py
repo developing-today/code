@@ -88,6 +88,90 @@ class Transfer(unittest.TestCase):
         self.notebook.doc["source"] = {"source_id": "note-a", "revision_id": "r2"}
         self.assertEqual(self.call("reveal", id=key), {"kind": "unavailable"})
 
+    def test_grade_requires_live_reveal_and_survives_lost_reply(self):
+        """Oracle: only one reveal of a due card changes that reader's review."""
+        key = self.preview()
+        self.call("confirm", id=key)
+        old_deck = self.call("deck")
+        unavailable = {"kind": "unavailable"}
+
+        def grade(attempt, mark="remember", reader="b"):
+            return self.call("grade", reader, id=key, mark=mark, attempt=attempt)
+
+        def reveal():
+            return self.call("reveal", id=key)["attempt"]
+
+        self.assertEqual(grade("0" * 32), unavailable)
+        expired = reveal()
+        self.now += TTL
+        self.assertEqual(grade(expired), unavailable)
+        dropped = reveal()
+        self.study = Study(self.path, lambda: self.now)
+        self.assertEqual(grade(dropped), unavailable)
+        stale = reveal()
+        current = reveal()
+        self.assertEqual(grade(stale), unavailable)
+        self.assertEqual(grade(current, reader="a"), unavailable)
+        with self.assertRaises(ValueError):
+            grade(current, "skip")
+        result = grade(current)
+        self.assertEqual(result, {"kind": "graded", "card_id": key, "box": 1, "interval": 1, "due_day": 1})
+        self.assertNotIn("attempt", self.call("reveal", id=key))
+        self.study = Study(self.path, lambda: self.now)
+        self.assertEqual(grade(current, "miss"), unavailable)
+        for _ in range(128):
+            self.assertEqual(grade(current), result)
+        self.assertEqual(self.call("day", day=2), unavailable)
+        with self.assertRaises(ValueError):
+            self.call("day", day=True)
+        self.assertEqual(self.call("day", day=1), self.call("day", day=1))
+        self.assertEqual(self.call("day", day=0), unavailable)
+        self.assertEqual(self.call("progress", "a"), {"v": 1, "reviews": [], "day": 0})
+        saved = self.call("progress")
+        self.assertEqual(saved, {"v": 1, "day": 1,
+                                 "reviews": [{"card_id": key, "box": 1, "interval": 1, "due_day": 1}]})
+        lost = reveal()
+        self.notebook.allow = False
+        self.assertEqual(grade(lost, "miss"), unavailable)
+        self.assertEqual(self.call("progress"), saved)
+        self.notebook.allow = True
+        self.assertEqual(grade(lost), unavailable)
+        lost = reveal()
+        self.study.invalidate()
+        self.assertEqual(grade(lost), unavailable)
+        lost = reveal()
+        self.notebook.doc["provenance_id"] = "different-publication"
+        self.assertEqual(grade(lost), unavailable)
+        self.study = Study(self.path)
+        self.assertEqual(self.call("progress"), saved)
+        self.assertEqual(self.call("deck"), old_deck)
+        for phrase in ("Café", "adjacent", "secret", current):
+            self.assertNotIn(phrase.encode(), self.study.path.read_bytes())
+        self.call("forget", id=key)
+        self.assertEqual(self.call("progress")["reviews"], [])
+
+    def test_manual_days_against_schedule(self):
+        """Oracle: a legacy card follows the Roc interval sequence, then resets."""
+        key = self.preview()
+        self.call("confirm", id=key)
+        db = sqlite3.connect(self.study.path)
+        with db:
+            saved = json.loads(db.execute("SELECT value FROM cards").fetchone()[0])
+            saved.pop("review")
+            db.execute("UPDATE cards SET value=?", (json.dumps(saved),))
+        db.close()
+        day = 0
+        for box, interval in [(1, 1), (2, 2), (3, 4), (4, 7), (5, 14), (5, 14), (0, 1)]:
+            attempt = self.call("reveal", id=key)["attempt"]
+            grade = self.call("grade", id=key, attempt=attempt, mark="remember" if box else "miss")
+            self.assertEqual(grade, {"kind": "graded", "card_id": key, "box": box,
+                                     "interval": interval, "due_day": day + interval})
+            for _ in range(interval):
+                self.assertNotIn("attempt", self.call("reveal", id=key))
+                day += 1
+                self.assertEqual(self.call("day", day=day)["day"], day)
+                self.study = Study(self.path)
+
     def test_access_loss_and_mutated_selector_refused(self):
         key = self.preview()
         self.notebook.allow = False

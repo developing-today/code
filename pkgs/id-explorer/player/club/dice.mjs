@@ -1,3 +1,5 @@
+import { figure } from "./motion.mjs";
+
 // Render only the Roc view. No local dice rolls or retained input state.
 function gradient(c, y, h, a, b) {
   const g = c.createLinearGradient(0, y, 0, y + h);
@@ -45,6 +47,7 @@ function label(c, value, x, y, size, color = "#fff7d7") {
 // Recessed pips in an ivory or mint die. Zero denotes the opening
 // throw in Pig Picnic, before any face has been drawn.
 function die(c, x, y, side, face, mint = false) {
+  figure(c,"die",face,x,y,side);
   const s = side / 2;
   box(c, x - s, y - s + 8, side, side, side * .19, "#13233377");
   box(c, x - s, y - s + 5, side, side, side * .19, mint ? "#178573" : "#bea47d");
@@ -90,6 +93,7 @@ function shutters(c, lines) {
     const picked = lines[3][i * 3 + 1] === "+";
     const shut = tile.includes("#");
     const x = 48 + i * 48;
+    figure(c,"shutter",shut?"closed":picked?"picked":"open",x,75,39,86,focus);
     const h = shut ? 55 : 90;
     if (picked) sum += i + 1;
     if (focus) {
@@ -157,6 +161,7 @@ function picnic(c, lines) {
     const x = k === 1 ? 89 : 391;
     const shade = k === 1 ? "#167572" : "#824582";
     const active = k === +turn[1];
+    figure(c,"score",scores[k],x,222,112,54,active);
     pig(c, x, 117, shade, active);
     box(c, x - 62, 190, 124, 63, 17, "#492638");
     box(c, x - 58, 194, 116, 55, 13, shade);
@@ -165,6 +170,7 @@ function picnic(c, lines) {
     if (active) shape(c, "#50263c", x - 12, 28, x + 12, 28, x, 43);
   }
   die(c, 240, 103, 76, +roll[1]);
+  figure(c,"score",turn[2],240,231,75,43);
   box(c, 169, 165, 142, 96, 22, "#673526");
   box(c, 173, 169, 134, 88, 19, "#8e472b");
   for (let x = 186; x < 300; x += 18) box(c, x, 175, 8, 76, 4, "#ab6239");
@@ -203,6 +209,7 @@ function mountains(c, lines) {
   box(c, 0, 229, 480, 59, 0, "#142640");
   for (let i = 0; i < 6; i++) {
     const x = 48 + i * 77, match = faces.includes(i + 1);
+    figure(c,"trail",steps[i],x,217,24);
     const color = steps[i] === 3 ? "#ffdb5f" : match ? "#70eed7" : "#e5ecff";
     box(c, x - 2, 151, 4, 69, 2, "#8191ab");
     for (let step = 0; step < 3; step++) {
@@ -253,6 +260,7 @@ function harbor(c, lines) {
     const x = 60 + i * 90;
     const focus = lines[2].slice(i * 5, i * 5 + 5).includes("[");
     const hold = lines[3].slice(i * 5, i * 5 + 5).includes("H");
+    figure(c,"hold",hold,x,262,62,23,focus);
     if (focus) box(c, x - 40, 174, 80, 108, 15, "#ffdd60");
     box(c, x - 36, 178, 72, 100, 12, "#101d36");
     die(c, x, 213, 56, dice[i], hold);

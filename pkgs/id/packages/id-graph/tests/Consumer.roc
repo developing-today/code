@@ -95,3 +95,78 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect match Graph.decode_page(query, 5, { prior: 5, through: 12, frames: [RowAdded([7]), RowRemoved("row-4")] }) {
+    Ok(PageDeltas(page)) => match page.deltas {
+        [Added(row), Removed(id)] => row.score == 7 and id == "row-4" and page.next == 12
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect {
+    checkpoint = match Graph.decode_page(query, 12, { prior: 12, through: 18, frames: [] }) {
+        Ok(PageDeltas(page)) => page.next == 18 and List.len(page.deltas) == 0
+        _ => Bool.False
+    }
+    heartbeat = match Graph.decode_page(query, 18, { prior: 18, through: 18, frames: [] }) {
+        Ok(PageDeltas(page)) => page.next == 18 and List.len(page.deltas) == 0
+        _ => Bool.False
+    }
+    checkpoint and heartbeat
+}
+
+expect {
+    gap = match Graph.decode_page(query, 5, { prior: 6, through: 8, frames: [] }) {
+        Err(CursorMismatch) => Bool.True
+        _ => Bool.False
+    }
+    reverse = match Graph.decode_page(query, 5, { prior: 5, through: 4, frames: [] }) {
+        Err(InvertedPage) => Bool.True
+        _ => Bool.False
+    }
+    stalled = match Graph.decode_page(query, 5, { prior: 5, through: 5, frames: [RowAdded([7])] }) {
+        Err(StalledPage) => Bool.True
+        _ => Bool.False
+    }
+    oversized = match Graph.decode_page(query, 5, { prior: 5, through: 7, frames: List.repeat(RowRemoved("row-4"), 257) }) {
+        Err(TooManyFrames) => Bool.True
+        _ => Bool.False
+    }
+    gap and reverse and stalled and oversized
+}
+
+expect {
+    reset = match Graph.decode_page(query, 5, { prior: 5, through: 8, frames: [RowAdded([7]), Reset] }) {
+        Ok(PageResetRequired) => Bool.True
+        _ => Bool.False
+    }
+    refused = match Graph.decode_page(query, 5, { prior: 5, through: 8, frames: [RowAdded([7]), RowAdded([])] }) {
+        Err(InvalidRow) => Bool.True
+        _ => Bool.False
+    }
+    reset and refused
+}
+
+
+expect {
+    ops = [Document("α", "quote: \"\n"), BoolProperty("node", "visible", Bool.True)]
+    match Graph.plan(ops) {
+        Err(_) => Bool.False
+        Ok(json) => {
+            size = List.len(Str.to_utf8(json))
+            Graph.plan_with_budget(ops, size) == Ok(json) and
+                Graph.plan_with_budget(ops, size - 1) == Err(RequestTooLarge)
+        }
+    }
+}
+
+expect {
+    empty = "{\"operations\":[]}"
+    size = List.len(Str.to_utf8(empty))
+    Graph.plan_with_budget([], size) == Ok(empty) and
+        Graph.plan_with_budget([], size - 1) == Err(RequestTooLarge) and
+        Graph.plan_with_budget([Document("long", "more than six bytes")], size + 6) == Err(RequestTooLarge)
+}
+
+expect Graph.plan_with_budget(List.repeat(BoolProperty("a", "visible", Bool.True), 1025), 0) == Err(TooManyOperations)

@@ -245,6 +245,12 @@ pub(super) struct ThreadsPageDraft {
     pub(super) content: String,
 }
 
+/// Bind the panel to the canonical group returned by the membership check.
+/// Only the rendered hash enters HTML. Message text is handled as DOM text.
+fn linked_discussions(group: &p2panda_core::Hash) -> String {
+    include_str!("linked_discussions.html").replace("__GROUP_HEX__", &group.to_hex())
+}
+
 /// The `/talk/threads` page for `raw`: the group form, the group's thread lines
 /// when one is named, and the step and accept forms. `notice` leads the page with the outcome
 /// of a step the form just sent; an error notice sets the page's status.
@@ -287,16 +293,18 @@ pub(super) async fn threads_page(
     );
     if !raw.is_empty() {
         match read_thread_lines(state, raw).await {
-            Ok((_, lines)) if lines.is_empty() => {
-                content.push_str("<p>No resolutions or proposals in this group yet.</p>");
-            }
-            Ok((_, lines)) => {
-                content.push_str("<pre class=\"thread-lines\">");
-                for line in &lines {
-                    content.push_str(&escape(line));
-                    content.push('\n');
+            Ok((group, lines)) => {
+                content.push_str(&linked_discussions(&group));
+                if lines.is_empty() {
+                    content.push_str("<p>No resolutions or proposals in this group yet.</p>");
+                } else {
+                    content.push_str("<pre class=\"thread-lines\">");
+                    for line in &lines {
+                        content.push_str(&escape(line));
+                        content.push('\n');
+                    }
+                    content.push_str("</pre>");
                 }
-                content.push_str("</pre>");
             }
             Err((code, error)) => {
                 if status == StatusCode::OK {
@@ -621,5 +629,22 @@ pub(super) async fn talk_thread_accept_page_handler(
             };
             threads_page(&state, &raw, &draft, Some(Err(refused))).await
         }
+    }
+}
+
+#[cfg(test)]
+mod linked_discussion_tests {
+    use super::linked_discussions;
+    use p2panda_core::Hash;
+
+    #[test]
+    fn discussion_view_binds_to_one_verified_group() {
+        // Oracle: the immutable fetch scope and visible recipient must match.
+        let group = Hash::digest(b"verified group");
+        let html = linked_discussions(&group);
+        assert!(html.contains(&format!("data-group=\"{}\"", group.to_hex())));
+        assert!(html.contains(&format!("<code>{}</code>", group.to_hex())));
+        assert!(!html.contains("__GROUP_HEX__"));
+        assert!(!html.contains("innerHTML"));
     }
 }

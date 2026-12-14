@@ -11,9 +11,13 @@ use serde_json::{Value, json};
 
 use crate::content_id::raw_content_id;
 
+mod expr;
+pub mod names;
+pub mod path;
 pub mod plan;
 pub mod query;
 pub mod syntax;
+mod view;
 
 /// Descriptors indexed by the content ID of their canonical JSON.
 pub type Objects = BTreeMap<String, Value>;

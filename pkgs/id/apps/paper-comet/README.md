@@ -11,3 +11,5 @@ dddddwddddwd
 dsdddwddddwd
 dddwddsdwddd
 ```
+
+Glide, fold or dive to take off. The swallow glides forward between inputs. Make your first move again to start the next pass. Use Pause to stop the clock or Step to advance a beat. In the terminal, enter `tick` for one idle beat.

@@ -490,12 +490,15 @@ impl WorldActor {
 
     pub(super) fn export_entity(
         &mut self,
-        handoff_id: String,
-        entity_ref: String,
-        source_region: String,
-        target_region: String,
-        prior_owner_epoch: u64,
+        dispatch: crate::world::ExportDispatchPermit,
     ) -> Result<HandoffTransferState> {
+        let crate::world::ExportDispatchPermit {
+            handoff_id,
+            entity_ref,
+            source_region,
+            target_region,
+            prior_owner_epoch,
+        } = dispatch;
         self.check_storage()?;
         ensure!(self.program_healthy, "world program is unavailable");
         ensure!(
@@ -1130,6 +1133,8 @@ impl WorldActor {
         // the same prune reconcile_subscriptions applies on an
         // authority change.
         let active = &self.active_subs;
+        self.ticks
+            .retain(|ms, _| active.contains(&Subscription::Tick(*ms)));
         self.loc_watches
             .retain(|ms, _| active.contains(&Subscription::LocWatch(*ms)));
         self.denied_subs

@@ -110,7 +110,10 @@ revoke.addEventListener("click", async () => {
   status.textContent = "Revoking Reader B access…";
   try {
     const result = await post("revoke", { session });
-    if (result.revoked) clearStudy();
+    if (result.revoked) {
+      clearStudy();
+      clearDate();
+    }
     status.textContent = result.revoked
       ? "Revoked Reader B's " + result.scope + " grant."
       : "Reader B has no active " + result.scope + " grant.";
@@ -138,6 +141,9 @@ function clearQuote() {
 }
 
 function clearOpened() {
+  clearDate();
+  meetingDate.replaceChildren();
+  meeting.hidden = true;
   clearQuote();
   citation.value = "";
   cite.reset();
@@ -189,6 +195,7 @@ async function openHit(token, index) {
     document.querySelector("#provenance").textContent = "Provenance: " + revision.provenance_id;
     document.querySelector("#text").textContent = revision.text;
     selected = { token, index };
+    offerDates(revision.text);
     opened.hidden = false;
     document.querySelector("#opened-title").focus();
     status.textContent = "Revision opened.";
@@ -201,6 +208,70 @@ async function openHit(token, index) {
     query.focus();
   }
 }
+
+const meeting = document.querySelector("#meeting");
+const meetingDate = document.querySelector("#meeting-date");
+const dateReview = document.querySelector("#date-review");
+const dateSummary = document.querySelector("#date-summary");
+const dateStatus = document.querySelector("#date-status");
+let dateRequest;
+let dateID;
+
+function clearDate() {
+  dateRequest?.abort();
+  dateID = undefined;
+  dateReview.hidden = true;
+  dateSummary.textContent = "";
+  dateStatus.textContent = "";
+}
+
+function offerDates(text) {
+  const matches = text.matchAll(/(?:^|[^\p{L}\p{N}_-])(\d{4}-\d{2}-\d{2})(?![\p{L}\p{N}_-])/gu);
+  const dates = new Set();
+  for (const [, value] of matches) {
+    const day = new Date(value + "T00:00:00Z");
+    if (day.getUTCFullYear() > 0 && day.toISOString().startsWith(value)) dates.add(value);
+  }
+  if (!dates.size) return;
+  meetingDate.add(new Option("Choose a date", ""));
+  for (const value of dates) meetingDate.add(new Option(value, value));
+  meeting.hidden = false;
+}
+
+async function dateAction(op) {
+  if (!session || !selected || (op !== "preview" && !dateID)) return;
+  const fields = op === "preview" ? { ...selected, date: meetingDate.value } : { id: dateID };
+  clearDate();
+  dateRequest = new AbortController();
+  const { signal } = dateRequest;
+  try {
+    const data = await post("date", { op, session, ...fields }, signal);
+    if (signal.aborted) return;
+    if (op === "preview") {
+      dateID = data.id;
+      dateSummary.textContent = "Meeting Planner · " + data.date + " · expires " + data.expires_at;
+      dateReview.hidden = false;
+      dateSummary.focus();
+    } else {
+      if (op === "export") saveJSONFile(data, "meeting-date.json");
+      dateStatus.textContent = op === "export"
+        ? "Open meeting-date.json in Meeting Planner before " + data.expires_at + "."
+        : "Date preview cancelled.";
+      meetingDate.focus();
+    }
+  } catch {
+    if (!signal.aborted) dateStatus.textContent = "Date unavailable. Search again and check access or expiry.";
+  }
+}
+
+meetingDate.addEventListener("change", clearDate);
+document.querySelector("#date-form").addEventListener("submit", event => {
+  event.preventDefault();
+  dateAction("preview");
+});
+document.querySelector("#save-date").addEventListener("click", () => dateAction("export"));
+document.querySelector("#cancel-date").addEventListener("click", () => dateAction("cancel"));
+window.addEventListener("pagehide", clearDate);
 
 async function requestQuote(action, data) {
   clearQuote();
@@ -350,6 +421,8 @@ const reviewText = document.querySelector("#review-text");
 const cardList = document.querySelector("#card-list");
 const answer = document.querySelector("#answer");
 const hideAnswer = document.querySelector("#hide-answer");
+const grade = document.querySelector("#study-grade");
+const nextDay = document.querySelector("#study-day");
 let previewID;
 let cardRequest;
 let expiry;
@@ -362,18 +435,27 @@ function clearStudy() {
   reviewText.textContent = "";
   answer.textContent = "";
   hideAnswer.hidden = true;
+  grade.hidden = true;
+  document.querySelector("#remember").onclick = null;
+  document.querySelector("#miss").onclick = null;
   studyStatus.textContent = "";
+}
+
+function resetCards() {
+  cardList.replaceChildren();
+  nextDay.hidden = true;
+  nextDay.onclick = null;
 }
 
 function forgetStudy() {
   clearStudy();
-  cardList.replaceChildren();
+  resetCards();
   question.value = "";
   handoff.value = "";
 }
 
-function saveStudyFile(deck, name) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(deck)], { type: "application/json" }));
+function saveJSONFile(data, name) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -411,11 +493,11 @@ async function studyAction(op, fields = {}, download = false) {
       case "saved":
         question.value = "";
         handoff.value = "";
-        cardList.replaceChildren();
+        resetCards();
         studyStatus.textContent = "Saved reference " + data.id + ". List your cards to review.";
         break;
       case "forgotten":
-        cardList.replaceChildren();
+        resetCards();
         studyStatus.textContent = "Reference removed. Your exported files are unchanged.";
         break;
       case "cancelled":
@@ -426,7 +508,26 @@ async function studyAction(op, fields = {}, download = false) {
       case "revealed":
         answer.textContent = data.text;
         hideAnswer.hidden = false;
-        studyStatus.textContent = "Answer opened with current access.";
+        if (data.attempt) {
+          grade.hidden = false;
+          for (const mark of ["remember", "miss"]) {
+            document.querySelector("#" + mark).onclick = () =>
+              studyAction("grade", { id: fields.id, attempt: data.attempt, mark });
+          }
+          expiry = setTimeout(() => {
+            clearStudy();
+            studyStatus.textContent = "Review expired. Reveal the answer again.";
+          }, data.expires_in * 1000);
+          document.querySelector("#remember").focus();
+          studyStatus.textContent = "Answer opened. Grade within five minutes.";
+        } else {
+          studyStatus.textContent = "Answer opened. No grade due.";
+        }
+        break;
+      case "graded":
+        resetCards();
+        studyStatus.textContent = "Grade saved. Box " + data.box + ", due day " + data.due_day + ".";
+        document.querySelector("#show-cards").focus();
         break;
       case "full":
         studyStatus.textContent = "Limit reached. Cancel a preview or remove a saved reference.";
@@ -437,17 +538,13 @@ async function studyAction(op, fields = {}, download = false) {
       case "unavailable":
         studyStatus.textContent = "Card, preview or source unavailable for this reader.";
         break;
-      default:
-        if (data.v !== 2 || !Array.isArray(data.cards)) throw new Error("Invalid deck");
-        if (download) {
-          saveStudyFile(data, op === "copy" ? "study-plaintext.json" : "study-references.json");
-          studyStatus.textContent = op === "copy" ? "Downloaded one plaintext answer." : "Downloaded reference deck.";
-          return;
-        }
-        cardList.replaceChildren();
+      case "cards":
+        resetCards();
         for (const card of data.cards) {
           const row = document.createElement("li");
           addText(row, "p", card.front);
+          addText(row, "p", "Box " + card.review.box + ", due day " + card.review.due_day +
+            (card.review.due_day <= data.day ? " · Due now" : ""));
           const reveal = addText(row, "button", "Reveal with current access");
           reveal.addEventListener("click", () => studyAction("reveal", { id: card.id }));
           const copy = addText(row, "button", "Download with answer");
@@ -464,10 +561,32 @@ async function studyAction(op, fields = {}, download = false) {
           });
           cardList.append(row);
         }
-        studyStatus.textContent = data.cards.length + " saved of 16.";
+        studyStatus.textContent = data.cards.length + " saved of 16. Day " + data.day + ".";
+        if (data.cards.length && data.day < 365000) {
+          nextDay.hidden = false;
+          nextDay.onclick = () => studyAction("day", { day: data.day + 1 });
+        }
+        break;
+      default:
+        if (op === "progress" && data.v === 1 && Array.isArray(data.reviews)) {
+          saveJSONFile(data, "study-progress.json");
+          studyStatus.textContent = "Downloaded private progress. Keep it with your reference deck.";
+          return;
+        }
+        if (data.v !== 2 || !Array.isArray(data.cards)) throw new Error("Invalid deck");
+        if (download) {
+          saveJSONFile(data, op === "copy" ? "study-plaintext.json" : "study-references.json");
+          studyStatus.textContent = op === "copy" ? "Downloaded one plaintext answer." : "Downloaded reference deck.";
+          return;
+        }
     }
   } catch {
     if (!signal.aborted && active === session) {
+      if (op === "grade" || op === "day") {
+        resetCards();
+        studyStatus.textContent = "Reply unavailable. List your cards to check the day and grade.";
+        return;
+      }
       studyStatus.textContent = op === "confirm"
         ? "Save response unavailable. Check your card list before retrying."
         : "Check the citation, question, handoff ID and local service.";
@@ -490,7 +609,8 @@ document.querySelector("#study-open").addEventListener("submit", event => {
 });
 document.querySelector("#confirm-card").addEventListener("click", () => studyAction("confirm", { id: previewID }));
 document.querySelector("#cancel-card").addEventListener("click", () => studyAction("cancel", { id: previewID }));
-document.querySelector("#show-cards").addEventListener("click", () => studyAction("deck"));
+document.querySelector("#show-cards").addEventListener("click", () => studyAction("cards"));
+document.querySelector("#save-progress").addEventListener("click", () => studyAction("progress"));
 document.querySelector("#save-deck").addEventListener("click", () => studyAction("deck", {}, true));
 hideAnswer.addEventListener("click", clearStudy);
 question.addEventListener("input", clearStudy);

@@ -3,6 +3,13 @@
 const PERSONAL = /^u-[a-f0-9]{64}$/;
 const GROUP = /^g-[a-z0-9][a-z0-9-]{0,62}$/;
 const TTL = 90_000;
+const START_WINDOW = 5 * 60_000;
+const MAX_VISITS = 100_000;
+
+// One replaceable public snapshot per SQLite handle. No actor, permissions,
+// admin view or user-specific lists ever enter it. Separate Catalog instances
+// backed by the same database must invalidate one another's snapshot.
+const shared = new WeakMap();
 
 function requireValue(ok, message, status = 400) {
   if (!ok) throw Object.assign(new Error(message), { status });
@@ -25,17 +32,26 @@ function checkActor(actor) {
 }
 
 export class Catalog {
+  #sql;
+
   constructor(sql, seeds) {
+    this.#sql = sql;
     this.rows = (query, ...params) => sql.exec(query, ...params).toArray();
     this.one = (...args) => this.rows(...args)[0];
     this.seeds = new Map(seeds.map(seed => [seed.id, seed]));
     this.defaults = new Map(seeds.map(seed => [checkedName(seed.name), seed.id]));
+    // Keep published app IDs and existing links stable. As with any other
+    // bundled alias, an explicit admin assignment or removal wins.
+    for (const [id, alias] of [["irc", "chat"], ["phpbb", "forums"], ["obsidian", "vault"]]) {
+      if (this.seeds.get(id)?.namespace === "id" && !this.defaults.has(alias)) this.defaults.set(alias, id);
+    }
     this.rows(`CREATE TABLE IF NOT EXISTS releases (
       id TEXT PRIMARY KEY, namespace TEXT NOT NULL, name TEXT NOT NULL,
       manifest TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL,
       package BLOB NOT NULL, UNIQUE(namespace, name))`);
     this.rows(`CREATE TABLE IF NOT EXISTS publishers (
       namespace TEXT NOT NULL, member TEXT NOT NULL, PRIMARY KEY(namespace, member))`);
+    this.rows("CREATE INDEX IF NOT EXISTS publisher_memberships ON publishers(member, namespace)");
     // A token belongs to one upload attempt. Only live rows identify
     // downloadable objects. Keep tombstones until the bucket confirms deletion.
     this.rows(`CREATE TABLE IF NOT EXISTS package_objects (
@@ -52,15 +68,29 @@ export class Catalog {
     this.rows(`CREATE TABLE IF NOT EXISTS library (
       actor TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
       digest TEXT, PRIMARY KEY(actor, id))`);
+    // Only the viewing account can see its follows. These do not grant
+    // publication rights or create public graph edges.
+    this.rows(`CREATE TABLE IF NOT EXISTS follows (
+      actor TEXT NOT NULL, namespace TEXT NOT NULL, PRIMARY KEY(actor,namespace))`);
     // Keep one record per distinct user and title for lifetime counts.
     // A leave clears only the current lease. Refreshes never append events.
     this.rows(`CREATE TABLE IF NOT EXISTS visits (
       id TEXT NOT NULL, actor TEXT NOT NULL, shard INTEGER NOT NULL, seen INTEGER,
       PRIMARY KEY(id, actor))`);
     this.rows("CREATE INDEX IF NOT EXISTS live ON visits(id, seen, shard)");
+    // At most one row per single-shard listing. Keep it in the visits
+    // transaction so rollbacks and object restarts preserve the same count.
+    this.rows(`CREATE TABLE IF NOT EXISTS single_occupancy (
+      id TEXT PRIMARY KEY, n INTEGER NOT NULL, oldest INTEGER NOT NULL, counted INTEGER NOT NULL)`);
+    // One ordering record per account and title, never per tab or heartbeat.
+    // A leave arriving first must not manufacture a lifetime visitor.
+    this.rows(`CREATE TABLE IF NOT EXISTS visit_order (
+      id TEXT NOT NULL, actor TEXT NOT NULL, session TEXT NOT NULL,
+      started INTEGER NOT NULL, revision INTEGER, PRIMARY KEY(id, actor))`);
+    this.rows("CREATE INDEX IF NOT EXISTS closed_visits ON visit_order(started) WHERE revision IS NULL");
   }
 
-  read(actor, now = Date.now()) {
+  #account(actor) {
     checkActor(actor);
     const namespaces = actor.guest ? [] : [actor.id, ...this.rows(
       "SELECT namespace FROM publishers WHERE member = ? ORDER BY namespace", actor.id
@@ -72,19 +102,29 @@ export class Catalog {
         groups.get(namespace).push(member);
       }
     }
+    return {
+      actor: actor.guest ? { id:actor.id, guest:true, admin:false } : { id:actor.id, admin:actor.admin === true },
+      namespaces,
+      groups: Array.from(groups, ([namespace, members]) => ({ namespace, members })),
+    };
+  }
+
+  #projection(admin, now) {
     const hidden = new Set(this.rows("SELECT id FROM hidden_releases").map(r=>r.id));
     const releases = this.rows(`SELECT r.id, r.namespace, r.name, r.manifest, r.filename, r.sha256,
       coalesce(o.size, length(r.package)) AS size FROM releases r
       LEFT JOIN package_objects o ON o.release_id = r.id ORDER BY r.namespace, r.name`)
-      .filter(row => actor.admin || !hidden.has(row.id))
+      .filter(row => admin || !hidden.has(row.id))
       .map(({ manifest, ...row }) => ({ ...JSON.parse(manifest), ...row, hidden:hidden.has(row.id) }));
     const counters = new Map(this.rows("SELECT * FROM counters").map(row => [row.id, row]));
     const users = new Map(this.rows("SELECT id, count(*) AS n FROM visits GROUP BY id")
       .map(row => [row.id, row.n]));
     const live = new Map();
-    for (const { id, shard, n } of this.rows(
-      "SELECT id, shard, count(*) AS n FROM visits WHERE seen > ? GROUP BY id, shard", now - TTL
+    let expires = Infinity;
+    for (const { id, shard, n, oldest } of this.rows(
+      "SELECT id, shard, count(*) AS n, min(seen) AS oldest FROM visits WHERE seen > ? GROUP BY id, shard", now - TTL
     )) {
+      expires = Math.min(expires, oldest + TTL);
       if (!live.has(id)) live.set(id, {});
       live.get(id)[shard] = n;
     }
@@ -102,18 +142,46 @@ export class Catalog {
     });
     const aliases = new Map(this.defaults);
     const available = new Set(listings.map(row => row.id));
+    const publishers = new Set(listings.filter(row=>!row.hidden).map(row=>row.namespace));
     for (const { name, id } of this.rows("SELECT * FROM aliases")) {
       if (available.has(id)) aliases.set(name, id);
       else aliases.delete(name);
     }
+    return { aliases:Object.fromEntries(aliases), listings, publishers, available, hidden, expires };
+  }
+
+  #preferences(actor, { publishers, available, hidden }) {
     return {
-      actor: actor.guest ? { id: actor.id, guest: true, admin: false } : { id: actor.id, admin: actor.admin === true }, namespaces,
-      groups: Array.from(groups, ([namespace, members]) => ({ namespace, members })),
-      aliases: Object.fromEntries(aliases), listings,
+      following: actor.guest ? [] : this.rows(
+        "SELECT namespace FROM follows WHERE actor=? ORDER BY namespace", actor.id
+      ).map(row=>row.namespace).filter(ns=>publishers.has(ns)),
       library: actor.guest ? [] : this.rows(
         "SELECT id,version,digest FROM library WHERE actor=? ORDER BY id", actor.id
       ).filter(row=>available.has(row.id) && !hidden.has(row.id)),
     };
+  }
+
+  // Callers of the object API receive fresh, independently mutable rows.
+  read(actor, now = Date.now()) {
+    const account = this.#account(actor);
+    const view = this.#projection(account.actor.admin, now);
+    return { ...account, aliases:view.aliases, listings:view.listings, ...this.#preferences(actor, view) };
+  }
+
+  // Only the HTTP read path reuses serialized public fields. Build and consume
+  // the snapshot synchronously, outside write transactions. Serialize every
+  // component with JSON.stringify so untrusted values never become JSON syntax.
+  responseBody(actor, maxPackageBytes, now = Date.now()) {
+    if (actor?.admin === true) return JSON.stringify({ ...this.read(actor, now), maxPackageBytes });
+    const account = this.#account(actor);
+    let view = shared.get(this.#sql);
+    if (view?.catalog !== this || now < view.since || now >= view.expires) {
+      const { aliases, listings, ...index } = this.#projection(false, now);
+      view = { ...index, catalog:this, since:now, fields:JSON.stringify({ aliases, listings }).slice(1, -1) };
+      shared.set(this.#sql, view);
+    }
+    const tail = { ...this.#preferences(actor, view), maxPackageBytes };
+    return JSON.stringify(account).slice(0, -1) + "," + view.fields + "," + JSON.stringify(tail).slice(1);
   }
 
   lookup(id) {
@@ -169,6 +237,9 @@ export class Catalog {
       coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes FROM releases WHERE id != ?`, namespace, id);
     requireValue(usage.total < 256 && usage.owned < 64 && usage.bytes + size <= 4194304,
       "Catalog capacity reached.", 409);
+    // Invalidate before writing. A rollback costs one cold read, never an
+    // uncommitted view. Both inline publication and finalized R2 uploads pass here.
+    shared.delete(this.#sql);
     this.rows(`INSERT INTO releases(id, namespace, name, manifest, filename, sha256, package)
       VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(namespace, name) DO UPDATE SET
       manifest = excluded.manifest, filename = excluded.filename,
@@ -177,14 +248,65 @@ export class Catalog {
     this.rows("UPDATE package_objects SET phase = 'trash', release_id = NULL WHERE release_id = ?", id);
     if (token) this.rows(`UPDATE package_objects SET phase = 'live', release_id = ?, expires = NULL,
       metadata = NULL WHERE token = ?`, id, token);
-    if (existing) this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND shard > ?", id, listing.shards);
+    if (existing) {
+      this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND shard > ?", id, listing.shards);
+      this.rows("DELETE FROM single_occupancy WHERE id = ?", id);
+    }
     return { id };
+  }
+
+  // Older clients omit lease. A v2 launch supplies a fresh random session,
+  // a strictly increasing start time (epoch ms), and revisions starting at 1.
+  // Independent devices may have skewed clocks. Bound the ordering window on
+  // admission, use session as a deterministic tie-break, and always measure
+  // presence and expiry on the server. Long sessions can renew past the window.
+  #advance(actor, { id, op, shard, lease }, current, now) {
+    const { session, started, revision } = lease ?? {};
+    requireValue(typeof session === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(session) &&
+      Number.isSafeInteger(started) && started >= 0 &&
+      Number.isSafeInteger(revision) && revision >= (op === "leave" ? 2 : 1), "Invalid session lease.");
+
+    // NULL revision is terminal, even for an out-of-order higher revision.
+    const next = op === "leave" ? null : revision;
+    if (session === current.session) {
+      if (started !== current.started || shard !== current.shard || current.seen === null ||
+          current.revision === null || revision <= current.revision) return false;
+      this.rows("UPDATE visit_order SET revision = ? WHERE id = ? AND actor = ?", next, id, actor.id);
+      return true;
+    }
+    // Only the opening ping can replace a session. An early leave records
+    // the tombstone even if its opening ping has yet to reach this object.
+    if ((op === "ping" && revision !== 1) || Math.abs(now - started) > START_WINDOW) return false;
+    if (current.session !== null && (started < current.started ||
+        (started === current.started && session <= current.session))) return false;
+    if (current.session === null && this.one("SELECT count(*) AS n FROM visit_order").n >= MAX_VISITS) {
+      // At capacity, recycle closed rows that can no longer admit a replay.
+      const evicted = this.rows(`DELETE FROM visit_order WHERE rowid IN (
+        SELECT rowid FROM visit_order WHERE revision IS NULL AND started < ? LIMIT 32
+      ) RETURNING id`, now - START_WINDOW);
+      requireValue(evicted.length, "Visitor capacity reached.", 409);
+    }
+    this.rows(`INSERT INTO visit_order(id, actor, session, started, revision) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id, actor) DO UPDATE SET session = excluded.session,
+        started = excluded.started, revision = excluded.revision`, id, actor.id, session, started, next);
+    return true;
   }
 
   write(actor, command, now = Date.now()) {
     checkActor(actor);
     requireValue(!actor.guest, "Sign in to change the catalog.", 403);
     const { op, id, namespace, member, featured, shard } = command ?? {};
+    if (op === "follow") {
+      requireValue(command.owner === actor.id, "Your account changed. Reload the store.", 409);
+      requireValue(typeof command.following === "boolean", "Choose whether to follow this publisher.");
+      // Bind to the visible listing so an alias change cannot redirect a follow.
+      requireValue(this.lookup(id).namespace === namespace &&
+        !this.one("SELECT id FROM hidden_releases WHERE id=?", id), "Publisher unavailable.", 404);
+      this.rows(command.following
+        ? "INSERT OR IGNORE INTO follows(actor,namespace) VALUES(?,?)"
+        : "DELETE FROM follows WHERE actor=? AND namespace=?", actor.id, namespace);
+      return {namespace, following:command.following};
+    }
     if (op === "bookmark") {
       requireValue(typeof command.saved === "boolean", "Choose whether to save this release.");
       requireValue(command.owner === actor.id, "Your account changed. Reload the store.", 409);
@@ -218,6 +340,7 @@ export class Catalog {
       }
       return { namespace };
     }
+    if (op === "hide" || op === "alias" || op === "feature") shared.delete(this.#sql);
     if (op === "hide") {
       this.lookup(id);
       requireValue(typeof command.hidden === "boolean" && !this.seeds.has(id), "Choose a publisher release.");
@@ -245,25 +368,79 @@ export class Catalog {
       return { id };
     }
     requireValue(op === "ping" || op === "leave", "Unknown catalog command.");
-    if (command.owner !== undefined)
+    if (command.owner !== undefined || command.lease !== undefined)
       requireValue(command.owner === actor.id, "Your account changed. End this session to refresh.", 409);
     const listing = this.lookup(id);
     requireValue(!this.one("SELECT id FROM hidden_releases WHERE id=?",id), "Listing unavailable.",404);
     requireValue(Number.isSafeInteger(shard) && shard >= 1 && shard <= listing.shards, "Invalid shard.");
-    if (op === "leave") {
-      this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND actor = ? AND shard = ?", id, actor.id, shard);
-      return { id };
+    // One indexed lookup even for a leave that beats its opening ping.
+    const current = this.one(`SELECT v.shard, v.seen, o.session, o.started, o.revision, s.counted, s.oldest
+      FROM (SELECT ? AS id, ? AS actor) AS k
+      LEFT JOIN visits v USING(id, actor) LEFT JOIN visit_order o USING(id, actor)
+      LEFT JOIN single_occupancy s ON s.id = k.id`, id, actor.id);
+    const ordered = command.lease !== undefined;
+    if (ordered) {
+      if (!this.#advance(actor, command, current, now)) return { id, applied:false };
+    } else if (current.revision !== null) {
+      // A legacy tab cannot close or move a live ordered session. Once it
+      // expires, fence old renewals before accepting a legacy replacement.
+      if (current.seen !== null && current.seen > now - TTL) return { id };
+      this.rows("UPDATE visit_order SET revision = NULL WHERE id = ? AND actor = ?", id, actor.id);
     }
-    const existing = this.one("SELECT 1 FROM visits WHERE id = ? AND actor = ?", id, actor.id);
-    if (!existing) requireValue(this.one("SELECT count(*) AS n FROM visits").n < 100000,
+    const result = ordered ? { id, applied:true } : { id };
+    const live = current.seen !== null && current.seen > now - TTL;
+    const single = listing.shards === 1;
+    const forward = current.counted !== null && current.counted <= now;
+    const fresh = forward && current.oldest > now - TTL;
+    if (op === "leave") {
+      if (current.seen !== null && (ordered || current.shard === shard)) {
+        shared.delete(this.#sql);
+        this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND actor = ?", id, actor.id);
+        if (fresh && live) {
+          this.rows("UPDATE single_occupancy SET n = n - 1, counted = ? WHERE id = ?", now, id);
+        } else if (!fresh && current.counted !== null) {
+          this.rows("DELETE FROM single_occupancy WHERE id = ?", id);
+        }
+      }
+      return result;
+    }
+    // A renewal cannot create a new occupancy peak. Use the primary key
+    // rather than aggregating every active visitor on each heartbeat.
+    // A reversal past the last count can revive other expired leases.
+    if (current.shard === shard && live && current.seen <= now && (!single || forward)) {
+      // The shard and lifetime count stay the same. A renewal only moves
+      // expiry later, so the old deadline is conservative. Invalidate after
+      // a clock reversal in case the cached count already excluded this lease.
+      if (now < shared.get(this.#sql)?.since) shared.delete(this.#sql);
+      this.rows("UPDATE visits SET seen = ? WHERE id = ? AND actor = ?", now, id, actor.id);
+      return result;
+    }
+    if (current.shard === null) requireValue(this.one("SELECT count(*) AS n FROM visits").n < MAX_VISITS,
       "Visitor capacity reached.", 409);
+    shared.delete(this.#sql);
     this.rows(`INSERT INTO visits(id, actor, shard, seen) VALUES (?, ?, ?, ?)
       ON CONFLICT(id, actor) DO UPDATE SET shard = excluded.shard, seen = excluded.seen`, id, actor.id, shard, now);
+    if (single) {
+      // A conservative oldest timestamp can re-count early after a renewal
+      // or leave. It never skips an expiry. A future seen timestamp is still
+      // live under the read predicate, so don't count that account twice.
+      if (fresh && !live) {
+        this.rows("UPDATE single_occupancy SET n = n + 1, counted = ? WHERE id = ?", now, id);
+      } else {
+        this.rows(`INSERT OR REPLACE INTO single_occupancy(id, n, oldest, counted)
+          SELECT ?, count(*), min(seen), ? FROM visits WHERE id = ? AND seen > ?`, id, now, id, now - TTL);
+      }
+      this.rows(`INSERT INTO counters(id, peak, shardPeak)
+        SELECT id, n, n FROM single_occupancy WHERE id = ?
+        ON CONFLICT(id) DO UPDATE SET peak = max(peak, excluded.peak),
+        shardPeak = max(shardPeak, excluded.shardPeak)`, id);
+      return result;
+    }
     this.rows(`INSERT INTO counters(id, peak, shardPeak)
       SELECT ?, count(*), count(*) FILTER(WHERE shard = ?) FROM visits WHERE id = ? AND seen > ?
       ON CONFLICT(id) DO UPDATE SET peak = max(peak, excluded.peak),
       shardPeak = max(shardPeak, excluded.shardPeak)`, id, shard, id, now - TTL);
-    return { id };
+    return result;
   }
 
   remote(id) {
@@ -280,6 +457,7 @@ export class Catalog {
     const file = seed ? { asset: seed.asset, filename: seed.filename } :
       this.one("SELECT package AS bytes, filename FROM releases WHERE id = ?", id);
     requireValue(file?.asset || file?.bytes, "No download for this listing.", 404);
+    shared.delete(this.#sql);
     this.rows(`INSERT INTO counters(id, downloads) VALUES (?, 1)
       ON CONFLICT(id) DO UPDATE SET downloads = downloads + 1`, id);
     return file;

@@ -33,6 +33,11 @@ struct Manifest {
 fn open_pack(path: &Path) -> Result<(File, Manifest)> {
     ensure!(path.is_file(), "expected a regular graph pack file");
     let mut src = File::open(path)?;
+    let manifest = read_manifest(&mut src)?;
+    Ok((src, manifest))
+}
+
+fn read_manifest(src: &mut impl Read) -> Result<Manifest> {
     let mut magic = [0; MAGIC.len()];
     src.read_exact(&mut magic)?;
     ensure!(
@@ -58,7 +63,17 @@ fn open_pack(path: &Path) -> Result<(File, Manifest)> {
         header(&manifest.objects, manifest.full)? == bytes,
         "noncanonical graph pack or incorrect version"
     );
-    Ok((src, manifest))
+    Ok(manifest)
+}
+
+/// Parse a complete in-memory reference inventory using the file format's checks.
+pub(super) fn reference(mut bytes: &[u8]) -> Result<Objects> {
+    let manifest = read_manifest(&mut bytes)?;
+    ensure!(
+        !manifest.full && bytes.is_empty(),
+        "expected a reference-only inventory"
+    );
+    Ok(manifest.objects)
 }
 
 fn check_end(src: &mut File) -> Result<()> {
@@ -126,24 +141,31 @@ impl GraphStore {
     pub fn missing(&self, objects: &Objects) -> Result<Vec<String>> {
         let mut missing = Vec::new();
         for (hash, size) in inventory(objects)? {
-            if let Err(error) = self.write_content(&hash, size, &mut io::sink()) {
-                if let Some(cause) = error.downcast_ref::<io::Error>() {
-                    if !matches!(
-                        cause.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof
-                    ) {
-                        return Err(error);
-                    }
-                }
-                if let Some(cause) = error.downcast_ref::<rusqlite::Error>() {
-                    if !matches!(cause, rusqlite::Error::QueryReturnedNoRows) {
-                        return Err(error);
-                    }
-                }
+            if self.needs_content(&hash, size)? {
                 missing.push(hash);
             }
         }
         Ok(missing)
+    }
+
+    pub(super) fn needs_content(&self, hash: &str, size: u64) -> Result<bool> {
+        if let Err(error) = self.write_content(hash, size, &mut io::sink()) {
+            if let Some(cause) = error.downcast_ref::<io::Error>() {
+                if !matches!(
+                    cause.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof
+                ) {
+                    return Err(error);
+                }
+            }
+            if let Some(cause) = error.downcast_ref::<rusqlite::Error>() {
+                if !matches!(cause, rusqlite::Error::QueryReturnedNoRows) {
+                    return Err(error);
+                }
+            }
+            return Ok(true);
+        }
+        Ok(false)
     }
 }
 
@@ -213,4 +235,11 @@ pub fn requested(objects: &Objects, value: &Value) -> Result<Objects> {
         "requested response disagrees with selected file IDs"
     );
     Ok(reply)
+}
+
+/// Decode and validate the canonical header before checking result scope.
+/// The caller still checks framing and verifies payloads through unpack.
+pub(super) fn manifest(mut bytes: &[u8]) -> Result<(Objects, bool)> {
+    let manifest = read_manifest(&mut bytes)?;
+    Ok((manifest.objects, manifest.full))
 }

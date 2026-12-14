@@ -4,6 +4,16 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Cargo tree duplicate-version gate in workspace CI (#25036)](20261213144957_guidelines_cargo-tree-duplicate-version-gate/README.md) — baseline-ratchet gate over `cargo tree -d -e normal,build`: pkgs/id baseline at main 668e3980 is 1166 packages / 114 duplicated names (17 cross-major); CI fails only on new duplicates vs the committed baseline.
+- [PostgreSQL RLS multi-tenant audit](20261213070222_audit_postgresql-rls-multi-tenant/README.md) — #24669 audit: 66 tables, FORCE on none, zero policies, service_role-only access; gaps #24834/#24835/#24838.
+- [Weak<T> / Arc::make_mut retention audit (#24828)](20261213131000_audit_weak-arc-make-mut-retention/README.md) — the only long-lived Weak registry (id-worlds session metrics) sweeps dead entries on register and snapshot and is capped at 1024; remaining Weak uses are task-scoped; make_mut is test-only; no fix owed.
+- [Byzantine committee sizing (3f + 1) and checkpointing bounds (#24810)](20261213134500_guidelines_byzantine-committee-sizing/README.md) — N = 3f + 1 with 2f + 1 quorums, O(N²) prepare/commit amplification budget, monotonic client timestamps, signed checkpoints every K = 100 with 2K log retention, proactive recovery windows; cited PBFT supplement path not present in repo (404 verified).
+- [QUIC migration CID / Stateless Reset audit (#24811)](20261213142000_audit_quic-migration-cid-stateless-reset/README.md) — no first-party QUIC stack: QUIC arrives via iroh 1.x/quinn; the only first-party transport config is a test-only max_idle_timeout; RFC 9000 §9.5/§9.6/§10.3 behaviours are dependency-internal, with a standing rule that any production transport override reopens the audit.
+- [Loomdeep · Bell Hollow](2026-12-13T01-05-00Z_design_loomdeep_bell_hollow/2026-12-13T01-05-00Z_design_loomdeep_bell_hollow.md) — town life, mining adventures and persistent progression.
+- [Loomdeep · Guilds and deep camps](2026-12-12T23-05-00Z_design_loomdeep_guilds/2026-12-12T23-05-00Z_design_loomdeep_guilds.md) — shared projects, signal beacons and companion progression.
+
+- [Loomdeep · Lantern Trail](2026-12-12T22-04-00Z_design_loomdeep_lantern_trail/2026-12-12T22-04-00Z_design_loomdeep_lantern_trail.md) — immediate play, repeatable expeditions and accessible colony management.
+
 - [Loomdeep Realms](2026-12-12T21-08-00Z_design_loomdeep_realms/2026-12-12T21-08-00Z_design_loomdeep_realms.md) — persistent multiplayer expeditions on a sparse map with independent player orders.
 
 - [Loomdeep](2026-12-12T19-54-05Z_design_loomdeep/2026-12-12T19-54-05Z_design_loomdeep.md) — programmable settlements, shared memory and deterministic play on three Roc hosts.
@@ -14,6 +24,10 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [World-blob R2 binding resolver — first slice of #9935](2026-12-13T22-35-45Z_feature_world_blob_r2_binding/2026-12-13T22-35-45Z_feature_world_blob_r2_binding.md) — initial fail-closed binding selector from the immutable world jurisdiction; route wiring and world-scoped authorization remain open; lane oc-code-04.
+- [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
+
+- [Password KDF call-site audit (#23709)](2026-12-12T16-08-42Z_audit_password-kdf-sites/2026-12-12T16-08-42Z_audit_password-kdf-sites.md) — password hashing and passphrase wrapping use Argon2id; HKDF-SHA256 sites derive keys, not password hashes; lane agent-next-25-local.
 - [Graph-native namespace delegation leases (#21508)](2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease/2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease.md) — signed `id.ns.delegation/v1` record, caller-clock renewal and component-prefix authorization contract; consumer-chain admission remains separate; lane oc-code-07.
 - [ID graph namespace binding leases, first slice (#21508)](2026-12-12T07-44-49Z_feature_id_namespace_binding_lease/2026-12-12T07-44-49Z_feature_id_namespace_binding_lease.md) — initial scope and verification plan for signed `id.ns.binding/v1` records; resolver wiring and other namespace record kinds remain open; lane oc-code-07.
 - [Typed-ID equipment lending, first slice (#22588)](2026-12-12T02-24-11Z_feature_typed-id-lending-slice/2026-12-12T02-24-11Z_feature_typed-id-lending-slice.md) — shared synthetic lending core with typed checkout/return on web and terminal; restart, offline conflict and optional hardware criteria stay open.
@@ -689,3 +703,7 @@ finish network setup, flash routers(update firmware, install os (r7-router or op
 - [AUDIT-7 merged-PR audit — code slice 36 (PRs #18662–#19042)](20261212_merged-pr-audit_audit7-lane4-code-slice36-18662-19042/20261212_merged-pr-audit_audit7-lane4-code-slice36-18662-19042.md) — all 250 frozen PR IDs audited; 99 complete, 75 completed later, 63 partial, 12 without source issues, and one gap filed. Tracker receipts, per-PR ledger, label readbacks, and full captures are preserved in the supplements.
 
 - [Audit — PostgreSQL LISTEN/NOTIFY consumers: session-mode pooling & queue-usage alerts (#24134)](2026-12-12T15-45-00Z_audit_postgres-listen-notify/2026-12-12T15-45-00Z_audit_postgres-listen-notify.md) — no PostgreSQL LISTEN/NOTIFY consumers exist in developing-today/code: no pooling exposure, catch-up scan, or queue-usage alert owed; standing guard recorded for the first future listener PR. Audit: lane 0922-X; landed: lane 1007-X.
+
+- [Guidelines — RFC 8288 Link header parsing, anchor handling, and relation types (#25029)](20261213132519_guidelines_rfc8288-link-header-anchor-rel/README.md) — commas split only outside <...> and quoted-strings, anchor overrides the context IRI, registered rel names case-folded while extension rel URIs compare as URIs; §5 verification vectors. Author: Archer lane 0707-L.
+
+- [Guidelines — JWE alg/enc allowlists, protected-header binding, and zip guardrails (#25031)](20261213133537_guidelines_jwe-alg-enc-zip-guardrails/README.md) — explicit per-endpoint alg/enc allowlists with key-type binding, security-critical parameters read only from the AEAD-protected header, zip disabled by default or streaming-capped; verification vectors included. Author: Archer lane 0707-L.

@@ -36,6 +36,7 @@ pub(crate) mod audit;
 mod clock;
 mod coordinator;
 mod core;
+mod fanout;
 mod handle;
 mod handoff_operations;
 pub mod hotness;
@@ -78,12 +79,14 @@ pub use admission_lease::{
 pub use audit::{GrantsState, WorldAuditLog, export_otlp_json, replay_grants};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use coordinator::{
-    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner, ExportReceipt,
-    HandoffCompletion, HandoffStage, ImportReceipt, ObserveOutcome, OwnerAssignment,
-    ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
+    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner,
+    ExportDispatchPermit, ExportReceipt, HandoffCompletion, HandoffStage, ImportReceipt,
+    ObserveOutcome, OwnerAssignment, ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
 };
 pub(crate) use core::AdminHistoryByteLedger;
 pub use core::WorldCore;
+pub(crate) use fanout::LiveEvent;
+pub(crate) use handle::ProjectedLive;
 pub use handle::WorldHandle;
 pub use handoff_operations::{
     ClientRoute, HandoffOperations, HandoffOpsEntry, HandoffOpsSnapshot, OperationKind, OpsError,
@@ -513,6 +516,11 @@ pub struct BundleProvenance {
     /// The server trust-list decision that admitted this installed bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_trust: Option<TrustDecision>,
+    /// Optional local capability audit evidence bound to this release and
+    /// module. This is persisted with the install event but is not an
+    /// admission decision; consumers must revalidate provenance before use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_audit: Option<serde_json::Value>,
     /// How this install follows later versions.
     #[serde(default)]
     pub policy: InstallPolicy,
@@ -2211,6 +2219,14 @@ pub(crate) struct AdminEventHistory {
 /// through the journal/admin path.
 #[must_use]
 pub fn project_event_for(scopes: WorldScopes, event: &WorldEvent) -> Option<WorldEvent> {
+    projected_event(scopes, event).map(std::borrow::Cow::into_owned)
+}
+
+// Unchanged payloads can stay shared. A redaction gets its own storage.
+fn projected_event(
+    scopes: WorldScopes,
+    event: &WorldEvent,
+) -> Option<std::borrow::Cow<'_, WorldEvent>> {
     match &event.kind {
         WorldEventKind::Chat(_) if !scopes.reads_chat() => None,
         WorldEventKind::System { .. } => None,
@@ -2221,9 +2237,9 @@ pub fn project_event_for(scopes: WorldScopes, event: &WorldEvent) -> Option<Worl
             if let WorldEventKind::ProgramInstalled { seed, .. } = &mut shown.kind {
                 *seed = 0;
             }
-            Some(shown)
+            Some(std::borrow::Cow::Owned(shown))
         }
-        _ => Some(event.clone()),
+        _ => Some(std::borrow::Cow::Borrowed(event)),
     }
 }
 

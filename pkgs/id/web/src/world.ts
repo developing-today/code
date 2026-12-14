@@ -2,6 +2,7 @@
 
 import { createFormPresenter, type FormPresenter, type FormSurface } from "./world-form";
 import { renderCapabilityGrants } from "./capability-grants";
+import { renderBrowserTicketJoinDisclosure } from "./world-ticket-preflight";
 import {
   advanceHostViewCursor,
   parseGrantPageResponse,
@@ -23,6 +24,7 @@ import {
 } from "./documents";
 import { loadWorldSnapshot, saveWorldSnapshot, type StoredWorldSnapshot } from "./world-snapshot-store";
 import {
+  forgetOfflineWorkingSet,
   loadOfflineWorkingSet,
   planOfflineWorkingSet,
   observationsFromSelectedResponse,
@@ -131,6 +133,7 @@ function initWorld(): void {
   const workingSetMaxObjects = element<HTMLInputElement>(root, "[data-world-working-set-max-objects]");
   const workingSetMaxBytes = element<HTMLInputElement>(root, "[data-world-working-set-max-bytes]");
   const workingSetPlanButton = element<HTMLButtonElement>(root, "[data-world-working-set-plan]");
+  const workingSetForgetButton = element<HTMLButtonElement>(root, "[data-world-working-set-forget]");
   const workingSetStatus = element<HTMLOutputElement>(root, "[data-world-working-set-status]");
   const workingSetResults = element<HTMLOListElement>(root, "[data-world-working-set-results]");
   const documentsList = element<HTMLElement>(root, "[data-world-documents]");
@@ -186,6 +189,12 @@ function initWorld(): void {
     !inviteOutput
   )
     return;
+
+  // Explain the browser/native ticket boundary at the join entry point.
+  // This disclosure is informational and its unavailable control stays
+  // disabled; it never intercepts or changes the existing capability join.
+  const joinSurface = root.querySelector<HTMLElement>('[aria-label="Join world"]');
+  joinSurface?.prepend(renderBrowserTicketJoinDisclosure(document));
 
   // The live channel this page's app bound, rendered by the server
   // as a data attribute on the root element (#2325); the historical
@@ -617,6 +626,27 @@ function initWorld(): void {
   };
 
   workingSetPlanButton?.addEventListener("click", planLiveWorkingSet);
+  workingSetForgetButton?.addEventListener("click", () => {
+    // Fence any in-flight save before touching storage. Forget itself sends
+    // nothing to the server and cannot modify the offline world snapshot.
+    pendingWorkingSetRequest = null;
+    pendingWorkingSetPersist = false;
+    workingSetRefetch = false;
+    if (workingSetPlanButton) workingSetPlanButton.disabled = !liveRecordsReady;
+    let forgotten = false;
+    try {
+      forgotten = forgetOfflineWorkingSet(localStorage, window.location.host, selectedWorld());
+    } catch {
+      // Some browser policies throw on accessing localStorage itself.
+    }
+    workingSetResults?.replaceChildren();
+    if (forgotten && workingSetIds) workingSetIds.value = "";
+    if (workingSetStatus) {
+      workingSetStatus.textContent = forgotten
+        ? "Saved working set forgotten on this device."
+        : "Could not remove and verify the saved working set on this device.";
+    }
+  });
 
   const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1195,6 +1225,13 @@ function initWorld(): void {
       event.preventDefault();
       return;
     }
+    // An open transport alone is not an authorized guest session. Apply
+    // the same gate as typed input before even reading clipboard text.
+    if (!sessionJoined || socket?.readyState !== WebSocket.OPEN) {
+      setStatus("Join the world before pasting", "error");
+      event.preventDefault();
+      return;
+    }
     const text = event.clipboardData?.getData("text/plain");
     if (text === undefined || !text) return;
     if (new TextEncoder().encode(text).length > 4096) {
@@ -1202,10 +1239,8 @@ function initWorld(): void {
       event.preventDefault();
       return;
     }
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "paste", text }));
-      event.preventDefault();
-    }
+    socket.send(JSON.stringify({ type: "paste", text }));
+    event.preventDefault();
   });
 
   // The resume unit: the token is worth sending only together with the

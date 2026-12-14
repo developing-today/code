@@ -60,7 +60,7 @@ const GROUPS: usize = 8;
 const TICKS: usize = 120;
 const CHECKPOINT: usize = 20;
 
-fn tape(n: usize, rate: usize) -> (Vec<Row>, Vec<Frame>) {
+fn tape(n: usize, rate: usize, group_count: usize) -> (Vec<Row>, Vec<Frame>) {
     let mut live = (0..n)
         .map(|i| (i, (Body::seed(i, 0), true)))
         .collect::<BTreeMap<_, _>>();
@@ -84,7 +84,7 @@ fn tape(n: usize, rate: usize) -> (Vec<Row>, Vec<Frame>) {
             let group = if i % 5 == 0 {
                 current.0.group
             } else {
-                (tick + i) % (GROUPS - 1)
+                (tick + i) % (group_count - 1)
             };
             current.0.group = group;
             current.1 = (tick + i) % 3 != 0;
@@ -95,7 +95,7 @@ fn tape(n: usize, rate: usize) -> (Vec<Row>, Vec<Frame>) {
                 tagged: current.1,
             });
         }
-        let group = tick % GROUPS;
+        let group = tick % group_count;
         for (b, _) in live.values_mut() {
             b.x = b.x.wrapping_add((b.group + 1) as u32);
             b.y = b.y.wrapping_add(b.generation).wrapping_add(b.x >> 25);
@@ -146,10 +146,10 @@ fn advance(host: &mut dyn Store, frame: &Frame, tick: usize) -> [u128; 4] {
     ]
 }
 
-fn run(name: &str, n: usize, rate: usize) {
-    let (initial, frames) = tape(n, rate);
+fn run(name: &str, n: usize, rate: usize, group_count: usize) {
+    let (initial, frames) = tape(n, rate, group_count);
     let start = Instant::now();
-    let mut host = hosts::open(name, &initial);
+    let mut host = hosts::open(name, &initial, group_count);
     let build = start.elapsed().as_nanos();
     let mut preflight = host.export();
     preflight.sort_unstable_by_key(|r| r.0.slot);
@@ -157,7 +157,7 @@ fn run(name: &str, n: usize, rate: usize) {
     let mut saturated = host.query(0);
     saturated.sort_unstable();
     assert!(saturated.iter().copied().eq((0..n).map(|slot| (slot, 0))));
-    assert!(host.query(GROUPS - 1).is_empty());
+    assert!(host.query(group_count - 1).is_empty());
     drop(preflight);
     drop(saturated);
     let mut samples = Vec::new();
@@ -188,27 +188,35 @@ fn run(name: &str, n: usize, rate: usize) {
         "flecs" => "sparse",
         _ => "table",
     };
-    let mut resumed = hosts::open(target, &checkpoint);
+    let mut resumed = hosts::open(target, &checkpoint, group_count);
     for (tick, frame) in frames.iter().enumerate().skip(CHECKPOINT) {
         advance(&mut *resumed, frame, tick);
     }
     println!(
-        r#"{{"host":"{name}","reopen":"{target}","accepted":{n},"replace_percent":{rate},"workers":1,"build_ns":{build},"peak_kib":{},"tick_ns":{samples:?}}}"#,
+        r#"{{"host":"{name}","reopen":"{target}","accepted":{n},"replace_percent":{rate},"groups":{group_count},"workers":1,"build_ns":{build},"peak_kib":{},"tick_ns":{samples:?}}}"#,
         rss.map_or("null".into(), |s| s.to_string())
     );
 }
 
 fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    if let [name, n, rate] = args.as_slice()
-        && matches!(name.as_str(), "table" | "sparse" | "shipyard" | "flecs")
-        && let Ok(n @ (1000 | 10000)) = n.parse()
-        && let Ok(rate @ (0 | 1 | 10)) = rate.parse()
+    let parsed = match args.as_slice() {
+        [name, n, rate] => Some((name.as_str(), n.as_str(), rate.as_str(), "8")),
+        [name, n, rate, groups] => {
+            Some((name.as_str(), n.as_str(), rate.as_str(), groups.as_str()))
+        }
+        _ => None,
+    };
+    if let Some((name, n, rate, groups)) = parsed
+        && matches!(name, "table" | "sparse" | "shipyard" | "flecs")
+        && let Ok(n @ (1000 | 10000)) = n.parse::<usize>()
+        && let Ok(rate @ (0 | 1 | 10)) = rate.parse::<usize>()
+        && let Ok(groups @ (2 | 8 | 32)) = groups.parse::<usize>()
     {
-        run(name, n, rate);
+        run(name, n, rate, groups);
         return std::process::ExitCode::SUCCESS;
     }
-    eprintln!("usage: id-flock-churn <table|sparse|shipyard|flecs> <1000|10000> <0|1|10>");
+    eprintln!("usage: id-flock-churn <table|sparse|shipyard|flecs> <1000|10000> <0|1|10> [2|8|32]");
     std::process::ExitCode::from(2)
 }
 
@@ -222,7 +230,7 @@ mod tests {
         // both a slot and a group, or an origin row has no tag.
         let initial = vec![(Body::seed(0, 0), true), (Body::seed(1, 0), false)];
         for name in ["table", "sparse", "shipyard", "flecs"] {
-            let mut host = hosts::open(name, &initial);
+            let mut host = hosts::open(name, &initial, GROUPS);
             assert_eq!(host.query(0), vec![(0, 0)]);
             let change = Action::Assign {
                 slot: 0,
@@ -244,13 +252,13 @@ mod tests {
     fn test_oracle_and_resume() {
         for name in ["table", "sparse", "shipyard", "flecs"] {
             for rate in [0, 1, 10] {
-                run(name, 100, rate);
+                run(name, 100, rate, GROUPS);
             }
         }
     }
     #[test]
     fn test_slot_generation_and_empty_group() {
-        let (start, frames) = tape(100, 10);
+        let (start, frames) = tape(100, 10, GROUPS);
         assert!(start.iter().all(|(b, t)| b.group == 0 && *t));
         for (i, frame) in frames.iter().enumerate() {
             assert_eq!(frame.state.len(), 100);

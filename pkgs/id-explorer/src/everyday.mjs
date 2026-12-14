@@ -1,2 +1,2 @@
-// One list for the catalog, the browser staging tree and offline packaging.
-export const everyday = ["bill-split", "recipe-scaler", "unit-price", "savings-goal"];
+// The same definitions drive staging, the store and both editions.
+export { everyday, tools } from "../starter/tools.mjs";

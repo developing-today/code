@@ -179,6 +179,8 @@ fn envelope_binds_namespace_graph_predecessor_and_payload_profile() {
     // `open` must reject its profile before parsing it as a binding.
     let payload = b"not an id.ns.binding record".to_vec();
     let mut other_profile_body = opened.envelope().body.clone();
+    // Match the replacement bytes so open() can check the signed profile.
+    other_profile_body.payload_length = u64::try_from(payload.len()).unwrap();
     other_profile_body.payload_id =
         PayloadId::of(HashProfile::AtlasChunkSha256Utf8, &payload).unwrap();
     let other_profile_envelope = Envelope::sign(other_profile_body, payload, &key).unwrap();

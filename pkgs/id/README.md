@@ -15,6 +15,7 @@ package's front door.
 
 ## Features
 
+- [Roc application libraries](packages/README.md) — look up a function, generate an editable app and build it for the browser, Linux terminal or ID world host. The [app development guide](book/development/app-development.md#build-an-editable-app-with-the-roc-kit) walks through the first save and restore.
 - [Native portable graphs](scripts/graph/README.md#native-graph-in-the-main-id-binary) — evaluate app proposals, query connected links and share selected records and verified content with `id graph`.
 - **P2P File Sharing**: Store and retrieve files using content-addressed hashes over the Iroh network
 - **Named Tags**: Reference files by human-readable names instead of hashes

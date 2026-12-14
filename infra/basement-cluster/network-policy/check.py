@@ -101,7 +101,9 @@ def validate_document(text: str, source: str) -> list[str]:
                     f"{source}: document {document_number}: default-deny-all must select all pods with an empty podSelector"
                 )
             policy_types = spec.get("policyTypes")
-            if not isinstance(policy_types, list) or not {"Ingress", "Egress"}.issubset(policy_types):
+            if not isinstance(policy_types, list) or not {"Ingress", "Egress"}.issubset(
+                policy_types
+            ):
                 errors.append(
                     f"{source}: document {document_number}: default-deny-all must include Ingress and Egress in policyTypes"
                 )
@@ -121,16 +123,24 @@ def validate_document(text: str, source: str) -> list[str]:
             has_dns, protocols, has_non_dns = _dns_rule_ports(rule)
             location = f"{source}: document {document_number} egress rule {rule_number}"
             if policy_name == "allow-coredns-egress" and (not has_dns or has_non_dns):
-                errors.append(f"{location}: allow-coredns-egress must limit every egress rule to DNS port 53")
+                errors.append(
+                    f"{location}: allow-coredns-egress must limit every egress rule to DNS port 53"
+                )
             if not has_dns:
                 continue
             dns_rule_count += 1
             dns_protocols.update(protocols)
             if has_non_dns:
-                errors.append(f"{location}: DNS port 53 must be separated from non-DNS ports")
+                errors.append(
+                    f"{location}: DNS port 53 must be separated from non-DNS ports"
+                )
 
             peers = rule.get("to")
-            if not isinstance(peers, list) or len(peers) != 1 or not _is_scoped_coredns_peer(peers[0]):
+            if (
+                not isinstance(peers, list)
+                or len(peers) != 1
+                or not _is_scoped_coredns_peer(peers[0])
+            ):
                 errors.append(
                     f"{location}: DNS egress must use one peer with both namespaceSelector "
                     "and podSelector, targeting kube-system CoreDNS"
@@ -139,7 +149,9 @@ def validate_document(text: str, source: str) -> list[str]:
         if dns_rule_count:
             policy_types = spec.get("policyTypes")
             if not isinstance(policy_types, list) or "Egress" not in policy_types:
-                errors.append(f"{source}: document {document_number}: DNS allowance must declare Egress in policyTypes")
+                errors.append(
+                    f"{source}: document {document_number}: DNS allowance must declare Egress in policyTypes"
+                )
             if dns_protocols != DNS_PROTOCOLS:
                 errors.append(
                     f"{source}: document {document_number}: DNS egress must explicitly allow both UDP and TCP port 53"
@@ -211,7 +223,10 @@ def validate_manifest_set(manifests: list[tuple[str, str]]) -> list[str]:
                 continue
             if document.get("kind") == "Namespace":
                 labels = metadata.get("labels")
-                if isinstance(labels, dict) and labels.get(WORKLOAD_POLICY_LABEL) == WORKLOAD_POLICY_VALUE:
+                if (
+                    isinstance(labels, dict)
+                    and labels.get(WORKLOAD_POLICY_LABEL) == WORKLOAD_POLICY_VALUE
+                ):
                     name = metadata.get("name")
                     if isinstance(name, str) and name:
                         workload_namespaces.add(name)
@@ -225,20 +240,28 @@ def validate_manifest_set(manifests: list[tuple[str, str]]) -> list[str]:
                 continue
             if name == "default-deny-all" and _is_valid_default_deny_policy(document):
                 default_deny_namespaces.add(namespace)
-            if name == "allow-coredns-egress" and _is_valid_coredns_egress_policy(document):
+            if name == "allow-coredns-egress" and _is_valid_coredns_egress_policy(
+                document
+            ):
                 dns_allow_namespaces.add(namespace)
 
     for namespace in sorted(workload_namespaces):
         if namespace not in default_deny_namespaces:
-            errors.append(f"workload namespace {namespace}: missing default-deny-all NetworkPolicy")
+            errors.append(
+                f"workload namespace {namespace}: missing default-deny-all NetworkPolicy"
+            )
         if namespace not in dns_allow_namespaces:
-            errors.append(f"workload namespace {namespace}: missing allow-coredns-egress NetworkPolicy")
+            errors.append(
+                f"workload namespace {namespace}: missing allow-coredns-egress NetworkPolicy"
+            )
     return errors
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("paths", nargs="+", type=Path, help="NetworkPolicy YAML files to check")
+    parser.add_argument(
+        "paths", nargs="+", type=Path, help="NetworkPolicy YAML files to check"
+    )
     args = parser.parse_args(argv)
 
     errors: list[str] = []

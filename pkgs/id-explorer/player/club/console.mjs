@@ -1,3 +1,5 @@
+import { figure } from "./motion.mjs";
+
 // All positions and visible orders come from the guest's text rows.
 const ink = "#181634", pearl = "#fff5dc", sun = "#ffe46a", coral = "#ff6e5a";
 const brass = "#d58e42", copper = "#844731", aqua = "#60f7ed";
@@ -149,6 +151,7 @@ function mountain(ctx,lines) {
     return;
   }
   // Folded tail, shaded keel and sunlit far wing.
+  figure(ctx,"actor","comet",x,y,37,31);
   box(x-35,y+1,15,2,pearl);
   box(x-27,y+6,7,2,pearl);
   shape(ink,x-18,y-14,x+19,y-1,x+5,y+5,x-5,y+15,x-8,y+8,x-17,y+11,x-11,y+1);
@@ -256,6 +259,7 @@ function estuary(ctx,lines) {
   if(!hero) return;
   const {x,y,cell}=hero;
   const swimming = cell!=="O";
+  figure(ctx,"actor","otter",x,y,27,25);
   if(swimming){
     box(x-14,y+7,28,5,"#005d8d");
     box(x-11,y+10,22,2,aqua);
@@ -407,6 +411,7 @@ function belfry(ctx,lines) {
     box(deckX-4,189,8,20,ink);
     box(deckX-2,189,4,18,brass);
     for(let k=0;k<3;k++) box(deckX-8,200+k*5,16,3,copper);
+    figure(ctx,"actor",side?"blue":"amber",heroX,heroY,24,28);
     sprite(heroX,heroY,smith,{i:ink,h:light,p:tint,w:pearl,g:brass,b:shadow,a:"#585075"});
     const order=lines[2].match(/\[(.)\]/g)?.[side]?.[1] || "-";
     if(order!=="-"){

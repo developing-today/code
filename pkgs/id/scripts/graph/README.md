@@ -37,9 +37,69 @@ id graph --store laptop share --match "$pattern" --key confidence
 * **Inputs.** Use `document` for up to 1 MiB of UTF-8 text or JSON per document. JSON is checked and its exact bytes are retained. Use `ref` with `hash`, `size`, `label`, `format` and optional `sources` to describe existing content. A link can carry `note` and `undirected`. A property accepts a JSON string, safe integer or boolean. Supply existing descriptor IDs or earlier results for endpoints and subjects. Plans allow 1,024 operations and CLI JSON input is capped at 8 MiB. Use `add` for a larger local file.
 * **Permissions.** Each store is one scope. Pass only an authorized snapshot to a pure app. A proposal has no field for a destination, a command to execute or an access grant. Trusted hosts must authorize proposals before applying them. A descriptor ID does not authenticate a claim. Signed records, live subscriptions, revocation and the `id nav` typed graph retain their existing access rules.
 
+### Named nodes, links and cycles
+
+Use a stable namespace and name to create the same node independently on multiple devices. A node is a portable JSON document. Its descriptor remains a file for older readers and existing graph packs. The native evaluator recognizes `nodeNamespace` and `nodeName` by recomputing the descriptor, even on a replica with no source bytes. Namespace strings are application data. Use signed name bindings to establish ownership.
+
+This example creates a two-person cycle, properties on both a person and a link, and two links that describe each other’s subject. Save it as `team.json`. The numbers in `$0`, `$1` and later references are zero-based positions of earlier operations.
+
+```json
+{
+  "operations": [
+    {"op":"node","namespace":"team","name":"Ada"},
+    {"op":"node","namespace":"team","name":"Bo"},
+    {"op":"link","from":"$0","relation":"reviews","to":"$1"},
+    {"op":"link","from":"$1","relation":"reviews","to":"$0"},
+    {"op":"property","subject":"$0","key":"threshold","value":75},
+    {"op":"property","subject":"$2","key":"score","value":90},
+    {"op":"property","subject":"$3","key":"score","value":60},
+    {"op":"link","from":"$2","relation":"responds","to":"$3"},
+    {"op":"link","from":"$3","relation":"responds","to":"$2"}
+  ]
+}
+```
+
+```sh
+id graph eval < team.json
+id graph --store team apply < team.json
+ada=$(id graph --store team node team Ada)
+id graph --store team match "MATCH (n) WHERE n.nodeNamespace='team' RETURN n.nodeName AS person ORDER BY person"
+id graph --store team match 'MATCH (a)-[e:reviews]->(b)-[f:reviews]->(a) WHERE e.score >= a.threshold RETURN a.label AS reviewer, b.label AS subject, e.score AS score'
+id graph --store team match 'MATCH (e)-[x:responds]->(f)-[y:responds]->(e), (a)-[e:reviews]->(b) RETURN a.label AS reviewer, e.score AS score, f.score AS reply ORDER BY score DESC'
+id graph --store team path "$ada" "$ada" --relation reviews
+```
+
+The first filtered cycle returns Ada, Bo and 90. The last MATCH follows a cycle between two review links, then uses the same variable `e` as a traversed edge. A self-loop is `MATCH (a)-[e:reviews]->(a) RETURN e`. Each link can be traversed once per trail. Its ID can also be bound as an endpoint or the subject of an assertion. Use a shared undirected link for a single symmetric fact or two directed links when each direction needs its own score, evidence or provenance.
+
+A property is an immutable descriptor with its own ID, so an assertion can have annotations and links too. Add as many separate facts as your application needs within the batch and query budgets. Adding a fact preserves all prior IDs. Distinct assertions about a key coexist. Write a new relationship between existing objects to close a cycle. Embedding two descriptors' final hashes inside each other would require circular hash definitions and is unsupported.
+
+### Property queries and summaries
+
+A standalone `MATCH (n)` scans every descriptor, including isolated documents, links and property assertions. Use `n.kind` to filter `file`, `link` or `property`. Structural fields such as `id`, `label`, `relation`, `from`, `to`, `subject`, `key`, `value`, `nodeNamespace` and `nodeName` take precedence over user assertions. Prefix a colliding property key with `prop:` inside backticks, for example `` n.`prop:label` ``. Repeated values project as a sorted unique list, one value as a scalar and missing fields as JSON null.
+
+```sh
+id graph --store team match 'MATCH (a)-[e:reviews]->(b) RETURN e.relation AS topic, COUNT(*) AS reviews, AVG(e.score) AS mean, MAX(e.score) AS highest ORDER BY mean DESC LIMIT 10'
+id graph --store team match "MATCH (a)-[e:reviews]->(b) WHERE (a.label STARTS WITH 'A' OR e.score IN [50,60]) AND NOT e.score IS NULL RETURN DISTINCT a.label AS person ORDER BY person SKIP 1 LIMIT 5"
+id graph --store team match "MATCH (p) WHERE p.kind='property' AND p.key='score' RETURN p.subject AS edge, p.value AS score ORDER BY score DESC"
+```
+
+- Predicates accept field-to-field comparisons, strings, safe integers and booleans. Use `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `CONTAINS`, `STARTS WITH`, `ENDS WITH`, `IS NULL` or `IS NOT NULL`. Parentheses override the usual precedence of NOT, AND and OR. A comparison succeeds if any present pair of values matches. For multi-valued tags use `NOT (n.tag='draft')` to exclude every object with a draft tag. A plain inequality can also match a second, different tag.
+- Plain projected fields become grouping keys alongside aggregates. `COUNT(*)` counts bindings. `COUNT(field)` counts present values. `SUM` and `AVG` take safe integers. `MIN`, `MAX` and `COLLECT` operate on present values. Return aliases make stable JSON keys. Order by projected names or aliases using ASC or DESC. Missing values sort last. Grouping, DISTINCT and ordering precede SKIP and LIMIT.
+- An app can include a MATCH string in `pattern` instead of a structured `query` when calling `graph eval`. The Rust function `id_core::portable_graph::syntax::parse` returns the structured form. Pure evaluation uses only the supplied snapshot and operations. `graph match` and `graph query` can read a local union with `--also`.
+- Sharing and Iroh federation require link patterns returning bare IDs. Local property projections and scans cannot become export roots. Remote predicates can compare fields in a whole pattern. Split mode keeps OR and NOT clauses together and rejects a comparison when its variables never occur in the same fragment. Use a whole query in that case. Property views and aggregates run on local collections, including explicitly replicated ones.
+- This is a bounded read-only MATCH dialect. It accepts statements up to 16 KiB, up to six connected hops, up to 32 view columns and a final limit of 1–1,000 rows. The default is 100. Sorting and aggregation require all candidate rows, so an over-budget query fails instead of returning a partial aggregate. Use an ID binding or exact relation to narrow broad queries.
+
+### Shortest paths of unknown length
+
+`id graph --store team path FROM TO` returns ordered `nodes`, `edges` and `length`, or null if there is no path within the bound. Give the same ID twice to find its shortest non-empty cycle. Retracing a single shared edge does not form a cycle. Use `--relation` up to sixteen times, `--direction out|in|either|undirected`, `--also` for authorized local collections and `--max-hops` from 1 to 64 (default 16). The search uses breadth-first traversal and resolves ties by edge ID. Only explicit links are traversed. Every endpoint may itself be a link or an assertion.
+
+The native store reads adjacency through endpoint indexes, with a 100,000-edge visit budget and a 64 MiB read budget. A budget error is distinct from no path. For pure evaluation, add `"path":{"from":"$0","to":"$0","relations":["reviews"]}` alongside the operations in the example. The result is in `path`. Use one of `path`, `pattern` or `query` per request. The same API is available from Rust through `PathQuery::search`, `GraphStore::path` and `GraphStore::path_union`.
+
+Run `python3 scripts/graph/verify_expressions.py "$CARGO_TARGET_DIR/debug/id"` in Fleet from `pkgs/id` to check pure and native evaluation, link cycles, property queries, grouped pages and sharing boundaries.
+
 ### Queries and app interfaces
 
-Native MATCH supports one through six connected hops, exact filters, four directions and RETURN of variables or `.id`. A bare variable becomes a key in the JSON result, such as `{"e":"content/raw-blake3-256.…"}`. Use `show ID` for structural fields and assertions. The equivalent app query below can be passed to `id graph --store laptop query` on stdin or used in `eval` as the value of `query`.
+The original ID-returning form remains available with all four directions. A bare variable becomes a key in the JSON result, such as `{"e":"content/raw-blake3-256.…"}`. Use `show ID` for structural fields and assertions. The equivalent app query below can be passed to `id graph --store laptop query` on stdin or used in `eval` as the value of `query`.
 
 ```json
 {
@@ -50,7 +110,7 @@ Native MATCH supports one through six connected hops, exact filters, four direct
 }
 ```
 
-Use `bind` to map variables to known IDs. The native store can use primary-key and endpoint indexes to restrict a bound query to a connected neighborhood. Unbound queries load a validated snapshot and build in-memory indexes. Full snapshots allow up to 100,000 descriptors and 64 MiB of descriptor bytes. The traversal work budget also limits high-degree neighborhoods. Structured directions are `out`, `in`, `either` and `undirected`. Keep the same link ID out of a trail's later hops.
+Use `bind` to map variables to known IDs. The native store traverses a single frontier across authorized local collections. With a bound ID and all relation names specified, it seeks the ID and each (endpoint, relation) pair, including links whose endpoints are other links. A wildcard broadens this neighborhood to all incident relations. Assertions can live in a third collection. Unbound exact relations use the SQLite relation index and load only candidate links, dependencies and relevant assertions. A single unfiltered exact hop can stop at its limit in ID order. Unbound wildcard queries still load a validated snapshot. Full snapshots allow up to 100,000 descriptors and 64 MiB of descriptor bytes. The traversal work budget also limits high-degree neighborhoods. Structured directions are `out`, `in`, `either` and `undirected`. Keep the same link ID out of a trail's later hops.
 
 | Caller | Entry point |
 | --- | --- |
@@ -59,6 +119,87 @@ Use `bind` to map variables to known IDs. The native store can use primary-key a
 | Pure Roc | [Graph.plan](../../packages/id-graph/README.md) emits proposals, including [Core Graph](../../apps/core-graph/README.md) public parent links |
 | Local app or script | JSON on stdin to `id graph eval`, `apply` or `query`. [Atlas Notes](../../apps/atlas-notes/README.md) can save an authorized revision via `graph N`. |
 | Other ID hosts | Transport proposals and authorized snapshots through your existing host boundary. No guest receives an automatic filesystem or subprocess grant. |
+
+### Query across collections
+
+A local union can follow a path from one store into another. Use it only for collections you are authorized to correlate. The additional stores open read-only. No IDs or source bytes are copied. Up to eight stores can participate, including the primary store.
+
+```sh
+pattern='MATCH (o)-[r:owns]->(a), (a)-[e:likes]->(b) RETURN o,b'
+id graph --store laptop match "$pattern" --also archive --also notes
+id graph --store laptop query --also archive < query.json
+```
+
+Edges join on the **descriptor ID** of their shared endpoint. Two labels for the same file hash can identify different descriptors. A third store can contribute assertions used in `WHERE`. The Rust equivalent is `GraphStore::query_union(&[&first, &second], &request)`.
+
+### Query through trusted peers
+
+A phone can ask a neighbor to forward a query to an archive. The phone needs the neighbor's ticket and the public keys of both systems. The archive can return signed rows through the neighbor or directly to the phone. Paths are fixed by the origin. A responder cannot append other peers. The requester also searches its selected local store.
+
+Run the following example with separate ID data directories on each device. Replace `PHONE`, `NEIGHBOR` and `ARCHIVE` in the JSON files with the corresponding lowercase 64-character public keys from `id id`, verified independently. Use absolute paths when passing `--data-dir`. Ticket paths inside policies are relative to the policy file. Use a new ticket file each time a host starts and pass it privately to the previous hop. A ticket supplies addresses and must match the configured key.
+
+**1. On the archive**, select a collection approved for the listed readers. Save this as `archive.json`.
+
+```json
+{
+  "callers":["NEIGHBOR"], "origins":["PHONE"],
+  "relations":["likes"], "max_return":"content", "allow_direct":true
+}
+```
+
+```sh
+id graph --store published query-host --policy archive.json --ticket archive.ticket
+```
+
+**2. On the neighbor**, save this as `neighbor.json` next to the received `archive.ticket`. A forwarding host serves no local rows by default. Only set `"serve":true` if the same callers and origins are approved to read its selected store.
+
+```json
+{
+  "callers":["PHONE"], "origins":["PHONE"], "forward":true,
+  "peers":{"ARCHIVE":"archive.ticket"}, "relations":["likes"],
+  "max_return":"content", "allow_direct":true
+}
+```
+
+```sh
+id graph --store transit query-host --policy neighbor.json --ticket neighbor.ticket
+```
+
+**3. On the phone**, save this as `routes.json` next to `neighbor.ticket`. Configure separate routes for additional destinations. For a one-hop query use just the destination in `path` and install its ticket locally.
+
+```json
+{
+  "peers":{"NEIGHBOR":"neighbor.ticket"}, "min_trust":70, "allow_direct":true,
+  "routes":[{"path":["NEIGHBOR","ARCHIVE"], "trust":90,
+             "relations":["likes"], "objects":500000}]
+}
+```
+
+```sh
+likes='MATCH (a)-[e:likes]->(b) RETURN e'
+id graph --store laptop federate --policy routes.json --match "$likes" --explain
+id graph --store laptop federate --policy routes.json --match "$likes"
+id graph --store laptop federate --policy routes.json --match "$likes" --direct
+id graph --store laptop federate --policy routes.json --match "$pattern" --split
+id graph --store laptop federate --policy routes.json --match "$likes" --replicate refs
+id graph --store laptop federate --policy routes.json --match "$likes" --replicate content
+```
+
+Omit `--match` to pass a structured query on stdin. Each hop requires an exact relation. The default evaluates the whole query separately per collection and combines distinct projections in deterministic order. `--split` compiles single-hop queries. In this example the phone must supply the `owns` edge, while the archive receives only the `likes` fragment. Other routes can supply either or both. The origin joins all shared variables, including link IDs, and disallows reusing a link within a trail. Each participant evaluates the predicates on its own fragment. An assertion on a shared variable must be available on each participating store where it is tested. A local union can resolve more such joins.
+
+**What the operator controls**
+
+- `--explain` shows eligible routes, fragments and local history without dialing. Each path needs a trust score from 1 to 100 and advertised relation coverage. A whole query needs all of its relations. Split routing gives priority to coverage of missing fragments, then redundant paths. Within comparable coverage the score uses configured trust, observed reliability, hit rate, a capped logarithmic object count bonus and a hop penalty. A hit means at least one verified nonempty set, which need not survive the final join. Estimates start with one success and one failure. Counters in the local SQLite store are scoped to origin, path and relation set. History never overrides the trust floor.
+- Hosts require both the transport caller and signed origin. The caller must be the preceding key in the signed path. For longer paths, each host must list all earlier relays preceding its immediate caller in `transit`. For example, in a phone, A, B, archive path, the archive lists B in `callers` and A in `transit`. Only enabled forwarders can dial a next hop listed in their local `peers`. Query grants are independent of group membership, signed names and one-shot file transfer grants.
+- Trust all participating systems with query constants, predicates and any intermediates they see. Chained replies expose results and packs to the relays. `--direct` requires `allow_direct` at every hop and a reachable phone. It exposes the callback address in the signed plan. The archive sends its answer to the origin's authenticated key and acknowledges delivery through the relays. A single-hop response already goes directly to the phone. Public Iroh discovery and N0 relays require explicit `--relay` on the devices that use them.
+- The default `max_return` is `ids`. `refs` also permits projected descriptors and their dependencies. `content` additionally permits source bytes. All hops must permit the requested level. Keep a separate store per disclosure scope. Relation checks restrict traversal and the archive rejects packs containing other link relations, but queries can still test properties, and packs include descriptor metadata. The recipient validates the signature, request, IDs, projection, exact dependency closure, projected link relations and known endpoints, and any content hashes. Each verified pack imports independently **before** global deduplication and the final limit. To constrain replication to one peer use a policy with one route. Split queries return intermediate IDs only.
+- The response includes `rows`, `local_counts`, `local_errors`, `sources`, `skipped` and `partial`. A timeout, refused route, validation failure, skipped eligible path or reached per-source limit can make it partial. Empty rows with a failed route do not establish absence. Signatures identify the answering key and bind its answer to this request. They do not establish honest execution, completeness, or that all relays participated. Use synchronized clocks. Duplicate request tracking lasts for this host process.
+
+**Resource limits** include 32 configured routes, eight hops per route, four selected routes by default (`--fanout` from 1 through 8), a 30-second network budget (`--timeout` up to 120), 128 KiB requests, 8 MiB responses and a 2 MiB pack per response. Chained requests run concurrently at the origin. Direct requests divide the remaining budget sequentially. Each host processes one connection at a time, with 32 attempts and a 300-second lifetime by default. Single-hop fragments return at most 1,000 rows each. The local join has a 100,000-step work budget. Narrow large searches with ID bindings or exact predicates. Use `graph offer` and `fetch` for larger transfers.
+
+Run `python3 scripts/graph/verify_federation.py "$CARGO_TARGET_DIR/debug/id"` from `pkgs/id` in Fleet to exercise local unions, separate Iroh identities, trust and routing decisions, both return paths through up to seven relays, split joins and both replication modes.
+
+For a size check, run `python3 scripts/graph/measure_lookup.py "$CARGO_TARGET_DIR/debug/id" --edges 1000000` in the same environment with the companion dependencies. This creates a temporary indexed collection and checks the first ID in a dense and a rare relation against independently computed IDs. It reports seven-run median elapsed times per query including process startup. It measures single-hop reads on a warm filesystem, without network or replication costs.
 
 ### Rust app example
 
@@ -95,6 +236,87 @@ id graph --store phone --inline 0 unpack reply.idpack --requested request.json
 Use `share --root ID` repeatedly for explicit roots, `--aliases` for same-hash file descriptors and `--properties` for all nested annotations. For one-step transfers use `--pack PATH --full` and omit `--requested`. `add`, `ref`, `link`, `property`, `hydrate` and `get` use the same argument order as the companion. Transfer a pack using the existing ID file transport or another channel you trust.
 
 The companion below also supports arbitrary property projections, Atlas ranking, SPARQL, Neo4j and TigerGraph exports, signed names and S3 publication. Those options remain separate from the native CLI. On Fleet, run `python3 scripts/graph/verify_native.py "${CARGO_TARGET_DIR:-target}/debug/id"` from `pkgs/id` with the companion dependencies to compare the two implementations. Add `--core-graph apps/core-graph/stdio/core-graph-stdio` to exercise a compiled Roc app through both native paths.
+
+### Transfer a named selection directly to a peer
+
+Use the project binary on each device. Each device has its own identity directory and a private graph store. The examples use absolute paths because `--data-dir` changes the working directory. Only run `id` from a trusted build. If the shell has a system command of the same name, use the full binary path.
+
+**1. Exchange public device IDs.** On each device, run the following from a private working directory. Use the normal node ID for both ends. Set `sender` and `reader` to the corresponding 64-character public IDs, checked through a trusted channel.
+
+```sh
+base="$PWD"
+id_device() { id --data-dir "$base/device" "$@"; }
+id_collection() { id_device graph --store "$base/collection" "$@"; }
+id_device id
+```
+
+**2. Name and preview the selection on the sender.** A name can point to a document, link or annotation. Check the preview for everything that will leave the collection, including labels, signed claims and linked objects. Copy the reported `pin` to the shell variable `pin`.
+
+```sh
+item=$(id_collection add "$base/chat.json" --format json)
+id_collection bind apps/chat "$item"
+id_collection names --owner "$sender" --prefix apps
+id_collection share --owner "$sender" --prefix apps
+```
+
+**3. Start an offer.** This writes a new ticket file and waits for one connection. Give the ticket to the reader through a trusted channel. It contains the sender's addresses, public ID and selection pin. Keep the sender running. Use a new ticket path for every offer.
+
+```sh
+id_collection offer --owner "$sender" --prefix apps --expect-pin "$pin" \
+  --peer "$reader" --ticket "$base/invite.json" --content
+```
+
+**4. On the reader**, save the ticket in the working directory, then fetch. The reader can store bytes separately even when the sender embeds them.
+
+```sh
+id_device graph --store "$base/collection" --inline 0 fetch "$base/invite.json" \
+  --from "$sender" --content
+id_collection resolve apps/chat --owner "$reader" --owner "$sender"
+```
+
+Omit `--content` on both ends to copy just the graph. Repeat with a fresh ticket and `--content` to hydrate it. If the sender allows source transfer, the reader can still choose references only. A reference-only sender rejects a request for source data. Both ends report the reference pin, descriptor count and source bytes sent. A warm sync resends the reference inventory and rechecks the reader's cache, with one payload per distinct missing or damaged hash. The sender learns which selected hashes the reader requests. A failed transfer may need a fresh offer. A lost final receipt can leave a successful receiver commit. Retrying is safe.
+
+| Choice | Effect |
+| --- | --- |
+| `--root ID` or `--match PATTERN` | Use the ordinary graph selection rules for an offer. Check the inventory with `share` first. |
+| `--owner KEY --name apps/chat` | Only that exact name's current heads and their dependencies. |
+| `--owner KEY --prefix apps` | Use ID's Willow area model. Whole components match, so `apps2` is excluded. Add `--since` and `--before` for inclusive start and exclusive end in signed Unix seconds. |
+| `--group HASH --events DIR` | Allow a direct reader or higher role in the sender's signed p2panda group. Use alongside `--peer` to require both checks, or in place of it to accept one qualifying member. |
+| `--relay` | Opt in on both ends to the N0 relay and public discovery. The default uses direct Iroh connections. |
+| `--timeout SECONDS` | Exchange timeout, default 120 seconds. |
+| `--max-bytes BYTES` | Receiver budget for requested bytes, default 64 MiB, subject to the 4 GiB pack and 1 GiB file limits. |
+
+Names select signed assertions and their dependency closure. The area describes the names. Dependencies can contain data outside that area. Review the preview and pin it. Namespace selection rejects extra alias and property expansion. Shares via file and peer use the same selection logic. The peer protocol uses Iroh with ALPN `/id-graph/1`. This is an ID snapshot exchange, with no background replication or Willow wire service.
+
+Group mode requires an existing signed event database directory under the sender's control, available for exclusive open. Use the hash of the signed group creation event. Local `groups.jsonl` and peer-supplied membership files cannot provide this evidence. The current local fold must include a direct role of at least Read. Pull-only, unknown, removed and locally blocked keys are denied. Nested members and delegated devices have no implicit grant. Group checks run before sending descriptors and again before sending requested payloads. Keep membership events current. Offline removals take effect after ingestion, and previously distributed copies remain usable.
+
+### Resolve concurrent changes
+
+`bind` signs with the local node identity and advances the greatest known generation for the exact owner and path. Each binding is a property descriptor with an independently verifiable signature. It survives ordinary graph packs even if the source bytes are missing. The property ID names the assertion, while `target` names the object.
+
+Replicas merge by union. A higher signed generation supersedes older generations. If two offline devices using the same identity write different answers at the same generation, `resolve` reports `conflict` with both heads in ID order. To reconcile, review all heads and sign a new generation by passing each head's assertion ID once.
+
+```sh
+id_collection resolve apps/chat --owner "$sender"
+id_collection bind apps/chat "$chosen_target" --replace "$first_head" --replace "$second_head"
+```
+
+With repeated `--owner`, only a missing path advances to the next owner. A conflict or an unavailable payload never selects a fallback. The resolver trusts only specified owners. It has no way to detect a withheld newer generation. Signed times filter current heads after resolution and never break ties. Exact names use a SQLite property-key index. Area listing uses an owner/path index. The first writable open creates it for existing collections. Budget time and disk for that build. Unpaged reads stop with an error above 16,384 candidates.
+
+### Page a large signed namespace
+
+```sh
+id_collection names --owner "$sender" --prefix apps --limit 32
+id_collection names --owner "$sender" --prefix apps --limit 32 --after apps/chat
+```
+
+With `--limit` the response is `{"bindings":[...],"next":"apps/chat"}`. Set `--after` to the exact non-null `next` path and keep the owner, prefix and time window fixed. Omit `--prefix` for the entire owner. Paths use binary order. A page can contain 1–1,000 distinct verified paths before time filtering. Concurrent winning claims stay together. Continue until `next` is null even when a filtered page is empty. Each page reads the current store, so a concurrent insertion before the cursor needs a fresh listing. A single path with too many revisions still hits the candidate limit. The index narrows the search and every accepted claim still requires descriptor and signature verification.
+
+To reproduce the key lookup measurement on a remote runner, run `python3 scripts/graph/measure_namespace.py --keys 100000000` from `pkgs/id`. This checks real descriptor query plans on 1,004 rows, then populates one compact 100-million-key SQLite directory across 100 owners. On [the reference run](https://github.com/dezren39/fleet/actions/runs/49050319415) medians were 9.59 µs for an exact key, 16.37 µs for 32 resumed keys, and 230.05 µs for a 1,000-key prefix. Those are warm SQL timings with short synthetic keys. Signature checks, CLI startup, full graphs and transport costs are excluded.
+
+Pure Rust callers can use `id_core::portable_graph::names::{issue, verify, heads}`. Native hosts have `GraphStore::{bind_name, names, resolve}`. The [signed policy](#publish-signed-answers) format below remains a separate option for pinned, expiring policies with handlers. Neither format changes device routing automatically.
+
+Run `python3 scripts/graph/verify_peer.py "${CARGO_TARGET_DIR:-target}/debug/id"` from `pkgs/id` on Fleet to exercise direct transfers with temporary identities.
 
 ## Move a collection
 
@@ -152,6 +374,9 @@ Use a separate private bucket or access-controlled prefix per sharing scope. Rea
 From this directory, a stdio, SSH or other host can request one JSON page when the user opens a public room. Use `chat` for IRC, `forum` for phpBB and `connections` for shared collections. Pass the page's non-null `next` value as `--before` for older results. The endpoint sees each query. This reader never publishes, imports automatically or resolves source hints.
 
 ```sh
+python3 public_graph.py feed recent --limit 20
+python3 public_graph.py feed room --room maps --before 400
+python3 public_graph.py feed forum --after 300
 python3 public_graph.py room chat
 python3 public_graph.py room forum --before 100
 python3 public_graph.py room forum --topics
@@ -164,6 +389,8 @@ python3 public_graph.py pack "$pin" refs.idpack
 python3 public_graph.py pack "$pin" full.idpack --full
 python3 graph.py --store public-copy --inline 0 unpack full.idpack
 ```
+
+A `feed` page returns public previews for `recent`, `chat`, `forum`, `links`, `connections` or `room --room NAME`. A preview is a server claim. Verify content via the descriptor or a trusted pack pin. Continue with the returned cursor, including on empty pages spanning sparse archives. The terminal client never sends Launchpad account cookies.
 
 For a discussion, take a top-level post's `id` as `topic_id`. The thread page contains the original message in `parent` and direct replies in `items`. Follow a reply's own ID to see the next level. Use `--after` with the largest `seq` already received for the same view to read newer posts in ascending order. Use the same filters and the page's non-null `next` as `--after` to continue forward. A cursor excludes the item it names.
 

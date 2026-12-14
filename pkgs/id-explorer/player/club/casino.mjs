@@ -1,3 +1,5 @@
+import { figure } from "./motion.mjs";
+
 // All card faces, totals, bets, holds and results come from the guest view.
 const gold = "#ffd986", paper = "#fff8df", dark = "#141a2b";
 const tau = Math.PI * 2;
@@ -89,6 +91,7 @@ function pip(c,suit,x,y,r,color) {
 }
 
 function card(c,face,x,y,w) {
+  figure(c,"card",face,x+w/2,y+w*52/72,w,w*104/72);
   c.save();
   c.translate(x,y);
   c.scale(w/72,w/72);
@@ -128,6 +131,7 @@ function rack(c,line,x,y,width,size) {
 }
 
 function token(c,x,y,value,ink) {
+  figure(c,"chip",value,x,y,46);
   disc(c,x,y+3,24,"#08112180");
   disc(c,x,y,24,ink,paper,1.5);
   c.save();
@@ -162,6 +166,7 @@ function banco(c,lines) {
     const [side,points]=words(lines[1+2*i]);
     const x=130+220*i;
     const chosen=side===bet[1];
+    figure(c,"stake",side,x+55,55,50,50,chosen);
     box(c,x-105,22,210,176,11,i?"#691c4299":"#12446f99",chosen?gold:"#ffffff44",chosen?3:1);
     label(c,side.toUpperCase(),x-27,55,20,chosen?gold:paper);
     token(c,x+55,55,points || "-",i ? "#ca415c" : "#3668bb");
@@ -192,6 +197,7 @@ function poker(c,lines) {
     if (active) box(c,x-5,y-5,86,120,9,gold,"#fff6b4",2);
     card(c,f,x,y,76);
     const hold=locked[i]==="H";
+    figure(c,"hold",hold,x+38,235,70,27,active);
     box(c,x,219,76,31,7,hold?gold:"#20152e",active?paper:"#f8dfa877",active?2:1);
     label(c,hold?"HELD":cursor<0?String(i+1):"DRAW",x+38,235,15,hold?dark:paper);
     if(active) {
@@ -214,6 +220,8 @@ function wheel(c,lines) {
   felt(c,"#224862","#10192c");
   const [,number,color]=words(lines[1]);
   const current=order.indexOf(Number(number));
+  figure(c,"wheel",lines[4],141,144,164);
+  figure(c,"stake",lines[2]+lines[3],368,85,166,82);
   c.save();
   c.translate(141,144);
   disc(c,0,3,126,"#080e20");

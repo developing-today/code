@@ -34,8 +34,10 @@
 //! | `key`    | `["key", author, include_history]`         |
 //! | `group`  | `["group", id, role_min, include_history]` |
 //! | `public` | `["public", include_history]`              |
+//! | `view`   | `["view", view_id, mode, include_history]` |
 //!
-//! `role_min` is the [`Role`] as an unsigned integer: `0` pull, `1` read,
+//! A view `mode` is the text `pinned` or `tracking`. `role_min` is the [`Role`]
+//! as an unsigned integer: `0` pull, `1` read,
 //! `2` write, `3` manage, `4` admin.
 //!
 //! `include_history` is spelled on every shape (spec §D3): it is per entry, so
@@ -168,8 +170,8 @@ impl WriterSet {
     /// for a scoped set whose `set_id` is not
     /// `derive_set_id(owner, scope)` (a `scope: None` set is not checked, see
     /// [`WriterSet::set_id`]), for more than [`MAX_ENTRIES`] entries in total, or for a duplicate
-    /// entry identity within `entries` or within `excludes` (see
-    /// [`check_entry_identities`]).
+    /// entry identity within `entries` or within `excludes` (a view identity
+    /// includes its reference mode; see [`check_entry_identities`]).
     pub fn check(&self) -> Result<(), IdsetError> {
         if let Some(scope) = &self.scope {
             check_scope(scope)?;
@@ -205,6 +207,7 @@ impl WriterSet {
 fn check_entry_identities(entries: &[Entry], list: &str) -> Result<(), IdsetError> {
     let mut keys: std::collections::HashSet<AuthorKey> = std::collections::HashSet::new();
     let mut groups: std::collections::HashSet<(Hash, u64)> = std::collections::HashSet::new();
+    let mut views: std::collections::HashSet<(Hash, RefMode)> = std::collections::HashSet::new();
     let mut public_seen = false;
     for entry in entries {
         match entry {
@@ -220,6 +223,11 @@ fn check_entry_identities(entries: &[Entry], list: &str) -> Result<(), IdsetErro
                     )));
                 }
             }
+            Entry::View { view_id, mode, .. } => {
+                if !views.insert((*view_id, *mode)) {
+                    return Err(IdsetError::Shape(format!("duplicate view entry in {list}")));
+                }
+            }
             Entry::Public { .. } => {
                 if public_seen {
                     return Err(IdsetError::Shape(format!(
@@ -233,8 +241,19 @@ fn check_entry_identities(entries: &[Entry], list: &str) -> Result<(), IdsetErro
     Ok(())
 }
 
-/// One entry of a writer set (spec §D3): a union of three shapes, each
-/// carrying its own `include_history`.
+/// Whether a writer-set entry follows a published view's fixed snapshot or
+/// its current published version (writer-set v2 §1 D2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RefMode {
+    /// Count the referenced view's published snapshot until explicitly repinned.
+    Pinned,
+    /// Follow the referenced view's current published version at evaluation time.
+    Tracking,
+}
+
+/// One entry of a writer set (spec §D3): each admission shape carries its own
+/// `include_history` flag. View references use the most restrictive flag along
+/// their reference path when retro-import is evaluated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
     /// One author, named by their verifying key.
@@ -260,6 +279,16 @@ pub enum Entry {
         /// Whether this entry also admits every author's earlier claims.
         include_history: bool,
     },
+    /// A reference to a published view (writer-set v2 §1 D2).
+    View {
+        /// Stable identity of the referenced view.
+        view_id: Hash,
+        /// Whether to follow the view's published snapshot or current version.
+        mode: RefMode,
+        /// Whether this reference admits history; all reference-path flags
+        /// must be true for retro-import to include an author.
+        include_history: bool,
+    },
 }
 
 impl Entry {
@@ -273,7 +302,10 @@ impl Entry {
             | Entry::Group {
                 include_history, ..
             }
-            | Entry::Public { include_history } => *include_history,
+            | Entry::Public { include_history }
+            | Entry::View {
+                include_history, ..
+            } => *include_history,
         }
     }
 }
@@ -617,6 +649,22 @@ fn entry_value(entry: &Entry) -> Value<'static> {
             Value::TextString("public".into()),
             Value::from(*include_history),
         ]),
+        Entry::View {
+            view_id,
+            mode,
+            include_history,
+        } => Value::Array(vec![
+            Value::TextString("view".into()),
+            hash_value(view_id),
+            Value::TextString(
+                match mode {
+                    RefMode::Pinned => "pinned",
+                    RefMode::Tracking => "tracking",
+                }
+                .into(),
+            ),
+            Value::from(*include_history),
+        ]),
     }
 }
 
@@ -764,8 +812,31 @@ fn entry_field(value: &Value<'_>) -> Result<Entry, IdsetError> {
                 include_history: flag(items, 1)?,
             })
         }
+        "view" => {
+            arity(items, "view", 4)?;
+            Ok(Entry::View {
+                view_id: hash_field(&items[1])?,
+                mode: ref_mode_field(&items[2])?,
+                include_history: flag(items, 3)?,
+            })
+        }
         other => Err(IdsetError::Shape(format!(
             "the entry shape {other:?} is unknown"
+        ))),
+    }
+}
+
+fn ref_mode_field(value: &Value<'_>) -> Result<RefMode, IdsetError> {
+    let Value::TextString(mode) = value else {
+        return Err(IdsetError::Shape(
+            "a view reference mode is not text".to_owned(),
+        ));
+    };
+    match mode.as_ref() {
+        "pinned" => Ok(RefMode::Pinned),
+        "tracking" => Ok(RefMode::Tracking),
+        other => Err(IdsetError::Shape(format!(
+            "view reference mode {other:?} is unknown"
         ))),
     }
 }
@@ -878,6 +949,20 @@ mod tests {
             view.check(),
             Err(IdsetError::Shape(ref message)) if message.contains("strictly sorted")
         ));
+    }
+
+    #[test]
+    fn writer_set_view_ref_body_round_trips() {
+        for mode in [RefMode::Pinned, RefMode::Tracking] {
+            let mut set = sample_set();
+            set.entries = vec![Entry::View {
+                view_id: Hash::digest(b"referenced-view"),
+                mode,
+                include_history: true,
+            }];
+            let body = encode_writer_body(&set).unwrap();
+            assert_eq!(decode_writer_body(&body).unwrap(), set);
+        }
     }
 
     #[test]
@@ -1155,6 +1240,21 @@ mod tests {
                         include_history: true,
                     },
                     Entry::Public {
+                        include_history: false,
+                    },
+                ],
+                vec![],
+            ),
+            (
+                vec![
+                    Entry::View {
+                        view_id: Hash::digest(b"view"),
+                        mode: RefMode::Pinned,
+                        include_history: true,
+                    },
+                    Entry::View {
+                        view_id: Hash::digest(b"view"),
+                        mode: RefMode::Pinned,
                         include_history: false,
                     },
                 ],

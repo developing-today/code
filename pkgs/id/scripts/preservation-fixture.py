@@ -447,6 +447,49 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
     }
 
 
+CALC_FIXTURE = "calc-basic-offline-recovery-v1"
+CALC_SAVE = "save/calc-basic.snapshot.json"
+CALC_SAVE_SHA256 = "dae19edc7673ff0c029f99544516d6ea194269d04219bb87afc733ac35ecb2aa"
+CALC_SAVE_BYTES = 81
+
+
+def export_calc_save(fixture: Path, report: dict[str, object]) -> str:
+    """Render the independently pinned synthetic save, not its unavailable guest."""
+    import stat
+
+    if report.get("fixture_id") != CALC_FIXTURE:
+        raise ValueError("read-only export is only for the Calculator recovery fixture v1")
+    root = fixture.resolve()
+    path = _safe_relative(root, CALC_SAVE)
+    if path is None or path.is_symlink():
+        raise ValueError("Calculator save must be a regular bundled file")
+    # Refuse magic files before trying to open them; protect against a
+    # file being replaced during open, and bound all reads even on mismatch.
+    meta = path.lstat()
+    if not stat.S_ISREG(meta.st_mode) or meta.st_size != CALC_SAVE_BYTES:
+        raise ValueError("Calculator save has the wrong size or file type")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or (
+            opened.st_dev, opened.st_ino, opened.st_size
+        ) != (meta.st_dev, meta.st_ino, meta.st_size):
+            raise ValueError("Calculator save changed while opening it")
+        raw = stream.read(CALC_SAVE_BYTES + 1)
+    if hashlib.sha256(raw).hexdigest() != CALC_SAVE_SHA256:
+        raise ValueError("Calculator save does not match the pinned SHA-256")
+    data = json.loads(raw)
+    lines = [
+        "Calculator saved state (read-only; no app executed)",
+        f"Answer: {data['ans']}",
+        f"Memory: {data['mem']}",
+        f"Saved steps: {data['steps']}",
+        "Tape:",
+    ]
+    lines.extend(f"  {entry['expr']} = {entry['result']}" for entry in data["tape"])
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     import sys
 
@@ -455,14 +498,22 @@ def main(argv: list[str] | None = None) -> int:
         not isinstance(args, (list, tuple))
         or len(args) != 2
         or not all(isinstance(arg, str) for arg in args)
-        or args[0] != "verify"
+        or args[0] not in {"verify", "export-calc-save"}
         or args[1].startswith("-")
     ):
-        print(f"usage: {Path(sys.argv[0]).name} verify FIXTURE-DIR", file=sys.stderr)
+        print(f"usage: {Path(sys.argv[0]).name} {{verify|export-calc-save}} FIXTURE-DIR", file=sys.stderr)
         return 2
     report = verify_fixture(Path(args[1]))
     for error in report["errors"]:
         print(f"ERROR: {_display(error)}", file=sys.stderr)
+    if args[0] == "export-calc-save":
+        try:
+            exported = export_calc_save(Path(args[1]), report)
+        except (OSError, ValueError) as error:
+            print(f"ERROR: {_display(error)}", file=sys.stderr)
+            return 1
+        print(exported)
+        return 0
     if report["ok"]:
         print(
             f"VERIFIED {_display(report['fixture_id'])}: "

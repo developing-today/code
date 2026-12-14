@@ -4,7 +4,8 @@ import { midway, gameKey, gamepadEdges } from "../web/midway.mjs";
 
 test("oracle: every labeled touch control is also a legal keyboard command",()=>{
   assert.ok(midway.size >= 38);
-  assert.equal([...midway.values()].filter(g=>g.family).length,22);
+  assert.equal([...midway.values()].filter(g=>g.family && !g.playhouse).length,22);
+  assert.equal([...midway.values()].filter(g=>g.playhouse).length,19);
   assert.ok(midway.has("loomdeep"));
   for (const [,game] of midway) {
     assert.ok(game.hint && game.keys.length);
@@ -16,6 +17,19 @@ test("oracle: every labeled touch control is also a legal keyboard command",()=>
   }
   assert.deepEqual(["ArrowLeft","ArrowUp","ArrowDown","ArrowRight","Enter"," ","Tab"].map(gameKey),
     ["a","w","s","d","x","x",null]);
+});
+
+test("oracle: Slipstream exposes both riders' three manual actions without a clock",()=>{
+  const sleds = midway.get("slipstream-sleds");
+  assert.deepEqual(sleds.keys, [
+    ["a","P1 Coast"],["s","P1 Draft"],["d","P1 Boost"],
+    ["j","P2 Coast"],["k","P2 Draft"],["l","P2 Boost"],
+  ]);
+  assert.deepEqual(sleds.caps, []);
+  assert.match(sleds.hint, /hotseat/i);
+  assert.match(sleds.hint, /both/i);
+  assert.match(sleds.hint, /heat/i);
+  assert.match(sleds.hint, /turn/i);
 });
 
 test("oracle: press edges fire once, each standard race controller owns distinct keys",()=>{

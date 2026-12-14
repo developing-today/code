@@ -18,16 +18,17 @@ x86-64 Linux, with the ID Rust toolchain, a C compiler and Python 3.10+.
 ```sh
 cargo test --release --locked
 cargo build --release --locked
-cargo run --release --locked -- shipyard 1000 10
+cargo run --release --locked -- shipyard 1000 10 8
 python3 -I measure.py > samples.ndjson
 python3 -I summarize.py < samples.ndjson
 ```
 
 The arguments are store (`table`, `sparse`, `shipyard`, `flecs`), population
-(1,000 or 10,000 without punctuation) and replacement percentage (0, 1, 10).
-The sampler pins each process to one available logical CPU. It rotates four
-independent trials per case, so every store runs first once. A failed process
-invalidates the run. Reject a truncated file (one header and 96 samples expected).
+(1,000 or 10,000 without punctuation), replacement percentage (0, 1, 10) and
+group count (2, 8, 32; optional for a single run, default 8). The sampler pins
+each process to one available logical CPU. It rotates four independent trials
+per case, so every store runs first once. A failed process invalidates the run.
+Reject a truncated file (one header and 288 samples expected).
 
 ## What changes
 
@@ -44,6 +45,10 @@ invalidates the run. Reject a truncated file (one header and 96 samples expected
   bodies in tables and differ in marker storage. Shipyard uses sparse sets.
   Flecs maintains group pairs alongside the body group and queries those pairs
   with the tag. Its index stores the previous group for exact pair removal.
+- Group cardinality is varied independently at 2, 8 and 32 groups. The last
+  group remains empty; assignments spread evenly over the others. This makes
+  fragmentation and query selectivity visible without changing the fixed
+  entity count, tags or replacement tape.
 - Measure construction separately. Per tick, time mutations including index
   writes, movement, a tagged group query returning sorted identities, and
   canonical export including sorting. Flecs includes Rust/C boundary costs,
@@ -58,9 +63,10 @@ invalidates the run. Reject a truncated file (one header and 96 samples expected
 
 ## Reading the data
 
-The summary gives size, replacement percentage, store, construction, four
-phases in header order, tick median, tick p95, low and high median ticks (all
-in µs) and peak KiB. Values except the range use the median across processes.
+The summary gives size, replacement percentage, group count, store,
+construction, four phases in header order, tick median, tick p95, low and high
+median ticks (all in µs) and peak KiB. Values except the range use the median
+across processes.
 
 The header identifies the source revision, CPU, affinity and compiler.
 Each process reports accepted entities, replacement percentage, replay target,
@@ -82,7 +88,8 @@ before sampling. The measurements here use the corrected path.
 
 Times in µs. The range spans the four independent median tick times. Tick p95
 is the median of four process p95s. The median of phase sums and the sum of
-phase medians can differ.
+phase medians can differ. The checked-in 96-sample baseline used eight groups;
+new runs include the three group counts above.
 
 | Live | Replaced | Store | Build | Apply | Move | Query | Export | Tick | p95 | Range | Peak KiB |
 | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

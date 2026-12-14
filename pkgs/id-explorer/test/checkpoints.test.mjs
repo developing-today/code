@@ -76,3 +76,13 @@ test("forget clears only the chosen position, including superseded legacy A", as
   assert.equal(reopened.exists("A"),false);
   assert.equal((await reopened.load("C",guest)).app.snapshot(),"ok-other");
 });
+
+test("oracle: four-seat lineups survive independently in separate save slots",async()=>{
+  const disk=store();
+  const bank=checkpoints(meta,()=>disk);
+  await bank.save("A","ok1","3",guest,[2,3,1,0]);
+  await bank.save("B","ok2","4",guest,[1,0,2,3]);
+  const next=checkpoints(meta,()=>disk);
+  assert.deepEqual((await next.load("A",guest)).order,[2,3,1,0]);
+  assert.deepEqual((await next.load("B",guest)).order,[1,0,2,3]);
+});

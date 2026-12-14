@@ -10,33 +10,56 @@ stage="$(mktemp -d ./starter-stage.XXXXXXXX)"
 trap 'rm -rf -- "$stage"' EXIT
 dest="$stage/try"
 mkdir -p "$dest/flight"
-cp starter/{index.html,app.mjs,model.mjs,style.css} "$dest/"
+cp starter/{index.html,app.mjs,model.mjs,tools.mjs,compare.mjs,style.css} "$dest/"
+mkdir -p "$dest/tables"
+cp tables/{index.html,workshop.css,app.mjs,table.mjs} "$dest/tables/"
 cp ../id/examples/roc-web-wasm/web/runtime.mjs "$dest/"
-cp ../id/examples/flock-view/{index.html,flight.css,flight.js} "$dest/flight/"
-cp -r community "$dest/community"
+bash haven/stage.sh "$dest"
+bash live/stage.sh "$dest"
+bash ../id/apps/sprite-studio/studio/stage.sh "$dest"
+node stage-flight.mjs "$dest"
+cp -r community/. "$dest/community/"
+mkdir -p "$dest/pages"
+cp pages/{index.html,editor.css,pages.css} "$dest/pages/"
+node_modules/.bin/esbuild pages/app.mjs --bundle --format=esm \
+  --external:../community/people.mjs --external:../player/club/identity.mjs --outfile="$dest/pages/app.mjs"
 mkdir -p "$dest/graph"
 cp graph/{index.html,graph.css} "$dest/graph/"
+node_modules/.bin/esbuild graph/pack.mjs --bundle --format=esm --outfile="$dest/graph/pack.mjs"
 node_modules/.bin/esbuild graph/app.mjs --bundle --format=esm --outfile="$dest/graph/app.mjs"
 mkdir -p "$dest/store"
-cp store/{index.html,store.mjs,account.mjs,store.css,publish.mjs,publish.css} "$dest/store/"
+cp store/{index.html,store.mjs,showcase.mjs,account.mjs,device-id.mjs,google.mjs,google-android.png,store.css,publish.mjs,publish.css} "$dest/store/"
 cp "$dest/runtime.mjs" "$dest/store/"
 # Regenerate on every release so new app manifests cannot silently disappear.
 python3 catalog.py --write
 web=../id/examples/roc-web-wasm
 bash "$web/build-apps.sh"
 bash ../id/apps/loomdeep/realm/build.sh
+bash ../id/examples/bloom-commons/build.sh
+mkdir -p "$dest/garden"
+cp ../id/examples/bloom-commons/rules.wasm "$dest/garden/"
+bash ../id/apps/loomdeep/trail/build.sh
 mkdir -p "$dest/realms"
-cp realms/{index.html,style.css,app.mjs} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"
-sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to play/' store/account.mjs > "$dest/realms/account.mjs"
+bash ../id/apps/loomdeep/hollow/build.sh
+cp ../id/apps/loomdeep/hollow/hollow.wasm "$dest/realms/"
+cp realms/{hollow.html,hollow.css,hollow.mjs,hollow-saves.mjs,town-art.mjs,town-panel.mjs,town-panel.css,mine-engine.mjs,mine-art.mjs} "$dest/realms/"
+node realms/pack-hollow.mjs "$dest"
+cp realms/{vale-game.mjs,vale-walk.mjs,vale-land.mjs,vale-art.mjs,vale-rules.mjs,vale-peers.mjs,vale.css,vale-look.mjs,vale-look.css,vale-bonds.mjs,vale-plots.mjs,vale-social.mjs,vale-circuit.mjs} "$dest/realms/"
+cp realms/{expedition.html,trail.css,trail.mjs,cavern.mjs} ../id/apps/loomdeep/trail/trail.wasm "$dest/realms/"
+cp realms/{index.html,style.css,app.mjs,map-art.mjs,party.mjs,party-engine.mjs,party.css,journeys.mjs,journeys.css} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"
+sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to play/' store/account.mjs >"$dest/realms/account.mjs"
 wall=../id/examples/tutorials/notes-wall/web
 bash "$wall/build.sh"
 cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps"
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club"
-cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console}.mjs "$dest/player/club/"
+cp player/club/{gallery,view,tap,boards,casino,cards,dice,arcade,console,playhouse,scores,atlas,parlor,retro,flight,expedition,checker,garden,classics,motion,profile,identity,pacifism,pair,peers}.mjs "$dest/player/club/"
+cp player/club/{garden,pair}.css "$dest/player/club/"
+cp player/notebook-library.mjs "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,hold}.mjs "$dest/player/"
+cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity}.mjs "$dest/player/"
+cp player/{boards,checklist,vault}.css "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
 import { everyday } from "./src/everyday.mjs";
@@ -55,7 +78,12 @@ bash platforms/stage.sh "$dest"
 mkdir -p "$dest/peers"
 cp ../id/peer-explorer/public/{index.html,view.css} "$dest/peers/"
 node_modules/.bin/esbuild ../id/peer-explorer/main.ts --bundle --format=esm --outfile="$dest/peers/main.js"
+mkdir -p "$dest/reach"
+cp live/lanes.mjs "$dest/live/"
+cp reach/{app,sprint,world,mesh,iroh,protocol,sea,rescue,rescue-sprites,rescue-waters,rescue-audio,rescue-chart,surf,surf-music,surf-scene,surf-world}.mjs reach/{index.html,reach.css} "$dest/reach/"
+node stage-iroh.mjs "$dest"
 node portable.mjs "$dest"
+node haven/portable.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.
 rm -rf -- built/try
 mkdir -p built

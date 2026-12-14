@@ -20,4 +20,4 @@ Each game runs 4,096 commands against an uninterrupted web guest and a second gu
 
 The JSON rows report update time separately from instantiation plus restore. The latter starts with bytes already in Node memory and can benefit from engine caching. Times are observations on one runner. Linear memory is the maximum sampled length of the active guest memory in bytes. It excludes the reference instance, Node, the browser and any host process overhead. The save limit is the existing Midway sample budget of fewer than 2,048 bytes.
 
-These are fresh Wasm instances in a single process. The host supplies ordered participant IDs and ticks. Separate trials must exercise device restarts, network loss, server admission, retry deduplication and authority transfer.
+These are fresh Wasm instances in a single process. The host supplies ordered participant IDs and ticks. The [multi-room experiment](room-continuation.md) adds a separate SQLite process, lost acknowledgements and deduplication. Device restarts, production admission, network partitions and authority transfer still need separate trials.

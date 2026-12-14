@@ -46,6 +46,21 @@
       <p id="identity"></p>
       <p id="provenance"></p>
       <pre id="text"></pre>
+      <section id="meeting" aria-labelledby="meeting-title" hidden>
+        <h3 id="meeting-title">Use a date in Meeting Planner</h3>
+        <form id="date-form" autocomplete="off">
+          <label for="meeting-date">Date from this revision</label>
+          <select id="meeting-date" required></select>
+          <button>Preview date</button>
+        </form>
+        <div id="date-review" hidden>
+          <p id="date-summary" tabindex="-1"></p>
+          <p>Only the selected date goes into a draft. Revoking access cannot recall a downloaded copy.</p>
+          <button type="button" id="save-date">Download date for Meeting Planner</button>
+          <button type="button" id="cancel-date">Cancel date preview</button>
+        </div>
+        <p id="date-status" aria-live="polite"></p>
+      </section>
       <form id="cite">
         <h3>Quote a passage</h3>
         <label>Exact quotation <textarea name="exact" required></textarea></label>
@@ -84,9 +99,16 @@
       </section>
       <button type="button" id="show-cards">List my cards</button>
       <button type="button" id="save-deck">Download reference deck</button>
+      <button type="button" id="save-progress">Download progress</button>
+      <p>Grades are private to the selected demo reader. Advance the study day manually when you return.</p>
+      <button type="button" id="study-day" hidden>Next study day</button>
       <ol id="card-list"></ol>
       <p id="study-status" aria-live="polite"></p>
       <pre id="answer"></pre>
+      <span id="study-grade" hidden>
+        <button type="button" id="remember">Remembered</button>
+        <button type="button" id="miss">Missed</button>
+      </span>
       <button type="button" id="hide-answer" hidden>Hide answer</button>
     </section>
     <p><a href="/atlas-notes/basic">Search using basic HTML</a></p>

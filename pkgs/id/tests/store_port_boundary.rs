@@ -245,7 +245,11 @@ fn message_stream_keeps_its_ordering_authority_separate() {
             required_capabilities: vec![id_core::port::CapabilityId::ORDERED_STREAM],
             protocol_version: id_core::port::PORT_CONTRACT_VERSION,
         }),
-        Ok(())
+        Ok(id_core::port::NegotiatedProfile {
+            kind: id_core::port::PortKind::MessageStream,
+            contract_version: id_core::port::PORT_CONTRACT_VERSION,
+            granted: vec![id_core::port::CapabilityId::ORDERED_STREAM],
+        })
     );
     for capability in [
         id_core::port::CapabilityId::RANGE_READ,

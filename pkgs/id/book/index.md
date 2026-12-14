@@ -2,8 +2,21 @@
 
 ID is the user's identity and graph platform. It started as a peer-to-peer file
 sharing tool and is now a local-first, federated, capability-based
-application platform built on the Iroh networking stack. The parts of the
-system are:
+application platform built on the Iroh networking stack.
+
+## Try ID
+
+- **Web:** [Open Launchpad](https://id-launchpad.developing-today.workers.dev/try/store/)
+  to browse apps and read public Chat and Forums without an account.
+  Sign in to publish or post. The public catalog is separate from the
+  Access-protected Explorer workspace and from the hosted Worker scaffold.
+- **Android:** ID Launchpad browses the same public catalog and plays bundled
+  apps offline. See the [Android build and install guide](https://github.com/developing-today/code/blob/main/pkgs/id/android/README.md)
+  for signed builds and which features need a connection.
+- **Your own node:** Follow the [quickstart](getting-started/quickstart.md)
+  for the CLI, or [run the web UI](reference/web-ui.md) against your own data.
+
+## Platform components
 
 - **Content-addressed objects.** A file is stored under the hash of its
   bytes in an Iroh blob store. A human-readable name points at the hash, so
@@ -92,7 +105,7 @@ explains how the pieces fit together.
 | Surface                      | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Where it is covered                                                                                   |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
 | The crates                   | 32 packages: the `id` facade plus `id-core`, `id-caps`, `id-store`, `id-events`, `id-groups`, `id-sync`, `id-directory`, `id-worlds`, `id-web`, `id-cli`, `id-config`, `id-currency-registry`, `id-render`, `id-import-notion`, `id-import-atproto`, `id-import-local`, `id-client`, `id-pg`, `id-grants`, `id-native-shell`, `id-hw-shell`, `id-tui-shell`, `id-android-remote`, `id-bevy-bridge`, `id-bevy-presenter`, `id-bridge-irc`, `id-transport-nats`, `id-platform-html`, `id-platform-gopher`, `id-platform-gemini`, and `id-firmware` | [The crates](library/crates.md), [The id facade crate](library/facade.md)                             |
-| The `id` binary              | The CLI: 46 top-level commands and 186 leaf commands in the non-web profile, plus `login serve` with web support (per the live Clap recount in [The id command line](reference/cli.md), recounted 2026-12-11), including `serve`, the only command that hosts files, a world, or the web UI                                                                                                                                                                                                                                                                                                                | [The id command line](reference/cli.md)                                                               |
+| The `id` binary              | The CLI: 47 top-level commands and 210 leaf commands in the non-web profile, plus `login serve` with web support (per the live Clap recount in [The id command line](reference/cli.md), recounted 2026-12-13), including `serve`, the only command that hosts files, a world, or the web UI                                                                                                                                                                                                                                                                                                                | [The id command line](reference/cli.md)                                                               |
 | The `id-native-shell` binary | A Bevy desktop client for the world shell contract; a workspace member but not a default member, so a normal `id` build never builds it                                                                                                                                                                                                                                                                                                                                  | [id-native-shell](reference/native-shell.md)                                                          |
 | The REPL                     | The interactive shell started by `id repl` or by bare `id`, with its own parser, its own command set, and shell features (command substitution, the `                                                                                                                                                                                                                                                                                                                    | >` pipe-in operator, here-strings, and heredocs)                                                      | [The interactive REPL](reference/repl.md) |
 | The web UI                   | The `id-web` crate served by `id serve --web` (bind default `127.0.0.1`, port default `3000`): file browser, collaborative editor, world pages, program gallery, and the HTTP and WebSocket APIs — 66 distinct paths and 70 method bindings in the main router (surveyed 2026-11-30)                                                                                                                                                                                     | [The web UI: pages and HTTP API](reference/web-ui.md), [WebSocket protocols](reference/websockets.md) |

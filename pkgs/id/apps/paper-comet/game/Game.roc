@@ -1,3 +1,5 @@
+import lib.RocCap
+
 # A folded paper swallow crosses three passes at dusk.
 Model : {
     pass_no : U64,
@@ -99,6 +101,7 @@ update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(0) }
     else if over(m) { m }
+    else if m.x > 0 and RocCap.is_beat(key) { fly(m, "d") }
     else if key == "s" or key == "d" or (key == "w" and m.folds > 0) { fly(m, key) }
     else { m }
 
@@ -131,7 +134,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |m| RocCap.beat_subscription(m.x > 0 and !over(m), 650)
 
 letter : U8 -> Str
 letter = |b| match Str.from_utf8([b]) {
