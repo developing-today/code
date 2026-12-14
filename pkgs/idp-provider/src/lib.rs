@@ -95,6 +95,7 @@ pub mod etp_local_lint;
 
 pub mod factors;
 pub mod ffdhe_lint;
+pub mod flatbuffers_verifier_lint;
 
 pub mod flow;
 pub mod heap_queue;
