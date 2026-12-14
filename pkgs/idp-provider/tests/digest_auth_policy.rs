@@ -1,5 +1,5 @@
 use idp_provider::digest_auth_policy::{
-    audit, parse_challenge, preferred_algorithm, AdapterCaps, Algorithm, Challenge, DigestRule,
+    AdapterCaps, Algorithm, Challenge, DigestRule, audit, parse_challenge, preferred_algorithm,
 };
 
 fn strict_caps() -> AdapterCaps {
@@ -61,7 +61,8 @@ fn md5_selected_over_sha256_is_flagged() {
 
 #[test]
 fn md5_only_silent_acceptance_is_flagged() {
-    let c = parse_challenge("Digest realm=\"r\", nonce=\"n\", algorithm=MD5, qop=\"auth\"").unwrap();
+    let c =
+        parse_challenge("Digest realm=\"r\", nonce=\"n\", algorithm=MD5, qop=\"auth\"").unwrap();
     let findings = audit(&c, &lax_caps(), Algorithm::Md5);
     assert!(rules(&findings).contains(&DigestRule::LegacyMd5AcceptedSilently));
     // A strict adapter that surfaces MD5 is not flagged for it.

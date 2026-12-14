@@ -137,9 +137,7 @@ pub fn audit_session(
                 Some(selected) if !client_offer.iter().any(|o| o == selected) => {
                     out.push(finding(
                         AlpnRule::ProtocolNotOffered,
-                        format!(
-                            "server selected {selected:?}, which the client never offered"
-                        ),
+                        format!("server selected {selected:?}, which the client never offered"),
                     ));
                 }
                 Some(selected) if *selected != expected => {

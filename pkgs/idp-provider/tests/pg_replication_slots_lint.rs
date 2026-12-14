@@ -1,6 +1,6 @@
 use idp_provider::pg_replication_slots_lint::{
-    audit_slots, parse_pg_size_bytes, parse_slots_dump, SlotObservation, SlotPolicy, SlotRule,
-    WalStatus,
+    SlotObservation, SlotPolicy, SlotRule, WalStatus, audit_slots, parse_pg_size_bytes,
+    parse_slots_dump,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -41,7 +41,11 @@ fn each_bad_status_alerts() {
         (WalStatus::Lost, SlotRule::WalStatusLost),
     ] {
         let slots = vec![slot("s", true, status, MIB)];
-        assert_eq!(rules(&audit_slots(&slots, &policy)), vec![rule], "{status:?}");
+        assert_eq!(
+            rules(&audit_slots(&slots, &policy)),
+            vec![rule],
+            "{status:?}"
+        );
     }
 }
 

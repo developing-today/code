@@ -1,6 +1,6 @@
 use idp_provider::est_client_policy::{
-    audit_config, check_ra_certificate, response_terminates, EstClientConfig, EstRule,
-    RedirectPolicy, ID_KP_CMC_RA_OID, ID_KP_SERVER_AUTH_OID,
+    EstClientConfig, EstRule, ID_KP_CMC_RA_OID, ID_KP_SERVER_AUTH_OID, RedirectPolicy,
+    audit_config, check_ra_certificate, response_terminates,
 };
 
 fn conforming() -> EstClientConfig {

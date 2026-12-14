@@ -121,8 +121,7 @@ pub fn audit_slots(slots: &[SlotObservation], policy: &SlotPolicy) -> Vec<SlotFi
             WalStatus::Lost => out.push(finding(
                 SlotRule::WalStatusLost,
                 slot,
-                "wal_status=lost: required WAL already removed; slot is unusable"
-                    .to_string(),
+                "wal_status=lost: required WAL already removed; slot is unusable".to_string(),
             )),
             WalStatus::Reserved => {}
         }

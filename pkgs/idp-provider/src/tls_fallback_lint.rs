@@ -51,11 +51,7 @@ pub struct TlsFallbackFinding {
 #[must_use]
 pub fn lint_tls_pool(p: &TlsPool) -> Vec<TlsFallbackFinding> {
     let mut out = Vec::new();
-    if let Some(legacy) = p
-        .enabled_versions
-        .iter()
-        .find(|v| **v < TlsVersion::Tls12)
-    {
+    if let Some(legacy) = p.enabled_versions.iter().find(|v| **v < TlsVersion::Tls12) {
         out.push(TlsFallbackFinding {
             rule: TlsFallbackRule::LegacyVersionEnabled,
             detail: format!(

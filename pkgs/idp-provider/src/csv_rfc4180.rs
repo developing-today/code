@@ -80,7 +80,10 @@ impl std::fmt::Display for CsvError {
                 write!(f, "quoted field starting at byte {offset} never closes")
             }
             CsvError::TrailingAfterQuote { offset } => {
-                write!(f, "unexpected character after closing quote at byte {offset}")
+                write!(
+                    f,
+                    "unexpected character after closing quote at byte {offset}"
+                )
             }
             CsvError::RaggedRecord {
                 record_index,
@@ -280,10 +283,7 @@ fn parse_field(bytes: &[u8], start: usize) -> Result<(String, usize, FieldEnd), 
     }
 }
 
-fn parse_quoted_field(
-    bytes: &[u8],
-    start: usize,
-) -> Result<(String, usize, FieldEnd), CsvError> {
+fn parse_quoted_field(bytes: &[u8], start: usize) -> Result<(String, usize, FieldEnd), CsvError> {
     let mut value = Vec::new();
     let mut pos = start + 1;
     loop {
