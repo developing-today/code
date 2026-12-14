@@ -1,0 +1,135 @@
+"""Offline release oracles. No network, Android SDK or secrets required."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import publish as pub
+
+SHA = "a" * 40
+HERE = Path(__file__).resolve().parent
+
+
+class SigningTests(unittest.TestCase):
+    def test_trust_requires_our_successful_main_workflow_and_origin(self):
+        # Oracle: any one origin, branch or status mismatch is fatal.
+        repo = {"full_name": pub.REPO}
+        run = dict(path=pub.WORKFLOW, status="completed", conclusion="success",
+                   repository=repo, head_repository=repo, id=123, head_sha=SHA,
+                   event="push", head_branch="main")
+        item = dict(name=pub.ARTIFACT, expired=False, size_in_bytes=100,
+                    workflow_run=dict(id=123, head_sha=SHA))
+        self.assertTrue(pub.trusted(run, item))
+        self.assertTrue(pub.trusted(dict(run, event="workflow_dispatch"), item))
+        self.assertTrue(pub.trusted(dict(run, event="release", head_branch="id-launchpad-v0.7.0"), item))
+        for k, v in dict(path="other.yml", repository={"full_name": "other/code"},
+                         head_repository={"full_name": "someone/fork"}, id=13, head_sha="e" * 40,
+                         head_branch="test", status="in_progress", event="pull_request",
+                         conclusion="failure").items():
+            self.assertFalse(pub.trusted(dict(run, **{k: v}), item), k)
+        for k, v in dict(expired=True, name="fake", size_in_bytes=1 << 31).items():
+            self.assertFalse(pub.trusted(run, dict(item, **{k: v})), k)
+
+    def test_channel_is_strictly_monotonic(self):
+        # Model: versionCode is the install order, versionName uniquely identifies a release.
+        for old in range(1, 51):
+            before = {"versionCode": old, "versionName": f"0.{old}.0"}
+            for code in range(1, 51):
+                self.assertEqual(code > old, pub.advances(before, code, f"0.{code}.0"))
+            for code, name in [(old, "1.0.0"), (old + 1, "0.0.1"), (old + 1, before["versionName"])]:
+                with self.assertRaises(ValueError):
+                    pub.advances(before, code, name)
+
+    def test_only_the_bounded_files_of_the_exact_run_are_unpacked(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            z = work / "bundle"
+            with zipfile.ZipFile(z, "w") as f:
+                for name in pub.LIMITS:
+                    f.writestr(name, SHA + "\n" if name == "REVISION" else "fixture")
+            expected = "sha256:" + hashlib.sha256(z.read_bytes()).hexdigest()
+            pub.unpack(z, work, expected, SHA)
+            with self.assertRaises(ValueError):
+                pub.unpack(z, work, expected, "e" * 40)
+            with self.assertRaises(ValueError):
+                pub.unpack(z, work, "sha256:" + "a" * 64, SHA)
+            with zipfile.ZipFile(z, "a") as f:
+                f.writestr("../unexpected", "extra")
+            with self.assertRaises(ValueError):
+                pub.unpack(z, work, "sha256:" + pub.digest(z), SHA)
+
+    def test_retry_is_append_only_and_channel_follows_digest_check(self):
+        with tempfile.TemporaryDirectory() as temp:
+            names = ["ID-Launchpad-0.7.0.apk", "web.tar.gz", "SHA256SUMS", "latest.json"]
+            files = [Path(temp) / n for n in names]
+            for f in files:
+                f.write_text(f.name)
+            # Oracle: no clobber of numbered assets, no pointer after a failed verification.
+            info = dict(assets=[], prerelease=False, draft=False)
+            self.assertEqual(pub.missing_assets(info, files), list(map(str, files)))
+            for i, f in enumerate(files):
+                info["assets"].append(dict(name=f.name, size=f.stat().st_size,
+                                           digest="sha256:" + pub.digest(f)))
+                self.assertEqual(pub.missing_assets(info, files), list(map(str, files[i + 1:])))
+            info["assets"][0]["digest"] = "sha256:" + "0" * 64
+            with patch.object(pub, "api", return_value=info), patch.object(pub, "check_tag"), \
+                    patch.object(pub, "release") as release:
+                with self.assertRaises(ValueError):
+                    pub.publish(files, "0.7.0", SHA, 123)
+                release.assert_not_called()
+
+    def test_interrupted_publish_recovers_only_with_verified_previous_version(self):
+        # Oracle: losing the pointer cannot turn a rollback into a fresh install.
+        value = dict(schema=1, package=pub.PACKAGE, versionCode=8, versionName="0.8.0", commit=SHA)
+        raw = json.dumps(value).encode()
+        assets = []
+        info = dict(draft=False, prerelease=False, assets=assets)
+        with self.assertRaises(ValueError):
+            pub.read_channel(info)
+        assets.append(dict(name="previous.json", size=len(raw), id=1,
+                           digest="sha256:" + hashlib.sha256(raw).hexdigest()))
+        with patch.object(pub.subprocess, "check_output", return_value=raw):
+            current = pub.read_channel(info)
+            self.assertEqual(value, current)
+            self.assertFalse(pub.advances(current, 7, "0.7.0"))
+            self.assertTrue(pub.advances(current, 9, "0.9.0"))
+        with patch.object(pub.subprocess, "check_output", return_value=b"bad"):
+            with self.assertRaises(ValueError):
+                pub.read_channel(info)
+
+    def test_automatic_and_explicit_release_planning(self):
+        # Run the real gate against a fake HTTP response. The current version
+        # will change, so derive the expected tag from the checked-in file.
+        props = dict(line.split("=") for line in (HERE / "release.properties").read_text().splitlines())
+        tag = "refs/tags/id-launchpad-v" + props["versionName"]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            curl = root / "curl"
+            curl.write_text('#!/bin/bash\nwhile [[ $1 != -o ]];do shift;done\n'
+                            'printf "%s" "$BODY" >"$2"\necho "$STATUS"\n')
+            curl.chmod(0o755)
+            output = root / "output"
+
+            def plan(status, body, ref="refs/heads/main", event="push"):
+                output.write_text("")
+                env = dict(os.environ, PATH=temp + ":" + os.environ["PATH"], GITHUB_OUTPUT=str(output),
+                           GITHUB_EVENT_NAME=event, GITHUB_REF=ref, GITHUB_REPOSITORY=pub.REPO,
+                           STATUS=str(status), BODY=json.dumps(body))
+                p = subprocess.run(["bash", HERE / "release-plan.sh"], env=env, capture_output=True)
+                return (p.returncode == 0, output.read_text().strip())
+
+            current = dict(schema=1, package=pub.PACKAGE, versionCode=int(props["versionCode"]),
+                           versionName=props["versionName"])
+            self.assertEqual(plan(404, {}), (True, "android=true"))
+            self.assertEqual(plan(200, current), (True, "android=false"))
+            self.assertEqual(plan(200, dict(current, versionCode=1), tag, "release"), (True, "android=true"))
+            self.assertEqual(plan(200, current, tag + "x", "release"), (False, ""))
+            self.assertEqual(plan(404, {}, "refs/heads/dev", "workflow_dispatch"), (True, "android=false"))
+            self.assertEqual(plan(503, {}), (False, ""))
+            self.assertEqual(plan(200, {}), (False, ""))

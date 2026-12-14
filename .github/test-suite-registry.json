@@ -1074,7 +1074,7 @@
       "invocation": "bash .github/scripts/id-bench-compare.test.sh",
       "venue": {
         "workflow": ".github/workflows/id-bench.yml",
-        "job_step": "Test the compare script",
+        "job_step": "Test benchmark reporting scripts",
         "state": "active",
         "dispatchable": true
       },
@@ -1082,6 +1082,20 @@
       "phase3_issue": 6187,
       "related_issues": [1619, 17876],
       "notes": "Truthed by #17876: the id-bench workflow is active (Actions API, 2026-11-30) and its scheduled runs on main conclude success (run 46503580383, 2026-11-30T20:12:27Z; also 46282830061 on 2026-11-29), while this entry still read uncovered-in-fact / disabled_manually from the 2026-11-05 audit. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.bench.pipeline-failure",
+      "paths": [".github/scripts/id-bench-pipeline.test.sh"],
+      "invocation": "bash .github/scripts/id-bench-pipeline.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-bench.yml",
+        "job_step": "Test benchmark reporting scripts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25515],
+      "notes": "Runs a failing benchmark command through the workflow's explicit bash pipeline with a successful tee, then verifies the failed-run warning path is selected."
     },
     {
       "id": "id.planted-bug.preflight",

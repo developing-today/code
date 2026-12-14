@@ -1,0 +1,80 @@
+package today.developing.id.launchpad;
+
+import android.app.Activity;
+import android.view.View;
+import android.widget.Button;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Activity-owned view of the WebView identity. A cookie alone cannot prove a live session. */
+final class AccountBadge {
+    private final Activity host;
+    private final Button button;
+    private final View google;
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private AppSession current = AppSession.CHECKING;
+    private boolean resumed;
+    private int generation;
+    private String pending;
+
+    AccountBadge(Activity host, Button button, View google) {
+        this.host = host;
+        this.button = button;
+        this.google = google;
+    }
+
+    String description() { return current.description; }
+
+    void resume() {
+        resumed = true;
+        refresh();
+    }
+
+    void pause() {
+        resumed = false;
+        pending = null;
+        ++generation;
+    }
+
+    private String cookie() {
+        try { return GoogleSignIn.session(); }
+        catch (RuntimeException missingWebView) { return null; }
+    }
+
+    void refresh() {
+        if (!resumed) return;
+        String cookie = cookie();
+        if (cookie != null && cookie.equals(pending)) return;
+        int request = ++generation;
+        pending = null;
+        if (cookie == null || cookie.isEmpty()) {
+            show(cookie == null ? AppSession.UNVERIFIED : AppSession.GUEST);
+            return;
+        }
+        pending = cookie;
+        show(AppSession.CHECKING);
+        io.execute(() -> {
+            AppSession result = AppSession.check(cookie);
+            host.runOnUiThread(() -> {
+                if (request != generation || host.isFinishing() || host.isDestroyed()) return;
+                pending = null;
+                if (!cookie.equals(cookie())) refresh();
+                else show(result);
+            });
+        });
+    }
+
+    private void show(AppSession session) {
+        current = session;
+        button.setText(session.label);
+        button.setContentDescription(session.description + " Open app account");
+        if (google != null) google.setVisibility(session.signedIn || session == AppSession.CHECKING
+                ? View.GONE : View.VISIBLE);
+    }
+
+    void close() {
+        pause();
+        io.shutdownNow();
+    }
+}

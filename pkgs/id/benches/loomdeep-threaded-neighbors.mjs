@@ -18,7 +18,7 @@ const actor = id => "u-" + id.toString(16).padStart(64, "0");
 if (isMainThread) {
   if (process.argv.length !== 2) throw new Error("usage: node benches/loomdeep-threaded-neighbors.mjs");
   for (const days of [63, 64, 65]) await runBoundary(days);
-  await runProgressComparison();
+  for (const due of [129, 35 * 24 * 12]) await runProgressComparison(due);
 } else {
   runWorker();
 }
@@ -156,10 +156,11 @@ async function runBoundary(days) {
   }
 }
 
-async function runProgressComparison() {
+async function runProgressComparison(days) {
   // Same world ID, clock and members, but independent stores. Revision
   // tokens may differ; compare visible game state and actual upsert counts.
-  const days = 129;
+  const daysPerPass = 64; // 16,384 hall-days at 256 halls.
+  const passes = Math.ceil(days / daysPerPass);
   const legacy = openWorker(17);
   const compact = openWorker(17);
   try {
@@ -173,10 +174,16 @@ async function runProgressComparison() {
     let compactBytes = 0;
     let finalLegacy;
     let finalCompact;
-    for (const [index, behind] of [65, 1, 0].entries()) {
+    let progressPasses = 0;
+    let viewerFallbacks = 0;
+    // Only the long case loses one reply and changes the resolved viewer.
+    const dropAt = days === 129 ? -10 : 79;
+    for (let index = 0; index < passes; index++) {
+      const behind = Math.max(0, days - (index + 1) * daysPerPass);
+      const viewer = index === dropAt + 1 ? owners - 1 : owners;
       const [full, reduced] = await Promise.all([
         legacy.call({ op: "play", seat: owners, transport: "fetch" }),
-        compact.call({ op: "play", seat: owners, tag: compactTag, progress: true, transport: "fetch" }),
+        compact.call({ op: "play", seat: viewer, tag: compactTag, progress: true, transport: "fetch" }),
       ]);
       assert.equal(full.status, 200);
       assert.equal(full.frame.day, days - behind);
@@ -185,12 +192,22 @@ async function runProgressComparison() {
       assert.equal(reduced.writes, full.writes);
       legacyBytes += full.bytes;
       compactBytes += reduced.bytes;
-      if (behind) {
+      if (behind && (index === dropAt + 1 || index === dropAt + 2)) {
+        assert.equal(reduced.status, 200);
+        assert.equal(reduced.frame.me, viewer);
+        assert.equal(reduced.frame.day, full.frame.day);
+        assert.equal(reduced.frame.behind, behind);
+        assert.notEqual(reduced.tag, compactTag);
+        assert.ok(reduced.tag.endsWith("-" + viewer + '"'));
+        compactTag = reduced.tag;
+        viewerFallbacks++;
+      } else if (behind) {
         assert.equal(reduced.status, 202);
         assert.deepEqual(Object.keys(reduced.frame).sort(), ["behind", "nextTag"]);
         assert.equal(reduced.frame.behind, behind);
         assert.notEqual(reduced.frame.nextTag, compactTag);
-        compactTag = reduced.frame.nextTag;
+        if (index !== dropAt) compactTag = reduced.frame.nextTag;
+        progressPasses++;
       } else {
         assert.equal(reduced.status, 200);
         assert.deepEqual(reduced.frame, full.frame);
@@ -198,6 +215,8 @@ async function runProgressComparison() {
         finalCompact = reduced.frame;
       }
     }
+    assert.equal(viewerFallbacks, days === 129 ? 0 : 2);
+    assert.equal(progressPasses + viewerFallbacks, passes - 1);
     assert.ok(compactBytes < legacyBytes, "progress must send fewer response bytes");
     const next = (room, frame) => room.call({
       op: "play", seat: owners, transport: "fetch", order: { command: "go 120 102", version: frame.version },
@@ -208,11 +227,11 @@ async function runProgressComparison() {
     assert.deepEqual(legacyOrder.frame, compactOrder.frame);
     assert.equal(compactOrder.frame.me, owners);
     assert.equal(compactOrder.frame.version, finalCompact.version + finalCompact.capacity);
-    assert.equal(legacyOrder.writes, owners + 4);
+    assert.equal(legacyOrder.writes, owners + passes + 1);
     assert.equal(compactOrder.writes, legacyOrder.writes);
     console.log("THREADED_PROGRESS_BYTES_OK", JSON.stringify({
       days, owners, transport: "fetch", legacyBytes, compactBytes, savedBytes: legacyBytes - compactBytes,
-      progressPasses: 2, fullPassesWithoutProgress: 3, equalFinalView: true,
+      progressPasses, viewerFallbacks, fullPassesWithoutProgress: passes, equalFinalView: true,
       acceptedSeat: compactOrder.frame.me, writesAfterSetup: compactOrder.writes - owners,
     }));
   } finally {
@@ -301,7 +320,7 @@ function runWorker() {
             ? await playThroughFetch(request)
             : host.play(actor(request.seat), request.order ?? null, now, request.tag, request.progress);
           const body = await response.text();
-          result = { status: response.status, writes, bytes: Buffer.byteLength(body) };
+          result = { status: response.status, writes, bytes: Buffer.byteLength(body), tag: response.headers.get("ETag") };
           if (request.drop) {
             const frame = JSON.parse(body);
             assert.equal(frame.day, request.expectedDay);

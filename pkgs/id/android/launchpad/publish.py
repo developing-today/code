@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Usage: publish.py (no arguments). Installed on the trusted Fleet signer.
+
+Only consumes successful Deploy runs in developing-today/code. Never checks
+out, imports or executes anything from a workflow artifact or a release tag.
+"""
+
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+REPO = "developing-today/code"
+WORKFLOW = ".github/workflows/id-explorer-deploy.yml"
+ARTIFACT = "id-launchpad-android-input"
+CHANNEL = "id-launchpad-android"
+PACKAGE = "today.developing.id.launchpad"
+PROPERTIES = "pkgs/id/android/launchpad/release.properties"
+SIGNER = Path(__file__).resolve().with_name("sign-apk.sh")
+VERSION = r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}"
+SHA = r"[0-9a-f]{40}"
+LIMITS = {"REVISION": 41, "release-unsigned.apk": 128 << 20, "id-launchpad-web.tar.gz": 256 << 20}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def api(path, *, optional=False):
+    result = subprocess.run(
+        ["gh", "api", f"repos/{REPO}/{path}"], stdout=subprocess.PIPE, check=False
+    )
+    if result.returncode and optional and json.loads(result.stdout).get("status") == "404":
+        return None
+    result.check_returncode()
+    return json.loads(result.stdout)
+
+
+def release(*args):
+    subprocess.run(["gh", "release", *args, "--repo", REPO], check=True)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def trusted(run, artifact):
+    origin = artifact["workflow_run"]
+    return (
+        run["path"] == WORKFLOW
+        and run["status"] == "completed"
+        and run["conclusion"] == "success"
+        and run["repository"]["full_name"] == REPO
+        and run["head_repository"]["full_name"] == REPO
+        and run["id"] == origin["id"]
+        and run["head_sha"] == origin["head_sha"]
+        and re.fullmatch(SHA, run["head_sha"])
+        and artifact["name"] == ARTIFACT
+        and not artifact["expired"]
+        and 0 < artifact["size_in_bytes"] <= sum(LIMITS.values()) + 65536
+        and (
+            (run["event"] in ("push", "workflow_dispatch") and run["head_branch"] == "main")
+            or run["event"] == "release"
+        )
+    )
+
+
+def version_at(sha):
+    data = api(f"contents/{PROPERTIES}?ref={sha}")
+    props = base64.b64decode(data["content"]).decode("ascii")
+    match = re.fullmatch(r"versionCode=([1-9][0-9]{0,9})\nversionName=(" + VERSION + r")\n?", props)
+    require(match and int(match[1]) <= 2100000000, "Invalid release.properties")
+    return int(match[1]), match[2]
+
+
+def unpack(path, out, expected, sha):
+    require("sha256:" + digest(path) == expected, "GitHub artifact digest mismatch")
+    with zipfile.ZipFile(path) as z:
+        require(sorted(z.namelist()) == sorted(LIMITS), "Unexpected release inputs")
+        for name, bound in LIMITS.items():
+            require(0 < z.getinfo(name).file_size <= bound, "Bad input size")
+            (out / name).write_bytes(z.read(name))
+    require((out / "REVISION").read_text() == sha + "\n", "Wrong workflow revision")
+
+
+def read_channel(info):
+    if not info:
+        return None
+    require(not info["draft"] and not info["prerelease"], "Unexpected channel type")
+    meta = next((a for a in info["assets"] if a["name"] == "latest.json"), None)
+    if not meta:
+        # An interrupted clobber can remove latest.json. Never treat a missing
+        # pointer as permission to forget the last verified Android version.
+        meta = next((a for a in info["assets"] if a["name"] == "previous.json"), None)
+    require(meta and 0 < meta["size"] <= 4096, "Incomplete update channel")
+    raw = subprocess.check_output([
+        "gh", "api", "-H", "Accept: application/octet-stream",
+        f"repos/{REPO}/releases/assets/{meta['id']}",
+    ])
+    require("sha256:" + hashlib.sha256(raw).hexdigest() == meta["digest"], "Bad channel digest")
+    value = json.loads(raw)
+    require(
+        value["schema"] == 1 and value["package"] == PACKAGE
+        and type(value["versionCode"]) is int and 0 < value["versionCode"] <= 2100000000
+        and re.fullmatch(VERSION, value["versionName"])
+        and re.fullmatch(SHA, value["commit"]),
+        "Invalid channel",
+    )
+    return value
+
+
+def advances(before, code, name):
+    if before is None:
+        return True
+    if before["versionCode"] > code:
+        return False
+    if before["versionCode"] == code:
+        require(before["versionName"] == name, "Android version code reused")
+        return False
+    require(tuple(map(int, name.split("."))) > tuple(map(int, before["versionName"].split("."))),
+            "Release version must increase")
+    return True
+
+
+def prepare(work, code, name, sha):
+    unsigned = work / "release-unsigned.apk"
+    aapt = Path(os.environ["ANDROID_BUILD_TOOLS"]) / "aapt"
+    line = subprocess.check_output([aapt, "dump", "badging", unsigned], text=True).splitlines()[0]
+    require(line.startswith(f"package: name='{PACKAGE}' versionCode='{code}' versionName='{name}' "),
+            "APK does not match release.properties")
+    signed = work / f"ID-Launchpad-{name}.apk"
+    subprocess.run(["bash", SIGNER, "release", unsigned, signed], check=True)
+    size = signed.stat().st_size
+    require(0 < size <= LIMITS["release-unsigned.apk"], "Signed APK size out of range")
+    web = (work / "id-launchpad-web.tar.gz").rename(work / f"ID-Launchpad-web-{name}.tar.gz")
+    meta = work / "latest.json"
+    meta.write_text(json.dumps({
+        "schema": 1, "package": PACKAGE, "versionCode": code, "versionName": name,
+        "commit": sha, "sha256": digest(signed), "size": size,
+    }, indent=2) + "\n")
+    checks = work / "SHA256SUMS"
+    checks.write_text("".join(f"{digest(p)}  {p.name}\n" for p in [signed, web, meta]))
+    return [signed, web, checks, meta]
+
+
+def missing_assets(info, files):
+    """Retry partial uploads. Versioned releases are strictly append-only."""
+    assets = {a["name"]: a for a in info["assets"]}
+    require(not info["draft"] and not info["prerelease"], "Only stable releases are supported")
+    require(not any(n.endswith(".apk") and n != files[0].name for n in assets), "Extra APK in release")
+    for p in files:
+        if p.name in assets:
+            a = assets[p.name]
+            require(a["digest"] == "sha256:" + digest(p) and a["size"] == p.stat().st_size,
+                    f"Refusing to replace {p.name}")
+    return [str(p) for p in files if p.name not in assets]
+
+
+def check_tag(tag, sha):
+    require(api(f"commits/{tag}")["sha"] == sha, "Version tag points at a different commit")
+
+
+def publish(files, name, sha, run):
+    tag = "id-launchpad-v" + name
+    title = "ID Launchpad " + name
+    url = f"https://github.com/{REPO}/releases/download/{tag}/{files[0].name}"
+    notes = (f"[Install ID Launchpad {name} for Android]({url})\n\n"
+             f"[Launch in a browser](https://id-launchpad.developing-today.workers.dev/) · "
+             f"[Build and Worker deployments](https://github.com/{REPO}/actions/runs/{run})")
+    info = api(f"releases/tags/{tag}", optional=True)
+    if info:
+        check_tag(tag, sha)
+        pending = missing_assets(info, files)
+        if pending:
+            release("upload", tag, *pending)
+    else:
+        if api(f"git/ref/tags/{tag}", optional=True):
+            check_tag(tag, sha)
+        release("create", tag, "--target", sha, "--latest=false", "--title", title,
+                "--notes", notes, *map(str, files))
+    check_tag(tag, sha)
+    require(not missing_assets(api(f"releases/tags/{tag}"), files), "Incomplete GitHub release")
+    meta = files[-1]
+    value = json.loads(meta.read_text())
+    channel = api(f"releases/tags/{CHANNEL}", optional=True)
+    if channel:
+        current = read_channel(channel)
+        if not advances(current, value["versionCode"], name):
+            return
+        if any(a["name"] == "latest.json" for a in channel["assets"]):
+            previous = meta.with_name("previous.json")
+            previous.write_text(json.dumps(current) + "\n")
+            release("upload", CHANNEL, str(previous), "--clobber")
+        release("edit", CHANNEL, "--notes", notes, "--latest=false")
+        release("upload", CHANNEL, str(meta), "--clobber")
+    else:
+        release("create", CHANNEL, "--target", sha, "--latest=false", "--title",
+                "ID Launchpad Android updates", "--notes", notes, str(meta))
+    require(read_channel(api(f"releases/tags/{CHANNEL}")) == value, "Channel verification failed")
+    print(f"Published and verified {url}")
+
+
+def main():
+    if len(sys.argv) != 1:
+        sys.exit("Usage: publish.py")
+    state = Path.home() / ".local/state/id-launchpad"
+    state.mkdir(parents=True, exist_ok=True)
+    last = state / "published"
+    done = set(last.read_text().split()) if last.exists() else set()
+    artifacts = api(f"actions/artifacts?name={ARTIFACT}&per_page=20")["artifacts"]
+    # A rerun of an older commit can finish after the next version. Record
+    # individual receipts so a late older build cannot hide a pending update.
+    done.intersection_update(str(a["id"]) for a in artifacts)
+    for item in sorted(artifacts, key=lambda a: a["id"], reverse=True):
+        if str(item["id"]) in done or item["expired"]:
+            continue
+        run = api(f"actions/runs/{item['workflow_run']['id']}")
+        if not trusted(run, item):
+            continue
+        sha = run["head_sha"]
+        require(api(f"compare/{sha}...main?per_page=1")["status"] in ("ahead", "identical"),
+                "Run is not on main")
+        code, name = version_at(sha)
+        if run["event"] == "release":
+            check_tag("id-launchpad-v" + name, sha)
+        before = read_channel(api(f"releases/tags/{CHANNEL}", optional=True))
+        if advances(before, code, name):
+            if before:
+                require(api(f"compare/{before['commit']}...{sha}?per_page=1")["status"] == "ahead",
+                        "Refusing an older or unrelated build")
+            with tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                path = work / "input.zip"
+                with path.open("wb") as f:
+                    subprocess.run(["gh", "api", f"repos/{REPO}/actions/artifacts/{item['id']}/zip"],
+                                   check=True, stdout=f)
+                unpack(path, work, item["digest"], sha)
+                files = prepare(work, code, name, sha)
+                publish(files, name, sha, run["id"])
+        tmp = last.with_suffix(".tmp")
+        done.add(str(item["id"]))
+        tmp.write_text("\n".join(sorted(done)) + "\n")
+        tmp.replace(last)
+        break
+
+
+if __name__ == "__main__":
+    main()

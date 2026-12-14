@@ -22,7 +22,7 @@ test("Private app backups match the catalog, valid town slots and world bounds",
 test("Private app backups never accept arbitrary keys, parties, credentials or nested owner scopes", () => {
   // Oracle: even a valid key cannot match via a substring or implicit conversion.
   for (const key of [
-    "id.skins.v1.pacifism/pilot", "id.sprite-studio.packs.v1", "id.signal-loom.best.v1",
+    "id.skins.v1.pacifism/pilot", "id.pacifism.settings.v1", "id.sprite-studio.packs.v1", "id.signal-loom.best.v1",
     "id.crew.v1", "id.tables.workspace.v1", "id.sky-courier.v1", "id.reach.v1", "id.reach.sprint.v1",
     "aurora.lastRescue.v1", "aurora.wake.v1", "id.live.personal.v1.driftline", "id-midway/players/v1",
     "id.loomdeep.lantern.LT1", "id.loomdeep.lantern.livery", "id.loomdeep.hollow.selected",

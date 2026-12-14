@@ -253,6 +253,44 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(report["defects"][0]["entry"], 1)
         self.assertEqual(report["exit_code"], 1)
 
+    def test_unhashable_change_references_are_reported_without_losing_valid_sibling(
+        self,
+    ):
+        # Oracle: malformed reference values become entry-specific defects,
+        # while a valid sibling still matches its ledger event.
+        malformed_pr_list = change(pr=[])
+        malformed_pr_object = change(pr={"invalid": "value"})
+        malformed_sha_list = change(sha=["invalid"])
+        malformed_sha_object = change(sha={"invalid": "value"})
+        valid = change(pr=13838)
+        write(
+            self.changes,
+            json.dumps(
+                changes_doc(
+                    [
+                        malformed_pr_list,
+                        malformed_pr_object,
+                        malformed_sha_list,
+                        malformed_sha_object,
+                        valid,
+                    ]
+                )
+            ),
+        )
+        write(self.ledger, json.dumps(event("PR #13838")) + "\n")
+
+        report = self.run_check()
+
+        self.assertEqual(report["total_changes"], 5)
+        self.assertEqual(report["matched"], 1)
+        self.assertEqual(report["matches"][0]["change"], valid)
+        self.assertEqual(report["unmatched"], [])
+        self.assertEqual(
+            [(defect["entry"], defect["field"]) for defect in report["defects"]],
+            [(1, "pr"), (2, "pr"), (3, "sha"), (4, "sha")],
+        )
+        self.assertEqual(report["exit_code"], 1)
+
     def test_duplicate_events_match_once(self):
         write(self.changes, json.dumps(changes_doc([change(pr=13838)])))
         write(
@@ -322,6 +360,23 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(report["ledger"]["missing"])
         self.assertEqual(report["matched"], 0)
         self.assertEqual(len(report["unmatched"]), 2)
+        self.assertEqual(report["exit_code"], 1)
+
+    def test_missing_ledger_keeps_malformed_references_out_of_unmatched_changes(self):
+        # Oracle: malformed change records stay defects when the ledger is absent,
+        # while valid records remain visible as unmatched.
+        malformed = change(pr=[])
+        valid = change(pr=13838)
+        write(self.changes, json.dumps(changes_doc([malformed, valid])))
+
+        report = self.run_check()
+
+        self.assertTrue(report["ledger"]["missing"])
+        self.assertEqual(report["unmatched"], [valid])
+        self.assertEqual(
+            [(defect["entry"], defect["field"]) for defect in report["defects"]],
+            [(1, "pr")],
+        )
         self.assertEqual(report["exit_code"], 1)
 
     def test_event_for_pr_outside_window_is_noted_not_a_defect(self):
