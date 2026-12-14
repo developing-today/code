@@ -5674,6 +5674,7 @@ dependencies = [
 name = "id-native-shell"
 version = "0.1.0"
 dependencies = [
+ "accesskit",
  "anyhow",
  "bevy",
  "id",

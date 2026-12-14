@@ -27,6 +27,8 @@
 
 use std::collections::BTreeMap;
 
+use accesskit::{Node as SemanticNode, Role};
+use bevy::a11y::AccessibilityNode;
 use bevy::asset::{Assets, Handle};
 use bevy::prelude::{
     App, Children, Color, Commands, Component, Entity, Plugin, PositionType, Query, Res, Resource,
@@ -378,7 +380,15 @@ fn spawn_root(
     mut commands: Commands<'_, '_>,
     directory_layout: Option<Res<'_, crate::directory::DirectoryPanelLayout>>,
 ) {
-    commands.spawn((ScreenRoot, screen_root_node(directory_layout.is_some())));
+    // Bevy's window adapter follows the child entity order of a
+    // semantic parent, so screen rows are read in visual order.
+    let mut semantics = SemanticNode::new(Role::Group);
+    semantics.set_label("World view");
+    commands.spawn((
+        ScreenRoot,
+        screen_root_node(directory_layout.is_some()),
+        AccessibilityNode::from(semantics),
+    ));
 }
 
 /// Reconcile the displayed rows when the view sequence or form changes.
@@ -390,7 +400,7 @@ fn rebuild_rows(
     mut last_sequence: bevy::prelude::Local<'_, Option<u64>>,
     mut last_form: bevy::prelude::Local<'_, Option<String>>,
     roots: Query<'_, '_, Entity, With<ScreenRoot>>,
-    rows: Query<'_, '_, (Entity, &ScreenRow, Option<&Children>)>,
+    rows: Query<'_, '_, (Entity, &ScreenRow, Option<&Children>, &AccessibilityNode)>,
     mut commands: Commands<'_, '_>,
 ) {
     let sequence = presented.0.as_ref().map(|view| view.sequence);
@@ -403,19 +413,19 @@ fn rebuild_rows(
     *last_form = form_id;
 
     let (Ok(root), Some(view)) = (roots.single(), presented.0.as_ref()) else {
-        for (entity, _, _) in &rows {
+        for (entity, _, _, _) in &rows {
             commands.entity(entity).despawn();
         }
         return;
     };
     let mut previous = BTreeMap::new();
-    for (entity, row, children) in &rows {
+    for (entity, row, children, semantics) in &rows {
         // A different form is a new semantic surface, not the same
         // numbered rows with different text.
         if form_changed {
             commands.entity(entity).despawn();
         } else {
-            previous.insert(row.index, (entity, row, children));
+            previous.insert(row.index, (entity, row, children, semantics));
         }
     }
     // #8938: a trusted form renders its widgets; anything else renders
@@ -426,15 +436,17 @@ fn rebuild_rows(
         _ => ScreenGrid::from_view(view),
     };
     for (index, row) in grid.rows.into_iter().enumerate() {
-        let entity = match previous.remove(&index) {
-            Some((_, old, _)) if old.cells == row => continue,
-            Some((entity, _, children)) => {
+        let label = row.iter().map(|cell| cell.symbol.as_str()).collect::<String>();
+        let label = label.trim_end();
+        let (entity, semantics_changed) = match previous.remove(&index) {
+            Some((_, old, _, _)) if old.cells == row => continue,
+            Some((entity, _, children, semantics)) => {
                 if let Some(children) = children {
                     for child in &**children {
                         commands.entity(*child).despawn();
                     }
                 }
-                entity
+                (entity, semantics.value() != Some(label))
             }
             None => {
                 let entity = commands
@@ -446,9 +458,14 @@ fn rebuild_rows(
                     ))
                     .id();
                 commands.entity(root).add_child(entity);
-                entity
+                (entity, true)
             }
         };
+        if semantics_changed {
+            let mut semantics = SemanticNode::new(Role::Label);
+            semantics.set_value(label.to_owned());
+            commands.entity(entity).insert(AccessibilityNode::from(semantics));
+        }
         commands.entity(entity).with_children(|parent| {
             for (text, fg, _bg, bold) in ScreenGrid::row_runs(&row) {
                 let font = if bold {
@@ -466,7 +483,7 @@ fn rebuild_rows(
         });
         commands.entity(entity).insert(ScreenRow { index, cells: row });
     }
-    for (entity, _, _) in previous.into_values() {
+    for (entity, _, _, _) in previous.into_values() {
         commands.entity(entity).despawn();
     }
 }
@@ -680,6 +697,45 @@ mod tests {
         let returned = present(4, "one\ntwo");
         assert_eq!(returned[0], first[0]);
         assert_ne!(returned[1].1, changed[1].1, "removed row is not resurrected");
+    }
+
+    #[test]
+    fn accessibility_rows_keep_order_and_exact_text_without_style_duplicates() {
+        fn view(sequence: u64, data: &str) -> SessionView {
+            SessionView { sequence, data: data.to_owned(), surface: None }
+        }
+
+        fn semantics(world: &mut World) -> Vec<(Entity, String)> {
+            let mut roots = world.query_filtered::<(&AccessibilityNode, &Children), With<ScreenRoot>>();
+            let (root, children) = roots.single(world).unwrap();
+            assert_eq!(root.role(), Role::Group);
+            assert_eq!(root.label(), Some("World view"));
+            (&**children)
+                .iter()
+                .map(|entity| {
+                    let node = world.get::<AccessibilityNode>(*entity).unwrap();
+                    assert_eq!(node.role(), Role::Label);
+                    (*entity, node.value().unwrap_or_default().to_owned())
+                })
+                .collect()
+        }
+
+        let mut app = headless_app();
+        present_in_world(app.world_mut(), view(1, "alpha beta  \nsecond"));
+        app.update();
+        let original = semantics(app.world_mut());
+        assert_eq!(original.iter().map(|row| row.1.as_str()).collect::<Vec<_>>(), ["alpha beta", "second"]);
+
+        present_in_world(app.world_mut(), view(2, "alpha beta  \nupdated\nthird"));
+        app.update();
+        let revised = semantics(app.world_mut());
+        assert_eq!(revised[0], original[0]);
+        assert_eq!(revised[1], (original[1].0, "updated".to_owned()));
+        assert_eq!(revised[2].1, "third");
+
+        present_in_world(app.world_mut(), view(3, "alpha beta"));
+        app.update();
+        assert_eq!(semantics(app.world_mut()), vec![original[0].clone()]);
     }
 
     #[test]
