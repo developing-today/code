@@ -71,6 +71,7 @@ pub mod authorization_details;
 pub mod avro_lint;
 pub mod binary_heap_queue;
 pub mod bson_framing_guard;
+pub mod buildhasher_dos_lint;
 pub mod buffercache_lint;
 
 pub mod cargo_manifest_lint;
