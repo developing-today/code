@@ -248,9 +248,10 @@ storage from the online edition.
 
 ### Browsing and publishing
 
-Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
-from **App store** in Explorer. Search by title, namespace, capability or
-alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
+Open [Launchpad](https://id-launchpad.developing-today.workers.dev/try/store/)
+to browse without signing in. If you already use the Access-protected
+Explorer, its **App store** opens a separate catalog. Search by title,
+namespace, capability or alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
 in this store. They are private to the account. A browser-only save from an
 earlier version stays local until you choose **Sync this save**. Guest saves
 stay separate. The library follows the publisher's listing even if a default
