@@ -45,6 +45,17 @@ Two separate GitHub-hosted jobs ran the [same instrumented commit](https://githu
 
 In these six passes, 1,800 of 1,834 misses were already late before send. That does not identify the cause: the sequential driver can inherit delays from past acknowledgments, receiver work, or host scheduling. Separate the open-loop clock from submission and observe queue wait, acknowledgment, and drain on the same event timeline before diagnosing the actor. Keep the 256-seat cap; these are not network or production capacity measurements.
 
+### Independent slot clock
+
+A [paired test](https://github.com/developing-today/code/pull/25391) compared the existing sequential driver with a dedicated slot clock and a bounded queue. Both modes used 128 seats and 512 offered inputs/s. Each pass recovered all 5,120 inputs and verified 655,360 deliveries.
+
+| Exact-head Fleet pair | Sequential misses | Independent misses | Slot-to-last-receiver p99, sequential / independent |
+| --- | ---: | ---: | ---: |
+| [First](https://github.com/dezren39/fleet/actions/runs/49208180213/job/151381435674) | 446 | 19 | 379.549 / 1.038 ms |
+| [Repeat](https://github.com/dezren39/fleet/actions/runs/49210378541/job/151388497343) | 0 | 0 | 0.945 / 0.983 ms |
+
+In the first independent pass, 17 misses arose before submission, despite no offer being late at the independent clock; two more were late at acknowledgment. In the repeat neither mode missed a deadline. The new instrument can separate clock drift from time waiting to submit, but the apparent improvement did not repeat. Compare both modes again with alternating run order and recorded runner contention, without raising the seat cap.
+
 ### Continuing cross-host work
 
 | Order | User task | Evidence and next decision |

@@ -136,6 +136,17 @@ async function exercise() {
   await page.tap(".shelf-four");
   assert.equal(await page.locator(".shelf-card:visible").count(),12);
   await page.tap(".shelf-four");
+  await page.fill(".shelf-search","slipstream sleds");
+  assert.equal(await page.locator('.shelf-card:visible[data-game="slipstream-sleds"]').count(),1);
+  await page.tap('.shelf-card[data-game="slipstream-sleds"]');
+  await page.waitForSelector('body[data-state="ready"][data-midway="slipstream-sleds"]');
+  assert.deepEqual(requests,[base+"apps/slipstream-sleds-web.wasm"]);
+  await page.tap('#keys [data-key="a"]');
+  await page.tap("#save");
+  await page.tap('#keys [data-key="k"]');
+  await page.tap("#resume");
+  assert.equal((await records()).round,0);
+  requests.length=0;
   await page.tap('.shelf-tabs [data-family="boards"]');
   await page.tap(".shelf-duo");
   assert.ok(await page.locator(".shelf-card:visible").count()>=4);
@@ -832,6 +843,7 @@ async function exercise() {
     ["basalt-borough",["stair-01","step","down","stair-12","step","down","right"],
       r=>r.worker.depth===2 && r.worker.slot===1 && r.basalt_available===0 && r.clock===2],
     ["cells",["step"],r=>r.generation===1],
+    ["slipstream-sleds",["a","k","a","k","a","k","a","l"],r=>r.round===4 && r.distance_p1===4 && r.distance_p2===5],
     // A loose stitch expires on tick five. Restarting must clear the fallen state.
     ["cloud-cobbler",["stitch","wait","wait","wait","east"],r=>r.tick===5 && r.phase==="fallen"],
     ["cloud-cobbler",["east","reset","stitch","east","east","east"],r=>r.tick===4 && r.player_x===5 && r.phase==="complete"],
@@ -843,6 +855,10 @@ async function exercise() {
     await open(id);
     for (const key of keys) await page.tap('[data-key="'+key+'"]');
     assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
+    if (id === "slipstream-sleds") {
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),id+" 360px viewport overflow");
+      assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.length===6 && nodes.every(n=>n.offsetHeight>=44)),id+" touch target size");
+    }
     console.log("Verified touch",id);
   }
   await open("cloud-cobbler");
