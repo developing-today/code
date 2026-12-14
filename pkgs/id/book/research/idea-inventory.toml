@@ -4082,12 +4082,12 @@ issues = [22347]
 [[idea]]
 id = "IDEA-0290"
 title = "Documents as a session frame pair for web/CLI parity"
-statement = "Represent documents as a session frame pair so web and CLI surfaces share one document model."
+statement = "The web panel and SSH shell share the session documents/document frames for bounded, read-only advertised text documents (#7678 and #14926). This is not a per-world document store or arbitrary filesystem access."
 area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["doc/2026-11-01T16-05-00Z_design_documents_session_frames/2026-11-01T16-05-00Z_design_documents_session_frames.md"]
 depends_on = "World session frames"
 unblocks = "Surface parity for documents and notes"
