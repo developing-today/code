@@ -126,6 +126,7 @@ pub mod storageclass_lint;
 pub mod traffic_distribution;
 pub mod upstream;
 pub mod uri_template_policy;
+pub mod uuid_v7;
 pub mod vap_lint;
 pub mod vecdeque_ring;
 pub mod verify;
