@@ -43,5 +43,5 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/stdio/build.sh
 ```
 
-The `id roc game` workflow watches this app directory; the commands above
-exercise all three advertised entrypoints.
+The nightly/manual `id roc game` workflow runs these checks; the commands
+above exercise all three advertised entrypoints.
