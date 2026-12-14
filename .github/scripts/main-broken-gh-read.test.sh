@@ -18,6 +18,7 @@ mkdir -p "$TMP/bin"
 cat >"$TMP/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
+printf '%s\n' "$*" >>"$FAKE_GH_INVOCATIONS"
 if [ "${1:-}" = issue ] && [ "${2:-}" = list ]; then
   printf '[]\n'
   exit 0
@@ -69,7 +70,8 @@ fail() {
 }
 
 reset() {
-  rm -f "$TMP/calls" "$TMP/sleeps"
+  rm -f "$TMP/calls" "$TMP/sleeps" "$TMP/invocations"
+  export FAKE_GH_INVOCATIONS="$TMP/invocations"
   export FAKE_GH_CALLS="$TMP/calls"
   export FAKE_GH_SLEEPS="$TMP/sleeps"
   export PATH="$TMP/bin:$PATH"
@@ -126,20 +128,37 @@ result="$(main_broken_gh_read issue list --repo developing-today/code)" ||
   fail "issue-list read should pass through"
 [ "$result" = '[]' ] || fail "issue-list response must be preserved"
 [ ! -f "$FAKE_GH_CALLS" ] || fail "list reads do not use the API retry fixture"
-set +e
-main_broken_gh_read issue edit 123 --repo developing-today/code --add-label test >/dev/null 2>"$TMP/write.err"
-status=$?
-set -e
-[ "$status" -eq 2 ] || fail "write command must be rejected by the read helper"
-[ ! -f "$FAKE_GH_CALLS" ] || fail "write command must be rejected before invoking gh"
-grep -Fq 'only gh api (GET), gh issue list, and gh pr list are read-only' "$TMP/write.err" ||
+# Oracle: every forbidden spelling returns usage status 2 and leaves the
+# invocation marker absent (the fake CLI records every invocation, not just API).
+assert_refused() {
+  reset
+  local status
+  set +e
+  main_broken_gh_read "$@" >/dev/null 2>"$TMP/refused.err"
+  status=$?
+  set -e
+  [ "$status" -eq 2 ] || fail "write spelling must be rejected: $*"
+  [ ! -f "$FAKE_GH_INVOCATIONS" ] || fail "write spelling invoked gh: $*"
+}
+assert_refused issue edit 123 --repo developing-today/code --add-label test
+grep -Fq 'only gh api (GET), gh issue list, and gh pr list are read-only' "$TMP/refused.err" ||
   fail "write rejection should explain the read-only contract"
-set +e
-main_broken_gh_read api repos/developing-today/code/issues -f title=duplicate >/dev/null 2>"$TMP/method.err"
-status=$?
-set -e
-[ "$status" -eq 2 ] || fail "request-body flags must be rejected by the read helper"
-[ ! -f "$FAKE_GH_CALLS" ] || fail "request-body flags must be rejected before invoking gh"
+
+# Cover separate-value, short attached-value, and long equals-value forms.
+assert_refused api repos/developing-today/code/issues -X POST
+assert_refused api repos/developing-today/code/issues -XPOST
+assert_refused api repos/developing-today/code/issues --method POST
+assert_refused api repos/developing-today/code/issues --method=POST
+assert_refused api repos/developing-today/code/issues -f title=duplicate
+assert_refused api repos/developing-today/code/issues -ftitle=duplicate
+assert_refused api repos/developing-today/code/issues --field title=duplicate
+assert_refused api repos/developing-today/code/issues --field=title=duplicate
+assert_refused api repos/developing-today/code/issues -F title=duplicate
+assert_refused api repos/developing-today/code/issues -Ftitle=duplicate
+assert_refused api repos/developing-today/code/issues --raw-field title=duplicate
+assert_refused api repos/developing-today/code/issues --raw-field=title=duplicate
+assert_refused api repos/developing-today/code/issues --input body.json
+assert_refused api repos/developing-today/code/issues --input=body.json
 
 WATCHER_YML="$SCRIPT_DIR/../workflows/main-broken.yml"
 FIND_EXISTING="$SCRIPT_DIR/main-broken-find-existing.sh"
