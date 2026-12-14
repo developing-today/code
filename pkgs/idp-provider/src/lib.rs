@@ -100,6 +100,7 @@ pub mod jws_b64;pub mod k8s_job_lint;
 
 pub mod logql_lint;
 pub mod merge;
+pub mod msgpack_conformance;
 pub mod nd_validator;
 pub mod negotiation_audit;
 pub mod openmetrics;
