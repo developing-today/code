@@ -1917,16 +1917,16 @@ unblocks = "familiar login ceremony, #5684; own IdP #13658; real account login b
 [[idea]]
 id = "IDEA-0135"
 title = "Local passphrase-wrapped identity key envelope"
-statement = "The local identity key is stored wrapped in a passphrase-derived envelope format with explicit security decisions."
+statement = "Offline id key export/import uses a passphrase-wrapped identity envelope (#5322, #2279). The envelope protects exported bytes, not the default live key file; importing preserves owner-only storage and refuses replacement unless explicitly requested."
 area = "identity"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["doc/2026-11-04T06-07-11Z_feature_local_key_envelope/2026-11-04T06-07-11Z_feature_local_key_envelope.md"]
 depends_on = "Identity key storage"
 unblocks = "Safer key export/import; recovery codes"
-issues = [22198]
+issues = [22198, 2279]
 
 [[idea]]
 id = "IDEA-0136"
