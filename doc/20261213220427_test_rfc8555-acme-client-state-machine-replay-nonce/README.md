@@ -80,22 +80,29 @@ finding", which is a completed result, not a gap in this record.
       finalization and certificate download completes the happy
       path for both challenge types.
 
-## 5. ARI renewal-window polling (RFC 9444)
+## 5. ARI renewal-window polling (RFC 9773)
 
-- [ ] Where the client supports ACME Renewal Information, it GETs
-      (POST-as-GET) the `renewalInfo` resource for each held
-      certificate, honours the response's `suggestedWindow`, and
-      schedules renewal inside it — with the RFC's jitter applied
-      so a fleet of clients does not renew in lockstep at window
-      start.
-- [ ] An `explanationURL`, when present, is recorded with the
-      renewal decision; a `Retry-After` on the renewalInfo response
-      bounds the polling interval (the test asserts no poll arrives
-      earlier than the header allows).
-- [ ] Absence of ARI (directory metadata without `renewalInfo`)
-      falls back to the client's static renewal threshold, and the
-      fallback is logged as such — never silently treated as an
-      empty window.
+- [ ] Discover the `renewalInfo` base URL in the ACME directory.
+      Fetch the per-certificate endpoint with an unauthenticated HTTP
+      GET, not a signed POST-as-GET. The fixture checks the certificate
+      identifier and absence of a JWS body
+      ([RFC 9773 §4.1](https://www.rfc-editor.org/rfc/rfc9773.html#section-4.1)).
+- [ ] Use the `suggestedWindow` to choose when to renew. With a fixed
+      clock and random source, exercise a selection inside a valid
+      window and the immediate-renewal case for a selected time
+      already in the past, subject to error backoff. Reject a window
+      whose end is at or before its start. Surface `explanationURL`
+      to the operator if present
+      ([§4.2](https://www.rfc-editor.org/rfc/rfc9773.html#section-4.2)).
+- [ ] After a successful fetch, poll promptly at the next
+      `Retry-After` time, applying reasonable lower and upper limits.
+      Use a controlled clock to confirm the client neither polls early
+      nor needlessly delays. Error backoff takes precedence. Stop polling
+      once the certificate expires or is replaced
+      ([§4.3](https://www.rfc-editor.org/rfc/rfc9773.html#section-4.3)).
+- [ ] If the directory does not advertise `renewalInfo`, exercise the
+      client's static renewal threshold and record that fallback
+      separately from an invalid ARI response.
 
 ## 6. Verdict recording
 
