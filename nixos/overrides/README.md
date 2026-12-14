@@ -3,7 +3,13 @@
 U4 (#18342), design of record
 `doc/2026-11-24T06-25-30Z_design_auto-update-system/` §3.2.
 One validated JSON file per Home Manager override records what changed,
-host/user/path, reason, issue, timestamp and verification probe.
+host/user/path, reason, issue, timestamp and verification probe. Writers
+serialize into unique same-directory temporary files, fsync the complete file,
+then atomically hard-link to the deterministic target without replacement.
+Competing duplicates get an already-exists error; readers never see partial
+JSON. The directory is fsynced before success. If that durability step fails,
+the complete record may already be visible, but the command reports durability
+unconfirmed and never removes or replaces the published entry.
 
 ## Live location and enrollment
 

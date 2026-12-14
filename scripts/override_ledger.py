@@ -63,6 +63,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 
 # Shared with amd-agent-rebuild.nix; never resolve relative to a checkout or
@@ -182,17 +183,69 @@ def entry_filename(record: dict) -> str:
     return f"{stamp}-{record['host']}-{slug}.json"
 
 
-def append_record(ledger_dir: pathlib.Path, record: object) -> pathlib.Path:
-    """Validate, then append `record` as a new entry file. Never overwrites."""
+def append_record(
+    ledger_dir: pathlib.Path,
+    record: object,
+    *,
+    _before_publish=None,
+    _link=os.link,
+    _fsync=os.fsync,
+) -> pathlib.Path:
+    """Validate and atomically publish a complete new entry without replace.
+
+    A unique same-directory temporary is fully written and fsynced first.
+    `link(2)` publishes it atomically and fails with EEXIST instead of
+    replacing a competing writer's entry. A directory fsync is required
+    before reporting durable success; unsupported/failed fsync raises.
+    Private hooks are deterministic test seams, not CLI options.
+    """
     validate_record(record)
     ledger_dir.mkdir(parents=True, exist_ok=True)
     target = ledger_dir / entry_filename(record)
-    if target.exists():
-        raise LedgerError(f"ledger entry already exists: {target.name}")
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
-    tmp.rename(target)
-    return target
+    payload = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=ledger_dir
+    )
+    temp_path = pathlib.Path(temp_name)
+    published = False
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            _fsync(stream.fileno())
+        if _before_publish is not None:
+            _before_publish(temp_path, target)
+        try:
+            _link(temp_path, target)
+        except FileExistsError as exc:
+            raise LedgerError(f"ledger entry already exists: {target.name}") from exc
+        published = True
+        try:
+            dir_fd = os.open(ledger_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                _fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError as exc:
+            raise LedgerError(
+                f"entry published at {target}, but directory durability could not be confirmed: {exc}"
+            ) from exc
+        return target
+    except LedgerError:
+        raise
+    except OSError as exc:
+        stage = "after publication" if published else "before publication"
+        raise LedgerError(
+            f"could not publish ledger entry {target.name} ({stage}): {exc}"
+        ) from exc
+    finally:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            # The unique owned temporary may remain, but is never parsed as an entry.
+            pass
 
 
 def load_ledger(ledger_dir: pathlib.Path) -> list[dict]:
