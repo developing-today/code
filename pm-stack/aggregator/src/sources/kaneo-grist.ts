@@ -229,4 +229,3 @@ async function enrichWithRegistryLinks<T extends { links: Link[] }>(
   );
   return { entries: enriched, linksDegraded };
 }
-
