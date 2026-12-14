@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -194,6 +195,20 @@ func TestHandleCallAskRequiresConsentBeforeRepair(t *testing.T) {
 	}
 	if got := f.providerCalls.Load(); got != 0 {
 		t.Fatalf("oracle: declined consent must not invoke the provider, calls = %d", got)
+	}
+}
+
+func TestAskRepairConsentRequiresDeterministicDiagnostic(t *testing.T) {
+	f := newRepairCallFixture(t, "ask", `await demo.create_issue({"title":"fixed","repo":"example"});`, 0, 0)
+	if f.server.askRepairConsent(context.Background(), "demo", "create_issue", "", nil) {
+		t.Fatal("oracle: consent cannot authorize sending a call without a deterministic diagnostic")
+	}
+	pending, err := f.broker.Pending(elicit.Filter{})
+	if err != nil {
+		t.Fatalf("list consent prompts: %v", err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("oracle: no consent prompt is opened without a deterministic diagnostic, pending=%d", len(pending))
 	}
 }
 

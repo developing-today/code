@@ -181,7 +181,7 @@ func (s *Server) repairProposalProvider(ctx context.Context, pol ConsumerPolicy,
 // proposal is not executed or retried here; the person is consenting only to
 // sending this failed call and its diagnostic to the configured repair model.
 func (s *Server) askRepairConsent(ctx context.Context, server, tool, session string, failure error) bool {
-	if s.reg == nil || s.reg.broker == nil || s.reg.consumer.AskTimeout <= 0 {
+	if s.reg == nil || s.reg.broker == nil || s.reg.consumer.AskTimeout <= 0 || len(callDiagnostics(failure)) == 0 {
 		return false
 	}
 	questionSchema, _ := json.Marshal(map[string]any{
