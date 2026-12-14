@@ -273,10 +273,6 @@ mod tests {
                 current_pairing_and_reader: false,
                 ..LIVE
             },
-            WearableContext {
-                now_unix_s: PIN.expires_at_unix_s,
-                ..LIVE
-            },
         ];
         for context in held_contexts {
             assert_eq!(
@@ -304,6 +300,16 @@ mod tests {
             Some(target)
         );
         assert_eq!(checks, 2);
+        let expired = WearableContext {
+            now_unix_s: PIN.expires_at_unix_s,
+            ..LIVE
+        };
+        assert_eq!(
+            check_wearable_payload_on_phone(&payload, current, expired, |_| {
+                panic!("the request expires even after a successful check")
+            }),
+            None
+        );
     }
 
     #[test]
