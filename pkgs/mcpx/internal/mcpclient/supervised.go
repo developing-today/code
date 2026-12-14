@@ -37,7 +37,7 @@ import (
 
 // SupervisorProtocolVersion is the attach-handshake version. A mismatch
 // is refused with an explicit error; there is no silent fallback.
-const SupervisorProtocolVersion = 1
+const SupervisorProtocolVersion = 2
 
 // SupervisorOwnerEnv names the environment variable that arms the
 // supervisor owner watch: its value is the PID of the process a
@@ -83,6 +83,11 @@ const DefaultUnattachedBuffer = 1 << 20
 // DefaultAttachedWriteTimeout is the default bound on a single write to
 // the attached daemon (see AttachedWriteTimeout).
 const DefaultAttachedWriteTimeout = 5 * time.Second
+
+// DefaultAttachedStdinWriteTimeout bounds writes into a child that stops
+// reading. Expiry releases the attachment but requires an explicit restart
+// before reuse, because the child may already have consumed a partial frame.
+const DefaultAttachedStdinWriteTimeout = 5 * time.Second
 
 // AttachedWriteTimeout bounds every write to the attached daemon's
 // connection. A daemon that stops reading must not wedge the supervisor:
@@ -169,9 +174,12 @@ type supervisorReply struct {
 	Error        string `json:"error,omitempty"`
 	PID          int    `json:"pid,omitempty"`
 	DroppedBytes int64  `json:"droppedBytes,omitempty"`
-	ChildState   string `json:"childState,omitempty"` // "running" | "exited"
-	ExitErr      string `json:"exitErr,omitempty"`
-	StderrTail   string `json:"stderrTail,omitempty"`
+	// RequestIDBase is the highest client request delivered to this child.
+	// Child output remains raw/replayable, so a successor must continue above it.
+	RequestIDBase int64  `json:"requestIDBase,omitempty"`
+	ChildState    string `json:"childState,omitempty"` // "running" | "exited"
+	ExitErr       string `json:"exitErr,omitempty"`
+	StderrTail    string `json:"stderrTail,omitempty"`
 }
 
 // SupervisorSocketPath names the socket of a server's primary
@@ -406,6 +414,17 @@ type supervisor struct {
 	attached     *connWriter
 	attachedEver bool
 	reported     bool
+	// A closed stdout connection may release attached before the stdin
+	// copier notices it. Never allow a new attachment or restart to race
+	// that copier's writes into the same child pipe.
+	stdinPumping bool
+	stdinDirty   bool
+	// lastRequestID is the highest complete numeric request ID delivered to
+	// or observed from this child. It seeds the next attachment's Client so
+	// replies from an earlier attachment cannot match a fresh request.
+	lastRequestID int64
+	stdoutPending []byte
+	stdoutDiscard bool
 	// generation increments on every supervisor-side child restart
 	// (#9963): the per-child watcher goroutines capture their
 	// generation and a stale generation's finishWhenDone returns
@@ -703,6 +722,7 @@ func (s *supervisor) pumpStdout(outR *os.File, pumpDone chan struct{}) {
 			// holding s.mu across it does not restore the #2390
 			// hazard.
 			s.mu.Lock()
+			s.trackChildRequestIDsLocked(data)
 			w := s.attached
 			if w == nil {
 				s.buf.Write(data)
@@ -763,6 +783,49 @@ func (s *supervisor) pumpStdout(outR *os.File, pumpDone chan struct{}) {
 	}
 }
 
+// trackChildRequestIDsLocked remembers numeric IDs from complete JSON-RPC
+// requests sent by the child. A server request can still be awaiting an
+// answer when its attachment disconnects; seeding the next client's IDs above
+// it prevents a late server-request response from colliding with a new client
+// call. Child output is still forwarded byte-for-byte; this only tracks IDs.
+// The caller holds s.mu.
+func (s *supervisor) trackChildRequestIDsLocked(data []byte) {
+	for len(data) > 0 {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			if s.stdoutDiscard {
+				return
+			}
+			if len(s.stdoutPending)+len(data) <= int(defaults.StdioMaxLine) {
+				s.stdoutPending = append(s.stdoutPending, data...)
+			} else {
+				s.stdoutPending = nil
+				s.stdoutDiscard = true
+			}
+			return
+		}
+		if s.stdoutDiscard {
+			s.stdoutDiscard = false
+			data = data[i+1:]
+			continue
+		}
+		line := append(s.stdoutPending, data[:i]...)
+		s.stdoutPending = nil
+		if len(line) <= int(defaults.StdioMaxLine) {
+			var request struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			var id int64
+			if json.Unmarshal(line, &request) == nil && request.Method != "" &&
+				json.Unmarshal(request.ID, &id) == nil && id > s.lastRequestID {
+				s.lastRequestID = id
+			}
+		}
+		data = data[i+1:]
+	}
+}
+
 // handleAttach runs the handshake for one connection. On success the
 // connection becomes the attached daemon (buffered output first, then
 // the live pump) and a stdin pump starts; detach is the connection
@@ -818,9 +881,15 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
-	if s.attached != nil {
+	if s.attached != nil || s.stdinPumping {
 		s.mu.Unlock()
 		_ = writeReply(conn, supervisorReply{Error: "already attached"})
+		_ = conn.Close()
+		return
+	}
+	if s.stdinDirty {
+		s.mu.Unlock()
+		_ = writeReply(conn, supervisorReply{Error: "child stdin stream contaminated; explicit supervisor restart required"})
 		_ = conn.Close()
 		return
 	}
@@ -829,10 +898,11 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		pid = s.child.Process.Pid
 	}
 	reply := supervisorReply{
-		Version:      SupervisorProtocolVersion,
-		PID:          pid,
-		DroppedBytes: s.buf.Dropped(),
-		ChildState:   "running",
+		Version:       SupervisorProtocolVersion,
+		PID:           pid,
+		DroppedBytes:  s.buf.Dropped(),
+		RequestIDBase: s.lastRequestID,
+		ChildState:    "running",
 	}
 	if s.exited {
 		reply.ChildState = "exited"
@@ -858,10 +928,14 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		s.reported = true
 	}
 	stdin := s.stdin
+	s.stdinPumping = reply.ChildState != "exited"
 	s.mu.Unlock()
 	werr := w.flushLocked(reply, buffered)
 	w.mu.Unlock()
 	if werr != nil {
+		s.mu.Lock()
+		s.stdinPumping = false // No stdin copier was started.
+		s.mu.Unlock()
 		s.detach(w)
 		return
 	}
@@ -876,14 +950,106 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		s.detach(w)
 		return
 	}
-	go func() {
-		_, _ = io.Copy(stdin, r)
-		// The daemon detached (clean close or death). The child's
-		// stdin stays open: EOF there is a lifecycle signal a
-		// supervised child must not see just because a daemon left.
-		s.detach(w)
-	}()
+	go s.pumpStdin(w, r, stdin, DefaultAttachedStdinWriteTimeout)
 }
+
+// deadlineStdinWriter prevents a child that stops reading from holding the
+// attachment slot forever, even after the daemon closes its socket. A wrapper
+// also prevents io.Copy's *os.File fast path from bypassing the deadline.
+// Do not close the pipe to cancel a write: EOF is a child lifecycle signal.
+type deadlineStdinWriter struct {
+	stdin   *os.File
+	timeout time.Duration
+}
+
+func (w deadlineStdinWriter) Write(p []byte) (int, error) {
+	if err := w.stdin.SetWriteDeadline(time.Now().Add(w.timeout)); err != nil {
+		return 0, err // Fail closed on a pipe without deadline support.
+	}
+	return w.stdin.Write(p)
+}
+
+// copyStdinFrames forwards only complete newline-delimited stdio frames. Its
+// pending bytes belong to this attachment alone: a clean EOF discards a final
+// incomplete frame, so the next attachment can never complete an old prefix.
+// The same line limit used by stdio receive bounds attachment-local memory.
+type requestIDTrackingWriter struct {
+	supervisor *supervisor
+	dst        io.Writer
+}
+
+func (w requestIDTrackingWriter) Write(frame []byte) (int, error) {
+	n, err := w.dst.Write(frame)
+	if err != nil || n != len(frame) {
+		return n, err
+	}
+	var request struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	if json.Unmarshal(frame, &request) == nil && request.Method != "" {
+		var id int64
+		if json.Unmarshal(request.ID, &id) == nil && id > 0 {
+			w.supervisor.mu.Lock()
+			if id > w.supervisor.lastRequestID {
+				w.supervisor.lastRequestID = id
+			}
+			w.supervisor.mu.Unlock()
+		}
+	}
+	return n, nil
+}
+
+func copyStdinFrames(dst io.Writer, src io.Reader, maxLine int) error {
+	r := bufio.NewReader(src)
+	var pending []byte
+	for {
+		fragment, err := r.ReadSlice('\n')
+		if len(fragment) > maxLine-len(pending) {
+			return errors.New("supervisor stdin frame exceeds stdio line limit")
+		}
+		pending = append(pending, fragment...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil // Never forward an attachment's unterminated suffix.
+			}
+			return err
+		}
+		n, werr := dst.Write(pending)
+		if werr != nil {
+			return werr
+		}
+		if n != len(pending) {
+			return io.ErrShortWrite
+		}
+		pending = pending[:0]
+	}
+}
+
+func (s *supervisor) pumpStdin(w *connWriter, r io.Reader, stdin *os.File, timeout time.Duration) {
+	dst := requestIDTrackingWriter{
+		supervisor: s,
+		dst:        deadlineStdinWriter{stdin: stdin, timeout: timeout},
+	}
+	err := copyStdinFrames(dst, r, int(defaults.StdioMaxLine))
+	_ = stdin.SetWriteDeadline(time.Time{})
+	s.mu.Lock()
+	// On failure an arbitrary prefix may already be in the child pipe. A
+	// new daemon must not append to it. Only restartChild clears this bit.
+	if err != nil {
+		s.stdinDirty = true
+	}
+	s.stdinPumping = false
+	s.mu.Unlock()
+	s.detach(w)
+}
+
+// Complete stdin frames are attachment-local. Client IDs advance above every
+// complete numeric request ID observed in either direction, keeping replayed
+// responses from earlier attachments outside the successor's pending range.
 
 // handleTerminate answers a terminate handshake (#9963): it refuses
 // while a daemon is attached (that supervisor is in use, not an
@@ -894,7 +1060,7 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 // it to supervisors no configured server maps to.
 func (s *supervisor) handleTerminate(conn net.Conn) {
 	s.mu.Lock()
-	attached := s.attached != nil
+	attached := s.attached != nil || s.stdinPumping
 	pid := 0
 	if s.child != nil && s.child.Process != nil {
 		pid = s.child.Process.Pid
@@ -960,7 +1126,7 @@ func (s *supervisor) restartChild() error {
 		s.mu.Unlock()
 		return errors.New("supervisor closing")
 	}
-	if s.attached != nil {
+	if s.attached != nil || s.stdinPumping {
 		s.mu.Unlock()
 		return errors.New("already attached")
 	}
@@ -1014,6 +1180,12 @@ func (s *supervisor) restartChild() error {
 		_ = oldStderrR.Close()
 	}
 	s.buf.Drain()
+	s.mu.Lock()
+	s.stdinDirty = false // Only a new child supplies a fresh stdin stream.
+	s.lastRequestID = 0  // Request IDs are scoped to the new child process.
+	s.stdoutPending = nil
+	s.stdoutDiscard = false
+	s.mu.Unlock()
 
 	// Re-check s.closing before spawning so an owner exit observed while
 	// reaping the old child aborts the restart cleanly without leaking a
@@ -1326,12 +1498,13 @@ type SupervisedTransport struct {
 	readMu  sync.Mutex
 	closed  atomic.Bool
 
-	pid        int
-	dropped    int64
-	label      string
-	exited     bool
-	exitErr    string
-	stderrTail string
+	pid           int
+	dropped       int64
+	requestIDBase int64
+	label         string
+	exited        bool
+	exitErr       string
+	stderrTail    string
 }
 
 // NewSupervised attaches to the server's supervisor, spawning it
@@ -1578,16 +1751,17 @@ func attachSupervisorBounded(sock string, opts SupervisedOptions, action string,
 			reply.Version, SupervisorProtocolVersion)}
 	}
 	tr := &SupervisedTransport{
-		conn:       conn,
-		stdout:     r,
-		sock:       sock,
-		opts:       opts,
-		pid:        reply.PID,
-		dropped:    reply.DroppedBytes,
-		label:      strings.TrimSpace(opts.Command+" "+strings.Join(opts.Args, " ")) + " (supervised)",
-		exited:     reply.ChildState == "exited",
-		exitErr:    reply.ExitErr,
-		stderrTail: reply.StderrTail,
+		conn:          conn,
+		stdout:        r,
+		sock:          sock,
+		opts:          opts,
+		pid:           reply.PID,
+		dropped:       reply.DroppedBytes,
+		requestIDBase: reply.RequestIDBase,
+		label:         strings.TrimSpace(opts.Command+" "+strings.Join(opts.Args, " ")) + " (supervised)",
+		exited:        reply.ChildState == "exited",
+		exitErr:       reply.ExitErr,
+		stderrTail:    reply.StderrTail,
 	}
 	return tr, nil
 }
@@ -1760,6 +1934,10 @@ func (t *SupervisedTransport) Close() error {
 	}
 	return t.conn.Close()
 }
+
+// initialRequestID returns the highest client request ID already delivered to
+// this persistent child. Client uses it as the base for this attachment's IDs.
+func (t *SupervisedTransport) initialRequestID() int64 { return t.requestIDBase }
 
 // Info describes the supervised child.
 func (t *SupervisedTransport) Info() string { return t.label }
