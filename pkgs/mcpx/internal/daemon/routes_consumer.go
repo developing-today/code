@@ -523,6 +523,11 @@ func (s *Server) handleIntent(w http.ResponseWriter, r *http.Request) {
 		candidates := operationintent.Match(ops, req.Prompt, pol.RecipeLimit)
 		out := resolution{OperationCandidates: candidates}
 		out.setLevel(level)
+		if !settings.AutonomyAtLeast(level.Value, "propose") {
+			out.Message = "autonomy is " + level.Value + ", which does not permit returning an operation plan (autonomy.max)"
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
 		if plan, ok := operationintent.Decide(ops, candidates,
 			pol.RecipeMinScore, pol.RecipeMatchMargin); ok {
 			out.OperationPlan = plan
