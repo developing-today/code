@@ -749,14 +749,7 @@ impl<'a> BitReader<'a> {
     }
 }
 
-/// Decode a raw `size × size` row-major QR module grid (`true` = dark,
-/// `false` = light) across Normal Versions 1..=40 with full Reed-Solomon
-/// verification.
-///
-/// Supports Numeric, Alphanumeric, and Byte segments (including multi-segment
-/// payloads). Rejects invalid dimensions, invalid format info, or any
-/// Reed-Solomon checksum mismatch.
-pub fn qr_version_for_dimension(size: usize) -> Result<u8> {
+fn qr_version_for_dimension(size: usize) -> Result<u8> {
     ensure!(
         size >= 21 && (size - 17).is_multiple_of(4),
         "invalid QR matrix dimension {size}"
@@ -770,7 +763,14 @@ pub fn qr_version_for_dimension(size: usize) -> Result<u8> {
     Ok(version)
 }
 
-fn decode_matrix(modules: &[bool], size: usize) -> Result<String> {
+/// Decode a raw `size × size` row-major QR module grid (`true` = dark,
+/// `false` = light) across Normal Versions 1..=40 with full Reed-Solomon
+/// verification.
+///
+/// Supports Numeric, Alphanumeric, and Byte segments (including multi-segment
+/// payloads). Rejects invalid dimensions, invalid format info, or any
+/// Reed-Solomon checksum mismatch.
+pub fn decode_matrix(modules: &[bool], size: usize) -> Result<String> {
     let version = qr_version_for_dimension(size)?;
     ensure!(
         size.checked_mul(size) == Some(modules.len()),
@@ -1199,12 +1199,12 @@ mod tests {
         let samples = [(Version::Normal(1), 21), (Version::Normal(40), 177)];
         for (version, size) in samples {
             let mut bits = Bits::new(version);
-            bits.push_byte_data(b"QR boundary fixture").unwrap();
+            bits.push_byte_data(b"QR boundary").unwrap();
             bits.push_terminator(EcLevel::L).unwrap();
             let code = QrCode::with_bits(bits, EcLevel::L).unwrap();
             let matrix = qr_code_to_matrix(&code, EcLevel::L).unwrap();
             assert_eq!(matrix.size, size);
-            assert_eq!(decode_svg(&matrix.to_svg()).unwrap(), "QR boundary fixture");
+            assert_eq!(decode_svg(&matrix.to_svg()).unwrap(), "QR boundary");
         }
     }
 
