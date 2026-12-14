@@ -148,8 +148,8 @@ function briefFor(template, { slot, letter, key, worktree, effort, isFailureLane
   const release =
     `\n## Slot release (final step, before your summary)\n\n` +
     `You hold scheduled-lane slot ${slot}. As your last action before the final summary, run:\n` +
-    "`node ~/tools/agy-acp/agy-lane-fire.mjs --release " + slot + "`\n" +
-    `This frees the slot so the schedule can launch the next lane.\n`;
+    "`node ~/tools/agy-acp/agy-lane-fire.mjs --release " + slot + " --claim-id {{CLAIM_ID}}`\n" +
+    `The claim id is unique to this run; this only frees the slot if that id still owns the live claim.\n`;
   return template
     .replaceAll("{{KEY}}", key)
     .replaceAll("{{LETTER}}", letter)
@@ -209,8 +209,8 @@ function main() {
         "--prompt-file", join(dir, "prompt.txt"),
       ],
     };
-    // The real lane key (HHMM-letter) is stamped by fire.mjs at launch
-    // time; the prompt keeps the {{KEY}} placeholder until then.
+    // The real lane key and unique claim id are stamped by fire.mjs at
+    // launch time; the prompt keeps their placeholders until then.
     const prompt = briefFor(template, {
       slot, letter, key: "{{KEY}}", worktree, effort, isFailureLane,
     });
