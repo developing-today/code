@@ -195,7 +195,7 @@ mod tests {
     };
 
     #[test]
-    fn test_declared_fallback_uses_its_own_budget_and_observation() {
+    fn test_declared_fallback_uses_its_own_budget_and_observation() -> anyhow::Result<()> {
         use crate::app_manifest::parse_app_manifest;
         let pack = "a".repeat(64);
         let source = format!(r#"
@@ -249,7 +249,7 @@ max_blob_bytes = 90
 [assets.fallbacks]
 primary = "alternate"
 "#);
-        let app = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+        let app = parse_app_manifest(&source, "tic-tac-toe")?;
         let cost = |blob_bytes| MeasuredAssetCost {
             blob_bytes: Some(blob_bytes),
             ..MeasuredAssetCost::default()
@@ -277,6 +277,7 @@ primary = "alternate"
             too_large,
         );
         assert_eq!(choose_declared_asset(&app, "undeclared", None, &observations), None);
+        Ok(())
     }
 
     #[test]
