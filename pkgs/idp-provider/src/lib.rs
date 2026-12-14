@@ -94,6 +94,7 @@ pub mod identities;
 pub mod ijson_lint;
 pub mod ixdtf;
 pub mod json_patch;
+pub mod jcs_canonical_lint;
 pub mod jwks_verify;
 pub mod jws_b64;pub mod k8s_job_lint;
 
