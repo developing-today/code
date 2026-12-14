@@ -259,7 +259,11 @@ impl GestureTranslator {
                 // deliberate slow press — a plain release, not a
                 // click and not a long press.
                 let held_duration_ms = at_ms.saturating_sub(active.down_at_ms);
-                let is_click = !active.moved && held_duration_ms < self.click_threshold_ms;
+                // A platform may coalesce intermediate motion. The release
+                // cell must still match the start cell to count as a tap.
+                let is_click = !active.moved
+                    && (x, y) == (active.down_x, active.down_y)
+                    && held_duration_ms < self.click_threshold_ms;
                 vec![GestureOutput::Frame(ClientFrame::Pointer {
                     event: PointerEvent::Release,
                     environment: InputEnvironment::Android,
@@ -599,6 +603,23 @@ mod tests {
         assert_eq!(button, Some(PointerButton::Primary));
         assert_eq!(held, Some(100));
         assert_eq!(is_click, Some(true));
+    }
+
+    #[test]
+    fn release_in_a_different_cell_without_a_move_is_not_a_click() {
+        let mut translator = GestureTranslator::new();
+        down(&mut translator, 7, 3, 4, 1_000);
+        let frame = only_frame(translator.handle(TouchInput::Up {
+            pointer_id: 7,
+            x: 4,
+            y: 4,
+            at_ms: 1_100,
+        }));
+        let (event, id, x, y, button, held, is_click, ..) = pointer_fields(frame);
+        assert_eq!((event, id, x, y), (PointerEvent::Release, 7, 4, 4));
+        assert_eq!(button, Some(PointerButton::Primary));
+        assert_eq!(held, Some(100));
+        assert_eq!(is_click, Some(false));
     }
 
     // Oracle: design "The common core" — the click band is
