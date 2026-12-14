@@ -26,7 +26,6 @@ The order, the evidence behind it and the progress log are in the [results-first
 
 ## Next
 
-1. `id` hosted worlds v1 and discovery (#6276).
 
 ## Later
 
