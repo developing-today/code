@@ -229,6 +229,20 @@ prints `requested run, clamped to propose by autonomy.max (...)` on stderr.
 The same ceiling bounds `repair.autonomy` (whether a failed call carries
 diagnostics) and `hooks.autonomy` (whether configured script hooks run).
 
+At `repair.autonomy: propose` or higher, a directly failed `POST /v1/call` can also
+return `repairProposal.artifact`, an artifact containing a repaired
+TypeScript script. The proposal is generated only when the failed call has a
+deterministic diagnostic, a configured provider answers, the script passes
+the existing validator, and preserves the original namespace and tool.
+Artifacts must be enabled. Read it through the artifact API before deciding
+what to do with it. This path applies only to a direct synchronous `/v1/call`;
+generated-script calls, reporting calls, background tasks, MCP tool calls,
+and the per-tool call routes keep their deterministic error response. This
+path never executes the proposal or retries the failed call; provider,
+validation, or storage failure leaves the ordinary call error and diagnostics
+intact. The `ask` warning and consent rung and the `run` retry rung remain
+unimplemented; `apply` and `run` currently stop at the proposal.
+
 ## Running a script from the daemon
 
 `recipe_run` and `intent` in run mode need to execute something, and the

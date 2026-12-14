@@ -1486,7 +1486,15 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := withRun(withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), s.callSettings(r)), r.Header.Get("X-Mcpx-Run"))
+	callSet := s.callSettings(r)
+	callPolicy := defaultConsumerPolicy()
+	if callSet != nil {
+		callPolicy = consumerPolicyFrom(callSet)
+	}
+	ctx := withRun(withPolicy(
+		withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), callSet),
+		callPolicy,
+	), r.Header.Get("X-Mcpx-Run"))
 	reply := writeJSON
 	if req.Relay != nil {
 		rw := &relayWriter{w: w}
@@ -1530,7 +1538,14 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		s.logger.Printf("call %s.%s failed in %s: %v", req.Server, req.Tool, dur, err)
-		reply(w, failureStatus(err), failureBody(err))
+		body := failureBody(err)
+		if callBody, ok := body.(CallErrorBody); ok && failedCallRepairEligible(req) {
+			callBody.RepairProposal = s.proposeFailedCallRepair(
+				ctx, req.Server, req.Tool, args, err, cc.SessionID, r.Header.Get("X-Mcpx-Run"),
+			)
+			body = callBody
+		}
+		reply(w, failureStatus(err), body)
 		return
 	}
 	reply(w, 200, map[string]any{"result": res, "durationMs": dur.Milliseconds(), "traceId": cc.CallID})
