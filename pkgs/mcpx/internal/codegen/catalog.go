@@ -4,10 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 	"sort"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
+	"github.com/developing-today/code/pkgs/mcpx/internal/textutil"
 )
 
 // CatalogOptions control how a budgeted catalogue is fitted.
@@ -212,13 +213,9 @@ func compact(t string) string {
 func firstLine(s string) string {
 	line := strings.TrimSpace(strings.SplitN(strings.TrimSpace(s), "\n", 2)[0])
 	if len(line) > descriptionLimit {
-		end := descriptionLimit - 3
-		// Keep the byte budget, but never cut a multibyte rune in a tool or
-		// namespace description: the catalog must remain valid UTF-8.
-		for end > 0 && !utf8.RuneStart(line[end]) {
-			end--
-		}
-		return line[:end] + "..."
+		// Preserve rune boundaries for valid UTF-8 tool/namespace descriptions;
+		// this is not validation or repair of already-invalid input.
+		return textutil.PrefixBytes(line, descriptionLimit-3) + "..."
 	}
 	return line
 }
