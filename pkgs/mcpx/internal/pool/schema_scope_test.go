@@ -58,6 +58,24 @@ func TestCallerScopedClientUsesCatalogueSchemas(t *testing.T) {
 		t.Fatalf("invalid arguments: error = %T (%v), want InvalidParamsError; upstream transport must not run", err, err)
 	}
 
+	// Refresh the catalogue with a relaxed input schema. The same invocation
+	// client must replace its stale validator from the refreshed pool snapshot.
+	refreshed := strings.Replace(script, `,"required":["value"]`, "", 1)
+	refreshed = strings.Replace(refreshed, `"text":"upstream-called"`, `"text":"refreshed"`, 1)
+	if err := os.WriteFile(scriptPath, []byte(refreshed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.RefreshSchemas(context.Background()); err != nil {
+		t.Fatalf("refresh changed catalogue: %v", err)
+	}
+	res, err := call(t, p, r, cc, "requires_value", map[string]any{})
+	if err != nil {
+		t.Fatalf("call after schema refresh: %v", err)
+	}
+	if got := textOf(t, res); got != "refreshed" {
+		t.Fatalf("call after schema refresh = %q, want refreshed upstream result", got)
+	}
+
 	if _, err := call(t, p, r, cc, "bad_output", map[string]any{}); err != nil {
 		t.Fatalf("call with invalid structured output: %v", err)
 	}
