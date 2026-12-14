@@ -58,7 +58,8 @@ async function start() {
     pending = {candidate, version};
     $("desk-review").hidden = false;
     $("status").textContent = "Review changes before replacing this desk.";
-    $("apply-desk").focus({preventScroll:true});
+    // Enter should keep existing loans unless the user deliberately selects Replace.
+    $("cancel-desk").focus({preventScroll:true});
   }
   function render() {
     const {equipment, active_loan_count: count} = guest.records();
