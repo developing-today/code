@@ -114,7 +114,8 @@ pub mod quic_v2;
 pub mod quota_limitrange;
 pub mod rack_tlp;
 pub mod ratelimit;
-pub mod registry;
+pub mod registry;pub mod rollout_lint;
+
 pub mod revocation_policy;
 pub mod rfc7523;
 pub mod rfc8693;
