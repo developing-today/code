@@ -249,10 +249,21 @@ func TestSupervisedReattachIgnoresLatePriorResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	second, err := mcpclient.NewSupervised(opts)
-	if err != nil {
-		t.Fatalf("second attach: %v", err)
+	// Close only closes the local socket; wait for the supervisor's old
+	// stdin copier to release the attachment before testing reply isolation.
+	var second *mcpclient.SupervisedTransport
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		second, err = mcpclient.NewSupervised(opts)
+		if err == nil {
+			break
+		}
+		if !strings.Contains(err.Error(), "already attached") || time.Now().After(deadline) {
+			t.Fatalf("second attach: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
+	defer second.Close()
 	client, err := mcpclient.NewWithPreference(context.Background(), second, "test", "1", mcpclient.ForceModern)
 	if err != nil {
 		t.Fatalf("successor client must ignore the late prior response: %v", err)
