@@ -107,7 +107,8 @@ pub mod owner_ref_lint;pub mod otel_filter_lint;
 
 pub mod passkeys;
 pub mod paxos_faults;
-pub mod pg_migration_lint;
+pub mod pg_migration_lint;pub mod pg_stat_wal_lint;
+
 pub mod prepared_xacts;
 pub mod prom_lint;
 pub mod proto_lint;
@@ -116,7 +117,8 @@ pub mod quic_v2;
 pub mod quota_limitrange;
 pub mod rack_tlp;
 pub mod ratelimit;
-pub mod registry;pub mod rollout_lint;
+pub mod registry;pub mod rollout_lint;pub mod rustdoc_gate_lint;
+
 
 pub mod revocation_policy;pub mod redirect_policy_lint;
 
@@ -133,7 +135,8 @@ pub mod session;
 pub mod signing;
 pub mod stepup;
 pub mod storageclass_lint;
-pub mod traffic_distribution;pub mod time_source_lint;
+pub mod traffic_distribution;pub mod time_source_lint;pub mod tls_fallback_lint;
+
 
 pub mod upstream;
 pub mod uri_template_policy;
