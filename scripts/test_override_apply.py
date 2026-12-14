@@ -32,8 +32,8 @@ _spec.loader.exec_module(ledger)
 def valid_record() -> dict:
     return {
         "changed": {"kind": "unit", "name": "fleet-queue-broker.service"},
-        "host": os.uname().nodename,
-        "user": pwd.getpwuid(os.geteuid()).pw_name,
+        "host": "amd-6",
+        "user": "user",
         "path": "/home/user/.config/systemd/user/fleet-queue-broker.service",
         "reason": "broker crash-looped on a bad unit directive; live fix",
         "issue": "#18342",
