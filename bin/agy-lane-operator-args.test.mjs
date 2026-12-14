@@ -54,8 +54,9 @@ test("fire rejects invalid modes and slot values before touching state", () => {
       assert.equal(result.status, 2, `${args}: ${result.stderr}`);
     }
     assert.equal(existsSync(join(home, ".local/state/fleet/agy-lanes")), false);
-    assert.equal(run(FIRE, ["--release=0"], home).status, 0);
-    assert.equal(existsSync(join(home, ".local/state/fleet/agy-lanes/slot-0.json")), true);
+    assert.equal(run(FIRE, ["--release=0"], home).status, 2,
+      "oracle: release without a claim id is rejected before creating slot state");
+    assert.equal(existsSync(join(home, ".local/state/fleet/agy-lanes/slot-0.json")), false);
     assert.equal(run(FIRE, ["--status"], home).status, 0);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
