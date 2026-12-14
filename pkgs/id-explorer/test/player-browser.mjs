@@ -148,6 +148,7 @@ async function exercise() {
   await page.tap("#resume");
   assert.equal((await records()).round,0);
   requests.length=0;
+  await page.tap("#browse");
   await page.tap('.shelf-tabs [data-family="boards"]');
   await page.tap(".shelf-duo");
   assert.ok(await page.locator(".shelf-card:visible").count()>=4);
