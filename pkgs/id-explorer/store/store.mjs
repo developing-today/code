@@ -1,3 +1,4 @@
+import { installIDLinks } from "../community/id-open.mjs";
 import { inspectPerson, personBadge } from "../community/people.mjs";
 import { presenceClient } from "../community/presence.mjs";
 import { retryAfter, watchReads } from "../community/refresh.mjs";
@@ -1208,6 +1209,8 @@ async function ping(target) {
 setInterval(()=>{ if (session) ping(session); },30000);
 
 async function start() {
+  // Keep the transport fragment before browse() selects a catalog listing.
+  const incomingID = location.hash;
   const params = new URLSearchParams(location.search);
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
   libraryState();
@@ -1286,8 +1289,27 @@ async function start() {
     swap.href = community ? "./" : "?community=1";
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
+  const showID = installIDLinks({
+    listings:entries, actor:()=>data.actor,
+    people:document.body.hasAttribute("data-people") && !hasOverride(params),
+    chooseListing(item) {
+      if (!entries().includes(item)) return;
+      tab = "all";
+      publisher = "";
+      $("#search").value = $("#platform").value = "";
+      browse(item.id);
+      if (item.namespace === "id" && item.launch && item.shards === 1 && selected() === item)
+        launch(item,1).catch(report);
+      else $("#detail").scrollIntoView({block:"start"});
+    },
+  });
   $("#search").oninput = $("#platform").onchange = ()=>browse();
   $("#search").onkeydown = event=>{
+    if (event.key === "Enter" && !event.isComposing && /^id:/i.test(event.target.value.trim())) {
+      event.preventDefault();
+      showID.open(event.target.value.trim());
+      return;
+    }
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !visible.length) return;
     if (event.key === "ArrowDown" || event.key === "Enter") {
       event.preventDefault();
@@ -1354,6 +1376,7 @@ async function start() {
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
   }
+  if (!document.querySelector("dialog[open]")) showID.fragment(incomingID);
   // Refresh counters in place. Discard reads overtaken by a user action.
   let resume = false, readError;
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) resume = true; });
