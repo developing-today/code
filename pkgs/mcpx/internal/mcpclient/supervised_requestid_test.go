@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -183,6 +185,29 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 	defer third.Close()
 	if got := third.initialRequestID(); got != 9002 {
 		t.Fatalf("successor request ID base = %d, want 9002", got)
+	}
+}
+
+func TestClientRejectsExhaustedRequestIDs(t *testing.T) {
+	// Oracle: an exhausted or invalid inherited watermark never wraps or
+	// sends a request, including repeated attempts on successor clients.
+	for _, base := range []int64{math.MaxInt64, -1, math.MinInt64} {
+		for attachment := 0; attachment < 2; attachment++ {
+			tr := &requestIDSeedTransport{}
+			client := &Client{t: tr, pending: make(map[int64]chan *rpcResponse)}
+			client.nextID.Store(base)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel() // Keep the pre-fix regression bounded if it sends anyway.
+			for attempt := 0; attempt < 2; attempt++ {
+				_, err := client.roundTripOnce(ctx, "ping", nil)
+				if err == nil || !strings.Contains(err.Error(), "request ID space exhausted") {
+					t.Fatalf("base %d attachment %d: error = %v", base, attachment, err)
+				}
+				if client.nextID.Load() != base || len(tr.sent) != 0 {
+					t.Fatalf("base %d: exhausted counter changed or request sent", base)
+				}
+			}
+		}
 	}
 }
 
