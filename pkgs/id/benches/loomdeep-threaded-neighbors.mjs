@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
-import { Realm } from "../../id-explorer/src/realms.mjs";
+import { Realm, routeRealm, serveRealm } from "../../id-explorer/src/realms.mjs";
 
 const now = 1_800_000_000_000;
 const period = 300_000;
@@ -175,8 +175,8 @@ async function runProgressComparison() {
     let finalCompact;
     for (const [index, behind] of [65, 1, 0].entries()) {
       const [full, reduced] = await Promise.all([
-        legacy.call({ op: "play", seat: owners }),
-        compact.call({ op: "play", seat: owners, tag: compactTag, progress: true }),
+        legacy.call({ op: "play", seat: owners, transport: "fetch" }),
+        compact.call({ op: "play", seat: owners, tag: compactTag, progress: true, transport: "fetch" }),
       ]);
       assert.equal(full.status, 200);
       assert.equal(full.frame.day, days - behind);
@@ -200,7 +200,7 @@ async function runProgressComparison() {
     }
     assert.ok(compactBytes < legacyBytes, "progress must send fewer response bytes");
     const next = (room, frame) => room.call({
-      op: "play", seat: owners, order: { command: "go 120 102", version: frame.version },
+      op: "play", seat: owners, transport: "fetch", order: { command: "go 120 102", version: frame.version },
     });
     const [legacyOrder, compactOrder] = await Promise.all([next(legacy, finalLegacy), next(compact, finalCompact)]);
     assert.equal(legacyOrder.status, 200);
@@ -211,7 +211,7 @@ async function runProgressComparison() {
     assert.equal(legacyOrder.writes, owners + 4);
     assert.equal(compactOrder.writes, legacyOrder.writes);
     console.log("THREADED_PROGRESS_BYTES_OK", JSON.stringify({
-      days, owners, legacyBytes, compactBytes, savedBytes: legacyBytes - compactBytes,
+      days, owners, transport: "fetch", legacyBytes, compactBytes, savedBytes: legacyBytes - compactBytes,
       progressPasses: 2, fullPassesWithoutProgress: 3, equalFinalView: true,
       acceptedSeat: compactOrder.frame.me, writesAfterSetup: compactOrder.writes - owners,
     }));
@@ -231,6 +231,39 @@ function runWorker() {
     return { toArray: () => rows };
   }};
   const host = new Realm(sql, mod, world);
+  // Use the real Fetch boundary for the progress experiment without
+  // starting a listener or using production bindings. The synthetic session
+  // is already resolved, as it would be by the upstream Worker.
+  Date.now = () => now;
+  const adapterHost = { realm: host };
+  const state = { id: "loomdeep-v1-" + world, storage: { sql } };
+  const store = {
+    idFromName: name => name,
+    get(id) {
+      assert.equal(id, state.id);
+      return {
+        fetch: (url, init) => serveRealm(adapterHost, state, store, new Request(url, init), mod),
+      };
+    },
+  };
+  async function playThroughFetch(request) {
+    const origin = "https://fixture.invalid";
+    const url = new URL("/realm?world=" + world, origin);
+    if (request.progress) url.searchParams.set("progress", "1");
+    const headers = new Headers();
+    if (request.tag) headers.set("If-None-Match", request.tag);
+    const body = request.order ? JSON.stringify(request.order) : undefined;
+    if (body !== undefined) {
+      headers.set("origin", origin);
+      headers.set("content-type", "application/json");
+      headers.set("content-length", String(Buffer.byteLength(body)));
+    }
+    const response = await routeRealm(new Request(url, {
+      method: body === undefined ? "GET" : "POST", headers, body,
+    }), store, { id: actor(request.seat), guest: false });
+    assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+    return response;
+  }
   function snapshot() {
     const row = db.prepare("SELECT data FROM realm").get();
     return { writes, digest: createHash("sha256").update(row.data).digest("hex") };
@@ -264,7 +297,9 @@ function runWorker() {
           result = snapshot();
           break;
         case "play": {
-          const response = host.play(actor(request.seat), request.order ?? null, now, request.tag, request.progress);
+          const response = request.transport === "fetch"
+            ? await playThroughFetch(request)
+            : host.play(actor(request.seat), request.order ?? null, now, request.tag, request.progress);
           const body = await response.text();
           result = { status: response.status, writes, bytes: Buffer.byteLength(body) };
           if (request.drop) {
