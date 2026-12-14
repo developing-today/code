@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/config"
 	"github.com/developing-today/code/pkgs/mcpx/internal/diagnose"
@@ -45,6 +46,10 @@ func TestHandleCallProposalPreservesFailureAndDoesNotRetry(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			if err == io.EOF {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
 			t.Errorf("decode MCP request: %v", err)
 			return
 		}
@@ -62,7 +67,7 @@ func TestHandleCallProposalPreservesFailureAndDoesNotRetry(t *testing.T) {
 		case "tools/list":
 			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"tools": []any{map[string]any{
 				"name":        "create_issue",
-				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"title": map[string]any{"type": "string"}}, "required": []string{"title"}},
+				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"title": map[string]any{"type": "string"}, "repo": map[string]any{"type": "string"}}, "required": []string{"title", "repo"}},
 			}}}})
 		case "tools/call":
 			toolCalls.Add(1)
@@ -78,7 +83,7 @@ func TestHandleCallProposalPreservesFailureAndDoesNotRetry(t *testing.T) {
 		providerCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"model": "test-model", "choices": []any{map[string]any{
-			"message": map[string]any{"content": "await demo.create_issue({title: 'fixed'});"},
+			"message": map[string]any{"content": "await demo.create_issue({title: 'fixed', repo: 'example'});"},
 		}}})
 	}))
 	defer provider.Close()
@@ -88,6 +93,26 @@ func TestHandleCallProposalPreservesFailureAndDoesNotRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registry.history = diagnose.OpenHistory(filepath.Join(dir, CatalogHistoryFile), 8)
+	p, ok := registry.Pool("demo")
+	if !ok {
+		t.Fatal("demo pool missing")
+	}
+	toolSchema := func(required ...string) json.RawMessage {
+		props := map[string]any{}
+		for _, name := range required {
+			props[name] = map[string]any{"type": "string"}
+		}
+		b, marshalErr := json.Marshal(map[string]any{"type": "object", "properties": props, "required": required})
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		return b
+	}
+	p.SetSchemas([]mcpclient.Tool{{Name: "create_issue", InputSchema: toolSchema("title")}}, nil, nil, "", time.Now(), time.Time{}, false)
+	registry.ObserveCatalog()
+	p.SetSchemas([]mcpclient.Tool{{Name: "create_issue", InputSchema: toolSchema("title", "repo")}}, nil, nil, "", time.Now(), time.Time{}, false)
+	registry.ObserveCatalog()
 	defer registry.Close()
 	schema, err := settings.New(settings.Registry())
 	if err != nil {

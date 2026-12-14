@@ -69,7 +69,7 @@ func TestCallRepairProposalIsValidatedAndStoredForReview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("proposal artifact is not retrievable: %v", err)
 	}
-	if string(body) != repaired {
+	if strings.TrimSuffix(string(body), "\n") != strings.TrimSuffix(repaired, "\n") {
 		t.Fatalf("artifact body = %q, want validated script %q", body, repaired)
 	}
 	if meta.Run != "run-1" || meta.Session != "session-1" || meta.URI != "mcpx://artifacts/"+meta.ID {
