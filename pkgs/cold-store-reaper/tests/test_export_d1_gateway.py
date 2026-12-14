@@ -22,23 +22,21 @@ set -eu
 name="$3"
 output=""
 remote=0
-compatibility=0
 config=0
 while (($#)); do
   case "$1" in
     --output) output="$2"; shift 2 ;;
     --remote) remote=1; shift ;;
-    --compatibility) [[ "$2" == sqlite3_cli_only ]]; compatibility=1; shift 2 ;;
     --config) [[ "$2" == "${EXPECTED_CONFIG:?}" ]]; config=1; shift 2 ;;
     *) shift ;;
   esac
 done
-printf '%s remote=%s compatibility=%s config=%s\n' "$name" "$remote" "$compatibility" "$config" >> "${STUB_CAPTURE_DIR:?}/wrangler.log"
+printf '%s remote=%s config=%s\n' "$name" "$remote" "$config" >> "${STUB_CAPTURE_DIR:?}/wrangler.log"
 if [[ "${STUB_FAIL_DATABASE:-}" == "$name" ]]; then
   echo "stub Wrangler: forced failure of $name" >&2
   exit 1
 fi
-[[ "$remote" == 1 && "$compatibility" == 1 && "$config" == 1 && -n "$output" ]]
+[[ "$remote" == 1 && "$config" == 1 && -n "$output" ]]
 printf "CREATE TABLE snapshot_marker (store TEXT NOT NULL);\nINSERT INTO snapshot_marker VALUES ('%s');\n" "$name" > "$output"
 """
 
@@ -70,6 +68,7 @@ class TestExportD1Gateway(unittest.TestCase):
             "PATH": f"{self.bin}:{os.environ.get('PATH', '')}",
             "WRANGLER_BIN": str(self.wrangler),
             "COLD_STORE_BIN": str(self.cold_store),
+            "D1_GATEWAY_CONFIG": str(CONFIG),
             "STUB_CAPTURE_DIR": str(self.capture),
             "EXPECTED_CONFIG": str(CONFIG),
         }
@@ -91,16 +90,13 @@ class TestExportD1Gateway(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             (self.capture / "wrangler.log").read_text().splitlines(),
-            [
-                "fleet-platform remote=1 compatibility=1 config=1",
-                "fleet-mirror remote=1 compatibility=1 config=1",
-            ],
+            ["fleet-platform remote=1 config=1"],
         )
         self.assertEqual(
-            len((self.capture / "cold-store.log").read_text().splitlines()), 2
+            len((self.capture / "cold-store.log").read_text().splitlines()), 1
         )
         archives = sorted((self.capture / "archives").glob("*.db.gz"))
-        self.assertEqual(len(archives), 2)
+        self.assertEqual(len(archives), 1)
         for archive in archives:
             with gzip.open(archive, "rb") as stream:
                 image = stream.read()
@@ -124,21 +120,18 @@ class TestExportD1Gateway(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            self.assertIn(row.stdout.strip(), {"fleet-platform", "fleet-mirror"})
+            self.assertEqual(row.stdout.strip(), "fleet-platform")
 
-    def test_failed_database_does_not_skip_the_other_d1_backup(self):
+    def test_failed_export_does_not_upload_a_backup(self):
         env = {**self.env, "STUB_FAIL_DATABASE": "fleet-platform"}
         result = self.run_script(env=env)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("fleet-platform", result.stderr)
         self.assertEqual(
             (self.capture / "wrangler.log").read_text().splitlines(),
-            [
-                "fleet-platform remote=1 compatibility=1 config=1",
-                "fleet-mirror remote=1 compatibility=1 config=1",
-            ],
+            ["fleet-platform remote=1 config=1"],
         )
-        self.assertEqual(len(list((self.capture / "archives").glob("*.db.gz"))), 1)
+        self.assertFalse((self.capture / "archives").exists())
 
     def test_arguments_are_rejected_before_any_export_or_upload(self):
         result = self.run_script(args=("--unexpected",))
