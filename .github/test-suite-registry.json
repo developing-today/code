@@ -813,7 +813,8 @@
         "pkgs/id/crates/id-currency-registry/tests/*.rs",
         "pkgs/id/crates/id-platform-html/tests/*.rs",
         "pkgs/id/crates/id-platform-gemini/tests/*.rs",
-        "pkgs/id/crates/id-worlds/src/shell_listing/tests/*.rs"
+        "pkgs/id/crates/id-worlds/src/shell_listing/tests/*.rs",
+        "pkgs/id/crates/id-worlds/src/world_blob_authorization.rs"
       ],
       "invocation": "cargo nextest run --all-features -E 'not test(serve_tests)' (test-sandbox flake check; default pkgs/id workspace members)",
       "venue": {
