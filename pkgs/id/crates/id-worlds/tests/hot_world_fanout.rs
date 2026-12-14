@@ -51,11 +51,13 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
     let before = world.metrics().await?;
     let inputs = rate * SECONDS;
     let mut ack = Vec::with_capacity(inputs);
+    let mut drain = Vec::with_capacity(inputs);
     let mut fanout = Vec::with_capacity(inputs);
     let mut scheduled = Vec::with_capacity(inputs);
     let mut dispatch = Vec::with_capacity(inputs);
     let mut late_before_send = 0;
-    let mut late_after_send = 0;
+    let mut late_at_ack = 0;
+    let mut late_at_drain = 0;
     let mut max_debt = 0;
     let interval = Duration::from_nanos(1_000_000_000 / u64::try_from(rate)?);
     let start = Instant::now();
@@ -72,20 +74,24 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
         let (participant, token) = &seats[i % members];
         let body = format!("message-{i:05}");
         let event = world.chat(token.clone(), body.clone()).await?;
-        ack.push(sent.elapsed().as_micros());
+        let acknowledged = Instant::now();
+        ack.push(acknowledged.duration_since(sent).as_micros());
         ensure!(event.sequence == u64::try_from(i + 1)?);
         ensure!(event.participant_id == participant.id && event.kind == WorldEventKind::Chat(body));
         for receiver in &mut receivers {
             ensure!(receiver.recv().await? == event);
         }
         let done = Instant::now();
+        drain.push(done.duration_since(acknowledged).as_micros());
         fanout.push(done.duration_since(sent).as_micros());
         scheduled.push(done.duration_since(due).as_micros());
         let deadline = due + interval;
         if sent > deadline {
             late_before_send += 1;
+        } else if acknowledged > deadline {
+            late_at_ack += 1;
         } else if done > deadline {
-            late_after_send += 1;
+            late_at_drain += 1;
         }
     }
     let elapsed = start.elapsed();
@@ -121,6 +127,7 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
             "single_world members={} rate={} inputs={} deliveries={} elapsed_us={} ",
             "ack_p99_us={} all_p50_us={} all_p95_us={} all_p99_us={} ",
             "due_to_all_p99_us={} late={} late_before_send={} late_after_send={} ",
+            "late_at_ack={} late_at_drain={} drain_p99_us={} ",
             "dispatch_p99_us={} max_debt={} appends={} appends_per_s_milli={} ",
             "append_p50_us={:?} append_p99_us={:?} checkpoints={} recovered={}"
         ),
@@ -134,9 +141,12 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
         percentile(&mut fanout, 95),
         percentile(&mut fanout, 99),
         percentile(&mut scheduled, 99),
-        late_before_send + late_after_send,
+        late_before_send + late_at_ack + late_at_drain,
         late_before_send,
-        late_after_send,
+        late_at_ack + late_at_drain,
+        late_at_ack,
+        late_at_drain,
+        percentile(&mut drain, 99),
         percentile(&mut dispatch, 99),
         max_debt,
         append.count,
