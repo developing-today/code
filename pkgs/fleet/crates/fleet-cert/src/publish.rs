@@ -408,21 +408,26 @@ pub fn verify_public(bundle_dir: &Path) -> Result<PublishVerifyReport> {
     }];
     for host in hosts {
         for art in &plan.artifacts {
-            checks.push(check_public_object(&agent, host, art));
+            checks.push(check_public_object(&agent, "https", host, art));
         }
     }
     let valid = checks.iter().all(|c| c.ok);
     Ok(PublishVerifyReport {
         bundle: bundle_dir.display().to_string(),
-        published_dir: hosts.map(|h| format!("http://{h}")).join(", "),
+        published_dir: hosts.map(|h| format!("https://{h}")).join(", "),
         valid,
         checks,
     })
 }
 
-fn check_public_object(agent: &ureq::Agent, host: &str, art: &PublishArtifact) -> Check {
+fn check_public_object(
+    agent: &ureq::Agent,
+    scheme: &str,
+    host: &str,
+    art: &PublishArtifact,
+) -> Check {
     let rel = url_path_for(&art.source);
-    let url = format!("http://{host}/{rel}");
+    let url = format!("{scheme}://{host}/{rel}");
     let name = format!("public:{host}:{}", art.source);
     match agent.get(&url).call() {
         Ok(mut response) => {
@@ -1086,7 +1091,7 @@ mod tests {
             sha256: sha256_hex_bytes(body),
             bytes: body.len() as u64,
         };
-        let check = check_public_object(&agent, &addr.to_string(), &artifact);
+        let check = check_public_object(&agent, "http", &addr.to_string(), &artifact);
         server.join().unwrap();
         assert!(!check.ok, "302 must not verify: {check:?}");
         assert!(check.detail.contains("HTTP 302"), "{check:?}");
@@ -1121,7 +1126,7 @@ mod tests {
             sha256: sha256_hex_bytes(body),
             bytes: body.len() as u64,
         };
-        let check = check_public_object(&agent, &addr.to_string(), &artifact);
+        let check = check_public_object(&agent, "http", &addr.to_string(), &artifact);
         server.join().unwrap();
         assert!(check.ok, "valid public object failed: {check:?}");
     }
