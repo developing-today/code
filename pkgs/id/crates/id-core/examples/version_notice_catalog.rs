@@ -10,6 +10,16 @@ use serde_json::{Value, json};
 const MAX_BYTES: u64 = 512 * 1024;
 const MAX_REQUESTS: usize = 64;
 const USAGE: &str = "usage: version_notice_catalog CATALOG_JSON SECOND RESOURCE...";
+const HELP: &str = "\
+Usage: version_notice_catalog CATALOG_JSON SECOND RESOURCE...\n\
+\n\
+Review scheduled deprecation and announced sunset for 1 to 64 resource IDs.\n\
+SECOND is a Unix UTC second. CATALOG_JSON is a local JSON array of notices\n\
+with subject, deprecates_at, and optional sunsets_at fields.\n\
+\n\
+Prints JSON. It does not check whether a resource is available.\n\
+Options: -h, --help  Show this help.";
+
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +62,12 @@ fn review_catalog(source: &[u8], at: i64, subjects: &[&str]) -> Result<Value, Bo
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args_os().skip(1).take(MAX_REQUESTS + 3).collect();
+    if let [argument] = args.as_slice() {
+        if argument == "--help" || argument == "-h" {
+            println!("{HELP}");
+            return Ok(());
+        }
+    }
     let [path, second, subjects @ ..] = args.as_slice() else { return Err(USAGE.into()); };
     let at = second.to_str().ok_or(USAGE)?.parse()?;
     let subjects = subjects.iter().map(|subject| subject.to_str().ok_or(USAGE)).collect::<Result<Vec<_>, _>>()?;
