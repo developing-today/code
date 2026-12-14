@@ -181,11 +181,12 @@ func consumerSettings() []Setting {
 			Enum: AutonomyLevels, ClampedBy: "autonomy.max",
 			Name:  "Repair autonomy",
 			Short: "how far mcpx goes about a failed call: off attaches nothing, advise attaches diagnostics",
-			Long: "Bounded by autonomy.max. Today the one repair mcpx makes is " +
-				"advise -- the diagnostics a refused tool call carries, naming the " +
-				"argument and the schema. off returns the server's error alone. " +
-				"The higher levels are reserved for proposing and retrying a fix " +
-				"and currently behave as advise.",
+			Long: "Bounded by autonomy.max. At advise, a refused tool call carries " +
+				"deterministic diagnostics naming the argument and schema. At " +
+				"propose or run, a directly failed /v1/call may also return a validated " +
+				"repair script as an artifact for review; it is never run or retried. " +
+				"off returns the server's error alone. ask does not yet add a " +
+				"warning or confirmation step, and run does not retry the call.",
 		},
 		{
 			Path: "hooks.autonomy", Scope: ScopeCall, Hot: true, Kind: KindEnum, Default: defaults.HooksAutonomy,
