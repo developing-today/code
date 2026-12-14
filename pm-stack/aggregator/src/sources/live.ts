@@ -50,7 +50,7 @@ import {
 } from "../queue.ts";
 import { F12_DESIGN_ISSUE_NUMBER, parseF12Items, parseTimelinePrRefs, type F12PrRef } from "../f12-readiness.ts";
 import { buildAttentionFlags, buildQuotaActions, quotaActionFlags } from "../derive.ts";
-import { validateRoadmapHorizon } from "../roadmap-horizon.ts";
+import { assembleWorkItems } from "../work-items.ts";
 import { describeRepoRoadmapSection, mergeRoadmapRows, readRepoRoadmaps } from "./repo-roadmap.ts";
 import { summarizeDns } from "../dns.ts";
 import {
@@ -112,6 +112,7 @@ import {
   type ProvenanceDetail,
   type ProvenanceFacet,
   type QuotaView,
+  type RefKey,
   type RoadmapRow,
   type SaasService,
   type SessionFeedEntry,
@@ -119,12 +120,13 @@ import {
   type SourceCoverage,
   type UsageView,
   isValidRef,
+  parseRef,
   refsInText,
   refUrl,
 } from "../model.ts";
 import type { Source } from "../source.ts";
 import { getJson } from "./http.ts";
-import { gristRoadmap, kaneoBoard } from "./kaneo-grist.ts";
+import { enrichWithRegistryLinks, gristRoadmap, kaneoBoard } from "./kaneo-grist.ts";
 export { mapGristRoadmapRecord, type GristRecord } from "./kaneo-grist.ts";
 import {
   LatestCommentsCache,

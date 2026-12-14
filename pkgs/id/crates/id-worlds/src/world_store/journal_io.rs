@@ -8,7 +8,10 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use super::{FunctionTickJournalPosition, MAX_JOURNAL_BYTES};
+use super::read_journal_entries;
+#[cfg(feature = "sandbox-exec")]
+use super::FunctionTickJournalPosition;
+use super::MAX_JOURNAL_BYTES;
 use crate::world::{
     JOURNAL_VERSION, JournalAckMode, JournalEntry, WorldJournal, journal_version_required_by,
 };

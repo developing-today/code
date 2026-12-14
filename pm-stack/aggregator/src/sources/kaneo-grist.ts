@@ -4,7 +4,9 @@ import type { Config } from "../config.ts";
 import { applyBoardDonePolicy, isRetiredDoneTableTitle } from "../board-policy.ts";
 import { gristDocUrl, kaneoTaskUrl } from "../service-links.ts";
 import { isValidRef, refsInText } from "../model.ts";
-import type { BoardItem, Link, RoadmapRow } from "../model.ts";
+import type { BoardItem, Link, RefKey, RoadmapRow } from "../model.ts";
+import { validateRoadmapHorizon } from "../roadmap-horizon.ts";
+import { mergeLinks, type ProjectorReader } from "./projector.ts";
 import { getJson } from "./http.ts";
 
 // --- Kaneo --------------------------------------------------------------
@@ -211,7 +213,7 @@ export async function gristRoadmap(cfg: Config): Promise<RoadmapRow[]> {
  * caller can say so in its provenance (#8570) instead of claiming links
  * it did not fetch.
  */
-async function enrichWithRegistryLinks<T extends { links: Link[] }>(
+export async function enrichWithRegistryLinks<T extends { links: Link[] }>(
   reader: Pick<ProjectorReader, "links">,
   entries: T[],
   subjectOf: (entry: T) => string,
