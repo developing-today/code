@@ -348,8 +348,6 @@ impl fmt::Display for AdmissionRejection {
 
 impl std::error::Error for AdmissionRejection {}
 
-/// Maps an envelope verification failure onto the gate stage that
-/// owns it.
 fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
     matches!(
         error,
@@ -367,6 +365,7 @@ fn map_decode_error(error: EnvelopeError) -> AdmissionRejection {
     }
 }
 
+/// Maps an envelope verification failure onto the gate stage that owns it.
 fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection {
     match error {
         EnvelopeError::BadSignature => AdmissionRejection::BadSignature,
@@ -751,7 +750,10 @@ mod wire_diagnostic_tests {
 
     #[test]
     fn test_other_decode_failures_stay_malformed() {
-        let error = EnvelopeError::Field { field: "body", problem: "missing value" };
+        let error = EnvelopeError::Field {
+            field: "body",
+            problem: "missing value",
+        };
         let expected = AdmissionRejection::Malformed(error.clone());
         assert_eq!(map_decode_error(error.clone()), expected);
         assert_eq!(map_verify_error(error, "synthetic-reader"), expected);
