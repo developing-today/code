@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, tenantWorkerStub, userStub } from "../src/routing.ts";
 import {
   mintWorldBlobReadCapability,
@@ -357,6 +358,16 @@ test("world blob binding follows the immutable world jurisdiction", () => {
   assert.equal(worldBlobsBindingFor(env, { jurisdiction: "us", name: "alpha" }), us);
   assert.equal(worldBlobsBindingFor(env, { jurisdiction: "eu", name: "alpha" }), eu);
   assert.equal(worldBlobsBindingFor(env, { jurisdiction: "fedramp", name: "alpha" }), fedramp);
+});
+
+test("local Wrangler scaffold declares a distinct world blob bucket per jurisdiction", () => {
+  const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  for (const jurisdiction of ["us", "eu", "fedramp"]) {
+    assert.match(
+      config,
+      new RegExp(`\\[\\[r2_buckets\\]\\]\\s+binding = "WORLD_BLOBS_${jurisdiction.toUpperCase()}"\\s+bucket_name = "id-world-blobs-${jurisdiction}"`),
+    );
+  }
 });
 
 test("world blob binding fails closed on an unverified jurisdiction before bucket access", () => {
