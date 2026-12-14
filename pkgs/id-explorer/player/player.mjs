@@ -23,6 +23,7 @@ import { installPair } from "./club/pair.mjs";
 import { hasOverride } from "../community/target.mjs";
 import { installHold, installArcade } from "./hold.mjs";
 import { installFlight } from "./club/flight.mjs";
+import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
@@ -46,7 +47,8 @@ function appLink(appId) {
   url.searchParams.set("app", appId);
   if (appId!==id) url.searchParams.delete("sprite");
   if (url.hash.startsWith("#peer=")) url.hash="";
-  if (appId!==id && midway.has(id)) url.searchParams.delete("seed");
+  if (appId!==id && (midway.has(id) || id==="pacifism")) url.searchParams.delete("seed");
+  if (appId!==id && id==="pacifism") url.searchParams.delete("walls");
   return url.href;
 }
 const surface = $("surface");
@@ -88,7 +90,7 @@ let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {};
-let pilot, pilotScreen, arcadeControls;
+let pilot, pilotScreen, arcadeControls, arena;
 let restoring = false;
 let intervals = [];
 const seated = new Set();
@@ -336,7 +338,7 @@ function controls(kind) {
   if (classic) {
     const active=()=>!restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
     arcadeControls=installArcade({
-      id,pad:$("keys"),surface,encode,
+      id,pad:$("keys"),surface,encode,response:arena?.response,
       begin(){
         if (!active()) return false;
         // Starting the first movement also starts a fresh round. A deliberate
@@ -382,7 +384,10 @@ function input(text,repeating=false) {
   update(()=>{
     if (id==="pacifism") {
       if (text.toLowerCase()==="c") cyclePilot();
-      if (["r","R","restart","reset"].includes(text)) cancelHold();
+      if (["r","R","restart","reset"].includes(text)) {
+        cancelHold();
+        paused=awaitingStart=true;
+      }
     }
     join();
     if (game) {
@@ -634,6 +639,7 @@ function paint(preserve = false, steering = false) {
       // Steering at 40 Hz never needs the expensive 68 × 22 terminal view.
       if (!steering || !pilotScreen) pilotScreen=JSON.parse(app.view());
       if (state.phase==="lost") cancelHold();
+      state.backdrop=arena?.backdrop();
     }
     const art=drawClassic(pilotScreen || null,state);
     if (art) {
@@ -643,6 +649,11 @@ function paint(preserve = false, steering = false) {
         art.removeAttribute("aria-hidden");
         art.setAttribute("role","img");
         art.setAttribute("aria-label",(id==="pacifism" ? "Gate arena." : "Rock field.")+" Select Text to read the game board.");
+      }
+      if (id==="pacifism" && !steering) {
+        const safe=state.initial?.walls==="safe";
+        document.body.dataset.walls=safe ? "safe" : "classic";
+        art.setAttribute("aria-label","Gate arena. "+(safe ? "Safe walls." : "Lethal posts.")+" Select Text to read the game board.");
       }
       $("graphics").hidden=false;
       $("records").textContent=raw;
@@ -1074,6 +1085,7 @@ function lockSession() {
   if (locked) return;
   locked = true;
   document.body.dataset.state = "locked";
+  arena?.close();
   cancelHold();
   clearTimers();
   table?.cancel();
@@ -1297,7 +1309,8 @@ async function start() {
   const notes = unsupported.length ? "Local session cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
   const challenge = (game || id==="asteroids") && !edition ? new URL(location.href).searchParams.get("seed") : null;
-  const seed = challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now());
+  const replay=id==="pacifism" && !edition ? pacifismReplay(new URL(location.href)) : undefined;
+  const seed = replay?.seed ?? (challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now()));
   const url = "./apps/"+id+"-web.wasm";
   // Keep the bytes for an isolated candidate when reopening a save.
   let bytes;
@@ -1310,6 +1323,28 @@ async function start() {
   const instantiate = () => WebWasmApp.instantiate(bytes,seed);
   app = await instantiate();
   await chooseStorage();
+  if (id==="pacifism") {
+    arena=installPacifism({
+      current:()=>app.records(),cancel:()=>cancelHold(),replay,
+      canLink:!edition && document.body.hasAttribute("data-launchpad") &&
+        !hasOverride(new URL(location.href).searchParams),
+      suspend(on) {
+        if (locked) return;
+        cancelHold();
+        browsing=on;
+        syncClocks();
+        if (!on) surface.focus({preventScroll:true});
+      },
+      play(event) {
+        paused=awaitingStart=true;
+        update(()=>app.update(1,event));
+      },
+      redraw() {
+        if (!locked && !restoring && document.body.dataset.state==="ready") paint(true);
+      },
+    });
+    app.update(1,arena.initial);
+  }
   if (id==="checklist") checklistFactory = instantiate;
   if (id==="notebook") {
     notebook = notebookEditor(surface,{
@@ -1424,7 +1459,9 @@ async function start() {
       };
     }
   }
-  await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
+  // Shared starting links open a fresh isolated run. Never autosave over
+  // the player’s normal ongoing game, or resume it instead of these inputs.
+  if (!replay) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
   if(classic && id!=="asteroids" && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   const kind = paint();
   controls(kind);
@@ -1446,7 +1483,8 @@ async function start() {
     cancelHold = installHold($("keys"),id,input,()=>
       !paused && !restoring && !browsing && document.body.dataset.state === "ready");
   }
-  if (playable) {
+  if (arena) $("restart").onclick=()=>input("restart");
+  if (playable && !arena) {
     const focus = $("focus-game");
     focus.hidden = false;
     focus.onclick = ()=>{
@@ -1460,11 +1498,11 @@ async function start() {
     };
   }
   if (recoveryOwner!==undefined || document.body.hasAttribute("data-private-saves") && id!=="launchpad") watchOwner();
-  progress=progressHost(instantiate);
+  if (!replay) progress=progressHost(instantiate);
   $("status").textContent = playable
     ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
-       challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
+       replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
   document.body.dataset.state = "ready";
   if (playable && !edition) {

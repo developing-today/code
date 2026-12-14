@@ -39,6 +39,18 @@ final class HostedLinks {
         return resource(value) && PAGE.matcher(URI.create(value).getRawPath()).matches();
     }
 
+    static boolean player(String url) {
+        if (!page(url)) return false;
+        URI uri = URI.create(url);
+        if (!"/try/player/".equals(uri.getRawPath())) return false;
+        try {
+            Map<String, String> query = Catalog.parameters(uri);
+            return query != null && Catalog.validId(query.get("app"));
+        } catch (IOException | IllegalArgumentException invalid) {
+            return false;
+        }
+    }
+
     static boolean google(String from, String to, boolean tap) {
         return tap && (Catalog.STORE + "?native-google=1").equals(to) && page(from)
                 && "/try/store/".equals(URI.create(from).getRawPath()) && !handoff(from);

@@ -50,6 +50,7 @@ public final class GraphActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ArrayDeque<Bundle> history = new ArrayDeque<>();
     private LaunchGraph graph;
+    private AccountBadge badge;
     private Node focus;
     private LinearLayout body;
     private EditText search;
@@ -70,7 +71,7 @@ public final class GraphActivity extends Activity {
         Edges.apply(page);
         LinearLayout bar = row();
         bar.addView(button("Back", this::back));
-        TextView title = label("Explore ID", 19, INK);
+        TextView title = label("Graph", 17, INK);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
         bar.addView(title, slot());
@@ -79,6 +80,18 @@ public final class GraphActivity extends Activity {
             history.clear();
             show(graph.nodes.get(LaunchGraph.ROOT));
         }));
+        Button account = button("Sign in", () -> HostedActivity.open(this, HostedActivity.ACCOUNT));
+        account.setTextColor(MINT);
+        account.setTextSize(13);
+        bar.addView(account);
+        for (int i = 0; i < bar.getChildCount(); i++) {
+            View item = bar.getChildAt(i);
+            if (item instanceof Button) {
+                ((Button) item).setMinWidth(dp(56));
+                item.setMinimumWidth(dp(56));
+            }
+        }
+        badge = new AccountBadge(this, account, null);
         page.addView(bar);
         search = new EditText(this);
         search.setHint("Find an app, ID or #room");
@@ -184,13 +197,20 @@ public final class GraphActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        badge.resume();
         if (returningFromDiscussion && focus != null) {
             returningFromDiscussion = false;
             load(focus, false);
         }
     }
 
+    @Override protected void onPause() {
+        badge.pause();
+        super.onPause();
+    }
+
     @Override protected void onDestroy() {
+        badge.close();
         ++ticket;
         io.shutdownNow();
         super.onDestroy();

@@ -3,16 +3,15 @@ package today.developing.id.launchpad;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.JsonReader;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
@@ -50,7 +49,8 @@ public final class PlayerActivity extends Activity {
     private boolean leaving;
     private AlertDialog confirmation;
     private PlayerHistory history;
-    private Button browser;
+    private Button options;
+    private ViewerControls viewer;
     private WebView player;
 
     // Match the generated player manifest against files actually included in the APK.
@@ -114,25 +114,17 @@ public final class PlayerActivity extends Activity {
         root.setBackgroundColor(0xff101922);
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        int spacing = Math.round(12 * getResources().getDisplayMetrics().density);
-        bar.setPadding(spacing, 0, spacing, 0);
         TextView status = new TextView(this);
-        status.setText("Offline · Local saves");
+        status.setText("Offline\nLocal saves");
         status.setTextColor(0xff70e1c2);
-        status.setTextSize(14);
-        bar.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
-        browser = new Button(this);
-        browser.setText("Browser");
-        browser.setAllCaps(false);
-        browser.setContentDescription("Open the current app online in your browser");
-        browser.setEnabled(false);
-        browser.setOnClickListener(v -> handoff());
-        bar.addView(browser);
-        Button close = new Button(this);
-        close.setAllCaps(false);
-        close.setText("Close");
-        close.setOnClickListener(v -> beforeLeaving(this::finish));
-        bar.addView(close);
+        status.setGravity(Gravity.CENTER);
+        status.setTextSize(13);
+        bar.addView(status, new LinearLayout.LayoutParams(0, -2, 1.5f));
+        ViewerControls.action(bar, "App ID", 1.25f, this::account);
+        ViewerControls.action(bar, "Full", 1, () -> viewer.expand()).setContentDescription("Full screen");
+        options = ViewerControls.action(bar, "More", 1, this::more);
+        options.setEnabled(false);
+        ViewerControls.action(bar, "Close", 1, () -> beforeLeaving(this::finish));
         root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         try {
             player = new WebView(this);
@@ -145,6 +137,7 @@ public final class PlayerActivity extends Activity {
         setContentView(root);
         Edges.apply(root);
 
+        viewer = new ViewerControls(this, root, bar, player);
         WebSettings settings = player.getSettings();
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
@@ -152,10 +145,17 @@ public final class PlayerActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
-        player.setWebChromeClient(new WebChromeClient()); // Standard confirmation prompts for saves.
+        player.setWebChromeClient(new WebChromeClient() {
+            @Override public void onShowCustomView(View view, CustomViewCallback callback) {
+                viewer.showCustom(view, callback);
+            }
+
+            @Override public void onHideCustomView() { viewer.hideCustom(); }
+        });
         player.setWebViewClient(new BundleClient(getAssets(), catalog(getAssets())));
         player.setNetworkAvailable(false);
         player.loadUrl(OfflineAssets.page(id));
+        viewer.openPlayer();
         if (Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
@@ -169,7 +169,10 @@ public final class PlayerActivity extends Activity {
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
 
-    private void back() { beforeLeaving(this::previousApp); }
+    private void back() {
+        if (viewer != null && viewer.exit()) return;
+        beforeLeaving(this::previousApp);
+    }
 
     private void beforeLeaving(Runnable action) {
         if (leaving || isFinishing() || isDestroyed()) return;
@@ -227,28 +230,43 @@ public final class PlayerActivity extends Activity {
         if (previous == null || player == null) finish();
         else {
             files.detach();
-            browser.setEnabled(false);
+            options.setEnabled(false);
             player.loadUrl(OfflineAssets.page(previous));
         }
     }
 
-    private void handoff() {
+    private void account() {
+        new AlertDialog.Builder(this).setTitle("Your app account")
+                .setMessage("Offline play uses local saves, even when you’re signed in to Launchpad. "
+                        + "Open your account online to check your ID, sign in or switch IDs. "
+                        + "Close that view to return here.")
+                .setPositiveButton("Open account", (d, w) -> HostedActivity.open(this, HostedActivity.ACCOUNT))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void more() {
         if (player == null) return;
         String path = history.browserPath(player.getUrl());
         if (path == null) return;
+        new AlertDialog.Builder(this).setTitle("Offline · Local saves")
+                .setItems(new String[]{"Open live in Launchpad", "Open in browser", "View settings"},
+                        (d, which) -> {
+                            if (which == 2) viewer.settings();
+                            else handoff(path, which == 0);
+                        })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void handoff(String path, boolean inApp) {
         new AlertDialog.Builder(this)
-                .setTitle("Open the online edition?")
-                .setMessage("Your browser uses its own ID and saves. Local progress stays here. "
-                        + "Use Back to return to the offline player.")
+                .setTitle(inApp ? "Open the live edition?" : "Open in your browser?")
+                .setMessage((inApp ? "Live uses your Launchpad account. " : "Your browser has a separate sign-in. ")
+                        + "Offline saves stay on this device. Close the online view to return here.")
                 .setNegativeButton("Stay here", null)
-                .setPositiveButton("Open in browser", (dialog, which) -> {
+                .setPositiveButton(inApp ? "Open live" : "Open page", (dialog, which) -> {
                     if (player == null || !path.equals(history.browserPath(player.getUrl()))) return;
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Catalog.ORIGIN + path))
-                                .addCategory(Intent.CATEGORY_BROWSABLE));
-                    } catch (ActivityNotFoundException | SecurityException missing) {
-                        Toast.makeText(this, "No browser is available.", Toast.LENGTH_LONG).show();
-                    }
+                    if (inApp) HostedActivity.open(this, Catalog.ORIGIN + path);
+                    else HostedActivity.signed(this, Catalog.ORIGIN + path);
                 }).show();
     }
 
@@ -275,14 +293,14 @@ public final class PlayerActivity extends Activity {
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
             cancelExit();
             files.detach();
-            browser.setEnabled(false);
+            options.setEnabled(false);
         }
 
         @Override public void onPageFinished(WebView view, String url) {
             if (view != player || url == null || !url.equals(view.getUrl()) || !history.visit(url)) return;
             // Keep app-only history in the shell, not the WebView's full URL list.
             view.clearHistory();
-            browser.setEnabled(true);
+            options.setEnabled(true);
             files.attach(view, url);
         }
 
@@ -356,13 +374,17 @@ public final class PlayerActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (player != null) player.onResume();
+        if (player != null) {
+            player.onResume();
+            viewer.resume();
+        }
     }
 
     private void destroyPlayer() {
         cancelExit();
         files.destroy();
         if (player == null) return;
+        viewer.exit();
         if (player.getParent() instanceof ViewGroup) ((ViewGroup) player.getParent()).removeView(player);
         player.destroy();
         player = null;

@@ -54,8 +54,8 @@ public final class LaunchpadActivity extends Activity {
     private String filter = "All", status = "Loading…", pending;
     private EditText query;
     private TextView summary, message;
-    private Button refresh, account;
-    private ImageButton google;
+    private Button refresh;
+    private AccountBadge badge;
     private ListView results;
     private Dialog dialog;
     private Catalog.Target selected;
@@ -80,11 +80,12 @@ public final class LaunchpadActivity extends Activity {
         title.setCompoundDrawables(mark, null, null, null);
         title.setCompoundDrawablePadding(dp(8));
         bar.addView(title, flex());
-        account = button("Sign in", () -> hosted(Catalog.STORE + "?account=1"), true);
+        Button account = button("Sign in", () -> hosted(HostedActivity.ACCOUNT), true);
         bar.addView(account);
         root.addView(bar);
         // Google's unmodified Android + Web light button, 3x.
-        google = new ImageButton(this);
+        ImageButton google = new ImageButton(this);
+        badge = new AccountBadge(this, account, google);
         google.setContentDescription("Sign in with Google");
         google.setImageResource(R.drawable.google_sign_in);
         google.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -294,18 +295,16 @@ public final class LaunchpadActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        // The cookie is just a UI hint. The Worker decides which account is active.
-        boolean signedIn = false;
-        try {
-            signedIn = !GoogleSignIn.session().isEmpty();
-        } catch (RuntimeException missingWebView) {
-            // HostedActivity provides a recovery path on devices without WebView.
-        }
-        account.setText(signedIn ? "Account" : "Sign in");
-        google.setVisibility(signedIn ? View.GONE : View.VISIBLE);
+        badge.resume();
+    }
+
+    @Override protected void onPause() {
+        badge.pause();
+        super.onPause();
     }
 
     @Override protected void onDestroy() {
+        badge.close();
         io.shutdownNow();
         if (dialog != null) dialog.dismiss();
         super.onDestroy();

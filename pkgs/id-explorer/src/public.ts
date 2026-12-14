@@ -7,6 +7,7 @@ import { sessionPath, saveActor, saveSession } from "./save-session.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
+import { peoplePath, peopleResponse } from "./people.mjs";
 import { circleResponse } from "./circles.mjs";
 import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
@@ -88,6 +89,10 @@ export class PublicLaunchpad {
       return routeHaven(request, this.env.STORE, actor);
     }
     if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
+    if (path === peoplePath)
+      return peopleResponse(request, this.state.storage, this.accounts, (id: string) =>
+        this.admitGraph("people:" + id),
+      );
     if (path === "/try/community/circles")
       return circleResponse(request, this.state.storage, await this.accounts.actor(request), (id: string) =>
         this.admitGraph("circles:" + id),
@@ -205,6 +210,7 @@ export default {
         savePath,
         sessionPath,
         "/try/community/circles",
+        peoplePath,
         "/try/haven/api",
         "/try/player/profile",
         "/try/store/api",
@@ -347,7 +353,16 @@ export default {
       if (!hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {
-            if (!localOnly) el.setAttribute("data-public-activity", "");
+            if (!localOnly) {
+              el.setAttribute("data-public-activity", "");
+              el.setAttribute("data-people", "");
+            }
+          },
+        });
+      if (noOverride)
+        rewrite.on("meta[charset]", {
+          element(el) {
+            el.after('<link rel="stylesheet" href="/try/community/people.css">', { html: true });
           },
         });
       if (everyday)

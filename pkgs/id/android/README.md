@@ -38,14 +38,23 @@ and publisher releases. Its last public snapshot remains available offline.
   offers your device ID and Google or passkey approval in a browser tab.
   For browser approval, enter the six digits shown in the app within three
   minutes and return to Launchpad. **Account** manages linked IDs.
-- **Graph**, **Store**, **Forum** and **Chat** share hosted sessions.
-  Public directory and graph requests remain anonymous. **Browser** in
-  the live toolbar is optional. Online and installed saves stay separate.
+- **Graph**, **Store**, **Forums** and **Chat** share the app session.
+  **Account** shows the last eight digits of the ID confirmed by Launchpad.
+  **Check ID** means the session could not be verified. Public directory
+  and graph requests remain anonymous. The graph’s local collection is
+  separate from the app account.
+- **More → Open in browser** uses a separate browser sign-in. In Offline,
+  **App ID** opens account options and **More → Open live in Launchpad**
+  opens the same app online. Offline saves remain on this device.
+- Tap **Full** to hide the toolbar and system bars. Android Back exits
+  full screen before it navigates. **More → View settings** controls
+  text size, starting players in full screen and keeping the display
+  awake in full screen. These preferences are local to this device.
 
 Choose **Offline** on Notebook to work without a browser. Use **Open
 .ipynb** or **Export source** to exchange files through the system picker.
-The **Browser** button opens the corresponding online app. It leaves the
-local editor on the device. Back returns to the previous local app and
+**More → Open in browser** opens the corresponding online app and
+leaves the local editor here. Back returns to the previous local app and
 prompts before leaving an unsaved notebook.
 
 ### Release and preview installs
