@@ -404,6 +404,7 @@ def check(ledger_path, changes_path):
     by_pr = {}
     by_sha = {}
     malformed_changes = []
+    malformed_change_indices = set()
     for idx, entry in enumerate(changes):
         if not isinstance(entry, dict):
             malformed_changes.append(
@@ -414,10 +415,35 @@ def check(ledger_path, changes_path):
                 }
             )
             continue
-        if entry.get("pr") is not None:
-            by_pr.setdefault(entry["pr"], idx)
-        if entry.get("sha"):
-            by_sha.setdefault(entry["sha"], idx)
+        pr = entry.get("pr")
+        if pr is not None:
+            if isinstance(pr, int) and not isinstance(pr, bool):
+                by_pr.setdefault(pr, idx)
+            else:
+                malformed_change_indices.add(idx)
+                malformed_changes.append(
+                    {
+                        "entry": idx + 1,
+                        "kind": "malformed_change",
+                        "field": "pr",
+                        "detail": "change PR reference must be an integer or null",
+                    }
+                )
+        sha = entry.get("sha")
+        if sha is not None:
+            if isinstance(sha, str):
+                if sha:
+                    by_sha.setdefault(sha, idx)
+            else:
+                malformed_change_indices.add(idx)
+                malformed_changes.append(
+                    {
+                        "entry": idx + 1,
+                        "kind": "malformed_change",
+                        "field": "sha",
+                        "detail": "change SHA reference must be a string or null",
+                    }
+                )
 
     report = {
         "config": config,
@@ -513,7 +539,9 @@ def check(ledger_path, changes_path):
     report["unmatched"] = [
         c
         for i, c in enumerate(changes)
-        if isinstance(c, dict) and i not in matched_keys
+        if isinstance(c, dict)
+        and i not in matched_keys
+        and i not in malformed_change_indices
     ]
     report["exit_code"] = (
         0 if (not report["unmatched"] and not report["defects"]) else 1
