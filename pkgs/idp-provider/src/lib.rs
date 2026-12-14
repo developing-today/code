@@ -68,6 +68,7 @@
 pub mod account;
 pub mod audit;
 pub mod authorization_details;
+pub mod avro_lint;
 pub mod binary_heap_queue;
 pub mod cargo_manifest_lint;
 pub mod conditional;
