@@ -41,6 +41,8 @@
 // low/medium, and whether `agentapi new-conversation` accepts a model
 // option, are first-live-exercise questions, recorded on code#16612.
 //
+// Arguments are parsed strictly before any filesystem side effect; unknown,
+// duplicate, missing, malformed, and out-of-range options exit with usage code 2.
 // Usage:
 //   node agy-lane-automations.mjs [--dry-run] [--target N]
 //        [--project-id ID] [--uninstall]
@@ -58,21 +60,43 @@ const CONFIG_FILE = join(HOME, ".gemini/config/config.json");
 const TARGET_FILE = join(HOME, ".config/fleet/agy-lanes-target");
 const TEMPLATE = join(HERE, "lane-brief-template.txt");
 const FIRE_SRC = join(HERE, "agy-lane-fire.mjs");
-const DRY = process.argv.includes("--dry-run");
-const UNINSTALL = process.argv.includes("--uninstall");
-
-function argVal(name) {
-  const i = process.argv.indexOf(name);
-  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
+function usage(message) {
+  console.error(`agy-lane-automations: ${message}\nUsage: node agy-lane-automations.mjs [--dry-run] [--target N] [--project-id ID] [--uninstall]`);
+  process.exit(2);
 }
+function parseArgs(argv) {
+  const options = { dryRun: false, uninstall: false, target: null, projectId: null };
+  const seen = new Set();
+  for (let i = 0; i < argv.length; i++) {
+    const name = argv[i];
+    if (!new Set(["--dry-run", "--uninstall", "--target", "--project-id"]).has(name)) usage(`unknown argument: ${name}`);
+    if (seen.has(name)) usage(`duplicate argument: ${name}`);
+    seen.add(name);
+    if (name === "--dry-run") options.dryRun = true;
+    else if (name === "--uninstall") options.uninstall = true;
+    else {
+      const value = argv[++i];
+      if (value === undefined || value === "" || value.startsWith("--")) usage(`missing value for ${name}`);
+      if (name === "--target") {
+        if (!/^(0|[1-9][0-9]*)$/.test(value) || Number(value) > 64) usage(`invalid --target: ${value} (expected integer 0..64)`);
+        options.target = Number(value);
+      } else options.projectId = value;
+    }
+  }
+  if (options.uninstall && options.target !== null) usage("--target cannot be used with --uninstall");
+  return options;
+}
+const OPTIONS = parseArgs(process.argv.slice(2));
+const DRY = OPTIONS.dryRun;
+const UNINSTALL = OPTIONS.uninstall;
+function argVal(name) { return name === "--project-id" ? OPTIONS.projectId : null; }
 function log(...a) { console.log(new Date().toISOString(), "[agy-lane-automations]", ...a); }
 
 function readTarget() {
-  const cli = argVal("--target");
-  if (cli) { const n = parseInt(cli, 10); if (Number.isFinite(n)) return n; }
+  if (OPTIONS.target !== null) return OPTIONS.target;
   try {
-    const n = parseInt(readFileSync(TARGET_FILE, "utf8").trim(), 10);
-    if (Number.isFinite(n) && n >= 0 && n <= 64) return n;
+    const raw = readFileSync(TARGET_FILE, "utf8").trim();
+    if (/^(0|[1-9][0-9]*)$/.test(raw) && Number(raw) <= 64) return Number(raw);
   } catch {}
   return 8;
 }

@@ -9,6 +9,8 @@
 // `agentapi new-conversation`, Antigravity's own programmatic surface.
 // No OpenCode, no OpenChamber, no ACP, no bridge.
 //
+// Arguments are parsed strictly before any filesystem, slot, or process side
+// effect; unknown, duplicate, missing, malformed, and out-of-range options exit 2.
 // Modes:
 //   node agy-lane-fire.mjs --slot <n> [--prompt-file prompt.txt]
 //       Claim the slot if free and launch the lane conversation.
@@ -48,10 +50,46 @@ function log(...a) {
   } catch {}
 }
 
-function arg(name, def) {
-  const i = process.argv.indexOf(name);
-  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : def;
+function usage(message) {
+  console.error(`agy-lane-fire: ${message}\nUsage: node agy-lane-fire.mjs --status | --release SLOT | --slot SLOT [--prompt-file FILE]`);
+  process.exit(2);
 }
+function parseArgs(argv) {
+  const options = { mode: null, slot: null, promptFile: null };
+  const seen = new Set();
+  for (let i = 0; i < argv.length; i++) {
+    const name = argv[i];
+    if (!new Set(["--status", "--release", "--slot", "--prompt-file"]).has(name)) usage(`unknown argument: ${name}`);
+    if (seen.has(name)) usage(`duplicate argument: ${name}`);
+    seen.add(name);
+    if (name === "--status") {
+      if (argv.length !== 1) usage("--status cannot be combined with other arguments");
+      options.mode = "status";
+      continue;
+    }
+    if (name === "--release" || name === "--slot") {
+      if (options.mode) usage("--release and --slot are mutually exclusive");
+      options.mode = name === "--release" ? "release" : "slot";
+    }
+    const value = argv[++i];
+    if (value === undefined || value === "" || value.startsWith("--")) usage(`missing value for ${name}`);
+    if (name === "--prompt-file") options.promptFile = value;
+    else {
+      if (!/^(0|[1-9][0-9]*)$/.test(value) || Number(value) > 63) usage(`invalid ${name}: ${value} (expected integer 0..63)`);
+      options.slot = Number(value);
+    }
+  }
+  if (!options.mode) {
+    const envSlot = process.env.AGY_LANE_SLOT;
+    if (envSlot === undefined) usage("exactly one of --status, --release SLOT, or --slot SLOT is required");
+    if (!/^(0|[1-9][0-9]*)$/.test(envSlot) || Number(envSlot) > 63) usage(`invalid AGY_LANE_SLOT: ${envSlot}`);
+    options.mode = "slot";
+    options.slot = Number(envSlot);
+  }
+  if (options.mode === "release" && options.promptFile !== null) usage("--prompt-file is only valid with --slot");
+  return options;
+}
+const OPTIONS = parseArgs(process.argv.slice(2));
 function cstHHMM() {
   const fmt = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Chicago", hour: "2-digit", minute: "2-digit", hour12: false,
@@ -98,7 +136,7 @@ function slotBusy(slot) {
 }
 
 async function main() {
-  if (process.argv.includes("--status")) {
+  if (OPTIONS.mode === "status") {
     let printed = false;
     for (let n = 0; n < 64; n++) {
       const c = readClaim(n);
@@ -108,9 +146,8 @@ async function main() {
     return;
   }
 
-  const releaseSlot = arg("--release", null);
-  if (releaseSlot !== null) {
-    const slot = parseInt(releaseSlot, 10);
+  if (OPTIONS.mode === "release") {
+    const slot = OPTIONS.slot;
     const claim = readClaim(slot) || { slot, claimedAt: new Date().toISOString() };
     claim.endedAt = new Date().toISOString();
     claim.releasedByLane = true;
@@ -119,9 +156,8 @@ async function main() {
     return;
   }
 
-  const slot = parseInt(arg("--slot", process.env.AGY_LANE_SLOT || ""), 10);
-  if (!Number.isFinite(slot)) { log("ERROR no --slot given"); process.exit(2); }
-  const promptFile = arg("--prompt-file", join(process.cwd(), "prompt.txt"));
+  const slot = OPTIONS.slot;
+  const promptFile = OPTIONS.promptFile || join(process.cwd(), "prompt.txt");
 
   const busy = slotBusy(slot);
   if (busy) { log(`slot ${slot} busy (${busy}); no launch`); return; }
