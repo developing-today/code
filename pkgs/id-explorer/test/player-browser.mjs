@@ -31,7 +31,7 @@ assert.deepEqual((await readdir(dir+"/apps")).filter(x=>x.endsWith(".wasm")).sor
   expected.map(x=>x.id+"-web.wasm").sort());
 const assets = {
   async fetch(req) {
-    assert.ok(req.url.startsWith(base) || req.url===new URL("../community/target.mjs",base).href,req.url);
+    assert.ok(req.url.startsWith(base) || ["target","portraits"].some(name=>req.url===new URL("../community/"+name+".mjs",base).href),req.url);
     const path = new URL(req.url).pathname;
     const file = root + (path.endsWith("/") ? path+"index.html" : path);
     const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};

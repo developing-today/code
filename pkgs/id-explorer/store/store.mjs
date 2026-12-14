@@ -1303,7 +1303,10 @@ async function start() {
       else $("#detail").scrollIntoView({block:"start"});
     },
   });
-  $("#search").oninput = $("#platform").onchange = ()=>browse();
+  $("#platform").onchange = ()=>browse();
+  $("#search").oninput = event=>{
+    if (!/^id:/i.test(event.target.value.trim())) browse();
+  };
   $("#search").onkeydown = event=>{
     if (event.key === "Enter" && !event.isComposing && /^id:/i.test(event.target.value.trim())) {
       event.preventDefault();

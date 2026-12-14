@@ -137,7 +137,8 @@ export function installIDLinks({listings,actor,people,chooseListing}) {
     catch { open(); status.textContent="Invalid or unsupported ID link. Nothing was opened."; return; }
     open(value);
   }
-  dialog.onclose=()=>{ reset();input.value=""; };
+  // A dialog's close event can arrive after the next keyboard submission.
+  dialog.onclose=()=>{ if(!dialog.open) { reset();input.value=""; } };
   document.addEventListener("visibilitychange",()=>{ if(document.hidden && dialog.open) reset(); });
   window.addEventListener("pagehide",()=>{ if(dialog.open)dialog.close(); });
   window.addEventListener("hashchange",()=>fragment(location.hash));

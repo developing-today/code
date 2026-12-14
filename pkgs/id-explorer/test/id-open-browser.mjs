@@ -55,6 +55,8 @@ try{
   await modal.getByText("Close",{exact:true}).tap();
   await b.locator("#search").fill("id:app:checkers");
   await b.locator("#search").press("Enter");
+  await modal.locator('input[aria-label="ID link"]').waitFor();
+  assert.equal(await modal.getByLabel("ID link",{exact:true}).inputValue(),"id:app:checkers");
   await results.getByRole("button",{name:"Checkers",exact:true}).tap();
   await b.locator("#player").waitFor();
   assert.match(await b.locator("#session").getAttribute("src"),/app=checkers/);
