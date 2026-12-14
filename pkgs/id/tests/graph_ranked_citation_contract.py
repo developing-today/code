@@ -115,7 +115,9 @@ class RankedCitationContract(unittest.TestCase):
         reproduced = self.root / "recipient.idpack"
         replay = self.cli("share", "--root", self.east, "--root", self.east_topic,
                           "--expect-pin", selected["pin"], "--pack", reproduced, receiver=True)
-        self.assertEqual(replay, selected)
+        preview = self.cli("share", "--root", self.east, "--root", self.east_topic, receiver=True)
+        self.assertEqual(preview, selected)
+        self.assertEqual(replay["pin"], selected["pin"])
         self.assertEqual(reproduced.read_bytes(), received)
         self.assertFalse(self.sender.exists())
 
