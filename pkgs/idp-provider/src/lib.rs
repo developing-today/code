@@ -124,6 +124,7 @@ pub mod pg_stat_wal_lint;
 
 pub mod postgres_fdw_lint;
 pub mod prepared_xacts;
+pub mod problem_details_lint;
 pub mod prom_lint;
 pub mod proto_lint;
 pub mod pushgateway;
