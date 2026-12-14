@@ -1,5 +1,6 @@
 // Mirrors shipped Explorer presentation behavior with synthetic account IDs.
 import assert from "node:assert/strict";
+import { decodePortrait, encodePortrait, portraitFor } from "../../id-explorer/community/portraits.mjs";
 import { colorCSS, defaultAlias, displayName, drawAvatar, personID, pickedColor, shortID, trueColor } from "../../id-explorer/player/club/identity.mjs";
 
 const generated = Array.from({ length: 8 }, (_, n) => defaultAlias(n).split(" ")[0]);
@@ -26,9 +27,9 @@ assert.equal(displayName(a, "Fern", "Pip"), "Pip");
 assert.equal(pickedColor(a, 241, false), 241);
 assert.equal(pickedColor(a, 241, true), 82);
 assert.notEqual(colorCSS(82, "soft"), colorCSS(82, "bold"));
-// Exercise the existing draw routine against a recording canvas. The same
+// Exercise the explicit p1 pixel mark against a recording canvas. The same
 // visible hue is held fixed; this isolates the geometric cue, not contrast.
-function captureDefaultMark(id) {
+function captureLegacyMark(id) {
   const marks = [];
   const canvas = {
     getContext(kind) {
@@ -52,7 +53,7 @@ function captureDefaultMark(id) {
     },
   };
   try {
-    drawAvatar(node, id, "", 82, "standard");
+    drawAvatar(node, id, "p1", 82, "standard");
   } finally {
     if (prior === undefined) delete globalThis.document;
     else globalThis.document = prior;
@@ -71,11 +72,21 @@ function captureDefaultMark(id) {
   return { marks, color: node.style.backgroundColor };
 }
 
-const markA = captureDefaultMark(a);
-const markB = captureDefaultMark(b);
+const markA = captureLegacyMark(a);
+const markB = captureLegacyMark(b);
 assert.equal(markA.color, markB.color);
-assert.deepEqual(captureDefaultMark(a), markA);
+assert.deepEqual(captureLegacyMark(a), markA);
 assert.notDeepEqual(markA.marks, markB.marks);
 console.log("ID_AVATAR_NON_COLOR_CUE_OK");
+
+// The current default portrait selector is independent of the old mark.
+// Compare descriptors without claiming a browser or cross-device render.
+const portraitA = portraitFor(a);
+const portraitB = portraitFor(b);
+const presetA = encodePortrait(portraitA);
+assert.equal(encodePortrait(portraitFor(a)), presetA);
+assert.notEqual(encodePortrait(portraitB), presetA);
+assert.deepEqual(decodePortrait(presetA), portraitA);
+console.log("ID_AVATAR_PORTRAIT_DESCRIPTOR_OK");
 
 console.log("ID_PEOPLE_DISPLAY_IDENTITY_OK");
