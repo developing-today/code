@@ -76,14 +76,23 @@ fi
 
 # Resolve symlinks before anchoring (#23967): dirname of the
 # invocation path is the symlink's tree, not this script's tree, so a
-# symlinked invocation would certify the wrong tree.
-script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+# symlinked invocation would certify the wrong tree. Python is present on
+# the supported release runners and works with both BSD and GNU utilities.
+script_path="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")" || script_path=""
 if [[ -z $script_path ]]; then
   printf 'id-shell-release: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
   exit 2
 fi
 root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 idroot="$root/pkgs/id"
+
+# A directly dispatched Darwin package command may start under macOS's
+# system Bash 3.2 and BSD utilities. Re-enter with the pinned flake's GNU
+# Bash and coreutils package, without evaluating the full Roc dev shell.
+if [[ $platform == macos-aarch64 && $plan_only == 0 && ${ID_SHELL_RELEASE_TOOLS:-} != 1 ]]; then
+  exec nix shell "$idroot#id-shell-release-tools" --command env \
+    ID_SHELL_RELEASE_TOOLS=1 bash "$script_path" "$@"
+fi
 
 # Supported (app, platform) pairs and what gates them. A pair is added
 # here when its package and its gate exist; anything else is refused.

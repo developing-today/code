@@ -98,25 +98,38 @@ cat >"$fakebin/nix" <<'NIX'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$NIX_CALLS"
+if [[ $* == *id-shell-release-tools* ]]; then
+  exit 74
+fi
 if [[ ${1:-} == develop || $* == *shell-conformance* ]]; then
   exit 73
 fi
 NIX
 chmod +x "$fakebin/nix"
 
+if output=$(PATH="$fakebin:$PATH" NIX_CALLS="$tmp/bootstrap-nix-calls" \
+  bash "$release" id-native-shell macos-aarch64 "$tmp/bootstrap-out" 2>&1); then
+  echo "Darwin release did not provision its pinned Bash/coreutils tools" >&2
+  exit 1
+fi
+grep -Fq "$root/pkgs/id#id-shell-release-tools" "$tmp/bootstrap-nix-calls"
+grep -Fq 'ID_SHELL_RELEASE_TOOLS=1 bash' "$tmp/bootstrap-nix-calls"
+
 if output=$(PATH="$fakebin:$PATH" NIX_CALLS="$tmp/darwin-nix-calls" \
-  bash "$release" id-native-shell macos-aarch64 "$tmp/darwin-out" 2>&1); then
+  ID_SHELL_RELEASE_TOOLS=1 bash "$release" id-native-shell macos-aarch64 "$tmp/darwin-out" 2>&1); then
   echo "Darwin release unexpectedly passed a failing conformance gate" >&2
   exit 1
 fi
-mapfile -t darwin_calls <"$tmp/darwin-nix-calls"
-[[ ${#darwin_calls[@]} == 2 ]] || {
+darwin_call_count=$(wc -l <"$tmp/darwin-nix-calls" | tr -d '[:space:]')
+darwin_first_call=$(sed -n '1p' "$tmp/darwin-nix-calls")
+darwin_second_call=$(sed -n '2p' "$tmp/darwin-nix-calls")
+[[ $darwin_call_count == 2 ]] || {
   printf 'expected two Darwin gate calls before failure, got %s:\n%s\n' \
-    "${#darwin_calls[@]}" "$(cat "$tmp/darwin-nix-calls")" >&2
+    "$darwin_call_count" "$(cat "$tmp/darwin-nix-calls")" >&2
   exit 1
 }
-[[ ${darwin_calls[0]} == *'checks.aarch64-darwin.test-native-shell' ]]
-[[ ${darwin_calls[1]} == *'checks.aarch64-darwin.shell-conformance' ]]
+[[ $darwin_first_call == *'checks.aarch64-darwin.test-native-shell' ]]
+[[ $darwin_second_call == *'checks.aarch64-darwin.shell-conformance' ]]
 if grep -Fq 'develop' "$tmp/darwin-nix-calls"; then
   echo "Darwin release entered nix develop" >&2
   exit 1
@@ -131,14 +144,16 @@ if output=$(PATH="$fakebin:$PATH" NIX_CALLS="$tmp/linux-nix-calls" \
   echo "Linux release unexpectedly passed a failing conformance gate" >&2
   exit 1
 fi
-mapfile -t linux_calls <"$tmp/linux-nix-calls"
-[[ ${#linux_calls[@]} == 2 ]] || {
+linux_call_count=$(wc -l <"$tmp/linux-nix-calls" | tr -d '[:space:]')
+linux_first_call=$(sed -n '1p' "$tmp/linux-nix-calls")
+linux_second_call=$(sed -n '2p' "$tmp/linux-nix-calls")
+[[ $linux_call_count == 2 ]] || {
   printf 'expected two Linux gate calls before failure, got %s:\n%s\n' \
-    "${#linux_calls[@]}" "$(cat "$tmp/linux-nix-calls")" >&2
+    "$linux_call_count" "$(cat "$tmp/linux-nix-calls")" >&2
   exit 1
 }
-[[ ${linux_calls[0]} == *'checks.x86_64-linux.test-native-shell' ]]
-[[ ${linux_calls[1]} == develop* ]]
+[[ $linux_first_call == *'checks.x86_64-linux.test-native-shell' ]]
+[[ $linux_second_call == develop* ]]
 echo "pass: Darwin uses isolated conformance gate; Linux keeps dev shell"
 
 # Traversal GRADLE_VERSION refuses before use in paths/URL (#23766).
