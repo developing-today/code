@@ -14,7 +14,12 @@ use id_tui_shell::session::Session;
 use serde_json::{Value, json};
 
 fn recorded(name: &str) -> Vec<Value> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    // Relocated test bundles can supply their own manifest directory.
+    // Do not silently fall back when an explicit directory was wrong.
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .or_else(|| option_env!("CARGO_MANIFEST_DIR").map(Into::into))
+        .expect("a runtime or build-time Cargo manifest directory");
+    let path = PathBuf::from(manifest_dir)
         .join("../../contract/sessions")
         .join(name);
     std::fs::read_to_string(path)

@@ -197,6 +197,7 @@ public final class GraphActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        NativeAppearance.apply(this);
         badge.resume();
         if (returningFromDiscussion && focus != null) {
             returningFromDiscussion = false;
@@ -391,6 +392,7 @@ public final class GraphActivity extends Activity {
         }));
         if (links.isEmpty() && !fetching && !failed)
             body.addView(label(searching ? "No loaded matches. Try a shorter query." : "No connections yet.", 15, MUTED));
+        NativeAppearance.applyRow(this, body);
         if (reset) scroll.scrollTo(0, 0);
     }
 
@@ -418,7 +420,6 @@ public final class GraphActivity extends Activity {
         MapCard(Node current, List<Edge> edges) {
             super(GraphActivity.this);
             setOrientation(VERTICAL);
-            lines.setColor(BLUE);
             lines.setStrokeWidth(dp(2));
             center = label(current.kind, 14, MINT);
             center.setGravity(Gravity.CENTER);
@@ -443,6 +444,7 @@ public final class GraphActivity extends Activity {
         }
 
         @Override protected void dispatchDraw(Canvas canvas) {
+            lines.setColor(NativeAppearance.link(GraphActivity.this));
             float x = getWidth() / 2f, y = (center.getTop() + center.getBottom()) / 2f;
             Rect bounds = new Rect();
             for (View target : targets) {

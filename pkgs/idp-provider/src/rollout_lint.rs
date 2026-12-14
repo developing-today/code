@@ -69,14 +69,20 @@ pub fn lint_rollout(spec: &RolloutSpec) -> Vec<RolloutFinding> {
     if spec.max_surge.is_none() || spec.max_unavailable.is_none() {
         out.push(RolloutFinding {
             rule: RolloutRule::BudgetNotExplicit,
-            detail: format!("{}: maxSurge/maxUnavailable must both be explicit", spec.name),
+            detail: format!(
+                "{}: maxSurge/maxUnavailable must both be explicit",
+                spec.name
+            ),
         });
     } else if spec.max_surge.unwrap().resolve(spec.replicas) == 0
         && spec.max_unavailable.unwrap().resolve(spec.replicas) == 0
     {
         out.push(RolloutFinding {
             rule: RolloutRule::BothBudgetsZero,
-            detail: format!("{}: maxSurge and maxUnavailable both resolve to 0 pods; the rollout deadlocks", spec.name),
+            detail: format!(
+                "{}: maxSurge and maxUnavailable both resolve to 0 pods; the rollout deadlocks",
+                spec.name
+            ),
         });
     }
     match spec.progress_deadline_seconds {
@@ -93,7 +99,10 @@ pub fn lint_rollout(spec: &RolloutSpec) -> Vec<RolloutFinding> {
         }
         other => out.push(RolloutFinding {
             rule: RolloutRule::MissingOrInvalidProgressDeadline,
-            detail: format!("{}: progressDeadlineSeconds is {other:?}; a rollout needs a positive deadline", spec.name),
+            detail: format!(
+                "{}: progressDeadlineSeconds is {other:?}; a rollout needs a positive deadline",
+                spec.name
+            ),
         }),
     }
     out

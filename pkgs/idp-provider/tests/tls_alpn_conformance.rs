@@ -1,6 +1,6 @@
 use idp_provider::tls_alpn_conformance::{
-    audit_session, handler_for, select_protocol, AlpnRule, Handler, ObservedSession,
-    ALERT_NO_APPLICATION_PROTOCOL,
+    ALERT_NO_APPLICATION_PROTOCOL, AlpnRule, Handler, ObservedSession, audit_session, handler_for,
+    select_protocol,
 };
 
 fn rules(findings: &[idp_provider::tls_alpn_conformance::AlpnFinding]) -> Vec<AlpnRule> {
@@ -78,12 +78,20 @@ fn wrong_or_nonfatal_alert_on_disjoint_is_flagged() {
 fn unoffered_and_out_of_order_selections_are_flagged() {
     let imposed = session(Some("h3"), None, false, Some(Handler::Unknown));
     assert_eq!(
-        rules(&audit_session(&["h2", "http/1.1"], &["h2", "http/1.1"], &imposed)),
+        rules(&audit_session(
+            &["h2", "http/1.1"],
+            &["h2", "http/1.1"],
+            &imposed
+        )),
         vec![AlpnRule::ProtocolNotOffered]
     );
     let out_of_order = session(Some("http/1.1"), None, false, Some(Handler::Http11));
     assert_eq!(
-        rules(&audit_session(&["h2", "http/1.1"], &["http/1.1", "h2"], &out_of_order)),
+        rules(&audit_session(
+            &["h2", "http/1.1"],
+            &["http/1.1", "h2"],
+            &out_of_order
+        )),
         vec![AlpnRule::PreferenceOrderViolation]
     );
     let none_selected = session(None, None, false, None);

@@ -38,10 +38,7 @@ fn quoted_field_may_contain_crlf_and_commas() {
     );
     // A bare LF inside quotes is likewise data.
     let records = doc("\"a\nb\",c");
-    assert_eq!(
-        records,
-        vec![vec!["a\nb".to_string(), "c".to_string()]]
-    );
+    assert_eq!(records, vec![vec!["a\nb".to_string(), "c".to_string()]]);
 }
 
 #[test]
@@ -69,15 +66,9 @@ fn spaces_are_preserved_literally() {
     // RFC 4180 §2.4: spaces are part of the field, never trimmed —
     // including around quoted fields' contents.
     let records = doc(" aaa ,ccc ");
-    assert_eq!(
-        records,
-        vec![vec![" aaa ".to_string(), "ccc ".to_string()]]
-    );
+    assert_eq!(records, vec![vec![" aaa ".to_string(), "ccc ".to_string()]]);
     let records = doc("\" aaa \",bbb");
-    assert_eq!(
-        records,
-        vec![vec![" aaa ".to_string(), "bbb".to_string()]]
-    );
+    assert_eq!(records, vec![vec![" aaa ".to_string(), "bbb".to_string()]]);
 }
 
 #[test]
@@ -135,8 +126,7 @@ fn empty_input_and_empty_fields() {
 
 #[test]
 fn header_present_splits_the_first_record() {
-    let parsed =
-        parse_csv("name,age\r\nada,36\r\ngrace,85", HeaderPresence::Present).unwrap();
+    let parsed = parse_csv("name,age\r\nada,36\r\ngrace,85", HeaderPresence::Present).unwrap();
     assert_eq!(
         parsed.header,
         Some(vec!["name".to_string(), "age".to_string()])
@@ -162,7 +152,9 @@ fn media_type_negotiation() {
         HeaderPresence::Absent
     );
     assert_eq!(
-        parse_csv_media_type("text/csv; header=present").unwrap().header,
+        parse_csv_media_type("text/csv; header=present")
+            .unwrap()
+            .header,
         HeaderPresence::Present
     );
     // Case-insensitive essence and values; charset accepted.
@@ -173,7 +165,9 @@ fn media_type_negotiation() {
         HeaderPresence::Present
     );
     assert_eq!(
-        parse_csv_media_type("text/csv; header=absent").unwrap().header,
+        parse_csv_media_type("text/csv; header=absent")
+            .unwrap()
+            .header,
         HeaderPresence::Absent
     );
     // Not CSV at all.

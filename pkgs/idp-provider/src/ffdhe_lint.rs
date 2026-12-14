@@ -41,7 +41,13 @@ pub struct FfdheFinding {
 }
 
 /// The RFC 7919 finite-field groups, smallest to largest.
-pub const RFC7919_FFDHE: [&str; 5] = ["ffdhe2048", "ffdhe3072", "ffdhe4096", "ffdhe6144", "ffdhe8192"];
+pub const RFC7919_FFDHE: [&str; 5] = [
+    "ffdhe2048",
+    "ffdhe3072",
+    "ffdhe4096",
+    "ffdhe6144",
+    "ffdhe8192",
+];
 /// The ECDHE groups this policy prefers.
 pub const PREFERRED_ECDHE: [&str; 2] = ["x25519", "secp256r1"];
 /// The minimum permitted DH parameter size, in bits.
@@ -54,16 +60,25 @@ pub fn audit_listener(listener: &ListenerGroups) -> Vec<FfdheFinding> {
     if let Some(bits) = listener.custom_dh_bits {
         out.push(FfdheFinding {
             rule: FfdheRule::CustomDhParameters,
-            detail: format!("{}: custom DH parameters ({bits} bits) are not an RFC 7919 group", listener.name),
+            detail: format!(
+                "{}: custom DH parameters ({bits} bits) are not an RFC 7919 group",
+                listener.name
+            ),
         });
         if bits < MIN_DH_BITS {
             out.push(FfdheFinding {
                 rule: FfdheRule::SubFloorDhParameters,
-                detail: format!("{}: custom DH parameters are {bits} bits, below the {MIN_DH_BITS}-bit floor", listener.name),
+                detail: format!(
+                    "{}: custom DH parameters are {bits} bits, below the {MIN_DH_BITS}-bit floor",
+                    listener.name
+                ),
             });
         }
     }
-    let first_ecdhe = listener.groups.iter().position(|g| PREFERRED_ECDHE.contains(&g.as_str()));
+    let first_ecdhe = listener
+        .groups
+        .iter()
+        .position(|g| PREFERRED_ECDHE.contains(&g.as_str()));
     for (i, g) in listener.groups.iter().enumerate() {
         let is_ffdhe = g.starts_with("ffdhe") || g.starts_with("dhe");
         if !is_ffdhe {
@@ -72,13 +87,19 @@ pub fn audit_listener(listener: &ListenerGroups) -> Vec<FfdheFinding> {
         if !RFC7919_FFDHE.contains(&g.as_str()) {
             out.push(FfdheFinding {
                 rule: FfdheRule::NonRfc7919FfdheGroup,
-                detail: format!("{}: group {g} is not an RFC 7919 FFDHE group", listener.name),
+                detail: format!(
+                    "{}: group {g} is not an RFC 7919 FFDHE group",
+                    listener.name
+                ),
             });
         }
         if first_ecdhe.is_none() || i < first_ecdhe.unwrap() {
             out.push(FfdheFinding {
                 rule: FfdheRule::FfdhePreferredOverEcdhe,
-                detail: format!("{}: FFDHE group {g} is ordered before any ECDHE group", listener.name),
+                detail: format!(
+                    "{}: FFDHE group {g} is ordered before any ECDHE group",
+                    listener.name
+                ),
             });
         }
     }

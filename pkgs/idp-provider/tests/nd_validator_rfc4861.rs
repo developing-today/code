@@ -69,11 +69,7 @@ fn hop_limit_is_judged_before_the_source() {
     // other fields being trusted — even a multicast source reports
     // as the hop-limit rejection.
     assert_eq!(
-        validate_nd_packet(&packet(
-            NdKind::Redirect,
-            254,
-            NdSource::Multicast
-        )),
+        validate_nd_packet(&packet(NdKind::Redirect, 254, NdSource::Multicast)),
         Err(NdRejection::HopLimitNot255 { got: 254 })
     );
 }
