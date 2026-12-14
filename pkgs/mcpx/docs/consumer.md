@@ -233,9 +233,10 @@ At `repair.autonomy: propose` or `run`, a directly failed `POST /v1/call` can al
 return `repairProposal.artifact`, an artifact containing a repaired
 TypeScript script. The proposal is generated only when the failed call has a
 deterministic diagnostic, a configured provider answers, the script passes
-the existing validator, and artifacts are enabled. Read it through the
-artifact API before deciding what to do with it. This path never executes the
-proposal or retries the failed call; provider, validation, or storage failure
+the existing validator, and preserves the original namespace and tool.
+Artifacts must be enabled. Read it through the artifact API before deciding
+what to do with it. This path never executes the proposal or retries the
+failed call; provider, validation, or storage failure
 leaves the ordinary call error and diagnostics intact. The `ask` warning and
 consent rung and the `run` retry rung remain unimplemented; `run` currently
 stops at the proposal. Other call

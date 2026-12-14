@@ -82,7 +82,7 @@ func (s *Server) proposeFailedCallRepair(ctx context.Context, server, tool strin
 }
 
 func repairCallSource(namespace, tool, argJSON string) string {
-	return fmt.Sprintf("const result = await %s.%s(%s);\nconsole.log(result);\n",
+	return fmt.Sprintf("await %s.%s(%s);\n",
 		namespace, codegen.ToolFuncName(tool), argJSON)
 }
 
@@ -93,12 +93,20 @@ func createCallRepairProposal(ctx context.Context, source string, diagnostics []
 	if store == nil {
 		return nil, fmt.Errorf("no artifact store available")
 	}
+	originalCalls := diagnose.Calls(source)
+	if len(originalCalls) != 1 {
+		return nil, fmt.Errorf("repair source must contain exactly one tool call")
+	}
 	repaired, err := scripting.Repair(ctx, source, failure, diagnostics, &catalog, provider)
 	if err != nil {
 		return nil, err
 	}
 	if repaired == nil || repaired.Validation.HasFatal() {
 		return nil, fmt.Errorf("repair did not produce a valid script")
+	}
+	candidateCalls := diagnose.Calls(repaired.RepairedSource)
+	if len(candidateCalls) != 1 || candidateCalls[0].Namespace != originalCalls[0].Namespace || candidateCalls[0].Func != originalCalls[0].Func {
+		return nil, fmt.Errorf("repair changed the original tool identity")
 	}
 	meta, err := store.Put(strings.NewReader(repaired.RepairedSource), artifacts.PutOptions{
 		Name: "repair-proposal.ts", Mime: "text/typescript", Run: run, Session: session,
