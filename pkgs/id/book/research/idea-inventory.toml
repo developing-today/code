@@ -4852,12 +4852,12 @@ unblocks = "board games / GUI rendering; IDEA-0606"
 [[idea]]
 id = "IDEA-0345"
 title = "Bold font asset in the native shell renderer"
-statement = "Bold is carried in the render model but not yet visually distinct because UI spans use the default font; a bold font asset needs wiring."
+statement = "Native-shell screen spans use an embedded Fira Mono Bold face when the validated cell style requests bold; regular spans and pinned cell metrics are unchanged."
 area = "clients-and-shells"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/crates/id-native-shell/src/render.rs:18"]
 depends_on = "font asset packaging in the Bevy shell"
 unblocks = "faithful terminal styling in the native shell"
