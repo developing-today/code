@@ -50,6 +50,37 @@ fn complexity_rank(tier: ComplexityTier) -> u64 {
     }
 }
 
+fn tightest<T: Ord>(left: Option<T>, right: Option<T>) -> Option<T> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.min(right)),
+        (Some(value), None) | (None, Some(value)) => Some(value),
+        (None, None) => None,
+    }
+}
+
+/// Combine the limits supplied by the app, the candidate slot and the shell.
+/// Each dimension keeps the tightest explicit limit; omission never widens
+/// another declaration. An empty input imposes no additional cutoff.
+#[must_use]
+pub fn intersect_cutoffs<'a>(
+    cutoffs: impl IntoIterator<Item = &'a PerformanceBudget>,
+) -> PerformanceBudget {
+    let mut effective = PerformanceBudget::default();
+    for cutoff in cutoffs {
+        effective.max_blob_bytes = tightest(effective.max_blob_bytes, cutoff.max_blob_bytes);
+        effective.max_entity_count =
+            tightest(effective.max_entity_count, cutoff.max_entity_count);
+        effective.max_audio_sources =
+            tightest(effective.max_audio_sources, cutoff.max_audio_sources);
+        if let Some(tier) = cutoff.complexity_tier
+            && effective.complexity_tier.is_none_or(|have| complexity_rank(tier) < complexity_rank(have))
+        {
+            effective.complexity_tier = Some(tier);
+        }
+    }
+    effective
+}
+
 /// Equal costs fit. Known excess takes precedence over a missing measurement;
 /// in each category the first dimension is reported in manifest field order.
 #[must_use]
@@ -130,6 +161,54 @@ mod tests {
         audio_sources: Some(2),
         complexity: Some(ComplexityTier::Medium),
     };
+
+    #[test]
+    fn asset_performance_intersects_app_slot_and_shell_cutoffs_before_selection() {
+        let app = PerformanceBudget {
+            max_blob_bytes: Some(1000),
+            max_audio_sources: Some(6),
+            ..PerformanceBudget::default()
+        };
+        let slot = PerformanceBudget {
+            max_blob_bytes: Some(200),
+            max_entity_count: Some(50),
+            complexity_tier: Some(ComplexityTier::Medium),
+            ..PerformanceBudget::default()
+        };
+        let shell = PerformanceBudget {
+            max_entity_count: Some(80),
+            max_audio_sources: Some(2),
+            complexity_tier: Some(ComplexityTier::Low),
+            ..PerformanceBudget::default()
+        };
+        let effective = intersect_cutoffs([&app, &slot, &shell]);
+        assert_eq!(
+            effective,
+            PerformanceBudget {
+                max_blob_bytes: Some(200),
+                max_entity_count: Some(50),
+                max_audio_sources: Some(2),
+                complexity_tier: Some(ComplexityTier::Low),
+            }
+        );
+        assert_eq!(intersect_cutoffs([&shell, &slot, &app]), effective);
+        assert_eq!(
+            intersect_cutoffs(std::iter::empty::<&PerformanceBudget>()),
+            PerformanceBudget::default()
+        );
+
+        let fallback = MeasuredAssetCost {
+            blob_bytes: Some(200),
+            entity_count: Some(50),
+            audio_sources: Some(2),
+            complexity: Some(ComplexityTier::Low),
+        };
+        let primary = MeasuredAssetCost { blob_bytes: Some(201), ..fallback };
+        assert_eq!(
+            choose(&effective, primary, Some(fallback)),
+            AssetChoice::Fallback { primary_exceeds: BudgetDimension::BlobBytes }
+        );
+    }
 
     #[test]
     fn asset_performance_equal_cost_keeps_primary_and_absent_limits_are_unbounded() {
