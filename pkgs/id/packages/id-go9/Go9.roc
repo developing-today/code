@@ -52,6 +52,46 @@ Go9 := {}.{
     start : State
     start = { board: List.repeat(0, 81), previous: [], status: Status.ToMove(Player.Black), consecutive_passes: 0, ply: 0 }
 
+    HandicapFailure := [WrongCount, OutOfBounds, Duplicate].{}
+    HandicapReplayFailure := [InvalidSetup(HandicapFailure), RefusedTurn(Rejection)].{}
+
+    ## Place two to nine caller-selected Black stones before the first turn.
+    ## Setup is not a move, cannot contain duplicates, and leaves White to
+    ## play. This does not choose standard handicap points or change komi.
+    start_with_handicap : List(Position) -> Try(State, HandicapFailure)
+    start_with_handicap = |points| {
+        size = List.len(points)
+        if size < 2 or size > 9 { Err(HandicapFailure.WrongCount) }
+        else {
+            validated = List.fold_until(points, Ok([]), |progress, point| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(indices) => {
+                    if point.x >= 9 or point.y >= 9 { Break(Err(HandicapFailure.OutOfBounds)) }
+                    else {
+                        index = index_of(point)
+                        if listed(indices, index) { Break(Err(HandicapFailure.Duplicate)) }
+                        else { Continue(Ok(List.append(indices, index))) }
+                    }
+                }
+            })
+            match validated {
+                Err(reason) => Err(reason)
+                Ok(indices) => Ok({ ..start, board: paint(start.board, indices, 1), status: Status.ToMove(Player.White) })
+            }
+        }
+    }
+
+    ## Replay against explicit setup coordinates. The first played move still
+    ## has ordinal 1; setup stones are not part of the turn tape.
+    replay_with_handicap : List(Position), List(Action) -> Try(State, HandicapReplayFailure)
+    replay_with_handicap = |points, actions| match start_with_handicap(points) {
+        Err(reason) => Err(HandicapReplayFailure.InvalidSetup(reason))
+        Ok(initial) => match replay_from(initial, actions, 0) {
+            Err(rejected) => Err(HandicapReplayFailure.RefusedTurn(rejected))
+            Ok(finished) => Ok(finished)
+        }
+    }
+
     tile : State, Position -> Try(Tile, Failure)
     tile = |state, at| {
         if at.x >= 9 or at.y >= 9 { Err(Failure.OutOfBounds) }
@@ -412,7 +452,7 @@ expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.
 }
 
 
-# Resolve every anchor against the same unchanged final board. Two anchors
+# Resolve every anchor against the same unchanged finished board. Two anchors
 # on one group are an error rather than silently counting a group twice.
 adjudicate : List(U64), List(Go9.Position) -> Try(List(U64), Go9.ScoreFailure)
 adjudicate = |board, anchors| List.fold(anchors, Ok([]), |result, anchor| match result {
@@ -706,6 +746,43 @@ expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.
     Err(_) => Bool.False
     Ok(done) => match Go9.suggest_safer_action(done) {
         Err(Go9.Failure.Finished) => Bool.True
+        _ => Bool.False
+    }
+}
+
+small_handicap : List(Go9.Position)
+small_handicap = [{ x: 2, y: 2 }, { x: 6, y: 6 }]
+
+expect match Go9.start_with_handicap(small_handicap) {
+    Err(_) => Bool.False
+    Ok(initial) => match (initial.status, Go9.tile(initial, { x: 2, y: 2 }), Go9.tile(initial, { x: 6, y: 6 })) {
+        (Go9.Status.ToMove(Go9.Player.White), Ok(Go9.Tile.BlackStone), Ok(Go9.Tile.BlackStone)) =>
+            initial.ply == 0 and initial.consecutive_passes == 0 and List.is_empty(initial.previous)
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Go9.start_with_handicap([{ x: 2, y: 2 }]),
+    Go9.start_with_handicap([{ x: 2, y: 2 }, { x: 2, y: 2 }]),
+    Go9.start_with_handicap([{ x: 2, y: 2 }, { x: 9, y: 0 }]),
+) {
+    (Err(Go9.HandicapFailure.WrongCount), Err(Go9.HandicapFailure.Duplicate), Err(Go9.HandicapFailure.OutOfBounds)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Go9.replay_with_handicap(small_handicap, [Go9.Action.Pass(Go9.Player.Black)]) {
+    Err(Go9.HandicapReplayFailure.RefusedTurn(turn)) => match turn.reason {
+        Go9.Failure.WrongPlayer => turn.ordinal == 1
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Go9.replay_with_handicap(small_handicap, [place(Go9.Player.White, 4, 4), Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
+    Err(_) => Bool.False
+    Ok(finished) => match (finished.status, Go9.tile(finished, { x: 4, y: 4 }), Go9.tile(finished, { x: 6, y: 6 })) {
+        (Go9.Status.ScoringReady, Ok(Go9.Tile.WhiteStone), Ok(Go9.Tile.BlackStone)) => finished.ply == 3
         _ => Bool.False
     }
 }
