@@ -58,8 +58,10 @@ cp player/club/{gallery,view,tap,boards,casino,cards,dice,arcade,console,playhou
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity}.mjs "$dest/player/"
+cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,checklist-localization,cloud,vault,notebook,activity}.mjs "$dest/player/"
 cp player/{boards,checklist,vault}.css "$dest/player/"
+mkdir -p "$dest/player/locales/checklist"
+cp ../id/apps/checklist/locales/{catalogue.json,en-US.ftl,ar.example.ftl} "$dest/player/locales/checklist/"
 node --input-type=module - "$dest/player" <<'JS'
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
 import { everyday } from "./src/everyday.mjs";
