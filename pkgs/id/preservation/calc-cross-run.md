@@ -66,3 +66,14 @@ used the same staged artifact on source revision
 digest, reopened the saved tape, and checked the next result. Downloading
 the Wasm and obtaining the tools happened before socket denial. Offline
 tool provisioning and recovery of a live service remain unverified.
+
+
+## Recover the saved tape without the entrypoint
+
+When the app source entrypoint or runnable guest is missing, use
+`python3 -I pkgs/id/scripts/preservation-fixture.py export-calc-save FIXTURE-DIR`.
+The command checks the archive and reports missing components on standard error.
+It can still render the independently pinned public Calculator fixture save
+on standard output: answer, memory, saved step count and tape. An altered
+save is refused. An export is not a successful full verification or replay,
+does not run the guest, and does not require a network or account.
