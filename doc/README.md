@@ -22,6 +22,10 @@ This page says where each kind of document lives in this repository and how it c
 - [Browser ticket-join preflight (#22017)](2026-12-12T07-07-14Z_design_browser_ticket_preflight/2026-12-12T07-07-14Z_design_browser_ticket_preflight.md) — distinguish native Iroh availability, browser transport gap and unmeasured comparative performance; first slice is a pure tested preflight model.
 - [Issue #21492 design spikes](2026-12-11T16-00-16Z_design_id-21492-feature-spikes/2026-12-11T16-00-16Z_design_id-21492-feature-spikes.md) — bounded decisions and verification gates for the five-tier authoring gradient, `IDBUNDLE` delta sync, and Croquet-style input reflection; the Inspector and Glk/Quetzal runtime criteria remain open.
 
+## Recent audit records
+
+- [AUDIT-7 Lane 4 slice 16 bounded continuation (#13879)](2026-12-14T06-54-00Z_merged-pr-audit_code-h-slice16/2026-12-14T06-54-00Z_merged-pr-audit_code-h-slice16.md) — eight exact PRs disposed and labelled; #1589/#1596 retain concrete unfiled findings, and the reported prior prefix requires reconciliation before cumulative completion.
+
 ## Recent implementation records
 
 - [World-blob R2 binding resolver — first slice of #9935](2026-12-13T22-35-45Z_feature_world_blob_r2_binding/2026-12-13T22-35-45Z_feature_world_blob_r2_binding.md) — initial fail-closed binding selector from the immutable world jurisdiction; route wiring and world-scoped authorization remain open; lane oc-code-04.
