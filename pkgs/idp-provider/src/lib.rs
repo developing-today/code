@@ -95,6 +95,7 @@ pub mod jws_b64;
 pub mod logql_lint;
 pub mod merge;
 pub mod nd_validator;
+pub mod negotiation_audit;
 pub mod openmetrics;
 pub mod otel_batch;
 pub mod owner_ref_lint;
