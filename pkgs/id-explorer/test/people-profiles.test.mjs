@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { avatarBits, colorCSS, defaultAlias, pickedColor, shortID, trueColor, validAvatar, validName } from "../player/club/identity.mjs";
+import { cursorHues, avatarBits, colorCSS, defaultAlias, pickedColor, shortID, trueColor, validAvatar, validName } from "../player/club/identity.mjs";
+import {encodePortrait, portraitFor} from "../community/portraits.mjs";
 import { peopleResponse } from "../src/people.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { origin, signIn, worker } from "./launchpad-fixture.mjs";
@@ -24,13 +25,35 @@ test("oracle: stable names, marks and color numbers survive hue collisions",()=>
   }
 });
 
+test("oracle: over 1,600 different generated stems fit the profile field and preserve short codes",()=>{
+  const stems=new Set();
+  for(let n=82;n<=0xffffff;n+=10000){
+    const alias=defaultAlias(n);
+    assert.ok(validName(alias));
+    assert.ok(alias.endsWith(" 82"));
+    stems.add(alias.slice(0,-3));
+    assert.ok(validName(defaultAlias(Math.min(n+9917,0xffffff))));
+  }
+  assert.ok(stems.size>=1600);
+  assert.equal(defaultAlias(82),"Otter 82");
+});
+
+test("oracle: the first twelve coauthors have separate cursor hues even when their ID colors collide",()=>{
+  const rows=Array.from({length:12},(_,n)=>({id:"u-"+(n+1).toString(16).padStart(58,"0")+"000052",hue:82}));
+  const colors=cursorHues(rows);
+  assert.equal(new Set(colors.values()).size,12);
+  assert.deepEqual(colors,cursorHues([...rows].reverse()));
+  assert.deepEqual([...cursorHues(rows,true).values()],Array(12).fill(82));
+  assert.deepEqual(cursorHues([...rows,rows[0]]),colors);
+});
+
 function post(db,resolve,data){
   const body=JSON.stringify(data);
   return peopleResponse(new Request(origin+"/try/community/profiles",{method:"POST",body,
     headers:{origin,"content-type":"application/json","content-length":String(Buffer.byteLength(body))}}),
     db,{actor:resolve},()=>true);
 }
-test("oracle: only fixed pixels or listed symbols become public pictures, old profile clients preserve them",async t=>{
+test("oracle: only generated portraits, fixed pixels or listed symbols become public pictures, old profile clients preserve them",async t=>{
   const db=catalogDb();t.after(db.close);
   const pixels=Buffer.alloc(3072,220).toString("base64");
   const profile=(fields={})=>({op:"profile",owner:a,alias:"Moss",hue:30,...fields});
@@ -39,6 +62,13 @@ test("oracle: only fixed pixels or listed symbols become public pictures, old pr
     const response=await post(db,async()=>({guest:true}),{op:"lookup",ids:[a]});
     return (await response.json()).people[0];
   };
+  for (const avatar of ["p1",encodePortrait(portraitFor(a,27))]) {
+    assert.equal((await save({avatar})).status,200);
+    assert.equal((await save({alias:"Willow"})).status,200);
+    assert.equal((await read()).avatar,avatar);
+  }
+  for (const avatar of ["p1:","p2:","p2:<svg/>","p7:unknown"])
+    assert.equal((await save({avatar})).status,400);
   assert.ok(validAvatar(pixels));
   assert.equal((await save({about:"Hello",avatar:pixels})).status,200);
   assert.equal((await save({alias:"Marsh"})).status,200);

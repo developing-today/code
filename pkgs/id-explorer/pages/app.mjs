@@ -472,15 +472,21 @@ for (const tab of tabs) tab.onclick = () => {
 function hasUnsavedWork() {
   return editor?.dirty() || !!$("editor").querySelector(".page-recovery");
 }
+// Only return save state to the Android WebView. Never expose document text.
+window.launchpadHasPendingEdits = () => busy || hasUnsavedWork();
+window.launchpadFlushEdits = async () => {
+  const active = editor;
+  if (busy || (active?.dirty() && !await active.flush())) return false;
+  return editor === active && !window.launchpadHasPendingEdits();
+};
 // Android WebViews can navigate without a beforeunload confirmation.
 // Drain pending edits before following the in-app navigation links.
 for (const link of document.querySelectorAll(".pg-bar a, #source-page")) {
   link.addEventListener("click", async (event) => {
     if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey ||
-        event.shiftKey || event.altKey || link.target === "_blank" || !editor?.dirty()) return;
+        event.shiftKey || event.altKey || link.target === "_blank" || !hasUnsavedWork()) return;
     event.preventDefault();
-    const active = editor;
-    if (await active.flush() && editor === active && !active.dirty()) location.assign(link.href);
+    if (await window.launchpadFlushEdits()) location.assign(link.href);
     else if (page) message("action-status", "Some changes haven’t saved yet. Check the save status before leaving.", "error");
   });
 }

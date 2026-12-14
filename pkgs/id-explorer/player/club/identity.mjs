@@ -1,3 +1,5 @@
+import {decodePortrait, drawPortrait, portraitFor, validPortrait} from "../../community/portraits.mjs";
+
 // Only the immutable account ID supplies the default name and true color.
 // Other clients can map the same number to their own accessible palette.
 const names=[
@@ -12,9 +14,21 @@ const names=[
 ];
 export const personID=id=>typeof id==="string" && /^u-[0-9a-f]{64}$/.test(id) && id!=="u-"+"0".repeat(64);
 export const trueColor=id=>parseInt(id.slice(-6),16);
-// Use separate digits for the name and suffix. Keep the original short
-// codes (including Otter 82) and never rewrite an explicitly saved name.
-export const defaultAlias=n=>names[n<10000?n%8:Math.floor(n/10000)%names.length]+" "+(n%10000);
+// Stable order. Each 24-bit number selects a stem independently from
+// the four-digit suffix. Preserve the original short codes and first cycle.
+// Stored public aliases and private names always win over either generator.
+const modifiers=[
+  "Amber","Azure","Coral","Ivory","Quiet","Honey","Sunny","Lilac",
+  "Polar","Cobalt","Lunar","Jade","Velvet","Silver","Golden","Rusty",
+  "Cosmic","Ruby","Violet","Indigo","Snowy","Copper","Lucky","Dusky",
+  "Cloudy","Winter",
+];
+export const legacyAlias=n=>names[n<10000?n%8:Math.floor(n/10000)%64]+" "+(n%10000);
+export function defaultAlias(n){
+  if(n<=649999)return legacyAlias(n);
+  const index=Math.floor(n/10000)-65;
+  return modifiers[Math.floor(index/64)]+" "+names[index%64]+" "+n%10000;
+}
 export const shortID=id=>id.slice(0,10)+"…"+id.slice(-8);
 export const validName=name=>typeof name==="string" && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,19}$/u.test(name);
 export const validHue=h=>Number.isInteger(h) && h>=0 && h<360;
@@ -28,12 +42,39 @@ export function colorCSS(h,palette){
   return "hsl("+h+" "+s+"% "+(l+lift)+"%)";
 }
 
+// Quick choices span the wheel. They are an editing aid, not a guarantee
+// of perceptual separation. The picker also supports every integer hue.
+export const quickHues = Object.freeze([0,30,54,88,128,160,185,207,237,267,295,329]);
+
+// Coordinate only the live cursor flags. Never change the profile, swatch or
+// strict mode. Use ID order so packet arrival order cannot settle a collision.
+export function cursorHues(rows,strict=false){
+  const result=new Map(), used=new Set();
+  const distance=(a,b)=>Math.min(Math.abs(a-b),360-Math.abs(a-b));
+  const sorted=[...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  for(const {id,hue} of sorted){
+    if(result.has(id))continue;
+    const preferred=pickedColor(id,hue,strict);
+    if(strict || used.size===quickHues.length){result.set(id,preferred);continue;}
+    const free=quickHues.filter(h=>!used.has(h));
+    let next=free.reduce((a,b)=>distance(preferred,b)<distance(preferred,a)?b:a);
+    // When two people chose the same shade, prefer the widest remaining gap.
+    if(Array.from(used).some(h=>distance(h,preferred)<16)){
+      const room=h=>Math.min(...Array.from(used,k=>distance(k,h)));
+      next=free.reduce((a,b)=>room(b)>room(a)?b:a);
+    }
+    result.set(id,next);
+    used.add(next);
+  }
+  return result;
+}
+
 // Uploaded pictures are exactly 32×32 raw RGB pixels. The server accepts
 // no URLs, encoded files, metadata, HTML, CSS or scriptable image formats.
 export const avatarSide=32;
 export const symbols=["🌱","🦊","🐙","🦉","🐝","🐢","🌻","🪐","🌙","🌊","🍄","🦋"];
 export const validAvatar=value=>typeof value==="string" &&
-  (value==="" || symbols.includes(value) || (value.length===4096 && /^[A-Za-z0-9+/]+$/.test(value)));
+  (value==="" || value==="p1" || validPortrait(value) || symbols.includes(value) || (value.length===4096 && /^[A-Za-z0-9+/]+$/.test(value)));
 export const validAbout=value=>typeof value==="string" && value.length<=180 &&
   !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(value);
 
@@ -50,6 +91,11 @@ export function drawAvatar(node,id,avatar,hue,palette){
   node.classList.add("id-avatar");
   node.setAttribute("aria-hidden","true");
   if(!validAvatar(avatar))avatar="";
+  if(!avatar || avatar.startsWith("p2:")){
+    drawPortrait(node,id,avatar ? decodePortrait(avatar) : portraitFor(id),hue,palette);
+    return;
+  }
+  if(avatar==="p1")avatar="";
   if(symbols.includes(avatar)){node.textContent=avatar;return;}
   const tile=document.createElement("canvas");
   tile.width=tile.height=avatar?avatarSide:9;

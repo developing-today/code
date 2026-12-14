@@ -157,7 +157,8 @@ function neighbors(db, p, viewer, data) {
   const {rooms, sql} = db;
   const now = Date.now();
   let room = rooms.get(p.id);
-  if (viewer && data.op === "sync") {
+  if (viewer && data.op === "sync" &&
+      (data.policy === p.policy || (data.policy === undefined && p.policy === 1))) {
     if (!room) {
       if (rooms.size >= 256) rooms.delete(rooms.keys().next().value);
       room = new Map();
@@ -242,7 +243,14 @@ function sync(db, viewer, p, data) {
   const {sql} = db;
   const {version, client, steps = []} = data;
   check(integer(version) && opaque(client) && Array.isArray(steps) && steps.length <= 48);
-  if (steps.length) check(canEdit(p, viewer), "You no longer have editing access.", 403);
+  if (steps.length) {
+    check(canEdit(p, viewer), "You no longer have editing access.", 403);
+    // A settings change can widen the audience without advancing the document.
+    // The original client did not send a policy, so accept it only if this page
+    // has never changed its sharing settings. Never infer a newer permission.
+    check(data.policy === p.policy || (data.policy === undefined && p.policy === 1),
+      "Sharing changed. Review your edits before saving.", 409, true);
+  }
   check(version >= p.floor && version <= p.version,
     "Page history changed. Reopen this page to continue.", 409, true);
   // An old version is a pull, including retries with a lost acknowledgment.
