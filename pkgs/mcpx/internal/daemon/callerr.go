@@ -121,10 +121,17 @@ type CallErrorBody struct {
 	// Empty for every non-refusal failure and for allowed calls.
 	RefusalCode string                `json:"refusalCode,omitempty"`
 	Diagnostics []diagnose.Diagnostic `json:"diagnostics,omitempty"`
-	// RepairProposal is an unexecuted script artifact produced at the
-	// propose rung of repair.autonomy. Its bytes are available only through
-	// the artifact API; the failed tool call is never replayed here.
+	// RepairProposal is a validated script artifact produced by the propose
+	// rung, or after consent at ask. Its bytes are available only through the
+	// artifact API; this field alone never means the script was executed.
 	RepairProposal *CallRepairProposal `json:"repairProposal,omitempty"`
+	// RepairRetried reports that run autonomy made its single guarded retry
+	// and that retry also failed; Error and Diagnostics remain the original
+	// deterministic failure.
+	RepairRetried bool `json:"repairRetried,omitempty"`
+	// RepairRetryError reports why the one retry failed, including an unknown
+	// outcome, without replacing the original deterministic diagnostic.
+	RepairRetryError string `json:"repairRetryError,omitempty"`
 	// Upstream is the JSON-RPC error the server answered with, when the
 	// failure was one. A relay needs the code and data, not the sentence:
 	// a pass-through's -32021 has to reach its client as -32021 with the

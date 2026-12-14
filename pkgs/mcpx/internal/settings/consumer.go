@@ -182,11 +182,14 @@ func consumerSettings() []Setting {
 			Name:  "Repair autonomy",
 			Short: "how far mcpx goes about a failed call: off attaches nothing, advise attaches diagnostics",
 			Long: "Bounded by autonomy.max. At advise, a refused tool call carries " +
-				"deterministic diagnostics naming the argument and schema. At " +
-				"propose or above, a directly failed /v1/call may also return a validated " +
-				"repair script as an artifact for review; it is never run or retried. " +
-				"off returns the server's error alone. ask does not yet add a " +
-				"warning or confirmation step, and run does not retry the call.",
+				"deterministic diagnostics naming the argument and schema. At ask, " +
+				"a direct /v1/call asks before sending the failed call and diagnostic " +
+				"to the repair provider; consent returns a proposal only. At propose " +
+				"or apply, a direct call may return a validated repair artifact. At run, " +
+				"mcpx may retry once after a deterministic InvalidParams refusal, and " +
+				"only when the repaired output is one same-tool JSON-argument call. " +
+				"Timeouts and uncertain outcomes are never replayed. off returns the " +
+				"server's error alone.",
 		},
 		{
 			Path: "hooks.autonomy", Scope: ScopeCall, Hot: true, Kind: KindEnum, Default: defaults.HooksAutonomy,
