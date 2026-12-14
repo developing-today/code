@@ -182,12 +182,15 @@ def compare_registry(catalogue: Path, exported: Path) -> dict:
     if not isinstance(providers, list) or not providers:
         raise ValueError("registry export has no providers")
     current = {}
+    seen_names: set[str] = set()
     for row in providers:
         name = row.get("name") if isinstance(row, dict) else None
         if not isinstance(name, str) or not PROVIDER_NAME.fullmatch(name):
             raise ValueError("registry export contains an invalid provider name")
-        if name in current:
+        # Mirror the historical catalogue's case-variant uniqueness rule.
+        if name.casefold() in seen_names:
             raise ValueError(f"duplicate registry provider {name}")
+        seen_names.add(name.casefold())
         version = row.get("version")
         if type(version) is not int or not 0 < version <= 0xFFFFFFFF:
             raise ValueError(f"invalid registry version for {name}")
