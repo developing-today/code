@@ -100,6 +100,7 @@ pub mod jws_b64;pub mod k8s_job_lint;
 
 pub mod logql_lint;
 pub mod merge;
+pub mod msgpack_conformance;
 pub mod nd_validator;
 pub mod negotiation_audit;
 pub mod openmetrics;
@@ -109,7 +110,8 @@ pub mod owner_ref_lint;pub mod otel_filter_lint;
 
 pub mod passkeys;
 pub mod paxos_faults;
-pub mod pg_migration_lint;pub mod pg_stat_wal_lint;
+pub mod pg_migration_lint;
+pub mod pg_replication_slots_lint;pub mod pg_stat_wal_lint;
 
 pub mod prepared_xacts;
 pub mod prom_lint;
@@ -120,6 +122,7 @@ pub mod quota_limitrange;
 pub mod rack_tlp;
 pub mod ratelimit;
 pub mod registry;pub mod rollout_lint;pub mod rustdoc_gate_lint;
+pub mod rustc_emit_verifier;
 
 
 pub mod revocation_policy;pub mod redirect_policy_lint;
@@ -138,6 +141,7 @@ pub mod signing;
 pub mod stepup;
 pub mod storageclass_lint;
 pub mod traffic_distribution;pub mod time_source_lint;pub mod tls_fallback_lint;
+pub mod tls_alpn_conformance;
 pub mod toml_conformance_lint;
 
 
