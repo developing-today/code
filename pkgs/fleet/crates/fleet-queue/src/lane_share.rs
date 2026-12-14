@@ -681,6 +681,38 @@ mod tests {
         assert!(fleet.reconciles());
     }
 
+    // Oracle: latest is the requested through-date, even when no task
+    // completed that day; the hand-computed through-date window yields
+    // 1/2, while the last completion-date rolling value is different.
+    #[test]
+    fn lane_share_report_latest_uses_through_date_and_window() {
+        let rows = vec![
+            oc("code", "2026-11-02"),
+            direct("code", "2026-11-07"),
+            oc("code", "2026-11-01"), // outside the through-date window
+        ];
+        let report = report_json(&rows, "2026-11-01", "2026-11-08");
+        assert_eq!(report["latest"]["date"], json!("2026-11-08"));
+        assert_eq!(report["latest"]["rolling_share"], json!(0.5));
+        // Historical rolling rows remain keyed to completion dates.
+        assert_eq!(
+            report["rolling"].as_array().unwrap().last().unwrap()["date"],
+            json!("2026-11-07")
+        );
+    }
+
+    // Oracle: a report with no terminal rows still carries the requested
+    // dated headline, with an unmeasured (JSON null) share.
+    #[test]
+    fn lane_share_report_empty_ledger_has_dated_unmeasured_latest() {
+        let report = report_json(&[], "2026-11-01", "2026-11-08");
+        assert_eq!(report["latest"]["date"], json!("2026-11-08"));
+        assert_eq!(report["latest"]["rolling_share"], Value::Null);
+        assert_eq!(report["days"], json!([]));
+        assert_eq!(report["rolling"], json!([]));
+        assert_eq!(report["alerts"], json!([]));
+    }
+
     // Oracle: the published document over a hand-built row set —
     // two direct-only days give a 0.0 rolling share, the alert fires
     // on the second day, and the headline is the latest day.
