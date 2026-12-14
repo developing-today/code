@@ -105,11 +105,6 @@ i.id-swatch {
   padding: 0.85rem;
   margin: 0;
 }
-.id-preview i.id-swatch {
-  height: 3.75rem;
-  width: 3.75rem;
-  font-size: 2rem;
-}
 .id-inspector label {
   display: grid;
   gap: 0.4rem;

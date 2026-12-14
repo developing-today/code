@@ -136,18 +136,21 @@ export function toolbar(root, view, insertImage) {
     }
     return true;
   }
-  button(bar, "Insert link", "Link", showLink);
+  const insertLink = button(bar, "Insert link", "Link", showLink);
+  updates.push(state => { insertLink.disabled = !state.selection.$from.parent.type.allowsMarkType(marks.link); });
   const remove = button(bar, "Remove link", "Unlink", () => {
     const {from, to} = view.state.selection;
     run((state, dispatch) => {
       let a = from, b = to;
       if (a === b) {
-        const parent = state.selection.$from;
-        const mark = marks.link.isInSet(parent.marks());
+        const {$from} = state.selection;
+        const mark = marks.link.isInSet($from.marks());
         if (!mark) return false;
-        const start = parent.start(), end = parent.end();
-        while (a > start && mark.isInSet(state.doc.resolve(a).nodeBefore?.marks || [])) a--;
-        while (b < end && mark.isInSet(state.doc.resolve(b).nodeAfter?.marks || [])) b++;
+        const {parent} = $from;
+        let i = $from.index();
+        while (i > 0 && mark.isInSet(parent.child(i - 1).marks)) i--;
+        a = b = $from.posAtIndex(i);
+        while (i < parent.childCount && mark.isInSet(parent.child(i).marks)) b += parent.child(i++).nodeSize;
       }
       dispatch(state.tr.removeMark(a, b, marks.link).removeStoredMark(marks.link));
       return true;
@@ -185,7 +188,8 @@ export function toolbar(root, view, insertImage) {
     if (picker.files?.[0]) insertImage(picker.files[0]);
     picker.value = "";
   });
-  button(bar, "Insert image", "Image", () => picker.click());
+  const image = button(bar, "Insert image", "Image", () => picker.click());
+  updates.push(state => { image.disabled = !!state.selection.$from.parent.type.spec.code; });
   for (const [label, text, type] of [["Bullet list","• List",nodes.bullet_list],
       ["Numbered list","1. List",nodes.ordered_list], ["Block quote","Quote",nodes.blockquote]]) {
     const list = type !== nodes.blockquote;

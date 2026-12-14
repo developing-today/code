@@ -47,8 +47,9 @@ function el(tag, text, className) {
 }
 
 function message(id, text = "", level = "info") {
-  $(id).textContent = text;
-  $(id).dataset.level = level;
+  const target = $(id);
+  if (target.textContent !== text) target.textContent = text;
+  if (target.dataset.level !== level) target.dataset.level = level;
 }
 
 function setViewer(id) {
@@ -233,7 +234,7 @@ async function openPage() {
     });
     message("notice");
   } catch (error) {
-    if (!viewer) setViewer(null);
+    if (!viewer) setViewer(error.viewer || null);
     $("workspace").hidden = true;
     message("notice", error.message, "error");
     $("retry").hidden = false;
@@ -470,6 +471,18 @@ for (const tab of tabs) tab.onclick = () => {
 
 function hasUnsavedWork() {
   return editor?.dirty() || !!$("editor").querySelector(".page-recovery");
+}
+// Android WebViews can navigate without a beforeunload confirmation.
+// Drain pending edits before following the in-app navigation links.
+for (const link of document.querySelectorAll(".pg-bar a, #source-page")) {
+  link.addEventListener("click", async (event) => {
+    if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey ||
+        event.shiftKey || event.altKey || link.target === "_blank" || !editor?.dirty()) return;
+    event.preventDefault();
+    const active = editor;
+    if (await active.flush() && editor === active && !active.dirty()) location.assign(link.href);
+    else if (page) message("action-status", "Some changes haven’t saved yet. Check the save status before leaving.", "error");
+  });
 }
 window.addEventListener("beforeunload", (event) => {
   if (!hasUnsavedWork()) return;

@@ -83,6 +83,19 @@ final class AppearanceChoice {
         return PALETTES.get("auto".equals(theme) ? (dark ? "midnight" : "sky") : theme);
     }
 
+    enum Role { BODY, TITLE, CODE }
+
+    String font(Role role, Palette palette) {
+        String requested = role == Role.TITLE ? title : role == Role.CODE ? code : body;
+        if (!"theme".equals(requested) || "app".equals(theme)) return requested;
+        return role == Role.TITLE ? palette.title : role == Role.CODE ? "mono" : palette.body;
+    }
+
+    float scaleSp(float original, Role role) {
+        int percent = role == Role.TITLE ? titleScale : role == Role.CODE ? codeScale : 100;
+        return original * (size / 16f) * (percent / 100f);
+    }
+
     private static String face(JSONObject data, String key) throws JSONException {
         String value = data.getString(key);
         switch (value) {

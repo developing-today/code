@@ -167,7 +167,7 @@ function neighbors(db, p, viewer, data) {
     const key = viewer + ":" + client;
     room.delete(key);
     if (room.size >= 64) room.delete(room.keys().next().value);
-    const valid = integer(cursor?.anchor) && integer(cursor?.head) && data.version === p.version;
+    const valid = integer(cursor?.anchor) && integer(cursor?.head) && (cursor.version ?? data.version) === p.version;
     room.set(key, {seen:now, peer:{id:viewer, client, version:p.version,
       anchor:valid ? cursor.anchor : null, head:valid ? cursor.head : null}});
   }

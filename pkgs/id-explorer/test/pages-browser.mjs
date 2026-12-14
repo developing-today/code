@@ -1,0 +1,124 @@
+// Real hosted UI, two independent WebView-sized sessions and a signed-out reader.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { origin } from "./launchpad-fixture.mjs";
+import { mf } from "./save-browser-worker.mjs";
+if (process.argv.length !== 2) throw Error("Usage: node test/pages-browser.mjs");
+if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
+const pages = origin + "/try/pages/";
+let browser, owner, writer;
+const errors = [];
+async function mobile(signIn = true) {
+  const p = await browser.newPage({ignoreHTTPSErrors:true,serviceWorkers:"block",isMobile:true,hasTouch:true,
+    userAgent:"Mozilla/5.0 Android IDLaunchpadAndroid/1.0",viewport:{width:360,height:760}});
+  p.on("pageerror",error=>errors.push(error.message));
+  p.on("console",m=>{if (m.type()==="error") console.log(m.text().slice(0,230));});
+  p.setDefaultTimeout(14000);
+  if (signIn) {
+    await p.goto(origin+"/try/store/?account=1");
+    await p.locator("#device-id:enabled").tap();
+    await p.locator("#active-profile .id-person").waitFor();
+  }
+  return p;
+}
+async function shot(p, name) {
+  if (process.env.FLEET_OUTPUT_DIR) await p.screenshot({path:process.env.FLEET_OUTPUT_DIR+"/"+name+".png"});
+}
+const edit = p=>p.locator(".ProseMirror[contenteditable=true]");
+const saved = p=>p.locator("#save-status").filter({hasText:"Saved"}).waitFor();
+const hasText = (p,text)=>p.waitForFunction(s=>document.querySelector(".ProseMirror")?.textContent.includes(s),text);
+try {
+  const {port} = await mf.ready;
+  browser = await chromium.launch({executablePath:process.env.CHROME_BIN,args:["--no-proxy-server","--ignore-certificate-errors",
+    "--host-resolver-rules=MAP id.test 127.0.0.1:"+port+", MAP * ~NOTFOUND"]});
+  owner = await mobile();
+  writer = await mobile();
+  const collaborator = await writer.locator("#active-profile .id-person").getAttribute("title");
+  await owner.locator('a[href="/try/pages/"]').first().tap();
+  await owner.locator("#new-page:enabled").tap();
+  assert.equal(await owner.locator("#page-scope").inputValue(),"personal");
+  await owner.locator("#page-title").fill("Flight journal");
+  await owner.locator("#individual-access summary").tap();
+  await owner.locator("#page-writers").fill(collaborator);
+  await owner.locator("#save-page").tap();
+  await edit(owner).waitFor();
+  const url = owner.url();
+  assert.ok(url.startsWith(pages+"?id="));
+  await edit(owner).tap();
+  await owner.keyboard.type("## ");
+  await owner.keyboard.type("Spring migration");
+  await edit(owner).locator("h2").waitFor();
+  await owner.keyboard.press("Enter");
+  await owner.keyboard.type("Found a flock at dusk.");
+  await saved(owner);
+  await writer.goto(url);
+  await hasText(writer,"at dusk.");
+  await edit(writer).tap();
+  await writer.keyboard.press("Control+End");
+  await writer.keyboard.type(" Herons.");
+  await hasText(owner,"Herons.");
+  await owner.locator(".page-peer-caret").first().waitFor({state:"attached"});
+  await owner.locator("#neighbors .id-person").first().waitFor({state:"attached"});
+  await shot(owner,"pages-cursor");
+  // Two unconfirmed insertions start against a common document version.
+  await Promise.all([owner,writer].map(async (p,index)=>{
+    await edit(p).focus();
+    await p.keyboard.press("Control+End");
+    await p.keyboard.insertText(index ? " North." : " South.");
+  }));
+  for (const p of [owner,writer]) {
+    await hasText(p,"North.");
+    await hasText(p,"South.");
+    await saved(p);
+  }
+  const png = await owner.evaluate(()=>{
+    const c=document.createElement("canvas"); c.width=110;c.height=56;
+    const g=c.getContext("2d");g.fillStyle="#047c80";g.fillRect(0,0,c.width,c.height);
+    g.fillStyle="#acead9";g.fillText("Field sketch",22,30);
+    return c.toDataURL().split(",")[1];
+  });
+  await owner.locator('#editor input[type="file"]').setInputFiles({
+    name:"field.png",mimeType:"image/png",buffer:Buffer.from(png,"base64"),
+  });
+  await writer.waitForFunction(()=>document.querySelector(".ProseMirror img[src^='data:image/']")?.naturalWidth===110);
+  await saved(owner);
+  assert.ok(await writer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await shot(writer,"pages-shared");
+  const guest=await mobile(false);
+  await guest.goto(url);
+  await guest.locator("#notice").filter({hasText:/unavailable/}).waitFor();
+  assert.ok(!(await guest.locator("body").innerText()).includes("Spring migration"));
+  await writer.locator("#fork-page").tap();
+  await writer.waitForURL(next=>next.href!==url);
+  const copy=writer.url();
+  await hasText(writer,"South.");
+  await writer.goto(url);
+  await edit(writer).waitFor();
+  await owner.locator("#edit-access").tap();
+  await owner.locator("#individual-access summary").tap();
+  await owner.locator("#page-writers").fill("");
+  await owner.locator("#save-page").tap();
+  await writer.locator("#notice").filter({hasText:/access changed/}).waitFor();
+  assert.equal(await writer.locator(".ProseMirror").count(),0);
+  await writer.goto(copy);
+  await hasText(writer,"Herons.");
+  await writer.reload();
+  await hasText(writer,"North.");
+  assert.equal(await writer.locator("#source-page").isVisible(),false);
+  await writer.goto(pages);
+  await writer.locator("#search-pages").fill("Flight");
+  await writer.locator("[data-page-id]").first().waitFor();
+  assert.equal(await writer.locator("[data-page-id]").count(),1);
+  assert.deepEqual(errors,[]);
+  console.log("Verified Pages creation, Markdown heading, presence, concurrent convergence, image sync, fork, revocation, reload and search.");
+} catch (error) {
+  console.log("Page errors",errors);
+  for(const p of [owner,writer]) if (p) {
+    console.log(p.url(),(await p.locator("body").innerText()).slice(0,560));
+    await shot(p,p===owner?"pages-error-a":"pages-error-b");
+  }
+  throw error;
+} finally {
+  await browser?.close();
+  await mf.dispose();
+}

@@ -3,6 +3,8 @@ package today.developing.id.launchpad;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import today.developing.id.launchpad.AppearanceChoice.Role;
+
 import static org.junit.Assert.*;
 
 public class AppearanceChoiceTest {
@@ -69,6 +71,21 @@ public class AppearanceChoiceTest {
         assertEquals(0xff51ffab, oled.accent);
         assertEquals(0xff59b8ff, oled.link);
         assertEquals(0xffffc05c, oled.warm);
+    }
+
+    @Test public void typeRolesUseIndependentDefaultsAndScaleFromAuthoredSp() throws Exception {
+        AppearanceChoice style = AppearanceChoice.decode(defaults().put("theme", "paper")
+                .put("size", 20).put("body", "system").put("titleScale", 120)
+                .put("codeScale", 80).toString());
+        assertNotNull(style);
+        AppearanceChoice.Palette paper = style.palette(false);
+        assertEquals("system", style.font(Role.BODY, paper));
+        assertEquals("book", style.font(Role.TITLE, paper));
+        assertEquals("mono", style.font(Role.CODE, paper));
+        assertEquals(20, style.scaleSp(16, Role.BODY), 0.01);
+        assertEquals(36, style.scaleSp(24, Role.TITLE), 0.01);
+        assertEquals(12, style.scaleSp(12, Role.CODE), 0.01);
+        assertEquals(24, AppearanceChoice.DEFAULT.scaleSp(24, Role.TITLE), 0.01);
     }
 
     @Test public void allPalettesUseReadableSmallText() throws Exception {

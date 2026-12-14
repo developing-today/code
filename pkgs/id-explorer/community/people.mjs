@@ -12,6 +12,12 @@ function button(text,run,cls) {
   const n=el("button",text,cls);
   n.type="button";n.onclick=run;return n;
 }
+function signInLink(text){
+  const link=el("a",text);
+  link.href="/try/store/?account=1";
+  if(window.top!==window){link.target="_blank";link.rel="noopener noreferrer";}
+  return link;
+}
 const enabled=()=>document.body.hasAttribute("data-people") && !hasOverride(new URL(location.href).searchParams);
 const registry=new Map();
 let pending,epoch=0,refreshAt=0,policy,dialog,channel,inspector;
@@ -25,8 +31,8 @@ async function command(body) {
     keepalive:body.op==="profile" || body.op==="pet",referrerPolicy:"no-referrer",
     headers:{"content-type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
   const data=await res.json();
-  if(res.status===409 && inspector?.viewer===body.owner){
-    inspector?.expired();
+  if(res.status===409 && inspector && inspector.viewer===body.owner){
+    inspector.expired();
     invalidate();
   }
   if(!res.ok)throw Error(data.error||"Couldn’t load names. Try again.");
@@ -261,7 +267,7 @@ export async function inspectPerson(id,expected,mount=null){
   if(!personID(id)){
     d.append(el("p","Sign in to choose a public alias or keep private nicknames."));
     displaySettings(d);
-    const sign=el("a","Sign in to Launchpad");sign.href="/try/store/?account=1";d.append(sign);
+    d.append(signInLink("Sign in to Launchpad"));
     return;
   }
   const wait=el("p","Checking profile…");d.append(wait);
@@ -372,7 +378,7 @@ export async function inspectPerson(id,expected,mount=null){
     const clear=button(own?"Clear alias":"Use public name",()=>{input.value="";input.focus();});
     editor.append(save,clear,feedback);
   } else {
-    const link=el("a","Sign in to set a private nickname");link.href="/try/store/?account=1";editor.append(link);
+    editor.append(signInLink("Sign in to set a private nickname"));
   }
   const recent=el("section",null,"id-recent"),results=el("div");
   recent.append(el("h3","Recent activity"),el("small",viewer?"Only activity you can see.":"Public activity only."),results);
@@ -387,7 +393,7 @@ export async function inspectPerson(id,expected,mount=null){
   }
   function expired(){
     hide();
-    inspector=null;
+    if(inspector?.host===d)inspector=null;
     d.replaceChildren(head,el("p","Your active ID changed. Refresh to view this profile."),button("Refresh",()=>location.reload()));
   }
   async function load(){

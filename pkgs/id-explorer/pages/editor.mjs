@@ -8,12 +8,13 @@ import {mapSelection, MAX_STEP_BYTES, outbound, receive, sizeOf} from "./collabo
 import {formattingPlugins, toolbar} from "./formatting.mjs";
 import {imageSource} from "./image.mjs";
 
-function remoteCursors(state, peers, people, confirmed, client) {
+function remoteCursors(state, peers, people, confirmed) {
+  if (!peers.length) return DecorationSet.empty;
   const decorations = [];
   const {strict, palette} = colorPolicy();
   const local = sendableSteps(state)?.steps || [];
   for (const peer of peers) {
-    if (peer.client === client || !peer.id) continue;
+    if (!peer.id) continue;
     const selection = mapSelection(peer, state, confirmed, local);
     if (!selection) continue;
     const {anchor, head} = selection;
@@ -31,7 +32,7 @@ function remoteCursors(state, peers, people, confirmed, client) {
       flag.textContent = name;
       cursor.append(flag);
       return cursor;
-    }, {key:JSON.stringify([peer.client, name, tint]), side:-1, ignoreSelection:true, stopEvent:() => true}));
+    }, {key:JSON.stringify([peer.id, peer.client, name, tint]), side:-1, ignoreSelection:true, stopEvent:() => true}));
   }
   return DecorationSet.create(state.doc, decorations);
 }
@@ -76,7 +77,7 @@ export function mountEditor({mount, page, doc, viewer, api, onPeers, onStatus, o
 
   let stopped = false, frozen = false, tools, timer, flight, failures = 0;
   let peers = [], people = [], lookupKey = "", refreshAt = 0;
-  let pendingImage = null, bookmark = null, more = false, due = Infinity;
+  let pendingImage = null, bookmark = null, more = false, due = Infinity, lastWrite = 0;
   const confirmed = [];
   const editable = () => page.canEdit && !stopped && !frozen;
   const stateFor = (value, version) => EditorState.create({
@@ -87,7 +88,7 @@ export function mountEditor({mount, page, doc, viewer, api, onPeers, onStatus, o
     state:stateFor(doc, page.version),
     editable,
     attributes:{role:"textbox", "aria-label":"Page content", "aria-multiline":"true"},
-    decorations:state => remoteCursors(state, peers, people, confirmed, client),
+    decorations:state => remoteCursors(state, peers, people, confirmed),
     dispatchTransaction(tr) {
       if (stopped || (tr.docChanged && !editable())) return;
       if (tr.docChanged) {
@@ -196,7 +197,7 @@ export function mountEditor({mount, page, doc, viewer, api, onPeers, onStatus, o
   }
 
   function present(list) {
-    peers = list || [];
+    peers = (list || []).filter(peer => peer.id !== viewer || peer.client !== client);
     const ids = [...new Set(peers.map(peer => peer.id).filter(Boolean))].sort().slice(0, 48);
     const key = ids.join(",");
     people = people.filter(person => ids.includes(person.id));
@@ -237,10 +238,16 @@ export function mountEditor({mount, page, doc, viewer, api, onPeers, onStatus, o
     const state = view.state;
     const request = {op:"sync", id:page.id, actor:viewer, client, version:getVersion(state)};
     const steps = outbound(state);
-    if (steps.length) request.steps = steps;
-    else if (viewer && editable() && view.hasFocus() && !document.hidden) {
+    if (steps.length) {
+      request.steps = steps;
+      lastWrite = Date.now();
+    }
+    // Positions refer to the post-edit document only if we sent all local
+    // steps. A peer cannot use these offsets on an earlier batch.
+    if (viewer && editable() && view.hasFocus() && !document.hidden &&
+        (!steps.length || steps.length === sendableSteps(state).steps.length)) {
       const {anchor, head} = state.selection;
-      request.cursor = {anchor, head};
+      request.cursor = {anchor, head, version:request.version + steps.length};
     } else request.cursor = null;
     let result;
     try {
@@ -300,15 +307,17 @@ export function mountEditor({mount, page, doc, viewer, api, onPeers, onStatus, o
     }).finally(() => {
       flight = null;
       if (stopped || frozen) return;
-      const busy = peers.some(peer => peer.client !== client);
       const delay = failures ? Math.min(30_000, 1000 * 2 ** Math.min(failures - 1, 5))
-        : view.composing ? 250 : more || dirty() ? 40 : document.hidden ? 7000 : busy ? 380 : 2000;
+        : view.composing ? 250 : more || sendableSteps(view.state) ? 40 : document.hidden ? 7000 : peers.length ? 380 : 2000;
       schedule(delay, true);
     });
     return flight;
   }
   function schedule(delay, force = false) {
     if (stopped || frozen || flight || (failures && !force)) return;
+    // Stay below the write budget during continuous typing. Pull-only
+    // requests and an explicit flush can still run immediately.
+    if (sendableSteps(view.state)) delay = Math.max(delay, lastWrite + 190 - Date.now());
     const next = Date.now() + delay;
     if (!force && due <= next) return;
     due = next;

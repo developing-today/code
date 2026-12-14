@@ -27,10 +27,12 @@ import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 
 import today.developing.id.launchpad.AppearanceChoice.Palette;
+import today.developing.id.launchpad.AppearanceChoice.Role;
 
 /** UI-thread mirror of the hosted appearance editor. No JS interface or shared account data. */
 final class NativeAppearance {
     private static AppearanceChoice choice;
+    private static long request, appliedRequest;
     private static WeakReference<Activity> visible = new WeakReference<>(null);
     private static WeakReference<WebView> installed = new WeakReference<>(null);
     private static final WeakHashMap<View, Original> ORIGINALS = new WeakHashMap<>();
@@ -53,13 +55,15 @@ final class NativeAppearance {
     static void read(WebView web) {
         if (web == null || !HostedLinks.page(web.getUrl()) || HostedLinks.handoff(web.getUrl())) return;
         Context context = web.getContext().getApplicationContext();
+        long ticket = ++request;
         web.evaluateJavascript("(() => {try {"
                 + "if(location.origin !== '" + Catalog.ORIGIN + "' || !location.pathname.startsWith('/try/')) return null;"
                 + "const value = localStorage.getItem('" + AppearanceChoice.KEY + "');"
                 + "return value && value.length <= " + AppearanceChoice.LIMIT + " ? JSON.parse(value) : null;"
                 + "} catch(e) {return null;}})()", value -> {
             AppearanceChoice next = AppearanceChoice.decode(value);
-            if (next == null) return;
+            if (next == null || ticket < appliedRequest) return;
+            appliedRequest = ticket;
             String canonical = next.encode();
             if (canonical.equals(current(context).encode())) return;
             choice = next;
@@ -97,14 +101,16 @@ final class NativeAppearance {
     static void apply(Activity host) {
         visible = new WeakReference<>(host);
         Palette colors = palette(host);
+        View content = host.findViewById(android.R.id.content);
+        paint(content, colors);
         // On Android 15 the app background extends under the system bars.
-        if (Build.VERSION.SDK_INT >= 35) {
-            WindowInsetsController bars = host.getWindow().getInsetsController();
+        if (content != null) content.post(() -> {
+            if (Build.VERSION.SDK_INT < 35) return;
+            WindowInsetsController bars = content.getWindowInsetsController();
             int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             if (bars != null) bars.setSystemBarsAppearance(colors.light ? flags : 0, flags);
-        }
-        paint(host.findViewById(android.R.id.content), colors);
+        });
     }
 
     static void applyRow(Activity host, View row) {
@@ -151,7 +157,7 @@ final class NativeAppearance {
         private static final Palette BASE = AppearanceChoice.DEFAULT.palette(true);
         private float sp;
         private Typeface typeface;
-        private boolean title, code;
+        private Role role;
         private int foreground, fill, appliedForeground, appliedFill;
         private Palette lastColors;
         private AppearanceChoice lastChoice;
@@ -166,8 +172,9 @@ final class NativeAppearance {
             typeface = text.getTypeface();
             foreground = text.getCurrentTextColor();
             boolean label = !(text instanceof Button || text instanceof EditText);
-            title = label && typeface != null && typeface.isBold();
-            code = label && !title && (text.isTextSelectable() || sp <= 12.5f);
+            if (label && typeface != null && typeface.isBold()) role = Role.TITLE;
+            else if (label && (text.isTextSelectable() || sp <= 12.5f)) role = Role.CODE;
+            else role = Role.BODY;
         }
 
         void apply(View view, Drawable background, TextView text, Palette p) {
@@ -199,19 +206,14 @@ final class NativeAppearance {
             if (text == null) return;
             appliedForeground = foreground == BASE.background ? p.onAccent
                     : foreground == BASE.muted ? p.muted : foreground == BASE.link ? p.link
-                    : foreground == BASE.accent ? (code && p.terminal ? p.warm : p.accent)
+                    : foreground == BASE.accent ? (role == Role.CODE && p.terminal ? p.warm : p.accent)
                     : foreground == BASE.text || text instanceof EditText ? p.text : foreground;
             text.setTextColor(appliedForeground);
             if (text instanceof EditText) text.setHintTextColor(p.muted);
-            String selected = title ? choice.title : code ? choice.code : choice.body;
-            if ("theme".equals(selected) && p == BASE) {
-                text.setTypeface(typeface);
-            } else {
-                if ("theme".equals(selected)) selected = title ? p.title : code ? "mono" : p.body;
-                text.setTypeface(face(selected, typeface == null ? Typeface.NORMAL : typeface.getStyle()));
-            }
-            int scale = title ? choice.titleScale : code ? choice.codeScale : 100;
-            float size = sp * (choice.size / 16f) * (scale / 100f);
+            String selected = choice.font(role, p);
+            int style = typeface == null ? Typeface.NORMAL : typeface.getStyle();
+            text.setTypeface("theme".equals(selected) ? typeface : face(selected, style));
+            float size = choice.scaleSp(sp, role);
             // Fixed-width toolbar actions can wrap to two lines on compact phones.
             if (text instanceof Button && view.getBackground() instanceof RippleDrawable && size > 13f) {
                 text.setAutoSizeTextTypeUniformWithConfiguration(13, Math.max(14, Math.round(size)),
@@ -221,8 +223,8 @@ final class NativeAppearance {
                     text.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
                 text.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
             }
-            if (title || code) {
-                int glow = ((title ? p.link : appliedForeground) & 0x00ffffff) | 0x77000000;
+            if (role != Role.BODY) {
+                int glow = ((role == Role.TITLE ? p.link : appliedForeground) & 0x00ffffff) | 0x77000000;
                 text.setShadowLayer(p.terminal ? 5 * density : 0, 0, 0, glow);
             }
         }

@@ -35,7 +35,7 @@ export const symbols=["🌱","🦊","🐙","🦉","🐝","🐢","🌻","🪐","�
 export const validAvatar=value=>typeof value==="string" &&
   (value==="" || symbols.includes(value) || (value.length===4096 && /^[A-Za-z0-9+/]+$/.test(value)));
 export const validAbout=value=>typeof value==="string" && value.length<=180 &&
-  !/[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(value);
+  !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(value);
 
 // A mirrored seven-row mark gives another cue when two people have the
 // same hue or the viewer has difficulty distinguishing colors.
