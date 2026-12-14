@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn reordered_event_text_keeps_canonical_bytes_and_optional_status() {
+    fn test_reordered_event_text_keeps_canonical_bytes_and_optional_status() {
         let canonical = concat!(
             r#"{"agreement_hash":"fixture","granted":{"fs.sandbox.write":{},"http.fetch":{}},"#,
             r#""kind":"cap_state","optional":{"forecast-cache":{"granted":false,"#,
