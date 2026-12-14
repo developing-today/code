@@ -350,6 +350,23 @@ impl std::error::Error for AdmissionRejection {}
 
 /// Maps an envelope verification failure onto the gate stage that
 /// owns it.
+fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
+    matches!(
+        error,
+        EnvelopeError::UnsupportedVersion(_)
+            | EnvelopeError::UnsupportedSuite(_)
+            | EnvelopeError::Id(IdShapeError::UnsupportedProfile { .. })
+    )
+}
+
+fn map_decode_error(error: EnvelopeError) -> AdmissionRejection {
+    if unsupported_envelope_feature(&error) {
+        AdmissionRejection::Unsupported(error)
+    } else {
+        AdmissionRejection::Malformed(error)
+    }
+}
+
 fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection {
     match error {
         EnvelopeError::BadSignature => AdmissionRejection::BadSignature,
@@ -357,12 +374,7 @@ fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection
             signer_id: signer_id.to_owned(),
             problem: "the body key is not a valid Ed25519 public key",
         },
-        EnvelopeError::UnsupportedVersion(_) | EnvelopeError::UnsupportedSuite(_) => {
-            AdmissionRejection::Unsupported(error)
-        }
-        EnvelopeError::Id(IdShapeError::UnsupportedProfile { .. }) => {
-            AdmissionRejection::Unsupported(error)
-        }
+        other if unsupported_envelope_feature(&other) => AdmissionRejection::Unsupported(other),
         EnvelopeError::PayloadLength { .. } => AdmissionRejection::Payload(error),
         EnvelopeError::Id(IdShapeError::DigestMismatch)
         | EnvelopeError::Id(IdShapeError::InvalidProfileParameters { .. })
@@ -505,14 +517,15 @@ impl AdmissionGate {
     ///
     /// # Errors
     ///
-    /// [`AdmissionRejection::Malformed`] for undecodable bytes,
-    /// then as [`Self::admit`].
+    /// [`AdmissionRejection::Unsupported`] for an unsupported version,
+    /// suite or profile and [`AdmissionRejection::Malformed`] for other
+    /// decode failures, then as [`Self::admit`].
     pub fn admit_canonical(
         &self,
         bytes: &[u8],
         context: &AdmissionContext,
     ) -> Result<AdmissionReceipt, AdmissionRejection> {
-        let envelope = Envelope::decode(bytes).map_err(AdmissionRejection::Malformed)?;
+        let envelope = Envelope::decode(bytes).map_err(map_decode_error)?;
         self.admit(&envelope, context)
     }
 
@@ -711,5 +724,40 @@ mod gate_policy_budget_tests {
         assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
         let policy = GatePolicy::default().with_max_payload_bytes(1024);
         assert_eq!(policy.max_payload_bytes(), 1024);
+    }
+}
+
+#[cfg(test)]
+mod wire_diagnostic_tests {
+    use super::{
+        AdmissionRejection, EnvelopeError, IdShapeError, map_decode_error, map_verify_error,
+    };
+
+    #[test]
+    fn test_decode_and_verify_classify_the_same_unsupported_features() {
+        let errors = [
+            EnvelopeError::UnsupportedVersion(99),
+            EnvelopeError::UnsupportedSuite("future-suite".to_owned()),
+            EnvelopeError::Id(IdShapeError::UnsupportedProfile {
+                profile: "future-profile".to_owned(),
+            }),
+        ];
+        for error in errors {
+            let expected = AdmissionRejection::Unsupported(error.clone());
+            assert_eq!(map_decode_error(error.clone()), expected);
+            assert_eq!(map_verify_error(error, "synthetic-reader"), expected);
+        }
+    }
+
+    #[test]
+    fn test_other_decode_failures_stay_malformed() {
+        let error = EnvelopeError::Field { field: "body", problem: "missing value" };
+        let expected = AdmissionRejection::Malformed(error.clone());
+        assert_eq!(map_decode_error(error.clone()), expected);
+        assert_eq!(map_verify_error(error, "synthetic-reader"), expected);
+        assert_eq!(
+            map_verify_error(EnvelopeError::BadSignature, "synthetic-reader"),
+            AdmissionRejection::BadSignature,
+        );
     }
 }
