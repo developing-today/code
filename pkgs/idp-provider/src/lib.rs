@@ -79,6 +79,7 @@ pub mod cronjob_lint;
 pub mod csv_rfc4180;
 pub mod daemonset_lint;
 pub mod deprecation;
+pub mod digest_auth_policy;
 pub mod doors;
 pub mod dra_claims;
 pub mod endpoint_routing;
