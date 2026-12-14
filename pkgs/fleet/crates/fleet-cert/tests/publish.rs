@@ -415,6 +415,31 @@ fn status_usage_contract_rejects_invalid_args_before_filesystem_effects() {
 }
 
 #[test]
+fn live_apply_requires_both_targets_before_creating_staging() {
+    // Oracle: partially selected live targets are a usage error before secret
+    // lookup, bundle reads, or the local staging write.
+    let tmp = TempDir::new("live-apply-usage");
+    let bundle = tmp.path().join("missing-bundle");
+    let staging = tmp.path().join("staging");
+    for target_args in [
+        vec!["--artifacts-repo", "developing-today/pki"],
+        vec!["--r2-bucket", "pki-public"],
+    ] {
+        let mut args = vec![
+            "publish".into(),
+            "apply".into(),
+            "--bundle".into(),
+            bundle.display().to_string(),
+            "--staging-dir".into(),
+            staging.display().to_string(),
+        ];
+        args.extend(target_args.into_iter().map(String::from));
+        assert_eq!(fleet_cert::run(&args), 2, "{args:?}");
+        assert!(!staging.exists(), "incomplete live selection wrote staging");
+    }
+}
+
+#[test]
 fn status_does_not_enable_live_publication_verbs() {
     // Oracle: #9155 gate map keeps live publication verbs policy failures (1).
     for verb in ["stage", "check", "commit", "rollback", "render"] {
