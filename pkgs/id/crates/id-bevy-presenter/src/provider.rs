@@ -14,13 +14,12 @@
 //! | -------------------- | ------------------- | ---------------- |
 //! | [`Surface::Render`]  | `Screen`            | `device.screen`  |
 //! | [`Surface::Input`]   | `Key`               | `device.keyboard`|
-//! | [`Surface::AudioOut`]| `speech.synthesize` | `device.speaker` |
+//! | [`Surface::AudioOut`]| `AudioOut`          | `device.speaker` |
 //!
-//! `speech.synthesize` is the catalog's only `device.speaker` provider,
-//! so audio output is granted through it until the catalog carries a
-//! plain audio-out provider. There is no Bevy-specific declaration and no
-//! Bevy-specific grant path: [`SurfaceGrants::from_ledger`] is the only
-//! way a surface is enabled, and it reads nothing but the ledger.
+//! Older policies can continue granting the presenter through
+//! `speech.synthesize`. Granting just `AudioOut` does not grant speech
+//! synthesis. [`SurfaceGrants::from_ledger`] always checks the grant and
+//! the corresponding provider ceiling.
 
 use std::collections::BTreeSet;
 
@@ -48,7 +47,7 @@ impl Surface {
         match self {
             Self::Render => "Screen",
             Self::Input => "Key",
-            Self::AudioOut => "speech.synthesize",
+            Self::AudioOut => "AudioOut",
         }
     }
 
@@ -101,7 +100,11 @@ impl SurfaceGrants {
         Self {
             granted: Surface::ALL
                 .into_iter()
-                .filter(|surface| ledger.is_granted(surface.provider()))
+                .filter(|surface| {
+                    ledger.is_granted(surface.provider())
+                        || (*surface == Surface::AudioOut
+                            && ledger.is_granted("speech.synthesize"))
+                })
                 .collect(),
         }
     }
@@ -195,6 +198,22 @@ mod tests {
             let manifest = PROVIDER_REGISTRY.get(surface.provider()).unwrap();
             assert_eq!(manifest.class, class, "{surface:?}");
         }
+    }
+
+    #[test]
+    fn plain_audio_grant_respects_its_ceiling_without_granting_speech() {
+        let mut ledger = CapLedger::new(["AudioOut".to_owned()].into(), false);
+        assert!(SurfaceGrants::from_ledger(&ledger).allows(Surface::AudioOut));
+        assert!(!ledger.is_granted("speech.synthesize"));
+        assert_eq!(SurfaceGrants::from_ledger(&ledger).labels(), vec!["audio_out"]);
+
+        ledger.set_allowed(["speech.synthesize".to_owned()].into());
+        assert!(!SurfaceGrants::from_ledger(&ledger).allows(Surface::AudioOut));
+
+        let mut legacy = CapLedger::new(["speech.synthesize".to_owned()].into(), false);
+        assert!(SurfaceGrants::from_ledger(&legacy).allows(Surface::AudioOut));
+        legacy.set_allowed(["AudioOut".to_owned()].into());
+        assert!(!SurfaceGrants::from_ledger(&legacy).allows(Surface::AudioOut));
     }
 
     #[test]

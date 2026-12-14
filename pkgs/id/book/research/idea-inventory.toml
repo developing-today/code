@@ -1092,12 +1092,12 @@ issues = [22128]
 [[idea]]
 id = "IDEA-0076"
 title = "Plain audio-out provider in the capability catalog"
-statement = "The Bevy presenter's audio output is granted through speech.synthesize only because the catalog carries no plain audio-out provider yet."
+statement = "The capability catalog offers a device.speaker AudioOut platform module for presenter output, without granting speech synthesis; existing speech-based presenter policies remain compatible."
 area = "capabilities"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/crates/id-bevy-presenter/src/provider.rs:20"]
 depends_on = "id-caps catalog addition"
 unblocks = "non-speech audio in presenter worlds; IDEA-0642"
