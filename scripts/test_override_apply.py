@@ -11,8 +11,11 @@ Run with: python3 -I scripts/test_override_apply.py
 import contextlib
 import importlib.util
 import json
+import os
 import pathlib
+import pwd
 import shutil
+from types import SimpleNamespace
 import subprocess
 import tempfile
 import unittest
@@ -29,8 +32,8 @@ _spec.loader.exec_module(ledger)
 def valid_record() -> dict:
     return {
         "changed": {"kind": "unit", "name": "fleet-queue-broker.service"},
-        "host": "amd-6",
-        "user": "user",
+        "host": os.uname().nodename,
+        "user": pwd.getpwuid(os.geteuid()).pw_name,
         "path": "/home/user/.config/systemd/user/fleet-queue-broker.service",
         "reason": "broker crash-looped on a bad unit directive; live fix",
         "issue": "#18342",
@@ -52,6 +55,14 @@ class HomeManagerApplyTests(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Trusted identity is fixed, independent of the runner and USER/LOGNAME.
+        for identity in (
+            patch.object(os, "uname", return_value=SimpleNamespace(nodename="amd-6")),
+            patch.object(os, "geteuid", return_value=4242),
+            patch.object(pwd, "getpwuid", return_value=SimpleNamespace(pw_name="user")),
+        ):
+            identity.start()
+            self.addCleanup(identity.stop)
 
     def write_record(self, root: pathlib.Path, record: dict) -> pathlib.Path:
         path = root / "record.json"
@@ -95,6 +106,102 @@ class HomeManagerApplyTests(unittest.TestCase):
 
             self.assertEqual(result, 0)
             self.assertEqual(ledger.load_ledger(ledger_dir)[0]["issue"], "#18342")
+
+    def test_foreign_scope_prevents_publication_and_switch(self):
+        """Oracle: neither side effect is allowed for any mismatched scope."""
+        for host, user in (
+            ("other-host", "user"),
+            ("amd-6", "other-user"),
+            ("other-host", "other-user"),
+        ):
+            with (
+                self.subTest(host=host, user=user),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                directory = pathlib.Path(tmp) / "overrides"
+                record = valid_record()
+                record.update(host=host, user=user)
+                with (
+                    patch.object(shutil, "which", return_value="/bin/home-manager"),
+                    patch.object(subprocess, "run") as run,
+                    patch.object(
+                        ledger, "append_record", wraps=ledger.append_record
+                    ) as publish,
+                    patch.dict(
+                        os.environ, {"USER": user, "LOGNAME": user, "HOSTNAME": host}
+                    ),
+                ):
+                    with self.assertRaisesRegex(ledger.LedgerError, "local.*scope"):
+                        ledger.apply_with_home_manager(directory, record, ["switch"])
+                publish.assert_not_called()
+                run.assert_not_called()
+                self.assertFalse(directory.exists())
+
+    def test_cli_wrong_scope_cannot_run_home_manager(self):
+        """Oracle: CLI exits 1 before publication or even mocked HM execution."""
+        for field, value in (("host", "other-host"), ("user", "other-user")):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                directory = root / "overrides"
+                record = valid_record()
+                record[field] = value
+                record_path = self.write_record(root, record)
+                with (
+                    patch.object(shutil, "which", return_value="/bin/home-manager"),
+                    patch.object(
+                        subprocess,
+                        "run",
+                        return_value=subprocess.CompletedProcess([], 0),
+                    ) as run,
+                ):
+                    result = ledger.main(
+                        [
+                            "apply",
+                            "--ledger-dir",
+                            str(directory),
+                            "--record",
+                            str(record_path),
+                            "--",
+                            "switch",
+                        ]
+                    )
+                self.assertEqual(result, 1)
+                run.assert_not_called()
+                self.assertFalse(directory.exists())
+
+    def test_matching_scope_uses_effective_identity_not_environment(self):
+        """Oracle: effective uid lookup, not spoofed login environment, permits apply."""
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp) / "overrides"
+            record = valid_record()
+            with (
+                patch.dict(
+                    os.environ,
+                    {"USER": "impostor", "LOGNAME": "impostor", "HOSTNAME": "impostor"},
+                ),
+                patch.object(shutil, "which", return_value="/bin/home-manager"),
+                patch.object(
+                    subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
+                ),
+                patch.object(
+                    pwd, "getpwuid", return_value=SimpleNamespace(pw_name="user")
+                ) as lookup,
+            ):
+                _, status = ledger.apply_with_home_manager(
+                    directory, record, ["switch"]
+                )
+            self.assertEqual(status, 0)
+            lookup.assert_called_once_with(4242)
+            self.assertEqual(ledger.load_ledger(directory), [record])
+
+    def test_foreign_record_still_supported_by_generic_ledger(self):
+        """Oracle: generic record/load remain scope-neutral."""
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp) / "overrides"
+            record = valid_record()
+            record.update(host="other-host", user="other-user")
+            ledger.append_record(directory, record)
+            self.assertEqual(ledger.load_ledger(directory), [record])
 
     def test_invalid_record_prevents_home_manager_switch(self):
         with tempfile.TemporaryDirectory() as tmp:
