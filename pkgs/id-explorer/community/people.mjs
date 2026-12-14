@@ -21,6 +21,7 @@ const reduced=id=>shortID(id);
 async function command(body) {
   if(!enabled())throw Error("Profiles are available on Launchpad.");
   const res=await fetch("/try/community/profiles",{method:"POST",cache:"no-store",credentials:"same-origin",
+    keepalive:body.op!=="lookup",referrerPolicy:"no-referrer",
     headers:{"content-type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
   const data=await res.json();
   if(!res.ok)throw Error(data.error||"Couldn’t load names. Try again.");
@@ -236,12 +237,33 @@ export async function inspectPerson(id,expected){
   displaySettings(d,()=>{preview();if(own)editor.querySelector("input[type=range]").oninput();});
 }
 
-export function lookupPerson(id) {
+// A player can switch games immediately after tapping Save. Leave a brief
+// per-tab receipt so a subsequent read cannot race the in-flight POST.
+// Never replay a write, render unconfirmed data or share the receipt across IDs.
+const savingKey=id=>"id.profile.saving.v1/"+id;
+export async function lookupPerson(id) {
   init();
-  return command({op:"lookup",ids:[id]});
+  let receipt;
+  try { receipt=JSON.parse(sessionStorage.getItem(savingKey(id))); } catch {}
+  const read=()=>command({op:"lookup",ids:[id]});
+  let data=await read();
+  if(receipt && receipt.until>Date.now()){
+    for(const ms of [80,180,360]){
+      const row=data.people[0];
+      if(data.viewer!==id || (row.alias===receipt.alias && row.hue===receipt.hue))break;
+      await new Promise(done=>setTimeout(done,ms));
+      data=await read();
+    }
+    try { sessionStorage.removeItem(savingKey(id)); } catch {}
+  }
+  return data;
 }
 export async function savePlayer(owner,alias,hue) {
-  const data=await command({op:"profile",owner,alias,hue});
+  const key=savingKey(owner);
+  try { sessionStorage.setItem(key,JSON.stringify({until:Date.now()+5000,alias,hue})); } catch {}
+  let data;
+  try { data=await command({op:"profile",owner,alias,hue}); }
+  finally { try {sessionStorage.removeItem(key);} catch {} }
   epoch++;
   apply(data);
   window.dispatchEvent(new CustomEvent("id-profile-updated",{detail:{id:owner,alias,hue}}));

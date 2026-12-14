@@ -361,7 +361,7 @@ async function exercise(page, mf) {
     console.log("Verified automatic private Sheets backups, version recovery, opt-out and cloud deletion without losing local work");
 
     // Oracle: the account used for publication follows the player across
-    // game types. The local alias survives navigation without joining a peer.
+    // game types. Immediately navigating after a save must preserve the alias.
     for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {
       await page.goto(origin+"/try/player/?app="+game);
       const card=page.locator(".player-card");
@@ -372,7 +372,15 @@ async function exercise(page, mf) {
       if(game==="chess"){
         await card.locator("input").fill("Otter 32");
         await card.locator("button").click();
-      } else assert.equal(await card.locator("input").inputValue(),"Otter 32",game+" alias");
+      } else {
+        assert.equal(await card.locator("input").inputValue(),"Otter 32",game+" alias");
+        const saved=await page.evaluate(async id=>{
+          const res=await fetch("/try/community/profiles",{method:"POST",headers:{"content-type":"application/json"},
+            body:JSON.stringify({op:"lookup",ids:[id]})});
+          return (await res.json()).people[0].alias;
+        },actor.id);
+        assert.equal(saved,"Otter 32",game+" server-confirmed alias");
+      }
     }
     await page.goto(home);
     await signedIn(true);
