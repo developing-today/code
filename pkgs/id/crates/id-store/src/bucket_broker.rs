@@ -41,6 +41,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use id_core::port::{Port, PortDescriptor, PortKind, ObjectBucketPort};
+
 use crate::bucket_locator::{Locator, TenantId};
 
 /// The bucket operations the broker authorizes.
@@ -257,6 +259,7 @@ impl ObjectStorage for MemoryStorage {
 #[derive(Debug)]
 pub struct BucketBroker<S> {
     bucket: BucketRef,
+    port_descriptor: PortDescriptor,
     /// Tenant → the trust domain it was registered in.
     tenants: BTreeMap<TenantId, String>,
     /// (principal, tenant) → granted operations.
@@ -278,8 +281,22 @@ impl<S: ObjectStorage> BucketBroker<S> {
         if bucket.trust_domain.is_empty() {
             return Err(BrokerError::MissingIsolation("trust_domain"));
         }
+        // This test-first slice starts with the wrong kind so the regression
+        // oracle below demonstrates that the broker is not yet classified as
+        // its own object-bucket port.
+        let port_descriptor = PortDescriptor {
+            kind: PortKind::RecordStore,
+            contract_version: id_core::port::PORT_CONTRACT_VERSION,
+            resource_id: bucket.bucket_id.clone(),
+            scope: bucket.trust_domain.clone(),
+            required_capabilities: Vec::new(),
+            optional_capabilities: Vec::new(),
+            guarantees: Default::default(),
+            limits: Default::default(),
+        };
         Ok(Self {
             bucket,
+            port_descriptor,
             tenants: BTreeMap::new(),
             grants: BTreeMap::new(),
             storage,
@@ -422,5 +439,46 @@ impl<S: ObjectStorage> BucketBroker<S> {
         } else {
             Err(BrokerError::NotFound)
         }
+    }
+}
+
+impl<S: ObjectStorage> Port for BucketBroker<S> {
+    fn descriptor(&self) -> &PortDescriptor {
+        &self.port_descriptor
+    }
+}
+
+impl<S: ObjectStorage> ObjectBucketPort for BucketBroker<S> {}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+    use id_core::port::{
+        CapabilityId, OperationRequest, PortError, PortKind, PORT_CONTRACT_VERSION,
+    };
+
+    #[test]
+    fn shared_bucket_is_an_isolated_object_bucket_port() {
+        let bucket = BucketRef {
+            bucket_id: "shared-prod".into(),
+            trust_domain: "collaboration".into(),
+            mode: TrustMode::BrokeredUntrusted,
+        };
+        let broker = BucketBroker::new(bucket, MemoryStorage::new()).unwrap();
+
+        assert_eq!(broker.descriptor().kind, PortKind::ObjectBucket);
+        assert_eq!(broker.descriptor().contract_version, PORT_CONTRACT_VERSION);
+        assert_eq!(broker.descriptor().resource_id, "shared-prod");
+        assert_eq!(broker.descriptor().scope, "collaboration");
+        assert!(matches!(
+            broker.negotiate(&OperationRequest {
+                required_capabilities: vec![CapabilityId::RANGE_READ],
+                protocol_version: PORT_CONTRACT_VERSION,
+            }),
+            Err(PortError::UnsupportedCapability {
+                capability: CapabilityId::RANGE_READ,
+                port: PortKind::ObjectBucket,
+            })
+        ));
     }
 }
