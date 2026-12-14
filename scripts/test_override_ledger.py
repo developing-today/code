@@ -111,5 +111,55 @@ class FailClosedValidationTests(unittest.TestCase):
                 ledger.load_ledger(ledger_dir)
 
 
+class ConservativeGuardTests(unittest.TestCase):
+    """Oracle: validate all entries; hold iff an open local entry exists."""
+
+    def test_scope_status_matrix(self):
+        for host in ("amd-6", "other"):
+            for user in ("user", "other"):
+                for status in (None, "open", "closed"):
+                    with self.subTest(host=host, user=user, status=status):
+                        with tempfile.TemporaryDirectory() as tmp:
+                            record = valid_record()
+                            record.update(host=host, user=user)
+                            if status is not None:
+                                record["status"] = status
+                            ledger.append_record(pathlib.Path(tmp), record)
+                            if (
+                                host == "amd-6"
+                                and user == "user"
+                                and status != "closed"
+                            ):
+                                with self.assertRaisesRegex(
+                                    ledger.LedgerError, "#18342"
+                                ):
+                                    ledger.conservative_guard(
+                                        pathlib.Path(tmp), "amd-6", "user"
+                                    )
+                            else:
+                                ledger.conservative_guard(
+                                    pathlib.Path(tmp), "amd-6", "user"
+                                )
+
+    def test_empty_existing_ledger_allows_missing_holds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger.conservative_guard(pathlib.Path(tmp), "amd-6", "user")
+            with self.assertRaises(ledger.LedgerError):
+                ledger.conservative_guard(
+                    pathlib.Path(tmp) / "missing", "amd-6", "user"
+                )
+
+    def test_malformed_foreign_record_still_holds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (pathlib.Path(tmp) / "foreign.json").write_text('{"host":"other"}')
+            with self.assertRaises(ledger.LedgerError):
+                ledger.conservative_guard(pathlib.Path(tmp), "amd-6", "user")
+
+    def test_default_is_fixed_persistent_path(self):
+        self.assertEqual(
+            str(ledger.DEFAULT_LEDGER_DIR), "/home/user/.local/state/fleet/overrides"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
