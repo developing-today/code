@@ -1,22 +1,27 @@
 # ID Explorer labels, pet names and colors
 
 This records the current [Explorer identity helper][identity] and
-[profile API][profiles] for #23086. It is not a change to identity,
+[profile API][profiles] for #23086. It distinguishes checked-in behavior from the proposal below; it is not a change to identity,
 login, Android theme settings, or group permissions.
 
 | Display data | Where it comes from |
 | --- | --- |
 | Full account ID | The account identity, not a display preference. Use the full ID for comparison when two people look alike. |
 | Short ID | A compact rendering of the full ID's first and last eight hex digits, with the account prefix. It is stable across name and palette changes, but not unique. |
-| Generated label | The fallback when there is no viewer pet name and no account alias. The helper selects one of eight words and a number from 0 through 9,999. For example, the number 82 produces `Otter 82`; not everyone is assigned Otter. |
+| Generated label | The fallback when there is no viewer pet name and no account alias. The helper chooses a word and a suffix from 0 through 9,999. The existing short-code case still gives `Otter 82`; higher values can select from 64 words. |
 | Account alias | A name the account owner can update. Other viewers can see it without changing the full or short ID. |
 | Pet name | An override set by the viewer for another account. The API returns it to that viewer rather than making it the other person's public alias. |
 
 The order in Explorer is **viewer pet name, then account alias, then generated
 label**. A label, including a chosen public alias, is never an identity key.
-The generated number is taken modulo 10,000 and the word is taken modulo 8;
-because 10,000 is divisible by 8, there are only 10,000 possible generated
-labels, not 80,000. A shared space can have two people with the same label.
+The original eight-word recipe used the same value modulo 8 and 10,000, giving
+10,000 possible labels. The checked-in successor preserves the old rule for
+values under 10,000, then uses a separate digit group to select one of 64 words
+while keeping the modulo-10,000 suffix. That makes 640,000 possible labels, not
+640,000 unique accounts. Two accounts with the same final six digits can still
+share a label. It also supports a separate mirrored mark derived from the full
+ID, an owner-selected symbol, and a 32 by 32 RGB image. No checked-in default
+here is a versioned creature/role preset.
 
 ## Colors are presentation, not identity
 
@@ -56,7 +61,8 @@ or whatever the server generated most recently:
   selectors for the name and each visual slot. A slot with no compatible part
   stays empty; it never changes the anchors to make a part fit.
 
-Keep the shipped eight-word label recipe intact as its own version. Design
+Keep the historical eight-word and current 64-word label recipes reproducible
+under named versions. Design
 a larger next name bank with independent word selection and locale review;
 a wider catalogue increases combinations but does not make them unique.
 Use a small set of visibly distinct primary families and extend variety with
