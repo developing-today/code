@@ -26,8 +26,8 @@ public final class OfflineBundleTest {
         Path assets = Path.of(System.getProperty("launchpad.assets"));
         assertTrue(Files.isRegularFile(assets.resolve("packaged.json")));
         assertTrue(Files.isRegularFile(assets.resolve("try/community/target.mjs")));
-        for (String ext : new String[]{"css", "mjs"}) {
-            String name = "try/community/appearance." + ext;
+        for (String file : new String[]{"appearance.css", "appearance.mjs", "portraits.mjs"}) {
+            String name = "try/community/" + file;
             String url = "https://appassets.androidplatform.net/" + name;
             assertEquals(name, OfflineAssets.resolve(url, false, Set.of()));
             assertNull(OfflineAssets.resolve(url, true, Set.of()));

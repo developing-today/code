@@ -3,6 +3,7 @@ package today.developing.id.launchpad;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -17,10 +18,42 @@ final class HostedLinks {
     static final String PROFILE = Catalog.ORIGIN + "/try/community/";
     static final String APPEARANCE = Catalog.STORE + "?appearance=1";
 
+    private static final String OPEN = Catalog.STORE + "#open=";
+    private static final int MAX_ID = 4096;
+    private static final Pattern COMPACT = Pattern.compile("id:[a-zA-Z0-9]");
+    private static final Pattern UNSAFE = Pattern.compile(
+            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\\\@\\uFFFD]|//|"
+            + "(?:^|[?&#;])(?:android|native-google|pair|cap|capability|secret|token|access_token|"
+            + "password|auth|key|credential|session|invite)=", Pattern.CASE_INSENSITIVE);
+
     private HostedLinks() {}
 
+    // Treat the entire compact ID as data for the Store's confirmation screen.
+    // The fragment never becomes a network query or a native action.
+    static String compact(String value) {
+        if (value == null || value.length() > MAX_ID || !COMPACT.matcher(value).lookingAt()
+                || value.getBytes(StandardCharsets.UTF_8).length > MAX_ID) return null;
+        try {
+            URI id = URI.create(value);
+            if (!id.isOpaque() || UNSAFE.matcher(id.getSchemeSpecificPart()).find()
+                    || (id.getFragment() != null && UNSAFE.matcher(id.getFragment()).find())) return null;
+            return OPEN + URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("*", "%2A");
+        } catch (IOException | IllegalArgumentException malformed) {
+            return null;
+        }
+    }
+
+    private static String storeID(String value) {
+        if (!value.startsWith(OPEN) || value.length() > OPEN.length() + MAX_ID * 3) return null;
+        try {
+            return compact(java.net.URLDecoder.decode(value.substring(OPEN.length()), "UTF-8"));
+        } catch (IOException | IllegalArgumentException malformed) {
+            return null;
+        }
+    }
+
     static URI https(String value) {
-        if (value == null || value.length() > 8192) return null;
+        if (value == null || (value.length() > 8192 && storeID(value) == null)) return null;
         try {
             URI uri = URI.create(value);
             if ("https".equals(uri.getScheme()) && uri.getHost() != null && uri.getRawUserInfo() == null
@@ -41,8 +74,48 @@ final class HostedLinks {
     }
 
     static boolean page(String value) {
-        return resource(value) && PAGE.matcher(URI.create(value).getRawPath()).matches();
+        if (!resource(value)) return false;
+        String path = URI.create(value).getRawPath();
+        return PAGE.matcher(path).matches() || path.equals("/try/realms/hollow") || path.equals("/try/realms/expedition");
     }
+
+    // Mirror starterResponse's directory redirects. Never guess a directory for an
+    // unknown path: /try/pages/api and other service endpoints are not documents.
+    static String canonical(String value) {
+        URI uri = https(value);
+        if (uri == null || !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) return null;
+        String path = uri.getRawPath();
+        String route = path;
+        if (path.isEmpty() || path.equals("/")) route = "/try/store/";
+        else if (path.endsWith("/index.html")) route = path.substring(0, path.length() - "index.html".length());
+        else if (path.matches("/try(?:/(?:live|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
+                + "community|graph|player|tables|realms|platforms))?")) route += "/";
+        String result = route.equals(path) ? value : Catalog.ORIGIN + route
+                + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery())
+                + (uri.getRawFragment() == null ? "" : "#" + uri.getRawFragment());
+        return page(result) ? result : null;
+    }
+
+    static boolean pages(String value) {
+        String url = canonical(value);
+        return url != null && "/try/pages/".equals(URI.create(url).getRawPath());
+    }
+
+    // The Pages schema accepts only embedded PNG and JPEG stills up to 140 KiB.
+    // Keep data: outside page() and resource(), even for top-level image links.
+    static boolean embeddedImage(String owner, String value, boolean mainFrame) {
+        if (mainFrame || value == null || !value.startsWith("data:") || !pages(owner)) return false;
+        if (!value.startsWith("data:image/png;base64,iVBORw0KGgo")
+                && !value.startsWith("data:image/jpeg;base64,/9j/")) return false;
+        int start = value.indexOf(',') + 1;
+        int length = value.length() - start;
+        if (length % 4 != 0 || length > 4 * ((140 * 1024 + 2) / 3)) return false;
+        int padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+        if (length / 4 * 3 - padding > 140 * 1024) return false;
+        return BASE64.matcher(value).region(start, value.length() - padding).matches();
+    }
+
+    private static final Pattern BASE64 = Pattern.compile("[A-Za-z0-9+/]++");
 
     static boolean player(String url) {
         if (!page(url)) return false;
@@ -72,12 +145,10 @@ final class HostedLinks {
     // A caller can launch an exported activity explicitly, bypassing its manifest filter.
     // Always rebuild from public coordinates before giving the app session a destination.
     static String incoming(String value) {
-        URI uri = https(value);
-        if (uri == null || !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) return null;
-        String path = uri.getRawPath();
-        if (path.isEmpty() || path.equals("/")) return Catalog.STORE;
-        if (path.equals("/try")) return Catalog.ORIGIN + "/try/";
-        if (!page(value)) return null;
+        if (value != null && value.startsWith("id:")) return compact(value);
+        value = canonical(value);
+        if (value == null) return null;
+        URI uri = URI.create(value);
         try {
             Map<String, String> query = Catalog.parameters(uri);
             if (query == null || query.containsKey("android") || query.containsKey("native-google")
@@ -94,10 +165,12 @@ final class HostedLinks {
     // Rebuild only publicly addressable destinations. Account state, searches,
     // credentials, invitations, Iroh targets and private fragments stay out.
     static String share(String value) {
-        if (!page(value)) return null;
+        value = canonical(value);
+        if (value == null) return null;
         URI uri = URI.create(value);
         String path = uri.getRawPath();
         String base = Catalog.ORIGIN + path;
+        if (value.startsWith(OPEN)) return storeID(value);
         if (path.equals("/try/") && Catalog.validId(uri.getRawFragment())) return base + "#" + uri.getRawFragment();
         try {
             Map<String,String> query = Catalog.parameters(uri);
