@@ -360,13 +360,19 @@ test("world blob binding follows the immutable world jurisdiction", () => {
   assert.equal(worldBlobsBindingFor(env, { jurisdiction: "fedramp", name: "alpha" }), fedramp);
 });
 
-test("local Wrangler scaffold declares a distinct world blob bucket per jurisdiction", () => {
-  const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
-  for (const jurisdiction of ["us", "eu", "fedramp"]) {
-    assert.match(
-      config,
-      new RegExp(`\\[\\[r2_buckets\\]\\]\\s+binding = "WORLD_BLOBS_${jurisdiction.toUpperCase()}"\\s+bucket_name = "id-world-blobs-${jurisdiction}"`),
-    );
+test("Wrangler scaffolds declare distinct world blob buckets per jurisdiction", () => {
+  for (const [file, bucketPrefix] of [
+    ["../wrangler.toml", "id-world-blobs"],
+    ["../wrangler.test.toml", "id-world-blobs-test"],
+  ] as const) {
+    const config = readFileSync(new URL(file, import.meta.url), "utf8");
+    for (const jurisdiction of ["us", "eu", "fedramp"]) {
+      assert.match(
+        config,
+        new RegExp(`\\[\\[r2_buckets\\]\\]\\s+binding = "WORLD_BLOBS_${jurisdiction.toUpperCase()}"\\s+bucket_name = "${bucketPrefix}-${jurisdiction}"`),
+        `${file} declares its own ${jurisdiction} world bucket`,
+      );
+    }
   }
 });
 
