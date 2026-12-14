@@ -7,6 +7,7 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // CatalogOptions control how a budgeted catalogue is fitted.
@@ -211,7 +212,13 @@ func compact(t string) string {
 func firstLine(s string) string {
 	line := strings.TrimSpace(strings.SplitN(strings.TrimSpace(s), "\n", 2)[0])
 	if len(line) > descriptionLimit {
-		return line[:descriptionLimit-3] + "..."
+		end := descriptionLimit - 3
+		// Keep the byte budget, but never cut a multibyte rune in a tool or
+		// namespace description: the catalog must remain valid UTF-8.
+		for end > 0 && !utf8.RuneStart(line[end]) {
+			end--
+		}
+		return line[:end] + "..."
 	}
 	return line
 }
