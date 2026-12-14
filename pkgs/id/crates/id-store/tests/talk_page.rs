@@ -83,6 +83,34 @@ fn post_id_is_the_hash_of_the_canonical_record() {
 }
 
 #[test]
+fn posts_with_same_body_receive_distinct_commitments() {
+    let author = key(1);
+    let first = post("same body", &author);
+    let second = post("same body", &author);
+
+    // Oracle: the #14278 commitment includes a fresh per-body salt, so equal
+    // plaintexts must not produce equal retained commitments.
+    assert_ne!(first.body_hash(), second.body_hash());
+}
+
+#[test]
+fn changelog_summaries_with_same_text_receive_distinct_commitments() {
+    let actor = key(1);
+    let sign = || {
+        SignedEntry::sign(
+            EntryDraft::genesis(OBJECT.to_vec(), ChangeKind::Edit, 20)
+                .with_summary("same summary"),
+            &actor,
+        )
+        .unwrap()
+    };
+
+    // Oracle: the #14278 commitment includes a fresh per-body salt, so equal
+    // plaintext summaries must not produce equal retained commitments.
+    assert_ne!(sign().summary_hash(), sign().summary_hash());
+}
+
+#[test]
 fn receipt_time_stays_outside_the_post_id() {
     let first = post("hello", &key(1));
     let id = first.post_id().unwrap();
