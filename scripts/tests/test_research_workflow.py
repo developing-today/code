@@ -281,6 +281,25 @@ class ResearchWorkflowTests(unittest.TestCase):
         result = self.cli("check", "--repo-root", self.root)
         self.assertEqual(json.loads(result.stdout)["packages"], [])
 
+    def test_unscoped_check_excludes_readme_only_research_supplement(self):
+        """Oracle: README-only supplements are not managed workflow packages."""
+        package = (
+            self.root
+            / (
+                "docs/requests/2026-12-11T08-35-00Z_research_supplement-"
+                "bbs-timesharing-social-ugc"
+            )
+        )
+        package.mkdir()
+        (package / "README.md").write_text(
+            "# Research supplement\n\nA standalone research record.\n",
+            encoding="utf-8",
+        )
+        before = self.snapshot()
+        result = self.cli("check", "--repo-root", self.root)
+        self.assertEqual(json.loads(result.stdout)["packages"], [])
+        self.assertEqual(self.snapshot(), before)
+
     def test_explicit_standalone_selection_still_rejects_missing_workflow(self):
         """Oracle: explicit package validation still requires main.md and workflow state."""
         result = self.check(self.standalone(), ok=False)
