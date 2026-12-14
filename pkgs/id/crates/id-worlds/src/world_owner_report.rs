@@ -39,7 +39,7 @@ use std::io::{self, BufRead, Read};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::sandbox::CallMetrics;
 use crate::world::{
     JournalEntry, MAX_JOURNAL_VERSION, MetricsSnapshot, journal_version_required_by,
@@ -49,6 +49,141 @@ use crate::world_storage::StorageInventory;
 /// Major version of the report's JSON shape. Consumers accept added
 /// optional fields and refuse any other major version.
 pub const OWNER_REPORT_SCHEMA_VERSION: u32 = 1;
+
+/// Fixed display categories for local preflight shortfall summaries.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreflightShortfallKind {
+    /// A requested capability was unavailable.
+    MissingCapability,
+    /// An available provider was incompatible with the request.
+    IncompatibleProvider,
+    /// The available budget did not meet the requested minimum.
+    InsufficientBudget,
+}
+
+/// One local shortfall, already assigned to a caller-authorized window.
+/// The participant key is for deduplication only and is never emitted.
+#[derive(Clone, Copy)]
+pub struct PreflightShortfallSample {
+    /// Opaque stable key for one participant within this report window.
+    pub participant: [u8; 16],
+    /// Fixed category, not a provider name or other user-controlled label.
+    pub kind: PreflightShortfallKind,
+}
+
+impl fmt::Debug for PreflightShortfallSample {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreflightShortfallSample").field("kind", &self.kind).finish_non_exhaustive()
+    }
+}
+
+/// A released cell, with no participant identifiers or suppressed totals.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct PreflightShortfallCell {
+    /// Fixed category reported.
+    pub kind: PreflightShortfallKind,
+    /// Number of distinct participants in this cell.
+    pub participants: usize,
+}
+
+/// A shortfall aggregation policy or input exceeded its bounds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreflightShortfallError {
+    /// Suppression requires a minimum of at least two distinct participants.
+    InvalidThreshold,
+    /// The caller's observation budget or hard cap would be exceeded.
+    TooManySamples,
+}
+
+const MAX_PREFLIGHT_SHORTFALL_SAMPLES: usize = 65_536;
+
+/// Project a fixed set of preflight shortfall categories with small cells omitted.
+///
+/// The caller chooses one authorized observation window and stable participant
+/// keys. This is a local suppression primitive, not an authorization decision
+/// or a guarantee against differencing across reports. An empty result means
+/// no cells were released, not necessarily that no shortfall occurred.
+///
+/// # Errors
+/// Refuses a threshold below two, or input beyond the configured sample cap.
+pub fn aggregate_preflight_shortfalls(
+    samples: &[PreflightShortfallSample],
+    minimum_participants: usize,
+    sample_budget: usize,
+) -> Result<Vec<PreflightShortfallCell>, PreflightShortfallError> {
+    if minimum_participants < 2 {
+        return Err(PreflightShortfallError::InvalidThreshold);
+    }
+    if samples.len() > sample_budget.min(MAX_PREFLIGHT_SHORTFALL_SAMPLES) {
+        return Err(PreflightShortfallError::TooManySamples);
+    }
+    let mut cells: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+    for sample in samples {
+        cells.entry(sample.kind).or_default().insert(sample.participant);
+    }
+    Ok(cells
+        .into_iter()
+        .filter_map(|(kind, participants)| {
+            let participants = participants.len();
+            (participants >= minimum_participants).then_some(PreflightShortfallCell { kind, participants })
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod shortfall_aggregate_tests {
+    use super::*;
+
+    fn sample(participant: u8, kind: PreflightShortfallKind) -> PreflightShortfallSample {
+        PreflightShortfallSample { participant: [participant; 16], kind }
+    }
+
+    #[test]
+    fn shortfall_cells_use_distinct_participants_and_omit_small_cells() {
+        use PreflightShortfallKind::{IncompatibleProvider, MissingCapability};
+        let samples = [
+            sample(1, IncompatibleProvider),
+            sample(1, IncompatibleProvider),
+            sample(1, MissingCapability),
+            sample(2, MissingCapability),
+            sample(2, MissingCapability),
+        ];
+        assert_eq!(
+            aggregate_preflight_shortfalls(&samples, 2, 5),
+            Ok(vec![PreflightShortfallCell { kind: MissingCapability, participants: 2 }])
+        );
+        assert_eq!(aggregate_preflight_shortfalls(&samples, 3, 5), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn shortfall_report_bytes_are_fixed_categories_in_stable_order() {
+        use PreflightShortfallKind::{InsufficientBudget, MissingCapability};
+        let samples = [
+            sample(2, InsufficientBudget), sample(1, MissingCapability),
+            sample(1, InsufficientBudget), sample(2, MissingCapability),
+        ];
+        let expected = serde_json::json!([
+            {"kind":"missing_capability","participants":2},
+            {"kind":"insufficient_budget","participants":2},
+        ]);
+        let computed = aggregate_preflight_shortfalls(&samples, 2, 4);
+        assert_eq!(computed.as_ref().ok().and_then(|cells| serde_json::to_value(cells).ok()), Some(expected));
+    }
+
+    #[test]
+    fn shortfall_samples_refuse_invalid_threshold_and_exhausted_budget() {
+        let samples = [sample(1, PreflightShortfallKind::MissingCapability)];
+        assert_eq!(
+            aggregate_preflight_shortfalls(&samples, 1, 1),
+            Err(PreflightShortfallError::InvalidThreshold)
+        );
+        assert_eq!(
+            aggregate_preflight_shortfalls(&samples, 2, 0),
+            Err(PreflightShortfallError::TooManySamples)
+        );
+    }
+}
 
 /// Why a report value is unavailable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -309,7 +444,7 @@ pub struct ProgramCallCounts {
     pub since_unix_ms: Option<u64>,
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 impl ProgramCallCounts {
     /// The counts from a program instance's call metrics.
     #[must_use]

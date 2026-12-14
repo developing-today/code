@@ -38,10 +38,13 @@ fn valid_day(value: &str) -> bool {
     (1..=days_in_month).contains(&day)
 }
 
-/// Read all terminal tasks in an inclusive UTC date range, retaining rows
-/// without a lane-ledger record. The response's `rows` can be fed to the
-/// pure lane-share tally after mapping `executed_lane`, `exclusion_reason`
-/// and `fallback_reason`.
+/// Read the lane-share source rows for an inclusive UTC date range.
+/// `rows` is the authoritative terminal-task set, retaining tasks without
+/// a lane-ledger record. `assignments` contains ledger rows whose assignment
+/// or execution timestamp falls in range, including work that has not yet
+/// reached a terminal state. Keeping these arrays distinct lets the report
+/// count assignments without allowing an in-progress task into the terminal
+/// execution denominator.
 pub(crate) fn verb_lane_share_rows(t: &TursoBackend, req: &Value) -> Value {
     let from = req.get("from").and_then(Value::as_str).unwrap_or("");
     let through = req.get("through").and_then(Value::as_str).unwrap_or("");
@@ -53,6 +56,7 @@ pub(crate) fn verb_lane_share_rows(t: &TursoBackend, req: &Value) -> Value {
     }
 
     let sql = "SELECT t.id AS task_id, t.queue, t.status, \
+        COALESCE(NULLIF(t.completed_at, ''), NULLIF(t.resolved_at, ''), t.updated_at) AS completed_at, \
         substr(COALESCE(NULLIF(t.completed_at, ''), NULLIF(t.resolved_at, ''), t.updated_at), 1, 10) AS completed_on, \
         CASE WHEN t.status = 'done' THEN l.executed_lane ELSE NULL END AS executed_lane, \
         CASE WHEN t.status IN ('cancelled', 'failed') THEN 'terminal-' || t.status \
@@ -67,14 +71,43 @@ pub(crate) fn verb_lane_share_rows(t: &TursoBackend, req: &Value) -> Value {
           AND substr(COALESCE(NULLIF(t.completed_at, ''), NULLIF(t.resolved_at, ''), t.updated_at), 1, 10) >= ? \
           AND substr(COALESCE(NULLIF(t.completed_at, ''), NULLIF(t.resolved_at, ''), t.updated_at), 1, 10) <= ? \
         ORDER BY completed_on, t.queue, t.id";
-    match t.query_objs(
+    let rows = match t.query_objs(
         sql,
         &[Arg::Text(from.into()), Arg::Text(through.into())],
         &[],
     ) {
-        Ok(rows) => ok(json!({"rows": rows, "from": from, "through": through})),
-        Err(error) => queue_error(error),
-    }
+        Ok(rows) => rows,
+        Err(error) => return queue_error(error),
+    };
+
+    let assignment_sql = "SELECT l.task_id, l.queue, l.assigned_lane, l.assigned_at, \
+        l.executed_lane, l.executed_at, l.exclusion_reason, l.fallback_reason \
+        FROM repo_task_lane_ledger AS l \
+        WHERE (substr(COALESCE(l.assigned_at, ''), 1, 10) >= ? \
+               AND substr(COALESCE(l.assigned_at, ''), 1, 10) <= ?) \
+           OR (substr(COALESCE(l.executed_at, ''), 1, 10) >= ? \
+               AND substr(COALESCE(l.executed_at, ''), 1, 10) <= ?) \
+        ORDER BY COALESCE(l.assigned_at, l.executed_at), l.queue, l.task_id";
+    let assignments = match t.query_objs(
+        assignment_sql,
+        &[
+            Arg::Text(from.into()),
+            Arg::Text(through.into()),
+            Arg::Text(from.into()),
+            Arg::Text(through.into()),
+        ],
+        &[],
+    ) {
+        Ok(rows) => rows,
+        Err(error) => return queue_error(error),
+    };
+
+    ok(json!({
+        "rows": rows,
+        "assignments": assignments,
+        "from": from,
+        "through": through,
+    }))
 }
 
 fn queue_error(error: TErr) -> Value {

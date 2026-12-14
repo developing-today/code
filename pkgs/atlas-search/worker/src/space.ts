@@ -49,6 +49,13 @@ export const CANONICAL_CEILING: Readonly<Record<Ceiling, string>> = {
   "secret-bearing": "sensitive",
 };
 
+/** Parse a legacy or canonical ceiling name into its legacy runtime rung. */
+export function ceilingFromName(value: unknown): Ceiling | null {
+  if (typeof value !== "string") return null;
+  if ((CEILINGS as readonly string[]).includes(value)) return value as Ceiling;
+  return CEILINGS.find((ceiling) => CANONICAL_CEILING[ceiling] === value) ?? null;
+}
+
 /**
  * True when a service-reported `effective_ceiling` names exactly the
  * rung `ceiling`, in either spelling. Any other value, including a

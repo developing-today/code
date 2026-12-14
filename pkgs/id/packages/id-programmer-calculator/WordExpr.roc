@@ -1,0 +1,148 @@
+import Radix
+import Word32
+
+## A bounded single-operation calculator expression. Binary operators and
+## unary "~" must be their own ASCII-space-delimited tokens. Words use the
+## chosen radix; logical shift counts are always decimal.
+WordExpr := {}.{
+    Result := { word : U32, rendered : Str, signed : I64 }.{}
+    Failure := [
+        TooLong, InvalidShape, UnsupportedOperator,
+        BadWord({ operand : U64, reason : Radix.Failure }),
+        BadShiftCount(Radix.Failure),
+        ShiftRejected(Word32.Failure),
+    ].{}
+
+    evaluate : Radix.Base, Str -> Try(Result, Failure)
+    evaluate = |base, text| {
+        if Str.count_utf8_bytes(text) > 256 {
+            Err(Failure.TooLong)
+        } else {
+            words = List.keep_if(Str.split_on(text, " "), |piece| piece != "")
+            match List.len(words) {
+                1 => {
+                    raw = List.get(words, 0) ?? ""
+                    if raw == "~" { Err(Failure.InvalidShape) }
+                    else { show(base, read_word(base, raw, 1)) }
+                }
+                2 =>
+                    if (List.get(words, 0) ?? "") != "~" { Err(Failure.InvalidShape) }
+                    else { match read_word(base, List.get(words, 1) ?? "", 1) {
+                        Err(reason) => Err(reason)
+                        Ok(word) => show(base, Ok(Word32.invert(word)))
+                    } }
+                3 => show(base, binary(base, List.get(words, 0) ?? "", List.get(words, 1) ?? "", List.get(words, 2) ?? ""))
+                _ => Err(Failure.InvalidShape)
+            }
+        }
+    }
+}
+
+read_word : Radix.Base, Str, U64 -> Try(U32, WordExpr.Failure)
+read_word = |base, text, operand| match Radix.parse(base, text) {
+    Err(reason) => Err(WordExpr.Failure.BadWord({ operand, reason }))
+    Ok(word) => Ok(word)
+}
+
+show : Radix.Base, Try(U32, WordExpr.Failure) -> Try(WordExpr.Result, WordExpr.Failure)
+show = |base, answer| match answer {
+    Err(reason) => Err(reason)
+    Ok(word) => Ok({ word, rendered: Radix.format(base, word), signed: Word32.signed_value(word) })
+}
+
+binary : Radix.Base, Str, Str, Str -> Try(U32, WordExpr.Failure)
+binary = |base, lhs, op, rhs| match op {
+    "+" => apply_operator(base, lhs, rhs, Word32.Operation.Add)
+    "-" => apply_operator(base, lhs, rhs, Word32.Operation.Subtract)
+    "&" => apply_operator(base, lhs, rhs, Word32.Operation.And)
+    "|" => apply_operator(base, lhs, rhs, Word32.Operation.Or)
+    "^" => apply_operator(base, lhs, rhs, Word32.Operation.Xor)
+    "<<" => apply_shift(base, lhs, rhs, Word32.Shift.Left)
+    ">>" => apply_shift(base, lhs, rhs, Word32.Shift.LogicalRight)
+    _ => Err(WordExpr.Failure.UnsupportedOperator)
+}
+
+apply_operator : Radix.Base, Str, Str, Word32.Operation -> Try(U32, WordExpr.Failure)
+apply_operator = |base, lhs, rhs, op| match read_word(base, lhs, 1) {
+    Err(reason) => Err(reason)
+    Ok(left) => match read_word(base, rhs, 2) {
+        Err(reason) => Err(reason)
+        Ok(right) => Ok(Word32.apply(op, left, right))
+    }
+}
+
+apply_shift : Radix.Base, Str, Str, Word32.Shift -> Try(U32, WordExpr.Failure)
+apply_shift = |base, lhs, raw_count, direction| match read_word(base, lhs, 1) {
+    Err(reason) => Err(reason)
+    Ok(word) => match Radix.parse(Radix.Base.Decimal, raw_count) {
+        Err(reason) => Err(WordExpr.Failure.BadShiftCount(reason))
+        Ok(count) => match Word32.shift(direction, word, count.to_u64()) {
+            Err(reason) => Err(WordExpr.Failure.ShiftRejected(reason))
+            Ok(output) => Ok(output)
+        }
+    }
+}
+
+answer_is : Radix.Base, Str, U32, Str, I64 -> Bool
+answer_is = |base, text, expected_word, expected_render, expected_signed| match WordExpr.evaluate(base, text) {
+    Err(_) => Bool.False
+    Ok(answer) => answer.word == expected_word and answer.rendered == expected_render and answer.signed == expected_signed
+}
+
+expect answer_is(Radix.Base.Hexadecimal, " 0XFFFF_ffff  +  1 ", 0, "0", 0)
+expect answer_is(Radix.Base.Decimal, "0 - 1", 4294967295, "4294967295", 0 - 1)
+expect answer_is(Radix.Base.Hexadecimal, "0xf0 & 0xac", 160, "a0", 160)
+expect answer_is(Radix.Base.Hexadecimal, "1 | f0", 241, "f1", 241)
+expect answer_is(Radix.Base.Binary, "0b1010 ^ 1111", 5, "101", 5)
+expect answer_is(Radix.Base.Hexadecimal, "~ 0", 4294967295, "ffffffff", 0 - 1)
+expect answer_is(Radix.Base.Hexadecimal, "80000000 >> 1", 1073741824, "40000000", 1073741824)
+expect answer_is(Radix.Base.Hexadecimal, "1 << 10", 1024, "400", 1024)
+expect answer_is(Radix.Base.Hexadecimal, "1 << 31", 2147483648, "80000000", 0 - 2147483648)
+expect answer_is(Radix.Base.Octal, "0o123", 83, "123", 83)
+
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "1 + 2 + 3") {
+    Err(WordExpr.Failure.InvalidShape) => Bool.True
+    _ => Bool.False
+}
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "  ~  ") {
+    Err(WordExpr.Failure.InvalidShape) => Bool.True
+    _ => Bool.False
+}
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "10 * 2") {
+    Err(WordExpr.Failure.UnsupportedOperator) => Bool.True
+    _ => Bool.False
+}
+expect match WordExpr.evaluate(Radix.Base.Binary, "10 + 2") {
+    Err(WordExpr.Failure.BadWord(problem)) => match problem.reason {
+        Radix.Failure.InvalidDigit(byte) => byte == 1 and problem.operand == 2
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect match WordExpr.evaluate(Radix.Base.Decimal, "4294967296 + 1") {
+    Err(WordExpr.Failure.BadWord(problem)) => match problem.reason {
+        Radix.Failure.Overflow => problem.operand == 1
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "1 >> 0x1") {
+    Err(WordExpr.Failure.BadShiftCount(Radix.Failure.WrongPrefix)) => Bool.True
+    _ => Bool.False
+}
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "1 << 32") {
+    Err(WordExpr.Failure.ShiftRejected(Word32.Failure.ShiftOutOfRange(amount))) => amount == 32
+    _ => Bool.False
+}
+expect match WordExpr.evaluate(Radix.Base.Decimal, Str.join_with(List.repeat(" ", 257), "")) {
+    Err(WordExpr.Failure.TooLong) => Bool.True
+    _ => Bool.False
+}
+
+expect match WordExpr.evaluate(Radix.Base.Binary, "1 << 31") {
+    Err(_) => Bool.False
+    Ok(before) => match WordExpr.evaluate(Radix.Base.Binary, before.rendered) {
+        Err(_) => Bool.False
+        Ok(after) => before.word == after.word and before.signed == after.signed and before.rendered == after.rendered
+    }
+}

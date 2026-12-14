@@ -15,6 +15,8 @@ pub const MAX_PASTE_BYTES: usize = 4096;
 pub const MAX_CAPABILITY_BYTES: usize = 256;
 /// Largest `join` resume token, in bytes.
 pub const MAX_RESUME_TOKEN_BYTES: usize = 64;
+/// Largest `join` expected module hash or release identity, in bytes.
+pub const MAX_MODULE_IDENTITY_BYTES: usize = 64;
 /// Largest form presentation token, in bytes (hex-encoded in the frame).
 pub const MAX_PRESENTATION_TOKEN_BYTES: usize = 32;
 /// Largest form id, in bytes.
@@ -87,6 +89,86 @@ pub fn join(
         "resume_token": resume_token,
     });
     checked(frame, Phase::Opening)
+}
+
+/// The program a join is bound to: the active module's hash and, for a
+/// signed bundle, its release identity. The host admits the join only
+/// while exactly this program is active (#19253), so a shell presents
+/// the identity it verified before joining.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleIdentity {
+    /// The active module's content hash.
+    pub module_hash: String,
+    /// The signed release declaration's identity, when the active module
+    /// came from a release bundle.
+    pub release_identity: Option<String>,
+}
+
+impl ModuleIdentity {
+    /// An identity for a module with no signed release declaration.
+    #[must_use]
+    pub fn module(module_hash: &str) -> Self {
+        Self {
+            module_hash: module_hash.to_owned(),
+            release_identity: None,
+        }
+    }
+}
+
+/// Build the opening `join` frame bound to a verified program: [`join`]
+/// plus `expected_module_hash` and, when present,
+/// `expected_release_identity`.
+///
+/// # Errors
+///
+/// The errors of [`join`], and [`FrameError::OutOfContract`] when the
+/// module hash or release identity exceeds the contract's bound.
+pub fn join_verified(
+    capability: &str,
+    after: Option<u64>,
+    resume_token: Option<&str>,
+    identity: &ModuleIdentity,
+) -> Result<Value, FrameError> {
+    if identity.module_hash.len() > MAX_MODULE_IDENTITY_BYTES {
+        return Err(FrameError::OutOfContract(format!(
+            "expected_module_hash exceeds {MAX_MODULE_IDENTITY_BYTES} bytes"
+        )));
+    }
+    if identity
+        .release_identity
+        .as_ref()
+        .is_some_and(|release| release.len() > MAX_MODULE_IDENTITY_BYTES)
+    {
+        return Err(FrameError::OutOfContract(format!(
+            "expected_release_identity exceeds {MAX_MODULE_IDENTITY_BYTES} bytes"
+        )));
+    }
+    let mut frame = join(capability, after, resume_token)?;
+    frame["expected_module_hash"] = json!(identity.module_hash);
+    if let Some(release) = &identity.release_identity {
+        frame["expected_release_identity"] = json!(release);
+    }
+    checked(frame, Phase::Opening)
+}
+
+/// Build the opening `info` query: the world's `module_info` reply is
+/// what the release preflight ([`crate::release`]) verifies before the
+/// join on the same stream names the module.
+///
+/// # Errors
+///
+/// [`FrameError::OutOfContract`] when the capability exceeds its bound
+/// or the contract refuses the frame.
+pub fn info(capability: &str) -> Result<Value, FrameError> {
+    if capability.len() > MAX_CAPABILITY_BYTES {
+        return Err(FrameError::OutOfContract(format!(
+            "capability exceeds {MAX_CAPABILITY_BYTES} bytes"
+        )));
+    }
+    checked(
+        json!({"type": "info", "capability": capability}),
+        Phase::Opening,
+    )
 }
 
 /// Build a `records` query for the joined session.

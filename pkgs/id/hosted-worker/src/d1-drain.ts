@@ -1,0 +1,96 @@
+// #15538: drain a Durable Object tenant's event tables once its log
+// has moved to D1.
+//
+// The issue's rehome line ends: "flip the `tenant_db` registry row,
+// drain the DO's event tables after one retention interval." The flip
+// (tenant-ops.ts, migration 0004) records `event_log = 'd1'` and the
+// time it did so. This module is the drain, and it refuses unless
+// three things hold:
+//
+//   1. The registry says the log is D1-resident. The registry row is
+//      where residency is read from, so a DO-resident tenant (or one
+//      with no row) is never drained.
+//   2. One retention interval has passed since the flip: the #5869
+//      §2.2 floor (RETENTION_FLOOR_DAYS). Until then the DO keeps the
+//      events, so a reader that still holds the old residency finds
+//      what it expects.
+//   3. The D1 store holds every event the DO is about to drop: each
+//      id in the DO's sync set is present in D1. A DO that took an
+//      event after the rehome's delta pass is refused rather than
+//      losing that event.
+//
+// Draining touches only the event-log tables; the session legs'
+// nonces and resume tokens stay in the DO.
+
+import type { BridgeStore } from "./bridge-store.ts";
+import type { D1BridgeStore } from "./d1-bridge-store.ts";
+import { RETENTION_FLOOR_DAYS } from "./storage-contract.ts";
+import type { EventLogResidencyRecord } from "./tenancy-registry.ts";
+
+export type DrainRefusal = "drain_not_rehomed" | "drain_too_early" | "drain_target_missing";
+
+export class DrainError extends Error {
+  constructor(
+    readonly code: DrainRefusal,
+    message: string,
+  ) {
+    super(message);
+    this.name = "DrainError";
+  }
+}
+
+export interface DrainReport {
+  /** Stored chain events dropped from the DO. */
+  events: number;
+  /** Fork proof headers dropped from the DO. */
+  proofHeaders: number;
+  /** Waiting events dropped from the DO. */
+  waiting: number;
+}
+
+/** One retention interval, in milliseconds. */
+export const DRAIN_RETENTION_MS = RETENTION_FLOOR_DAYS * 24 * 60 * 60 * 1000;
+
+/** The earliest time the DO's event tables may be drained after a
+ * flip recorded at `rehomedAt`, or null when that time is unreadable. */
+export function drainDueAt(rehomedAt: string | null, retentionMs: number = DRAIN_RETENTION_MS): number | null {
+  if (rehomedAt === null) return null;
+  const at = Date.parse(rehomedAt);
+  return Number.isNaN(at) ? null : at + retentionMs;
+}
+
+/** Drain the DO's event tables after a verified rehome, or refuse
+ * with a DrainError that leaves the DO untouched. */
+export async function drainRehomedEventLog(
+  source: BridgeStore,
+  target: D1BridgeStore,
+  residency: EventLogResidencyRecord | null,
+  nowMs: number,
+  retentionMs: number = DRAIN_RETENTION_MS,
+): Promise<DrainReport> {
+  if (residency === null || residency.eventLog !== "d1") {
+    throw new DrainError(
+      "drain_not_rehomed",
+      "the registry does not record this tenant's event log as D1-resident; the DO keeps its events",
+    );
+  }
+  const dueAt = drainDueAt(residency.rehomedAt, retentionMs);
+  if (dueAt === null) {
+    throw new DrainError("drain_not_rehomed", "the registry records no readable flip time; the DO keeps its events");
+  }
+  if (nowMs < dueAt) {
+    throw new DrainError(
+      "drain_too_early",
+      `one retention interval has not passed since the flip; draining is allowed from ${new Date(dueAt).toISOString()}`,
+    );
+  }
+  const held = new Set((await target.syncEntries()).map((e) => e.id));
+  const missing = source.syncEntries().filter((e) => !held.has(e.id));
+  if (missing.length > 0) {
+    throw new DrainError(
+      "drain_target_missing",
+      `the D1 store lacks ${missing.length} event(s) the DO holds; rehome the delta before draining`,
+    );
+  }
+  return source.drainEventLog();
+}

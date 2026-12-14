@@ -65,6 +65,38 @@ fn join_builds_fresh_and_resume_frames() {
 }
 
 #[test]
+fn join_verified_binds_the_module_identity() {
+    let bare =
+        frames::join_verified("cap", None, None, &frames::ModuleIdentity::module("m1")).unwrap();
+    assert_eq!(bare["type"], json!("join"));
+    assert_eq!(bare["expected_module_hash"], json!("m1"));
+    assert!(bare.get("expected_release_identity").is_none());
+
+    let signed = frames::ModuleIdentity {
+        module_hash: "m1".to_owned(),
+        release_identity: Some("r1".to_owned()),
+    };
+    let resume = frames::join_verified("cap", Some(7), Some("tok"), &signed).unwrap();
+    assert_eq!(resume["after"], json!(7));
+    assert_eq!(resume["resume_token"], json!("tok"));
+    assert_eq!(resume["expected_module_hash"], json!("m1"));
+    assert_eq!(resume["expected_release_identity"], json!("r1"));
+}
+
+#[test]
+fn join_verified_refuses_an_oversize_identity() {
+    let long = "h".repeat(frames::MAX_MODULE_IDENTITY_BYTES + 1);
+    assert!(
+        frames::join_verified("cap", None, None, &frames::ModuleIdentity::module(&long)).is_err()
+    );
+    let release = frames::ModuleIdentity {
+        module_hash: "m1".to_owned(),
+        release_identity: Some(long),
+    };
+    assert!(frames::join_verified("cap", None, None, &release).is_err());
+}
+
+#[test]
 fn join_refuses_oversize_capability_and_token() {
     let long = "x".repeat(frames::MAX_CAPABILITY_BYTES + 1);
     assert!(frames::join(&long, None, None).is_err());
@@ -121,6 +153,7 @@ fn built_frame_types_are_exactly_the_statement_sends() {
     values.insert("k".to_owned(), json!(true));
     let built: BTreeSet<String> = [
         frames::join("cap", None, None).unwrap(),
+        frames::info("cap").unwrap(),
         frames::records("cap", None, None).unwrap(),
         frames::chat("t", None).unwrap(),
         frames::input(b"x", None).unwrap(),
@@ -236,4 +269,24 @@ fn reconnect_with_a_gap_discards_state_and_never_merges() {
 
     session.apply(&snapshot(9)).unwrap();
     assert!(!session.diverged(), "a fresh snapshot re-establishes state");
+}
+
+/// Oracle: no stale view or event can restore a gapped session, even
+/// when the next replayed sequence happens to be contiguous.
+#[test]
+fn a_gap_quarantines_following_frames_until_snapshot() {
+    let mut session = Session::new();
+    session.apply(&snapshot(1)).unwrap();
+    session.begin_reconnect();
+    let gap = json!({"type": "event", "event": system_event(3, "joined", "bo")});
+    session.apply(&gap).unwrap();
+    assert!(session.apply(&view(3, Some("old"))).is_err());
+    let next = json!({"type": "event", "event": system_event(4, "joined", "bo")});
+    assert!(session.apply(&next).is_err());
+    assert!(session.view().is_none());
+    assert!(session.events().is_empty());
+    assert_eq!(session.last_sequence(), 3);
+    session.apply(&snapshot(10)).unwrap();
+    session.apply(&view(10, Some("new"))).unwrap();
+    assert_eq!(session.resume_token(), Some("new"));
 }

@@ -18,6 +18,12 @@ Can a node hold a large number of idle worlds, accept one more participant, rend
 
 Numbers are transcribed from the archived limits table and cross-checked against the relevant harness. For reproducibility, preserve the measurement’s original run identity separately from the code commit inspected in this review. [Limits and run protocol](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/doc/2026-11-23T07-53-00Z_design_scale_perf_stress_v1/2026-11-23T07-53-00Z_design_scale_perf_stress_v1.md) · [Scale harness](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benches/world_bench.rs) · [World admission](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/crates/id-worlds/src/world/mod.rs) · [Batched file journal](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/crates/id-worlds/src/world_store.rs) · [Linux process RSS fields](https://docs.kernel.org/filesystems/proc.html)
 
+## Territory visible-state fuel pilot
+
+Run `nix develop ./pkgs/id --command python3 pkgs/id/scripts/run_visible_state_pilot.py --host HOST --output RECEIPT.json` on a reference runner. The driver uses one checked-in Territory guest, eight seats in both setups, one or fourteen claimed cells per seat, and two or 128 replayed unmapped key events after setup. Each of the four cells uses three fresh processes and measures five view/layout calls at the fixed 80×24 layout size. The driver validates the receipt before writing it and prints raw fuel and per-process timing medians. Comparison stops if a shape renders differently between its two histories.
+
+This measures guest calls after replaying input, not the time to read or recover a persistent event journal, and is not a capacity or p99 claim.
+
 ## Experimental design and the cost ceiling
 
 Kalibera and Jones distinguish variation between measurements, process starts and builds. Estimate the dominant level before allocating repetitions. For a deterministic guest, establish semantic equivalence first and report exact fuel with guest/compiler/engine configuration. For timing, preserve per-operation observations and independent process identifiers, randomize or alternate condition order within the same machine class and report the spread. SPEC’s run rules contribute the discipline of declaring the workload, configuration and permissible comparisons. These pilots do not require a SPEC workload or license. [Kalibera and Jones, ISMM 2013](https://kar.kent.ac.uk/33611/) · [SPEC run and reporting rules](https://www.spec.org/cpu2017/docs/runrules.html)
@@ -52,3 +58,16 @@ At the inspected main revision, the shared record-port fixture contains 25 vecto
 [Browser driver](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/browser/test/browser_driver.ts) · [Record-port contract](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/crates/id-core/src/port.rs) · [Separate benchmark workload](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benchmarks/fixtures/synthetic-workload.json) · [Workload oracle](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benchmarks/tests/workload_oracle.rs) · [D1 fake](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benchmarks/src/adapters/d1.rs) · [R2 fake](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benchmarks/src/adapters/r2.rs) · [Hosted binding guards](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/hosted-worker/src/routing.ts) · [Live canary gate](https://github.com/developing-today/code/issues/2285)
 
 A measurement record should give the observed metric and unit, denominator, source revision, fixture digest, order of operations, independent oracle, host and process identity, limits, requested/attained population, raw sample count and execution URL. Use the existing result schema where its metric definitions apply. A simulation result with no timing should carry explicit provenance and must never be presented as zero user latency. The morning hold on #13084 was subsequently released and the issue closed with [join benchmark PR #13424](https://github.com/developing-today/code/pull/13424). See the [issue decision](https://github.com/developing-today/code/issues/13084#issuecomment-7105955143) for the authorized result. Neither a successful dispatch request nor a validated experiment design constitutes a completed run. [Existing result schema](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benchmarks/result-v1.schema.json) · [Re-baseline protocol](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benches/BASELINES.md)
+
+### Visible-state receipt check
+
+Run `python3 -I pkgs/id/scripts/visible_state_receipt.py receipt.json`
+to check the structure before comparing guest costs. Receipt v1 has a host
+label, one guest SHA-256, and four cells (small/large crossed with short/long).
+Each cell records its history length and three distinct processes using the
+same guest. Each process reports five view/layout pairs: each pair records
+the two output digests, nonnegative guest fuel values and elapsed nanoseconds.
+Hash exact canonical output bytes consistently across runs. Both history
+lengths must produce identical view and layout within each shape, while the
+two shapes must yield distinct outputs. This validates submitted evidence
+shape, not the host, its clock, or any performance conclusion.

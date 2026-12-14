@@ -41,6 +41,7 @@ async function seedTask(store: FixtureQueueStore, seed: TaskSeed = {}): Promise<
     claim_model: null,
     claim_variant: null,
     claim_session_id: null,
+    resume_session_id: null,
     progress: {},
     result: {},
     last_error: null,
@@ -57,6 +58,13 @@ async function seedTask(store: FixtureQueueStore, seed: TaskSeed = {}): Promise<
     dep_next_recheck_at: null,
     dep_blocked_until: null,
     dep_recheck_seconds: null,
+    resolution: null,
+    resolution_category: null,
+    resolution_substatus: null,
+    resolution_reason: null,
+    resolution_ref: null,
+    resolved_by: null,
+    resolved_at: null,
     ...seed,
   });
 }

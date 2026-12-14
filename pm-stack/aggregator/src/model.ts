@@ -1557,6 +1557,12 @@ export interface PaygLine {
 }
 
 /** One observed charge (§2.4 evidence — Plaid/Gmail/receipt class). */
+/**
+ * What kind of money a charge is (#19406): pay-as-you-go usage, a
+ * flat subscription/plan renewal, or not evidenced either way.
+ */
+export type ChargeBillingType = "payg" | "subscription" | "unknown";
+
 export interface ChargeRow {
   /** ISO date the charge posted/was observed. */
   at: string;
@@ -1566,6 +1572,12 @@ export interface ChargeRow {
   method: string;
   /** Evidence source for this row. */
   source: string;
+  /**
+   * PAYG, subscription or unknown, from the source descriptor
+   * (#19406, charges-match classifyBillingType). Set on auto-matched
+   * rows; absent on hand-fed rows, which reads as unknown.
+   */
+  billingType?: ChargeBillingType;
 }
 
 /**

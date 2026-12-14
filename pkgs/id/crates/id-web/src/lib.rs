@@ -44,6 +44,7 @@
 //! id serve --web
 //! ```
 
+pub mod admission;
 mod app_interface;
 mod assets;
 mod collab;
@@ -56,8 +57,10 @@ pub mod gallery;
 mod groups;
 mod home;
 mod identity;
+mod login_http;
 mod markdown;
 pub mod presentation;
+pub mod problem;
 pub mod registry;
 mod routes;
 pub mod runs;
@@ -71,6 +74,7 @@ pub mod world_ws;
 pub mod wss_https;
 
 pub use content_mode::{ContentMode, MediaType, detect_mode, detect_mode_with_content};
+pub use login_http::{MOUNTED_ROUTES as LOGIN_ROUTES, login_router};
 pub use markdown::{
     markdown_to_prosemirror, plain_text_to_prosemirror, prosemirror_to_markdown,
     raw_text_to_prosemirror,
@@ -95,6 +99,7 @@ pub use collab::{
 pub use identity::IdentityStore;
 #[doc(hidden)]
 pub use identity::crash_gate;
+pub use problem::{PROBLEM_CONTENT_TYPE, Problem};
 pub use routes::{create_program_router, create_router, create_router_for_app};
 pub use runs::{RunApps, RunManifest, RunsConfig, runs_routes};
 pub use security::WebSecurity;
@@ -188,18 +193,14 @@ impl SaveRateLimiter {
                 return Err(self.cooldown);
             }
         }
-        if let Err(remaining) = self.check(name).await {
-            let mut flight = self
-                .in_flight
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            flight.remove(name);
-            return Err(remaining);
-        }
-        Ok(SavePermit {
+        // Put the reservation under RAII before the second await, so a
+        // cancelled acquire and a refused recheck both release the name.
+        let permit = SavePermit {
             limiter: self.clone(),
             name: name.to_owned(),
-        })
+        };
+        self.check(name).await?;
+        Ok(permit)
     }
 
     /// Record a successful save for the given filename.
@@ -801,6 +802,30 @@ impl AppState {
         identity_db_path: std::path::PathBuf,
         local_events: Arc<Mutex<id_events::local_events::LocalEvents>>,
     ) -> anyhow::Result<Self> {
+        Self::build_with_local_events(
+            store,
+            peers,
+            node_id,
+            tag_store,
+            secret_key,
+            identity_db_path,
+            local_events,
+            false,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn build_with_local_events(
+        store: Store,
+        peers: Option<PeerDiscovery>,
+        node_id: String,
+        tag_store: Arc<TagStore>,
+        secret_key: [u8; 32],
+        identity_db_path: std::path::PathBuf,
+        local_events: Arc<Mutex<id_events::local_events::LocalEvents>>,
+        ephemeral_default_home: bool,
+    ) -> anyhow::Result<Self> {
         let default_home_db_path =
             identity_db_path.with_file_name(default_home::DEFAULT_HOME_STORE_FILE_NAME);
         let identity = IdentityStore::new_with_max_identities(
@@ -809,9 +834,16 @@ impl AppState {
             identity::configured_max_identities(),
         )
         .await?;
-        let default_home = Arc::new(
-            default_home::DefaultHomeState::open(default_home_db_path, Some(store.clone())).await?,
-        );
+        let default_home = if ephemeral_default_home {
+            Arc::new(default_home::DefaultHomeState::in_memory(Some(
+                store.clone(),
+            ))?)
+        } else {
+            Arc::new(
+                default_home::DefaultHomeState::open(default_home_db_path, Some(store.clone()))
+                    .await?,
+            )
+        };
         Ok(Self {
             store,
             transfer_endpoint: None,
@@ -1064,6 +1096,7 @@ pub async fn web_routers(
         None,
         None,
         None,
+        false,
     )
     .await?;
     Ok(routers)
@@ -1153,33 +1186,29 @@ pub async fn web_routers_with_surface(
     gallery: Option<gallery::SharedGallery>,
     registry: Option<registry::SharedRegistry>,
     run_apps: Option<runs::RunApps>,
+    ephemeral_default_home: bool,
 ) -> anyhow::Result<(Vec<Router>, WebSurfaceFactory)> {
     let note_snapshot_path = identity_db_path.with_file_name(NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME);
-    let mut state = match local_events {
-        Some(events) => {
-            AppState::with_local_events(
-                store,
-                peers,
-                node_id,
-                tag_store,
-                secret_key,
-                identity_db_path,
-                events,
-            )
-            .await?
-        }
-        None => {
-            AppState::new(
-                store,
-                peers,
-                node_id,
-                tag_store,
-                secret_key,
-                identity_db_path,
-            )
-            .await?
-        }
+    let events = if let Some(events) = local_events {
+        events
+    } else {
+        let events_dir = identity_db_path.with_file_name(id_events::local_events::DIR_NAME);
+        Arc::new(Mutex::new(id_events::local_events::LocalEvents::open(
+            &events_dir,
+            p2panda_core::SigningKey::from_bytes(&secret_key),
+        )?))
     };
+    let mut state = AppState::build_with_local_events(
+        store,
+        peers,
+        node_id,
+        tag_store,
+        secret_key,
+        identity_db_path,
+        events,
+        ephemeral_default_home,
+    )
+    .await?;
     state.set_transfer_endpoint(transfer_endpoint);
     state.set_transport_ad(transport_ad);
     state.set_gallery(gallery);
@@ -1380,6 +1409,32 @@ mod tests {
             "a failed save strands neither the reservation nor a cooldown"
         );
         assert!(limiter.check("a.txt").await.is_ok(), "nothing was recorded");
+    }
+
+    #[tokio::test]
+    async fn test_save_limiter_cancelled_acquire_releases_reservation() {
+        use std::future::Future as _;
+        use std::task::Context;
+
+        let limiter = SaveRateLimiter::new(Duration::from_secs(5));
+        let cooldown = limiter.last_save.lock().await;
+        let mut acquire = Box::pin(limiter.acquire("a.txt"));
+        let mut hold_recheck = Box::pin(limiter.last_save.lock());
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+
+        // FIFO makes acquire's first check run before hold_recheck, then
+        // makes its second check wait behind hold_recheck.
+        assert!(acquire.as_mut().poll(&mut cx).is_pending());
+        assert!(hold_recheck.as_mut().poll(&mut cx).is_pending());
+        drop(cooldown);
+        assert!(acquire.as_mut().poll(&mut cx).is_pending());
+        let cooldown = hold_recheck.await;
+        assert!(limiter.in_flight.lock().unwrap().contains("a.txt"));
+
+        drop(acquire);
+        assert!(!limiter.in_flight.lock().unwrap().contains("a.txt"));
+        drop(cooldown);
+        assert!(limiter.acquire("a.txt").await.is_ok());
     }
 
     #[tokio::test]

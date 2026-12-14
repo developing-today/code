@@ -21,14 +21,11 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "../crates/id-store/src/port_adapter.rs"]
-mod port_adapter;
-
 use std::collections::{BTreeMap, HashSet};
 
 use id_core::port::{CapabilityId, OperationRequest, Port, PortError, PortKind, negotiate};
-use port_adapter::{
-    AtomicScope, CommitAmbiguity, CommitOutcome, StoreProfile, TXN_MULTI_RECORD,
+use id_store::port_adapter::{
+    self, AtomicScope, CommitAmbiguity, CommitOutcome, StoreProfile, TXN_MULTI_RECORD,
     TXN_WHOLE_DATABASE, redb_profile, turso_profile,
 };
 use serde_json::{Value, json};
@@ -249,6 +246,7 @@ fn error_kind(error: &PortError) -> &'static str {
         PortError::UnsupportedCapability { .. } => "unsupported-capability",
         PortError::Conditional { .. } => "conditional",
         PortError::LimitExceeded { .. } => "limit-exceeded",
+        PortError::UnenforceableWritePolicy { .. } => "unenforceable-write-policy",
         PortError::VersionMismatch { .. } => "version-mismatch",
     }
 }
@@ -266,6 +264,19 @@ fn commit_observation(result: Result<CommitOutcome, PortError>) -> String {
         Ok(outcome) => outcome_name(outcome).to_string(),
         Err(error) => format!("refused:{}", error_kind(&error)),
     }
+}
+
+#[test]
+fn test_write_policy_refusal_is_distinct_from_an_unknown_commit() {
+    let refused = PortError::UnenforceableWritePolicy {
+        policy: "namespace-policy".to_owned(),
+        port: PortKind::RecordStore,
+    };
+    assert_eq!(
+        commit_observation(Err(refused)),
+        "refused:unenforceable-write-policy"
+    );
+    assert_eq!(commit_observation(Ok(CommitOutcome::Unknown)), "unknown");
 }
 
 fn get_observation(value: Option<Vec<u8>>) -> String {

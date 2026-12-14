@@ -30,6 +30,11 @@ This crate is the authority for which u32 means what.
   the behaviour is testable without a database. Production writes
   go through the gateway's signed path (design §2.5); this crate
   states the registry rules that path must enforce.
+- `src/postgres.rs` (feature `postgres`) — `PostgresStore`, the
+  same seam written through to the migration `0001` tables and
+  loaded back on open (#10070 item 1). It vets each write with the
+  in-memory store's rules first, so refusals match, and assumes it
+  is the single writer to its database.
 
 ## Decisions applied
 
@@ -48,5 +53,6 @@ From the ledger item `currency-registry-decisions-2317` (answered
 
 ```sh
 cargo test -p id-currency-registry
-scripts/test-migration.sh   # needs initdb/pg_ctl/psql on PATH
+scripts/test-migration.sh       # needs initdb/pg_ctl/psql on PATH
+scripts/test-postgres-store.sh  # needs initdb/pg_ctl on PATH
 ```

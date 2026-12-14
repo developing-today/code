@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use id_tui_shell::app::{App, Input, RECONNECTING, Step};
+use id_tui_shell::frames::ModuleIdentity;
 use id_tui_shell::keys::Key;
 use id_tui_shell::render::Focus;
 use serde_json::{Value, json};
@@ -166,4 +167,168 @@ fn a_frame_the_contract_rejects_shows_as_status_and_keeps_going() {
 fn ctrl_c_quits() {
     let mut app = App::new(CAPABILITY);
     assert_eq!(key(&mut app, Key::CtrlC), Some(Step::Quit));
+}
+
+#[test]
+fn a_module_bound_app_presents_its_identity_on_every_join() {
+    let (_, server) = recorded("tui.jsonl");
+    let mut app = App::with_module_identity(CAPABILITY, ModuleIdentity::module("m1"));
+    let fresh = app.opening_frames(80, 24).unwrap();
+    assert_eq!(fresh[0]["expected_module_hash"], json!("m1"));
+    assert!(fresh[0]["after"].is_null());
+    for frame in &server {
+        host(&mut app, frame);
+    }
+
+    assert_eq!(app.handle(Input::HostClosed), Some(Step::Reconnect));
+    let resume = app.join_frame().unwrap();
+    assert_eq!(resume["expected_module_hash"], json!("m1"));
+    assert!(resume["after"].is_u64(), "a reconnect resumes: {resume}");
+}
+
+#[test]
+fn replacing_or_clearing_the_identity_changes_the_next_join() {
+    let (_, server) = recorded("tui.jsonl");
+    let first = ModuleIdentity::module("m1");
+    let second = ModuleIdentity {
+        module_hash: "m2".to_owned(),
+        release_identity: Some("r2".to_owned()),
+    };
+    let mut app = App::with_module_identity(CAPABILITY, first);
+    let fresh = app.opening_frames(80, 24).unwrap();
+    assert_eq!(fresh[0]["expected_module_hash"], json!("m1"));
+    assert!(fresh[0]["expected_release_identity"].is_null());
+    for frame in &server {
+        host(&mut app, frame);
+    }
+
+    app.set_module_identity(Some(second.clone()));
+    assert_eq!(app.module_identity(), Some(&second));
+    assert_eq!(app.handle(Input::HostClosed), Some(Step::Reconnect));
+    let replaced = app.join_frame().unwrap();
+    assert_eq!(replaced["expected_module_hash"], json!("m2"));
+    assert_eq!(replaced["expected_release_identity"], json!("r2"));
+    assert!(
+        replaced["after"].is_u64(),
+        "a reconnect resumes: {replaced}"
+    );
+
+    app.set_module_identity(None);
+    assert_eq!(app.module_identity(), None);
+    let cleared = app.join_frame().unwrap();
+    assert!(cleared["expected_module_hash"].is_null(), "{cleared}");
+    assert!(cleared["expected_release_identity"].is_null(), "{cleared}");
+    assert!(cleared["after"].is_u64(), "a reconnect resumes: {cleared}");
+}
+
+/// Oracle: only the host cursor changes between page requests and a
+/// refresh always asks for the original first page.
+#[test]
+fn rooms_follow_the_host_cursor_without_touching_the_draft() {
+    let mut app = App::new(CAPABILITY);
+    let first = app.opening_frames(40, 12).unwrap()[2].clone();
+    key(&mut app, Key::Char('x'));
+    key(&mut app, Key::Tab);
+    let mut page = json!({
+        "type": "records", "sequence": 4, "records": {"room/a": "A"}, "next_after": "room/a"
+    });
+    host(&mut app, &page);
+    let mut second = first.clone();
+    second["after"] = json!("room/a");
+    assert_eq!(key(&mut app, Key::Enter), Some(Step::Send(second)));
+    page["records"] = json!({"room/b": "B"});
+    page["next_after"] = Value::Null;
+    host(&mut app, &page);
+    assert_eq!(app.panels().selector, ["room/b  B"]);
+    assert_eq!(key(&mut app, Key::Right), None);
+    assert_eq!(key(&mut app, Key::CtrlR), Some(Step::Send(first)));
+    assert_eq!(app.keys().prompt.text, "x");
+}
+
+/// Oracle: divergence is resolved only by an unresumed join and a
+/// fresh snapshot. Even an old form with a matching ID is invalid.
+#[test]
+fn a_gap_forces_a_fresh_join_and_discards_stale_presentation_state() {
+    let (_, server) = recorded("tui.jsonl");
+    let mut app = App::new(CAPABILITY);
+    let original = app.opening_frames(80, 24).unwrap()[0].clone();
+    for frame in &server {
+        host(&mut app, frame);
+    }
+    key(&mut app, Key::Char('d'));
+    assert_eq!(app.handle(Input::HostClosed), Some(Step::Reconnect));
+    let mut gap = server[4].clone();
+    gap["event"]["sequence"] = json!(9);
+    assert_eq!(app.handle(Input::Host(gap)), Some(Step::Reconnect));
+    assert_eq!(app.opening_frames(80, 24).unwrap()[0], original);
+    assert!(app.session().diverged());
+    assert!(app.session().view().is_none());
+    assert!(app.session().resume_token().is_none());
+    assert!(app.session().records().is_none());
+    assert!(app.session().last_form_status().is_none());
+    assert!(app.session().participants().is_empty());
+    host(&mut app, &server[0]);
+    host(&mut app, &server[1]);
+    assert!(!app.session().diverged());
+    assert!(id_tui_shell::form::active(app.session()).is_some());
+    assert_eq!(app.keys().prompt.text, "d");
+}
+
+/// Oracle: a long stream preserves exactly the ordered suffix and
+/// resumes from its high-water mark regardless of display eviction.
+#[test]
+fn live_history_stays_bounded_across_thousands_of_events() {
+    let (_, server) = recorded("tui.jsonl");
+    let mut app = App::new(CAPABILITY);
+    app.opening_frames(80, 24).unwrap();
+    for frame in &server[..2] {
+        host(&mut app, frame);
+    }
+    let mut event = server[4].clone();
+    for seq in 5..=4096 {
+        event["event"]["sequence"] = json!(seq);
+        host(&mut app, &event);
+        assert!(app.session().events().len() <= 512);
+    }
+    let events = app.session().events();
+    assert!(events.len() >= 385);
+    for (offset, event) in events.iter().rev().enumerate() {
+        assert_eq!(event["sequence"], json!(4096 - offset));
+    }
+    assert_eq!(app.handle(Input::HostClosed), Some(Step::Reconnect));
+    assert_eq!(app.join_frame().unwrap()["after"], json!(4096));
+}
+
+/// Oracle: the first visible record follows the selector, and the
+/// next host reply always resets it to the top of the new page.
+#[test]
+fn room_scrolling_reaches_records_below_the_fold_and_resets_on_reply() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut app = App::new(CAPABILITY);
+    let page = json!({
+        "type": "records", "sequence": 4, "records": {
+            "room/a": "A", "room/b": "B", "room/c": "C"
+        }, "next_after": null
+    });
+    host(&mut app, &page);
+    key(&mut app, Key::Tab);
+    let mut terminal = Terminal::new(TestBackend::new(36, 6)).unwrap();
+    let mut top = |app: &App| {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (1..=6)
+            .map(|x| buffer.cell((x, 1)).unwrap().symbol())
+            .collect::<String>()
+    };
+    assert_eq!(top(&app), "room/a");
+    for _ in 0..5 {
+        key(&mut app, Key::Down);
+    }
+    assert_eq!(top(&app), "room/c");
+    key(&mut app, Key::Up);
+    assert_eq!(top(&app), "room/b");
+    host(&mut app, &page);
+    assert_eq!(top(&app), "room/a");
 }

@@ -29,7 +29,6 @@ Phase 13 plan: [phase-13-client-shells.md](../../.opencode/plans/phase-13-client
 | Title             | Status | Intent                                                                              | Links |
 | ----------------- | ------ | ----------------------------------------------------------------------------------- | ----- |
 | Native TUI client | idea   | A ratatui TUI on the shell contract, with a custom efficient presentation protocol. | #1071 |
-| Native GUI client | idea   | A full GUI app (Tauri/egui/Bevy family) doing what the TUI does, faster and better. | #1072 |
 
 ## Later — Phase 14: hosted, federated, local-first (plan of record #6312)
 
@@ -38,17 +37,14 @@ Decided by Drew on 2026-11-05 in the next-horizons discussion #1240: **all seven
 | Topic                                  | Core  | Ladder (v1 design → v4)    |
 | -------------------------------------- | ----- | -------------------------- |
 | Hosted worlds & always-on hosting      | #6276 | #6283, #6284, #6285, #6286 |
-| Discovery, registry & federation       | #6277 | #6287, #6288, #6289, #6290 |
 | More shells (mobile, native, hardware) | #6279 | #6296, #6297, #6298, #6299 |
-| Agents in worlds (MCP bridge)          | #6280 | #6300, #6301, #6302, #6303 |
 | Scale & performance hardening          | #6281 | #6304, #6305, #6306, #6307 |
-| Creator tooling & insight              | #6282 | #6308, #6309, #6310, #6311 |
 
 Design order: F12.4 (#1061) and F12.10 (#1067) designs first, then Phase 14 v1 designs in the order hosted worlds → discovery → agents spike → ecosystem → shells → scale → creators. Implementation follows Phase 13.
 
 ## Phase tracker — F-item mapping (source of record for #9923)
 
-The Phase tracker panel's per-phase progress counts F-items against live GitHub state, and this table is the mapping it counts from — maintained as plan data here, never copied into the aggregator. Researched and verified against GitHub on 2026-11-14 (task 16681): each ref is the item's dedicated tracking issue, except F11.6 and F11.14, which were delivered by PR with no dedicated issue (per the 2026-10-20 Phase 11 status record). Phase 12 is not in this table: its uniform source is the ordered step list in #1235, which the panel already counts. Phases 0–10 rows were added for #13944 (2026-11-25): their plans number steps, not F-items (P-steps in `doc/2026-10-11T11-08-42Z_design_remaining_work/plan-phases.md` for Phases 0–8, the P9/P10 lists in `.opencode/plans/phase-9-portable-platform.md` for Phases 9–10), so the F-numbering here mirrors those step lists in order (Phase 3's P3.1a–c sub-steps take their own F-numbers F3.2–F3.4, shifting P3.2–P3.8 to F3.5–F3.11; Phase 6's P6.7a–c take F6.7–F6.9, shifting P6.8 to F6.10). Each Phase 0–10 item's ref is the validation audit that walked every step of its phase and closed only when each step was verified or separately tracked — #1075 for Phases 0–8, #1076 for Phase 9, #1077 for Phase 10 — so an item counts done exactly when its phase's audit is closed in live GitHub state.
+The Phase tracker panel's per-phase progress counts F-items against live GitHub state, and this table is the mapping it counts from — maintained as plan data here, never copied into the aggregator. Researched and verified against GitHub on 2026-11-14 (task 16681): each ref is the item's dedicated tracking issue, except F11.6 and F11.14, which were delivered by PR with no dedicated issue (per the 2026-10-20 Phase 11 status record). Phase 12 is not in this table: its uniform source is the ordered step list in #1235, which the panel already counts. Phases 0–10 rows were added for #13944 (2026-11-25): their plans number steps, not F-items (P-steps in `doc/2026-10-11T11-08-42Z_design_remaining_work/plan-phases.md` for Phases 0–8, the P9/P10 lists in `.opencode/plans/phase-9-portable-platform.md` for Phases 9–10), so the F-numbering here mirrors those step lists in order (Phase 3's P3.1a–c sub-steps take their own F-numbers F3.2–F3.4, shifting P3.2–P3.8 to F3.5–F3.11; Phase 6's P6.7a–c take F6.7–F6.9, shifting P6.8 to F6.10). Each Phase 0–10 item's ref is the validation audit that walked every step of its phase and closed only when each step was verified or separately tracked — #1075 for Phases 0–8, #1076 for Phase 9, #1077 for Phase 10 — so an item counts done exactly when its phase's audit is closed in live GitHub state. Rows stay in this table after their issue closes, because a closed ref is how the panel counts an item done. A closed ref here is not a stale roadmap row and is not removed by drift cleanups (#19375).
 
 | Phase | Item   | Ref     | Title                                                 |
 | ----- | ------ | ------- | ----------------------------------------------------- |

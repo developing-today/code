@@ -23,16 +23,108 @@
 # Env in:  GH_REPO, BID (Breakage-ID), RUN_ID
 # Stdout:  "<number>\t<state>" (state lower-case) or nothing.
 set -euo pipefail
+# Argument contract (#3352, #23737): no positional arguments;
+# RUN_ID is all digits and BID is one whole token. Matching below
+# is token-bounded, never raw substring: a prefix RUN_ID or a
+# substring BID must not match another run's issue and suppress
+# filing for the new run.
+if [ "$#" -ne 0 ]; then
+  echo "usage: main-broken-find-existing.sh (no arguments; env: GH_REPO, BID, RUN_ID)" >&2
+  echo "main-broken-find-existing: usage error: unexpected argument(s): $*" >&2
+  exit 2
+fi
 : "${GH_REPO:?GH_REPO required}" "${BID:?BID required}" "${RUN_ID:?RUN_ID required}"
+case "$RUN_ID" in
+*[!0-9]*)
+  echo "main-broken-find-existing: usage error: RUN_ID must be all digits, got: $RUN_ID" >&2
+  exit 2
+  ;;
+esac
+# Canonicalize RUN_ID (#23987): a zero-padded id ("043392267205", e.g.
+# a hand-typed workflow_dispatch input) passes the digits check but
+# its /actions/runs/<id> needle never appears in a body carrying the
+# canonical URL, so the helper would certify "no existing issue" and
+# the watcher would file a duplicate. Strip leading zeros; an
+# all-zero or absurdly long id is a usage error, never a needle.
+RUN_ID="${RUN_ID#"${RUN_ID%%[!0]*}"}"
+if [ -z "$RUN_ID" ] || [ "${#RUN_ID}" -gt 20 ]; then
+  echo "main-broken-find-existing: usage error: RUN_ID must be a positive run id of at most 20 digits" >&2
+  exit 2
+fi
+# BID is minted as 12 hex chars; bound it so an unbounded token
+# cannot become an unbounded regex needle (#23987).
+if [ "${#BID}" -gt 128 ]; then
+  echo "main-broken-find-existing: usage error: BID is too long (${#BID} chars, max 128)" >&2
+  exit 2
+fi
+case "$BID" in
+*[!A-Za-z0-9_-]*)
+  echo "main-broken-find-existing: usage error: BID must be a single token, got: $BID" >&2
+  exit 2
+  ;;
+esac
+case "$GH_REPO" in
+*[!A-Za-z0-9_./-]* | /* | */ | *//* | *.*/* | */.*)
+  echo "main-broken-find-existing: usage error: GH_REPO must be owner/name, got: $GH_REPO" >&2
+  exit 2
+  ;;
+*/*/*)
+  echo "main-broken-find-existing: usage error: GH_REPO must be owner/name, got: $GH_REPO" >&2
+  exit 2
+  ;;
+*/*) ;;
+*)
+  echo "main-broken-find-existing: usage error: GH_REPO must be owner/name, got: $GH_REPO" >&2
+  exit 2
+  ;;
+esac
 
 issues=$(gh issue list --repo "$GH_REPO" --state all --label main-broken \
   --limit 200 --json number,state,body)
+# A misshapen list must never read as "no existing issue" (#23828):
+# an entry whose state is not OPEN/CLOSED would silently never match
+# and the watcher would file a duplicate. Likewise a float/negative
+# .number would print a non-issue append target, duplicate numbers
+# make the match ambiguous, and body:false is not an empty body
+# (#23987).
+if ! printf '%s' "$issues" | jq -e \
+  'type == "array"
+     and (([.[].number] | unique | length) == length)
+     and all(.[]; type == "object"
+     and (.number | type == "number" and . == floor and . > 0
+          and . <= 9007199254740991)
+     and (.state == "OPEN" or .state == "CLOSED")
+     and (.body == null or (.body | type == "string")))' >/dev/null; then
+  echo "main-broken-find-existing: issue list is misshapen; refusing to certify no existing issue" >&2
+  exit 2
+fi
+# A full page means the set may continue past the limit: the match
+# that suppresses a duplicate filing (or a higher-priority match)
+# could sit beyond it, so absence is unprovable (#23828, #9546).
+if [ "$(printf '%s' "$issues" | jq 'length')" -ge 200 ]; then
+  echo "main-broken-find-existing: 200 main-broken issues returned (the list limit); the set may be truncated, refusing to certify no existing issue" >&2
+  exit 2
+fi
 printf '%s' "$issues" | jq -r --arg bid "$BID" --arg run "/actions/runs/$RUN_ID" '
+  # Whole-token match: the needle must not be flanked by a token
+  # character (for the run URL, a following digit would make it a
+  # longer run id; the BID likewise must not be part of a longer
+  # token). Regex metacharacters in the needle are escaped first.
+  def esc: gsub("(?<c>[\\.\\+\\*\\?\\(\\)\\|\\[\\]\\{\\}\\$\\^])"; "\\\(.c)");
+  def token_contains($needle):
+    test("(^|[^A-Za-z0-9_-])" + ($needle | esc) + "($|[^A-Za-z0-9_-])");
+  # The run needle already starts with "/actions/runs/", so only
+  # the trailing boundary matters: a following digit would make
+  # this a longer run id than the one being looked up.
+  def run_contains($needle):
+    test(($needle | esc) + "($|[^0-9])");
   def rank:
-    if .state == "OPEN" and ((.body // "") | contains($bid)) then 0
-    elif .state == "OPEN" and ((.body // "") | contains($run)) then 1
-    elif .state == "CLOSED" and ((.body // "") | contains($run)) then 2
+    if .state == "OPEN" and ((.body // "") | token_contains($bid)) then 0
+    elif .state == "OPEN" and ((.body // "") | run_contains($run)) then 1
+    elif .state == "CLOSED" and ((.body // "") | run_contains($run)) then 2
     else empty end;
+  # Equal ranks tie-break by smallest issue number (earliest filed),
+  # never by gh list order (#23987).
   [ .[] | {number, state, r: rank} ]
-  | sort_by(.r) | .[0] // empty
+  | sort_by([.r, .number]) | .[0] // empty
   | "\(.number)\t\(.state | ascii_downcase)"'

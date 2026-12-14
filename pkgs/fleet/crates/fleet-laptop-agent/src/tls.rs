@@ -833,9 +833,23 @@ mod tests {
         assert_eq!(mode.bundle_version(), Some(1));
 
         assert_eq!(health(addr, &mode, TOKEN).unwrap(), 200);
-        assert_eq!(observed(&rx), Some(leaf_fingerprint(&chain)));
+        let accepted_fingerprint =
+            observed(&rx).expect("the daemon observed the synthetic client leaf");
+        assert_eq!(accepted_fingerprint, leaf_fingerprint(&chain));
         assert_eq!(health(addr, &mode, "wrong-token").unwrap(), 401);
         assert_eq!(observed(&rx), Some(leaf_fingerprint(&chain)));
+
+        let cert_sha256 = accepted_fingerprint
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let token_sha256 = Sha256::digest(TOKEN.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        eprintln!(
+            "BT6_SYNTHETIC_EVIDENCE broker=laptop-agent-client-test-daemon cert_sha256={cert_sha256} token_sha256={token_sha256} valid_token=200 invalid_token=401 receiver_is_standin=true"
+        );
     }
 
     #[test]

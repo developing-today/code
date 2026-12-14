@@ -49,6 +49,16 @@ def _find_yq() -> str:
     return yq
 
 
+# The fleet dispatch runner image has no yq binary (GitHub-hosted
+# ubuntu-latest ships one), so tests that load real workflow files
+# through yq skip there instead of erroring (#19083). The lookup
+# mirrors _find_yq exactly.
+_YQ_AVAILABLE = shutil.which("yq") is not None or Path("/usr/bin/yq").is_file()
+requires_yq = unittest.skipUnless(
+    _YQ_AVAILABLE, "yq binary not available in this environment"
+)
+
+
 def _load_workflow_via_yq(path: Path) -> dict[str, object]:
     yq = _find_yq()
     proc = subprocess.run(
@@ -85,6 +95,7 @@ def _load_workflow_via_yq(path: Path) -> dict[str, object]:
 
 
 class DocsWorkflowTests(unittest.TestCase):
+    @requires_yq
     def test_all_seven_docs_workflows_valid_yaml_and_wired(self) -> None:
         wf_dir = _REPO_ROOT / ".github" / "workflows"
         for filename, spec in WORKFLOW_SPECS.items():
@@ -102,29 +113,42 @@ class DocsWorkflowTests(unittest.TestCase):
                 )
                 assert isinstance(triggers, dict)
 
-                # Triggers: push (main), schedule (cron), workflow_dispatch.
-                # House CI policy (.github/ci-policy.md, owner rulings
-                # 2026-11-13 / 2026-11-16): no pull_request CI — CI runs
-                # on main (nightly schedule + push for deploy workflows)
-                # and manual dispatch only. Asserting the absence of
-                # PR-derived triggers keeps this suite aligned with
-                # that policy (#18193); pull_request /
-                # pull_request_target / merge_group MUST be absent.
+                # Docs workflows are main/manual only except id-docs' narrow,
+                # path-filtered roster freshness guard (#22627).
                 self.assertIn("push", triggers)
                 self.assertEqual(triggers["push"]["branches"], ["main"])
 
-                for forbidden in (
-                    "pull_request",
-                    "pull_request_target",
-                    "pull_request_review",
-                    "pull_request_review_comment",
-                    "merge_group",
-                ):
-                    self.assertNotIn(
-                        forbidden,
-                        triggers,
-                        msg=f"CI policy forbids '{forbidden}' trigger in {filename}",
+                if filename == "id-docs.yml":
+                    self.assertEqual(
+                        triggers.get("pull_request", {}).get("paths"),
+                        [
+                            ".github/workflows/id-docs.yml",
+                            "pkgs/id/apps/**/app.toml",
+                            "pkgs/id/book/reference/app-roster.md",
+                            "pkgs/id/scripts/app_roster.py",
+                            "pkgs/id/scripts/test_app_roster.py",
+                        ],
                     )
+                    for forbidden in (
+                        "pull_request_target",
+                        "pull_request_review",
+                        "pull_request_review_comment",
+                        "merge_group",
+                    ):
+                        self.assertNotIn(forbidden, triggers)
+                else:
+                    for forbidden in (
+                        "pull_request",
+                        "pull_request_target",
+                        "pull_request_review",
+                        "pull_request_review_comment",
+                        "merge_group",
+                    ):
+                        self.assertNotIn(
+                            forbidden,
+                            triggers,
+                            msg=f"CI policy forbids '{forbidden}' trigger in {filename}",
+                        )
 
                 self.assertIn("schedule", triggers)
                 sched = triggers["schedule"]
@@ -139,7 +163,12 @@ class DocsWorkflowTests(unittest.TestCase):
                 assert isinstance(jobs, dict)
                 build_steps = jobs["build"]["steps"]
                 self.assertGreaterEqual(len(build_steps), 4)
-                self.assertEqual(build_steps[0].get("uses"), "actions/checkout@v7")
+                # #20540: actions are SHA-pinned repo-wide; the docs
+                # workflows' first step is the pinned checkout.
+                self.assertEqual(
+                    build_steps[0].get("uses"),
+                    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                )
 
                 step_1_run = str(build_steps[1].get("run", ""))
                 step_2_run = str(build_steps[2].get("run", ""))
@@ -159,6 +188,7 @@ class DocsWorkflowTests(unittest.TestCase):
                         msg="mcpx-docs.yml must preserve upstream offline lychee link check",
                     )
 
+    @requires_yq
     def test_mcpx_deploy_and_publish_remain_main_only(self) -> None:
         wf_path = _REPO_ROOT / ".github" / "workflows" / "mcpx-docs.yml"
         doc = _load_workflow_via_yq(wf_path)

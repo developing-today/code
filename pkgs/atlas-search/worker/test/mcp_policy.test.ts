@@ -3,11 +3,17 @@ import { ceilingForAgent, corporaForAgent, parseAgentPolicy } from "../src/mcp_p
 import { CEILING } from "../src/space";
 
 describe("Atlas MCP per-agent ceiling policy (#8625)", () => {
-  it("parses a map of stable identities to ceilings at or below the surface pin", () => {
+  it("maps canonical and legacy ceiling names to the same pinned runtime rungs", () => {
     expect(parseAgentPolicy(JSON.stringify({ openclaw: { ceiling: "shareable" } }))).toEqual({
       openclaw: { ceiling: "shareable" },
     });
+    expect(parseAgentPolicy(JSON.stringify({ openclaw: { ceiling: "public" } }))).toEqual({
+      openclaw: { ceiling: "shareable" },
+    });
     expect(parseAgentPolicy(JSON.stringify({ "muse-lane": { ceiling: "personal" } }))).toEqual({
+      "muse-lane": { ceiling: "personal" },
+    });
+    expect(parseAgentPolicy(JSON.stringify({ "muse-lane": { ceiling: "internal" } }))).toEqual({
       "muse-lane": { ceiling: "personal" },
     });
     expect(parseAgentPolicy("{}")).toEqual({});
@@ -24,7 +30,8 @@ describe("Atlas MCP per-agent ceiling policy (#8625)", () => {
       '{"openclaw":[]}',
       '{"openclaw":{}}',
       '{"openclaw":{"ceiling":"everyone"}}',
-      '{"openclaw":{"ceiling":"public"}}',
+      '{"openclaw":{"ceiling":"private"}}',
+      '{"openclaw":{"ceiling":"sensitive"}}',
       '{"openclaw":{"ceiling":"local-only"}}',
       '{"openclaw":{"ceiling":"secret-bearing"}}',
       '{"bad identity":{"ceiling":"shareable"}}',

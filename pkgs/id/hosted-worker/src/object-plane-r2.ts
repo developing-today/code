@@ -42,7 +42,11 @@ import {
 /** R2BucketLike plus prefix listing. Real R2 buckets satisfy this;
  *  the in-memory fakes in the conformance suite implement it too. */
 export interface R2ListableBucket extends R2BucketLike {
-  list(prefix: string): Promise<string[]>;
+  list(options: { prefix: string; cursor?: string }): Promise<{
+    objects: { key: string }[];
+    truncated: boolean;
+    cursor?: string;
+  }>;
 }
 
 export interface R2AdapterReplica {
@@ -106,6 +110,29 @@ function publishedKey(partition: Partition, contentId: string): string {
 async function readAllBytes(body: ReadableStream): Promise<Uint8Array> {
   const buf = await new Response(body).arrayBuffer();
   return new Uint8Array(buf);
+}
+
+// An export cannot trust a HEAD size, nor buffer a maliciously long
+// stream before applying its limit. Copy into one capped GET-sized
+// buffer, discarding a replica whose actual length disagrees.
+async function readCappedBody(body: ReadableStream<Uint8Array>, size: number): Promise<Uint8Array | null> {
+  const bytes = new Uint8Array(size);
+  const reader = body.getReader();
+  let offset = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return offset === size ? bytes : null;
+      if (value.length > size - offset) {
+        await reader.cancel();
+        return null;
+      }
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 async function readJson(bucket: R2BucketLike, key: string): Promise<Record<string, unknown> | null> {
@@ -237,20 +264,42 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   }
 
   async read(contentId: string, capability: ObjectReadCapability, opts?: { now?: string }): Promise<ReadResult> {
+    return this.readVerified(contentId, capability, opts?.now ?? new Date().toISOString());
+  }
+
+  // Separate from read(): callers can require a reader that enforces
+  // the byte ceiling during I/O. A plain adapter may ignore extra opts.
+  async readBounded(contentId: string, capability: ObjectReadCapability, maxBytes: number): Promise<ReadResult> {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+      throw new FailClosed(400, "invalid_read_limit", "expected a non-negative byte limit");
+    }
+    return this.readVerified(contentId, capability, new Date().toISOString(), maxBytes);
+  }
+
+  private async readVerified(
+    contentId: string, capability: ObjectReadCapability, now: string, maxBytes?: number,
+  ): Promise<ReadResult> {
     const id = parseContentId(contentId);
     await verifyReadCapability(
       this.capabilityKey,
       id,
       this.partition,
       capability,
-      opts?.now ?? new Date().toISOString(),
+      now,
     );
     const key = publishedKey(this.partition, id);
+    let overLimit = false;
     const stores: R2BucketLike[] = [this.primary, ...this.replicaBuckets];
     for (let i = 0; i < stores.length; i++) {
       const found = await stores[i].get(key);
       if (!found) continue;
-      const bytes = await readAllBytes(found.body);
+      if (maxBytes !== undefined && (!Number.isSafeInteger(found.size) || found.size < 0 || found.size > maxBytes)) {
+        await found.body.cancel();
+        overLimit ||= found.size > maxBytes;
+        continue;
+      }
+      const bytes = maxBytes === undefined ? await readAllBytes(found.body) : await readCappedBody(found.body, found.size);
+      if (bytes === null) continue;
       // Verified-replica fallback: serve only bytes whose hash
       // matches the address; a corrupt or stale replica is skipped,
       // never served.
@@ -258,6 +307,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       const sliced = this.applyRange(bytes, capability);
       return { bytes: sliced, head: { contentId: id, sizeBytes: bytes.length, servedFromReplica: i } };
     }
+    if (overLimit) throw new FailClosed(413, "object_too_large", "object exceeds the remaining byte limit");
     throw new FailClosed(404, "object_not_found", "no verified replica holds this content");
   }
 
@@ -298,6 +348,23 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     return { deleted: existed };
   }
 
+  private async *stagingKeys(prefix: string): AsyncGenerator<string> {
+    let cursor: string | undefined;
+    const seen = new Set<string>();
+    for (;;) {
+      const page = await this.primary.list({ prefix, cursor });
+      if (page.truncated) {
+        if (!page.cursor || seen.has(page.cursor)) {
+          throw new FailClosed(503, "r2_list_cursor_invalid", "R2 did not advance the staging cursor");
+        }
+        seen.add(page.cursor);
+      }
+      for (const object of page.objects) yield object.key;
+      if (!page.truncated) return;
+      cursor = page.cursor;
+    }
+  }
+
   async reapStaging(olderThan: string): Promise<{ reaped: number }> {
     const cutoffMs = Date.parse(olderThan);
     if (Number.isNaN(cutoffMs)) {
@@ -305,7 +372,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
     const prefix = `staging/${this.partition.jurisdiction}/${this.partition.tier}/`;
     let reaped = 0;
-    for (const key of await this.primary.list(prefix)) {
+    for await (const key of this.stagingKeys(prefix)) {
       if (key.endsWith(".receipt.json") || !key.startsWith(prefix)) continue;
       const stagingId = key.slice(prefix.length);
       if (!STAGING_ID_RE.test(stagingId)) continue;

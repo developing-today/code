@@ -316,7 +316,7 @@ fn query_sessions(
 /// v2 messages for one session: user rows carry `{text}`; assistant rows
 /// carry `{content: [parts]}` of which only `type=text` parts stage. All
 /// other row types are events — counted in Python, skipped here.
-fn v2_messages(
+pub(crate) fn v2_messages(
     conn: &Connection,
     sid: &str,
 ) -> std::result::Result<Vec<SessionMessage>, rusqlite::Error> {

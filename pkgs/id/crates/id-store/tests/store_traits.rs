@@ -133,6 +133,10 @@ fn same<T: Debug + PartialEq>(
     native
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 #[derive(Debug)]
 struct BothBackends {
     native: EventStore,
@@ -443,16 +447,24 @@ fn manifest_package_name(manifest: &str) -> Option<String> {
     None
 }
 
-/// The shipped default build has no SQLite, with `LogSync` wired in. p2panda-sync's store
-/// dependency defaults to SQLite, so the vendored copy turns that default off
-/// (`vendor/README.md`).
+/// The shipped default build has no SQLite from the p2panda store path, with `LogSync`
+/// wired in. p2panda-sync's store dependency defaults to SQLite (via `sqlx`), so the
+/// vendored copy turns that default off (`vendor/README.md`).
+///
+/// Decision record (#20562, adjudicating #19709): the facade deliberately ships one
+/// SQLite dependency of its own — `rusqlite` (bundled) for the durable board receipt
+/// adapter in `src/boards/receipts.rs` (PR #19737), where each accepted board record
+/// and its first receipt commit in a single transaction. That shipped `rusqlite` /
+/// `libsqlite3-sys` pair is the one deliberate exception below; `sqlx` and `sqlite`
+/// remain banned in every shipped manifest and in the active graph.
 ///
 /// Cargo.lock records optional dependencies even when they are inactive, so its raw package
 /// edges cannot prove what ships. Keep checking for unexpected SQLite-family edges (allowing
 /// p2panda-store's optional `sqlx` edge), then ask Cargo for the shipped default-feature graph.
-/// The root manifest must still declare SQLite names only as dev-dependencies. This catches
-/// a shipped SQLite path, a root manifest regression, a missing p2panda-sync package, or the
-/// vendored line losing its `default-features = false`.
+/// The root manifest may declare only the board-receipt pair outside dev-dependencies;
+/// `id-store` and `id-events` may declare SQLite names only as dev-dependencies. This catches
+/// a shipped `sqlx` path, a root manifest regression beyond the receipt exception, a missing
+/// p2panda-sync package, or the vendored line losing its `default-features = false`.
 #[test]
 fn test_the_lock_has_no_sqlite_with_logsync_wired() {
     const SQLITE: [&str; 4] = ["sqlx", "sqlite", "rusqlite", "libsqlite3-sys"];
@@ -469,9 +481,16 @@ fn test_the_lock_has_no_sqlite_with_logsync_wired() {
 
     let manifest = std::fs::read_to_string(format!("{root_dir}/Cargo.toml")).unwrap();
     let root = manifest_package_name(&manifest).unwrap();
-    // This package may declare SQLite names only as dev-dependencies.
+    // The facade's one deliberate shipped SQLite exception is the board receipt
+    // adapter's `rusqlite` (bundled, #19709 / decision record #20562); its
+    // `libsqlite3-sys` backend rides with it. Every other SQLite name — above
+    // all `sqlx`, the p2panda store path — stays dev-dependencies-only here.
+    const ROOT_SHIPPED_OK: [&str; 2] = ["rusqlite", "libsqlite3-sys"];
     let shipped = manifest_dep_names(&manifest, false);
     for name in SQLITE {
+        if ROOT_SHIPPED_OK.contains(&name) {
+            continue;
+        }
         assert!(
             !shipped.iter().any(|declared| declared.as_str() == name),
             "Cargo.toml declares {name} outside dev-dependencies: SQLite is back in the \
@@ -559,8 +578,10 @@ fn test_the_lock_has_no_sqlite_with_logsync_wired() {
         .lines()
         .filter_map(|line| line.split_whitespace().next())
     {
+        // The board-receipt pair (ROOT_SHIPPED_OK above) is deliberately active
+        // in this graph; any other SQLite-family package is a regression.
         assert!(
-            !SQLITE.contains(&package),
+            !SQLITE.contains(&package) || ROOT_SHIPPED_OK.contains(&package),
             "{package} is active in the shipped default-feature graph (see vendor/README.md)"
         );
     }
@@ -897,6 +918,90 @@ async fn test_a_topic_resolves_to_the_authors_applied_in_it() {
 }
 
 #[tokio::test]
+async fn test_shared_hosted_topic_fixture_matches_native_topic_store_across_a_fork() {
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/tenant-d1-topic-author.json"
+    ))
+    .unwrap();
+    let topic = group(4);
+    let other_topic = group(5);
+    assert_eq!(fixture["topic_hex"], hex(topic.as_bytes()));
+    assert_eq!(fixture["other_topic_hex"], hex(other_topic.as_bytes()));
+
+    let event_bytes = |name: &str| -> Vec<u8> {
+        fixture["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["name"] == name)
+            .unwrap_or_else(|| panic!("shared fixture is missing {name}"))["bytes_hex"]
+            .as_str()
+            .unwrap()
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    };
+    let resolve_fixture_authors = |field: &str| -> BTreeMap<VerifyingKey, Vec<ChainLog>> {
+        fixture["expected"][field]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|author| {
+                let bytes: Vec<u8> = author
+                    .as_str()
+                    .unwrap()
+                    .as_bytes()
+                    .chunks_exact(2)
+                    .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                    .collect();
+                let bytes: [u8; 32] = bytes.try_into().unwrap();
+                (VerifyingKey::from_bytes(&bytes).unwrap(), vec![ChainLog])
+            })
+            .collect()
+    };
+
+    let (_dir, store) = open();
+    for name in [
+        "alice0",
+        "alice_topic1",
+        "alice_topic2",
+        "bob_topic0",
+        "carol_other0",
+    ] {
+        assert!(matches!(
+            store.ingest(&event_bytes(name), None, 0).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+    }
+    assert_eq!(
+        store.resolve(&topic).await.unwrap(),
+        resolve_fixture_authors("topic_before_fork")
+    );
+    assert_eq!(
+        store.resolve(&other_topic).await.unwrap(),
+        resolve_fixture_authors("other_topic_before_fork")
+    );
+
+    let alice = key(41);
+    assert_eq!(
+        store.ingest(&event_bytes("alice_rival1"), None, 0).unwrap(),
+        Ingest::Fork {
+            author: *author_of(&alice).as_bytes(),
+            seq: 1,
+        }
+    );
+    assert_eq!(
+        store.resolve(&topic).await.unwrap(),
+        resolve_fixture_authors("topic_after_fork")
+    );
+    assert_eq!(
+        store.resolve(&other_topic).await.unwrap(),
+        resolve_fixture_authors("other_topic_after_fork")
+    );
+}
+
+#[tokio::test]
 async fn test_after_a_fork_only_the_applied_prefix_is_visible() {
     let (_dir, store) = open();
     let (alice, bob) = (key(10), key(11));
@@ -958,6 +1063,8 @@ async fn test_after_a_fork_only_the_applied_prefix_is_visible() {
 }
 
 #[tokio::test]
+// Oracle: the shared tenant D1 contract fixture lists every unsupported operation and its exact
+// native error variant and reason.
 async fn test_the_methods_outside_the_sync_path_refuse_with_a_reason() {
     let (_dir, store) = open();
     let who = author_of(&key(12));
@@ -968,26 +1075,67 @@ async fn test_the_methods_outside_the_sync_path_refuse_with_a_reason() {
         store.get_latest_entry_tx(&who, &ChainLog).await.unwrap(),
         None
     );
-    assert!(matches!(
-        store.prune_entries_tx(&who, &ChainLog, &0).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.associate_tx(&topic, &who, &ChainLog).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.remove_tx(&topic, &who, &ChainLog).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.resolve_topics(&who, &ChainLog).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.topics().await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/tenant-d1-topic-author.json"
+    ))
+    .unwrap();
+    let contract = &fixture["unsupported_trait_contract"];
+    assert_eq!(
+        contract["schema"].as_str().unwrap(),
+        "tenant-d1-store-traits-unsupported/v1"
+    );
+    let operations = contract["operations"].as_array().unwrap();
+    assert_eq!(
+        operations.len(),
+        5,
+        "matrix covers every unsupported trait method"
+    );
+
+    for operation in operations {
+        assert_eq!(
+            operation["native_result"].as_str().unwrap(),
+            "TraitStoreError::Unsupported"
+        );
+        assert_eq!(
+            operation["hosted_code"].as_str().unwrap(),
+            "STORE_OPERATION_UNSUPPORTED"
+        );
+        let method = operation["operation"].as_str().unwrap();
+        let expected_reason = operation["reason"].as_str().unwrap();
+        let result = match method {
+            "prune_entries_tx" => Some(
+                store
+                    .prune_entries_tx(&who, &ChainLog, &0)
+                    .await
+                    .map(|_| ()),
+            ),
+            "associate_tx" => Some(
+                store
+                    .associate_tx(&topic, &who, &ChainLog)
+                    .await
+                    .map(|_| ()),
+            ),
+            "remove_tx" => Some(store.remove_tx(&topic, &who, &ChainLog).await.map(|_| ())),
+            "resolve_topics" => Some(store.resolve_topics(&who, &ChainLog).await.map(|_| ())),
+            "topics" => Some(store.topics().await.map(|_| ())),
+            _ => None,
+        };
+        assert!(
+            result.is_some(),
+            "unsupported-operation matrix has unknown native method {method}"
+        );
+        let result = result.expect("known native method checked above");
+        let error = result.expect_err("unsupported trait operation must refuse");
+        assert!(
+            matches!(&error, TraitStoreError::Unsupported(_)),
+            "{method} returns the typed unsupported variant"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("not implemented: {expected_reason}"),
+            "{method} preserves its reason from the shared contract"
+        );
+    }
 }
 
 #[tokio::test]

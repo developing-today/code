@@ -14,9 +14,9 @@
 //!   `QUEUE_BROKER_TLS_KEY_FILE` name a BT-1 `broker-server`
 //!   leaf and its on-host key. The client validates only when
 //!   `REPO_QUEUE_TLS_TRUST_STORE` names a BT-2 trust store.
-//!   When `QUEUE_BROKER_TLS_CLIENT_TRUST_STORE` names an active
-//!   BT-2 trust store, the queue broker additionally requests an
-//!   optional `broker-client` leaf on TLS connections.
+//!   When `<BROKER>_TLS_CLIENT_TRUST_STORE` names an active BT-2
+//!   trust store, the broker additionally requests an optional
+//!   `broker-client` leaf on TLS connections.
 //!   With neither set, both sides behave exactly as Phase 0.
 //!   The secrets broker's leg carries the same posture under
 //!   its own knobs (`SECRETS_BROKER_TLS_TRUST_STORE`,
@@ -201,12 +201,34 @@ mod server {
 
         /// Broker-specific additive configuration; no process environment mutation.
         pub fn from_env_prefix(prefix: &str) -> Result<Option<Arc<Self>>, String> {
+            let client_store_name = format!("{prefix}_TLS_CLIENT_TRUST_STORE");
+            let client_store = std::env::var(&client_store_name)
+                .ok()
+                .filter(|value| !value.trim().is_empty());
             let Some((cert_name, key_name, cert_file, key_file, cert_pem, key_pem)) =
                 Self::server_pair_from_env(prefix)?
             else {
+                if client_store.is_some() {
+                    return Err(format!(
+                        "{client_store_name} is set without {prefix}_TLS_CERT_FILE and {prefix}_TLS_KEY_FILE"
+                    ));
+                }
                 return Ok(None);
             };
-            let server = Self::from_pem(&cert_pem, &key_pem).map_err(|error| {
+            let server = match client_store.as_deref() {
+                Some(store_path) => {
+                    let (_bundle, client_roots_pem) = fleet_cert::trust::active_anchors(
+                        std::path::Path::new(store_path.trim()),
+                        fleet_cert::chain::TrustSelection::Classical,
+                    )
+                    .map_err(|error| {
+                        format!("{client_store_name} {}: {error}", store_path.trim())
+                    })?;
+                    Self::from_pem_with_client_roots(&cert_pem, &key_pem, &client_roots_pem)
+                }
+                None => Self::from_pem(&cert_pem, &key_pem),
+            };
+            let server = server.map_err(|error| {
                 format!(
                     "broker TLS config ({cert_name} {cert_file}, {key_name} {key_file}): {error}"
                 )
@@ -252,7 +274,7 @@ mod server {
             Self::from_pem_with_roots(cert_chain_pem, key_pem, None)
         }
 
-        #[cfg(feature = "queue-broker")]
+        #[cfg(any(feature = "queue-broker", feature = "secrets-broker"))]
         pub fn from_pem_with_client_roots(
             cert_chain_pem: &[u8],
             key_pem: &[u8],
@@ -1283,6 +1305,18 @@ mod tests {
         assert_eq!(
             transport.client_cert_fingerprint,
             Some(expected_fingerprint)
+        );
+
+        let cert_sha256 = expected_fingerprint
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let token_sha256 = Sha256::digest(TOKEN.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        eprintln!(
+            "BT6_SYNTHETIC_EVIDENCE broker=queue-broker-tls-client-test-adapter cert_sha256={cert_sha256} token_sha256={token_sha256} valid_token=200 invalid_token=401"
         );
 
         let refused = roundtrip(addr, &config, "wrong-token").unwrap();

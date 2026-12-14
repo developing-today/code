@@ -165,9 +165,8 @@ fn apply_keystream(key: &BucketKey, content: &ContentId, data: &[u8]) -> Vec<u8>
     for (block_index, chunk) in data.chunks(32).enumerate() {
         let mut stream = [0_u8; 32];
         for i in 0..4 {
-            let mixed = mix(
-                word(&key.0, i) ^ word(content, i) ^ mix(block_index as u64 ^ (i as u64)),
-            );
+            let mixed =
+                mix(word(&key.0, i) ^ word(content, i) ^ mix(block_index as u64 ^ (i as u64)));
             stream[i * 8..i * 8 + 8].copy_from_slice(&mixed.to_le_bytes());
         }
         for (j, byte) in chunk.iter().enumerate() {
@@ -276,11 +275,7 @@ impl LocatorBook {
     ///
     /// [`LocatorError::UnknownTenant`] or
     /// [`LocatorError::ForeignLocator`].
-    pub fn resolve(
-        &self,
-        tenant: TenantId,
-        locator: &Locator,
-    ) -> Result<ContentId, LocatorError> {
+    pub fn resolve(&self, tenant: TenantId, locator: &Locator) -> Result<ContentId, LocatorError> {
         let bucket = self
             .tenants
             .get(&tenant)

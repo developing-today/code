@@ -3,6 +3,7 @@
 import type { Config } from "./config.ts";
 import { type Devices, type Limiter, summary } from "./devices.ts";
 import type { Docs } from "./docs.ts";
+import { readBodyBytes } from "./request-body.ts";
 
 export const BASE = "/console";
 
@@ -32,9 +33,17 @@ export const MANIFEST = {
     { name: "Queued next", short_name: "Next", url: "/console/#next" },
   ],
 };
+/** The laptop's own HTTPS name on the tailnet. When the canonical
+ * address cannot answer a read, the page reads the same path from here
+ * (public/tailnet-fallback.js; the page is told it by its
+ * pm-tailnet-origin meta tag, which test/http.test.ts holds to this).
+ * The page's policy allows connecting to it, and to nothing else that
+ * is not this site: without that, the browser refuses the read before
+ * it is made. */
+export const TAILNET_ORIGIN = "https://amd-6.raptor-pumpkinseed.ts.net";
+
 export const SECURITY = {
-  "Content-Security-Policy":
-    "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "Content-Security-Policy": `default-src 'self'; connect-src 'self' ${TAILNET_ORIGIN}; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "same-origin",
   // This site is only ever HTTPS: a browser that has been here does not
@@ -105,12 +114,11 @@ export async function deviceLink(
   audit: (entry: Record<string, unknown>) => Promise<void>,
 ): Promise<Response> {
   if (!phones.link.allow()) return json({ error: "too many tries: wait a minute" }, 429);
-  if (Number(req.headers.get("content-length") ?? "0") > DEVICE_BODY_LIMIT) return json({ error: "too large" }, 413);
   let verifier: unknown;
   try {
-    const text = await req.text();
-    if (text.length > DEVICE_BODY_LIMIT) return json({ error: "too large" }, 413);
-    verifier = (JSON.parse(text) as { verifier?: unknown } | null)?.verifier;
+    const read = await readBodyBytes(req, DEVICE_BODY_LIMIT);
+    if (!read.ok) return json({ error: "too large" }, 413);
+    verifier = (JSON.parse(new TextDecoder().decode(read.bytes)) as { verifier?: unknown } | null)?.verifier;
   } catch {
     return json({ error: "body: expected a JSON object" }, 400);
   }
@@ -142,7 +150,7 @@ export async function deviceSummary(req: Request, docs: Docs, phones: Phones): P
   // Before the queue has been read once there is nothing true to show:
   // the phone keeps what it has and asks again.
   if (missing.includes("board")) return json({ error: "not ready yet" }, 503);
-  return json(summary(data, at));
+  return json({ ...summary(data, at), deviceId: device.id });
 }
 
 /** A write must come from this site. A browser sends Origin on every

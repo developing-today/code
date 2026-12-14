@@ -27,9 +27,12 @@
 //! a Jetstream frames file is newline-delimited JSON events, a
 //! firehose frames file is concatenated `subscribeRepos` frames
 //! (header + body DAG-CBOR pairs, the websocket message framing
-//! removed). It prints the follow report — events applied and
-//! filtered, records put and deleted, and the final `rev` / resume
-//! cursor — as JSON.
+//! removed). It prints the follow report — events applied, filtered
+//! and skipped as repeat Jetstream deliveries, records put and deleted,
+//! and the final `rev` / resume cursor — as JSON. The follow's
+//! progress is checkpointed into the store after each applied event
+//! and resumed by the next invocation, so a re-delivered older event
+//! cannot undo a mutation an earlier invocation already applied.
 //!
 //! `apply` verifies the CAR against the identity's repo key, applies it
 //! into the store (see [`id_import_atproto::apply`]), persists the new
@@ -269,21 +272,37 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
     let format = flags.require("format")?;
     let frames = read_file(flags.require("frames")?)?;
     let mut store = FileRecordStore::open(flags.require("store")?)?;
-    // Resume rev state from the store's last full ingest, when one
-    // exists: live events must strictly follow the applied snapshot.
-    let last_rev = store.load_manifest(did)?.map(|manifest| manifest.rev);
-    let mut follow = LiveFollow::new(did, last_rev, None);
+    // Resume from the store's last full ingest and the progress
+    // earlier follow invocations checkpointed: live events must
+    // strictly follow whichever boundary is newer, so an older
+    // delivery re-presented to a later invocation is recognised as a
+    // duplicate or a regression instead of rolling the mirror back.
+    let snapshot_rev = store.load_manifest(did)?.map(|manifest| manifest.rev);
+    let progress = store.load_follow_progress(did)?;
+    let mut follow = LiveFollow::resume(did, snapshot_rev, progress);
     let mut events = 0usize;
     let mut filtered = 0usize;
+    let mut duplicates = 0usize;
     let mut put = 0usize;
     let mut deleted = 0usize;
     let mut apply = |store: &mut FileRecordStore,
                      event: &id_import_atproto::LiveEvent|
      -> Result<(), Failure> {
         let report = follow.apply_event(store, event)?;
+        if !report.filtered {
+            // Checkpoint after the event's mutations are in the
+            // store: progress must never run ahead of applied data.
+            // A failed save aborts the run, and the un-checkpointed
+            // event is simply re-delivered and re-applied by the
+            // next invocation (puts replace, deletes are idempotent).
+            store.save_follow_progress(&follow.progress())?;
+        }
         events += 1;
         if report.filtered {
             filtered += 1;
+        }
+        if report.duplicate {
+            duplicates += 1;
         }
         put += report.put;
         deleted += report.deleted;
@@ -325,6 +344,7 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
         "format": format,
         "events": events,
         "filtered": filtered,
+        "duplicates": duplicates,
         "put": put,
         "deleted": deleted,
         "lastRev": follow.last_rev,

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { clickWorldJoin } from "./world-test-connect";
 
 /**
  * #1458 regression tests: the world page's records fetch.
@@ -104,7 +105,7 @@ describe("world page records fetch (#1458)", () => {
     expect(root.dataset.initialized).toBe("true");
 
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    q<HTMLButtonElement>("[data-world-join]").click();
+    await clickWorldJoin(root);
     expect(FakeSocket.all).toHaveLength(1);
     socket = FakeSocket.all[0];
     socket.open();
@@ -302,8 +303,15 @@ describe("world page records fetch (#1458)", () => {
     // socket is the newest one, and the describe-scope `socket` is stale.
     socket = FakeSocket.all.at(-1)!;
 
-    // Establish a known render baseline through one clean fetch.
+    // A reconnect needs its own authorization. The first valid snapshot
+    // starts a clean records fetch. Earlier refreshes must not issue one.
     q<HTMLButtonElement>("[data-world-records-refresh]").click();
+    expect(socket.sent("records")).toHaveLength(0);
+    socket.deliver({
+      type: "snapshot",
+      snapshot: { world_id: "lobby", current_sequence: 4, participants: [{ id: 1, display_name: "ada" }] },
+    });
+    expect(socket.sent("records")).toHaveLength(1);
     socket.deliver({ type: "records", records: { seed: 1 }, next_after: null });
     expect(renderedRecords()).toEqual({ seed: 1 });
 

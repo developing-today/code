@@ -185,6 +185,60 @@ pub fn txt_packet(key: &[u8; 32], label: &str, records: &[&[u8]]) -> Result<Vec<
     Ok(out)
 }
 
+/// Build a pkarr DNS packet of `TXT`/`IN` records from
+/// `(label, body)` pairs, each named `<label>.<z32 key>` and split
+/// into 255-byte character-strings: the multi-family form of
+/// [`txt_packet`], for packets that carry more than one record
+/// family under one key (the announcement packet carrying the
+/// pre-join facts record of #18843 step 3b is the first).
+///
+/// # Errors
+///
+/// Fails under the same rules as [`txt_packet`], per record.
+pub fn txt_packet_multi(key: &[u8; 32], records: &[(&str, &[u8])]) -> Result<Vec<u8>> {
+    let count = u16::try_from(records.len()).context("too many records for one DNS packet")?;
+    let origin = z32_encode(key);
+    let mut out = Vec::new();
+    out.extend_from_slice(&0_u16.to_be_bytes());
+    out.extend_from_slice(&FLAGS.to_be_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(&count.to_be_bytes());
+    out.extend_from_slice(&[0, 0, 0, 0]);
+    for (label, record) in records {
+        ensure!(
+            (1..=63).contains(&label.len())
+                && label.bytes().all(|b| b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || b == b'-'
+                    || b == b'_'),
+            "pkarr record label {label:?} is not one lower-case DNS label"
+        );
+        ensure!(!record.is_empty(), "a pkarr TXT record cannot be empty");
+        let mut rdata = Vec::with_capacity(record.len() + record.len().div_ceil(255));
+        for chunk in record.chunks(255) {
+            // `chunks(255)` yields at most 255 bytes, so the length fits.
+            #[allow(clippy::cast_possible_truncation)]
+            rdata.push(chunk.len() as u8);
+            rdata.extend_from_slice(chunk);
+        }
+        push_name(&mut out, &[label, &origin]);
+        out.extend_from_slice(&TYPE_TXT.to_be_bytes());
+        out.extend_from_slice(&CLASS_IN.to_be_bytes());
+        out.extend_from_slice(&RECORD_TTL_SECONDS.to_be_bytes());
+        out.extend_from_slice(
+            &u16::try_from(rdata.len())
+                .context("a pkarr TXT record is too long")?
+                .to_be_bytes(),
+        );
+        out.extend_from_slice(&rdata);
+        ensure!(
+            out.len() <= MAX_DNS_PACKET_BYTES,
+            "pkarr DNS packet would be over the {MAX_DNS_PACKET_BYTES}-byte limit"
+        );
+    }
+    Ok(out)
+}
+
 /// The BEP44 bytes the pkarr signature covers.
 #[must_use]
 pub fn bep44_signable(timestamp_us: u64, dns: &[u8]) -> Vec<u8> {
@@ -503,6 +557,74 @@ impl Publisher {
     /// overwrite the packet), or when it breaks a construction rule
     /// or the packet budget.
     pub fn publish(&mut self, fields: &Announcement, now_us: u64) -> Result<PkarrItem> {
+        let (signed, timestamp_us, now) = self.prepare(fields, now_us)?;
+        let item = PkarrItem::sign(&self.key, &signed)?;
+        self.advance(timestamp_us, now);
+        Ok(item)
+    }
+
+    /// Publish `fields` with the world's pre-join facts record riding
+    /// in the same packet (#18843 step 3b): the announcement record
+    /// under [`RECORD_LABEL`] and the record's wire bytes under the
+    /// facts label, in one BEP44 item — one packet per key, so the
+    /// facts can only ever travel with the announcement they belong
+    /// to. The announcement's `facts_hash` is set to the record's
+    /// digest here (a `fields.facts_hash` that names a different
+    /// record is refused: publishing a record the announcement does
+    /// not bind would strand joiners with a permanent mismatch).
+    ///
+    /// # Errors
+    ///
+    /// Fails under every rule of [`Publisher::publish`], when
+    /// `fields.facts_hash` names a different record than `facts`, or
+    /// when the combined packet breaks the packet budget.
+    pub fn publish_with_facts(
+        &mut self,
+        fields: &Announcement,
+        facts: &id_caps::world_facts::SignedWorldFacts,
+        now_us: u64,
+    ) -> Result<PkarrItem> {
+        let digest = facts.facts.digest_bytes();
+        ensure!(
+            fields.facts_hash.is_none_or(|bound| bound == digest),
+            "the announcement binds a different facts record than the one offered for publication"
+        );
+        let mut fields = fields.clone();
+        fields.facts_hash = Some(digest);
+        let (signed, timestamp_us, now) = self.prepare(&fields, now_us)?;
+        let world_key = self.key.verifying_key().to_bytes();
+        let announcement_bytes = signed.to_bytes()?;
+        let facts_bytes = facts.to_bytes();
+        let packet = txt_packet_multi(
+            &world_key,
+            &[
+                (RECORD_LABEL, announcement_bytes.as_slice()),
+                (
+                    crate::world_facts_pkarr::FACTS_RECORD_LABEL,
+                    facts_bytes.as_slice(),
+                ),
+            ],
+        )?;
+        let item = PkarrItem::sign_packet(&self.key, signed.announcement.seq, packet)?;
+        self.advance(timestamp_us, now);
+        Ok(item)
+    }
+
+    /// Record a successful publish in the heartbeat state.
+    fn advance(&mut self, timestamp_us: u64, now: u64) {
+        self.last_timestamp_us = Some(timestamp_us);
+        self.next_heartbeat_at = Some(now + self.heartbeat_seconds());
+    }
+
+    /// The shared front half of the publish paths: the world checks,
+    /// the rising timestamp, the issued/expiry/seq stamping, and the
+    /// announcement signature. Does not advance the heartbeat state;
+    /// the caller does, once its packet exists.
+    fn prepare(
+        &self,
+        fields: &Announcement,
+        now_us: u64,
+    ) -> Result<(SignedAnnouncement, u64, u64)> {
         let world_key = self.key.verifying_key().to_bytes();
         ensure!(
             fields.world_id == world_key,
@@ -523,10 +645,7 @@ impl Publisher {
         announcement.expires_at = now + self.lifetime_seconds;
         announcement.seq = timestamp_us;
         let signed = SignedAnnouncement::sign(&self.key, announcement)?;
-        let item = PkarrItem::sign(&self.key, &signed)?;
-        self.last_timestamp_us = Some(timestamp_us);
-        self.next_heartbeat_at = Some(now + self.heartbeat_seconds());
-        Ok(item)
+        Ok((signed, timestamp_us, now))
     }
 }
 
@@ -560,6 +679,7 @@ mod tests {
             issued_at: 0,
             expires_at: 1,
             seq: 0,
+            facts_hash: None,
         };
         (key, announcement)
     }

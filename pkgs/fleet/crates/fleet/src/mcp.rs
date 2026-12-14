@@ -19,7 +19,9 @@
 //! `tools/list` and add the far side's tools as `<alias>_<tool>` (D6:
 //! aliases `id` and `mcpx`; a second registration of an alias in use
 //! gets `_1`, `_2`). An endpoint is a command that speaks MCP on its
-//! stdin and stdout (`mcpx serve`, say), started with `sh -c`. Refresh
+//! stdin and stdout (`mcpx serve`, say), started with `sh -c`, or an
+//! `http://` / `https://` URL of a server that speaks MCP Streamable
+//! HTTP (the `mcp-http` feature; see [`http`]). Refresh
 //! re-pulls `tools/list` from the attached upstreams only, on any of
 //! three triggers: an upstream's `notifications/tools/list_changed`,
 //! the `fleet_mcp_refresh` tool, and SIGHUP. The merged list is diffed
@@ -28,10 +30,22 @@
 //! added or removed at runtime (D1 "What it does not do"); an upstream
 //! that exits drops out of the list.
 //!
-//! Not built yet: the default mode that registers into mcpx (it refuses
-//! and names `--standalone`; there is no silent fallback), registering
-//! fleet on an attached upstream, HTTP endpoints for `--attach-*`, and
-//! the loopback HTTP transport.
+//! The default mode (design #10393 D1 and D2, slice S1): `fleet mcp
+//! serve` without `--standalone` finds mcpx through the installed `mcpx`
+//! CLI (pass 1's order: `--mcpx-endpoint`, the `[mcpx]` setting,
+//! `FLEET_MCPX_ENDPOINT`, else mcpx's own resolution), registers fleet's
+//! standalone server, with no attachments, as an mcpx upstream through
+//! mcpx's live `servers add`, and then becomes `mcpx serve`, the stdio
+//! shim to mcpx's `/mcp`. Registration is idempotent: an entry fleet
+//! registered before is reused (and re-pointed when the binary moved).
+//! The namespace is `fleet`, else `fleet_<hostname>`, else
+//! `fleet_<hostname>_1`, `_2`; an entry fleet did not register is never
+//! overwritten. When mcpx cannot be reached the command exits 69 naming
+//! `--standalone`; there is no silent fallback.
+//!
+//! Not built yet: the `socket`, `url` and `off` registration targets,
+//! registering fleet on an attached upstream, and the loopback HTTP
+//! transport.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
@@ -42,6 +56,9 @@ use std::time::{Duration, Instant};
 
 use fleet_registry::Domain;
 use serde_json::{Value, json};
+
+#[cfg(feature = "mcp-http")]
+pub mod http;
 
 const EXIT_OK: i32 = 0;
 const EXIT_USAGE: i32 = 2;
@@ -64,26 +81,35 @@ const MAX_LIST_PAGES: usize = 1000;
 const CALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 pub const USAGE: &str = "\
-fleet mcp serve --standalone — fleet as an MCP server over stdio (design #10405)
+fleet mcp serve — fleet's MCP endpoint over stdio (designs #10405, #10393)
 
-Usage: fleet mcp serve --standalone [--attach-id <endpoint>] [--attach-mcpx <endpoint>]
+Usage: fleet mcp serve [--mcpx-endpoint <endpoint>]
+       fleet mcp serve --standalone [--attach-id <endpoint>] [--attach-mcpx <endpoint>]
 
-Speaks newline-delimited JSON-RPC 2.0 (MCP) on stdin/stdout. Tools are
+The default mode registers fleet into mcpx and forwards to it. It finds
+mcpx through the installed `mcpx` CLI: --mcpx-endpoint, then the [mcpx]
+endpoint setting, then FLEET_MCPX_ENDPOINT (each handed to mcpx as
+MCPX_DAEMON_ENDPOINT), else mcpx's own local daemon. It registers
+`fleet mcp serve --standalone` (no attachments) with `mcpx servers add`
+under the namespace fleet, or fleet_<hostname> (then _1, _2) when another
+entry holds it, reuses an entry fleet registered before, and prints the
+namespace on stderr. It then runs `mcpx serve`, the stdio shim to mcpx's
+/mcp. When mcpx cannot be reached it exits 69; use --standalone instead.
+
+--standalone speaks newline-delimited JSON-RPC 2.0 (MCP) on stdin/stdout. Tools are
 generated from this invocation's effective domain set, one per command,
 named fleet_<domain>_<verb>; each takes {\"args\": [string, ...]} and runs
 `fleet <domain> <verb> <args...>` with stdin closed.
 
 --attach-id / --attach-mcpx connect once at start to an MCP server and add
 its tools as id_<tool> / mcpx_<tool>. The endpoint is a command that speaks
-MCP on stdin/stdout (for example `mcpx serve`), run with sh -c. Each flag
+MCP on stdin/stdout (for example `mcpx serve`), run with sh -c, or an
+http:// or https:// URL of an MCP Streamable HTTP server. Each flag
 may repeat; a second attach under the same alias becomes mcpx_1, mcpx_2.
 With an attach, the fleet_mcp_refresh tool and SIGHUP re-read the attached
 upstreams, as does an upstream's tools/list_changed notification; the
 client gets one tools/list_changed only when the merged list changed.
-
-The default mode (registering into mcpx and forwarding) is not built yet:
-`fleet mcp serve` without --standalone refuses (exit 69) rather than
-falling back silently.";
+The --attach-* flags need --standalone.";
 
 /// One generated tool: its MCP name and the argv prefix it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,22 +172,45 @@ pub struct AttachSpec {
 #[derive(Debug, PartialEq, Eq)]
 enum ServeArgs {
     Help,
-    Serve {
-        standalone: bool,
+    /// `--standalone`: fleet's own server, with optional attachments.
+    Standalone {
         attach: Vec<AttachSpec>,
+    },
+    /// The default mode: register into mcpx and forward (#10393 D1).
+    Register {
+        mcpx_endpoint: Option<String>,
     },
 }
 
 fn parse_serve_args<'a>(mut rest: impl Iterator<Item = &'a str>) -> Result<ServeArgs, String> {
     let mut standalone = false;
     let mut attach = Vec::new();
+    let mut mcpx_endpoint: Option<String> = None;
     while let Some(arg) = rest.next() {
         let (flag, inline) = match arg.split_once('=') {
-            Some((flag, value)) if flag.starts_with("--attach-") => (flag, Some(value)),
+            Some((flag, value)) if flag.starts_with("--attach-") || flag == "--mcpx-endpoint" => {
+                (flag, Some(value))
+            }
             _ => (arg, None),
         };
         match flag {
             "--standalone" => standalone = true,
+            "--mcpx-endpoint" => {
+                let endpoint = match inline {
+                    Some(value) => value.to_string(),
+                    None => match rest.next() {
+                        Some(next) if next.starts_with('-') => {
+                            return Err(format!("{flag} needs an endpoint; got the option {next}"));
+                        }
+                        Some(next) => next.to_string(),
+                        None => return Err(format!("{flag} needs an endpoint")),
+                    },
+                };
+                if endpoint.trim().is_empty() {
+                    return Err(format!("{flag} needs a non-empty endpoint"));
+                }
+                mcpx_endpoint = Some(endpoint);
+            }
             "-h" | "--help" => return Ok(ServeArgs::Help),
             "--attach-id" | "--attach-mcpx" => {
                 let alias = if flag == "--attach-id" { "id" } else { "mcpx" };
@@ -178,12 +227,6 @@ fn parse_serve_args<'a>(mut rest: impl Iterator<Item = &'a str>) -> Result<Serve
                 if endpoint.trim().is_empty() {
                     return Err(format!("{flag} needs a non-empty endpoint"));
                 }
-                if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
-                    return Err(format!(
-                        "{flag} {endpoint}: HTTP endpoints are not built yet; pass a command \
-                         that speaks MCP on stdin and stdout, such as `mcpx serve`"
-                    ));
-                }
                 attach.push(AttachSpec { alias, endpoint });
             }
             other => {
@@ -193,11 +236,25 @@ fn parse_serve_args<'a>(mut rest: impl Iterator<Item = &'a str>) -> Result<Serve
             }
         }
     }
-    Ok(ServeArgs::Serve { standalone, attach })
+    if standalone {
+        if mcpx_endpoint.is_some() {
+            return Err(
+                "--mcpx-endpoint is for the default mode, which registers into mcpx; \
+                 --standalone does not use mcpx"
+                    .to_string(),
+            );
+        }
+        Ok(ServeArgs::Standalone { attach })
+    } else if !attach.is_empty() {
+        Err("--attach-id and --attach-mcpx need --standalone".to_string())
+    } else {
+        Ok(ServeArgs::Register { mcpx_endpoint })
+    }
 }
 
-/// Entry point for `fleet mcp …`.
-pub fn run(args: &[String], tools: Vec<Tool>, invoked_as: &str) -> i32 {
+/// Entry point for `fleet mcp …`. `mcpx_setting` is the `[mcpx]`
+/// endpoint from config, the second step of pass 1's order.
+pub fn run(args: &[String], tools: Vec<Tool>, invoked_as: &str, mcpx_setting: Option<&str>) -> i32 {
     let mut rest = args.iter().map(String::as_str);
     match rest.next() {
         Some("serve") => {}
@@ -212,12 +269,22 @@ pub fn run(args: &[String], tools: Vec<Tool>, invoked_as: &str) -> i32 {
             return EXIT_USAGE;
         }
     }
-    let (standalone, attach) = match parse_serve_args(rest) {
+    let attach = match parse_serve_args(rest) {
         Ok(ServeArgs::Help) => {
             println!("{USAGE}");
             return EXIT_OK;
         }
-        Ok(ServeArgs::Serve { standalone, attach }) => (standalone, attach),
+        Ok(ServeArgs::Standalone { attach }) => attach,
+        Ok(ServeArgs::Register { mcpx_endpoint }) => {
+            let env = std::env::var(fleet_config::MCPX_ENDPOINT_ENV).ok();
+            let endpoint = fleet_config::resolve_pass1_tool_endpoint(
+                fleet_config::Pass1Tool::Mcpx,
+                mcpx_endpoint.as_deref(),
+                mcpx_setting,
+                env.as_deref(),
+            );
+            return register_and_forward(&Mcpx::new("mcpx", endpoint));
+        }
         Err(message) => {
             eprintln!("error: {message}");
             eprintln!();
@@ -225,15 +292,6 @@ pub fn run(args: &[String], tools: Vec<Tool>, invoked_as: &str) -> i32 {
             return EXIT_USAGE;
         }
     };
-    if !standalone {
-        eprintln!(
-            "fleet mcp serve: the default mode registers fleet into mcpx and forwards, \
-             and that mode is not built yet, so no mcpx is reachable from here; there \
-             is no silent fallback. Run `fleet mcp serve --standalone` for fleet's own \
-             stdio MCP server."
-        );
-        return EXIT_UNAVAILABLE;
-    }
 
     if !attach.is_empty() {
         install_attach_signals();
@@ -243,14 +301,14 @@ pub fn run(args: &[String], tools: Vec<Tool>, invoked_as: &str) -> i32 {
     let mut taken: Vec<String> = Vec::new();
     for spec in &attach {
         let alias = free_alias(spec.alias, &taken);
-        match StdioUpstream::attach(&alias, &spec.endpoint, events.clone()) {
+        match attach_upstream(&alias, &spec.endpoint, events.clone()) {
             Ok(upstream) => {
                 eprintln!(
                     "fleet mcp serve: attached {} as {alias} (`{}`)",
                     spec.alias, spec.endpoint
                 );
                 taken.push(alias);
-                upstreams.push(Box::new(upstream));
+                upstreams.push(upstream);
             }
             Err(message) => {
                 eprintln!(
@@ -279,6 +337,363 @@ pub fn run(args: &[String], tools: Vec<Tool>, invoked_as: &str) -> i32 {
         events,
         inbox,
     )
+}
+
+/// Whether an `--attach-*` endpoint names an HTTP server rather than a
+/// command.
+fn is_http_endpoint(endpoint: &str) -> bool {
+    endpoint.starts_with("http://") || endpoint.starts_with("https://")
+}
+
+/// Attach one `--attach-*` endpoint: a URL over Streamable HTTP, any
+/// other text as a stdio command.
+fn attach_upstream(
+    alias: &str,
+    endpoint: &str,
+    events: mpsc::Sender<Event>,
+) -> Result<Box<dyn Upstream>, String> {
+    if is_http_endpoint(endpoint) {
+        return attach_http(alias, endpoint, events);
+    }
+    StdioUpstream::attach(alias, endpoint, events).map(|u| Box::new(u) as Box<dyn Upstream>)
+}
+
+#[cfg(feature = "mcp-http")]
+fn attach_http(
+    alias: &str,
+    endpoint: &str,
+    events: mpsc::Sender<Event>,
+) -> Result<Box<dyn Upstream>, String> {
+    http::HttpUpstream::attach(alias, endpoint, events).map(|u| Box::new(u) as Box<dyn Upstream>)
+}
+
+#[cfg(not(feature = "mcp-http"))]
+fn attach_http(
+    _alias: &str,
+    _endpoint: &str,
+    _events: mpsc::Sender<Event>,
+) -> Result<Box<dyn Upstream>, String> {
+    Err(
+        "this build has no HTTP MCP client (the mcp-http feature); pass a command \
+         that speaks MCP on stdin and stdout, such as `mcpx serve`"
+            .to_string(),
+    )
+}
+
+// ---------------------------------------------------------------------
+// The default mode: register into mcpx and forward (#10393 D1, D2).
+
+/// The variable mcpx itself reads for the daemon to talk to. fleet sets
+/// it on the mcpx it runs only when pass 1's order produced an
+/// endpoint; otherwise mcpx resolves its own local socket or `ssh://`.
+const MCPX_DAEMON_ENDPOINT_ENV: &str = "MCPX_DAEMON_ENDPOINT";
+
+/// What fleet's mcpx entry runs after the binary: the standalone server
+/// with no attachments, so mcpx's fleet upstream never points back at
+/// mcpx (D1 step 2).
+const REGISTERED_ARGS: [&str; 3] = ["mcp", "serve", "--standalone"];
+
+/// The first namespace fleet asks for (D2).
+const NAMESPACE: &str = "fleet";
+
+/// The installed mcpx CLI, and the endpoint it is pointed at, if any.
+#[derive(Debug, Clone)]
+pub struct Mcpx {
+    program: String,
+    endpoint: Option<String>,
+}
+
+impl Mcpx {
+    pub fn new(program: impl Into<String>, endpoint: Option<String>) -> Mcpx {
+        Mcpx {
+            program: program.into(),
+            endpoint,
+        }
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        if let Some(endpoint) = &self.endpoint {
+            command.env(MCPX_DAEMON_ENDPOINT_ENV, endpoint);
+        }
+        command
+    }
+
+    /// Runs `mcpx <args>` and returns its stdout, or why it failed.
+    fn output(&self, args: &[&str]) -> Result<String, String> {
+        let output = self
+            .command()
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    format!("`{}` is not installed or not on PATH", self.program)
+                } else {
+                    format!("cannot run `{}`: {e}", self.program)
+                }
+            })?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stderr = stderr.trim();
+            let status = match output.status.code() {
+                Some(code) => format!("exit {code}"),
+                None => "killed by a signal".to_string(),
+            };
+            return Err(if stderr.is_empty() {
+                format!("`{} {}` failed ({status})", self.program, args.join(" "))
+            } else {
+                format!(
+                    "`{} {}` failed ({status}): {stderr}",
+                    self.program,
+                    args.join(" ")
+                )
+            });
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// The configured servers, from `mcpx --json servers list`.
+    pub fn servers(&self) -> Result<Vec<Value>, String> {
+        let text = self.output(&["--json", "servers", "list"])?;
+        let doc: Value = serde_json::from_str(text.trim()).map_err(|e| {
+            format!(
+                "`{} --json servers list` did not answer JSON: {e}",
+                self.program
+            )
+        })?;
+        match doc.get("servers") {
+            Some(Value::Array(servers)) => Ok(servers.clone()),
+            Some(Value::Null) | None => Ok(Vec::new()),
+            Some(_) => Err(format!(
+                "`{} --json servers list`: `servers` is not a list",
+                self.program
+            )),
+        }
+    }
+
+    /// `mcpx servers add`: the entry runs `<exe> mcp serve --standalone`
+    /// and is written to mcpx's user config, live.
+    fn add(&self, namespace: &str, exe: &str, replace: bool) -> Result<(), String> {
+        let mut args = vec![
+            "servers",
+            "add",
+            "--scope",
+            "user",
+            "--description",
+            "fleet's own tools; registered by `fleet mcp serve`",
+        ];
+        if replace {
+            args.push("--replace");
+        }
+        args.push(namespace);
+        args.push("--");
+        args.push(exe);
+        args.extend(REGISTERED_ARGS);
+        self.output(&args).map(|_| ())
+    }
+}
+
+/// How fleet ends up registered in mcpx.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Registration {
+    /// An entry fleet registered already matches; nothing was written.
+    Present { namespace: String },
+    /// Write the entry; `replace` re-points an entry fleet registered
+    /// before at this binary (it moved, say after an upgrade).
+    Add { namespace: String, replace: bool },
+}
+
+impl Registration {
+    pub fn namespace(&self) -> &str {
+        match self {
+            Registration::Present { namespace } | Registration::Add { namespace, .. } => namespace,
+        }
+    }
+}
+
+fn entry_str<'a>(entry: &'a Value, key: &str) -> Option<&'a str> {
+    entry.get(key).and_then(Value::as_str)
+}
+
+fn entry_args(entry: &Value) -> Vec<&str> {
+    entry
+        .get("args")
+        .and_then(Value::as_array)
+        .map(|args| args.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+fn file_name(path: &str) -> Option<&str> {
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+}
+
+/// An entry fleet registered: it runs a binary with fleet's file name
+/// as `mcp serve --standalone` and nothing else.
+fn is_fleets(entry: &Value, exe: &str) -> bool {
+    let Some(command) = entry_str(entry, "command") else {
+        return false;
+    };
+    entry_args(entry) == REGISTERED_ARGS
+        && file_name(command).is_some()
+        && file_name(command) == file_name(exe)
+}
+
+/// The namespaces an entry holds: its name, and its namespace when it
+/// sets one.
+fn holds(entry: &Value, namespace: &str) -> bool {
+    entry_str(entry, "name") == Some(namespace) || entry_str(entry, "namespace") == Some(namespace)
+}
+
+/// mcpx's `SanitizeNamespace` for what fleet passes it: every character
+/// outside `[A-Za-z0-9_$]` becomes `_`. The `fleet_` prefix keeps the
+/// result a TypeScript identifier and clear of mcpx's reserved names.
+pub fn sanitize_namespace(raw: &str) -> String {
+    raw.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '$' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// D2: reuse the entry fleet registered before; else the first free of
+/// `fleet`, `fleet_<host>`, `fleet_<host>_1`, `_2`, …. A namespace held
+/// by an entry fleet did not register is never taken over.
+pub fn choose_registration(entries: &[Value], host: Option<&str>, exe: &str) -> Registration {
+    if let Some(entry) = entries.iter().find(|entry| is_fleets(entry, exe)) {
+        if let Some(name) = entry_str(entry, "name") {
+            let namespace = entry_str(entry, "namespace")
+                .filter(|ns| !ns.is_empty())
+                .unwrap_or(name)
+                .to_string();
+            if entry_str(entry, "command") == Some(exe) {
+                return Registration::Present { namespace };
+            }
+            return Registration::Add {
+                namespace: name.to_string(),
+                replace: true,
+            };
+        }
+    }
+    let base = match host.map(sanitize_namespace).filter(|h| !h.is_empty()) {
+        Some(host) => format!("{NAMESPACE}_{host}"),
+        None => NAMESPACE.to_string(),
+    };
+    let candidates = std::iter::once(NAMESPACE.to_string())
+        .chain(std::iter::once(base.clone()))
+        .chain((1..).map(|n| format!("{base}_{n}")));
+    let namespace = candidates
+        .into_iter()
+        .find(|candidate| !entries.iter().any(|entry| holds(entry, candidate)))
+        .expect("an unbounded suffix range always has a free name");
+    Registration::Add {
+        namespace,
+        replace: false,
+    }
+}
+
+/// This machine's name, for `fleet_<hostname>`.
+fn hostname() -> Option<String> {
+    #[cfg(unix)]
+    {
+        let mut buf = [0u8; 256];
+        // SAFETY: gethostname writes a NUL-terminated string into the
+        // buffer or fails; the buffer outlives the call.
+        let rc = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
+        if rc == 0 {
+            let len = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+            return String::from_utf8(buf[..len].to_vec())
+                .ok()
+                .filter(|s| !s.is_empty());
+        }
+        None
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::var("COMPUTERNAME").ok().filter(|s| !s.is_empty())
+    }
+}
+
+/// D1 steps 1 and 2: read mcpx's servers, choose the namespace and
+/// write the entry when needed. Returns the receipt line.
+pub fn ensure_registered(mcpx: &Mcpx, host: Option<&str>, exe: &str) -> Result<String, String> {
+    let entries = mcpx.servers()?;
+    let registration = choose_registration(&entries, host, exe);
+    let namespace = registration.namespace();
+    match &registration {
+        Registration::Present { .. } => Ok(format!(
+            "fleet is registered in mcpx as `{namespace}` (unchanged)"
+        )),
+        Registration::Add { replace, .. } => {
+            mcpx.add(namespace, exe, *replace)?;
+            Ok(if *replace {
+                format!("re-pointed mcpx's `{namespace}` entry at {exe}")
+            } else {
+                format!("registered fleet in mcpx as `{namespace}`")
+            })
+        }
+    }
+}
+
+/// The default mode end to end: register, then become `mcpx serve`, the
+/// stdio shim to mcpx's `/mcp` (D1 step 3), so the host sees mcpx's
+/// surface with fleet inside it.
+fn register_and_forward(mcpx: &Mcpx) -> i32 {
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe.to_string_lossy().into_owned(),
+        Err(e) => {
+            eprintln!("fleet mcp serve: cannot locate fleet to register it: {e}");
+            return EXIT_UNAVAILABLE;
+        }
+    };
+    let host = hostname();
+    match ensure_registered(mcpx, host.as_deref(), &exe) {
+        Ok(receipt) => eprintln!("fleet mcp serve: {receipt}"),
+        Err(message) => {
+            eprintln!(
+                "fleet mcp serve: cannot reach mcpx: {message}. The default mode \
+                 registers fleet into mcpx and forwards to it, and there is no silent \
+                 fallback; run `fleet mcp serve --standalone` for fleet's own stdio \
+                 MCP server."
+            );
+            return EXIT_UNAVAILABLE;
+        }
+    }
+    let mut shim = mcpx.command();
+    shim.arg("serve");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = shim.exec();
+        eprintln!(
+            "fleet mcp serve: cannot start `{} serve`: {err}; run `fleet mcp serve \
+             --standalone` for fleet's own stdio MCP server.",
+            mcpx.program
+        );
+        EXIT_UNAVAILABLE
+    }
+    #[cfg(not(unix))]
+    {
+        match shim.status() {
+            Ok(status) => status.code().unwrap_or(EXIT_UNAVAILABLE),
+            Err(err) => {
+                eprintln!(
+                    "fleet mcp serve: cannot start `{} serve`: {err}; run `fleet mcp \
+                     serve --standalone` for fleet's own stdio MCP server.",
+                    mcpx.program
+                );
+                EXIT_UNAVAILABLE
+            }
+        }
+    }
 }
 
 /// D6: the alias itself when free, else the first free `_1`, `_2`, ….
@@ -953,6 +1368,40 @@ impl StdioUpstream {
     }
 }
 
+/// An upstream's full `tools/list`, pages joined: `page` sends one
+/// `tools/list` with the given params and returns its result.
+fn list_pages(
+    mut page: impl FnMut(Value) -> Result<Value, UpstreamError>,
+) -> Result<Vec<Value>, String> {
+    let mut tools = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..MAX_LIST_PAGES {
+        let params = match &cursor {
+            Some(cursor) => json!({ "cursor": cursor }),
+            None => json!({}),
+        };
+        let page = page(params).map_err(|e| match e {
+            UpstreamError::Rpc(object) => format!("tools/list refused: {object}"),
+            UpstreamError::Transport(message) => message,
+        })?;
+        match page.get("tools") {
+            Some(Value::Array(items)) => tools.extend(items.iter().cloned()),
+            _ => return Err("tools/list answered without a tools array".to_string()),
+        }
+        match page.get("nextCursor").and_then(Value::as_str) {
+            Some(next) if !next.is_empty() => {
+                if !seen.insert(next.to_string()) {
+                    return Err(format!("tools/list repeated the cursor {next}"));
+                }
+                cursor = Some(next.to_string());
+            }
+            _ => return Ok(tools),
+        }
+    }
+    Err(format!("tools/list ran past {MAX_LIST_PAGES} pages"))
+}
+
 impl Upstream for StdioUpstream {
     fn alias(&self) -> &str {
         &self.alias
@@ -963,35 +1412,7 @@ impl Upstream for StdioUpstream {
     }
 
     fn list_tools(&self) -> Result<Vec<Value>, String> {
-        let mut tools = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..MAX_LIST_PAGES {
-            let params = match &cursor {
-                Some(cursor) => json!({ "cursor": cursor }),
-                None => json!({}),
-            };
-            let page = self
-                .request("tools/list", params, LIST_TIMEOUT)
-                .map_err(|e| match e {
-                    UpstreamError::Rpc(object) => format!("tools/list refused: {object}"),
-                    UpstreamError::Transport(message) => message,
-                })?;
-            match page.get("tools") {
-                Some(Value::Array(items)) => tools.extend(items.iter().cloned()),
-                _ => return Err("tools/list answered without a tools array".to_string()),
-            }
-            match page.get("nextCursor").and_then(Value::as_str) {
-                Some(next) if !next.is_empty() => {
-                    if !seen.insert(next.to_string()) {
-                        return Err(format!("tools/list repeated the cursor {next}"));
-                    }
-                    cursor = Some(next.to_string());
-                }
-                _ => return Ok(tools),
-            }
-        }
-        Err(format!("tools/list ran past {MAX_LIST_PAGES} pages"))
+        list_pages(|params| self.request("tools/list", params, LIST_TIMEOUT))
     }
 
     fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, UpstreamError> {
@@ -1325,8 +1746,7 @@ mod tests {
                 ]
                 .into_iter()
             ),
-            Ok(ServeArgs::Serve {
-                standalone: true,
+            Ok(ServeArgs::Standalone {
                 attach: vec![
                     AttachSpec {
                         alias: "mcpx",
@@ -1340,10 +1760,140 @@ mod tests {
             })
         );
         assert!(parse_serve_args(["--attach-id"].into_iter()).is_err());
-        let http = parse_serve_args(["--attach-mcpx", "http://127.0.0.1:1/mcp"].into_iter());
+        assert_eq!(
+            parse_serve_args(
+                ["--standalone", "--attach-mcpx", "http://127.0.0.1:1/mcp"].into_iter()
+            ),
+            Ok(ServeArgs::Standalone {
+                attach: vec![AttachSpec {
+                    alias: "mcpx",
+                    endpoint: "http://127.0.0.1:1/mcp".to_string()
+                }],
+            })
+        );
+    }
+
+    #[test]
+    fn parse_default_mode_flags() {
+        assert_eq!(
+            parse_serve_args([].into_iter()),
+            Ok(ServeArgs::Register {
+                mcpx_endpoint: None
+            })
+        );
+        assert_eq!(
+            parse_serve_args(["--mcpx-endpoint", "ssh://buildbox"].into_iter()),
+            Ok(ServeArgs::Register {
+                mcpx_endpoint: Some("ssh://buildbox".to_string())
+            })
+        );
+        assert_eq!(
+            parse_serve_args(["--mcpx-endpoint=unix:///run/mcpx.sock"].into_iter()),
+            Ok(ServeArgs::Register {
+                mcpx_endpoint: Some("unix:///run/mcpx.sock".to_string())
+            })
+        );
+        assert!(parse_serve_args(["--mcpx-endpoint"].into_iter()).is_err());
         assert!(
-            http.unwrap_err()
-                .contains("HTTP endpoints are not built yet")
+            parse_serve_args(["--attach-mcpx", "mcpx serve"].into_iter())
+                .unwrap_err()
+                .contains("need --standalone")
+        );
+        assert!(
+            parse_serve_args(["--standalone", "--mcpx-endpoint", "x"].into_iter())
+                .unwrap_err()
+                .contains("default mode")
+        );
+    }
+
+    fn entry(name: &str, command: &str, args: &[&str]) -> Value {
+        json!({"name": name, "namespace": name, "command": command, "args": args})
+    }
+
+    const EXE: &str = "/nix/store/new/bin/fleet";
+
+    #[test]
+    fn first_registration_takes_fleet() {
+        assert_eq!(
+            choose_registration(&[], Some("buildbox"), EXE),
+            Registration::Add {
+                namespace: "fleet".to_string(),
+                replace: false
+            }
+        );
+    }
+
+    #[test]
+    fn matching_entry_is_left_alone() {
+        let entries = [entry("fleet", EXE, &REGISTERED_ARGS)];
+        assert_eq!(
+            choose_registration(&entries, Some("buildbox"), EXE),
+            Registration::Present {
+                namespace: "fleet".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn moved_binary_repoints_fleets_own_entry() {
+        let entries = [entry("fleet", "/nix/store/old/bin/fleet", &REGISTERED_ARGS)];
+        assert_eq!(
+            choose_registration(&entries, Some("buildbox"), EXE),
+            Registration::Add {
+                namespace: "fleet".to_string(),
+                replace: true
+            }
+        );
+    }
+
+    #[test]
+    fn collision_takes_hostname_then_suffixes_and_never_overwrites() {
+        let foreign = entry("fleet", "/usr/bin/other", &["serve"]);
+        let chosen = choose_registration(&[foreign.clone()], Some("build-box.local"), EXE);
+        assert_eq!(chosen.namespace(), "fleet_build_box_local");
+        assert!(matches!(chosen, Registration::Add { replace: false, .. }));
+
+        let taken_too = entry("fleet_build_box_local", "/usr/bin/other", &[]);
+        let chosen = choose_registration(
+            &[foreign.clone(), taken_too.clone()],
+            Some("build-box.local"),
+            EXE,
+        );
+        assert_eq!(chosen.namespace(), "fleet_build_box_local_1");
+
+        // fleet's own entry under the hostname namespace is found again.
+        let ours = entry("fleet_build_box_local_1", EXE, &REGISTERED_ARGS);
+        assert_eq!(
+            choose_registration(&[foreign, taken_too, ours], Some("build-box.local"), EXE),
+            Registration::Present {
+                namespace: "fleet_build_box_local_1".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn an_entry_with_other_arguments_is_not_fleets() {
+        // Same binary, but with an attachment: not the entry fleet writes.
+        let attached = entry(
+            "fleet",
+            EXE,
+            &[
+                "mcp",
+                "serve",
+                "--standalone",
+                "--attach-mcpx",
+                "mcpx serve",
+            ],
+        );
+        assert_eq!(
+            choose_registration(&[attached], None, EXE).namespace(),
+            "fleet_1"
+        );
+        // A namespace held through mcpx.namespace counts as held.
+        let aliased = json!({"name": "tools", "namespace": "fleet", "command": "x"});
+        assert_eq!(
+            choose_registration(&[aliased], Some("h"), EXE).namespace(),
+            "fleet_h"
         );
     }
 

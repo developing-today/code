@@ -1,0 +1,413 @@
+name: id-explorer deploy
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Builds the id-explorer container image (pkgs/id-explorer/Dockerfile:
+# the `id` binary with the web UI, from pkgs/id) in Actions — per house
+# rule there are no sandbox/laptop builds — pushes it to the fleet
+# account's Cloudflare registry, and releases the id-explorer Worker
+# (pkgs/id-explorer/deploy.mjs). The image tag (v1) lives in two
+# places that must move together: IMAGE_TAG below and the `image` in
+# pkgs/id-explorer/wrangler.jsonc.
+#
+# Changes outside the selected starter paths under pkgs/id do NOT rebuild the image by themselves: the
+# explorer ships the `id` binary as of the last run of this workflow.
+# Dispatch it manually to refresh the binary, and bump the tag when
+# the old image should stay addressable.
+#
+# Until both Cloudflare repository secrets exist the jobs say so in
+# their summaries and skip instead of failing (the cf-worker-versions
+# pattern). Secrets are referenced by name only.
+#
+# Token choice: the shared CLOUDFLARE_API_TOKEN secret cannot mint
+# registry push credentials (run 47984838838 got Forbidden from
+# `wrangler containers registries credentials`), so the jobs prefer
+# the dedicated CLOUDFLARE_CONTAINERS_TOKEN secret (the fleet
+# account-wide token) and fall back to the shared one. The selected
+# token is masked and handed to later steps through GITHUB_ENV.
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/id-explorer/**"
+      - "pkgs/id/android/launchpad/release.properties"
+      - "pkgs/id/apps/**"
+      - "pkgs/id/packages/id-sprites/**"
+      - "pkgs/id/packages/id-portions/**"
+      - "pkgs/id/packages/id-app-kit/**"
+      - "pkgs/id/packages/id-live/**"
+      - "pkgs/id/scripts/roc_kit_build.py"
+      - "pkgs/id/packages/id-foundation/**"
+      - "pkgs/id/peer-explorer/**"
+      - "pkgs/id/examples/flock-view/**"
+      - "pkgs/id/examples/roc-*/**"
+      - "pkgs/id/examples/tutorials/notes-wall/**"
+      - "pkgs/id/examples/flock-roc/**"
+      - "pkgs/id/examples/*-counter/**"
+      - "pkgs/id/scripts/graph/**"
+      - ".github/workflows/id-explorer-deploy.yml"
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_TAG: v1
+
+jobs:
+  candidate:
+    # Ignore other products, previews and the release our signing host publishes itself.
+    if: >-
+      github.event_name != 'release' ||
+      (startsWith(github.event.release.tag_name, 'id-launchpad-v') &&
+       !github.event.release.prerelease && !contains(github.event.release.assets.*.name, 'latest.json'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.plan.outputs.android }}
+    steps:
+      - name: Require a merged revision for a tagged release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main?per_page=1" --jq .status)
+          [[ "$status" == ahead || "$status" == identical ]]
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select the stable Android version
+        id: plan
+        run: bash pkgs/id/android/launchpad/release-plan.sh
+
+  image:
+    needs: candidate
+    name: "image: build and push the id-explorer container image"
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      cloudflare-ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - name: Gate on the Cloudflare repository secrets
+        id: gate
+        env:
+          CONTAINERS_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINERS_TOKEN }}
+          SHARED_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          token="${CONTAINERS_TOKEN:-$SHARED_TOKEN}"
+          if [ -n "$token" ] && [ -n "$ACCOUNT_ID" ]; then
+            echo "::add-mask::$token"
+            echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
+            echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped the image build: set the CLOUDFLARE_CONTAINERS_TOKEN (preferred) or CLOUDFLARE_API_TOKEN secret, and the CLOUDFLARE_ACCOUNT_ID secret, to build and push the id-explorer image." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout
+        if: steps.gate.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        if: steps.gate.outputs.ready == 'true'
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build the image
+        if: steps.gate.outputs.ready == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: pkgs/id-explorer/Dockerfile
+          tags: id-explorer:${{ env.IMAGE_TAG }}
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Push the image to the Cloudflare registry
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          npm install -g wrangler@4
+          creds="$(wrangler containers registries credentials registry.cloudflare.com --push --json)"
+          password="$(printf '%s' "$creds" | jq -r '.password // .token // .jwt // empty')"
+          if [ -z "$password" ]; then
+            echo "::error::registry credentials response carried no password field"
+            exit 1
+          fi
+          printf '%s' "$password" | docker login registry.cloudflare.com \
+            --username "$CLOUDFLARE_ACCOUNT_ID" --password-stdin
+          image="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/id-explorer:$IMAGE_TAG"
+          docker tag "id-explorer:$IMAGE_TAG" "$image"
+          docker push "$image"
+
+  apps:
+    needs: candidate
+    name: "apps: build and check browser assets"
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install the Worker dependencies
+        working-directory: pkgs/id-explorer
+        run: npm install --no-audit --no-fund
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Build and check browser apps before releasing the Worker
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          python3 catalog.py --write
+          for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
+          node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
+          nix-shell starter-tools.nix --run 'bash build-starter.sh'
+          LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
+          for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
+            vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
+            vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
+            cmp "realms/$file" "built/try/realms/$file"
+          done
+          node test/party-engine.mjs
+          node test/vale-cloud.mjs
+          node test/store-worker.mjs
+          node ../id/examples/roc-web-wasm/test/portions.mjs
+
+      - name: Share the verified browser assets with both publishers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: id-browser-apps
+          path: pkgs/id-explorer/built
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: "publish: release and verify the public Launchpad"
+    needs: apps
+    # Builds can finish in either order. Protect only the public write and
+    # its census, retaining queued candidates for the ancestry check below.
+    concurrency:
+      group: id-launchpad-public-publisher
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      released: ${{ steps.launchpad.outcome == 'success' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install the Worker dependencies
+        working-directory: pkgs/id-explorer
+        run: npm install --no-audit --no-fund
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: id-browser-apps
+          path: pkgs/id-explorer/built
+
+      - name: Require the tested Launchpad assets
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          python3 catalog.py --write
+          for file in player/catalog.json realms/realm.wasm garden/rules.wasm \
+            sprites/index.html sprites/studio.mjs sprites/studio.css \
+            sprites/sdk.mjs sprites/url-reader.mjs sprites/picker.css sprites/kenney/catalog.json \
+            sprites/pilot.mjs sprites/account.mjs sprites/assets/catalog.json \
+            sprites/assets/tiny-town/town.png player/apps/sprite-studio-web.wasm \
+            player/club/iroh-{worker.mjs,relays.mjs,web.mjs,web.wasm}; do
+            test -s "built/try/$file" || { echo "::error::Missing Launchpad asset $file"; exit 1; }
+          done
+
+      - name: Select the Cloudflare token
+        env:
+          CONTAINERS_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINERS_TOKEN }}
+          SHARED_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          token="${CONTAINERS_TOKEN:-$SHARED_TOKEN}"
+          if [ -z "$token" ] || [ -z "$ACCOUNT_ID" ]; then
+            echo "Cloudflare deployment credentials unavailable, skipping public release" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::add-mask::$token"
+          echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
+
+      - name: Check release order inside the publisher lock
+        id: order
+        if: env.CLOUDFLARE_ACCOUNT_ID != ''
+        working-directory: pkgs/id-explorer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Manual dispatch is the explicit recovery/rollback path. The live
+          # release can trail main by any number of unrelated commits.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "Manual release of $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          else
+            [[ ( "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == release ) && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            live="$(node --input-type=module -e '
+              import { readLaunchpadVersion } from "./release-census.mjs";
+              console.log(await readLaunchpadVersion());
+            ')"
+            [[ "$live" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid live Launchpad revision"; exit 1; }
+            if [[ "$live" != "$GITHUB_SHA" ]]; then
+              relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$live...$GITHUB_SHA?per_page=1" --jq '.status')"
+              case "$relation" in
+                ahead) ;;
+                behind)
+                  echo "Skipped stale candidate $GITHUB_SHA. Launchpad already serves $live." >> "$GITHUB_STEP_SUMMARY"
+                  echo "publish=false" >> "$GITHUB_OUTPUT"
+                  exit 0 ;;
+                *) echo "::error::Cannot establish release order for $live and $GITHUB_SHA"; exit 1 ;;
+              esac
+            fi
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Enable the community store and private package storage
+        id: launchpad
+        if: steps.order.outputs.publish == 'true'
+        working-directory: pkgs/id-explorer
+        env:
+          GOOGLE_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_CLIENT_ID }}
+          GOOGLE_ANDROID_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_ANDROID_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          wrangler=node_modules/.bin/wrangler
+          "$wrangler" r2 bucket info id-launchpad-releases || "$wrangler" r2 bucket create id-launchpad-releases
+          # /version and Cloudflare version metadata feed the running-revision census.
+          tag="git-$(printf '%s' "$GITHUB_SHA" | cut -c1-12)"
+          "$wrangler" deploy -c wrangler.launchpad.jsonc \
+            --tag "$tag" \
+            --message "GitHub Actions release ${GITHUB_SHA}" \
+            --var "VERSION:${GITHUB_SHA}" \
+            --var "GOOGLE_CLIENT_ID:${GOOGLE_CLIENT_ID:-disabled}" \
+            --var "GOOGLE_ANDROID_CLIENT_ID:${GOOGLE_ANDROID_CLIENT_ID:-disabled}"
+
+      - name: Verify deployed Launchpad revision and app catalog
+        if: steps.launchpad.outcome == 'success'
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          # The public revision and catalog can propagate at different times.
+          for delay in 0 2 5; do
+            if (( delay )); then sleep "$delay"; fi
+            if node release-census.mjs \
+              --candidate-sha "$GITHUB_SHA" \
+              --roster src/packaged.json \
+              --bundled-catalog built/try/player/catalog.json \
+              --version-url https://id-launchpad.developing-today.workers.dev/version \
+              --catalog-url https://id-launchpad.developing-today.workers.dev/try/player/catalog.json \
+              --fail-on-drift; then
+              exit 0
+            else
+              status=$?
+            fi
+            # Only read failures (1) and drift (3) can be transient.
+            if (( status != 1 && status != 3 )); then exit "$status"; fi
+          done
+          exit "$status"
+
+  deploy:
+    name: "deploy: release the id-explorer Worker"
+    needs: [image, apps, publish]
+    if: needs.image.outputs.cloudflare-ready == 'true' && needs.publish.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install the Worker dependencies
+        working-directory: pkgs/id-explorer
+        run: npm install --no-audit --no-fund
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: id-browser-apps
+          path: pkgs/id-explorer/built
+
+      - name: Refresh the packaged app metadata
+        working-directory: pkgs/id-explorer
+        run: python3 catalog.py --write
+
+      - name: Select the Cloudflare token
+        env:
+          CONTAINERS_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINERS_TOKEN }}
+          SHARED_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          token="${CONTAINERS_TOKEN:-$SHARED_TOKEN}"
+          echo "::add-mask::$token"
+          echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
+
+      - name: Release the Worker
+        working-directory: pkgs/id-explorer
+        run: node deploy.mjs --json
+
+  android:
+    name: "android: test and package the same offline apps for the Fleet signer"
+    needs: [candidate, apps, publish]
+    if: needs.candidate.outputs.android == 'true' && needs.publish.outputs.released == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: id-browser-apps
+          path: pkgs/id-explorer/built
+
+      - name: Verify release files and build the unsigned signing input
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
+          (cd pkgs/id-explorer && python3 catalog.py --write)
+          bash pkgs/id/android/launchpad/build-release.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: id-launchpad-android-input
+          path: pkgs/id/android/launchpad/build/release-input/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Record the handoff
+        run: |
+          echo 'The Fleet signing host will verify this successful run and publish the [signed Launchpad release](https://github.com/developing-today/code/releases/tag/id-launchpad-android). This workflow artifact is unsigned.' >> "$GITHUB_STEP_SUMMARY"

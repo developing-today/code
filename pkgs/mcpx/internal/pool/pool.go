@@ -95,6 +95,10 @@ type Instance struct {
 	// started by the pool itself (restart, exec watch, subscription
 	// monitor) has no caller to re-resolve it from.
 	cwd string
+	// owner is the per-user daemon key whose call created this instance,
+	// "" when the daemon owner created it (#21056). Session resume and the
+	// session inventory answer a per-user key only for its own instances.
+	owner string
 	// execStamp and execIdentity identify the executable actually used by
 	// this instance. Scope-rooted relative commands can differ per instance,
 	// so their exec watch cannot use one pool-wide identity.
@@ -358,6 +362,24 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.mu.Unlock()
 
 			in, err := p.startLane(ctx, legacy, rs)
+			if !legacy && alreadyAttachedRefusal(err) {
+				// A supervisor can still have the previous transport attached
+				// briefly after its pool entry was retired. That refusal is
+				// transient: retry before recording a pool-wide start failure
+				// and making the next caller trip over restart cooldown.
+				deadline := time.Now().Add(probeRedialBudget)
+				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) {
+					select {
+					case <-ctx.Done():
+					case <-time.After(probeRedialInterval):
+					}
+					if ctx.Err() != nil {
+						err = ctx.Err()
+						break
+					}
+					in, err = p.startLane(ctx, legacy, rs)
+				}
+			}
 
 			p.mu.Lock()
 			p.starting--
@@ -423,6 +445,11 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			return nil, err
 		}
 	}
+}
+
+func alreadyAttachedRefusal(err error) bool {
+	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
+		strings.Contains(err.Error(), "already attached")
 }
 
 // followLegacy reports whether this acquisition should get a legacy-only
@@ -562,6 +589,36 @@ func (p *Pool) ReleaseKey(key string) int {
 	p.forgetUpstreamSession(in)
 	_ = in.Client.Close()
 	return 1
+}
+
+// ResumeKey renews the idle lifetime of an existing live instance without
+// acquiring a holder or spawning a replacement (#1931). The next ordinary
+// call acquires normally, including the exclusive-sharing wait. Retiring and
+// dead instances cannot be resumed.
+func (p *Pool) ResumeKey(key string) int { return p.ResumeKeyFor(key, "") }
+
+// ResumeKeyFor is ResumeKey limited to the instances a per-user daemon key
+// created (#21056). An empty owner is the daemon owner, who may resume any
+// instance; a key never renews another key's instance or the owner's.
+func (p *Pool) ResumeKeyFor(key, owner string) int {
+	if key == "" {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	now := time.Now()
+	// Both modern and legacy lanes can serve the same scope key.
+	for _, in := range p.instances {
+		if owner != "" && in.owner != owner {
+			continue
+		}
+		if in.key == key && !in.retiring && in.Client.Alive() {
+			in.lastUsed = now
+			n++
+		}
+	}
+	return n
 }
 
 // KillKey ends the instance serving a key even when it is in use (#1931).
@@ -856,6 +913,7 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 		key:          rs.Key,
 		root:         rs.Root,
 		cwd:          rs.Cwd,
+		owner:        rs.Owner,
 		execStamp:    execStamp,
 		execIdentity: execIdentity,
 		trace:        newTraceID("srv"),
@@ -1772,6 +1830,9 @@ func (p *Pool) callOnce(ctx context.Context, rs config.ResolvedScope, tool strin
 	catalogue := p.tools
 	p.schemaMu.RUnlock()
 	lease.Client().SeedToolExec(catalogue)
+	// Schema validators are client-local too; the serving connection may be
+	// a different lease from the one that refreshed this catalogue.
+	lease.Client().SeedToolSchemas(catalogue)
 
 	cctx, finish := p.upstream(ctx, sessionKey, lease)
 	started := time.Now()
@@ -1878,11 +1939,14 @@ func keyPIDAliveProbed(key string, probe func(int) error) bool {
 
 // InstanceStatus is a diagnostic snapshot.
 type InstanceStatus struct {
-	ID        string `json:"id"`
-	PID       int    `json:"pid,omitempty"`
-	Holders   int    `json:"holders"`
-	Key       string `json:"key,omitempty"`
-	Root      string `json:"root,omitempty"`
+	ID      string `json:"id"`
+	PID     int    `json:"pid,omitempty"`
+	Holders int    `json:"holders"`
+	Key     string `json:"key,omitempty"`
+	Root    string `json:"root,omitempty"`
+	// Owner is the per-user daemon key that created the instance, omitted
+	// for one the daemon owner created (#21056).
+	Owner     string `json:"owner,omitempty"`
 	Calls     int64  `json:"calls"`
 	UptimeSec int    `json:"uptimeSec"`
 	IdleSec   int    `json:"idleSec"`
@@ -1928,6 +1992,7 @@ func (p *Pool) Status() Status {
 			Holders:   in.holders,
 			Key:       in.key,
 			Root:      in.root,
+			Owner:     in.owner,
 			Calls:     in.calls.Load(),
 			UptimeSec: int(now.Sub(in.startedAt).Seconds()),
 			IdleSec:   int(now.Sub(in.lastUsed).Seconds()),
@@ -2104,10 +2169,30 @@ func (p *Pool) Restart(ctx context.Context, lazy bool) RestartResult {
 				// the supervisor and surfaces the real failure. A
 				// live supervisor's refusal stays a failure: spawning
 				// another supervisor would be wrong.
+				//
+				// That non-refusal error is often the restarted child
+				// failing at once, on a transport this lane has just
+				// closed; the close is a detach the supervisor clears
+				// asynchronously, so the spawn dial's plain attach can
+				// race it and be refused "already attached", which
+				// would replace the child's stderr in the report
+				// (#18294). Retry that refusal within the same bounded
+				// budget as the restart dial above.
 				p.mu.Lock()
 				p.starting++
 				p.mu.Unlock()
 				in, err = p.startLaneMode(ctx, false, rs, dialSpawn)
+				deadline := time.Now().Add(2 * time.Second)
+				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) && ctx.Err() == nil {
+					select {
+					case <-ctx.Done():
+					case <-time.After(50 * time.Millisecond):
+					}
+					if ctx.Err() != nil {
+						break
+					}
+					in, err = p.startLaneMode(ctx, false, rs, dialSpawn)
+				}
 				p.mu.Lock()
 				p.starting--
 				p.mu.Unlock()

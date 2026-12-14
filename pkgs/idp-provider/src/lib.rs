@@ -30,13 +30,14 @@
 //! repo or any config file, and there is no provider-local key
 //! generation, ever.
 //!
-//! The account session + pending-claim approval surface
-//! (#16655) hangs off `/account/pending`: completing a door login
-//! with an active identity establishes a short-lived,
-//! account-bound session (cookie scoped to `/account`), from
-//! which the holder lists pending claims against their account
-//! and approves or rejects them; the surface and session
-//! establishment are rate-limited per account / per identity.
+//! The account session surface includes `/account/links` (#13415),
+//! which lists the account's active doors, pending claims, and
+//! retained unlinked identity rows, and `/account/pending` (#16655),
+//! which lets the holder approve or reject pending claims. Completing
+//! a door login with an active identity establishes the short-lived,
+//! account-bound session (cookie scoped to `/account`) required for
+//! both; the surface and session establishment are rate-limited per
+//! account / per identity.
 //!
 //! The passkey store + WebAuthn ceremony core (#16731, slice 1
 //! of #13973) lives in `passkeys`: credentials stored against the
@@ -66,18 +67,82 @@
 
 pub mod account;
 pub mod audit;
+pub mod authorization_details;
+pub mod avro_lint;
+pub mod binary_heap_queue;pub mod buffercache_lint;
+
+pub mod cargo_manifest_lint;
+pub mod conditional;
+pub mod configmap_lint;
+pub mod craq;
+pub mod cronjob_lint;
+pub mod csv_rfc4180;
+pub mod daemonset_lint;
+pub mod deprecation;
 pub mod doors;
-pub mod factors;
+pub mod dra_claims;
+pub mod endpoint_routing;
+pub mod ephemeral_rbac_lint;pub mod etp_local_lint;
+
+pub mod factors;pub mod ffdhe_lint;
+
 pub mod flow;
+pub mod heap_queue;
+pub mod histogram_rule_lint;
+pub mod hpack_policy;
 pub mod identities;
+pub mod ijson_lint;
+pub mod ixdtf;
+pub mod json_patch;
+pub mod jwks_verify;
+pub mod jws_b64;pub mod k8s_job_lint;
+
+pub mod logql_lint;
 pub mod merge;
+pub mod nd_validator;
+pub mod negotiation_audit;
+pub mod openmetrics;
+pub mod otel_batch;pub mod otel_batch_lint;
+
+pub mod owner_ref_lint;pub mod otel_filter_lint;
+
 pub mod passkeys;
+pub mod paxos_faults;
+pub mod pg_migration_lint;pub mod pg_stat_wal_lint;
+
+pub mod prepared_xacts;
+pub mod prom_lint;
+pub mod proto_lint;
+pub mod pushgateway;
+pub mod quic_v2;
+pub mod quota_limitrange;
+pub mod rack_tlp;
 pub mod ratelimit;
-pub mod registry;
+pub mod registry;pub mod rollout_lint;pub mod rustdoc_gate_lint;
+
+
+pub mod revocation_policy;pub mod redirect_policy_lint;
+
+pub mod rfc7523;
+pub mod rfc8693;
+pub mod rfc8701;
+pub mod rfc9205;
+pub mod rfc9207;
+pub mod rfc9221;
+pub mod sack_scoreboard;
 pub mod saml;
+pub mod security_txt_lint;
 pub mod session;
 pub mod signing;
+pub mod stepup;
+pub mod storageclass_lint;
+pub mod traffic_distribution;pub mod time_source_lint;pub mod tls_fallback_lint;
+
+
 pub mod upstream;
+pub mod uri_template_policy;
+pub mod vap_lint;
+pub mod vecdeque_ring;
 pub mod verify;
 
 use audit::AuditLog;
@@ -386,9 +451,12 @@ pub fn build_app_with_saml_metadata(
             "/saml/sso",
             get(saml::sso::get_sso).post(saml::sso::post_sso),
         )
+        .route("/saml/door/{name}/start", get(doors::saml_door_start))
         .route("/door/{name}/start", get(doors::door_start))
         .route("/door/{name}/callback", get(doors::door_callback))
         .route("/account/pending", get(account::pending_list))
+        .route("/account/links", get(account::links_list))
+        .route("/account", get(account::account_page))
         .route(
             "/account/pending/approve",
             axum::routing::post(account::pending_approve),
@@ -455,6 +523,15 @@ pub fn build_app_with_saml_metadata(
         .route(
             "/account/profile/repoint",
             axum::routing::post(merge::profile_repoint),
+        )
+        .route("/account/factors", get(factors::factors_get))
+        .route(
+            "/account/factors/set",
+            axum::routing::post(factors::factors_set),
+        )
+        .route(
+            "/account/factors/clear",
+            axum::routing::post(factors::factors_clear),
         )
         .route(
             "/factor/passkey/begin",

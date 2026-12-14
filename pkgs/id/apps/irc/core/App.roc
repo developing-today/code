@@ -3,7 +3,7 @@ import lib.RocJson
 import lib.Ui
 import layout.Layout
 
-## Multi-channel IRC / ID Chat.
+## Multi-channel Chat.
 ##
 ## Features:
 ## - Multi-channel rooms with topics, presence rosters, and unread counters.
@@ -69,7 +69,7 @@ App := {}.{
 init : U64 -> Model
 init = |_seed| {
     channels: [
-        { name: "#lobby", topic: "Welcome to ID IRC", unread: 0, members: ["guest"] },
+        { name: "#lobby", topic: "Welcome to Chat", unread: 0, members: ["guest"] },
         { name: "#general", topic: "General discussion", unread: 0, members: [] },
     ],
     active_channel: "#lobby",
@@ -79,7 +79,7 @@ init = |_seed| {
     last_participant: 0,
     last_payload: "",
     outcome: "init",
-    stdio_reply: "READY irc channel=#lobby nick=guest",
+    stdio_reply: "READY Chat channel=#lobby nick=guest",
 }
 
 stdio_init : U64 -> Model
@@ -136,6 +136,8 @@ apply_json_cmd = |model, doc| {
     } else if text != "" {
         if Str.starts_with(text, "/") {
             apply_line_cmd(model, text)
+        } else if verb == "reply" and !known_message(model, target) {
+            { ..model, outcome: "reply-target-missing" }
         } else {
             m1 = ensure_channel(model, chan, author)
             append_msg(m1, chan, author, text, "say", verb, target)
@@ -232,6 +234,8 @@ apply_line_cmd = |model, raw_line| {
             sp = split_first_word(rest)
             if sp.first == "" or sp.rest == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage /reply <target_id> <text>" }
+            } else if !known_message(model, sp.first) {
+                { ..model, outcome: "reply-target-missing", stdio_reply: "ERR: reply_target_not_found" }
             } else {
                 m1 = append_msg(model, model.active_channel, model.nick, sp.rest, "say", "reply", sp.first)
                 { ..m1, outcome: "replied", stdio_reply: "REPLY ${model.active_channel} ->${sp.first} ${sp.rest}" }
@@ -279,6 +283,9 @@ clear_unread = |model, chan_name| {
     chans = List.map(model.channels, |c| if c.name == chan_name { { ..c, unread: 0 } } else { c })
     { ..model, channels: chans }
 }
+
+known_message : Model, Str -> Bool
+known_message = |model, id| id != "" and List.any(model.messages, |m| m.id == id)
 
 append_msg : Model, Str, Str, Str, Str, Str, Str -> Model
 append_msg = |model, chan, author, text, kind, verb, target| {
@@ -355,16 +362,16 @@ layout = |model, width, _height| {
     ])
 
     body = match bp {
-        SM => Ui.section("IRC Compact", [chat_panel, sidebar_node])
+        SM => Ui.section("Chat", [chat_panel, sidebar_node])
         _ => Ui.split("h", [25, 75], [sidebar_node, chat_panel])
     }
     status = Ui.status_bar_text(
-        "irc",
+        "Chat",
         "nick=${model.nick} channel=${model.active_channel} msgs=${U64.to_str(List.len(model.messages))} panes=${U64.to_str(List.len(slots))} bp=${bp_str}",
     )
     doc = Ui.doc(
-        "IRC Chat",
-        Ui.document([Ui.page("IRC Chat", [body, status])]),
+        "Chat",
+        Ui.document([Ui.page("Chat", [body, status])]),
         [Ui.action("send", "send_chat", "Send"), Ui.action("list", "list_channels", "Channels")],
     )
     Ui.render_json(doc)
@@ -431,7 +438,7 @@ restore = |text| match RocJson.decode(text) {
                 last_participant: u64_field(doc, "lp"),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
-                stdio_reply: "READY irc",
+                stdio_reply: "READY Chat",
             }
         }
 }
@@ -566,4 +573,32 @@ expect {
     m1 = update(m0, 1, "/me waves")
     restored = restore(snapshot(m1))
     restored.nick == "alice" and List.len(restored.messages) == 1 and restore("bad").events == 0
+}
+
+expect {
+    start = stdio_init(0)
+    posted = stdio_update(start, "/say original")
+    missing_line = stdio_update(posted, "/reply msg-99 dangling")
+    missing_world = update(posted, 1, "{\"channel\":\"#imaginary\",\"text\":\"dangling\",\"link\":{\"verb\":\"reply\",\"target\":\"msg-99\"}}")
+    replied = stdio_update(missing_line, "/reply msg-1 line response")
+    resumed = restore(snapshot(replied))
+    world_replied = update(resumed, 1, "{\"channel\":\"#general\",\"text\":\"world response\",\"link\":{\"verb\":\"reply\",\"target\":\"msg-1\"}}")
+    line_link_ok = match List.last(resumed.messages) {
+        Ok(msg) => msg.text == "line response" and msg.link_verb == "reply" and msg.link_target == "msg-1"
+        Err(_) => Bool.False
+    }
+    world_link_ok = match List.last(world_replied.messages) {
+        Ok(msg) =>
+            msg.channel == "#general" and msg.text == "world response"
+            and msg.link_verb == "reply" and msg.link_target == "msg-1"
+        Err(_) => Bool.False
+    }
+    stdio_view(missing_line) == "ERR: reply_target_not_found"
+    and missing_line.messages == posted.messages
+    and missing_world.outcome == "reply-target-missing"
+    and missing_world.messages == posted.messages and missing_world.channels == posted.channels
+    and stdio_view(replied) == "REPLY #lobby ->msg-1 line response"
+    and resumed.messages == replied.messages
+    and List.len(world_replied.messages) == 3
+    and line_link_ok and world_link_ok
 }

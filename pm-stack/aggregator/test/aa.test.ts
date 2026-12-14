@@ -27,10 +27,32 @@ import {
   testRunsFromSheetRows,
   type AaRawPayload,
 } from "../src/aa.ts";
+import { toggleCompareSelection } from "../src/assets/aa-explorer-computations.js";
 import { PAGES } from "../src/pages.ts";
 import { renderAa } from "../src/render.ts";
 import { FIXTURE_AA, fixtureSource } from "../src/sources/fixtures.ts";
+import { aaCollectionOutcome, aaLastGoodFallback } from "../scripts/collect-fleet-feed.ts";
 import type { AaCaiRow, AaPrice, AaRanking, AaSection, AaTestRun, Provenance, ProvenanceDetail } from "../src/model.ts";
+
+describe("AA collector stale outcome (#24722)", () => {
+  test("keeps last-good payload, marks stale, and sanitizes the failed refresh reason", () => {
+    const fallback = aaLastGoodFallback(FIXTURE_AA, "Turso refresh failed token=secret-value", "2026-12-12T12:00:00Z");
+    expect(fallback).toEqual({
+      ...FIXTURE_AA,
+      stale: true,
+      staleReason: "Turso refresh failed token=[redacted]",
+    });
+    expect(aaCollectionOutcome(fallback)).toEqual({ status: "error", error: "Turso refresh failed token=[redacted]" });
+  });
+
+  test("fresh and absent sections keep their collection outcomes", () => {
+    expect(aaCollectionOutcome(FIXTURE_AA)).toEqual({ status: "ok" });
+    expect(aaCollectionOutcome(aaLastGoodFallback(null, "refresh failed", "2026-12-12T12:00:00Z"))).toEqual({
+      status: "error",
+      error: "refresh failed",
+    });
+  });
+});
 
 const PROV: Provenance = {
   board: "x",
@@ -746,6 +768,36 @@ describe("Coding Agent Index points (Coding agents perspective)", () => {
     expect(luna.rate?.bands.map((b) => b.window).sort()).toEqual(["offpeak", "peak"]);
     expect(luna.rate?.bands.find((b) => b.window === "offpeak")?.input).toBe(0.7);
   });
+
+  test("catalog price matching never borrows a rate from another provider or checkpoint", () => {
+    const prices: AaPrice[] = [
+      {
+        modelName: "unrelated-provider/gpt-6-luna",
+        inputPer1M: 0.01,
+        outputPer1M: 0.02,
+        cacheReadPer1M: null,
+        cacheWritePer1M: null,
+        contextMinTokens: null,
+        contextMaxTokens: null,
+        windowKind: "flat",
+      },
+      {
+        modelName: "openai/gpt-6-luna-high",
+        inputPer1M: 0.03,
+        outputPer1M: 0.04,
+        cacheReadPer1M: null,
+        cacheWritePer1M: null,
+        contextMinTokens: null,
+        contextMaxTokens: null,
+        windowKind: "flat",
+      },
+    ];
+    const catalog = aaCatalogFromConfig(CONFIG_SNIPPET, { configs: [], rankings: [] }, prices)!;
+    const luna = catalog.find((entry) => entry.id === "openai/gpt-6-luna")!;
+
+    // Oracle: a matching normalized model part is insufficient; provider and checkpoint identity must match.
+    expect(luna.rate).toBeNull();
+  });
 });
 
 describe("price overlay re-derivation (#8211)", () => {
@@ -866,6 +918,12 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain('data-recpreset="fast"');
     expect(html).toContain("function tuneBlock(band)"); // per-band tuning (#1400)
     expect(html).toContain("S.recBand");
+    expect(html).toContain("data-band-split");
+    expect(html).toContain("data-band-merge");
+    expect(html).toContain("Use even widths");
+    expect(html).toContain("xpl-band-topology-status");
+    expect(html).toContain("bandFractions: S.bandFractions"); // custom boundaries round-trip in saved setups
+    expect(html).toContain("st.bandFractions === undefined ? null"); // older setups restore uniform bands
     expect(html).toContain('id="xpl-bandgroups"'); // band comparisons
     expect(html).toContain('id="xf-bandscale"');
     expect(html).toContain('bandGroup("Fastest within each score band"');
@@ -876,7 +934,15 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain('g5, "time", "Time / task (lower is faster)"');
     expect(html).toContain("g6Lanes.push"); // group 6 charts reuse the table's same qualifying choices
     expect(html).toContain('data-pj="inputTokens"'); // task-assumptions projection
+    expect(html).toContain('data-pj="throughputFactor" min="0.5" max="2" step="0.1" value="1"');
+    expect(html).toContain('data-pj="latencyFactor" min="0.5" max="2" step="0.1" value="1"');
+    expect(html).toContain('id="pj-throughput-factor-val">1×</span>');
+    expect(html).toContain('id="pj-latency-factor-val">1×</span>');
+    expect(html).toContain("measured throughput × throughput factor");
     expect(html).toContain('data-pjpreset="repo"');
+    expect(html).toContain("refreshSelectedCatalogDetail();"); // assumption and preset handlers redraw the selected detail card
+    expect(html).toContain('S.xp === "plan"'); // browser recommendation path ignores prices in Plan perspective
+    expect(html).toContain("fastestPercentileThreshold(timedAll, q)"); // fastest targets use faster-is-better thresholds
     expect(html).toContain("Proj. $/task");
     expect(html).toContain('id="xf-ineq-mode"'); // inequality filters with Pareto gaps
     expect(html).toContain('id="xf-ineq-conds"');
@@ -885,6 +951,18 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain('id="xf-dl-csv"');
     expect(html).toContain("8152e746"); // batch provenance
     expect(html).toContain("/api/aa.json");
+  });
+
+  test("Site 2 renders an empty six-model comparison tray and catalog controls", () => {
+    const html = renderAa(FIXTURE_AA, PROV);
+    expect(html).toContain('id="xpl-compare-tray"');
+    expect(html).toContain("Compare up to six catalog models side by side");
+    expect(html).toContain("data-compare-model");
+    expect(html).toContain("data-compare-remove");
+    expect(html).toContain("aria-pressed=");
+    expect(html).toContain("The tray is full; remove a model to add another");
+    expect(html).toContain("Add to compare");
+    expect(html).toContain("Side-by-side model comparison, in selected order");
   });
 
   test("null and absent sections render honest banners, no tables", () => {
@@ -928,6 +1006,42 @@ describe("aa-explorer manifest + render", () => {
   });
 });
 
+describe("Site 2 compare-tray selection model", () => {
+  test("generated toggle traces match an ordered reference model and never exceed six distinct catalog keys", () => {
+    const referenceToggle = (selected: string[], id: string, limit: number): string[] => {
+      const index = selected.indexOf(id);
+      if (index >= 0) return selected.filter((candidate) => candidate !== id);
+      return selected.length < limit ? [...selected, id] : selected;
+    };
+    let seed = 0x53495432;
+    const draw = (limit: number) => {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      return Math.floor((seed / 2 ** 32) * limit);
+    };
+    const ids = Array.from({ length: 9 }, (_, index) => `provider/model-${index}`);
+    let observed: string[] = [];
+    let expected: string[] = [];
+
+    for (let step = 0; step < 1_000; step++) {
+      const id = ids[draw(ids.length)];
+      observed = toggleCompareSelection(observed, id, 6);
+      expected = referenceToggle(expected, id, 6);
+      expect(observed).toEqual(expected);
+      expect(observed.length).toBeLessThanOrEqual(6);
+      expect(new Set(observed).size).toBe(observed.length);
+    }
+
+    expect(toggleCompareSelection(["a", "a", "b", "c", "d", "e", "f", "g"], "h", 6)).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+    ]);
+  });
+});
+
 let proc: Subprocess<"ignore", "pipe", "inherit"> | null = null;
 let port = 0;
 const tmp = mkdtempSync(join(tmpdir(), "agg-aa-"));
@@ -945,6 +1059,7 @@ beforeAll(async () => {
     env: {
       ...Bun.env,
       PM_AGG_PORT: String(port),
+      PM_AGG_FRESHNESS_PORT: String(port + 1000),
       PM_AGG_SOURCE: "fixtures",
       PM_AGG_COMMENTS_FILE: commentsFile,
       PM_AGG_REGISTRY_FILE: join(tmp, "registry.json"),

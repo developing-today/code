@@ -87,6 +87,17 @@ and flipped the table above to match:
 - The shared internal vector tier check (shared tier confirmed, row-level
   filter present at the statement level, unclassified-chunk caveat recorded).
 
-Open follow-up (not part of #13583 acceptance): production enforcement of the
-cached-derivative serving rule beyond the staged-items filter, and scoping the
-fix for unclassified chunks sharing the tier representative in vector shards.
+## Follow-ups after #13583 acceptance
+
+The production cached-derivative serving boundary was added by
+[#20051](https://github.com/developing-today/code/pull/20051), closing
+[#20040](https://github.com/developing-today/code/issues/20040) and its
+authenticated staged-summary slice
+[#20044](https://github.com/developing-today/code/issues/20044). The route
+derives visibility from the authenticated grant and context before returning
+summary text, count, or digest.
+
+The unclassified vector-chunk follow-up was resolved by
+[#20061](https://github.com/developing-today/code/pull/20061), closing
+[#20041](https://github.com/developing-today/code/issues/20041). Promotion now
+fails closed to `secret-bearing` when per-chunk classification is absent.

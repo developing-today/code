@@ -42,6 +42,64 @@ fn strip_query_id(got: &mut Json) -> String {
     id
 }
 
+/// The Python oracle predates the query-as-data design (#18607,
+/// section 6.3): every Rust envelope also carries the additive
+/// `versions` short form, which the recorded Python envelopes cannot
+/// contain. Additive keys are invisible to readers, so the parity
+/// diff ignores it, as `atlas-core`'s parity test does.
+fn strip_versions(got: &mut Json) {
+    got.as_object_mut()
+        .expect("envelope is an object")
+        .remove("versions");
+}
+
+/// The Python oracle records per-hit `sensitivity` labels in the legacy
+/// ladder spellings (`shareable`, `personal`, ...). Since #19274 the CLI
+/// emits the canonical rung names (#13506), so the parity diff maps the
+/// recorded labels onto their canonical names. Unknown labels stay as
+/// recorded, as the CLI keeps them.
+fn canonical_label(label: &str) -> Option<&'static str> {
+    atlas_core::filters::Sensitivity::from_published_name(label).map(|rung| rung.canonical_name())
+}
+
+fn canonical_sensitivity(want: &Json) -> Json {
+    match want {
+        Json::Object(map) => Json::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let value = match (key.as_str(), value) {
+                        ("sensitivity", Json::String(label)) => canonical_label(label)
+                            .map_or_else(|| value.clone(), |name| Json::String(name.to_owned())),
+                        _ => canonical_sensitivity(value),
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        Json::Array(items) => Json::Array(items.iter().map(canonical_sensitivity).collect()),
+        other => other.clone(),
+    }
+}
+
+/// The text form's session line (title · client · created · kind ·
+/// topics · sensitivity, indented under a search hit, flush left in
+/// get-chunk) ends in ` · <sensitivity>`; map a recorded legacy label
+/// there the same way.
+fn canonical_text_golden(golden: &str) -> String {
+    let mut out: Vec<String> = golden
+        .lines()
+        .map(|line| match line.rsplit_once(" · ") {
+            Some((head, label)) if line.matches(" · ").count() >= 5 => canonical_label(label)
+                .map_or_else(|| line.to_owned(), |name| format!("{head} · {name}")),
+            _ => line.to_owned(),
+        })
+        .collect();
+    if golden.ends_with('\n') {
+        out.push(String::new());
+    }
+    out.join("\n")
+}
+
 fn fixture_spec() -> Json {
     let p = fixtures_dir().join("fixture_spec.json");
     serde_json::from_str(&std::fs::read_to_string(p).expect("read spec")).expect("parse spec")
@@ -170,12 +228,14 @@ fn cli_search_envelopes_match_python() {
         let mut got: Json = serde_json::from_slice(&out.stdout)
             .unwrap_or_else(|e| panic!("case {name}: stdout not JSON: {e}"));
         strip_query_id(&mut got);
+        strip_versions(&mut got);
+        let want = canonical_sensitivity(&case["envelope"]);
         assert_eq!(
             got,
-            case["envelope"],
+            want,
             "case {name} envelope mismatch\ncli: {}\npython: {}",
             serde_json::to_string_pretty(&got).unwrap(),
-            serde_json::to_string_pretty(&case["envelope"]).unwrap(),
+            serde_json::to_string_pretty(&want).unwrap(),
         );
     }
 }
@@ -328,7 +388,12 @@ fn cli_get_chunk_matches_python() {
             String::from_utf8_lossy(&out.stderr)
         );
         let got: Json = serde_json::from_slice(&out.stdout).expect("stdout JSON");
-        assert_eq!(got, case["envelope"], "case {}", case["name"]);
+        assert_eq!(
+            got,
+            canonical_sensitivity(&case["envelope"]),
+            "case {}",
+            case["name"]
+        );
     }
 }
 
@@ -420,7 +485,11 @@ fn cli_text_goldens_match_python() {
         if stdout.ends_with('\n') {
             kept.push('\n');
         }
-        assert_eq!(kept, golden, "golden {file} mismatch");
+        assert_eq!(
+            kept,
+            canonical_text_golden(&golden),
+            "golden {file} mismatch"
+        );
     }
 }
 
@@ -538,6 +607,7 @@ fn cli_shard_fanout_matches_python_vector_results() {
         );
         let mut got: Json = serde_json::from_slice(&out.stdout).expect("stdout JSON");
         strip_query_id(&mut got);
+        strip_versions(&mut got);
         let notes = got
             .as_object_mut()
             .unwrap()
@@ -547,7 +617,7 @@ fn cli_shard_fanout_matches_python_vector_results() {
             notes.to_string().contains("shard fan-out"),
             "case {name}: missing fan-out note in {notes}"
         );
-        let mut want = case["envelope"].clone();
+        let mut want = canonical_sensitivity(&case["envelope"]);
         want.as_object_mut().unwrap().remove("notes");
         assert_eq!(
             got,

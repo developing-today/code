@@ -80,6 +80,7 @@ mod chat;
 mod claims;
 mod compaction;
 mod documents;
+mod first_receipts;
 mod ingest;
 pub mod range;
 mod resolve;
@@ -95,6 +96,7 @@ mod persistence_tests;
 pub use author_events::{AuthorEvent, CandidateQuery, Candidates};
 pub use backend::{EventStoreStorage, TenantBackend};
 pub use compaction::CompactionPolicy;
+pub use first_receipts::FirstReceipts;
 use id_core::waiting::{AuthorKey, WaitRefusal, WaitingLimits, WaitingPool};
 
 /// Maximum number of group rosters retained by the per-generation memo.
@@ -352,6 +354,17 @@ const TAG_FOLD: TableDefinition<'static, &'static [u8], &'static [u8]> =
 /// first compaction, so no format change is needed.
 const COMPACTED: TableDefinition<'static, &'static [u8], &'static [u8]> =
     TableDefinition::new("compacted");
+
+/// The first durable receipt time of each event, by event ID (#7612
+/// slice 2): the `now_ms` of the ingest that first stored, held, or
+/// forked on the event, as eight big-endian bytes. Written only from the
+/// ingest path, in the deciding transaction, and only when no row exists
+/// yet, so duplicates and replays never move it. A store created before
+/// the table existed gains rows only for events ingested afterwards; its
+/// older events are the legacy cohort and have no row, so no format
+/// change is needed.
+const FIRST_RECEIPTS: TableDefinition<'static, &'static [u8], &'static [u8]> =
+    TableDefinition::new("first_receipts");
 
 /// Bytes in a position key: the author, then the sequence number.
 const POSITION_LEN: usize = 40;
@@ -735,6 +748,7 @@ impl EventStore<Database> {
             txn.open_table(BLOCKS)?;
             txn.open_table(WRITER_SET_BODIES)?;
             txn.open_table(DEVICE_OPS)?;
+            txn.open_table(FIRST_RECEIPTS)?;
             let recovery = Self::recover_device_ops(&txn)?;
             txn.commit()?;
             recovery
@@ -1883,6 +1897,7 @@ fn initialize(db: &Database) -> Result<(), StoreError> {
     txn.open_table(BODIES)?;
     txn.open_table(TAG_FOLD)?;
     txn.open_table(COMPACTED)?;
+    txn.open_table(FIRST_RECEIPTS)?;
     txn.open_table(BLOCKS)?;
     let mut meta = txn.open_table(META)?;
     meta.insert(FORMAT_KEY, FORMAT)?;

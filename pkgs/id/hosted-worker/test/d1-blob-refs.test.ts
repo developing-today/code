@@ -11,7 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import type { D1Binding, D1BoundStatement } from "../src/d1-bridge-store.ts";
-import { type BlobRef, D1BlobRefStore, reconcileServingIndex } from "../src/d1-blob-refs.ts";
+import { type BlobRef, D1BlobRefStore, reconcileServingIndex, rehomeBlobRefs } from "../src/d1-blob-refs.ts";
 
 function fakeD1Binding(): D1Binding {
   const db = new DatabaseSync(":memory:");
@@ -130,4 +130,38 @@ test("reconcile of matching sets is empty, and an empty record drops the whole i
   const rows = [ref(H1), ref(H2)];
   assert.deepEqual(reconcileServingIndex(rows, rows), { add: [], drop: [], fix: [] });
   assert.deepEqual(reconcileServingIndex([], rows), { add: [], drop: [H1, H2], fix: [] });
+});
+
+// #15538 rehome: a DO-resident tenant's serving-index rows are copied
+// into its D1 record exactly, so the blob access rule is unchanged
+// after the record becomes authoritative.
+test("rehome copies the serving index into the D1 record and verifies it", async () => {
+  const record = await store();
+  const index = [ref(H1, 3), ref(H2, 7), ref(H3, 11)];
+  // One reference already reached D1 through a bound UserDO's write.
+  await record.record(ref(H2, 7));
+  assert.deepEqual(await rehomeBlobRefs(index, record), { recorded: 2, present: 1 });
+  assert.deepEqual(await record.list(), index);
+  assert.deepEqual(reconcileServingIndex(await record.list(), index), { add: [], drop: [], fix: [] });
+  // A second run writes nothing.
+  assert.deepEqual(await rehomeBlobRefs(index, record), { recorded: 0, present: 3 });
+});
+
+test("rehome refuses a conflicting record row before writing anything", async () => {
+  const record = await store();
+  await record.record(ref(H2, 7, "binding-b"));
+  await assert.rejects(() => rehomeBlobRefs([ref(H1), ref(H2, 7)], record), /different size or owner/);
+  assert.deepEqual(
+    (await record.list()).map((r) => r.hash),
+    [H2],
+    "nothing was copied",
+  );
+  await assert.rejects(() => rehomeBlobRefs([{ ...ref(H1), hash: "not-a-hash" }], record), /malformed blob reference/);
+});
+
+test("rehome leaves record rows the index lacks for reconcile to add", async () => {
+  const record = await store();
+  await record.record(ref(H3, 4));
+  assert.deepEqual(await rehomeBlobRefs([ref(H1)], record), { recorded: 1, present: 0 });
+  assert.deepEqual(reconcileServingIndex(await record.list(), [ref(H1)]).add, [ref(H3, 4)]);
 });

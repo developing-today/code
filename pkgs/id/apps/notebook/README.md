@@ -3,6 +3,7 @@
 Multi-platform reactive notebook supporting Jupyter `.ipynb` v4 and Roclet topological DAG execution in pure Roc.
 
 ## Features
+
 - Markdown and code cells with explicit `deps` and automatic variable dependency detection.
 - Roclet mode executes code cells in topological Kahn DAG order regardless of document position; `ipynb` mode executes in document order.
 - Monotonic `execution_count` (`1`, `2`, ...) and structured cycle detection (`cycle_detected`, `cycle_nodes`).
@@ -10,6 +11,7 @@ Multi-platform reactive notebook supporting Jupyter `.ipynb` v4 and Roclet topol
 - Exports to `.ipynb` (nbformat 4 JSON), `.html` (`<!doctype html>...`), and `.roc` (`app [main]...`), plus `import_ipynb <json>`.
 
 ## Commands
+
 - `mode <roclet|ipynb>`
 - `add_md <id> <source>`
 - `add_code <id> <source>`
@@ -21,6 +23,7 @@ Multi-platform reactive notebook supporting Jupyter `.ipynb` v4 and Roclet topol
 - `quit`
 
 ## Build & Test
+
 ```bash
 roc test core/main.roc
 bash program/build.sh

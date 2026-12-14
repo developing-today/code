@@ -26,7 +26,7 @@ use crate::frames::{self, FrameError};
 use crate::keys::{Action, Key, Keys, ROOM_PREFIX};
 use crate::present::{self, Panels};
 use crate::render::{self, Focus};
-use crate::session::{Session, SessionError};
+use crate::session::{Session, SessionError, Update};
 
 /// Shown in the input line's title while the shell redials.
 pub const RECONNECTING: &str = "reconnecting";
@@ -61,7 +61,9 @@ pub struct App {
     session: Session,
     keys: Keys,
     capability: String,
+    module: Option<frames::ModuleIdentity>,
     joined: bool,
+    room_offset: usize,
 }
 
 impl App {
@@ -72,8 +74,39 @@ impl App {
             session: Session::new(),
             keys: Keys::new(capability),
             capability: capability.to_owned(),
+            module: None,
             joined: false,
+            room_offset: 0,
         }
+    }
+
+    /// A session loop whose every join is bound to `module`, the
+    /// program identity the caller verified. A host with an active
+    /// module admits only joins that name it (#19253).
+    #[must_use]
+    pub fn with_module_identity(capability: &str, module: frames::ModuleIdentity) -> Self {
+        Self {
+            module: Some(module),
+            ..Self::new(capability)
+        }
+    }
+
+    /// Bind the next joins to `module`, or to none. The binary sets
+    /// this from the release preflight before each connection's join.
+    pub fn set_module_identity(&mut self, module: Option<frames::ModuleIdentity>) {
+        self.module = module;
+    }
+
+    /// The capability every join and query presents.
+    #[must_use]
+    pub fn capability(&self) -> &str {
+        &self.capability
+    }
+
+    /// The module identity the next join names, if any.
+    #[must_use]
+    pub const fn module_identity(&self) -> Option<&frames::ModuleIdentity> {
+        self.module.as_ref()
     }
 
     /// The folded session.
@@ -96,14 +129,17 @@ impl App {
     ///
     /// The [`FrameError`] of a capability or token the contract refuses.
     pub fn join_frame(&self) -> Result<Value, FrameError> {
-        if self.joined {
-            frames::join(
-                &self.capability,
+        let (after, resume_token) = if self.joined && !self.session.diverged() {
+            (
                 Some(self.session.last_sequence()),
                 self.session.resume_token(),
             )
         } else {
-            frames::join(&self.capability, None, None)
+            (None, None)
+        };
+        match &self.module {
+            Some(module) => frames::join_verified(&self.capability, after, resume_token, module),
+            None => frames::join(&self.capability, after, resume_token),
         }
     }
 
@@ -129,7 +165,17 @@ impl App {
     pub fn handle(&mut self, input: Input) -> Option<Step> {
         match input {
             Input::Host(frame) => match self.session.apply(&frame) {
-                Ok(_) => {
+                Ok(update) => {
+                    if matches!(update, Update::Records | Update::Snapshot) {
+                        self.room_offset = 0;
+                    }
+                    if self.session.diverged() {
+                        self.keys.prompt.status = Some(RECONNECTING.to_owned());
+                        return Some(Step::Reconnect);
+                    }
+                    if update == Update::Event {
+                        self.session.trim_history();
+                    }
                     if self.keys.prompt.status.as_deref() == Some(RECONNECTING) {
                         self.keys.prompt.status = None;
                     }
@@ -145,6 +191,11 @@ impl App {
                 self.session.begin_reconnect();
                 self.keys.prompt.status = Some(RECONNECTING.to_owned());
                 Some(Step::Reconnect)
+            }
+            Input::Key(key @ (Key::Up | Key::Down | Key::Enter | Key::Right))
+                if self.keys.prompt.focus == Focus::Selector =>
+            {
+                self.browse_rooms(&key)
             }
             Input::Key(Key::Enter) if self.answering() => {
                 let line = self.keys.prompt.text.clone();
@@ -175,6 +226,27 @@ impl App {
         }
     }
 
+    fn browse_rooms(&mut self, key: &Key) -> Option<Step> {
+        match key {
+            Key::Up => self.room_offset = self.room_offset.saturating_sub(1),
+            Key::Down => {
+                let last = present::selector_lines(&self.session)
+                    .len()
+                    .saturating_sub(1);
+                self.room_offset = self.room_offset.saturating_add(1).min(last);
+            }
+            Key::Enter | Key::Right => {
+                let after = self.session.records()?["next_after"].as_str()?;
+                match frames::records(&self.capability, Some(ROOM_PREFIX), Some(after)) {
+                    Ok(frame) => return Some(Step::Send(frame)),
+                    Err(error) => self.keys.prompt.status = Some(error.to_string()),
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
     /// Whether Enter answers the form in force: the chat line has
     /// focus, a form is in force, and the typed line is an answer.
     fn answering(&self) -> bool {
@@ -197,6 +269,9 @@ impl App {
 
     /// Draw the panels and the input line.
     pub fn draw(&self, frame: &mut Frame<'_>) {
-        render::draw(frame, &self.panels(), &self.keys.prompt);
+        let mut panels = self.panels();
+        let last = panels.selector.len().saturating_sub(1);
+        panels.selector.drain(..self.room_offset.min(last));
+        render::draw(frame, &panels, &self.keys.prompt);
     }
 }

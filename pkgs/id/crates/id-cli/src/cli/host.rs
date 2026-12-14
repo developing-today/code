@@ -180,6 +180,38 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Bind a world to a jurisdiction (#3898), such as `eu`. The binding
+    /// is permanent: repeating it changes nothing, and another label is
+    /// refused. Reaches the host file as `pin` does.
+    Jurisdiction {
+        /// The data root.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The jurisdiction label: lowercase ASCII letters, digits or
+        /// hyphens.
+        jurisdiction: String,
+        /// Print the world's settings as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Bind a region of a coordinator world to a shard world (#3898). The
+    /// shard must be another world with the same jurisdiction. The binding
+    /// is permanent: repeating it changes nothing, and another shard for
+    /// the same region is refused. Reaches the host file as `pin` does.
+    Region {
+        /// The data root.
+        root: PathBuf,
+        /// The coordinator world.
+        world: String,
+        /// The region name.
+        region: String,
+        /// The shard world.
+        shard: String,
+        /// Print the world's settings as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the host's export signing key (64 hex digits), creating
     /// `host.key` in the data root, readable by its owner alone, when it
     /// is missing. Give this to whoever restores this host's exports.
@@ -198,6 +230,40 @@ pub enum HostCommand {
         /// The file to write; it must not exist.
         file: PathBuf,
         /// Print the export manifest as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Hand a world on the running host to another host (#20627): stop
+    /// it if live, fence it archived so nothing wakes or writes it, export
+    /// it signed to a new file, and record the handoff head. Carry the file
+    /// to the target and `id host import` it there with this host's key.
+    /// Running it again re-exports the same head to a new file.
+    MigrateOut {
+        /// The data root the host runs on.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The export file to write; it must not exist.
+        file: PathBuf,
+        /// The actor recorded on the transitions.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the handoff record as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Take back a migration on the running host (#20627): clear its
+    /// record and restore the world asleep here. Only correct when the
+    /// target host never imported the world.
+    AbortMigration {
+        /// The data root the host runs on.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The actor recorded on the transition.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the host's answer as JSON instead of a line.
         #[arg(long)]
         json: bool,
     },
@@ -237,6 +303,20 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Run a restore drill for every world in a data root (#13744 slice
+    /// 3): the single entrypoint a host timer invokes. Each world is
+    /// drilled in turn and every attempt is appended to `.drills.jsonl`,
+    /// exactly as `drill` records it; one world's failure never stops the
+    /// later worlds, and the command fails at the end naming every world
+    /// whose drill failed. Installing the timer itself stays a separate
+    /// slice.
+    DrillAll {
+        /// The data root.
+        root: PathBuf,
+        /// Print the drill records as a JSON array instead of lines.
+        #[arg(long)]
+        json: bool,
+    },
     /// The missing-success alarm for restore drills (#13744): one line per
     /// world with its newest passing drill and newest attempt, read from
     /// `.drills.jsonl`. Fails when any checked world has no passing drill
@@ -251,6 +331,24 @@ pub enum HostCommand {
         #[arg(long, default_value = "7d")]
         max_age: String,
         /// Print the statuses as JSON instead of lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a world everywhere the host holds it (#18856,
+    /// world-archive contract §3): remove its live state and every
+    /// snapshot set under the host's snapshot root, drop it from the
+    /// host file, and append the deletion tombstone to `.drills.jsonl`
+    /// that a later restore is refused against. The tombstone is
+    /// recorded first, bound from a fresh signed export of the live
+    /// journal, so a deletion that cannot record it does not proceed.
+    /// Acts on the data root directly, with no host running; stop the
+    /// host first.
+    DeleteWorld {
+        /// The data root.
+        root: PathBuf,
+        /// The world to delete.
+        world: String,
+        /// Print the deletion report as JSON instead of a line.
         #[arg(long)]
         json: bool,
     },

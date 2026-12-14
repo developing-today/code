@@ -742,7 +742,11 @@ describe("trouble goes to the dashboard's sender", () => {
     ]);
     // Told once: the next pass from the accepted state says nothing more.
     expect(changes(first.seen, failed, T0 + 60_000).trouble).toEqual({ candidates: [], cleared: [] });
-    const mended = changes(first.seen, { services: [{ unit: "pm-aggregator.service", active: "active" }] }, T0 + 120_000);
+    const mended = changes(
+      first.seen,
+      { services: [{ unit: "pm-aggregator.service", active: "active" }] },
+      T0 + 120_000,
+    );
     expect(mended.trouble).toEqual({ candidates: [], cleared: [troubleRef.unit("pm-aggregator.service")] });
     // The first pass only takes stock: no candidates and no clears.
     expect(changes(NOTHING_SEEN, failed, T0).trouble).toEqual({ candidates: [], cleared: [] });
@@ -766,7 +770,11 @@ describe("trouble goes to the dashboard's sender", () => {
     );
     expect(well.trouble).toEqual({
       candidates: [],
-      cleared: [troubleRef.token("turso.x", "soon"), troubleRef.token("turso.x", "expired"), troubleRef.worker("pkarr")],
+      cleared: [
+        troubleRef.token("turso.x", "soon"),
+        troubleRef.token("turso.x", "expired"),
+        troubleRef.worker("pkarr"),
+      ],
     });
   });
 
@@ -794,7 +802,9 @@ describe("trouble goes to the dashboard's sender", () => {
     at.t += 60_000;
     expect(await notifier.tick()).toBe(1);
     expect(sent).toEqual([]);
-    expect(batches.map((b) => b.candidates.map((c) => c.objectRef))).toEqual([[troubleRef.unit("pm-aggregator.service")]]);
+    expect(batches.map((b) => b.candidates.map((c) => c.objectRef))).toEqual([
+      [troubleRef.unit("pm-aggregator.service")],
+    ]);
     at.t += 60_000;
     expect(await notifier.tick()).toBe(0); // told once
     expect(batches).toHaveLength(1);
@@ -850,13 +860,21 @@ describe("trouble goes to the dashboard's sender", () => {
     let step = changes(primed, sync("failed"), T0);
     step = changes(step.seen, sync("failed"), T0 + SUSTAINED_MS);
     expect(step.trouble).toEqual({
-      candidates: [expect.objectContaining({ objectRef: troubleRef.unit("pm-git-sync.service"), stateFingerprint: "keeps-failing" })],
+      candidates: [
+        expect.objectContaining({
+          objectRef: troubleRef.unit("pm-git-sync.service"),
+          stateFingerprint: "keeps-failing",
+        }),
+      ],
       cleared: [troubleRef.unitMended("pm-git-sync.service")],
     });
     const mended = changes(step.seen, sync("inactive"), T0 + SUSTAINED_MS + 60_000);
     expect(mended.trouble).toEqual({
       candidates: [
-        expect.objectContaining({ objectRef: troubleRef.unitMended("pm-git-sync.service"), stateFingerprint: "working-again" }),
+        expect.objectContaining({
+          objectRef: troubleRef.unitMended("pm-git-sync.service"),
+          stateFingerprint: "working-again",
+        }),
       ],
       cleared: [troubleRef.unit("pm-git-sync.service")],
     });
@@ -899,4 +917,3 @@ describe("trouble goes to the dashboard's sender", () => {
     expect(forgotten).toBe(1);
   });
 });
-

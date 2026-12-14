@@ -171,7 +171,7 @@ impl<B: super::EventStoreStorage> EventStore<B> {
     /// - A body that is not a group operation, or no body at all, makes the event content.
     /// - A body that claims to be a group operation decodes to its action, or it is refused.
     /// - A body that is not the one the header commits to, by BLAKE3 hash and size, is refused.
-    /// - A writer-set or rescind event's verified body is retained with the store
+    /// - A writer-set, rescind, or view descriptor event's verified body is retained with the store
     ///   (`writer_set_bodies`), so the stored object can be read back and projected
     ///   (issue #6690; see the `writer_set` submodule).
     /// - A device operation carried by a `group.event` body is recorded with the store
@@ -202,13 +202,6 @@ impl<B: super::EventStoreStorage> EventStore<B> {
             Err(err) => return Ok(Ingest::Refused(Refusal::Malformed(err.to_string()))),
         };
         let kind = &event.header.extensions.kind;
-        // A writer-set or rescind body is retained with its event (issue
-        // #6690): the header commits to it by hash, and `body_action` below
-        // has already refused a body that is not the committed one, so what
-        // is retained here is the object the signer published.
-        let retain_body = body
-            .filter(|_| crate::idset::is_writer_kind(kind) || crate::idset::is_rescind_kind(kind));
-        let event_id = event.id;
         let action = if is_tag_kind(kind) || is_document_kind(kind) || is_removal_kind(kind) {
             if body.is_some() {
                 return Ok(Ingest::Refused(Refusal::Malformed(
@@ -223,13 +216,7 @@ impl<B: super::EventStoreStorage> EventStore<B> {
                 Err(refusal) => return Ok(Ingest::Refused(refusal)),
             }
         };
-        let result = self.ingest_event(event, action.as_ref(), body, now_ms)?;
-        if let Some(body) = retain_body
-            && !matches!(result, Ingest::Refused(_))
-        {
-            self.record_writer_body(&event_id, body)?;
-        }
-        Ok(result)
+        self.ingest_event(event, action.as_ref(), body, now_ms)
     }
 
     /// Verifies one received event, which may be a group operation, and applies what it allows.
@@ -493,7 +480,7 @@ fn body_action(
 }
 
 /// Refuses a body that is not the one the header commits to, by BLAKE3 hash and size.
-fn committed(event: &Event, body: &[u8]) -> Result<(), Refusal> {
+pub(super) fn committed(event: &Event, body: &[u8]) -> Result<(), Refusal> {
     let committed = event.header.payload_hash == Some(Hash::digest(body))
         && u32::try_from(body.len()).is_ok_and(|len| len == event.header.payload_size);
     if committed {
@@ -503,6 +490,41 @@ fn committed(event: &Event, body: &[u8]) -> Result<(), Refusal> {
             "the body is not the one the header commits to, by hash and size".to_owned(),
         ))
     }
+}
+
+/// The payload must be safe to interpret as a view descriptor, not just
+/// byte-matched to the signed commitment. A missing body can arrive later.
+pub(super) fn validate_view_body(event: &Event, body: &[u8]) -> Result<(), Refusal> {
+    if crate::idset::is_view_kind(&event.header.extensions.kind) {
+        let descriptor = crate::idset::decode_view_body(body)
+            .map_err(|error| Refusal::Malformed(error.to_string()))?;
+        if descriptor.owner != author_of(event) {
+            return Err(Refusal::Malformed(
+                "view descriptor owner does not match the signer".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The small discovery index covers only these three signed object kinds.
+pub(super) fn is_writer_object(kind: &str) -> bool {
+    crate::idset::is_writer_kind(kind)
+        || crate::idset::is_rescind_kind(kind)
+        || crate::idset::is_view_kind(kind)
+}
+
+fn retain_ingested_body(
+    txn: &mut dyn RowWrite,
+    id: &Hash,
+    body: &[u8],
+    writer_object: bool,
+) -> Result<(), StoreError> {
+    store_body(&mut *txn, id, body)?;
+    if writer_object {
+        txn.put("writer_set_bodies", id.as_bytes(), body)?;
+    }
+    Ok(())
 }
 
 /// How a call labels the events it stores: applied, or voided. The label is the resolution's answer
@@ -610,6 +632,11 @@ fn ingest_in(
     now: u64,
     labels: Labels,
 ) -> Result<(Staged, bool), StoreError> {
+    if let Some(body) = body
+        && let Err(refusal) = validate_view_body(&event, body)
+    {
+        return Ok((Staged::Ready(Ingest::Refused(refusal)), false));
+    }
     let expired = m.expire(now)?;
     let id = event.id;
     let author = author_of(&event);
@@ -629,6 +656,13 @@ fn ingest_in(
         false,
         labels,
     )?;
+    // First durable receipt (#7612 slice 2): every outcome except a
+    // refusal means this call durably received the event, so its clock is
+    // the event's receipt unless an earlier ingest already recorded one.
+    // A refusal stores nothing and records nothing.
+    if !matches!(settled, Settled::Refused(_)) {
+        super::first_receipts::record_first_receipt(&mut *m.txn, &id, now)?;
+    }
     let attached = matches!(settled, Settled::Duplicate { attached: true });
     let changed = expired > 0
         || attached
@@ -694,13 +728,14 @@ fn settle(
     labels: Labels,
 ) -> Result<Settled, StoreError> {
     let id = event.id;
+    let writer_object = is_writer_object(&event.header.extensions.kind);
     let settled = match decide_in(&mut *m.txn, &event, rivals)? {
         Decision::Accept => {
             if let Some(action) = action {
                 store_action_rows(&mut *m.txn, &id, action)?;
             }
             if let Some(body) = body {
-                store_body(&mut *m.txn, &id, body)?;
+                retain_ingested_body(&mut *m.txn, &id, body, writer_object)?;
             }
             if let Some((op, group)) = device {
                 store_device_op_rows(&mut *m.txn, &id, op, group.as_ref())?;
@@ -741,7 +776,7 @@ fn settle(
             let mut stored_body = false;
             if let Some(body) = body {
                 if is_stored_rows(&mut *m.txn, &id)? {
-                    store_body(&mut *m.txn, &id, body)?;
+                    retain_ingested_body(&mut *m.txn, &id, body, writer_object)?;
                     stored_body = true;
                 }
             }
@@ -780,7 +815,7 @@ fn settle(
                     store_action_rows(&mut *m.txn, &id, action)?;
                 }
                 if let Some(body) = body {
-                    store_body(&mut *m.txn, &id, body)?;
+                    retain_ingested_body(&mut *m.txn, &id, body, writer_object)?;
                 }
                 if let Some((op, group)) = device {
                     store_device_op_rows(&mut *m.txn, &id, op, group.as_ref())?;
@@ -795,7 +830,7 @@ fn settle(
                     store_action_rows(&mut *m.txn, &id, action)?;
                 }
                 if let Some(body) = body {
-                    store_body(&mut *m.txn, &id, body)?;
+                    retain_ingested_body(&mut *m.txn, &id, body, writer_object)?;
                 }
                 if let Some((op, group)) = device {
                     store_device_op_rows(&mut *m.txn, &id, op, group.as_ref())?;
