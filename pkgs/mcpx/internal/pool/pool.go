@@ -1830,6 +1830,7 @@ func (p *Pool) callOnce(ctx context.Context, rs config.ResolvedScope, tool strin
 	catalogue := p.tools
 	p.schemaMu.RUnlock()
 	lease.Client().SeedToolExec(catalogue)
+	lease.Client().SeedToolSchemas(catalogue)
 
 	cctx, finish := p.upstream(ctx, sessionKey, lease)
 	started := time.Now()
