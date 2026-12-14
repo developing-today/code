@@ -103,7 +103,7 @@
 
 #[cfg(test)]
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -157,6 +157,9 @@ pub struct AppManifest {
 pub struct Assets {
     pub default_pack: String,
     pub slots: Vec<AssetSlot>,
+    /// Direct primary-to-fallback slot IDs; absence preserves the original loader contract.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fallbacks: BTreeMap<String, String>,
 }
 
 /// Optional static performance limits for an app or asset slot.
@@ -517,6 +520,14 @@ impl AssetSlot {
 }
 
 impl Assets {
+    /// Look up a declared one-hop fallback in parsed asset declarations.
+    /// This does not load the candidate or verify it fits a host budget.
+    #[must_use]
+    pub fn fallback_for(&self, primary: &str) -> Option<&AssetSlot> {
+        let fallback = self.fallbacks.get(primary)?;
+        self.slots.iter().find(|slot| &slot.id == fallback)
+    }
+
     fn validate(&self) -> Result<()> {
         let reference = self.default_pack.strip_prefix("id://blob/blake3:");
         let valid_reference = reference.is_some_and(|reference| {
@@ -604,6 +615,25 @@ impl Assets {
                 ),
                 "asset slot {:?} grid_cols/grid_rows must be paired and positive",
                 slot.id
+            );
+        }
+        let slots: HashMap<_, _> = self.slots.iter().map(|slot| (slot.id.as_str(), slot)).collect();
+        for (primary, alternate) in &self.fallbacks {
+            let declared_primary = slots.get(primary.as_str()).with_context(|| {
+                format!("assets.fallbacks names unknown primary slot {primary:?}")
+            })?;
+            let declared_alternate = slots.get(alternate.as_str()).with_context(|| {
+                format!("assets.fallbacks names unknown fallback slot {alternate:?}")
+            })?;
+            ensure!(primary != alternate, "asset fallback cannot refer to itself");
+            ensure!(
+                !self.fallbacks.contains_key(alternate),
+                "asset fallback chains are not allowed"
+            );
+            ensure!(
+                declared_primary.kind == declared_alternate.kind
+                    && declared_primary.visibility == declared_alternate.visibility,
+                "asset fallback must have the same kind and visibility as its primary"
             );
         }
         Ok(())
@@ -1615,6 +1645,41 @@ route = "/tic-tac-toe"
             "{MANIFEST}\n[assets]\ndefault_pack = \"id://blob/blake3:{}#classic\"\n\n[[assets.slots]]\nid = \"board_tileset\"\nkind = \"tileset_grid\"\nmime_allow = [\"image/png\", \"image/webp\"]\nmax_encoded_bytes = 262144\nmax_decoded_bytes = 4194304\ntile_width = [16, 64]\ntile_height = 32\ngrid_cols = 6\ngrid_rows = 2\n",
             "a".repeat(64)
         )
+    }
+
+    fn asset_fallback_manifest(mapping: &str, alternate_kind: &str, visibility: &str) -> String {
+        let primary = asset_manifest();
+        let (_, slot) = primary.split_once("[[assets.slots]]").unwrap();
+        let alternate = slot
+            .replace("board_tileset", "board_small")
+            .replace("tileset_grid", alternate_kind);
+        format!("{primary}\n[[assets.slots]]{alternate}{visibility}\n[assets.fallbacks]\n{mapping}\n")
+    }
+
+    #[test]
+    fn asset_fallback_resolves_only_named_slots_when_declared() {
+        let absent = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap().assets.unwrap();
+        assert!(absent.fallback_for("board_tileset").is_none());
+        let source = asset_fallback_manifest("board_tileset = \"board_small\"", "tileset_grid", "");
+        let assets = parse_app_manifest(&source, "tic-tac-toe").unwrap().assets.unwrap();
+        assert_eq!(assets.fallback_for("board_tileset").unwrap().id, "board_small");
+        assert!(assets.fallback_for("board_small").is_none());
+    }
+
+    #[test]
+    fn asset_fallback_rejects_missing_slots_cycles_and_incompatible_declarations() {
+        for (mapping, kind, visibility, expected) in [
+            ("unknown = \"board_small\"", "tileset_grid", "", "unknown primary slot"),
+            ("board_tileset = \"unknown\"", "tileset_grid", "", "unknown fallback slot"),
+            ("board_tileset = \"board_tileset\"", "tileset_grid", "", "cannot refer to itself"),
+            ("board_tileset = \"board_small\"\nboard_small = \"board_tileset\"", "tileset_grid", "", "chains are not allowed"),
+            ("board_tileset = \"board_small\"", "single_image", "", "same kind and visibility"),
+            ("board_tileset = \"board_small\"", "tileset_grid", "visibility = \"opt-in-peers\"\n", "same kind and visibility"),
+        ] {
+            let source = asset_fallback_manifest(mapping, kind, visibility);
+            let error = parse_app_manifest(&source, "tic-tac-toe").unwrap_err();
+            assert!(format!("{error:#}").contains(expected), "{mapping}: {error:#}");
+        }
     }
 
     #[test]
