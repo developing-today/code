@@ -574,6 +574,27 @@ function mount(room,embed) {
   // An incremental read may change the viewer without returning any rows.
   // Retain expanded messages and scroll position when updating existing cards.
   const syncViewer = new WeakMap();
+  const messagesForRow = new WeakMap();
+  const replyLinkForRow = new WeakMap();
+  const parentFallback = "Go to original message";
+
+  function refreshReplyLinks() {
+    const loaded = new Map(Array.from(list.children, row => [row.id, messagesForRow.get(row)]));
+    for (const row of list.children) {
+      const link = replyLinkForRow.get(row);
+      if (!link) continue;
+      const source = loaded.get(messagesForRow.get(row).replyTo);
+      const label = source ? parentFallback + " by " + (source.actor === viewer ? "you" : short(source.actor)) : parentFallback;
+      const start = typeof source?.text === "string" ? source.text.slice(0, 240) : "";
+      const excerpt = Array.from(start.replace(/[\s\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").trim());
+      const preview = excerpt.slice(0, 48).join("") + (excerpt.length > 48 ? "…" : "");
+      const visible = preview ? label + ": " + preview : label;
+      if (link.textContent !== visible) {
+        if (preview) link.replaceChildren(label + ": ", element("bdi", preview, {dir:"auto"}));
+        else link.textContent = label;
+      }
+    }
+  }
   function refreshViewer() {
     for (const row of list.children) syncViewer.get(row)();
     // Quoted posts can survive an account change, too. Release any
@@ -584,6 +605,7 @@ function mount(room,embed) {
   }
   function card(item) {
     const row = element("li",null,{id:item.id,"data-seq":item.seq});
+    messagesForRow.set(row, item);
     const stamp = element("div", null, {class:"stamp"});
     const date = new Date(item.created);
     const author = element("strong", null, {title:item.actor});
@@ -591,7 +613,7 @@ function mount(room,embed) {
       element("time", chat ? date.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"}) : date.toLocaleString(), {datetime:date.toISOString(),title:date.toLocaleString()}),
       element("small", item.id.slice(-9), {title:item.id}));
     if (item.replyTo) {
-      const parent = button("↳ " + item.replyTo.slice(-9), () => {
+      const parent = button(parentFallback, () => {
         const target = root.getElementById(item.replyTo);
         if (target) {
           target.tabIndex = -1;
@@ -599,7 +621,8 @@ function mount(room,embed) {
           target.scrollIntoView({block:"nearest"});
         } else changeView(item.replyTo);
       });
-      parent.title = "Go to original message";
+      parent.title = parentFallback;
+      replyLinkForRow.set(row, parent);
       stamp.append(parent);
     }
     row.append(stamp);
@@ -884,6 +907,7 @@ function mount(room,embed) {
       status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") +
         (publish && !posted ? error.message : readFailure(error));
     } finally {
+      refreshReplyLinks();
       if (!automatic) {
         lock(false);
         if (refocus && !composer.hidden) input.focus({preventScroll:true});
