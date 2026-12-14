@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import json
 import os
 import re
 import stat
@@ -123,11 +124,111 @@ def _validate_rows(catalogue: Path) -> int:
     return len(names)
 
 
+SUMMARY_FIELDS = {
+    "version": "version",
+    "kind": "kind",
+    "side": "side",
+    "required_scope": "required_actor_scope",
+    "default_ceiling": "default_ceiling",
+    "class": "disclosure_class",
+}
+ENUMS = {
+    "kind": {"request", "subscription", "event", "platform_module"},
+    "side": {"host", "client"},
+    "required_scope": {"join", "chat", "chat_read"},
+    "default_ceiling": {"included", "excluded"},
+}
+REGISTRY_FORMAT = "id.provider-catalogue.structure.v1"
+MAX_REGISTRY_BYTES = 1024 * 1024
+
+
+def compare_registry(catalogue: Path, exported: Path) -> dict:
+    """Compare known summary fields only, never copy per-target dispositions."""
+    validate_catalogue(catalogue)
+    with catalogue.open(encoding="utf-8", newline="") as stream:
+        history = csv.DictReader(stream, strict=True)
+        if not set(SUMMARY_FIELDS.values()).issubset(history.fieldnames or ()):
+            raise ValueError("catalogue lacks registry comparison columns")
+        prior = {}
+        for row in history:
+            summary = {}
+            for field, column in SUMMARY_FIELDS.items():
+                value = row[column].strip()
+                if field == "version":
+                    if not re.fullmatch(r"[0-9]{1,10}", value) or not 0 < int(value) <= 0xFFFFFFFF:
+                        raise ValueError(f"invalid historical version for {row['name']}")
+                    value = int(value)
+                elif field in ENUMS:
+                    value = {"PlatformModule": "platform_module", "ChatRead": "chat_read"}.get(
+                        value, value.lower()
+                    )
+                    if value not in ENUMS[field]:
+                        raise ValueError(f"invalid historical {field} for {row['name']}")
+                elif not value:
+                    raise ValueError(f"missing historical {field} for {row['name']}")
+                summary[field] = value
+            prior[row["name"].strip()] = summary
+
+    if not exported.is_file():
+        raise ValueError("registry export must be a regular file")
+    with exported.open("rb") as stream:
+        raw = stream.read(MAX_REGISTRY_BYTES + 1)
+    if len(raw) > MAX_REGISTRY_BYTES:
+        raise ValueError("registry export exceeds 1 MiB")
+    document = json.loads(raw)
+    if not isinstance(document, dict) or document.get("format") != REGISTRY_FORMAT:
+        raise ValueError("unknown registry export format")
+    providers = document.get("providers")
+    if not isinstance(providers, list) or not providers:
+        raise ValueError("registry export has no providers")
+    current = {}
+    for row in providers:
+        name = row.get("name") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not PROVIDER_NAME.fullmatch(name):
+            raise ValueError("registry export contains an invalid provider name")
+        if name in current:
+            raise ValueError(f"duplicate registry provider {name}")
+        version = row.get("version")
+        if type(version) is not int or not 0 < version <= 0xFFFFFFFF:
+            raise ValueError(f"invalid registry version for {name}")
+        for field, values in ENUMS.items():
+            value = row.get(field)
+            if not isinstance(value, str) or value not in values:
+                raise ValueError(f"invalid registry {field} for {name}")
+        if not isinstance(row.get("class"), str) or not row["class"]:
+            raise ValueError(f"missing registry class for {name}")
+        current[name] = {field: row[field] for field in SUMMARY_FIELDS}
+
+    common = [name for name in current if name in prior]
+    changed = {
+        name: {
+            field: {"historical": prior[name][field], "current": current[name][field]}
+            for field in SUMMARY_FIELDS
+            if prior[name][field] != current[name][field]
+        }
+        for name in common
+        if prior[name] != current[name]
+    }
+    return {
+        "format": "id.provider-catalogue.summary-drift.v1",
+        "historical_count": len(prior),
+        "registry_count": len(current),
+        "added": [name for name in current if name not in prior],
+        "removed": [name for name in prior if name not in current],
+        "shared_order_changed": common != [name for name in prior if name in current],
+        "changed_summary_fields": changed,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("catalogue", nargs="?", type=Path, default=DEFAULT_CATALOGUE)
+    parser.add_argument("--registry", type=Path, help="report drift from a compiled registry JSON")
     args = parser.parse_args()
     try:
+        if args.registry is not None:
+            print(json.dumps(compare_registry(args.catalogue, args.registry), indent=2))
+            return 0
         count = validate_catalogue(args.catalogue)
     except (OSError, UnicodeError, csv.Error, ValueError) as error:
         print(f"{args.catalogue!r}: {error}", file=sys.stderr)
