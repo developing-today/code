@@ -90,8 +90,11 @@ test("oracle: conflicting clients pull committed steps, retries cannot double-ap
   const head={...sync,version:2};
   await send(alice,{...head,cursor:{anchor:3,head:4}});
   const peek=await send(bob,{...head,client:other});
-  assert.equal(peek.peers[0].id,alice);
-  assert.equal(peek.peers[0].head,4);
+  // Another tab with the same raw client ID must not hide Alice's selection.
+  assert.deepEqual(peek.peers.map(p=>p.id).sort(),[alice,bob]);
+  const caret=peek.peers.find(p=>p.id===alice && p.client===client);
+  assert.equal(caret.anchor,3);
+  assert.equal(caret.head,4);
   await send(bob,{...head,steps:[insert("lost"),insert("invalid",200)]},400);
   const unsafe={stepType:"addMark",from:1,to:3,mark:{type:"link",attrs:{href:"javascript:void(0)"}}};
   await send(bob,{...head,steps:[unsafe]},400);

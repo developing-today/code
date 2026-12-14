@@ -77,7 +77,13 @@ try {
     g.fillStyle="#acead9";g.fillText("Field sketch",22,30);
     return c.toDataURL().split(",")[1];
   });
-  await owner.locator('#editor input[type="file"]').setInputFiles({
+  const more=owner.getByRole("button",{name:"More formatting"});
+  await more.tap();
+  await owner.getByRole("button",{name:"Bullet list",exact:true}).waitFor();
+  await more.tap();
+  const picker=owner.waitForEvent("filechooser");
+  await owner.getByRole("button",{name:"Insert image"}).tap();
+  await (await picker).setFiles({
     name:"field.png",mimeType:"image/png",buffer:Buffer.from(png,"base64"),
   });
   await writer.waitForFunction(()=>document.querySelector(".ProseMirror img[src^='data:image/']")?.naturalWidth===110);

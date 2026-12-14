@@ -172,8 +172,14 @@ function neighbors(db, p, viewer, data) {
       anchor:valid ? cursor.anchor : null, head:valid ? cursor.head : null}});
   }
   const peers = [];
+  let members;
+  if (room?.size && p.circle) {
+    const ids = [...new Set(Array.from(room.values(), value => value.peer.id))];
+    members = new Set(sql("SELECT actor FROM circle_members WHERE circle=? AND actor IN (" +
+      ids.map(()=>"?").join(",") + ")", p.circle, ...ids).map(row=>row.actor));
+  }
   if (room) for (const [key, {seen, peer}] of room) {
-    if (seen + 16000 <= now || p.circle && !member(sql, p.circle, peer.id)) room.delete(key);
+    if (seen + 16000 <= now || members && !members.has(peer.id)) room.delete(key);
     else if (peer.id !== viewer || peer.client !== data.client) peers.push(peer);
   }
   return peers;
@@ -196,6 +202,9 @@ function commit(db, viewer, p, data) {
   limit(db, viewer);
   const {sql} = db;
   let doc = schema.nodeFromJSON(content(sql, p.id));
+  // Decoding an unchanged image for every keystroke in a batch is expensive.
+  // Retain only exact, checked values, and only for this transaction.
+  const verified = new Set();
   let total = 0;
   for (const input of data.steps) {
     check(allowed.has(input?.stepType), "Unknown edit.");
@@ -204,7 +213,7 @@ function commit(db, viewer, p, data) {
       const step = Step.fromJSON(schema, input);
       const result = step.apply(doc);
       if (result.failed) throw new Error();
-      doc = validateDoc(result.doc);
+      doc = validateDoc(result.doc, verified);
       json = JSON.stringify(step.toJSON());
     } catch { throw new PageError("Invalid edit. Review your changes.", 400); }
     const size = bytes(json);

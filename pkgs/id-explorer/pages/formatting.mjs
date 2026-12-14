@@ -200,6 +200,21 @@ export function toolbar(root, view, insertImage) {
   }
   tool("Undo", "↶", undo);
   tool("Redo", "↷", redo);
+  // Touch screens have no persistent indication that a toolbar can scroll.
+  // Keep images in the first row and make the remaining commands discoverable.
+  const extras = document.createElement("div");
+  extras.className = "page-extra";
+  const more = button(bar, "More formatting", "•••", () => {
+    more.setAttribute("aria-expanded", String(more.getAttribute("aria-expanded") !== "true"));
+  });
+  more.className = "page-more";
+  more.setAttribute("aria-expanded", "false");
+  for (const control of [...bar.children]) {
+    if (control !== style && control !== image && control !== more &&
+        !control.matches(".tool-strong, .tool-em")) extras.append(control);
+  }
+  extras.addEventListener("click", () => more.setAttribute("aria-expanded", "false"));
+  bar.append(extras);
   root.prepend(bar, links, picker);
   return {
     update() {

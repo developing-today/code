@@ -24,10 +24,30 @@
   position: sticky;
   top: 0;
   z-index: 3;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--rule) transparent;
+  flex-wrap: wrap;
+}
+.page-editor .page-more {
+  display: none;
+}
+.page-editor .page-extra {
+  display: contents;
+}
+@media (max-width: 76rem) {
+  .page-editor .page-tools select {
+    flex: 1 1 3rem;
+  }
+  .page-editor .page-more {
+    display: block;
+  }
+  .page-editor .page-extra {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  .page-editor .page-more[aria-expanded="false"] + .page-extra {
+    display: none;
+  }
 }
 .page-editor .page-link {
   flex-wrap: wrap;

@@ -25,17 +25,20 @@ export function validLink(value) {
 }
 
 export const IMAGE_LIMIT = 140 * 1024;
-function safeImage(value) {
+function safeImage(value, verified) {
   if (typeof value !== "string" || value.length > 32 + 4 * Math.ceil(IMAGE_LIMIT / 3)) return false;
+  if (verified?.has(value)) return true;
   const bytes = decodeRaster(value);
-  return !!bytes && bytes.length <= IMAGE_LIMIT;
+  if (!bytes || bytes.length > IMAGE_LIMIT) return false;
+  verified?.add(value);
+  return true;
 }
 
-export function allowedAttrs(type, attrs) {
+export function allowedAttrs(type, attrs, verified) {
   if (attrs === undefined) return true;
   const rule = Object.hasOwn(checks, type) ? checks[type] : {};
   return object(attrs) && Object.keys(attrs).every(key =>
-    Object.hasOwn(rule, key) && rule[key](attrs[key]));
+    Object.hasOwn(rule, key) && rule[key](attrs[key], verified));
 }
 
 // Keep the original editor's list-start rule. Non-decimal paste attributes
@@ -86,7 +89,7 @@ function checkShape(node, type) {
       !allowedAttrs(node.type, node.attrs)) invalid();
 }
 
-export function validateDoc(value) {
+export function validateDoc(value, verified) {
   // Bound untrusted nesting *before* ProseMirror's recursive conversion.
   const parsed = value instanceof Node;
   const queue = [[value, 0]];
@@ -95,7 +98,7 @@ export function validateDoc(value) {
     const [node, depth] = queue.pop();
     if (++count > 20000 || depth > 40) invalid();
     if (parsed) {
-      if (!allowedAttrs(node.type.name, node.attrs)) invalid();
+      if (!allowedAttrs(node.type.name, node.attrs, verified)) invalid();
       for (const mark of node.marks) if (!allowedAttrs(mark.type.name, mark.attrs)) invalid();
       node.forEach(child => queue.push([child, depth + 1]));
     } else {
