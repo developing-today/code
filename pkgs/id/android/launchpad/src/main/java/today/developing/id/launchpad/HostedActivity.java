@@ -48,9 +48,10 @@ public final class HostedActivity extends Activity {
     private ValueCallback<Uri[]> pending;
     private boolean picking, multiple;
     private String current;
-    private Button account;
+    private AccountBadge badge;
+    private ViewerControls viewer;
     private GoogleSignIn signIn;
-    private static final String ACCOUNT = Catalog.STORE + "?account=1";
+    static final String ACCOUNT = Catalog.STORE + "?account=1";
 
     static void google(Context context) {
         start(context, new Intent(context, HostedActivity.class)
@@ -84,18 +85,6 @@ public final class HostedActivity extends Activity {
         }
     }
 
-    private Button button(LinearLayout row, String label, Runnable action) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setTextSize(14);
-        b.setAllCaps(false);
-        b.setMinWidth(0);
-        b.setPadding(0, 0, 0, 0);
-        b.setOnClickListener(v -> action.run());
-        row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
-        return b;
-    }
-
     @Override @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -109,11 +98,13 @@ public final class HostedActivity extends Activity {
         root.setBackgroundColor(Color.rgb(16, 25, 34));
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        button(bar, "Back", this::back);
-        account = button(bar, "Sign in", this::account);
-        button(bar, "Share", this::share);
-        button(bar, "Browser", this::browser);
-        button(bar, "Close", this::finish);
+        ViewerControls.action(bar, "Back", 1, this::back);
+        Button account = ViewerControls.action(bar, "Sign in", 1.75f, this::account);
+        account.setTextColor(0xff70e1c2);
+        badge = new AccountBadge(this, account, null);
+        ViewerControls.action(bar, "Full", 1, () -> viewer.expand()).setContentDescription("Full screen");
+        ViewerControls.action(bar, "More", 1, this::more);
+        ViewerControls.action(bar, "Close", 1, this::finish);
         root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         loading = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         root.addView(loading, new LinearLayout.LayoutParams(-1, -2));
@@ -126,6 +117,7 @@ public final class HostedActivity extends Activity {
             return;
         }
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        viewer = new ViewerControls(this, root, bar, web);
         WebSettings settings = web.getSettings();
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
@@ -149,6 +141,7 @@ public final class HostedActivity extends Activity {
             if (web != null) web.loadUrl(ACCOUNT + "&pair=1");
         });
         web.loadUrl(current);
+        if (HostedLinks.player(current)) viewer.openPlayer();
         if (state == null && ACCOUNT.equals(current) && getIntent().getBooleanExtra("google", false)) {
             signIn.start();
         }
@@ -156,12 +149,19 @@ public final class HostedActivity extends Activity {
 
     private void account() {
         if (web == null) return;
-        if (current.startsWith(Catalog.STORE)) web.loadUrl(ACCOUNT);
+        if (ACCOUNT.equals(getIntent().getStringExtra(PAGE))) web.loadUrl(ACCOUNT);
         else open(this, ACCOUNT);
     }
 
-    private void accountLabel() {
-        account.setText(GoogleSignIn.session().isEmpty() ? "Sign in" : "Account");
+    private void more() {
+        new AlertDialog.Builder(this).setTitle(badge.description())
+                .setItems(new String[]{"Share a public link", "Open in browser", "View settings"},
+                        (dialog, which) -> {
+                            if (which == 0) share();
+                            else if (which == 1) browser();
+                            else viewer.settings();
+                        })
+                .setNegativeButton("Cancel", null).show();
     }
 
     private void unavailable() {
@@ -172,6 +172,7 @@ public final class HostedActivity extends Activity {
     }
 
     private void back() {
+        if (viewer != null && viewer.exit()) return;
         if (web != null && web.canGoBack()) web.goBack();
         else finish();
     }
@@ -186,9 +187,11 @@ public final class HostedActivity extends Activity {
     }
 
     private void browser() {
-        new AlertDialog.Builder(this).setTitle("Open in your browser")
-                .setMessage("Opening this page uses your separate browser account. To sign in to this app with Google or a device ID, choose App account.")
-                .setPositiveButton("Open page", (d, w) -> signed(this, current))
+        String page = current;
+        new AlertDialog.Builder(this).setTitle("Open in your browser?")
+                .setMessage(badge.description() + "\n\nYour browser has a separate sign-in. "
+                        + "Local files and edits stay in this app. Choose App account to sign in or switch IDs here.")
+                .setPositiveButton("Open page", (d, w) -> signed(this, page))
                 .setNeutralButton("App account", (d, w) -> account())
                 .setNegativeButton("Cancel", null).show();
     }
@@ -234,11 +237,12 @@ public final class HostedActivity extends Activity {
         }
 
         @Override public void onPageFinished(WebView view, String url) {
-            if (web == view) accountLabel();
+            if (web == view) badge.refresh();
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
             completePick(null);
+            if (!HostedLinks.player(url)) viewer.exit();
             if (HostedLinks.page(url) && !HostedLinks.handoff(url)) current = url;
         }
 
@@ -262,6 +266,12 @@ public final class HostedActivity extends Activity {
     }
 
     private final class Chrome extends WebChromeClient {
+        @Override public void onShowCustomView(View view, CustomViewCallback callback) {
+            viewer.showCustom(view, callback);
+        }
+
+        @Override public void onHideCustomView() { viewer.hideCustom(); }
+
         @Override public void onProgressChanged(WebView view, int progress) {
             loading.setProgress(progress);
             loading.setVisibility(progress >= 100 ? View.GONE : View.VISIBLE);
@@ -345,6 +355,7 @@ public final class HostedActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (badge != null) badge.pause();
         if (web != null) {
             web.onPause();
             CookieManager.getInstance().flush();
@@ -356,22 +367,24 @@ public final class HostedActivity extends Activity {
         super.onResume();
         if (web != null) {
             web.onResume();
-            accountLabel();
+            badge.resume();
+            viewer.resume();
         }
     }
 
     private void destroyView() {
         completePick(null);
         if (web == null) return;
+        viewer.exit();
         if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
         web.destroy();
         web = null;
     }
 
     @Override protected void onDestroy() {
+        if (badge != null) badge.close();
         if (signIn != null) signIn.close();
         destroyView();
         super.onDestroy();
     }
 }
-
