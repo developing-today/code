@@ -158,6 +158,32 @@ Transcript := {}.{
         }
     }
 
+    HandicapPlaybackFailure := [InvalidRecord(HandicapWireFailure), Playback(PlaybackFailure)].{}
+
+    ## Inspect a handicap record after the requested number of actual turns.
+    ## At ply zero the setup is visible and the next turn belongs to White.
+    ## As with go9-v1, the validated score is exposed only on the last frame.
+    inspect_handicap_at : Str, U64 -> Try(Playback, HandicapPlaybackFailure)
+    inspect_handicap_at = |wire, ply| match decode_handicap(wire) {
+        Err(problem) => Err(HandicapPlaybackFailure.InvalidRecord(problem))
+        Ok(decoded) => {
+            total = List.len(decoded.trace.moves)
+            if ply > total { Err(HandicapPlaybackFailure.Playback(PlaybackFailure.OutOfRange)) }
+            else if ply == total {
+                Ok({ state: decoded.state, next: Err(AtEnd), score: Ok(decoded.score) })
+            } else match Go9.start_with_handicap(decoded.trace.setup) {
+                Err(problem) => Err(HandicapPlaybackFailure.InvalidRecord(HandicapWireFailure.BadSetup(problem)))
+                Ok(initial) => match replay_prefix(decoded.trace.moves, ply, 0, initial) {
+                    Err(problem) => Err(HandicapPlaybackFailure.Playback(problem))
+                    Ok(state) => match List.get(decoded.trace.moves, ply) {
+                        Err(_) => Err(HandicapPlaybackFailure.Playback(PlaybackFailure.OutOfRange))
+                        Ok(next) => Ok({ state, next: Ok(next), score: Err(NotAtEnd) })
+                    }
+                }
+            }
+        }
+    }
+
     decode : Str -> Try(Decoded, Failure)
     decode = |wire| {
         if Str.count_utf8_bytes(wire) > 3000 { Err(Failure.TooLong) }
@@ -627,5 +653,25 @@ expect match Transcript.export_handicap({
         Go9.Failure.WrongPlayer => rejected.ordinal == 1
         _ => Bool.False
     }
+    _ => Bool.False
+}
+
+expect match Transcript.inspect_handicap_at(handicap_wire, 0) {
+    Err(_) => Bool.False
+    Ok(opening) => match (opening.next, opening.score, Go9.tile(opening.state, { x: 6, y: 6 })) {
+        (Ok(Go9.Action.Pass(Go9.Player.White)), Err(NotAtEnd), Ok(Go9.Tile.BlackStone)) =>
+            opening.state.ply == 0
+        _ => Bool.False
+    }
+}
+
+expect match (Transcript.inspect_handicap_at(handicap_wire, 1),
+    Transcript.inspect_handicap_at(handicap_wire, 2), Transcript.inspect_handicap_at(handicap_wire, 3)) {
+    (Ok(mid), Ok(closed), Err(Transcript.HandicapPlaybackFailure.Playback(Transcript.PlaybackFailure.OutOfRange))) =>
+        match (mid.next, mid.score, closed.next, closed.score) {
+            (Ok(Go9.Action.Pass(Go9.Player.Black)), Err(NotAtEnd), Err(AtEnd), Ok(summary)) =>
+                mid.state.ply == 1 and closed.state.ply == 2 and Str.contains(summary, "Black: 81")
+            _ => Bool.False
+        }
     _ => Bool.False
 }
