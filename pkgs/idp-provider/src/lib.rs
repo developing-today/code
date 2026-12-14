@@ -81,6 +81,7 @@ pub mod craq;
 pub mod cronjob_lint;
 pub mod csv_rfc4180;
 pub mod daemonset_lint;
+pub mod der_strict_lint;
 pub mod deprecation;
 pub mod digest_auth_policy;
 pub mod doors;
