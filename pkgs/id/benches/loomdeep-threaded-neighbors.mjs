@@ -96,16 +96,52 @@ async function runBoundary(days) {
       assert.equal(ok.frame.me, parallel[i].seat);
       assert.equal(ok.frame.version, parallel[i].order.version + ok.frame.capacity);
     }
+    const lastAccepted = replies.at(-1).find(item => item.status === 200).frame;
+    const interrupted = {
+      op: "play",
+      seat: owners,
+      order: { command: "go 120 102", version: lastAccepted.version },
+    };
+    const lost = await together({ ...interrupted, drop: true, expectedDay: days, expectedBehind: 0 });
+    assert.equal(lost.status, 200);
+    assert.equal(lost.frame, undefined);
+    assert.equal(lost.writes, recoveryWrites + 2 * orders + 1);
+    const savedOrder = await active.call({ op: "snapshot" });
+    assert.equal(savedOrder.writes, lost.writes);
+    await active.close();
+    active = rooms[0] = openWorker(17, activePath);
+    const restoredOrder = await active.call({ op: "snapshot" });
+    assert.equal(restoredOrder.digest, savedOrder.digest);
+    assert.equal(restoredOrder.writes, 0);
+
+    const adjacent = await together({ op: "play", seat: owners - 1 });
+    assert.equal(adjacent.status, 200);
+    assert.equal(adjacent.frame.me, owners - 1);
+    assert.equal(adjacent.frame.day, days);
+    const retried = await together(interrupted);
+    assert.equal(retried.status, 409);
+    assert.equal(retried.writes, 0);
+    const current = await together({ op: "play", seat: owners });
+    assert.equal(current.status, 200);
+    assert.equal(current.frame.me, owners);
+    assert.equal(current.frame.version, lastAccepted.version + current.frame.capacity);
+    assert.equal(current.frame.day, days);
     const snapshots = await Promise.all(rooms.map(room => room.call({ op: "snapshot" })));
+    assert.equal(snapshots[0].digest, savedOrder.digest);
+    assert.equal(snapshots[0].writes, 0);
+    console.log("THREADED_LOST_ORDER_OK", JSON.stringify({
+      days, committedSeat: owners, reconnectSeat: adjacent.frame.me, retryStatus: retried.status,
+      writesAfterSecondRestart: snapshots[0].writes, checkpointUnchanged: true,
+    }));
     for (let i = 0; i < quiet.length; i++) {
       assert.equal(snapshots[i + 1].writes, owners);
       assert.equal(snapshots[i + 1].digest, quietBaseline[i].digest);
     }
-    const activeWrites = first.writes - baseline[0].writes + snapshots[0].writes;
-    assert.equal(activeWrites, 1 + recoveryWrites + 2 * orders);
-    assert.equal(idleReads, 150 + quiet.length * 2 * orders);
+    const activeWrites = first.writes - baseline[0].writes + savedOrder.writes + snapshots[0].writes;
+    assert.equal(activeWrites, 1 + recoveryWrites + 2 * orders + 1);
+    assert.equal(idleReads, 150 + quiet.length * (2 * orders + 4));
     console.log("THREADED_REALM_ISOLATION_OK", JSON.stringify({
-      threads: rooms.length, ownersPerWorld: owners, acceptedOrders: 2 * orders,
+      threads: rooms.length, ownersPerWorld: owners, acceptedOrders: 2 * orders + 1,
       concurrentRequests: 2 * orders, duplicateOrdersRefused: orders,
       days, quietReads: idleReads, quietWritesAfterSetup: 0, activeWritesAfterSetup: activeWrites,
       activeWorkerReplaced: true, lastSeatAccepted: owners,
