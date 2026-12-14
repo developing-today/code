@@ -28,11 +28,16 @@ embedder touches most: [The queue client](queue-client.md),
 
 The bin crate: `[[bin]] name = "fleet"`, plus a `[lib]` target at
 `src/lib.rs` (added for #16333, so `cargo test -p fleet --lib`
-resolves) that exposes only the `id` domain's module closure —
-`id_key`, `id_postcard`, `id_proxy` and `id_serve`, each gated on the
-`id` feature — so the `id_serve` golden tests run under `--lib`; with
-`--no-default-features` the library is empty and still compiles. Its
-`src/main.rs` is the multicall entrypoint — argv0 routing, the
+resolves) that exposes the `id` domain's module closure — `id_key`,
+`id_postcard`, `id_proxy` and `id_serve`, each gated on the `id`
+feature — so the `id_serve` golden tests run under `--lib`. It also
+exposes `fleet::generate` (GEN-01, #18642), a typed, in-memory
+library API defining the generation contract and its entropy/signer
+seams for later generator slices. `generate` is library-only and enabled
+by the `generate` feature in the full variant; it is absent from the
+serve and connect variants and has no CLI verb or registry capability.
+With `--no-default-features` the library is empty and still compiles.
+Its `src/main.rs` is the multicall entrypoint — argv0 routing, the
 capability surface, the stub machinery, root built-ins — and it also
 carries two domains as bin-crate modules rather than library crates:
 `secrets` (the `fleet secrets` verbs, over `fleet-secrets`) and `gh`
