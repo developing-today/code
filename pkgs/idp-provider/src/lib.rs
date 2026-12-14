@@ -118,6 +118,7 @@ pub mod otel_batch_lint;
 
 pub mod otel_filter_lint;
 pub mod owner_ref_lint;
+pub mod panic_abort_catch_unwind_lint;
 
 pub mod passkeys;
 pub mod paxos_faults;
