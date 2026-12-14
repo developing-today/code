@@ -56,6 +56,7 @@ public final class LaunchpadActivity extends Activity {
     private TextView summary, message;
     private Button refresh;
     private AccountBadge badge;
+    private AppUpdates updates;
     private ListView results;
     private Dialog dialog;
     private Catalog.Target selected;
@@ -143,6 +144,11 @@ public final class LaunchpadActivity extends Activity {
         summary = label(status, 13, MUTED);
         summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         info.addView(summary, flex());
+        Button versions = button("Updates", () -> updates.open(), false);
+        LinearLayout.LayoutParams versionSlot = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+        versionSlot.setMarginEnd(dp(4));
+        info.addView(versions, versionSlot);
+        updates = new AppUpdates(this, versions, state);
         refresh = button("Refresh", () -> load(false), false);
         info.addView(refresh);
         root.addView(info);
@@ -287,6 +293,7 @@ public final class LaunchpadActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        updates.save(out);
         out.putString("target", selected == null ? pending : selected.url());
         out.putString("filter", filter);
         out.putString("query", query.getText().toString());
@@ -296,14 +303,17 @@ public final class LaunchpadActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         badge.resume();
+        updates.resume();
     }
 
     @Override protected void onPause() {
+        updates.pause();
         badge.pause();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        updates.close();
         badge.close();
         io.shutdownNow();
         if (dialog != null) dialog.dismiss();
