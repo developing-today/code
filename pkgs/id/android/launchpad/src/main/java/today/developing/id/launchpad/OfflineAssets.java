@@ -8,7 +8,8 @@ import java.util.regex.Pattern;
 final class OfflineAssets {
     static final String ROOT = "https://appassets.androidplatform.net/try/player/";
     static final String PATH = "try/player/";
-    private static final String TARGET = "try/community/target.mjs";
+    private static final String[] COMMUNITY = {"try/community/target.mjs",
+            "try/community/appearance.mjs", "try/community/appearance.css"};
     private static final String ID = "[a-z0-9][a-z0-9-]{0,79}";
     private static final Pattern PAGE = Pattern.compile("\\?app=(" + ID + ")(?:&offline=1)?(?:&seed=[0-9]{1,16})?");
     private static final Pattern MODULE = Pattern.compile("apps/(" + ID + ")-web\\.wasm");
@@ -30,7 +31,10 @@ final class OfflineAssets {
     // Match full, encoded URLs, before stripping any components or decoding.
     // The browser cannot select an arbitrary path or open a script as a page.
     static String resolve(String url, boolean page, Set<String> catalog) {
-        if (!page && ("https://appassets.androidplatform.net/" + TARGET).equals(url)) return TARGET;
+        if (!page) {
+            for (String asset : COMMUNITY)
+                if (("https://appassets.androidplatform.net/" + asset).equals(url)) return asset;
+        }
         if (url == null || !url.startsWith(ROOT)) return null;
         if (page) return pageId(url, catalog) == null ? null : PATH + "index.html";
         String file = url.substring(ROOT.length());
