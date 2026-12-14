@@ -361,7 +361,7 @@ async function exercise(page, mf) {
     console.log("Verified automatic private Sheets backups, version recovery, opt-out and cloud deletion without losing local work");
 
     // Oracle: the account used for publication follows the player across
-    // game types. Immediately navigating after a save must preserve the alias.
+    // game types. Switching games must preserve a confirmed public profile.
     for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {
       await page.goto(origin+"/try/player/?app="+game);
       const card=page.locator(".player-card");
@@ -371,7 +371,18 @@ async function exercise(page, mf) {
       assert.ok((await card.innerText()).includes(actor.id.slice(-6)),game+" sign-in");
       if(game==="chess"){
         await card.locator("input").fill("Otter 32");
+        const receipt=page.waitForResponse(r=>r.url()===origin+"/try/community/profiles" &&
+          r.request().method()==="POST" && r.request().postDataJSON().op==="profile",{timeout:7000});
         await card.locator("button").click();
+        const saved=await receipt.catch(async error=>{
+          console.error("Player save status",await card.innerText());
+          throw error;
+        });
+        assert.equal(saved.status(),200);
+        const record=await saved.json();
+        assert.equal(record.viewer,actor.id);
+        assert.equal(record.people[0].alias,"Otter 32");
+        await card.getByText("Public profile saved.",{exact:true}).waitFor();
       } else {
         assert.equal(await card.locator("input").inputValue(),"Otter 32",game+" alias");
         const saved=await page.evaluate(async id=>{
