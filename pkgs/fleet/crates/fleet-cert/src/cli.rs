@@ -43,7 +43,7 @@ Groups and verbs (spec §6.1 tree; status as built):
   format   convert | verify
   inventory list | show | search | audit
   key      generate | inspect | import | export | escrow | restore | rotate
-  publish  plan | apply | status --bundle <dir> --staging-dir <dir> | verify (local only; live publication gated)
+  publish  plan | apply | status | verify; apply takes explicit live targets and verify --public checks both mirrors
   dns      plan | render | verify (offline CAA + TLSA/DANE change-sets)
   batch    validate | plan | apply | status (reviewed, all-or-nothing)
   trust    export | stage | ack | activate | retire | status | inspect | pin | verify | install-plan
@@ -1822,6 +1822,27 @@ fn bundle_cmd(args: &[String], json_out: bool) -> Result<i32> {
 
 // ---------------------------------------------------------------- publish (plan/status/verify read-only; apply local staging)
 
+fn resolve_fleet_secret(name: &str) -> Result<String> {
+    let exe = std::env::current_exe()?;
+    let output = std::process::Command::new(exe)
+        .args(["secrets", "get", name])
+        .output()?;
+    if !output.status.success() {
+        return Err(CertError::engine(format!(
+            "could not resolve required Fleet secret by name: {name}"
+        )));
+    }
+    let value = String::from_utf8(output.stdout)
+        .map_err(|_| CertError::engine(format!("Fleet secret {name} was not UTF-8")))?;
+    let value = value.trim_end_matches(['\r', '\n']);
+    if value.is_empty() {
+        return Err(CertError::engine(format!(
+            "Fleet secret {name} resolved to an empty value"
+        )));
+    }
+    Ok(value.to_string())
+}
+
 fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
     let verb = args.first().map(|s| s.as_str()).unwrap_or("");
     let rest = &args[1.min(args.len())..];
@@ -1881,7 +1902,7 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
             Ok(emit(json_out, format!("{text}"), value))
         }
         "verify" | "status" => {
-            let req = if verb == "status" {
+            let report = if verb == "status" {
                 // Declare and validate the entire offline status command before any I/O.
                 // No positional/live target, output file, or ambient staging destination.
                 let p = parse_args(rest, &["bundle", "staging-dir"], &["json"])?;
@@ -1898,19 +1919,40 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                         )));
                     }
                 }
-                crate::model::PublishVerifyRequest {
+                let req = crate::model::PublishVerifyRequest {
                     bundle: PathBuf::from(p.require("bundle", "publish status")?),
                     published_dir: PathBuf::from(p.require("staging-dir", "publish status")?),
                     host: None,
-                }
+                };
+                crate::publish::verify_bundle(&req)?
             } else {
-                let p = parse_args(rest, &["bundle", "published-dir", "host"], &["json"])?;
+                let p = parse_args(
+                    rest,
+                    &["bundle", "published-dir", "host"],
+                    &["json", "public"],
+                )?;
                 let dir = p
                     .get("bundle")
                     .map(|s| s.to_string())
                     .or_else(|| p.positional(0).map(|s| s.to_string()))
                     .ok_or_else(|| CertError::usage("publish verify needs a bundle directory"))?;
-                let pub_dir = p
+                if p.has("public") {
+                    if p.get("published-dir").is_some()
+                        || p.get("host").is_some()
+                        || !p.positionals.is_empty()
+                    {
+                        return Err(CertError::usage(
+                            "publish verify --public accepts only --bundle <dir> [--json]",
+                        ));
+                    }
+                    crate::publish::verify_public(&PathBuf::from(&dir))?
+                } else {
+                    if p.positionals.len() > 2 {
+                        return Err(CertError::usage(
+                            "publish verify accepts at most <bundle> <published-dir>",
+                        ));
+                    }
+                    let pub_dir = p
                     .get("published-dir")
                     .map(|s| s.to_string())
                     .or_else(|| p.positional(1).map(|s| s.to_string()))
@@ -1919,13 +1961,14 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                             "publish verify needs --published-dir <mirror> (read-only local check)",
                         )
                     })?;
-                crate::model::PublishVerifyRequest {
-                    bundle: PathBuf::from(&dir),
-                    published_dir: PathBuf::from(&pub_dir),
-                    host: p.get("host").map(|s| s.to_string()),
+                    let req = crate::model::PublishVerifyRequest {
+                        bundle: PathBuf::from(&dir),
+                        published_dir: PathBuf::from(&pub_dir),
+                        host: p.get("host").map(|s| s.to_string()),
+                    };
+                    crate::publish::verify_bundle(&req)?
                 }
             };
-            let report = crate::publish::verify_bundle(&req)?;
             let mut text = format!(
                 "Publish {}: {} against {}\n",
                 if verb == "status" {
@@ -1958,11 +2001,30 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
             Ok(if report.valid { code } else { 1 })
         }
         "apply" => {
-            let p = parse_args(rest, &["bundle", "staging-dir"], &["json"])?;
+            let p = parse_args(
+                rest,
+                &["bundle", "staging-dir", "artifacts-repo", "r2-bucket"],
+                &["json"],
+            )?;
             if !p.positionals.is_empty() {
                 return Err(CertError::usage(
-                    "publish apply accepts only --bundle <dir> and --staging-dir <local-dir>; live endpoint targets are not supported",
+                    "publish apply accepts only declared flags; positional arguments are not supported",
                 ));
+            }
+            for flag in ["bundle", "staging-dir"] {
+                let values = p.all(flag);
+                if values.len() != 1 || values[0].is_empty() || values[0].starts_with('-') {
+                    return Err(CertError::usage(format!(
+                        "publish apply requires exactly one --{flag} <dir>"
+                    )));
+                }
+            }
+            for flag in ["artifacts-repo", "r2-bucket"] {
+                if p.all(flag).len() > 1 {
+                    return Err(CertError::usage(format!(
+                        "publish apply accepts --{flag} at most once"
+                    )));
+                }
             }
             let bundle = p
                 .get("bundle")
@@ -1971,23 +2033,56 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
             let staging = p.get("staging-dir").map(PathBuf::from).ok_or_else(|| {
                 CertError::usage("publish apply requires --staging-dir <local-dir>")
             })?;
-            let report = crate::publish::apply_staging(&bundle, &staging)?;
+            let artifacts_repo = p.get("artifacts-repo");
+            let r2_bucket = p.get("r2-bucket");
+            if artifacts_repo.is_some() != r2_bucket.is_some() {
+                return Err(CertError::usage(
+                    "live publication requires both --artifacts-repo developing-today/pki and --r2-bucket <bucket>",
+                ));
+            }
+            let report = if let (Some(repo), Some(bucket)) = (artifacts_repo, r2_bucket) {
+                if repo != "developing-today/pki" {
+                    return Err(CertError::policy(
+                        "live publication is restricted to developing-today/pki",
+                    ));
+                }
+                crate::publish::validate_bucket_arg(bucket)?;
+                crate::bundle::load_bundle(&bundle)?;
+                let access =
+                    zeroize::Zeroizing::new(resolve_fleet_secret("cloudflare.r2-access-key-id")?);
+                let secret = zeroize::Zeroizing::new(resolve_fleet_secret(
+                    "cloudflare.r2-secret-access-key",
+                )?);
+                let endpoint = resolve_fleet_secret("cloudflare.r2-endpoint")?;
+                crate::publish::validate_r2_endpoint_arg(&endpoint)?;
+                let staged = crate::publish::apply_staging(&bundle, &staging)?;
+                let live = crate::publish::apply_live(
+                    &staging, repo, bucket, &endpoint, &access, &secret,
+                )?;
+                serde_json::json!({"staging": staged, "live": live})
+            } else {
+                let staged = crate::publish::apply_staging(&bundle, &staging)?;
+                serde_json::to_value(&staged).map_err(|e| CertError::engine(e.to_string()))?
+            };
             let text = format!(
                 "Publish staging apply: {} -> {}\\n  wrote {} public artifacts\\n",
-                report.bundle,
-                report.staging_dir,
-                report.written.len()
+                bundle.display(),
+                staging.display(),
+                crate::bundle::load_bundle(&bundle)?
+                    .manifest
+                    .files
+                    .iter()
+                    .filter(|f| f.visibility == "public")
+                    .count()
             );
-            let value =
-                serde_json::to_value(&report).map_err(|e| CertError::engine(e.to_string()))?;
-            Ok(emit(json_out, text, value))
+            Ok(emit(json_out, text, report))
         }
         "stage" | "check" | "commit" | "rollback" | "render" => Err(CertError::policy(format!(
             "publish {verb} is deferred to a later production-gated slice (per the #9155 gate map): \
-                 live endpoint publication remains unavailable; local staging apply has no network path"
+                 this publication verb is not implemented"
         ))),
         other => Err(CertError::usage(format!(
-            "unknown publish verb '{other}' (plan | apply | status | verify; local only, live publication gated)"
+            "unknown publish verb '{other}' (plan | apply | status | verify)"
         ))),
     }
 }

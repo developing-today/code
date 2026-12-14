@@ -32,6 +32,10 @@ openssl = "0.10"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+ureq = { version = "3", default-features = false, features = [
+  "rustls",
+  "platform-verifier",
+] }
 time = { version = "0.3", features = ["parsing", "formatting"] }
 # PKCS#8 key wrapper rcgen's loader takes (rustls-pki-types).
 rustls-pki-types = "1"

@@ -109,21 +109,30 @@ Implements the fleet architecture spec v0.3
 - `fleet cert publish plan|verify` — read-only publication planning and mirror
   verification. `publish apply --bundle <dir> --staging-dir <dir>` writes only
   public artifacts to an explicit local staging mirror.
+  Live publication is an explicit extension of apply:
+  `publish apply --bundle <dir> --staging-dir <dir> --artifacts-repo developing-today/pki --r2-bucket <bucket>`
+  overlays public files onto the Pages source repo and mirrors its artifact
+  tree to R2 with per-file MIME types. It resolves the three `cloudflare.r2-*`
+  credentials through `fleet secrets get`; values are never accepted as flags.
+  Existing artifact keys are retained, and Pages control files (`CNAME`,
+  `.nojekyll`, `.github`) are preserved. `publish verify --bundle <dir> --public`
+  checks HTTP 200, exact MIME type, manifest bytes, and no redirect
+  on both public mirrors.
   `publish status --bundle <dir> --staging-dir <dir> [--json]` checks that mirror
   against the source bundle's SHA-256 manifest and size index, without writes
   (including when staging is absent). Status exits 0 when in sync, 1 for drift
   or operational failure, and 2 for usage errors. Both flags are required exactly
   once; positionals, live targets and output-file flags are refused before I/O.
   JSON uses the existing verification report (`bundle`, `published_dir`, `valid`,
-  `checks`); it is a local observation, not a publication receipt.
+  `checks`); local status is an observation, while public verify is a live
+  read-only check.
 - Text and `--json` output; fleet exit-code contract (0/2/1).
 
 Not yet built (tracked as child issues under #9157): `revoke`/`crl`,
-`dns`, `key` escrow/restore and private export,
-profile validate/scaffold, algorithm benchmark/doctor,
-`batch`, bundle pack/unpack/diff/migrate,
-live publication/status (production-gated; local plan, apply, status and
-verify are built).
+`dns`, `key` escrow/restore and private export, profile validate/scaffold,
+algorithm benchmark/doctor, `batch`, bundle pack/unpack/diff/migrate, and
+internal publication status. Private-key issuance and internal publication
+remain governed by the #9155 production gate map.
 
 ## Design decisions worth knowing
 

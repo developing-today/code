@@ -17,8 +17,8 @@
 //! mirror read-only, and `apply_staging` writes public bytes only to
 //! an explicit local staging directory. CLI `status` reuses `verify_bundle`
 //! to inspect that directory without writing, even when it is absent.
-//! Live publication/status remain deferred per the #9155 gate map;
-//! this module has no network publication path.
+//! Live publication is opt-in and targets only the two public mirrors
+//! selected in the 2026-12-14 decision; plan and local staging stay offline.
 
 use crate::bundle::load_bundle;
 use crate::chain::Check;
@@ -105,8 +105,27 @@ pub fn media_type_for(path: &str) -> &'static str {
     } else if lower.ends_with(".crl") || lower.ends_with(".crl.pem") || lower.ends_with(".crl.der")
     {
         "application/pkix-crl"
-    } else {
+    } else if lower.ends_with(".md") {
+        "text/markdown"
+    } else if lower.ends_with(".html") || lower.ends_with(".htm") {
+        "text/html"
+    } else if lower.ends_with(".json") {
+        "application/json"
+    } else if lower.ends_with(".yaml") || lower.ends_with(".yml") {
+        "text/yaml"
+    } else if lower.ends_with(".txt") {
+        "text/plain"
+    } else if lower.ends_with(".zip") {
+        "application/zip"
+    } else if lower.ends_with(".gz") || lower.ends_with(".zst") {
+        "application/octet-stream"
+    } else if [".crt", ".cer", ".der", ".pem"]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
+    {
         "application/pkix-cert"
+    } else {
+        "application/octet-stream"
     }
 }
 
@@ -258,6 +277,498 @@ pub fn apply_staging(bundle_dir: &Path, staging_dir: &Path) -> Result<PublishApp
         staging_dir: canonical_root.display().to_string(),
         written,
     })
+}
+
+/// Publish a prepared local tree to the explicitly selected public backends.
+/// The repo is fixed to the Pages artifacts source for this program; the R2
+/// bucket and endpoint are operator inputs, while credentials are resolved by
+/// the CLI from Fleet's secret broker.
+pub fn apply_live(
+    staging_dir: &Path,
+    artifacts_repo: &str,
+    r2_bucket: &str,
+    r2_endpoint: &str,
+    r2_access_key: &str,
+    r2_secret_key: &str,
+) -> Result<LivePublishReport> {
+    if artifacts_repo != "developing-today/pki" {
+        return Err(crate::error::CertError::policy(
+            "live publication is restricted to developing-today/pki",
+        ));
+    }
+    validate_bucket_arg(r2_bucket)?;
+    validate_r2_endpoint_arg(r2_endpoint)?;
+    let root = std::fs::canonicalize(staging_dir)?;
+    if !std::fs::metadata(&root)?.is_dir() {
+        return Err(crate::error::CertError::policy(
+            "staging path must be a directory",
+        ));
+    }
+    let staged_files = collect_publish_files(&root)?;
+    if staged_files.is_empty() {
+        return Err(crate::error::CertError::policy(
+            "refusing to publish an empty artifact tree",
+        ));
+    }
+
+    // Prepare and validate the Pages tree before uploading any public bytes.
+    let clone = TempPath::new("fleet-cert-pages")?;
+    run_git(
+        &clone.0,
+        &[
+            "clone",
+            "--depth",
+            "1",
+            &format!("https://github.com/{artifacts_repo}.git"),
+            ".",
+        ],
+    )?;
+    let branch = git_output(&clone.0, &["symbolic-ref", "--short", "HEAD"])?;
+    for (relative, _) in &staged_files {
+        if relative == Path::new("CNAME")
+            || relative == Path::new(".nojekyll")
+            || relative.starts_with(".github")
+        {
+            return Err(crate::error::CertError::policy(
+                "artifact tree may not replace Pages control files",
+            ));
+        }
+        let target = clone.0.join(relative);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(root.join(relative), &target)?;
+    }
+    run_git(&clone.0, &["add", "--all"])?;
+    let changed = git_output(&clone.0, &["status", "--porcelain"])?;
+    // Keep prior immutable publication keys and Pages control files. The full
+    // accumulated artifact tree in the source repo is the input to the R2
+    // mirror on every run, so the two serving targets stay in parity.
+    let files = collect_repo_artifacts(&clone.0)?;
+
+    // R2 accepts the same relative object keys as Pages. Each PUT carries the
+    // spec MIME type and SHA-256 signed headers. The tree is small and files
+    // are uploaded individually to keep per-object metadata exact.
+    for (relative, bytes) in &files {
+        let key = relative.to_string_lossy().replace('\\', "/");
+        r2_put_object(
+            r2_endpoint,
+            r2_bucket,
+            &key,
+            media_type_for(&key),
+            r2_access_key,
+            r2_secret_key,
+            bytes,
+        )
+        .map_err(crate::error::CertError::engine)?;
+    }
+
+    if !changed.is_empty() {
+        run_git(
+            &clone.0,
+            &[
+                "-c",
+                "user.name=Fleet cert publisher",
+                "-c",
+                "user.email=fleet-cert@users.noreply.github.com",
+                "commit",
+                "-m",
+                "Publish synthetic PKI artifacts",
+            ],
+        )?;
+        run_git(&clone.0, &["push", "origin", &format!("HEAD:{branch}")])?;
+    }
+    Ok(LivePublishReport {
+        artifacts_repo: artifacts_repo.to_string(),
+        branch,
+        r2_bucket: r2_bucket.to_string(),
+        uploaded: files.iter().map(|(p, _)| p.display().to_string()).collect(),
+        repository_changed: !changed.is_empty(),
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LivePublishReport {
+    pub artifacts_repo: String,
+    pub branch: String,
+    pub r2_bucket: String,
+    pub uploaded: Vec<String>,
+    pub repository_changed: bool,
+}
+
+/// Check both recorded public mirrors directly. Redirects are surfaced as
+/// failures (the underlying HTTP agent never follows them), and both the
+/// declared MIME type and manifest bytes must match.
+pub fn verify_public(bundle_dir: &Path) -> Result<PublishVerifyReport> {
+    let bundle = load_bundle(bundle_dir)?;
+    let plan = plan_bundle(&PublishPlanRequest {
+        bundle: bundle_dir.to_path_buf(),
+        host: DEFAULT_PUBLISH_HOST.to_string(),
+        dns_target: None,
+    })?;
+    let hosts = ["pki.developing.today", "pki.developing-today.com"];
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into();
+    let mut checks = vec![Check {
+        name: "manifest-checksums".into(),
+        ok: true,
+        detail: format!(
+            "{} files verified in source bundle",
+            bundle.manifest.files.len()
+        ),
+    }];
+    for host in hosts {
+        for art in &plan.artifacts {
+            checks.push(check_public_object(&agent, host, art));
+        }
+    }
+    let valid = checks.iter().all(|c| c.ok);
+    Ok(PublishVerifyReport {
+        bundle: bundle_dir.display().to_string(),
+        published_dir: hosts.map(|h| format!("http://{h}")).join(", "),
+        valid,
+        checks,
+    })
+}
+
+fn check_public_object(agent: &ureq::Agent, host: &str, art: &PublishArtifact) -> Check {
+    let rel = url_path_for(&art.source);
+    let url = format!("http://{host}/{rel}");
+    let name = format!("public:{host}:{}", art.source);
+    match agent.get(&url).call() {
+        Ok(mut response) => {
+            let status = response.status().as_u16();
+            let mime = response
+                .header("content-type")
+                .unwrap_or("")
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim();
+            let body = response.body_mut().read_to_vec();
+            let (bytes, read_error) = match body {
+                Ok(bytes) => (bytes, None),
+                Err(e) => (Vec::new(), Some(e.to_string())),
+            };
+            let digest = sha256_hex_bytes(&bytes);
+            let good = status == 200
+                && mime.eq_ignore_ascii_case(&art.media_type)
+                && digest == art.sha256
+                && bytes.len() as u64 == art.bytes
+                && read_error.is_none();
+            Check {
+                name,
+                ok: good,
+                detail: if good {
+                    format!("{url}: HTTP 200, {} and {} bytes match", mime, bytes.len())
+                } else {
+                    format!(
+                        "{url}: HTTP {status}, content-type '{}', sha256 {} / {} bytes{}",
+                        mime,
+                        digest,
+                        bytes.len(),
+                        read_error
+                            .map(|e| format!(", body read failed: {e}"))
+                            .unwrap_or_default()
+                    )
+                },
+            }
+        }
+        Err(e) => Check {
+            name,
+            ok: false,
+            detail: format!("{url}: request failed without following redirects: {e}"),
+        },
+    }
+}
+
+fn collect_publish_files(root: &Path) -> Result<Vec<(std::path::PathBuf, Vec<u8>)>> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>)>) -> Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let meta = std::fs::symlink_metadata(entry.path())?;
+            let rel = entry
+                .path()
+                .strip_prefix(root)
+                .map_err(|e| crate::error::CertError::engine(e.to_string()))?
+                .to_path_buf();
+            if rel
+                .components()
+                .any(|c| matches!(c, std::path::Component::Normal(n) if n == ".git"))
+            {
+                return Err(crate::error::CertError::policy(
+                    "artifact tree may not contain a .git path",
+                ));
+            }
+            if meta.file_type().is_symlink() {
+                return Err(crate::error::CertError::policy(
+                    "artifact tree may not contain symlinks",
+                ));
+            } else if meta.is_dir() {
+                walk(root, &entry.path(), out)?;
+            } else if meta.is_file() {
+                out.push((rel, std::fs::read(entry.path())?));
+            } else {
+                return Err(crate::error::CertError::policy(
+                    "artifact tree contains a non-file entry",
+                ));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out)?;
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
+struct TempPath(std::path::PathBuf);
+impl TempPath {
+    fn new(prefix: &str) -> Result<Self> {
+        let n = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("{prefix}-{}-{n}", std::process::id()));
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+impl Drop for TempPath {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run_git(cwd: &Path, args: &[&str]) -> Result<()> {
+    let status = std::process::Command::new("git")
+        .current_dir(cwd)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    if !status.success() {
+        return Err(crate::error::CertError::engine(format!(
+            "git {} failed",
+            args.first().copied().unwrap_or("command")
+        )));
+    }
+    Ok(())
+}
+fn git_output(cwd: &Path, args: &[&str]) -> Result<String> {
+    let out = std::process::Command::new("git")
+        .current_dir(cwd)
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err(crate::error::CertError::engine(format!(
+            "git {} failed",
+            args.first().copied().unwrap_or("command")
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+fn collect_repo_artifacts(root: &Path) -> Result<Vec<(std::path::PathBuf, Vec<u8>)>> {
+    let mut files = Vec::new();
+    for (rel, bytes) in collect_publish_files_excluding_git(root)? {
+        if rel == Path::new("CNAME") || rel == Path::new(".nojekyll") || rel.starts_with(".github")
+        {
+            continue;
+        }
+        files.push((rel, bytes));
+    }
+    if files.is_empty() {
+        return Err(crate::error::CertError::policy(
+            "artifacts repo contains no publishable files",
+        ));
+    }
+    Ok(files)
+}
+
+fn collect_publish_files_excluding_git(root: &Path) -> Result<Vec<(std::path::PathBuf, Vec<u8>)>> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>)>) -> Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            if dir == root && (entry.file_name() == ".git" || entry.file_name() == ".github") {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(entry.path())?;
+            let rel = entry
+                .path()
+                .strip_prefix(root)
+                .map_err(|e| crate::error::CertError::engine(e.to_string()))?
+                .to_path_buf();
+            if meta.file_type().is_symlink() {
+                return Err(crate::error::CertError::policy(
+                    "artifacts repo may not contain symlinks",
+                ));
+            } else if meta.is_dir() {
+                walk(root, &entry.path(), out)?;
+            } else if meta.is_file() {
+                out.push((rel, std::fs::read(entry.path())?));
+            } else {
+                return Err(crate::error::CertError::policy(
+                    "artifacts repo contains a non-file entry",
+                ));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out)?;
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
+pub fn validate_bucket_arg(bucket: &str) -> Result<()> {
+    if bucket.len() < 3
+        || bucket.len() > 63
+        || !bucket
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || bucket.starts_with('-')
+        || bucket.ends_with('-')
+    {
+        return Err(crate::error::CertError::usage(
+            "--r2-bucket must be a lowercase R2 bucket name",
+        ));
+    }
+    Ok(())
+}
+pub fn validate_r2_endpoint_arg(endpoint: &str) -> Result<()> {
+    let rest = endpoint
+        .strip_prefix("https://")
+        .ok_or_else(|| crate::error::CertError::usage("R2 endpoint must use https://"))?;
+    let authority = rest.split('/').next().unwrap_or("");
+    let suffix = &rest[authority.len()..];
+    if authority.is_empty()
+        || !suffix.trim_matches('/').is_empty()
+        || rest.contains('?')
+        || rest.contains('#')
+    {
+        return Err(crate::error::CertError::usage("invalid R2 endpoint"));
+    }
+    Ok(())
+}
+
+fn sha256_hex_bytes(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
+    use sha2::Digest;
+    let mut block = if key.len() > 64 {
+        sha2::Sha256::digest(key).to_vec()
+    } else {
+        key.to_vec()
+    };
+    block.resize(64, 0);
+    let mut inner: Vec<u8> = block.iter().map(|b| b ^ 0x36).collect();
+    inner.extend_from_slice(data);
+    let ih = sha2::Sha256::digest(&inner);
+    let mut outer: Vec<u8> = block.iter().map(|b| b ^ 0x5c).collect();
+    outer.extend_from_slice(&ih);
+    sha2::Sha256::digest(&outer).to_vec()
+}
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+fn signing_key(secret: &str, date: &str) -> Vec<u8> {
+    let date_key = hmac_sha256(format!("AWS4{secret}").as_bytes(), date.as_bytes());
+    let region_key = hmac_sha256(&date_key, b"auto");
+    let service_key = hmac_sha256(&region_key, b"s3");
+    hmac_sha256(&service_key, b"aws4_request")
+}
+fn aws_date() -> (String, String) {
+    let now = time::OffsetDateTime::now_utc();
+    (
+        format!(
+            "{:04}{:02}{:02}",
+            now.year(),
+            u8::from(now.month()),
+            now.day()
+        ),
+        format!(
+            "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
+            now.year(),
+            u8::from(now.month()),
+            now.day(),
+            now.hour(),
+            now.minute(),
+            now.second()
+        ),
+    )
+}
+fn aws_uri_part(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+fn r2_put_object(
+    endpoint: &str,
+    bucket: &str,
+    key: &str,
+    content_type: &str,
+    access: &str,
+    secret: &str,
+    bytes: &[u8],
+) -> std::result::Result<(), String> {
+    let endpoint = endpoint.trim_end_matches('/');
+    let rest = endpoint
+        .strip_prefix("https://")
+        .ok_or("R2 endpoint must use HTTPS")?;
+    let host = rest.split('/').next().unwrap_or("");
+    let path = format!("/{}/{}", bucket, aws_uri_part(key));
+    let url = format!("{endpoint}{path}");
+    let payload = sha256_hex_bytes(bytes);
+    let (date, amzdate) = aws_date();
+    let canonical_headers = format!(
+        "content-type:{content_type}\nhost:{host}\nx-amz-content-sha256:{payload}\nx-amz-date:{amzdate}\n"
+    );
+    let signed = "content-type;host;x-amz-content-sha256;x-amz-date";
+    let canonical = format!("PUT\n{path}\n\n{canonical_headers}\n{signed}\n{payload}");
+    let scope = format!("{date}/auto/s3/aws4_request");
+    let to_sign = format!(
+        "AWS4-HMAC-SHA256\n{amzdate}\n{scope}\n{}",
+        sha256_hex_bytes(canonical.as_bytes())
+    );
+    let signature = hex(&hmac_sha256(
+        &signing_key(secret, &date),
+        to_sign.as_bytes(),
+    ));
+    let auth = format!(
+        "AWS4-HMAC-SHA256 Credential={access}/{scope}, SignedHeaders={signed}, Signature={signature}"
+    );
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .build()
+        .into();
+    let mut response = agent
+        .put(&url)
+        .header("Authorization", &auth)
+        .header("Content-Type", content_type)
+        .header("x-amz-content-sha256", &payload)
+        .header("x-amz-date", &amzdate)
+        .send(bytes)
+        .map_err(|e| format!("R2 PUT transport: {e}"))?;
+    let status = response.status().as_u16();
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(format!("R2 PUT returned HTTP {status}"))
+    }
 }
 
 fn ensure_staging_root(root: &Path) -> Result<()> {
@@ -460,6 +971,118 @@ mod tests {
         assert_eq!(media_type_for("ca.crt.pem"), "application/pkix-cert");
         assert_eq!(media_type_for("issuers.p7c"), "application/pkcs7-mime");
         assert_eq!(media_type_for("root.crl.pem"), "application/pkix-crl");
+        // Oracle: distribution MIME mapping for the two live mirrors.
+        assert_eq!(media_type_for("ca.crt"), "application/pkix-cert");
+        assert_eq!(media_type_for("issuer.crl"), "application/pkix-crl");
+        assert_eq!(media_type_for("issuer.p7c"), "application/pkcs7-mime");
+        assert_eq!(media_type_for("PUBLISH.md"), "text/markdown");
+        assert_eq!(media_type_for("manifest.json"), "application/json");
+    }
+
+    #[test]
+    fn redirecting_public_host_fails_without_following_location() {
+        // Oracle: an HTTP redirect is a publication failure; the verifier must
+        // not follow it and accept the destination's otherwise matching body.
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            stream
+                .write_all(b"HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .build()
+            .into();
+        let body = b"artifact";
+        let artifact = PublishArtifact {
+            source: "public/certs/test.crt".into(),
+            url: String::new(),
+            media_type: "application/pkix-cert".into(),
+            visibility: "public".into(),
+            sha256: sha256_hex_bytes(body),
+            bytes: body.len() as u64,
+        };
+        let check = check_public_object(&agent, &addr.to_string(), &artifact);
+        server.join().unwrap();
+        assert!(!check.ok, "302 must not verify: {check:?}");
+        assert!(check.detail.contains("HTTP 302"), "{check:?}");
+    }
+
+    #[test]
+    fn public_object_verification_requires_status_type_and_manifest_bytes() {
+        // Oracle: a successful response is accepted only when all three
+        // independent public-serving facts match the plan.
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/pkix-cert\r\nContent-Length: 8\r\nConnection: close\r\n\r\nartifact")
+                .unwrap();
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .build()
+            .into();
+        let body = b"artifact";
+        let artifact = PublishArtifact {
+            source: "public/certs/test.crt".into(),
+            url: String::new(),
+            media_type: "application/pkix-cert".into(),
+            visibility: "public".into(),
+            sha256: sha256_hex_bytes(body),
+            bytes: body.len() as u64,
+        };
+        let check = check_public_object(&agent, &addr.to_string(), &artifact);
+        server.join().unwrap();
+        assert!(check.ok, "valid public object failed: {check:?}");
+    }
+
+    #[test]
+    fn explicit_r2_inputs_are_validated_before_publication() {
+        // Oracle: only a lowercase bucket and HTTPS account endpoint may reach
+        // the signing/upload path.
+        assert!(validate_bucket_arg("pki-public").is_ok());
+        assert!(validate_bucket_arg("PKI").is_err());
+        assert!(validate_bucket_arg("../pki").is_err());
+        assert!(validate_r2_endpoint_arg("https://account.r2.cloudflarestorage.com").is_ok());
+        assert!(validate_r2_endpoint_arg("http://account.r2.cloudflarestorage.com").is_err());
+        assert!(validate_r2_endpoint_arg("https://account.example/path").is_err());
+    }
+
+    #[test]
+    fn accumulated_pages_tree_is_the_r2_sync_source_and_keeps_site_controls() {
+        // Oracle: every published file in the Pages checkout is the same input
+        // to R2, while GitHub Pages control files never become R2 objects.
+        let root = std::env::temp_dir().join(format!(
+            "fleet-cert-pages-tree-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
+        std::fs::create_dir_all(root.join("certs/test")).unwrap();
+        std::fs::write(root.join("CNAME"), b"pki.developing-today.com\n").unwrap();
+        std::fs::write(root.join(".github/workflows/pages.yml"), b"workflow\n").unwrap();
+        std::fs::write(root.join("certs/test/ca.crt"), b"certificate\n").unwrap();
+        let files = collect_repo_artifacts(&root).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].0, Path::new("certs/test/ca.crt"));
+        assert_eq!(files[0].1, b"certificate\n");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
