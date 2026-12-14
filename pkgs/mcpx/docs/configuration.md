@@ -1073,7 +1073,7 @@ No registry install or project link is performed unless prepare is requested.
 
 | setting | kind | default | scope | hot | flag | variable | governs | effect probe or exemption |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `repair.autonomy` | enum | `advise` | call | yes | `--repair-autonomy` | `MCPX_REPAIR_AUTONOMY` | ask requires consent before model repair; propose/apply return a validated artifact; run retries once only after a deterministic, side-effect-free `InvalidParams` failure | `TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment` |
+| `repair.autonomy` | enum | `advise` | call | yes | `--repair-autonomy` | `MCPX_REPAIR_AUTONOMY` | how far mcpx goes about a failed call: off attaches nothing, advise attaches diagnostics | `TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment` |
 | `repair.model` | string | *(empty)* | daemon | no | `--repair-model` | `MCPX_REPAIR_MODEL` | the model or profile used when a generated script needs repair | `TestRepairModelOverridesGeneratedModel` |
 
 ### retention
