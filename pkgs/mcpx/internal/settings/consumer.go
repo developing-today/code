@@ -183,7 +183,7 @@ func consumerSettings() []Setting {
 			Short: "how far mcpx goes about a failed call: off attaches nothing, advise attaches diagnostics",
 			Long: "Bounded by autonomy.max. At advise, a refused tool call carries " +
 				"deterministic diagnostics naming the argument and schema. At " +
-				"propose or run, a directly failed /v1/call may also return a validated " +
+				"propose or above, a directly failed /v1/call may also return a validated " +
 				"repair script as an artifact for review; it is never run or retried. " +
 				"off returns the server's error alone. ask does not yet add a " +
 				"warning or confirmation step, and run does not retry the call.",
