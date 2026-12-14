@@ -1,7 +1,7 @@
 import {collab, getVersion, sendableSteps} from "prosemirror-collab";
 import {EditorState, Selection} from "prosemirror-state";
 import {Decoration, DecorationSet, EditorView} from "prosemirror-view";
-import {colorCSS, colorPolicy, displayName, pickedColor} from "../player/club/identity.mjs";
+import {colorCSS, colorPolicy, cursorHues, displayName} from "../player/club/identity.mjs";
 import {lookupPeople} from "../community/people.mjs";
 import {schema, validateDoc} from "./schema.mjs";
 import {mapSelection, MAX_STEP_BYTES, outbound, receive, sizeOf} from "./collaboration.mjs";
@@ -12,6 +12,9 @@ function remoteCursors(state, peers, people, confirmed) {
   if (!peers.length) return DecorationSet.empty;
   const decorations = [];
   const {strict, palette} = colorPolicy();
+  const hues = cursorHues(peers.filter(p=>p.id).map(({id})=>({
+    id,hue:people.find(row=>row.id===id)?.hue,
+  })),strict);
   const local = sendableSteps(state)?.steps || [];
   for (const peer of peers) {
     if (!peer.id) continue;
@@ -20,7 +23,7 @@ function remoteCursors(state, peers, people, confirmed) {
     const {anchor, head} = selection;
     const person = people.find(row => row.id === peer.id);
     const name = displayName(peer.id, person?.alias, person?.pet);
-    const tint = colorCSS(pickedColor(peer.id, person?.hue, strict), palette);
+    const tint = colorCSS(hues.get(peer.id), palette);
     if (anchor !== head) decorations.push(Decoration.inline(Math.min(head, anchor), Math.max(head, anchor),
       {class:"page-peer-range"}));
     decorations.push(Decoration.widget(head, () => {
@@ -148,10 +151,40 @@ export function mountEditor({mount, page, doc, viewer, api, onPeers, onStatus, o
 
   function setAccess(value) {
     if (stopped || value.id !== page.id) return;
+    if (value.policy !== page.policy && (dirty() || view.composing)) {
+      pauseForSharing(value);
+      return;
+    }
     page = value;
     view.setProps({editable});
     tools.update();
     if (!page.canEdit && dirty()) freeze("Write access changed. Copy any unsaved changes before leaving.");
+  }
+
+  // A clean poll can become a dirty one before the response arrives. Keep
+  // those steps bound to the old audience until their author explicitly accepts.
+  function pauseForSharing(value) {
+    if (frozen) return;
+    freeze("Sharing changed. Your pending edits are still here. Review who can see the page before saving.");
+    onAccess(value);
+    if (!value.canEdit || getVersion(view.state) !== value.version || pendingImage) {
+      note.textContent += " Copy your changes before reopening.";
+      return;
+    }
+    const review = document.createElement("button");
+    review.type = "button";
+    review.textContent = "Save to " + value.scope + " page";
+    review.onclick = () => {
+      if (stopped || !frozen) return;
+      review.remove();
+      page = value;
+      frozen = false;
+      note.textContent = "";
+      view.setProps({editable});
+      tools.update();
+      void poll();
+    };
+    note.after(review);
   }
 
   function updatePage(value) {
@@ -222,6 +255,7 @@ export function mountEditor({mount, page, doc, viewer, api, onPeers, onStatus, o
     if (stopped) return;
     if (latest.viewer !== viewer) return loseAccess(latest.viewer);
     if (dirty() || view.composing) {
+      if (latest.page.policy !== page.policy) return pauseForSharing(latest.page);
       freeze("This page changed while you were away. Copy your changes before reopening it.");
       return;
     }
@@ -236,7 +270,7 @@ export function mountEditor({mount, page, doc, viewer, api, onPeers, onStatus, o
 
   async function synchronize() {
     const state = view.state;
-    const request = {op:"sync", id:page.id, actor:viewer, client, version:getVersion(state)};
+    const request = {op:"sync", id:page.id, actor:viewer, client, policy:page.policy, version:getVersion(state)};
     const steps = outbound(state);
     if (steps.length) {
       request.steps = steps;
@@ -261,6 +295,8 @@ export function mountEditor({mount, page, doc, viewer, api, onPeers, onStatus, o
     // Android IMEs may still be replacing a provisional word. The next poll
     // can retrieve this same batch once composition is committed.
     if (view.composing) return;
+    if (frozen) return;
+    if (result.page.policy !== page.policy && dirty()) return pauseForSharing(result.page);
     const before = view.state;
     const {next, maps, mapping, dropped} = receive(before, result, client);
     if (bookmark && mapping) bookmark = bookmark.map(mapping);
@@ -329,7 +365,7 @@ export function mountEditor({mount, page, doc, viewer, api, onPeers, onStatus, o
     if (pendingImage) await pendingImage;
     if (flight && !await flight && dirty()) return false;
     while (dirty()) if (!await poll()) return false;
-    return !stopped;
+    return !stopped && !frozen;
   }
 
   retry.addEventListener("click", wake);

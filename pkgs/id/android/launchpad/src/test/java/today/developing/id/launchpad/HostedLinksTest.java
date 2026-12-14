@@ -78,6 +78,88 @@ public class HostedLinksTest {
         assertTrue(HostedLinks.accountPage(Catalog.STORE + "?account=1"));
     }
 
+    @Test public void compactLinksGoOnlyToTheStoreConfirmationFragment() throws Exception {
+        String prefix = Catalog.STORE + "#open=";
+        for (String id : Arrays.asList("id:checkers", "id:app/checkers", "id:app:checkers", "id:user/u-" + DIGEST,
+                "id:u/Check", "id:page/" + DIGEST.substring(0, 32), "id:u/Two%20Words?ns=team&prefix=abc",
+                "id:app/checkers?ns=team#part-2")) {
+            String url = HostedLinks.incoming(id);
+            assertNotNull(id, url);
+            assertTrue(url.startsWith(prefix));
+            assertNull(java.net.URI.create(url).getRawQuery());
+            assertEquals(id, java.net.URLDecoder.decode(url.substring(prefix.length()), "UTF-8"));
+            assertEquals(url, HostedLinks.incoming(url));
+            assertEquals(url, HostedLinks.share(url));
+            assertFalse(HostedLinks.handoff(url));
+            assertFalse(HostedLinks.page(id));
+            assertFalse(HostedLinks.resource(id));
+        }
+        assertEquals(prefix + "id%3Au%2FTwo%2520Words%3Fns%3Dteam%26prefix%3Dabc",
+                HostedLinks.incoming("id:u/Two%20Words?ns=team&prefix=abc"));
+        String exact = "id:x" + ":".repeat(4092);
+        String large = HostedLinks.incoming(exact);
+        assertTrue(HostedLinks.page(large));
+        assertEquals(large, HostedLinks.share(large));
+        assertNull(HostedLinks.incoming(exact + "a"));
+        assertNull(HostedLinks.incoming("id:x" + "é".repeat(2047)));
+    }
+
+    @Test public void compactLinksRejectLegacyAuthoritiesOtherSchemesAndSensitiveData() {
+        for (String bad : Arrays.asList("id:", "id://user/test", "id:/store", "id:app//checkers", "id:a%2F%2Fb",
+                "id:a%5Cb", "id:x\n", "id:x%0D", "id:x#%00", "id:x%ff", "id:x%ZZ", "id:x@y", "id:x?token=123",
+                "id:x?%70air=1", "id:x?android=" + DIGEST, "id:x#secret=hidden", "id:x?native-google=1",
+                "other:checkers", "intent:app/checkers", "javascript:void(0)", "data:text/plain,hello",
+                Catalog.STORE + "#open=id%3A%2F%2Fhost", Catalog.STORE + "#open=id%3Ax%3Fauth%3Da",
+                Catalog.STORE + "#open=javascript%3Aalert%281%29")) {
+            assertNull(bad, HostedLinks.incoming(bad));
+        }
+        assertEquals(Catalog.STORE, HostedLinks.share(Catalog.STORE + "?account=1#open=id%3Acheckers"));
+        assertEquals(Catalog.STORE, HostedLinks.share(Catalog.STORE + "#private"));
+    }
+
+    @Test public void directoryAliasesRetainPublicCoordinatesButNotPrivateState() {
+        for (String path : Arrays.asList("pages", "community", "store", "graph", "player", "platforms")) {
+            String query = path.equals("pages") ? "?id=" + DIGEST.substring(0, 32)
+                    : path.equals("community") ? "?id=u-" + DIGEST
+                    : path.equals("graph") ? "?pack=" + NODE
+                    : path.equals("player") ? "?app=irc&room=books" : "?id=chess";
+            for (String alias : Arrays.asList(ROOT + path, ROOT + path + "/index.html")) {
+                String link = alias + query + "&token=private#local";
+                String expected = ROOT + path + "/" + query;
+                assertEquals(link, expected, HostedLinks.incoming(link));
+                assertEquals(link, expected, HostedLinks.share(link));
+            }
+        }
+        assertEquals(Catalog.STORE + "?id=chess", HostedLinks.incoming(Catalog.ORIGIN + "/?id=chess"));
+        assertEquals(ROOT + "#chess", HostedLinks.incoming(ROOT + "index.html#chess"));
+        assertTrue(HostedLinks.pages(ROOT + "pages/index.html?id=" + DIGEST.substring(0, 32)));
+        assertFalse(HostedLinks.pages(ROOT + "pages/api"));
+        assertEquals(ROOT + "realms/hollow", HostedLinks.incoming(ROOT + "realms/hollow"));
+        for (String link : Arrays.asList(ROOT + "pages?id=bad", ROOT + "community/index.html?id=bad",
+                ROOT + "store?android=" + DIGEST, ROOT + "store/index.html?native-google=1",
+                ROOT + "pages/api", ROOT + "pages%2findex.html", ROOT + "pages/../store",
+                ROOT + "pages//index.html", ROOT + "unknown", "https://example.org/try/pages")) {
+            assertNull(link, HostedLinks.incoming(link));
+        }
+    }
+
+    @Test public void onlyPagesCanLoadBoundedInlineRasterSubresources() {
+        String png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        String jpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==";
+        for (String image : Arrays.asList(png, jpeg)) {
+            assertTrue(HostedLinks.embeddedImage(HostedLinks.PAGES + "?id=" + DIGEST.substring(0, 32), image, false));
+            assertFalse(HostedLinks.embeddedImage(HostedLinks.PAGES, image, true));
+            assertFalse(HostedLinks.embeddedImage(Catalog.STORE, image, false));
+            assertFalse(HostedLinks.resource(image));
+            assertNull(HostedLinks.incoming(image));
+        }
+        for (String image : Arrays.asList("data:text/html;base64,PHNjcmlwdD4=", "data:image/svg+xml,<svg/>",
+                png.replace("png", "jpeg"), png.replace("AAAA", "AA!!"), png + "a",
+                jpeg.substring(0, jpeg.length() - 2) + "A".repeat(200002), null)) {
+            assertFalse(HostedLinks.embeddedImage(HostedLinks.PAGES, image, false));
+        }
+    }
+
     @Test public void veryDeepOrOversizeIntentsStayBounded() {
         StringBuilder route = new StringBuilder(ROOT);
         for (int i = 0; i < 3000; ++i) route.append("x/");

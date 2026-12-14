@@ -13,7 +13,7 @@ trap 'rm -rf -- "$MIDWAY_STAGE"' EXIT
 dest="$MIDWAY_STAGE/try"
 web=../id/examples/roc-web-wasm
 mkdir -p "$dest/player/apps" "$dest/tables" "$dest/community"
-cp community/target.mjs "$dest/community/"
+cp community/{target,portraits}.mjs "$dest/community/"
 cp tables/{index.html,app.mjs,workshop.css,table.mjs} "$dest/tables/"
 cp starter/{index.html,app.mjs,model.mjs,tools.mjs,compare.mjs,style.css} "$dest/"
 cp "$web/web/runtime.mjs" "$dest/"

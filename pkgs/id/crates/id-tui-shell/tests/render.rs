@@ -204,3 +204,30 @@ fn long_unicode_drafts_scroll_without_splitting_characters() {
         }
     }
 }
+
+#[test]
+fn test_a_joined_emoji_enters_the_visible_draft_as_one_grapheme() {
+    let emoji = "👩\u{200D}💻";
+    let prompt = Prompt {
+        text: format!("{}{}!", "x".repeat(64), emoji),
+        focus: Focus::Chat,
+        ..Prompt::default()
+    };
+    let panels = Panels::default();
+    let mut narrow = draw(7, 10, &panels, &prompt);
+    let cursor = narrow.get_cursor_position().unwrap();
+    let narrow = narrow.backend().buffer();
+    assert_eq!(cursor, Position::new(4, 8));
+    assert_eq!(narrow.cell(Position::new(3, 8)).unwrap().symbol(), "!");
+    assert_eq!(narrow.cell(cursor).unwrap().symbol(), " ");
+    assert!(!shows(narrow, "👩"));
+    assert!(!shows(narrow, "💻"));
+
+    let mut wider = draw(8, 10, &panels, &prompt);
+    let cursor = wider.get_cursor_position().unwrap();
+    let wider = wider.backend().buffer();
+    assert_eq!(cursor, Position::new(6, 8));
+    assert_eq!(wider.cell(Position::new(3, 8)).unwrap().symbol(), emoji);
+    assert_eq!(wider.cell(Position::new(5, 8)).unwrap().symbol(), "!");
+    assert_eq!(wider.cell(cursor).unwrap().symbol(), " ");
+}

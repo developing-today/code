@@ -72,10 +72,10 @@ async function hosted(browser,engine) {
   }
   await page.goto(home+"midway");
   await page.waitForSelector("body[data-state=library]");
-  assert.equal(await page.locator(".shelf-card canvas").count(),90);
+  assert.equal(await page.locator(".shelf-card canvas").count(),91);
   await capture("gallery");
   await page.tap(".shelf-invites");
-  assert.equal(await page.locator(".shelf-card:visible").count(),54);
+  assert.equal(await page.locator(".shelf-card:visible").count(),55);
   await page.goto(home+"garden&plot=0");
   await page.waitForSelector(ready+" #garden-board");
   await capture("garden");
@@ -115,14 +115,14 @@ async function local(browser,engine) {
   await page.goto(pathToFileURL(file).href);
   await page.waitForSelector("body[data-state=ready]");
   const ids=await page.locator("#games option").evaluateAll(nodes=>nodes.map(n=>n.value));
-  assert.equal(new Set(ids).size,89);
+  assert.equal(new Set(ids).size,90);
   for(const id of ids) {
     await page.selectOption("#games",id);
     await page.waitForSelector('body[data-state=ready][data-midway="'+id+'"] .midway-scene');
   }
   await page.tap("#browse");
   await page.waitForSelector("#game-dialog .shelf-card canvas");
-  assert.equal(await page.locator("#game-dialog .shelf-card canvas").count(),89);
+  assert.equal(await page.locator("#game-dialog .shelf-card canvas").count(),90);
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
   console.log("Offline",engine.name(),ids.length,"OK · no network requests");

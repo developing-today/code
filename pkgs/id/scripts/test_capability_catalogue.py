@@ -76,6 +76,15 @@ class CatalogueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid registry kind"):
             validator["compare_registry"](self.path, self.write_registry(row | {"kind": "mystery"}))
 
+    def test_registry_drift_refuses_case_variant_duplicates(self):
+        self.write_history_for_drift("test.provider")
+        lower = self.registry_row("test.provider")
+        upper = self.registry_row("TEST.Provider")
+        for first, second in ((lower, upper), (upper, lower)):
+            with self.subTest(first=first["name"]):
+                with self.assertRaisesRegex(ValueError, "duplicate registry provider"):
+                    validator["compare_registry"](self.path, self.write_registry(first, second))
+
     def test_checked_in_snapshot(self):
         self.assertGreater(validate_catalogue(validator["DEFAULT_CATALOGUE"]), 0)
 
