@@ -5,6 +5,7 @@ import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
+import { loadChecklistLocalization } from "./checklist-localization.mjs";
 import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
 import { notebookEditor, readNotebook } from "./notebook.mjs";
 import { renderCloud } from "./cloud.mjs";
@@ -72,7 +73,7 @@ const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
-let app, catalog, meta, scorebook, cpuTimer, table;
+let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization;
 let player = 1;
 let pilotChoice = 0, skinPicker;
 function clearSharedPilot() {
@@ -1264,7 +1265,7 @@ function progressHost(instantiate) {
 function checklistHost() {
   const original = app;
   return {
-    instantiate:checklistFactory,meta,player,
+    instantiate:checklistFactory,meta,player,localization:checklistLocalization,
     commit(candidate) {
       if (restoring || original !== app) throw Error("The list changed. Review the import again.");
       app = candidate;
@@ -1305,6 +1306,8 @@ async function start() {
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
   document.title = $("title").textContent = meta.title;
+  checklistLocalization = id === "checklist"
+    ? await loadChecklistLocalization({appVersion:meta.version}) : null;
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
   const notes = unsupported.length ? "Local session cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");

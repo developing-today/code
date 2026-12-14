@@ -177,6 +177,7 @@ jobs:
           for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
           node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
           nix-shell starter-tools.nix --run 'bash build-starter.sh'
+          nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node --experimental-transform-types test/checklist-localization-browser.mjs'
           LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
           for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
             vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \

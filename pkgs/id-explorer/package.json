@@ -17,6 +17,7 @@
   "devDependencies": {
     "@noble/hashes": "2.0.1",
     "esbuild": "0.25.12",
+    "playwright-core": "1.63.0",
     "wrangler": "^4.0.0"
   },
   "description": "id-explorer: the `id` web interface (pkgs/id, --features web) deployed as a Cloudflare Container behind a thin Worker on the fleet account.",
