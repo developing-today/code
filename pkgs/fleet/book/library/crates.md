@@ -48,6 +48,22 @@ modules). Unconditional modules include
 also included by path from `build.rs`, which bakes the source revision
 and the derived version into the binary).
 
+The full-only `generate` feature also exposes the library generation
+contract in `src/generate.rs`. GEN-01 provides the typed, in-memory
+`generate` API (`GenerateRequest`, `Algorithm`, `Format` and
+`Classification`), with explicit entropy and optional signer seams; it
+has no file, provider, stdout or network effects. GEN-02 adds the
+`PasswordPolicy` / `generate_password` API for ASCII passwords: policy
+controls length, alphabet, required and excluded characters, locator
+and minimum entropy. It samples uniformly over the valid strings
+satisfying that policy, after validating the requested entropy floor.
+The generic `generate()` entry point refuses
+`Algorithm::AsciiPassword`, because a `GenerateRequest` cannot carry its
+policy; callers use `generate_password` instead. This is a library API,
+not a CLI capability or production password-writing operation. The
+crate's `generate` feature is included in `full` and is not enabled by
+`serve` or `connect`.
+
 ### `fleet-agent`
 
 > "The fleet agent domain: one front door for any agent. Enrol a named agent of any kind, check what this seat can reach, ask for the next piece of work down the intake ladder (pushed command, queue claim, local shortlist, highest priority), and open a shell where builds belong."
