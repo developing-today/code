@@ -511,7 +511,7 @@ A talk page is the signed discussion attached to one object, where an object is 
 
 Visibility is the only gate. This node may post on, and list, the talk page of an object it can see: an event its store has applied, and, when that event belongs to a group, one whose group this node's key is a member of. An object it cannot see and an object it does not hold are refused with the same message, `the object is not visible to this node`, so the refusal never confirms that an object exists.
 
-Post IDs are content IDs in their text form, `content/raw-blake3-256.<HEX>`. `--reply-to` and `--supersedes` take them as `talk list` prints them.
+For `<OBJECT>`, use the object's event ID (64 hex characters) from the same event store. For `--reply-to` and `--supersedes`, use the `post` field from `talk post` or `talk list`, including the `content/raw-blake3-256.` prefix. The `event` field identifies the signed event that carries the post and is not the post ID.
 
 ### `talk post`
 
@@ -531,11 +531,13 @@ id talk post <OBJECT> <BODY> [--reply-to <POST>] [--supersedes <POST>]
 
 Behaviour: prints `post object= post= author= authored_at= [reply_to=] [supersedes=] event= body=`. A superseded post is not changed: `talk list` keeps listing it and marks it `superseded_by=` the correction.
 
-Example — a post, then a correction of it:
+For example, set `OBJECT_ID` to the event ID of an object you can see.
+Post once, then copy the returned `post` value into `POST_ID` before
+sending the correction:
 
-```
-$ id talk post toy-document-event-id "teh wording"
-$ id talk post toy-document-event-id "the wording" --supersedes toy-post-id
+```sh
+id talk post "$OBJECT_ID" "teh wording" --json
+id talk post "$OBJECT_ID" "the wording" --supersedes "$POST_ID"
 ```
 
 Failures: an object this node cannot see, a `--reply-to` or `--supersedes` post that is not on the page, a `--supersedes` post by another author, and an empty or oversized body are refused, exit `1`.
@@ -558,7 +560,7 @@ Behaviour: one line per post, with the fields `talk post` prints and no command 
 Example:
 
 ```
-$ id talk list toy-document-event-id --json
+id talk list "$OBJECT_ID" --json
 ```
 
 Failures: an object this node cannot see is refused, exit `1`.

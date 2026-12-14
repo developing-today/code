@@ -174,11 +174,16 @@ async function runProgressComparison(days) {
     let compactBytes = 0;
     let finalLegacy;
     let finalCompact;
+    let progressPasses = 0;
+    let viewerFallbacks = 0;
+    // Only the long case loses one reply and changes the resolved viewer.
+    const dropAt = days === 129 ? -10 : 79;
     for (let index = 0; index < passes; index++) {
       const behind = Math.max(0, days - (index + 1) * daysPerPass);
+      const viewer = index === dropAt + 1 ? owners - 1 : owners;
       const [full, reduced] = await Promise.all([
         legacy.call({ op: "play", seat: owners, transport: "fetch" }),
-        compact.call({ op: "play", seat: owners, tag: compactTag, progress: true, transport: "fetch" }),
+        compact.call({ op: "play", seat: viewer, tag: compactTag, progress: true, transport: "fetch" }),
       ]);
       assert.equal(full.status, 200);
       assert.equal(full.frame.day, days - behind);
@@ -187,12 +192,22 @@ async function runProgressComparison(days) {
       assert.equal(reduced.writes, full.writes);
       legacyBytes += full.bytes;
       compactBytes += reduced.bytes;
-      if (behind) {
+      if (behind && (index === dropAt + 1 || index === dropAt + 2)) {
+        assert.equal(reduced.status, 200);
+        assert.equal(reduced.frame.me, viewer);
+        assert.equal(reduced.frame.day, full.frame.day);
+        assert.equal(reduced.frame.behind, behind);
+        assert.notEqual(reduced.tag, compactTag);
+        assert.ok(reduced.tag.endsWith("-" + viewer + '"'));
+        compactTag = reduced.tag;
+        viewerFallbacks++;
+      } else if (behind) {
         assert.equal(reduced.status, 202);
         assert.deepEqual(Object.keys(reduced.frame).sort(), ["behind", "nextTag"]);
         assert.equal(reduced.frame.behind, behind);
         assert.notEqual(reduced.frame.nextTag, compactTag);
-        compactTag = reduced.frame.nextTag;
+        if (index !== dropAt) compactTag = reduced.frame.nextTag;
+        progressPasses++;
       } else {
         assert.equal(reduced.status, 200);
         assert.deepEqual(reduced.frame, full.frame);
@@ -200,6 +215,8 @@ async function runProgressComparison(days) {
         finalCompact = reduced.frame;
       }
     }
+    assert.equal(viewerFallbacks, days === 129 ? 0 : 2);
+    assert.equal(progressPasses + viewerFallbacks, passes - 1);
     assert.ok(compactBytes < legacyBytes, "progress must send fewer response bytes");
     const next = (room, frame) => room.call({
       op: "play", seat: owners, transport: "fetch", order: { command: "go 120 102", version: frame.version },
@@ -214,7 +231,7 @@ async function runProgressComparison(days) {
     assert.equal(compactOrder.writes, legacyOrder.writes);
     console.log("THREADED_PROGRESS_BYTES_OK", JSON.stringify({
       days, owners, transport: "fetch", legacyBytes, compactBytes, savedBytes: legacyBytes - compactBytes,
-      progressPasses: passes - 1, fullPassesWithoutProgress: passes, equalFinalView: true,
+      progressPasses, viewerFallbacks, fullPassesWithoutProgress: passes, equalFinalView: true,
       acceptedSeat: compactOrder.frame.me, writesAfterSetup: compactOrder.writes - owners,
     }));
   } finally {
@@ -303,7 +320,7 @@ function runWorker() {
             ? await playThroughFetch(request)
             : host.play(actor(request.seat), request.order ?? null, now, request.tag, request.progress);
           const body = await response.text();
-          result = { status: response.status, writes, bytes: Buffer.byteLength(body) };
+          result = { status: response.status, writes, bytes: Buffer.byteLength(body), tag: response.headers.get("ETag") };
           if (request.drop) {
             const frame = JSON.parse(body);
             assert.equal(frame.day, request.expectedDay);

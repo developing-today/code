@@ -550,7 +550,7 @@ fn purity_level_60_provider_bijection_and_fail_closed_probe() {
         *counts.entry(level).or_default() += 1;
     }
 
-    assert_eq!(names.len(), 60);
+    assert_eq!(names.len(), 61);
     assert_eq!(counts.get(&PurityLevel::L1Pure).copied().unwrap_or(0), 14);
     assert_eq!(
         counts
@@ -592,6 +592,7 @@ fn purity_level_60_provider_bijection_and_fail_closed_probe() {
     assert_eq!(
         unscoped,
         BTreeSet::from([
+            "AudioOut",
             "client.file.read",
             "client.notify",
             "exec.python",

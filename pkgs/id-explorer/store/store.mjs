@@ -1,3 +1,4 @@
+import { inspectPerson, personBadge } from "../community/people.mjs";
 import { presenceClient } from "../community/presence.mjs";
 import { retryAfter, watchReads } from "../community/refresh.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
@@ -612,7 +613,7 @@ function discussion(room) {
         const post = link(headline.slice(0,140),player("phpbb",{thread:item.id}));
         post.dir = "auto";
         const row = el("div");
-        row.append(post,el("small",short(item.actor)));
+        row.append(post,document.body.hasAttribute("data-people") ? personBadge(item.actor,data.actor.guest?null:data.actor.id) : el("small",short(item.actor)));
         list.append(row);
       }
       if (!items.length) list.textContent = "No topics yet. Open Forums to start one.";
@@ -1249,6 +1250,15 @@ async function start() {
   $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
   if (accounts) {
     $(".home").hidden = true;
+    if (document.body.hasAttribute("data-people") && !hasOverride(params)) {
+      const owner=data.actor.guest ? null : data.actor.id;
+      const strip=el("div",null,"id-account-strip");
+      strip.id="active-profile";
+      if (owner) strip.append(el("small","Signed in"),personBadge(owner,owner));
+      else strip.append(el("small","Signed out · device saves stay separate"));
+      strip.append(button(owner?"Edit profile":"Names & colors",()=>inspectPerson(owner,owner),"profile-settings"));
+      $("main").prepend(strip);
+    }
     $("#manage-ids").hidden = !!data.actor.guest;
     $("#manage-ids").onclick = ()=>manageIDs(data.actor.id);
     $("#account").hidden = false;
@@ -1326,6 +1336,9 @@ async function start() {
       accountDialog({androidApproval:params.get("android")});
     }
     else approveAndroid(params.get("android"),data.actor.id);
+  } else if (accounts && params.get("profile")==="1" && document.body.hasAttribute("data-people")) {
+    const owner=data.actor.guest ? null : data.actor.id;
+    inspectPerson(owner,owner);
   } else if (accounts && params.get("account")==="1") {
     const app=/IDLaunchpadAndroid\//.test(navigator.userAgent);
     if (app && params.get("pair")==="1") accountDialog({browser:true,switchFrom:data.actor.guest ? undefined : data.actor.id});

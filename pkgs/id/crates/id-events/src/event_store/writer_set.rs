@@ -5,11 +5,11 @@
 //! snapshot and never consults live store state. This module is the wiring
 //! that lets it run against what a store actually holds:
 //!
-//! - **Body retention.** Event headers commit to a body by hash but the store
-//!   otherwise keeps no bodies. When a writer-set, rescind, or view descriptor is ingested
-//!   with its body ([`EventStore::ingest_with_body`]) and the body is the one
-//!   the header commits to, the body is retained here, keyed by event ID, so
-//!   the object can be read back and checked against its header.
+//! - **Body retention.** Single-event ingest and range sync retain the verified
+//!   generic payload and index the writer object in the same transaction. For
+//!   stores written by an earlier range receiver, point reads fall back to the
+//!   generic body, while `reindex_writer_bodies_page` repairs discovery in
+//!   bounded passes without scanning the store on every open.
 //! - **Reads.** [`EventStore::stored_writer_set`] and
 //!   [`EventStore::stored_rescind`] decode a retained body and cross-check it
 //!   against the stored header: kind, author/owner, sequence/version, and the
@@ -154,7 +154,7 @@ impl EventStore {
     }
 
     /// The retained body of the event with this ID, when one was ingested
-    /// with the event. Only writer-set and rescind events retain bodies.
+    /// with a writer-set, rescind, or signed view and indexed for discovery.
     ///
     /// # Errors
     ///
@@ -240,10 +240,14 @@ impl EventStore {
         if event.header.extensions.kind != kind || !self.event_applied(id)? {
             return Ok(None);
         }
-        let Some(body) = self.writer_set_body(id)? else {
-            return Ok(None);
+        let body = match self.writer_set_body(id)? {
+            Some(body) => body,
+            None => match self.stored_body(id)? {
+                Some(body) => body,
+                None => return Ok(None),
+            },
         };
-        if event.header.payload_hash != Some(Hash::digest(&body)) {
+        if super::ingest::committed(&event, &body).is_err() {
             return Err(WriterSetStoreError::Mismatch(*id));
         }
         Ok(Some((event, body)))
@@ -666,12 +670,56 @@ mod tests {
 }
 
 impl<B: super::EventStoreStorage> EventStore<B> {
-    /// Retains a verified writer-object body on any event-store
-    /// backend. The row write shares the backend's transaction ownership.
-    pub(super) fn record_writer_body(&self, id: &Hash, body: &[u8]) -> Result<(), StoreError> {
+    /// Repair one page of the derived writer-object discovery index.
+    ///
+    /// Older range receivers could retain a committed body without indexing
+    /// it. Start with `after = None`, then pass the returned cursor until
+    /// it is `None`. A page considers at most 256 stored event IDs and may
+    /// repair none. This operation is idempotent, does not rewrite accepted
+    /// events, and does not admit a writer or a projection. To audit an
+    /// exact store snapshot, run while the caller controls its writers.
+    ///
+    /// # Errors
+    /// Returns a storage or stored-event corruption error.
+    pub fn reindex_writer_bodies_page(
+        &self,
+        after: Option<&Hash>,
+        limit: NonZeroUsize,
+    ) -> Result<(usize, Option<Hash>), StoreError> {
         self.db.with_write(|rows| {
-            rows.put("writer_set_bodies", id.as_bytes(), body)?;
-            Ok(((), true))
+            let limit = limit.get().min(256);
+            let page = rows.scan_page("hashes", after.map(|id| id.as_bytes().as_slice()), limit)?;
+            let mut repaired = 0;
+            let mut last = None;
+            for (key, position) in &page {
+                let hash: [u8; 32] = key.as_slice().try_into().map_err(|_| {
+                    StoreError::Corrupt("a stored event key is not a hash".to_owned())
+                })?;
+                last = Some(Hash::from(hash));
+                if rows.get("writer_set_bodies", key)?.is_some() {
+                    continue;
+                }
+                let Some(bytes) = rows.get("events", position)? else {
+                    continue;
+                };
+                let event = super::decode_stored(&bytes)?;
+                if event.id.as_bytes() != &hash
+                    || !super::ingest::is_writer_object(&event.header.extensions.kind)
+                {
+                    continue;
+                }
+                let Some(body) = rows.get("bodies", key)? else {
+                    continue;
+                };
+                if super::ingest::committed(&event, &body).is_ok()
+                    && super::ingest::validate_view_body(&event, &body).is_ok()
+                {
+                    rows.put("writer_set_bodies", key, &body)?;
+                    repaired += 1;
+                }
+            }
+            let next = if page.len() == limit { last } else { None };
+            Ok(((repaired, next), repaired > 0))
         })
     }
 }

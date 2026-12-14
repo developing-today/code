@@ -515,14 +515,14 @@ export async function boardRender() {
  *  effective Needs-you order preference (#1456). */
 export async function attentionRender() {
   const { view, coverage, orchestration, diagnosis, census } = await attentionContext({ census: true });
-  const [pool, formOpts, actionsByObject, commentsByObject, counts, allActions] = await Promise.all([
+  const [pool, formOpts, actionsByObject, commentsByObject, allActions] = await Promise.all([
     source.projects().catch(() => []),
     commentFormOpts(),
     actionsStore.byObject(),
     commentsStore.byObject(),
-    commentsStore.countsDetailed(),
     actionsStore.all(),
   ]);
+  const counts = await commentsStore.countsDetailed(commentsByObject);
   const order = effectiveNeedsOrder(allActions);
   const refs = [
     ...new Set([...view.drewExtra, ...view.orchestratorExtra].flatMap((item) => (item.ref ? [item.ref] : []))),

@@ -3027,6 +3027,46 @@ mod tests {
     }
 
     #[test]
+    fn serve_group_warnings_discard_readd_counts_when_log_shrinks() {
+        use id_events::groups::Role;
+
+        let dir = serve_test_dir("churn-restore");
+        let path = dir.join(GROUPS_FILE_NAME);
+        let group = group_log_with_members(&dir, 2);
+        let author: GroupKey = [1; 32];
+        let device: GroupKey = [200; 32];
+        let mut log = GroupLog::open(&path).unwrap();
+        let mut watcher = GroupWarningWatcher::new();
+
+        log.device_add(author, group, device, Role::Read).unwrap();
+        let restored_bytes = std::fs::read(&path).unwrap();
+        assert!(evaluate_group_warnings(&mut watcher, &path, 1_000).is_empty());
+
+        for _ in 0..3 {
+            log.device_revoke(author, group, device).unwrap();
+            log.device_add(author, group, device, Role::Read).unwrap();
+        }
+        assert!(evaluate_group_warnings(&mut watcher, &path, 1_001).is_empty());
+
+        drop(log);
+        std::fs::write(&path, restored_bytes).unwrap();
+        assert!(evaluate_group_warnings(&mut watcher, &path, 1_002).is_empty());
+
+        let mut log = GroupLog::open(&path).unwrap();
+        for cycle in 0..4_u64 {
+            log.device_revoke(author, group, device).unwrap();
+            log.device_add(author, group, device, Role::Read).unwrap();
+            let fired = evaluate_group_warnings(&mut watcher, &path, 1_003 + cycle);
+            if cycle < 3 {
+                assert!(fired.is_empty(), "discarded history counted after restore: {fired:?}");
+            } else {
+                assert_eq!(fired, vec![(group, Warning::Churn { readds: 4 })]);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn serve_group_warnings_fire_on_intra_interval_readd_churn() {
         use id_events::groups::Role;
 

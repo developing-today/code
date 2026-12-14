@@ -143,7 +143,7 @@ pub const fn source_of(name: &str) -> CapSource {
 
         // Effects visible outside the world, with no input.
         b"notify" | b"client.notify" | b"speech.synthesize" | b"form.present" | b"form.cancel"
-        | b"stream.post" | b"clipboard.write" | b"fs.sandbox.write" => CapSource::Outward,
+        | b"stream.post" | b"clipboard.write" | b"fs.sandbox.write" | b"AudioOut" => CapSource::Outward,
 
         _ => CapSource::Unknown,
     }

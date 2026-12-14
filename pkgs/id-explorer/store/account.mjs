@@ -255,6 +255,11 @@ export async function manageIDs(owner,connected=false) {
   const {add,button,error} = panel(connected ? "Signed in to Launchpad" : "Linked IDs");
   add("p",connected ? "Use Close to return to your app. Your active ID is" : android ? "Signed in to this app" : "Active ID");
   add("code",owner);
+  if (document.body.hasAttribute("data-people"))
+    button("edit-profile","Edit profile and colors",async()=>{
+      const people=await import("../community/people.mjs");
+      await people.inspectPerson(owner,owner);
+    });
   try {
     const {root,peers} = await auth({op:"ids",owner});
     if (!error.isConnected) return;
