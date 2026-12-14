@@ -92,7 +92,8 @@ pub mod ijson_lint;
 pub mod ixdtf;
 pub mod json_patch;
 pub mod jwks_verify;
-pub mod jws_b64;
+pub mod jws_b64;pub mod k8s_job_lint;
+
 pub mod logql_lint;
 pub mod merge;
 pub mod nd_validator;
