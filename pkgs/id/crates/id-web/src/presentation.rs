@@ -346,17 +346,61 @@ async fn bundle_handler(
         BundleFormat::TarZst => ("application/zstd", "tar.zst"),
         BundleFormat::Zip => ("application/zip", "zip"),
     };
+    let filename = bundle_filename(&manifest.app, &manifest.version, extension);
     let disposition = format!(
-        "attachment; filename=\"{}-{}.{extension}\"",
-        manifest.app, manifest.version
+        "attachment; filename=\"{}\"; filename*=UTF-8''{}",
+        ascii_filename_fallback(&filename),
+        encode_rfc5987(&filename)
     );
     let mut response = bytes.into_response();
     let response_headers = response.headers_mut();
     response_headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    if let Ok(value) = HeaderValue::from_str(&disposition) {
-        response_headers.insert(header::CONTENT_DISPOSITION, value);
-    }
+    response_headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response_headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition).expect("bundle filename is encoded for a header"),
+    );
     response
+}
+
+fn bundle_filename(app: &str, version: &str, extension: &str) -> String {
+    let app = sanitize_filename_component(app);
+    let version = sanitize_filename_component(version);
+    format!("{app}-{version}.{extension}")
+}
+
+fn sanitize_filename_component(value: &str) -> String {
+    let value: String = value
+        .chars()
+        .filter(|character| !character.is_control() && !matches!(character, '"' | '/' | '\\'))
+        .collect();
+    if value.is_empty() {
+        "download".to_owned()
+    } else {
+        value
+    }
+}
+
+fn ascii_filename_fallback(filename: &str) -> String {
+    filename
+        .chars()
+        .map(|character| if character.is_ascii() { character } else { '_' })
+        .collect()
+}
+
+fn encode_rfc5987(filename: &str) -> String {
+    let mut encoded = String::with_capacity(filename.len());
+    for byte in filename.bytes() {
+        if byte.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            write!(encoded, "%{byte:02X}").expect("writing to a String cannot fail");
+        }
+    }
+    encoded
 }
 
 async fn bundle_html_handler(
