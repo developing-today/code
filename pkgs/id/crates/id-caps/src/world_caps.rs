@@ -2602,6 +2602,7 @@ mod tests {
                 "speech.transcribe",
                 "speech.capture",
                 "speech.synthesize",
+                "AudioOut",
                 "Key",
                 "Screen",
                 "RocJson",
@@ -2694,6 +2695,7 @@ mod tests {
         // provider whose effect lands on the world's users, with a
         // per-world rate bound in its executor instead of a list.
         let excluded_from_ceiling = names(&[
+            "AudioOut",
             "loc.position",
             "loc.watch",
             "speech.transcribe",
