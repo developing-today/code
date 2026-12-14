@@ -137,6 +137,103 @@ class ParsingTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
+    def test_report_explains_lane_ledger_count_delta_with_task_keys(self):
+        secrets = {
+            parity.D1_TOKEN_SECRET: "D1-PRIVATE-TOKEN",
+            parity.TURSO_TOKEN_SECRET: "TURSO-PRIVATE-TOKEN",
+        }
+        tables = ["repo_task_lane_ledger", "tasks"]
+        d1_keys = {
+            "repo_task_lane_ledger": [1, 2, 4, 6],
+            "tasks": [1, 2, 4, 6],
+        }
+        turso_keys = {
+            "repo_task_lane_ledger": [1, 2, 3],
+            "tasks": [1, 2, 3],
+        }
+        counts = {
+            "repo_task_lane_ledger": 4,
+            "tasks": 4,
+        }
+
+        def secret_get(name):
+            return secrets[name]
+
+        def d1_response(rows):
+            return {"success": True, "result": [{"results": rows}]}
+
+        def turso_response(rows):
+            return {
+                "results": [
+                    {
+                        "type": "ok",
+                        "response": {
+                            "result": {
+                                "rows": [
+                                    [
+                                        {"type": "integer", "value": str(value)}
+                                        for value in row
+                                    ]
+                                    for row in rows
+                                ]
+                            }
+                        },
+                    }
+                ]
+            }
+
+        def post(url, token, payload):
+            sql = payload.get("sql") or payload["requests"][0]["stmt"]["sql"]
+            self.assertTrue(sql.startswith("SELECT "))
+            is_d1 = url == parity.D1_QUERY_URL
+            if "sqlite_master" in sql:
+                if is_d1:
+                    return d1_response([{"name": table} for table in tables])
+                return turso_response([[table] for table in tables])
+            if "AS key" in sql:
+                table = next(table for table in tables if table in sql)
+                keys = (d1_keys if is_d1 else turso_keys)[table]
+                after = 0
+                marker = " > "
+                if marker in sql:
+                    after = int(sql.split(marker, 1)[1].split()[0])
+                page = [key for key in keys if key > after][:5000]
+                if is_d1:
+                    return d1_response([{"key": key} for key in page])
+                return turso_response([[key] for key in page])
+            if is_d1:
+                return d1_response(
+                    [
+                        {"table_name": table, "row_count": counts[table]}
+                        for table in tables
+                    ]
+                )
+            return turso_response(
+                [[table, counts[table]] for table in tables]
+            )
+
+        report = parity.build_report(
+            secret_get=secret_get,
+            post=post,
+            checked_at="2026-12-14T05:00:00Z",
+        )
+        self.assertEqual(
+            report["ledger_identity"],
+            {
+                "table": "repo_task_lane_ledger",
+                "key": "task_id",
+                "d1_rows": 4,
+                "turso_rows": 3,
+                "shared_keys": 2,
+                "d1_only_keys": 2,
+                "turso_only_keys": 1,
+                "d1_only_keys_on_d1_only_tasks": 2,
+                "d1_only_keys_on_tasks_present_in_turso": 0,
+                "turso_only_keys_on_turso_only_tasks": 1,
+                "values_compared": False,
+            },
+        )
+
     def test_unexpected_argument_is_rejected_before_secret_or_network(self):
         calls = []
 
