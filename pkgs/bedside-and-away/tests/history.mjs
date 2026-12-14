@@ -39,6 +39,9 @@ const transition=(value,slot='before')=>historyTransition({current:{},event:{ope
 for(const slot of ['current','before','after']){
  for(const value of [null,[],{value:undefined},{value:NaN},{value:Infinity},{value:1n},{value:()=>{}},{value:new Date()},nested(10000)])rejected(()=>transition(value,slot));
  const cycle={};cycle.self=cycle;rejected(()=>transition(cycle,slot));
+ const sparse=Array(1),extra=[];extra.custom=true;
+ const symbol={[Symbol('not JSON')]:true},hidden={};Object.defineProperty(hidden,'value',{value:true});
+ for(const value of [{values:sparse},{values:extra},symbol,hidden])rejected(()=>transition(value,slot));
  const accessor={};Object.defineProperty(accessor,'value',{enumerable:true,get(){throw Error('Getter must not run')}});rejected(()=>transition(accessor,slot));
 }
 // Independent size model: root depth 0; every value is a node; keys and string values consume text.
@@ -50,6 +53,11 @@ for(const [valid,invalid] of [
 ]){
  assert.deepEqual(historyTransition({current:valid,event:{operation:'change',before:valid,after:valid},action:'undo'}),valid);
  for(const slot of ['current','before','after'])rejected(()=>transition(invalid,slot));
+}
+// Shared acyclic subtrees serialize as repeated JSON values; null-prototype records are valid too.
+const sharedLeaf={value:'shared'},sharedTree={a:sharedLeaf,b:sharedLeaf},nullProto=Object.assign(Object.create(null),{value:true});
+for(const value of [sharedTree,{value:nullProto}]){
+ assert.deepEqual(historyTransition({current:value,event:{operation:'change',before:value,after:value},action:'undo'}),structuredClone(value));
 }
 // Generated oracle: valid legacy JSON trees invert and redo without losing unrelated nested edits.
 let randomSeed=11767;
