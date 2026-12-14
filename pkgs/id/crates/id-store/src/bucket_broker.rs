@@ -41,7 +41,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use id_core::port::{Port, PortDescriptor, PortKind, ObjectBucketPort};
+use id_core::port::{ObjectBucketPort, Port, PortDescriptor, PortKind};
 
 use crate::bucket_locator::{Locator, TenantId};
 
@@ -281,11 +281,8 @@ impl<S: ObjectStorage> BucketBroker<S> {
         if bucket.trust_domain.is_empty() {
             return Err(BrokerError::MissingIsolation("trust_domain"));
         }
-        // This test-first slice starts with the wrong kind so the regression
-        // oracle below demonstrates that the broker is not yet classified as
-        // its own object-bucket port.
         let port_descriptor = PortDescriptor {
-            kind: PortKind::RecordStore,
+            kind: PortKind::ObjectBucket,
             contract_version: id_core::port::PORT_CONTRACT_VERSION,
             resource_id: bucket.bucket_id.clone(),
             scope: bucket.trust_domain.clone(),
@@ -454,7 +451,7 @@ impl<S: ObjectStorage> ObjectBucketPort for BucketBroker<S> {}
 mod port_tests {
     use super::*;
     use id_core::port::{
-        CapabilityId, OperationRequest, PortError, PortKind, PORT_CONTRACT_VERSION,
+        CapabilityId, OperationRequest, PORT_CONTRACT_VERSION, PortError, PortKind,
     };
 
     #[test]

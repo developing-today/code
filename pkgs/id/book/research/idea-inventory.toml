@@ -226,6 +226,7 @@ sources = [
   "pkgs/id/ARCHITECTURE.md",
   "pkgs/id/tests/store_port_boundary.rs",
   "pkgs/id/crates/id-store/src/port_adapter.rs",
+  "pkgs/id/crates/id-store/src/bucket_broker.rs",
 ]
 issues = [22070]
 depends_on = "Crate split"
