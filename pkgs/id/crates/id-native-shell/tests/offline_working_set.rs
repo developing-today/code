@@ -2,7 +2,7 @@
 
 use id_native_shell::offline_working_set::{
     Authorization, Observation, Plan, Request, SelectedOutcome, SelectedStatus,
-    observations_from_selected_response, plan,
+    observations_from_selected_response, plan, plan_offline_presence,
 };
 use serde::Deserialize;
 
@@ -285,4 +285,23 @@ fn absent_and_overbudget_records_do_not_consume_later_slots() {
         [Status::Missing, Status::OverBudget, Status::Ready, Status::OverBudget]
     );
     assert_eq!((ready.ready_objects, ready.ready_bytes), (1, 4));
+}
+
+#[test]
+fn offline_presence_matches_the_shared_cross_client_fixture() {
+    // The native entry point consumes only present IDs, not the fixture's
+    // prior authorization outcomes or record bytes. The web presenter uses
+    // this same fixture when matching offline output across hosts.
+    let fixture: Fixture =
+        serde_json::from_str(include_str!("../../../fixtures/offline-working-set.json")).unwrap();
+    let saved: Vec<_> = fixture
+        .inventory
+        .iter()
+        .filter(|entry| entry.locally_available)
+        .map(|entry| entry.id.clone())
+        .collect();
+    let expected = fixture.expected_offline;
+    let offline = plan_offline_presence(&fixture.request, &saved).unwrap();
+    assert_eq!(offline, expected);
+    assert_eq!((offline.ready_objects, offline.ready_bytes), (0, 0));
 }
