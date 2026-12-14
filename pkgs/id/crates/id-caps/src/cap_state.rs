@@ -308,6 +308,31 @@ mod tests {
     }
 
     #[test]
+    fn reordered_event_text_keeps_canonical_bytes_and_optional_status() {
+        let canonical = concat!(
+            r#"{"agreement_hash":"fixture","granted":{"fs.sandbox.write":{},"http.fetch":{}},"#,
+            r#""kind":"cap_state","optional":{"forecast-cache":{"granted":false,"#,
+            r#""reason":"not_offered_by_host"},"local-cache":{"granted":true}},"version":1}"#
+        );
+        let reordered = r#"{
+            "version": 1,
+            "optional": {
+                "local-cache": {"granted": true},
+                "forecast-cache": {"reason": "not_offered_by_host", "granted": false}
+            },
+            "kind": "cap_state",
+            "granted": {"http.fetch": {}, "fs.sandbox.write": {}},
+            "agreement_hash": "fixture"
+        }"#;
+        let event = CapStateEvent::from_json(reordered).unwrap();
+        assert_eq!(event, CapStateEvent::from_json(canonical).unwrap());
+        assert_eq!(event.to_json().unwrap(), canonical);
+        assert!(event.optional_granted("local-cache"));
+        assert!(!event.optional_granted("forecast-cache"));
+        assert!(!event.optional_granted("unknown-cache"));
+    }
+
+    #[test]
     fn from_json_refuses_other_kinds_and_versions() {
         let other = r#"{"agreement_hash":"","granted":{},"kind":"tick","optional":{},"version":1}"#;
         assert!(matches!(
