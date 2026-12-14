@@ -82,7 +82,8 @@ pub mod deprecation;
 pub mod doors;
 pub mod dra_claims;
 pub mod endpoint_routing;
-pub mod ephemeral_rbac_lint;
+pub mod ephemeral_rbac_lint;pub mod etp_local_lint;
+
 pub mod factors;pub mod ffdhe_lint;
 
 pub mod flow;
