@@ -62,16 +62,43 @@ export function mimeToExtension(mime: string): string {
  * default handling (including any other clipboard content) must
  * still run (#1321).
  */
-function uploadableImages(files: FileList): File[] {
+interface ImageFileSelection {
+  accepted: File[];
+  oversized: File[];
+}
+
+function selectUploadableImages(files: FileList): ImageFileSelection {
   const accepted: File[] = [];
+  const oversized: File[] = [];
   for (const file of Array.from(files).filter(isImageFile)) {
     if (file.size > MAX_IMAGE_SIZE) {
+      oversized.push(file);
       console.warn(`[image-upload] File too large: ${file.name} (${file.size} bytes, max ${MAX_IMAGE_SIZE})`);
       continue;
     }
     accepted.push(file);
   }
-  return accepted;
+  return { accepted, oversized };
+}
+
+const oversizedNotices = new WeakMap<EditorView, HTMLElement>();
+
+function showOversizedImageNotice(view: EditorView, files: File[]): void {
+  if (files.length === 0) return;
+
+  let notice = oversizedNotices.get(view);
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.className = "alert alert-warning image-upload-notice";
+    notice.setAttribute("role", "status");
+    notice.setAttribute("aria-live", "polite");
+    view.dom.insertAdjacentElement("afterend", notice);
+    oversizedNotices.set(view, notice);
+  }
+
+  const names = files.map((file) => file.name || "Untitled image");
+  const label = names.length === 1 ? `Image ${names[0]}` : `Images ${names.join(", ")}`;
+  notice.textContent = `${label} skipped: each file must be 10 MiB or smaller.`;
 }
 
 /** Generate a filename for a pasted image (no original name). */
@@ -218,7 +245,8 @@ export function createImageUploadPlugin(schema: Schema): Plugin | null {
         const files = event.clipboardData?.files;
         if (!files || files.length === 0) return false;
 
-        const accepted = uploadableImages(files);
+        const { accepted, oversized } = selectUploadableImages(files);
+        showOversizedImageNotice(view, oversized);
         if (accepted.length === 0) return false;
 
         event.preventDefault();
@@ -232,7 +260,8 @@ export function createImageUploadPlugin(schema: Schema): Plugin | null {
         const files = event.dataTransfer?.files;
         if (!files || files.length === 0) return false;
 
-        const accepted = uploadableImages(files);
+        const { accepted, oversized } = selectUploadableImages(files);
+        showOversizedImageNotice(view, oversized);
         if (accepted.length === 0) return false;
 
         event.preventDefault();

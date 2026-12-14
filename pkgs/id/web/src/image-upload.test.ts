@@ -316,9 +316,17 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     return file;
   }
 
+  const containers: HTMLElement[] = [];
+
   function stubView() {
     const tr = { setMeta: vi.fn().mockReturnThis() };
+    const container = document.createElement("div");
+    const dom = document.createElement("div");
+    container.append(dom);
+    document.body.append(container);
+    containers.push(container);
     return {
+      dom,
       state: { tr, selection: { from: 0 } },
       dispatch: vi.fn(),
       posAtCoords: vi.fn().mockReturnValue(null),
@@ -334,13 +342,19 @@ describe("handlePaste/handleDrop oversized filtering", () => {
   }
 
   beforeEach(() => {
+    containers.length = 0;
     vi.spyOn(console, "warn").mockImplementation(() => {});
     // Uploads never settle, so dispatch counts stay at the synchronous
     // placeholder insert for accepted files.
     vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}));
   });
 
-  it("oversized-only paste is not claimed: returns false, no preventDefault, no dispatch", () => {
+  afterEach(() => {
+    for (const container of containers) container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it("oversized-only paste is not claimed and announces the skipped file", () => {
     const view = stubView();
     const event = pasteEvent([oversizedFile()]);
     const result = handlePaste.call(
@@ -352,9 +366,14 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(result).toBe(false);
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(view.dispatch).not.toHaveBeenCalled();
+    const notice = view.dom.nextElementSibling;
+    expect(notice?.getAttribute("role")).toBe("status");
+    expect(notice?.getAttribute("aria-live")).toBe("polite");
+    expect(notice?.textContent).toContain("big.png");
+    expect(notice?.textContent).toContain("10 MiB");
   });
 
-  it("oversized-only drop is not claimed: returns false, no preventDefault, no dispatch", () => {
+  it("oversized-only drop is not claimed and announces the skipped file", () => {
     const view = stubView();
     const event = dropEvent([oversizedFile()]);
     const result = handleDrop.call(
@@ -368,9 +387,11 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(view.dispatch).not.toHaveBeenCalled();
     expect(view.posAtCoords).not.toHaveBeenCalled();
+    expect(view.dom.nextElementSibling?.textContent).toContain("big.png");
+    expect(view.dom.nextElementSibling?.textContent).toContain("10 MiB");
   });
 
-  it("mixed paste uploads only the valid file and still claims the event", () => {
+  it("mixed paste uploads only the valid file, announces the skip, and claims the event", () => {
     const view = stubView();
     const event = pasteEvent([oversizedFile(), new File(["ok"], "ok.png", { type: "image/png" })]);
     const result = handlePaste.call(
@@ -383,9 +404,11 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(event.preventDefault).toHaveBeenCalledOnce();
     // One synchronous placeholder dispatch, for the one accepted file.
     expect(view.dispatch).toHaveBeenCalledTimes(1);
+    expect(view.dom.nextElementSibling?.textContent).toContain("big.png");
+    expect(view.dom.nextElementSibling?.textContent).toContain("10 MiB");
   });
 
-  it("mixed drop uploads only the valid file and still claims the event", () => {
+  it("mixed drop uploads only the valid file, announces the skip, and claims the event", () => {
     const view = stubView();
     const event = dropEvent([new File(["ok"], "ok.png", { type: "image/png" }), oversizedFile()]);
     const result = handleDrop.call(
@@ -398,6 +421,8 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(result).toBe(true);
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(view.dispatch).toHaveBeenCalledTimes(1);
+    expect(view.dom.nextElementSibling?.textContent).toContain("big.png");
+    expect(view.dom.nextElementSibling?.textContent).toContain("10 MiB");
   });
 });
 
