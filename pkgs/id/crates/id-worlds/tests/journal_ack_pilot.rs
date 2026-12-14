@@ -171,3 +171,88 @@ fn test_sync_journal_process_interrupt_reopens_acknowledged_prefix() -> anyhow::
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "fixed-offer measurements are collected only on a selected Fleet runner"]
+fn test_sync_journal_acknowledgement_at_fixed_offer_rate() -> anyhow::Result<()> {
+    const INTERVAL_US: u64 = 250;
+    let dir = tempfile::tempdir()?;
+    let expected = serde_json::to_vec(&synthetic_entries(RECORDS))?;
+    let widths = if std::env::var_os("ID_JOURNAL_ACK_PILOT_BATCH_FIRST").is_some() {
+        [BATCH_WIDTH, 1]
+    } else {
+        [1, BATCH_WIDTH]
+    };
+    for width in widths {
+        let path = dir.path().join(format!("fixed-offer-{width}.jsonl"));
+        let (mut journal, _) = FileJournal::open(&path, "fixed-offer-pilot")?;
+        let entries = synthetic_entries(RECORDS);
+        let count = entries.len();
+        // The producer has capacity for this entire bounded fixture, so
+        // waiting for a journal acknowledgment never paces the clock.
+        let (sender, receiver) = std::sync::mpsc::sync_channel(count);
+        let origin = Instant::now() + Duration::from_millis(30);
+        let (mut slip, mut wait, mut ack) = std::thread::scope(|scope| -> anyhow::Result<_> {
+            let producer = scope.spawn(move || -> anyhow::Result<()> {
+                for (i, entry) in entries.into_iter().enumerate() {
+                    let due = origin + Duration::from_micros(INTERVAL_US * i as u64);
+                    if let Some(wait) = due.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(wait);
+                    }
+                    let offered = Instant::now();
+                    sender.try_send((due, offered, entry))?;
+                }
+                Ok(())
+            });
+
+            let mut slip = Vec::with_capacity(count);
+            let mut wait = Vec::with_capacity(count);
+            let mut ack = Vec::with_capacity(count);
+            let mut batch = Vec::with_capacity(width);
+            let mut clocks = Vec::with_capacity(width);
+            for _ in 0..count.div_ceil(width) {
+                batch.clear();
+                clocks.clear();
+                for _ in 0..width.min(count - ack.len()) {
+                    let (due, offered, entry) = receiver.recv_timeout(Duration::from_secs(10))?;
+                    clocks.push((due, offered));
+                    batch.push(entry);
+                }
+                let started = Instant::now();
+                if width == 1 {
+                    journal.append(&batch[0])?;
+                } else {
+                    journal.append_batch(&batch)?;
+                }
+                let acknowledged = Instant::now();
+                for &(due, offered) in &clocks {
+                    slip.push(offered.saturating_duration_since(due));
+                    wait.push(started.saturating_duration_since(offered));
+                    ack.push(acknowledged.saturating_duration_since(offered));
+                }
+            }
+            producer.join().map_err(|_| anyhow::anyhow!("offer thread panicked"))??;
+            Ok((slip, wait, ack))
+        })?;
+
+        assert_eq!(ack.len(), count);
+        drop(journal);
+        let (_, reopened) = FileJournal::open(&path, "fixed-offer-pilot")?;
+        let Some((JournalEntry::Created { .. }, body)) = reopened.split_first() else {
+            anyhow::bail!("missing journal header after fixed-offer pilot");
+        };
+        assert_eq!(serde_json::to_vec(body)?, expected);
+        slip.sort_unstable();
+        wait.sort_unstable();
+        ack.sort_unstable();
+        println!(
+            "journal_fixed_offer interval_us={INTERVAL_US} width={width} records={} scheduler_slip_p95_us={:.3} queue_and_fill_p95_us={:.3} offer_to_ack_p95_us={:.3} reopened={}",
+            ack.len(),
+            percentile(&slip, 95),
+            percentile(&wait, 95),
+            percentile(&ack, 95),
+            body.len(),
+        );
+    }
+    Ok(())
+}
