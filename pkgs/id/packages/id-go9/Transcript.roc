@@ -109,6 +109,55 @@ Transcript := {}.{
         }
     }
 
+    HandicapTrace := {
+        setup : List(Go9.Position), komi_half : U64,
+        moves : List(Go9.Action), dead : List(Go9.Position),
+    }.{}
+    HandicapDecoded := { trace : HandicapTrace, state : Go9.State, score : Str }.{}
+    HandicapWireFailure := [
+        Record(Failure), BadSetupCoordinate(U64), BadSetup(Go9.HandicapFailure),
+        IllegalTurn(Go9.Rejection), Score(Go9.ScoreFailure), Coordinate(GoText.Failure),
+    ].{}
+
+    ## An opt-in record for caller-selected Black setup stones:
+    ## go9-handicap-v1|KOMI_HALF|SETUP|MOVES|DEAD.
+    ## Existing go9-v1 APIs and bytes are unchanged. Setup order is preserved,
+    ## and the move tape starts with White regardless of setup count.
+    export_handicap : HandicapTrace -> Try(Str, HandicapWireFailure)
+    export_handicap = |trace| match validate_handicap_trace(trace) {
+        Err(problem) => Err(problem)
+        Ok(_) => match (anchor_words(trace.setup), action_words(trace.moves), anchor_words(trace.dead)) {
+            (Ok(setup), Ok(moves), Ok(dead)) => {
+                anchors = if List.is_empty(dead) { "-" } else { Str.join_with(dead, ",") }
+                Ok(Str.join_with(["go9-handicap-v1", trace.komi_half.to_str(),
+                    Str.join_with(setup, ","), Str.join_with(moves, ","), anchors], "|"))
+            }
+            (Err(problem), _, _) => Err(HandicapWireFailure.Coordinate(problem))
+            (_, Err(problem), _) => Err(HandicapWireFailure.Coordinate(problem))
+            (_, _, Err(problem)) => Err(HandicapWireFailure.Coordinate(problem))
+        }
+    }
+
+    decode_handicap : Str -> Try(HandicapDecoded, HandicapWireFailure)
+    decode_handicap = |wire| {
+        if Str.count_utf8_bytes(wire) > 3000 { Err(HandicapWireFailure.Record(Failure.TooLong)) }
+        else {
+            parts = Str.split_on(wire, "|")
+            if List.len(parts) != 5 { Err(HandicapWireFailure.Record(Failure.BadFrame)) }
+            else if field(parts, 0) != "go9-handicap-v1" { Err(HandicapWireFailure.Record(Failure.UnknownVersion)) }
+            else match parse_komi(field(parts, 1)) {
+                Err(problem) => Err(HandicapWireFailure.Record(problem))
+                Ok(komi_half) => {
+                    setup = Str.split_on(field(parts, 2), ",")
+                    moves = Str.split_on(field(parts, 3), ",")
+                    raw_dead = field(parts, 4)
+                    dead = if raw_dead == "-" { [] } else { Str.split_on(raw_dead, ",") }
+                    open_handicap(setup, moves, dead, komi_half)
+                }
+            }
+        }
+    }
+
     decode : Str -> Try(Decoded, Failure)
     decode = |wire| {
         if Str.count_utf8_bytes(wire) > 3000 { Err(Failure.TooLong) }
@@ -197,6 +246,60 @@ recover_anchors = |words, index, found| match List.get(words, index) {
     Ok(word) => match GoText.coordinate(word) {
         Err(_) => Err(Transcript.Failure.NonCanonicalAnchor(index + 1))
         Ok(at) => recover_anchors(words, index + 1, List.append(found, at))
+    }
+}
+
+validate_handicap_trace : Transcript.HandicapTrace -> Try(Go9.State, Transcript.HandicapWireFailure)
+validate_handicap_trace = |trace| {
+    if List.len(trace.moves) > 512 { Err(Transcript.HandicapWireFailure.Record(Transcript.Failure.TooManyMoves)) }
+    else match Go9.replay_with_handicap(trace.setup, trace.moves) {
+        Err(Go9.HandicapReplayFailure.InvalidSetup(reason)) => Err(Transcript.HandicapWireFailure.BadSetup(reason))
+        Err(Go9.HandicapReplayFailure.RefusedTurn(rejected)) => Err(Transcript.HandicapWireFailure.IllegalTurn(rejected))
+        Ok(state) => match Go9.score(state, trace.dead, trace.komi_half) {
+            Err(problem) => Err(Transcript.HandicapWireFailure.Score(problem))
+            Ok(_) => Ok(state)
+        }
+    }
+}
+
+open_handicap : List(Str), List(Str), List(Str), U64 -> Try(Transcript.HandicapDecoded, Transcript.HandicapWireFailure)
+open_handicap = |setup_words, move_words, dead_words, komi_half| {
+    if List.len(setup_words) < 2 or List.len(setup_words) > 9 {
+        Err(Transcript.HandicapWireFailure.BadSetup(Go9.HandicapFailure.WrongCount))
+    } else if List.len(move_words) > 512 {
+        Err(Transcript.HandicapWireFailure.Record(Transcript.Failure.TooManyMoves))
+    } else match read_setup(setup_words, 0, []) {
+        Err(problem) => Err(problem)
+        Ok(setup) => match Go9.start_with_handicap(setup) {
+            Err(problem) => Err(Transcript.HandicapWireFailure.BadSetup(problem))
+            Ok(initial) => match play(initial, move_words, 0) {
+                Err(problem) => Err(Transcript.HandicapWireFailure.Record(problem))
+                Ok(state) => match GoText.score(state, dead_words, komi_half) {
+                    Err(problem) => Err(Transcript.HandicapWireFailure.Record(Transcript.Failure.ScoreRefused(problem)))
+                    Ok(score) => match validate_anchors(dead_words, 0) {
+                        Err(problem) => Err(Transcript.HandicapWireFailure.Record(problem))
+                        Ok(_) => match (recover_actions(move_words, 0, Go9.Player.White, []), recover_anchors(dead_words, 0, [])) {
+                            (Ok(moves), Ok(dead)) => Ok({ trace: { setup, komi_half, moves, dead }, state, score })
+                            (Err(problem), _) => Err(Transcript.HandicapWireFailure.Record(problem))
+                            (_, Err(problem)) => Err(Transcript.HandicapWireFailure.Record(problem))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+read_setup : List(Str), U64, List(Go9.Position) -> Try(List(Go9.Position), Transcript.HandicapWireFailure)
+read_setup = |words, index, found| match List.get(words, index) {
+    Err(_) => Ok(found)
+    Ok(word) => match GoText.coordinate(word) {
+        Err(_) => Err(Transcript.HandicapWireFailure.BadSetupCoordinate(index + 1))
+        Ok(point) => match GoText.format_coordinate(point) {
+            Ok(canonical) => if canonical == word { read_setup(words, index + 1, List.append(found, point)) }
+                else { Err(Transcript.HandicapWireFailure.BadSetupCoordinate(index + 1)) }
+            Err(_) => Err(Transcript.HandicapWireFailure.BadSetupCoordinate(index + 1))
+        }
     }
 }
 
@@ -488,4 +591,41 @@ expect {
         _ => Bool.False
     }
     empty_but_invalid and too_many
+}
+
+handicap_wire : Str
+handicap_wire = "go9-handicap-v1|15|C7,G3|pass,pass|-"
+
+expect match Transcript.decode_handicap(handicap_wire) {
+    Err(_) => Bool.False
+    Ok(decoded) => match (List.first(decoded.trace.moves), Transcript.export_handicap(decoded.trace), Go9.tile(decoded.state, { x: 2, y: 2 })) {
+        (Ok(Go9.Action.Pass(Go9.Player.White)), Ok(wire), Ok(Go9.Tile.BlackStone)) =>
+            wire == handicap_wire and decoded.state.ply == 2 and Str.contains(decoded.score, "Black: 81")
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Transcript.decode_handicap("go9-handicap-v1|0|c7,G3|pass,pass|-"),
+    Transcript.decode_handicap("go9-handicap-v1|0|C7,C7|pass,pass|-"),
+    Transcript.decode_handicap("go9-handicap-v1|0|C7,G3|C7,pass,pass|-"),
+) {
+    (Err(Transcript.HandicapWireFailure.BadSetupCoordinate(first)),
+        Err(Transcript.HandicapWireFailure.BadSetup(Go9.HandicapFailure.Duplicate)),
+        Err(Transcript.HandicapWireFailure.Record(Transcript.Failure.Turn(rejected)))) =>
+        first == 1 and rejected.ordinal == 1
+    _ => Bool.False
+}
+
+expect match Transcript.export_handicap({
+    setup: [{ x: 2, y: 2 }, { x: 6, y: 6 }],
+    komi_half: 0,
+    moves: [Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)],
+    dead: [],
+}) {
+    Err(Transcript.HandicapWireFailure.IllegalTurn(rejected)) => match rejected.reason {
+        Go9.Failure.WrongPlayer => rejected.ordinal == 1
+        _ => Bool.False
+    }
+    _ => Bool.False
 }
