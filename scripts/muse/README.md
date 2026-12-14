@@ -201,8 +201,9 @@ seat-local `nix-ensure.sh` and `install-nix-wrapper.sh`. It then checks the
 whole nixbld traversal chain in ancestor-first order and the shim's read
 permission, using both Linux ACL xattrs and a child with nixbld credentials.
 Only a missing named-group entry plus confirmed functional denial permits
-an additive repair. Existing ACL entries survive; the mask widens to their
-group-class union. Malformed ACLs, wrong existing permissions, symlinks,
+an additive repair. Existing ACL entries and effective rights survive;
+the mask only gains the required nixbld bits. If widening would reactivate
+another principal's masked rights, repair is refused. Malformed ACLs, wrong existing permissions, symlinks,
 identity mismatches, and inconclusive probes are refused, not overwritten.
 
 Store checking opens SQLite read-only and compares `ValidPaths` with

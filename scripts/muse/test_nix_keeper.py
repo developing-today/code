@@ -20,7 +20,7 @@ spec.loader.exec_module(k)
 
 class KeeperTests(unittest.TestCase):
     def test_additive_model(self):
-        """Oracle: existing tuples preserved, one new gid, union mask, idempotence."""
+        """Oracle: preserve tuples AND effective rights, otherwise refuse; idempotent."""
         rng = random.Random(12752)
         for _ in range(500):
             group, mask, extra, wanted = [rng.randrange(8) for _ in range(4)]
@@ -31,12 +31,19 @@ class KeeperTests(unittest.TestCase):
                 (16, mask, k.UNDEFINED),
                 (32, 0, k.UNDEFINED),
             ]
-            result = k.add_group(k.encode(entries), 0o700, 993, wanted)
+            blob = k.encode(entries)
+            if (group | extra) & wanted & ~mask:
+                with self.assertRaises(ValueError):
+                    k.add_group(blob, 0o700, 993, wanted)
+                continue
+            result = k.add_group(blob, 0o700, 993, wanted)
             decoded = k.decode(result)
             for entry in entries:
                 if entry[0] != 16:
                     self.assertIn(entry, decoded)
-            self.assertIn((16, mask | group | extra | wanted, k.UNDEFINED), decoded)
+            self.assertIn((16, mask | wanted, k.UNDEFINED), decoded)
+            for value in (group, extra):
+                self.assertEqual(value & mask, value & (mask | wanted))
             self.assertEqual(decoded.count((8, wanted, 993)), 1)
             self.assertEqual(k.add_group(result, 0o700, 993, wanted), result)
 
@@ -112,6 +119,34 @@ class KeeperTests(unittest.TestCase):
             self.assertIn("collapse-FAILED", k.check_store(db, watermark))
             self.assertEqual(watermark.read_text(), "1000\n")
             self.assertEqual(db.read_bytes(), before)
+
+    def test_cli_rejects_before_live_work(self):
+        """Oracle: argparse refuses typo/positional before boot assertions."""
+        for arg in ("--typo", "unexpected"):
+            with (
+                patch.object(k.sys, "argv", ["checker", arg]),
+                patch.object(k, "assert_boot") as boot,
+            ):
+                with self.assertRaises(SystemExit) as exit_code:
+                    k.main()
+                self.assertEqual(exit_code.exception.code, 2)
+                boot.assert_not_called()
+
+    def test_missing_database_is_not_created(self):
+        """Oracle: read-only open fails without creating database or watermark."""
+        with tempfile.TemporaryDirectory() as root:
+            db, mark = pathlib.Path(root) / "missing", pathlib.Path(root) / "mark"
+            with self.assertRaises(sqlite3.OperationalError):
+                k.check_store(db, mark)
+            self.assertFalse(db.exists())
+            self.assertFalse(mark.exists())
+
+    def test_noncanonical_acl_is_refused(self):
+        """Oracle: ordering and duplicate defects are never normalized into writes."""
+        entries = [(1, 7, k.UNDEFINED), (4, 0, k.UNDEFINED), (32, 0, k.UNDEFINED)]
+        for bad in [list(reversed(entries)), entries + [entries[-1]]]:
+            with self.assertRaises(ValueError):
+                k.add_group(k.encode(bad), 0o700, 993, 1)
 
     def test_tracked_integration_before_warm_return(self):
         """Oracle: checker invocation precedes warm gate, installation guard exists."""

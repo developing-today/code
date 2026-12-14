@@ -31,6 +31,8 @@ def decode(blob):
         raise ValueError("malformed ACL")
     entries = list(struct.iter_unpack("<HHI", blob[4:]))
     keys = [(tag, ident) for tag, _, ident in entries]
+    if keys != sorted(keys):
+        raise ValueError("noncanonical ACL ordering")
     if len(keys) != len(set(keys)):
         raise ValueError("duplicate ACL entry")
     for tag, perm, ident in entries:
@@ -62,12 +64,16 @@ def add_group(blob, mode, gid, perm):
         if existing[0][1] != perm or mask & perm != perm:
             raise ValueError("existing nixbld entry or mask disagrees; refusing repair")
         return blob
-    union = perm
-    for tag, value, _ in entries:
-        if tag in (2, 4, 8, 16):
-            union |= value
+    old_mask = next(
+        (e[1] for e in entries if e[0] == 16), next(e[1] for e in entries if e[0] == 4)
+    )
+    # Never reactivate masked rights of an existing principal. Keeping all
+    # tuples verbatim and granting nixbld may be incompatible: refuse then.
+    added_bits = perm & ~old_mask
+    if any(value & added_bits for tag, value, _ in entries if tag in (2, 4, 8)):
+        raise ValueError("mask widening would grant existing principal new rights")
     entries = [e for e in entries if e[0] != 16]
-    entries.extend([(8, perm, gid), (16, union, UNDEFINED)])
+    entries.extend([(8, perm, gid), (16, old_mask | perm, UNDEFINED)])
     entries.sort(key=lambda e: (e[0], e[2]))
     return encode(entries)
 
