@@ -283,12 +283,9 @@ class ResearchWorkflowTests(unittest.TestCase):
 
     def test_unscoped_check_excludes_readme_only_research_supplement(self):
         """Oracle: README-only supplements are not managed workflow packages."""
-        package = (
-            self.root
-            / (
-                "docs/requests/2026-12-11T08-35-00Z_research_supplement-"
-                "bbs-timesharing-social-ugc"
-            )
+        package = self.root / (
+            "docs/requests/2026-12-11T08-35-00Z_research_supplement-"
+            "bbs-timesharing-social-ugc"
         )
         package.mkdir()
         (package / "README.md").write_text(

@@ -51,7 +51,10 @@ fn shared_strong_etag_across_codings_is_flagged_weak_is_exempt() {
     ];
     let found = audit_handler(&h);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].rule, NegotiationRule::SharedStrongEtagAcrossCodings);
+    assert_eq!(
+        found[0].rule,
+        NegotiationRule::SharedStrongEtagAcrossCodings
+    );
     let mut h = handler();
     h.etags_by_coding = vec![
         ("identity".to_string(), "W/\"v1\"".to_string()),

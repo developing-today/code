@@ -7,6 +7,7 @@
     <title>Launchpad · ID Explorer</title>
     <link rel="stylesheet" href="./store.css" />
     <link rel="stylesheet" href="./publish.css" />
+    <link rel="stylesheet" href="../community/id-open.css" />
     <script type="module" src="./store.mjs"></script>
   </head>
   <body>
@@ -34,7 +35,7 @@
         <input
           type="search"
           id="search"
-          placeholder="Search apps and games"
+          placeholder="Search apps or enter id:"
           aria-label="Search catalog"
         />
         <select
@@ -44,6 +45,9 @@
           <option value="">All platforms</option>
         </select>
       </div>
+      <button type="button" id="open-id" aria-haspopup="dialog" hidden>
+        Open ID link
+      </button>
       <section id="shelf" aria-label="My library" hidden>
         <div>
           <button data-shelf="saved">Bookmarks</button>

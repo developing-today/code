@@ -166,6 +166,22 @@ pub struct IdUri {
 
 impl IdUri {
     /// Parses and normalises an `id://` URL.
+    ///
+    /// # Examples
+    ///
+    /// A caller may retain a UI fragment while dispatching the canonical
+    /// address without it. This example does not select a namespace handler.
+    ///
+    /// ```
+    /// use id_core::id_uri::IdUri;
+    ///
+    /// let uri = IdUri::parse("ID://Example.NET/NOTE/Cal%65ndar/?view=card#week")?;
+    /// assert_eq!(uri.namespace(), "note");
+    /// assert_eq!(uri.fragment(), Some("week"));
+    /// assert_eq!(uri.to_string(), "id://example.net/note/Calendar/?view=card#week");
+    /// assert_eq!(uri.without_fragment().to_string(), "id://example.net/note/Calendar/?view=card");
+    /// # Ok::<(), id_core::id_uri::IdUriError>(())
+    /// ```
     pub fn parse(input: &str) -> Result<Self, IdUriError> {
         if input.len() > MAX_ID_URI_LEN {
             return Err(IdUriError::TooLong {

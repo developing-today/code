@@ -108,6 +108,7 @@ final class AppUpdates {
         boolean update = available();
         badge.setText(update ? "↑ Update" : "Updates");
         badge.setTextColor(update ? 0xff70e1c2 : 0xfff2f6fa);
+        NativeAppearance.applyRow(host, badge);
         badge.setContentDescription(update ? "Update Launchpad to " + latest.version : "App updates");
         if (dialog == null) return;
         String description = update ? "Version " + latest.version + " available." :
