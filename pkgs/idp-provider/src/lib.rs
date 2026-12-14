@@ -164,6 +164,7 @@ pub mod vap_lint;
 pub mod vecdeque_ring;
 pub mod verify;
 pub mod websocket_frame_lint;
+pub mod www_authenticate_lint;
 pub mod yaml_core_schema;
 
 use audit::AuditLog;
