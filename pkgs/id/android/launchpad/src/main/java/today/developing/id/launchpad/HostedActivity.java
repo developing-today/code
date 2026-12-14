@@ -50,7 +50,8 @@ public final class HostedActivity extends Activity {
     private ProgressBar loading;
     private ValueCallback<Uri[]> pending;
     private boolean picking, multiple;
-    private String current;
+    private volatile String current; // Also read by shouldInterceptRequest on the WebView IO thread.
+    private AlertDialog leaveDialog;
     private AccountBadge badge;
     private ViewerControls viewer;
     private GoogleSignIn signIn;
@@ -165,9 +166,9 @@ public final class HostedActivity extends Activity {
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
         }
         signIn = new GoogleSignIn(this, () -> {
-            if (web != null) web.loadUrl(ACCOUNT + "&connected=1");
+            if (web != null) leavePage(() -> web.loadUrl(ACCOUNT + "&connected=1"));
         }, () -> {
-            if (web != null) web.loadUrl(ACCOUNT + "&pair=1");
+            if (web != null) leavePage(() -> web.loadUrl(ACCOUNT + "&pair=1"));
         });
         web.loadUrl(current);
         if (HostedLinks.player(current)) viewer.openPlayer();
@@ -178,8 +179,10 @@ public final class HostedActivity extends Activity {
 
     private void account() {
         if (web == null) return;
-        if (ACCOUNT.equals(getIntent().getStringExtra(PAGE))) web.loadUrl(ACCOUNT);
-        else open(this, ACCOUNT);
+        leavePage(() -> {
+            if (ACCOUNT.equals(getIntent().getStringExtra(PAGE))) web.loadUrl(ACCOUNT);
+            else open(this, ACCOUNT);
+        });
     }
 
     private void more() {
@@ -193,7 +196,7 @@ public final class HostedActivity extends Activity {
                         case 3: open(this, HostedLinks.APPEARANCE); break;
                         case 4: viewer.settings(); break;
                         case 5: signInHelp(); break;
-                        case 6: finish(); break;
+                        case 6: leavePage(this::finish); break;
                     }
                 }).setNegativeButton("Cancel", null).show();
     }
@@ -216,8 +219,43 @@ public final class HostedActivity extends Activity {
 
     private void back() {
         if (viewer != null && viewer.exit()) return;
-        if (web != null && web.canGoBack()) web.goBack();
-        else finish();
+        leavePage(() -> {
+            if (web != null && web.canGoBack()) web.goBack();
+            else finish();
+        });
+    }
+
+    private final PageExit pageExit = new PageExit(new PageExit.Host() {
+        @Override public void evaluate(String script, java.util.function.Consumer<String> result) {
+            web.evaluateJavascript(script, result::accept);
+        }
+
+        @Override public void later(int delayMillis, Runnable task) {
+            web.postDelayed(task, delayMillis);
+        }
+
+        @Override public void confirm(Runnable leave, Runnable stay) {
+            leaveDialog = new AlertDialog.Builder(HostedActivity.this)
+                    .setTitle("Leave this page?")
+                    .setMessage("Some edits may not be saved. Stay to retry or copy your changes.")
+                    .setNegativeButton("Stay", (d, w) -> stay.run())
+                    .setPositiveButton("Leave anyway", (d, w) -> leave.run())
+                    .setOnCancelListener(d -> stay.run())
+                    .show();
+        }
+    });
+
+    private void leavePage(Runnable action) {
+        if (web != null && HostedLinks.pages(current)) pageExit.leave(action);
+        else action.run();
+    }
+
+    private void cancelExit() {
+        pageExit.cancel();
+        if (leaveDialog != null) {
+            leaveDialog.dismiss();
+            leaveDialog = null;
+        }
     }
 
     @Override public void onBackPressed() { back(); }
@@ -256,6 +294,11 @@ public final class HostedActivity extends Activity {
             String url = request.getUrl().toString();
             boolean tap = request.isForMainFrame() && request.hasGesture() && !request.isRedirect()
                     && "GET".equals(request.getMethod());
+            if (url.startsWith("id:")) {
+                String store = tap ? HostedLinks.compact(url) : null;
+                if (store != null) leavePage(() -> view.loadUrl(store));
+                return true;
+            }
             if ((Catalog.STORE + "?native-google=1").equals(url)) {
                 if (HostedLinks.google(view.getUrl(), url, tap)) signIn.start();
                 return true;
@@ -265,7 +308,18 @@ public final class HostedActivity extends Activity {
                 if (tap && HostedLinks.accountPage(view.getUrl())) launchBrowser(HostedActivity.this, url);
                 return true;
             }
-            if (HostedLinks.page(url)) return false;
+            String destination = HostedLinks.canonical(url);
+            if (destination != null) {
+                if (url.equals(destination) && (!request.isForMainFrame() || request.isRedirect()
+                        || !HostedLinks.pages(current))) return false;
+                // Only replay GETs in the top frame. An alias must never turn
+                // into a sign-in action or a browser handoff after normalization.
+                if (request.isForMainFrame() && "GET".equals(request.getMethod())
+                        && !HostedLinks.handoff(destination) && !(Catalog.STORE + "?native-google=1").equals(destination)) {
+                    leavePage(() -> view.loadUrl(destination));
+                }
+                return true;
+            }
             if (tap) {
                 URI uri = HostedLinks.https(url);
                 if (uri != null && !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) external(uri);
@@ -278,6 +332,7 @@ public final class HostedActivity extends Activity {
             String url = request.getUrl().toString();
             // Only the public host serves code, APIs and frames. Never render
             // Google authentication or an Android handoff inside the WebView.
+            if (HostedLinks.embeddedImage(current, url, request.isForMainFrame())) return null;
             if (!HostedLinks.handoff(url) && (request.isForMainFrame()
                     ? HostedLinks.page(url) : HostedLinks.resource(url))) return null;
             return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
@@ -292,6 +347,7 @@ public final class HostedActivity extends Activity {
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+            cancelExit();
             completePick(null);
             if (!HostedLinks.player(url)) viewer.exit();
             if (HostedLinks.page(url) && !HostedLinks.handoff(url)) current = url;
@@ -408,6 +464,7 @@ public final class HostedActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        cancelExit();
         if (badge != null) badge.pause();
         if (web != null) {
             NativeAppearance.read(web);
@@ -428,6 +485,7 @@ public final class HostedActivity extends Activity {
     }
 
     private void destroyView() {
+        cancelExit();
         completePick(null);
         if (web == null) return;
         viewer.exit();

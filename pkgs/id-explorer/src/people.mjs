@@ -62,6 +62,8 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null) 
   if (op==="lookup") {
     if (!exact(data,["op","ids"]) || !Array.isArray(ids) || !ids.length || ids.length>48 || !ids.every(personID))
       return problem("Choose up to 48 IDs.");
+  } else if (op==="contacts") {
+    if (!exact(data,["op","owner"])) return problem("Only request your own nicknames.");
   } else if (op==="activity") {
     if (!exact(data,["op","owner","subject"]) || !personID(subject)) return problem("Choose a profile.");
   } else if (op!=="profile" && op!=="pet") return problem("Unknown profile action.");
@@ -78,6 +80,11 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null) 
   sql("CREATE TABLE IF NOT EXISTS display_profiles(id TEXT PRIMARY KEY, alias TEXT NOT NULL, hue INTEGER)");
   sql("CREATE TABLE IF NOT EXISTS private_names(owner TEXT, subject TEXT, pet TEXT NOT NULL, PRIMARY KEY(owner,subject))");
   sql("CREATE TABLE IF NOT EXISTS profile_cards(id TEXT PRIMARY KEY, avatar TEXT NOT NULL, about TEXT NOT NULL)");
+  if (op==="contacts") {
+    // Only this ID's explicit nicknames. The pasted URI never leaves the client.
+    const contacts=sql("SELECT subject AS id,pet FROM private_names WHERE owner=? ORDER BY subject LIMIT 501",viewer);
+    return reply({viewer,contacts:contacts.slice(0,500),more:contacts.length>500});
+  }
   let targets;
   if (op==="lookup") targets=[...new Set(ids)];
   else if (op==="profile") {

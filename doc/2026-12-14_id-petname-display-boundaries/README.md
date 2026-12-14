@@ -19,9 +19,12 @@ The original eight-word recipe used the same value modulo 8 and 10,000, giving
 values under 10,000, then uses a separate digit group to select one of 64 words
 while keeping the modulo-10,000 suffix. That makes 640,000 possible labels, not
 640,000 unique accounts. Two accounts with the same final six digits can still
-share a label. It also supports a separate mirrored mark derived from the full
-ID, an owner-selected symbol, and a 32 by 32 RGB image. No checked-in default
-here is a versioned creature/role preset.
+share a label. The legacy `p1` avatar uses a mirrored mark derived from the
+full ID. The current [portrait helper][portraits] generates the default when
+the owner has not selected another avatar and can encode an explicit eight-trait
+`p2:` preset. Owner-selected symbols and 32 by 32 RGB images are also
+supported. This describes the checked-in renderer, not the version
+compatibility and pinning contract proposed below.
 
 ## Colors are presentation, not identity
 
@@ -92,5 +95,6 @@ This is a compatibility proposal, not a shipped generator or a claim about
 how many appearances people can distinguish.
 
 [identity]: ../../pkgs/id-explorer/player/club/identity.mjs
+[portraits]: ../../pkgs/id-explorer/community/portraits.mjs
 [profiles]: ../../pkgs/id-explorer/src/people.mjs
 [fixture]: ../../pkgs/id/e2e/people-display-identity.mjs
