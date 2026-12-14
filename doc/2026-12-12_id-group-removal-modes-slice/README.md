@@ -5,14 +5,25 @@ Source design: `doc/2026-11-02T04-44-00Z_design_group_remove_modes/2026-11-02T04
 Depends on: group membership events. Unblocks: predictable moderation;
 content-on-removal policy (IDEA-0285 / #22342).
 
-## Statement
+## Shipped membership modes
 
-Removing a member from a group is not one operation. Today the effect of a
-remove call — on the member's content, on their history visibility, and on
-re-join — is implied by the call site. This slice makes removal modes
-explicit, named, and defaulted by server policy.
+The [CLI][cli] implements `server-default`, `revoke`, `keep-prior`,
+`reassign-to-group` and `transfer`. These are **grant-disposition modes**,
+not content hide or purge commands. The [group log][action] resolves
+`ServerDefault` through the group's current removal policy before recording
+an event. It rejects a disallowed mode before that API records the removal.
+The recorded event carries the resolved mode, and the CLI reports that value.
 
-## The modes (the contract this slice fixes)
+[Local log tests][tests] pin the compatibility behavior: old serialized
+removals without a successor decode as `Revoke`; those with a successor
+decode as `Transfer(Member)`. Do not apply the proposal's default below to
+historical events. Membership removal alone does not establish any content
+visibility or purge behavior; that is tracked separately under #22342.
+
+## Proposed content moderation modes
+
+The following names describe content behavior proposed by this design. They
+are not aliases for the shipped CLI grant-disposition modes.
 
 1. **`remove`** — membership ends; the member's existing content stays,
    attributed as before. This is the least destructive mode.
@@ -24,7 +35,7 @@ explicit, named, and defaulted by server policy.
    purged from the group. Irreversible; requires the strongest authority of
    the three modes and is never a default.
 
-## Rules
+## Proposed rules
 
 - **Server policy owns the default.** Each server publishes a removal policy
   naming the default mode per group kind; a remove call that names no mode
@@ -40,7 +51,7 @@ explicit, named, and defaulted by server policy.
 - **Re-join is mode-independent.** Whether a removed member may re-join is a
   separate policy question; no mode implies a ban.
 
-## Implementation steps
+## Proposed implementation steps
 
 1. Add the mode enum to the membership event schema, defaulting absent modes
    in historical events to `remove` (the least destructive reading).
@@ -50,7 +61,7 @@ explicit, named, and defaulted by server policy.
    rejection reason (never a silent downgrade to a lesser mode).
 4. Surface the resolved mode in group status/admin views.
 
-## Tests at the named layer
+## Proposed content-moderation tests
 
 - Policy-default resolution: a modeless remove under each published policy
   records the policy's mode in the emitted event.
@@ -65,3 +76,7 @@ explicit, named, and defaulted by server policy.
 This document plus the IDEA-0295 inventory update land in one PR referencing
 #22352. The inventory entry is updated in the same pass, per the issue's
 acceptance sketch.
+
+[cli]: ../../pkgs/id/crates/id-cli/src/cli/groups.rs
+[action]: ../../pkgs/id/crates/id-groups/src/groups/actions.rs
+[tests]: ../../pkgs/id/crates/id-groups/src/groups/log.rs
