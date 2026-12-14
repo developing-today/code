@@ -30,7 +30,7 @@ export function identity(host,id) {
   title.append(badge);
   card.append(title,who,form,notice,latest);
   host.append(card);
-  let profileKey="guest",entry,previous,active=true,epoch=0;
+  let profileKey="guest",entry,previous,people,active=true,epoch=0;
   const hosted=document.body.hasAttribute("data-launchpad");
   const remote=()=>hosted && document.body.hasAttribute("data-people");
   function paint(){
@@ -90,8 +90,8 @@ export function identity(host,id) {
       if(attempt!==epoch)return;
       account=personID(data.id)?data.id:null;
       if(account && remote()){
-        const api=await import("../../community/people.mjs");
-        const info=await api.lookupPerson(account);
+        people ??= await import("../../community/people.mjs");
+        const info=await people.lookupPerson(account);
         if(attempt!==epoch)return;
         if(info.viewer!==account){account=null;throw Error();}
         use(account,info.people[0]);
@@ -115,9 +115,12 @@ export function identity(host,id) {
     const hue=tone.value===""?null:Number(tone.value);
     if(owner!=="guest"&&remote()){
       save.disabled=true;
+      notice.textContent="Saving public profile…";
       try {
-        const api=await import("../../community/people.mjs");
-        await api.savePlayer(owner,name,hue);
+        // Start the keepalive POST during the submit event. A dynamic import
+        // here can finish after the browser begins loading the next game.
+        if(!people)throw Error("Profile service unavailable.");
+        await people.savePlayer(owner,name,hue);
         if(owner===profileKey)notice.textContent="Public profile saved.";
       }catch{notice.textContent="Couldn’t save the profile. Check your sign-in and retry.";}
       finally{save.disabled=false;}

@@ -37,6 +37,24 @@ try{
   const id=await a.locator("#active-profile .id-person").getAttribute("title");
   const number=parseInt(id.slice(-6),16);
   const hue=(number+120)%360;
+  // Oracle: leave immediately, without awaiting the POST or the status.
+  // The next game must load the new server value, even on a cold navigation.
+  await a.goto(origin+"/try/player/?app=chess");
+  const card=a.locator('.player-card[data-account="launchpad"]');
+  await card.locator("summary").click();
+  await card.locator("input").fill("Swift Heron");
+  await card.locator("button").click();
+  await a.goto(origin+"/try/player/?app=fleet-five");
+  await card.waitFor();
+  assert.equal(await card.locator("input").inputValue(),"Swift Heron");
+  const confirmed=await a.evaluate(async id=>{
+    const res=await fetch("/try/community/profiles",{method:"POST",
+       headers:{"content-type":"application/json"},body:JSON.stringify({op:"lookup",ids:[id]})});
+    return (await res.json()).people[0].alias;
+  },id);
+  assert.equal(confirmed,"Swift Heron");
+  console.log("Verified immediate game switch after saving a public alias");
+  await a.goto(home);
   await a.locator("#profile-settings").tap();
   await sheet(a).getByLabel("Use my true color").uncheck();
   await sheet(a).getByLabel("Choose my hue").fill(String(hue));
