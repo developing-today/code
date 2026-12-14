@@ -407,6 +407,7 @@ def check(ledger_path, changes_path):
     malformed_change_indices = set()
     for idx, entry in enumerate(changes):
         if not isinstance(entry, dict):
+            malformed_change_indices.add(idx)
             malformed_changes.append(
                 {
                     "entry": idx + 1,
@@ -462,7 +463,11 @@ def check(ledger_path, changes_path):
             ledger_text = fh.read()
     except FileNotFoundError:
         report["ledger"]["missing"] = True
-        report["unmatched"] = list(changes)
+        report["unmatched"] = [
+            change
+            for index, change in enumerate(changes)
+            if isinstance(change, dict) and index not in malformed_change_indices
+        ]
         report["exit_code"] = 1 if changes else 0
         return report
 
