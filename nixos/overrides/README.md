@@ -78,7 +78,10 @@ rebuild, final ledger check, switch, health checks and any rollback. Apply
 opens the existing inode with no-follow/nonblocking flags and validates
 ownership, mode, type and link count; it holds exclusive flock from record
 validation through recording and foreground Home Manager completion or
-exception. Neither client creates a missing lock or falls back elsewhere.
+exception. Foreground Home Manager also inherits the locked descriptor so
+killing its recorder cannot unlock early; descendants retaining descriptors
+can conservatively prolong contention. Neither client creates a missing lock
+or falls back elsewhere.
 Missing, malformed, inaccessible or busy locks fail closed with a reason;
 retry later after a competing operation finishes. CLI parsing completes
 before lock side effects. Membership of `users` is required for apply.

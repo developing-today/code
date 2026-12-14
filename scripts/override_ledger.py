@@ -291,7 +291,7 @@ def activation_lock(lock_path: pathlib.Path = DEFAULT_LOCK_PATH, *, owner=None):
             os.close(fd)
         raise
     try:
-        yield
+        yield fd
     finally:
         os.close(fd)
 
@@ -305,14 +305,18 @@ def apply_with_home_manager(
 ) -> tuple[pathlib.Path, int]:
     # CLI parsing finishes before this point. Validation, publication and the
     # foreground HM process all run under the same lock as the system wrapper.
-    with (lock_factory or activation_lock)():
-        return _apply_with_home_manager_locked(ledger_dir, record, switch_args)
+    with (lock_factory or activation_lock)() as lock_fd:
+        return _apply_with_home_manager_locked(
+            ledger_dir, record, switch_args, lock_fd=lock_fd
+        )
 
 
 def _apply_with_home_manager_locked(
     ledger_dir: pathlib.Path,
     record: object,
     switch_args: list[str],
+    *,
+    lock_fd: int | None,
 ) -> tuple[pathlib.Path, int]:
     """Record first so a partial or uncertain switch cannot go untracked.
 
@@ -336,7 +340,12 @@ def _apply_with_home_manager_locked(
         )
     written = append_record(ledger_dir, record)
     try:
-        result = subprocess.run([executable, *switch_args], check=False)
+        # Retain the same open description in foreground HM as well, so a
+        # killed recorder cannot unlock while its HM child is still applying.
+        inherited_lock = {"pass_fds": (lock_fd,)} if lock_fd is not None else {}
+        result = subprocess.run(
+            [executable, *switch_args], check=False, **inherited_lock
+        )
     except OSError as exc:
         raise LedgerError(
             f"could not start Home Manager switch; record retained at {written}: {exc}"

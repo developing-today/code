@@ -67,6 +67,10 @@ def apply_holder(path, directory, channel):
     )
 
     def home_manager(*args, **kwargs):
+        # Production explicitly passes the lock descriptor to foreground HM.
+        inherited = kwargs["pass_fds"]
+        if len(inherited) != 1 or os.fstat(inherited[0]).st_ino != os.stat(path).st_ino:
+            raise RuntimeError("Home Manager did not inherit the shared lock inode")
         channel.send("applying")
         channel.recv()
         return subprocess.CompletedProcess(args, 0)
