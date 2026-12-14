@@ -772,7 +772,7 @@ stdio_view = |model| {
 ## ---- records, snapshot, restore ----------------------------------------------
 
 strings : List(Str) -> RocJson
-strings = |items| RocJson.Array(List.map(items, RocJson.String))
+strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
 
 mark_json : Bookmark -> RocJson
 mark_json = |b| RocJson.Object([
