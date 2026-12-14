@@ -1,1 +1,0 @@
-../frontier-models/molmoact2.md

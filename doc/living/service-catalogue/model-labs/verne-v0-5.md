@@ -1,1 +1,0 @@
-../frontier-models/verne-v0-5.md

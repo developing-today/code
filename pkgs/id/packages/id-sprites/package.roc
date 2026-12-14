@@ -1,1 +1,0 @@
-package [Sprites, Gallery] {}

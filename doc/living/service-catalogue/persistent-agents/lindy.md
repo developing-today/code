@@ -1,1 +1,0 @@
-../agent-platforms/lindy.md
