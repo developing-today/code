@@ -10,8 +10,9 @@
 //! - The Bevy layer ([`ShellRenderPlugin`]): the current view lives in
 //!   the [`PresentedView`] resource (the session loop feeds it; tests
 //!   and the binary seed it), and a system rebuilds the Bevy UI node
-//!   tree — one row node per grid row, one text span per run of
-//!   equally-styled cells — whenever the view's sequence changes.
+//!   tree — one stable node per grid row, one text span per run of
+//!   equally-styled cells — whenever the view's sequence changes. Only
+//!   added, removed and visibly changed rows touch the node tree.
 //!
 //! Colors are the contract's xterm-256 palette indices, mapped to sRGB
 //! by [`palette_color`]. Bold runs use an embedded Fira Mono Bold
@@ -24,9 +25,12 @@
 //! window with these metrics (#15022), so the host renders for the
 //! grid the window can actually show.
 
+use std::collections::BTreeMap;
+
 use bevy::asset::{Assets, Handle};
 use bevy::prelude::{
-    App, Color, Commands, Component, Entity, Plugin, PositionType, Query, Res, Resource, Startup,
+    App, Children, Color, Commands, Component, Entity, Plugin, PositionType, Query, Res, Resource,
+    Startup,
     Text, TextColor, TextSpan, Update, Val, With, World,
 };
 use bevy::text::{Font, FontSize, LineHeight, TextFont};
@@ -311,7 +315,10 @@ struct ScreenRoot;
 
 /// Marker for one rendered row node (its grid row index).
 #[derive(Component)]
-struct ScreenRow;
+struct ScreenRow {
+    index: usize,
+    cells: Vec<RenderCell>,
+}
 
 /// Shared asset handle for styled runs. Embedding the font lets the
 /// release binary present bold without a system font or assets folder.
@@ -374,7 +381,7 @@ fn spawn_root(
     commands.spawn((ScreenRoot, screen_root_node(directory_layout.is_some())));
 }
 
-/// Rebuild the row nodes when the presented view's sequence changes.
+/// Reconcile the displayed rows when the view sequence or form changes.
 #[allow(clippy::needless_pass_by_value)]
 fn rebuild_rows(
     presented: Res<'_, PresentedView>,
@@ -383,7 +390,7 @@ fn rebuild_rows(
     mut last_sequence: bevy::prelude::Local<'_, Option<u64>>,
     mut last_form: bevy::prelude::Local<'_, Option<String>>,
     roots: Query<'_, '_, Entity, With<ScreenRoot>>,
-    rows: Query<'_, '_, Entity, With<ScreenRow>>,
+    rows: Query<'_, '_, (Entity, &ScreenRow, Option<&Children>)>,
     mut commands: Commands<'_, '_>,
 ) {
     let sequence = presented.0.as_ref().map(|view| view.sequence);
@@ -391,15 +398,26 @@ fn rebuild_rows(
     if sequence == *last_sequence && form_id == *last_form {
         return;
     }
+    let form_changed = form_id != *last_form;
     *last_sequence = sequence;
     *last_form = form_id;
 
-    for entity in &rows {
-        commands.entity(entity).despawn();
-    }
     let (Ok(root), Some(view)) = (roots.single(), presented.0.as_ref()) else {
+        for (entity, _, _) in &rows {
+            commands.entity(entity).despawn();
+        }
         return;
     };
+    let mut previous = BTreeMap::new();
+    for (entity, row, children) in &rows {
+        // A different form is a new semantic surface, not the same
+        // numbered rows with different text.
+        if form_changed {
+            commands.entity(entity).despawn();
+        } else {
+            previous.insert(row.index, (entity, row, children));
+        }
+    }
     // #8938: a trusted form renders its widgets; anything else renders
     // the view as before (a form surface without trust falls through to
     // its escape-free text projection inside ScreenGrid).
@@ -407,16 +425,32 @@ fn rebuild_rows(
         (Some(_), Some(widgets)) => ScreenGrid::from_text(&form_widget_lines(&widgets).join("\n")),
         _ => ScreenGrid::from_view(view),
     };
-    for row in &grid.rows {
-        let mut row_entity = commands.spawn((
-            ScreenRow,
-            bevy::prelude::Node::default(),
-            Text::new(""),
-            cell_font(),
-            LineHeight::Px(CELL_HEIGHT_PX),
-        ));
-        row_entity.with_children(|parent| {
-            for (text, fg, _bg, bold) in ScreenGrid::row_runs(row) {
+    for (index, row) in grid.rows.into_iter().enumerate() {
+        let entity = match previous.remove(&index) {
+            Some((_, old, _)) if old.cells == row => continue,
+            Some((entity, _, children)) => {
+                if let Some(children) = children {
+                    for child in &**children {
+                        commands.entity(*child).despawn();
+                    }
+                }
+                entity
+            }
+            None => {
+                let entity = commands
+                    .spawn((
+                        bevy::prelude::Node::default(),
+                        Text::new(""),
+                        cell_font(),
+                        LineHeight::Px(CELL_HEIGHT_PX),
+                    ))
+                    .id();
+                commands.entity(root).add_child(entity);
+                entity
+            }
+        };
+        commands.entity(entity).with_children(|parent| {
+            for (text, fg, _bg, bold) in ScreenGrid::row_runs(&row) {
                 let font = if bold {
                     cell_font().with_font(bold_font.0.clone())
                 } else {
@@ -430,8 +464,10 @@ fn rebuild_rows(
                 ));
             }
         });
-        let row_id = row_entity.id();
-        commands.entity(root).add_child(row_id);
+        commands.entity(entity).insert(ScreenRow { index, cells: row });
+    }
+    for (entity, _, _) in previous.into_values() {
+        commands.entity(entity).despawn();
     }
 }
 
@@ -606,6 +642,44 @@ mod tests {
         // The metrics are the face's: 0.6 em wide, 1.2 em tall.
         assert!((CELL_WIDTH_PX - CELL_FONT_PX * 0.6).abs() < f32::EPSILON);
         assert!((CELL_HEIGHT_PX - CELL_FONT_PX * 1.2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn row_identity_survives_updates_and_unchanged_spans_are_not_recreated() {
+        fn rows(world: &mut World) -> Vec<(usize, Entity, Vec<Entity>)> {
+            let mut query = world.query::<(Entity, &ScreenRow, Option<&Children>)>();
+            let mut rows = query
+                .iter(world)
+                .map(|(entity, row, children)| {
+                    (row.index, entity, children.map_or_else(Vec::new, |ids| ids.to_vec()))
+                })
+                .collect::<Vec<_>>();
+            rows.sort_unstable_by_key(|(index, ..)| *index);
+            rows
+        }
+
+        let mut app = headless_app();
+        let mut present = |sequence, data: &str| {
+            present_in_world(app.world_mut(), SessionView {
+                sequence,
+                data: data.to_owned(),
+                surface: None,
+            });
+            app.update();
+            rows(app.world_mut())
+        };
+        let first = present(1, "one\ntwo");
+        let changed = present(2, "one\nchanged\nthree");
+        assert_eq!(first.len(), 2);
+        assert_eq!(changed.len(), 3);
+        assert_eq!(changed[0], first[0], "untouched row and spans are stable");
+        assert_eq!(changed[1].1, first[1].1, "updated row retains its ID");
+        assert_ne!(changed[1].2, first[1].2, "updated content gets new spans");
+        let shortened = present(3, "one");
+        assert_eq!(shortened, vec![first[0].clone()]);
+        let returned = present(4, "one\ntwo");
+        assert_eq!(returned[0], first[0]);
+        assert_ne!(returned[1].1, changed[1].1, "removed row is not resurrected");
     }
 
     #[test]
