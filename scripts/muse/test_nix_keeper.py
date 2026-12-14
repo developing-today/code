@@ -5,7 +5,10 @@ Run: python3 -I scripts/muse/test_nix_keeper.py (no live seat paths touched).
 
 import importlib.util
 import pathlib
+import os
+from types import SimpleNamespace
 import random
+import shutil
 import sqlite3
 import struct
 import tempfile
@@ -119,6 +122,30 @@ class KeeperTests(unittest.TestCase):
             self.assertIn("collapse-FAILED", k.check_store(db, watermark))
             self.assertEqual(watermark.read_text(), "1000\n")
             self.assertEqual(db.read_bytes(), before)
+
+    @unittest.skipUnless(
+        os.geteuid() == 0 and shutil.which("setpriv"),
+        "real credential demotion requires root runner with setpriv",
+    )
+    def test_real_acl_repair_and_demoted_probe(self):
+        """Oracle: kernel access denied before, allowed after, xattr idempotent."""
+        user = SimpleNamespace(pw_uid=65534, pw_gid=65534)
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            parent = pathlib.Path(root)
+            parent.chmod(0o755)
+            target = parent / "restricted"
+            target.mkdir(mode=0o700)
+            self.assertFalse(k.probe(target, user, 1))
+            self.assertIn("repaired", k.check_acl(target, 993, 1, user))
+            before = k.read_acl(target)
+            self.assertTrue(k.probe(target, user, 1))
+            self.assertIsNone(k.check_acl(target, 993, 1, user))
+            self.assertEqual(k.read_acl(target), before)
+            file = target / "shim.so"
+            file.write_text("fixture")
+            file.chmod(0o600)
+            self.assertIn("repaired", k.check_acl(file, 993, 4, user))
+            self.assertTrue(k.probe(file, user, 4))
 
     def test_cli_rejects_before_live_work(self):
         """Oracle: argparse refuses typo/positional before boot assertions."""

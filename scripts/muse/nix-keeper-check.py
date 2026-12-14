@@ -15,6 +15,7 @@ import pwd
 import sqlite3
 import stat
 import struct
+import shutil
 import subprocess
 import sys
 
@@ -38,7 +39,9 @@ def decode(blob):
     for tag, perm, ident in entries:
         if tag not in (1, 2, 4, 8, 16, 32) or not 0 <= perm <= 7:
             raise ValueError("invalid ACL entry")
-        if (tag in (2, 8)) == (ident == UNDEFINED):
+        if (tag in (2, 8) and ident == UNDEFINED) or (
+            tag not in (2, 8) and ident != UNDEFINED
+        ):
             raise ValueError("invalid ACL id")
     for tag in (1, 4, 32):
         if sum(e[0] == tag for e in entries) != 1:
@@ -89,14 +92,18 @@ def read_acl(path):
 
 def probe(path, user, perm):
     # A child reports 0=allowed, 1=denied. Anything else is an inconclusive
-    # probe, NOT permission to write. Explicit groups prevent root leakage.
-    def demote():
-        os.setgroups([user.pw_gid, 993])
-        os.setgid(user.pw_gid)
-        os.setuid(user.pw_uid)
-
+    # probe, NOT permission to write. setpriv avoids Python preexec_fn races.
+    if not shutil.which("setpriv"):
+        raise RuntimeError("setpriv unavailable")
     result = subprocess.run(
         [
+            "setpriv",
+            "--reuid",
+            str(user.pw_uid),
+            "--regid",
+            str(user.pw_gid),
+            "--groups",
+            "993",
             sys.executable,
             "-I",
             "-c",
@@ -104,7 +111,6 @@ def probe(path, user, perm):
             str(path),
             str(os.X_OK if perm == 1 else os.R_OK),
         ],
-        preexec_fn=demote,
         timeout=5,
         capture_output=True,
         check=False,
