@@ -44,19 +44,21 @@ are not aliases for the shipped CLI grant-disposition modes.
 - **No silent escalation.** A caller may name a less destructive mode than
   the policy default freely; naming a more destructive mode requires the
   authority that mode requires, checked at apply time, not at plan time.
-- **The event records the mode.** The membership event emitted for a removal
-  carries the resolved mode verbatim, so every downstream surface (content
-  visibility, audit, re-join checks) reads one fact instead of re-deriving
-  intent from the call.
+- **Record the content decision separately.** A proposed content directive
+  would record the resolved visibility action independently of the existing
+  grant-disposition mode. Audit and visibility readers must not infer it
+  from the membership mode.
 - **Re-join is mode-independent.** Whether a removed member may re-join is a
   separate policy question; no mode implies a ban.
 
 ## Proposed implementation steps
 
-1. Add the mode enum to the membership event schema, defaulting absent modes
-   in historical events to `remove` (the least destructive reading).
-2. Thread the resolved mode through the remove executor; resolve defaults
-   from server policy at the server boundary.
+1. If content behavior is persisted, give it a separate optional directive.
+   Absence means no content visibility or purge action, including for
+   historical events. Do not change historical grant-disposition decoding:
+   `Revoke` without a successor, `Transfer(Member)` with one.
+2. Resolve proposed content defaults at the server boundary, separately from
+   the shipped grant-disposition policy.
 3. Gate `remove-and-purge` on its authority at apply; reject with an explicit
    rejection reason (never a silent downgrade to a lesser mode).
 4. Surface the resolved mode in group status/admin views.
