@@ -74,6 +74,7 @@ pub mod conditional;
 pub mod configmap_lint;
 pub mod craq;
 pub mod cronjob_lint;
+pub mod csv_rfc4180;
 pub mod daemonset_lint;
 pub mod deprecation;
 pub mod doors;
