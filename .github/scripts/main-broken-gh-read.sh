@@ -10,7 +10,7 @@ main_broken_gh_read() {
     # explicit method override so this retry cannot replay a write.
     for arg in "$@"; do
       case "$arg" in
-      -X | --method | --method=* | -X* | -f | --field | -F | --raw-field | --input | --input=* | -f* | -F*)
+      -X | --method | --method=* | -X* | -f | --field | --field=* | -F | --raw-field | --raw-field=* | --input | --input=* | -f* | -F*)
         echo "main-broken-gh-read: request method/body overrides are not allowed" >&2
         return 2
         ;;
