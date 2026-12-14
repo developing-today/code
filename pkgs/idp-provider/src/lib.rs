@@ -70,15 +70,20 @@ pub mod audit;
 pub mod authorization_details;
 pub mod avro_lint;
 pub mod binary_heap_queue;
+pub mod bson_framing_guard;
+pub mod buildhasher_dos_lint;
 pub mod buffercache_lint;
 
 pub mod cargo_manifest_lint;
+pub mod cargo_publish_hygiene_lint;
+pub mod capnproto_limits_lint;
 pub mod conditional;
 pub mod configmap_lint;
 pub mod craq;
 pub mod cronjob_lint;
 pub mod csv_rfc4180;
 pub mod daemonset_lint;
+pub mod der_strict_lint;
 pub mod deprecation;
 pub mod digest_auth_policy;
 pub mod doors;
@@ -86,10 +91,12 @@ pub mod dra_claims;
 pub mod endpoint_routing;
 pub mod ephemeral_rbac_lint;
 pub mod est_client_policy;
+pub mod expect_continue_policy;
 pub mod etp_local_lint;
 
 pub mod factors;
 pub mod ffdhe_lint;
+pub mod flatbuffers_verifier_lint;
 
 pub mod flow;
 pub mod heap_queue;
@@ -115,6 +122,7 @@ pub mod otel_batch_lint;
 
 pub mod otel_filter_lint;
 pub mod owner_ref_lint;
+pub mod panic_abort_catch_unwind_lint;
 
 pub mod passkeys;
 pub mod paxos_faults;
@@ -124,6 +132,7 @@ pub mod pg_stat_wal_lint;
 
 pub mod postgres_fdw_lint;
 pub mod prepared_xacts;
+pub mod problem_details_lint;
 pub mod prom_lint;
 pub mod proto_lint;
 pub mod pushgateway;
@@ -131,6 +140,7 @@ pub mod quic_v2;
 pub mod quota_limitrange;
 pub mod rack_tlp;
 pub mod ratelimit;
+pub mod record_size_limit_lint;
 pub mod registry;
 pub mod rollout_lint;
 pub mod rustc_emit_verifier;
@@ -155,6 +165,7 @@ pub mod storageclass_lint;
 pub mod time_source_lint;
 pub mod tls_alpn_conformance;
 pub mod tls_fallback_lint;
+pub mod tls_legacy_renegotiation_lint;
 pub mod toml_conformance_lint;
 pub mod traffic_distribution;
 
@@ -164,6 +175,7 @@ pub mod vap_lint;
 pub mod vecdeque_ring;
 pub mod verify;
 pub mod websocket_frame_lint;
+pub mod www_authenticate_lint;
 pub mod yaml_core_schema;
 
 use audit::AuditLog;

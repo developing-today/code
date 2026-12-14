@@ -115,6 +115,41 @@ try {
   await writer.locator("#search-pages").fill("Flight");
   await writer.locator("[data-page-id]").first().waitFor();
   assert.equal(await writer.locator("[data-page-id]").count(),1);
+  // Hold the writer's request until the owner has widened the audience.
+  // Back/Close must report pending work. Nobody else may see this text yet.
+  await owner.locator("#edit-access").tap();
+  await owner.locator("#individual-access summary").tap();
+  await owner.locator("#page-writers").fill(collaborator);
+  await owner.locator("#save-page").tap();
+  await owner.locator("#page-options").waitFor({state:"hidden"});
+  await writer.goto(url);
+  await edit(writer).waitFor();
+  let unblock, sent;
+  const held=new Promise(done=>unblock=done), waiting=new Promise(done=>sent=done);
+  await writer.route("**/try/pages/api",async route=>{
+    if (route.request().postDataJSON().steps?.length) { sent(); await held; }
+    await route.continue();
+  });
+  await edit(writer).focus();
+  await writer.keyboard.press("Control+End");
+  await writer.keyboard.insertText(" Private note.");
+  await Promise.race([waiting,new Promise((_,fail)=>setTimeout(()=>fail(Error("Writer did not send edits")),10000).unref())]);
+  assert.equal(await writer.evaluate(()=>window.launchpadHasPendingEdits()),true);
+  await owner.locator("#edit-access").tap();
+  await owner.locator("#page-scope").selectOption("public");
+  await owner.locator("#save-page").tap();
+  await owner.locator("#page-options").waitFor({state:"hidden"});
+  unblock();
+  const confirm=writer.getByRole("button",{name:"Save to public page",exact:true});
+  await confirm.waitFor();
+  assert.equal(await writer.evaluate(()=>window.launchpadFlushEdits()),false);
+  await guest.reload();
+  await hasText(guest,"Spring migration");
+  assert.equal((await guest.locator(".ProseMirror").innerText()).includes("Private note."),false);
+  await confirm.tap();
+  await hasText(guest,"Private note.");
+  await saved(writer);
+  assert.equal(await writer.evaluate(()=>window.launchpadFlushEdits()),true);
   assert.deepEqual(errors,[]);
   console.log("Verified Pages creation, Markdown heading, presence, concurrent convergence, image sync, fork, revocation, reload and search.");
 } catch (error) {

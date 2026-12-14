@@ -74,6 +74,10 @@ Failures: an unknown group fails the command, exit `1`.
 
 Lists the groups in the log, one line each, or one JSON array with `--json`.
 
+The local [`/groups` page](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/groups.rs) reports member-count tiers at 96, 128 and 1,000. These are advisory thresholds, not a device inventory or an admission cap. For example, a group at 128 current members enters the 128 tier; that alone does not block admitting another member. A group’s separately configured `--max` policy can still impose a limit.
+
+The [local warning evaluator](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-groups/src/groups/warnings.rs) tracks re-adds separately. It warns at four re-adds in a rolling 24-hour window and re-arms at two or fewer. This is not a re-add count in the `/groups` page or a shared cross-node limit.
+
 ```
 id group list
 ```

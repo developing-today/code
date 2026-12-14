@@ -719,6 +719,44 @@ long-label = عنوان عربي طويل { $value }
     }
 
     #[test]
+    fn test_explicit_overlay_matches_canonical_locale_but_not_other_scripts_or_regions() {
+        let catalog = catalog();
+        let overlay = catalog
+            .validate_overlay(CommunityOverlay {
+                overlay_id: "checklist-zh-hant-tw-v1".to_owned(),
+                publisher_id: "community:zh-reviewers".to_owned(),
+                locale: "zH-haNT-tW".to_owned(),
+                app_release: "0.1.0".to_owned(),
+                format_version: FLUENT_FORMAT_VERSION.to_owned(),
+                source: "empty-state = 尚無項目".to_owned(),
+            })
+            .unwrap();
+        let args = MessageArguments::new();
+        let requested = "ZH-HANT-tw";
+        let displayed = catalog.resolve(requested, Some(&overlay), "empty-state", &args).unwrap();
+        assert_eq!(displayed.requested_locale, requested);
+        assert_eq!(displayed.resolved_locale, "zh-Hant-TW");
+        assert_eq!(displayed.status, ResolutionStatus::CommunityOverlay);
+        assert_eq!(displayed.text, "尚無項目");
+        assert!(matches!(
+            displayed.provenance,
+            MessageProvenance::Community { locale, .. } if locale == "zh-Hant-TW"
+        ));
+
+        for different in ["zh-Hans-TW", "zh-Hant-HK", "zh-Hant", "zh"] {
+            let fallback = catalog.resolve(different, Some(&overlay), "empty-state", &args).unwrap();
+            assert_eq!(fallback.requested_locale, different);
+            assert_eq!(fallback.resolved_locale, "en-US");
+            assert_eq!(fallback.status, ResolutionStatus::UnsupportedLocaleFallback);
+            assert_eq!(fallback.text, "No items yet");
+            assert!(matches!(
+                fallback.provenance,
+                MessageProvenance::Packaged { locale, .. } if locale == "en-US"
+            ));
+        }
+    }
+
+    #[test]
     fn missing_message_and_unsupported_locale_have_distinct_fallback_states() {
         // Oracle: missing overlay keys fall back to base for a supported locale;
         // a locale with no selected overlay is reported as unsupported.

@@ -2,7 +2,9 @@
 //! This module neither measures assets nor loads them. Shells remain responsible
 //! for choosing an effective budget, measuring candidates and reporting the choice.
 
-use crate::app_manifest::{ComplexityTier, PerformanceBudget};
+use std::collections::BTreeMap;
+
+use crate::app_manifest::{AppManifest, ComplexityTier, PerformanceBudget};
 
 /// Independent host observations. A missing measurement is not zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -126,11 +128,41 @@ pub fn choose(
     primary: MeasuredAssetCost,
     fallback: Option<MeasuredAssetCost>,
 ) -> AssetChoice {
-    let primary = assess(budget, primary);
+    choose_assessed(assess(budget, primary), || {
+        fallback.map(|candidate| assess(budget, candidate))
+    })
+}
+
+/// Evaluate observations for a slot and its declared one-hop fallback.
+/// App and shell cutoffs apply to both, but each uses its own slot cutoff.
+/// No assets are fetched. Returns None for an unknown requested slot or
+/// when no primary observation was supplied.
+#[must_use]
+pub fn choose_declared_asset(
+    app: &AppManifest,
+    slot: &str,
+    shell_cutoff: Option<&PerformanceBudget>,
+    observations: &BTreeMap<String, MeasuredAssetCost>,
+) -> Option<AssetChoice> {
+    let assets = app.assets.as_ref()?;
+    let primary = assets.slots.iter().find(|candidate| candidate.id == slot)?;
+    let cost = *observations.get(slot)?;
+    let budget_for = |candidate: Option<&PerformanceBudget>| {
+        intersect_cutoffs([app.performance.as_ref(), candidate, shell_cutoff].into_iter().flatten())
+    };
+    let primary_fit = assess(&budget_for(primary.performance.as_ref()), cost);
+    Some(choose_assessed(primary_fit, || {
+        let declared = assets.fallback_for(slot)?;
+        let cost = *observations.get(&declared.id)?;
+        Some(assess(&budget_for(declared.performance.as_ref()), cost))
+    }))
+}
+
+fn choose_assessed(primary: AssetFit, fallback: impl FnOnce() -> Option<AssetFit>) -> AssetChoice {
     match primary {
         AssetFit::Fits => AssetChoice::Primary,
         AssetFit::Exceeds(primary_exceeds) => {
-            let fallback = fallback.map(|candidate| assess(budget, candidate));
+            let fallback = fallback();
             if fallback == Some(AssetFit::Fits) {
                 AssetChoice::Fallback { primary_exceeds }
             } else {
@@ -161,6 +193,92 @@ mod tests {
         audio_sources: Some(2),
         complexity: Some(ComplexityTier::Medium),
     };
+
+    #[test]
+    fn test_declared_fallback_uses_its_own_budget_and_observation() -> anyhow::Result<()> {
+        use crate::app_manifest::parse_app_manifest;
+        let pack = "a".repeat(64);
+        let source = format!(r#"
+[app]
+id = "tic-tac-toe"
+name = "Tic Tac Toe"
+version = "0.1.0"
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/tic-tac-toe"
+
+[performance]
+max_blob_bytes = 900
+
+[assets]
+default_pack = "id://blob/blake3:{pack}#classic"
+
+[[assets.slots]]
+id = "primary"
+kind = "tileset_grid"
+mime_allow = ["image/png"]
+max_encoded_bytes = 1000
+max_decoded_bytes = 4000
+tile_width = 16
+tile_height = 16
+grid_cols = 2
+grid_rows = 2
+
+[assets.slots.performance]
+max_blob_bytes = 120
+
+[[assets.slots]]
+id = "alternate"
+kind = "tileset_grid"
+mime_allow = ["image/png"]
+max_encoded_bytes = 1000
+max_decoded_bytes = 4000
+tile_width = 16
+tile_height = 16
+grid_cols = 2
+grid_rows = 2
+
+[assets.slots.performance]
+max_blob_bytes = 90
+
+[assets.fallbacks]
+primary = "alternate"
+"#);
+        let app = parse_app_manifest(&source, "tic-tac-toe")?;
+        let cost = |blob_bytes| MeasuredAssetCost {
+            blob_bytes: Some(blob_bytes),
+            ..MeasuredAssetCost::default()
+        };
+        let mut observations = BTreeMap::from([
+            ("primary".to_owned(), cost(121)),
+            ("undeclared".to_owned(), cost(1)),
+        ]);
+        let refused = |fallback| Some(AssetChoice::NoQualifiedAsset {
+            primary: AssetFit::Exceeds(BudgetDimension::BlobBytes),
+            fallback,
+        });
+        assert_eq!(choose_declared_asset(&app, "primary", None, &observations), refused(None));
+        observations.insert("alternate".to_owned(), cost(100));
+        let too_large = refused(Some(AssetFit::Exceeds(BudgetDimension::BlobBytes)));
+        assert_eq!(choose_declared_asset(&app, "primary", None, &observations), too_large);
+        observations.insert("alternate".to_owned(), cost(90));
+        assert_eq!(
+            choose_declared_asset(&app, "primary", None, &observations),
+            Some(AssetChoice::Fallback { primary_exceeds: BudgetDimension::BlobBytes }),
+        );
+        let shell = PerformanceBudget { max_blob_bytes: Some(89), ..PerformanceBudget::default() };
+        assert_eq!(
+            choose_declared_asset(&app, "primary", Some(&shell), &observations),
+            too_large,
+        );
+        assert_eq!(choose_declared_asset(&app, "undeclared", None, &observations), None);
+        Ok(())
+    }
 
     #[test]
     fn asset_performance_intersects_app_slot_and_shell_cutoffs_before_selection() {

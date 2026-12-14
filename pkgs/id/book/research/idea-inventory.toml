@@ -3416,11 +3416,14 @@ area = "graph-and-query"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2240.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2240.md", "pkgs/id/crates/id-store/src/session_checkpoint.rs"]
 depends_on = "signed event graph; Event kinds registry"
 unblocks = "journal replication, replay tooling; Session replay; transcript exports; IDEA-0559"
 issues = [22304]
+# #3794 / PR #4627 shipped the combined signed header and segment in session.checkpoint.
+# #25621 verified the pinned vector and documented the difference from the proposed
+# standalone session.start. Independent replay remains separate.
 
 [[idea]]
 id = "IDEA-0243"

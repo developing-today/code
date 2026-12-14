@@ -31,7 +31,7 @@ assert.deepEqual((await readdir(dir+"/apps")).filter(x=>x.endsWith(".wasm")).sor
   expected.map(x=>x.id+"-web.wasm").sort());
 const assets = {
   async fetch(req) {
-    assert.ok(req.url.startsWith(base) || req.url===new URL("../community/target.mjs",base).href,req.url);
+    assert.ok(req.url.startsWith(base) || ["target","portraits"].some(name=>req.url===new URL("../community/"+name+".mjs",base).href),req.url);
     const path = new URL(req.url).pathname;
     const file = root + (path.endsWith("/") ? path+"index.html" : path);
     const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};
@@ -131,7 +131,8 @@ async function exercise() {
   assert.equal(await page.locator(".shelf-card canvas").count(),midway.size+classics.size+1);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.tap(".shelf-invites");
-  assert.equal(await page.locator(".shelf-card:visible").count(),54);
+  assert.equal(await page.locator(".shelf-card:visible").count(),55);
+  assert.equal(await page.locator('.shelf-card:visible[data-game="slipstream-sleds"]').count(),1);
   await page.tap(".shelf-invites");
   await page.tap(".shelf-four");
   assert.equal(await page.locator(".shelf-card:visible").count(),12);
@@ -147,6 +148,7 @@ async function exercise() {
   await page.tap("#resume");
   assert.equal((await records()).round,0);
   requests.length=0;
+  await page.tap("#browse");
   await page.tap('.shelf-tabs [data-family="boards"]');
   await page.tap(".shelf-duo");
   assert.ok(await page.locator(".shelf-card:visible").count()>=4);
