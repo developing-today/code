@@ -4519,6 +4519,19 @@ mod tests {
     }
 
     #[test]
+    fn health_lease_recovery_quiet_queue_defaults() {
+        // Oracle: a queue with no durable recovery events has zero in every window.
+        let entry = health_entry("quiet");
+        for key in [
+            "lease_recovered_24h",
+            "lease_recovered_7d",
+            "lease_recovered_previous_7d",
+        ] {
+            assert_eq!(entry[key], json!(0), "{key}");
+        }
+    }
+
+    #[test]
     fn health_entry_defaults_at_cap_queued_to_zero() {
         let e = health_entry("repo-health-code-pilot");
         assert_eq!(e.get("at_cap_queued"), Some(&json!(0)));
