@@ -139,7 +139,11 @@ mod tests {
     fn native_queue_client_path_22556_is_recorded_and_matches_default() {
         // Oracle: #22556's recorded client choice must match the compiled
         // default D1 gateway route and the Hrana SQL-over-HTTP transport.
-        let decision = include_str!("../../../book/operations/native-queue-client-path.md");
+        // Markdown line wrapping must not change the prose oracle.
+        let decision = include_str!("../../../book/operations/native-queue-client-path.md")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let hrana_source = include_str!("turso_queue/core.rs");
         assert!(decision.contains("fleet CLI/broker → D1 HTTP query API"));
         assert!(decision.contains("Native clients do not call the hosted queue door"));
