@@ -82,7 +82,7 @@ function parseArgs(argv) {
 
   let target = null;
   if (seen.has("--target")) {
-    if (!/^\d+$/.test(values["--target"])) throw new Error("--target must be an integer from 0 through 64");
+    if (!/^(0|[1-9]\d*)$/.test(values["--target"])) throw new Error("--target must be a canonical integer from 0 through 64");
     target = Number(values["--target"]);
     if (!Number.isSafeInteger(target) || target > 64) throw new Error("--target must be an integer from 0 through 64");
   }
@@ -122,8 +122,11 @@ function log(...a) { console.log(new Date().toISOString(), "[agy-lane-automation
 function readTarget() {
   if (OPTIONS.target !== null) return OPTIONS.target;
   try {
-    const n = parseInt(readFileSync(TARGET_FILE, "utf8").trim(), 10);
-    if (Number.isFinite(n) && n >= 0 && n <= 64) return n;
+    const raw = readFileSync(TARGET_FILE, "utf8").trim();
+    if (/^(0|[1-9]\d*)$/.test(raw)) {
+      const n = Number(raw);
+      if (Number.isSafeInteger(n) && n <= 64) return n;
+    }
   } catch {}
   return 8;
 }
