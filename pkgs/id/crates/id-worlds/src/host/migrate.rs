@@ -67,6 +67,60 @@ pub struct MigrationOut {
     pub file: PathBuf,
 }
 
+/// Reserved nested host-root directory for verified, not-yet-adopted
+/// migration candidates. Host-file rebuild only adopts immediate journal dirs.
+const MIGRATION_STAGING_DIR: &str = ".migration-staging";
+
+/// Versioned receipt for a verified new-ID import candidate. Memberships
+/// remain pending; this record is not authority to serve the candidate.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MigrationCandidateRecord {
+    /// Stable candidate-record format.
+    pub format: String,
+    /// World identity that signed the source export.
+    pub source_world_id: String,
+    /// Fresh identity written to the staged target journal.
+    pub target_world_id: String,
+    /// Lowercase hex source key pinned by the importer.
+    pub source_public_key: String,
+    /// Digest of the exact signed source-export file used for idempotent retry.
+    pub source_export_digest: String,
+    /// Journal digest claimed by the source manifest.
+    pub source_journal_digest: String,
+    /// Journal entries claimed by the source manifest.
+    pub source_entries: u64,
+    /// Digest of the staged target journal after its new-ID fork record.
+    pub target_journal_digest: String,
+    /// The target must remain unregistered until policy memberships are reissued.
+    pub membership_reissue_required: bool,
+}
+
+/// A source-verified target candidate. `world_dir` is nested under the
+/// host's migration-staging directory and is not registered or served.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparedMigrationCandidate {
+    /// The durable source/target identity and content receipt.
+    pub record: MigrationCandidateRecord,
+    /// Staged target world directory, not an immediate host-root world.
+    pub world_dir: PathBuf,
+}
+
+impl HostLifecycle {
+    /// Verify a signed source export and prepare a distinct, unregistered
+    /// target ID. The source remains authoritative; membership reissue and
+    /// adoption are deliberately separate later steps.
+    pub async fn prepare_migration_candidate(
+        &self,
+        export_path: &Path,
+        pinned_source: [u8; 32],
+        target_world_id: &str,
+    ) -> anyhow::Result<PreparedMigrationCandidate> {
+        let _ = (export_path, pinned_source, target_world_id);
+        anyhow::bail!("verified new-ID migration candidates are not implemented")
+    }
+}
+
 /// Refuse moving a migrated-out world off its fence: a restore of a world
 /// another host may now serve would fork it.
 pub(super) fn check_fence(name: &str, record: &WorldRecord, to: LifecycleState) -> Result<()> {
@@ -201,7 +255,7 @@ impl Supervisor {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::world::WorldScopes;
+    use crate::world::{JournalEntry, WorldScopes};
     use tempfile::TempDir;
 
     const OPERATOR: &str = "test-operator";
@@ -352,5 +406,73 @@ mod tests {
         assert_eq!(sup.file().worlds["alpha"].migrated_out, None);
         assert!(sup.live.contains_key("alpha"));
         assert_eq!(std::fs::read(&taken).unwrap(), b"occupied");
+    }
+
+    // Oracle: a signed source export can be staged under a distinct target ID
+    // without changing the source or registering/serving the candidate. Repeating
+    // the same import is idempotent and returns the same verified candidate.
+    #[tokio::test]
+    async fn migration_candidate_is_verified_unregistered_and_idempotent() {
+        let (source_root, source) = source_host().await;
+        let source_journal = std::fs::read(source_root.path().join("alpha").join(JOURNAL_FILE))
+            .unwrap();
+        let export_root = TempDir::new().unwrap();
+        let export_path = export_root.path().join("alpha.idexport");
+        let source_manifest = source.export("alpha", &export_path).await.unwrap();
+        let target_root = TempDir::new().unwrap();
+        let target = HostLifecycle::open(target_root.path()).unwrap();
+        let host_file_before = std::fs::read(HostFile::path_for(target_root.path())).unwrap();
+
+        let candidate = target
+            .prepare_migration_candidate(&export_path, pinned(), "alpha-target")
+            .await
+            .unwrap();
+        assert_eq!(candidate.record.source_world_id, "alpha");
+        assert_eq!(candidate.record.target_world_id, "alpha-target");
+        assert_eq!(candidate.record.source_journal_digest, source_manifest.journal_digest);
+        assert!(candidate.record.membership_reissue_required);
+        assert!(candidate.world_dir.starts_with(
+            target_root.path().join(MIGRATION_STAGING_DIR).join("alpha-target")
+        ));
+        assert!(!target_root.path().join("alpha-target").exists());
+        assert!(!target.snapshot().worlds.contains_key("alpha-target"));
+        assert_eq!(
+            std::fs::read(HostFile::path_for(target_root.path())).unwrap(),
+            host_file_before,
+            "preparing a candidate must not modify the target host registry"
+        );
+        assert_eq!(
+            std::fs::read(source_root.path().join("alpha").join(JOURNAL_FILE)).unwrap(),
+            source_journal,
+            "preparing a candidate must leave the source journal byte-identical"
+        );
+        assert_eq!(source.file().worlds["alpha"].state, LifecycleState::Live);
+        assert!(source.live.contains_key("alpha"));
+
+        let journal = std::fs::read(candidate.world_dir.join(JOURNAL_FILE)).unwrap();
+        let entries: Vec<JournalEntry> = journal
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| serde_json::from_slice(line).unwrap())
+            .collect();
+        assert!(matches!(
+            entries.first(),
+            Some(JournalEntry::Created { world_id, .. }) if world_id == "alpha-target"
+        ));
+        assert!(matches!(
+            entries.last(),
+            Some(JournalEntry::Forked { from_world_id, .. }) if from_world_id == "alpha"
+        ));
+
+        let retry = target
+            .prepare_migration_candidate(&export_path, pinned(), "alpha-target")
+            .await
+            .unwrap();
+        assert_eq!(retry, candidate);
+        assert_eq!(
+            std::fs::read(retry.world_dir.join(JOURNAL_FILE)).unwrap(),
+            journal,
+            "an identical retry must not rewrite the staged target"
+        );
     }
 }
