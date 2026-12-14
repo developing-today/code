@@ -69,7 +69,8 @@ pub mod account;
 pub mod audit;
 pub mod authorization_details;
 pub mod avro_lint;
-pub mod binary_heap_queue;
+pub mod binary_heap_queue;pub mod buffercache_lint;
+
 pub mod cargo_manifest_lint;
 pub mod conditional;
 pub mod configmap_lint;
@@ -82,7 +83,8 @@ pub mod doors;
 pub mod dra_claims;
 pub mod endpoint_routing;
 pub mod ephemeral_rbac_lint;
-pub mod factors;
+pub mod factors;pub mod ffdhe_lint;
+
 pub mod flow;
 pub mod heap_queue;
 pub mod histogram_rule_lint;
@@ -92,7 +94,8 @@ pub mod ijson_lint;
 pub mod ixdtf;
 pub mod json_patch;
 pub mod jwks_verify;
-pub mod jws_b64;
+pub mod jws_b64;pub mod k8s_job_lint;
+
 pub mod logql_lint;
 pub mod merge;
 pub mod nd_validator;
@@ -111,7 +114,8 @@ pub mod quic_v2;
 pub mod quota_limitrange;
 pub mod rack_tlp;
 pub mod ratelimit;
-pub mod registry;
+pub mod registry;pub mod rollout_lint;
+
 pub mod revocation_policy;
 pub mod rfc7523;
 pub mod rfc8693;
