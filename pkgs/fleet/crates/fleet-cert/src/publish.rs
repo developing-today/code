@@ -324,21 +324,7 @@ pub fn apply_live(
         ],
     )?;
     let branch = git_output(&clone.0, &["symbolic-ref", "--short", "HEAD"])?;
-    for (relative, _) in &staged_files {
-        if relative == Path::new("CNAME")
-            || relative == Path::new(".nojekyll")
-            || relative.starts_with(".github")
-        {
-            return Err(crate::error::CertError::policy(
-                "artifact tree may not replace Pages control files",
-            ));
-        }
-        let target = clone.0.join(relative);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(root.join(relative), &target)?;
-    }
+    overlay_staged_files(&clone.0, &staged_files)?;
     run_git(&clone.0, &["add", "--all"])?;
     let changed = git_output(&clone.0, &["status", "--porcelain"])?;
     // Keep prior immutable publication keys and Pages control files. The full
@@ -588,6 +574,75 @@ fn collect_repo_artifacts(root: &Path) -> Result<Vec<(std::path::PathBuf, Vec<u8
     Ok(files)
 }
 
+fn overlay_staged_files(
+    repo_root: &Path,
+    staged_files: &[(std::path::PathBuf, Vec<u8>)],
+) -> Result<()> {
+    // Refuse symlinks from the checked-out repo before creating paths, then
+    // validate every destination before writing any staged artifact.
+    collect_publish_files_excluding_git(repo_root)?;
+    let root = std::fs::canonicalize(repo_root)?;
+    let mut targets = Vec::new();
+    for (relative, _) in staged_files {
+        if relative == Path::new("CNAME")
+            || relative == Path::new(".nojekyll")
+            || relative.starts_with(".github")
+        {
+            return Err(crate::error::CertError::policy(
+                "artifact tree may not replace Pages control files",
+            ));
+        }
+        if relative.as_os_str().is_empty()
+            || relative
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(crate::error::CertError::policy(
+                "artifact tree contains an unsafe relative path",
+            ));
+        }
+        let target = root.join(relative);
+        let mut current = root.clone();
+        let components: Vec<_> = relative.components().collect();
+        for (index, component) in components.iter().enumerate() {
+            let std::path::Component::Normal(name) = component else {
+                return Err(crate::error::CertError::policy(
+                    "artifact tree contains an unsafe relative path",
+                ));
+            };
+            current.push(name);
+            match std::fs::symlink_metadata(&current) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(crate::error::CertError::policy(
+                        "artifacts repo destination contains a symlink",
+                    ));
+                }
+                Ok(meta) if index + 1 < components.len() && !meta.is_dir() => {
+                    return Err(crate::error::CertError::policy(
+                        "artifacts repo destination parent is not a directory",
+                    ));
+                }
+                Ok(meta) if index + 1 == components.len() && !meta.is_file() => {
+                    return Err(crate::error::CertError::policy(
+                        "artifacts repo destination is not a regular file",
+                    ));
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        targets.push(target);
+    }
+    for ((_, bytes), target) in staged_files.iter().zip(targets) {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(target, bytes)?;
+    }
+    Ok(())
+}
+
 fn collect_publish_files_excluding_git(root: &Path) -> Result<Vec<(std::path::PathBuf, Vec<u8>)>> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>)>) -> Result<()> {
         for entry in std::fs::read_dir(dir)? {
@@ -726,9 +781,25 @@ fn r2_put_object(
     bytes: &[u8],
 ) -> std::result::Result<(), String> {
     let endpoint = endpoint.trim_end_matches('/');
-    let rest = endpoint
-        .strip_prefix("https://")
-        .ok_or("R2 endpoint must use HTTPS")?;
+    let rest = if let Some(rest) = endpoint.strip_prefix("https://") {
+        rest
+    } else {
+        #[cfg(test)]
+        {
+            let rest = endpoint
+                .strip_prefix("http://")
+                .ok_or("R2 endpoint must use HTTPS")?;
+            let authority = rest.split('/').next().unwrap_or("");
+            if authority != "localhost" && !authority.starts_with("127.0.0.1:") {
+                return Err("test-only HTTP R2 endpoint must be loopback".into());
+            }
+            rest
+        }
+        #[cfg(not(test))]
+        {
+            return Err("R2 endpoint must use HTTPS".into());
+        }
+    };
     let host = rest.split('/').next().unwrap_or("");
     let path = format!("/{}/{}", bucket, aws_uri_part(key));
     let url = format!("{endpoint}{path}");
@@ -959,6 +1030,7 @@ pub fn published_path(published_dir: &Path, source: &str) -> std::path::PathBuf 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn url_and_mime_rules() {
@@ -1061,28 +1133,183 @@ mod tests {
     }
 
     #[test]
-    fn accumulated_pages_tree_is_the_r2_sync_source_and_keeps_site_controls() {
-        // Oracle: every published file in the Pages checkout is the same input
-        // to R2, while GitHub Pages control files never become R2 objects.
-        let root = std::env::temp_dir().join(format!(
-            "fleet-cert-pages-tree-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
-        std::fs::create_dir_all(root.join("certs/test")).unwrap();
-        std::fs::write(root.join("CNAME"), b"pki.developing-today.com\n").unwrap();
-        std::fs::write(root.join(".github/workflows/pages.yml"), b"workflow\n").unwrap();
-        std::fs::write(root.join("certs/test/ca.crt"), b"certificate\n").unwrap();
-        let files = collect_repo_artifacts(&root).unwrap();
-        assert_eq!(files.len(), 1);
-        assert_eq!(files[0].0, Path::new("certs/test/ca.crt"));
-        assert_eq!(files[0].1, b"certificate\n");
-        std::fs::remove_dir_all(root).unwrap();
+    fn scratch_pages_push_and_r2_sync_have_identical_artifact_trees() {
+        // Oracle: a staged synthetic file is pushed to a scratch Pages repo,
+        // then the exact accumulated artifact tree and MIME headers are sent
+        // to a scratch S3-compatible bucket; site controls stay in Pages only.
+        use std::io::{Read, Write};
+
+        let temp = TempPath::new("fleet-cert-parity").unwrap();
+        let remote = temp.0.join("pki.git");
+        let seed = temp.0.join("seed");
+        let checkout = temp.0.join("checkout");
+        std::fs::create_dir_all(&seed).unwrap();
+        std::fs::create_dir_all(&checkout).unwrap();
+        run_git(
+            &temp.0,
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                remote.to_str().unwrap(),
+            ],
+        )
+        .unwrap();
+        run_git(
+            &temp.0,
+            &["clone", remote.to_str().unwrap(), seed.to_str().unwrap()],
+        )
+        .unwrap();
+        run_git(&seed, &["config", "user.name", "Fleet test"]).unwrap();
+        run_git(
+            &seed,
+            &["config", "user.email", "fleet-test@example.invalid"],
+        )
+        .unwrap();
+        std::fs::create_dir_all(seed.join(".github/workflows")).unwrap();
+        std::fs::create_dir_all(seed.join("certs/old")).unwrap();
+        std::fs::write(seed.join("CNAME"), b"pki.example.test\n").unwrap();
+        std::fs::write(
+            seed.join(".github/workflows/pages.yml"),
+            b"pages workflow\n",
+        )
+        .unwrap();
+        std::fs::write(
+            seed.join("certs/old/ca.crt"),
+            b"synthetic old certificate\n",
+        )
+        .unwrap();
+        run_git(&seed, &["add", "--all"]).unwrap();
+        run_git(&seed, &["commit", "-m", "seed scratch Pages repo"]).unwrap();
+        run_git(&seed, &["push", "origin", "HEAD:main"]).unwrap();
+        run_git(
+            &checkout,
+            &["clone", "--depth", "1", remote.to_str().unwrap(), "."],
+        )
+        .unwrap();
+
+        let staged = vec![(
+            PathBuf::from("certs/new/ca.crt"),
+            b"synthetic new certificate\n".to_vec(),
+        )];
+        overlay_staged_files(&checkout, &staged).unwrap();
+        run_git(&checkout, &["add", "--all"]).unwrap();
+        run_git(
+            &checkout,
+            &[
+                "-c",
+                "user.name=Fleet test",
+                "-c",
+                "user.email=fleet-test@example.invalid",
+                "commit",
+                "-m",
+                "publish synthetic fixture",
+            ],
+        )
+        .unwrap();
+        run_git(&checkout, &["push", "origin", "HEAD:main"]).unwrap();
+        assert_eq!(
+            std::fs::read(checkout.join("CNAME")).unwrap(),
+            b"pki.example.test\n"
+        );
+
+        let files = collect_repo_artifacts(&checkout).unwrap();
+        assert_eq!(files.len(), 2, "prior immutable artifact must remain");
+        let expected: std::collections::BTreeMap<_, _> = files
+            .iter()
+            .map(|(path, bytes)| {
+                (
+                    path.to_string_lossy().to_string(),
+                    (
+                        media_type_for(&path.to_string_lossy()).to_string(),
+                        bytes.clone(),
+                    ),
+                )
+            })
+            .collect();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let count = files.len();
+        let server = std::thread::spawn(move || {
+            let mut received = std::collections::BTreeMap::new();
+            for _ in 0..count {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let n = stream.read(&mut chunk).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&chunk[..n]);
+                    if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&request[..end]);
+                        let length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                let end = request.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+                let headers = String::from_utf8_lossy(&request[..end]);
+                let first = headers.lines().next().unwrap();
+                let key = first
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .trim_start_matches("/pki/")
+                    .to_string();
+                let content_type = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-type")
+                            .then(|| value.trim().to_string())
+                    })
+                    .unwrap();
+                let body = request[end + 4..].to_vec();
+                assert!(
+                    headers
+                        .to_ascii_lowercase()
+                        .contains("authorization: aws4-hmac-sha256")
+                );
+                received.insert(key, (content_type, body));
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+            }
+            received
+        });
+
+        let endpoint = format!("http://{addr}");
+        for (path, bytes) in &files {
+            let key = path.to_string_lossy().replace('\\', "/");
+            r2_put_object(
+                &endpoint,
+                "pki",
+                &key,
+                media_type_for(&key),
+                "test-access",
+                "test-secret",
+                bytes,
+            )
+            .unwrap();
+        }
+        let received = server.join().unwrap();
+        assert_eq!(
+            received, expected,
+            "R2 objects and Pages repo artifact tree must match byte-for-byte"
+        );
+        assert!(checkout.join(".github/workflows/pages.yml").exists());
     }
 
     #[test]
