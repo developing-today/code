@@ -91,3 +91,34 @@ expect match MotionBatch.step(motion_world(), [], Fixed.from_raw(-1), 0) {
     Err(MotionBatch.Failure.NegativeDuration) => Bool.True
     _ => Bool.False
 }
+
+row_fields = |row| {
+    id: row.handle.id,
+    generation: row.handle.generation,
+    x: Fixed.to_raw(row.value.position.x),
+    y: Fixed.to_raw(row.value.position.y),
+    vx: Fixed.to_raw(row.value.velocity.x),
+    vy: Fixed.to_raw(row.value.velocity.y),
+}
+
+expect {
+    alpha = fresh_body_id(motion_world())
+    beta = fresh_body_id(alpha.world)
+    first = place_body(place_body(beta.world, alpha.handle, resting_body(0, 0)), beta.handle, resting_body(7, -9))
+    reversed = place_body(place_body(beta.world, beta.handle, resting_body(7, -9)), alpha.handle, resting_body(0, 0))
+    tick = { controls: [{ handle: alpha.handle, acceleration: motion_vec(65536, 0) }], duration: Fixed.from_raw(32768) }
+    match (MotionBatch.replay(first, [tick, tick], 2, 2), MotionBatch.replay(reversed, [tick], 1, 1)) {
+        (Ok(continuous), Ok(checkpoint)) => match MotionBatch.replay(checkpoint, [tick], 1, 1) {
+            Err(_) => Bool.False
+            Ok(resumed) => match (ComponentWorld.component_rows(continuous, 2, 2), ComponentWorld.component_rows(resumed, 2, 2)) {
+                (Ok(expected), Ok(actual)) => List.map(expected, row_fields) == List.map(actual, row_fields)
+                    and List.map(actual, |row| row.handle.id) == [alpha.handle.id, beta.handle.id]
+                    and position_is(resumed, alpha.handle, 49152, 0)
+                    and position_is(resumed, beta.handle, 7, -9)
+                    and position_is(first, alpha.handle, 0, 0)
+                _ => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+}

@@ -49,6 +49,32 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
         }
     }
 
+    ## Stable read-only component rows for a locally owned world. Keep
+    ## current generations and skip entities without a component.
+    ## Interpret the roster only in its originating registry lineage.
+    ## Bound both the live roster scanned and the component rows returned.
+    component_rows : ComponentWorld(a), U64, U64 -> Try(List({ handle : Entities.Handle, value : a }), [OverBudget, Inconsistent])
+    component_rows = |world, max_entities, max_components| {
+        if component_count(world) > max_components { Err(OverBudget) }
+        else match Entities.live_handles(world.registry, max_entities) {
+            Err(OverBudget) => Err(OverBudget)
+            Ok(handles) => {
+                found = List.fold_until(handles, Ok(List.with_capacity(component_count(world))), |progress, handle| match progress {
+                    Err(reason) => Break(Err(reason))
+                    Ok(rows) => match get(world, handle) {
+                        Err(Missing) => Continue(Ok(rows))
+                        Err(Stale) => Break(Err(Inconsistent))
+                        Ok(value) => Continue(Ok(List.append(rows, { handle, value })))
+                    }
+                })
+                match found {
+                    Err(reason) => Err(reason)
+                    Ok(rows) => if List.len(rows) == component_count(world) { Ok(rows) } else { Err(Inconsistent) }
+                }
+            }
+        }
+    }
+
     ## Retiring a live entity also discards its component, if present.
     ## Returning a new combined value makes the reuse boundary atomic.
     retire : ComponentWorld(a), Entities.Handle -> Try(ComponentWorld(a), [Stale])
@@ -59,5 +85,37 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
             Err(Missing) => Ok({ ..world, registry })
             Err(Outside) => Err(Stale)
         }
+    }
+}
+
+expect {
+    empty_world = ComponentWorld.empty(3, 2) ?? crash "valid capacities"
+    first = ComponentWorld.spawn(empty_world) ?? crash "spare slot"
+    second = ComponentWorld.spawn(first.world) ?? crash "spare slot"
+    third = ComponentWorld.spawn(second.world) ?? crash "spare slot"
+    with_high = ComponentWorld.put(third.world, third.handle, "high") ?? crash "component space"
+    with_both = ComponentWorld.put(with_high, first.handle, "old") ?? crash "component space"
+    removed = ComponentWorld.retire(with_both, first.handle) ?? crash "first handle is live"
+    reused = ComponentWorld.spawn(removed) ?? crash "recycled slot"
+    current = ComponentWorld.put(reused.world, reused.handle, "new") ?? crash "component space"
+    match (ComponentWorld.component_rows(with_both, 3, 2), ComponentWorld.component_rows(current, 3, 2)) {
+        (Ok(older), Ok(newer)) => {
+            List.map(older, |row| row.value) == ["old", "high"]
+                and List.map(newer, |row| row.value) == ["new", "high"]
+                and List.map(newer, |row| row.handle.id) == [0, 2]
+                and List.map(newer, |row| row.handle.generation) == [2, 1]
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    empty_world = ComponentWorld.empty(2, 1) ?? crash "valid capacities"
+    owner = ComponentWorld.spawn(empty_world) ?? crash "spare slot"
+    peer = ComponentWorld.spawn(owner.world) ?? crash "spare slot"
+    data = ComponentWorld.put(peer.world, owner.handle, "component") ?? crash "component space"
+    match (ComponentWorld.component_rows(data, 2, 0), ComponentWorld.component_rows(data, 1, 1)) {
+        (Err(OverBudget), Err(OverBudget)) => Bool.True
+        _ => Bool.False
     }
 }

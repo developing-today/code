@@ -555,10 +555,15 @@ impl PipelineTransport for HttpTransport {
         }
         // Capped read: at most cap+1 bytes are ever buffered; the +1
         // distinguishes an exactly-at-cap body from an over-cap one.
+        // The +1 saturates (#25258): a configured cap of usize::MAX
+        // keeps the read bound at usize::MAX instead of overflowing
+        // (panic in checked builds, wrap to 0 in unchecked ones). At
+        // that limit no body can exceed the cap, so the lost sentinel
+        // byte changes nothing observable.
         let mut bytes = Vec::new();
         response
             .by_ref()
-            .take((self.max_response_bytes + 1) as u64)
+            .take(self.max_response_bytes.saturating_add(1) as u64)
             .read_to_end(&mut bytes)
             .map_err(|err| TursoError::Transport(err.to_string()))?;
         if bytes.len() > self.max_response_bytes {
@@ -1546,6 +1551,49 @@ mod tests {
             TursoError::Transport(msg) => assert!(msg.contains("too large"), "{msg}"),
             other => panic!("expected a Transport error, got {other:?}"),
         }
+    }
+
+    /// Regression for #25258: a configured cap of usize::MAX must
+    /// not panic or wrap the capped read's cap+1 bound. Oracle: the
+    /// stub's small body comes back intact under the maximum limit,
+    /// and an ordinary exact-at-cap body still passes (the sentinel
+    /// distinction is preserved for ordinary limits). Red before the
+    /// fix (the +1 overflowed), green after.
+    #[test]
+    fn test_http_transport_accepts_max_configured_limit() {
+        use std::io::Write as _;
+        let base = stub_endpoint(|mut stream| {
+            let body = b"{}";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body);
+        });
+        let transport = HttpTransport::with_limits(
+            &base,
+            "token".to_owned(),
+            HTTP_TIMEOUT,
+            usize::MAX,
+        )
+        .unwrap();
+        let bytes = transport.pipeline(b"{}").unwrap();
+        assert_eq!(bytes, b"{}");
+        // Ordinary limit, body exactly at the cap: still accepted.
+        let base = stub_endpoint(|mut stream| {
+            let body = b"{}";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body);
+        });
+        let transport =
+            HttpTransport::with_limits(&base, "token".to_owned(), HTTP_TIMEOUT, 2).unwrap();
+        let bytes = transport.pipeline(b"{}").unwrap();
+        assert_eq!(bytes, b"{}");
     }
 
     /// The non-success error embeds only a truncated excerpt of the

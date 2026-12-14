@@ -507,6 +507,8 @@ export function buildQueueView(input: QueueViewInput): QueueView {
                     ?.map((dependency) => dependency.workerLabel)
                     .filter(Boolean)
                     .join(", ") || undefined,
+                horizon: task.horizon,
+                why: task.horizonWhy,
                 source: "orchestration",
               }),
             ),

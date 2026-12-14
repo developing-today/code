@@ -39,7 +39,11 @@ The probe results are described by a manifest JSON document:
 
 `observed` is the value the probe actually saw; it is required on a
 pass (a pass with no observed value is not evidence) and optional on
-a fail.
+a fail. Passing `version` and `file-hash` results must match `expected`
+exactly, without normalization; contradictory passes invalidate the entire
+manifest before any ledger write. `behaviour` probes retain producer-defined
+pass/fail semantics: their observation is evidence, not a literal expected
+value comparison.
 
 Fail-closed contract: a malformed ledger (via slice 1's loader) or a
 malformed manifest raises `ProbeError` and the CLI exits 1 — no entry
@@ -161,6 +165,16 @@ def validate_manifest(manifest: object) -> dict:
             raise ProbeError(f"{where}: a passing probe must record what it observed")
         if observed is not None and not isinstance(observed, str):
             raise ProbeError(f"{where}: observed must be a string when present")
+        probe = result["probe"]
+        if (
+            outcome == "pass"
+            and probe["kind"] in ("version", "file-hash")
+            and observed != probe["expected"]
+        ):
+            raise ProbeError(
+                f"{where}: passing {probe['kind']} probe observed {observed!r} "
+                f"but expected {probe['expected']!r}"
+            )
     return manifest
 
 
