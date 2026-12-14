@@ -1540,9 +1540,39 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		s.logger.Printf("call %s.%s failed in %s: %v", req.Server, req.Tool, dur, err)
 		body := failureBody(err)
 		if callBody, ok := body.(CallErrorBody); ok && failedCallRepairEligible(req) {
-			callBody.RepairProposal = s.proposeFailedCallRepair(
-				ctx, req.Server, req.Tool, args, err, cc.SessionID, r.Header.Get("X-Mcpx-Run"),
-			)
+			policy := s.policyFor(ctx)
+			var proposal *CallRepairProposal
+			if settings.AutonomyAtLeast(policy.RepairAutonomy, "run") && repairFailureSideEffectFree(err) {
+				repairedSource, repairErr := s.buildFailedCallRepairSource(ctx, req.Server, req.Tool, args, err, cc.SessionID)
+				if repairErr == nil {
+					retryStart := time.Now()
+					retryResult, retryArgs, retried, retryErr := s.retryCallFromSource(ctx, req.Server, req.Tool, cc, repairedSource)
+					if retried {
+						s.reportCallFrame(ctx, req.Server, req.Tool, cc.SessionID, retryArgs, retryStart, retryResult, retryErr)
+						callBody.RepairRetried = true
+						if retryErr != nil {
+							callBody.RepairRetryError = retryErr.Error()
+						}
+					}
+					if retried && retryErr == nil {
+						reply(w, http.StatusOK, map[string]any{
+							"result": retryResult, "durationMs": time.Since(start).Milliseconds(),
+							"traceId": cc.CallID, "repairRetried": true,
+						})
+						return
+					}
+					proposal = s.storeCallRepairProposal(repairedSource, r.Header.Get("X-Mcpx-Run"), cc.SessionID)
+				}
+			} else {
+				consented := false
+				if policy.RepairAutonomy == "ask" && repairFailureSideEffectFree(err) {
+					consented = s.askRepairConsent(ctx, req.Server, req.Tool, cc.SessionID, err)
+				}
+				proposal = s.proposeFailedCallRepair(
+					ctx, req.Server, req.Tool, args, err, cc.SessionID, r.Header.Get("X-Mcpx-Run"), consented,
+				)
+			}
+			callBody.RepairProposal = proposal
 			body = callBody
 		}
 		reply(w, failureStatus(err), body)
