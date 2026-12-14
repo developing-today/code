@@ -5,7 +5,12 @@ import { colorCSS, defaultAlias, displayName, personID, pickedColor, shortID, tr
 const generated = Array.from({ length: 8 }, (_, n) => defaultAlias(n).split(" ")[0]);
 assert.deepEqual(generated, ["Sprout", "Comet", "Otter", "Finch", "Dawn", "Ember", "Moth", "Clover"]);
 assert.equal(defaultAlias(82), "Otter 82");
-assert.equal(defaultAlias(82 + 10_000), "Otter 82");
+assert.equal(defaultAlias(82 + 10_000), "Comet 82");
+assert.equal(defaultAlias(82 + 63 * 10_000), "Spring 82");
+assert.equal(defaultAlias(82 + 64 * 10_000), "Sprout 82");
+const expanded = Array.from({ length: 64 }, (_, n) => defaultAlias(82 + (n + 1) * 10_000));
+assert.equal(new Set(expanded).size, 64);
+assert(expanded.every(label => label.endsWith(" 82")));
 
 const a = "u-" + "1".repeat(58) + "000052";
 const b = "u-" + "2".repeat(58) + "000052";
