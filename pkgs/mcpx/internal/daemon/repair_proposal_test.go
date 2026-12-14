@@ -10,7 +10,26 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/artifacts"
 	"github.com/developing-today/code/pkgs/mcpx/internal/diagnose"
 	"github.com/developing-today/code/pkgs/mcpx/internal/scripting"
+	"github.com/developing-today/code/pkgs/mcpx/internal/settings"
 )
+
+func TestRepairProposalGateUsesEffectiveAutonomyCeiling(t *testing.T) {
+	schema, err := settings.New(settings.Registry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := settings.NewSet(schema).WithOverrides(map[string]string{
+		"autonomy.max":    "ask",
+		"repair.autonomy": "run",
+	}, "test call settings")
+	policy := consumerPolicyFrom(set)
+	if policy.RepairAutonomy != "ask" {
+		t.Fatalf("oracle: request run should be lowered by autonomy.max=ask, got %q", policy.RepairAutonomy)
+	}
+	if settings.AutonomyAtLeast(policy.RepairAutonomy, "propose") {
+		t.Fatal("clamped ask must not reach the repair proposal rung")
+	}
+}
 
 func TestCallRepairProposalIsValidatedAndStoredForReview(t *testing.T) {
 	store, err := artifacts.Open(artifacts.Options{Dir: t.TempDir(), TTL: time.Hour})
