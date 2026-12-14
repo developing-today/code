@@ -1,3 +1,4 @@
+import java.util.Properties
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -33,6 +34,11 @@ if (slot != null) {
 val debugSuffix = ".debug" + (slot?.let { ".slot.$it" } ?: "")
 val transportOnly = providers.gradleProperty("launchpadUnsignedInputs").orNull == "true"
 
+// Read the same release identity as the Worker and APK publishers.
+val releaseIdentity = Properties().apply {
+    file("release.properties").inputStream().use { load(it) }
+}
+
 android {
     namespace = "today.developing.id.launchpad"
     compileSdk = 35
@@ -49,8 +55,8 @@ android {
         applicationId = "today.developing.id.launchpad"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = releaseIdentity.getProperty("versionCode").toInt()
+        versionName = releaseIdentity.getProperty("versionName")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -100,6 +106,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation("androidx.core:core:1.15.0")
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
