@@ -182,7 +182,7 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 		t.Fatal(err)
 	}
 	third := attach()
-	defer third.Close()
+	defer func() { _ = third.Close() }()
 	if got := third.initialRequestID(); got != 9002 {
 		t.Fatalf("successor request ID base = %d, want 9002", got)
 	}
@@ -243,7 +243,7 @@ func TestClientSeedsRequestIDsFromTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	tr.mu.Lock()
 	defer tr.mu.Unlock()

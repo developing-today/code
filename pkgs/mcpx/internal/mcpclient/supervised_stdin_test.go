@@ -32,7 +32,7 @@ func stdinTestSupervisor(t *testing.T) (*supervisor, *connWriter, net.Conn, *os.
 func supervisorActionRefusal(t *testing.T, s *supervisor, action string) string {
 	t.Helper()
 	a, b := net.Pipe()
-	defer b.Close()
+	defer func() { _ = b.Close() }()
 	_ = b.SetDeadline(time.Now().Add(2 * time.Second))
 	done := make(chan struct{})
 	go func() {

@@ -263,7 +263,7 @@ func TestSupervisedReattachIgnoresLatePriorResponse(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	defer second.Close()
+	defer func() { _ = second.Close() }()
 	client, err := mcpclient.NewWithPreference(context.Background(), second, "test", "1", mcpclient.ForceModern)
 	if err != nil {
 		t.Fatalf("successor client must ignore the late prior response: %v", err)
@@ -476,7 +476,7 @@ func waitBornExited(t *testing.T, opts mcpclient.SupervisedOptions) bool {
 		state := func() string {
 			defer func() { _ = conn.Close() }()
 			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-			if _, err := conn.Write([]byte(fmt.Sprintf("{\"version\":%d}\n", mcpclient.SupervisorProtocolVersion))); err != nil {
+			if _, err := fmt.Fprintf(conn, "{\"version\":%d}\n", mcpclient.SupervisorProtocolVersion); err != nil {
 				return ""
 			}
 			line, err := bufio.NewReader(conn).ReadBytes('\n')
@@ -509,7 +509,7 @@ func rawAttach(t *testing.T, sock string) net.Conn {
 	for {
 		conn, err := net.DialTimeout("unix", sock, 2*time.Second)
 		if err == nil {
-			if _, err := conn.Write([]byte(fmt.Sprintf("{\"version\":%d}\n", mcpclient.SupervisorProtocolVersion))); err != nil {
+			if _, err := fmt.Fprintf(conn, "{\"version\":%d}\n", mcpclient.SupervisorProtocolVersion); err != nil {
 				_ = conn.Close()
 				t.Fatalf("write handshake: %v", err)
 			}

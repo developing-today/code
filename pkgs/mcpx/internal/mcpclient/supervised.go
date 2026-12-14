@@ -887,7 +887,10 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
-	if s.stdinDirty {
+	// Once the child has exited, stdin can no longer be contaminated by a
+	// successor attachment. Allow a reporting attach to read the exit status
+	// and stderr even if the dying child's stdin pump observed a broken pipe.
+	if s.stdinDirty && !s.exited {
 		s.mu.Unlock()
 		_ = writeReply(conn, supervisorReply{Error: "child stdin stream contaminated; explicit supervisor restart required"})
 		_ = conn.Close()
