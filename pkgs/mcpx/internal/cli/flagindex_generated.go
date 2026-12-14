@@ -95,6 +95,7 @@ var handFlagIndex = map[string][]HandFlag{
 		{Name: "output", Usage: "output file path (default stdout)"},
 	},
 	"exec": {
+		{Name: "scope", Usage: "with --prompt, route through recipes (default) or plan a declared operation with ops"},
 		{Name: "ns", Usage: "restrict the client to these namespaces (comma separated)"},
 		{Name: "runtime", Usage: "javascript runtime: auto, deno, bun, node, a name from script.runtimes, or a path"},
 		{Name: "language", Usage: "script language: auto, typescript, javascript, python, or roc (default: script.language)"},
@@ -190,6 +191,7 @@ var handFlagIndex = map[string][]HandFlag{
 	},
 	"prompt": {
 		{Name: "run", Usage: "run the script instead of returning it, the same as --autonomy run"},
+		{Name: "scope", Usage: "recipes matches saved scripts; ops returns a declared-operation plan without executing it"},
 		{Name: "autonomy", Usage: "propose returns the script; run executes it (default: prompt.autonomy)"},
 		{Name: "session", Usage: "session key"},
 		{Name: "provider", Usage: "model provider to generate with, overriding legacy repair.provider for this request"},
