@@ -57,6 +57,7 @@ export const routes = [
   ["prism-quay", "xwwx"+"xssdddddxwwwx"+"xwwxdddxssssxaaaaaxwwwx"+"xssxddddddwwwwxaaaasssxdddddwwx", "won", {flips:16}],
   ["cairn", "zsxwxsxwdxsaxwdxsxwxsxwdxsax", "X", {x_score:11, o_score:8}],
   ["tide-lines", "xsxwddxsxwxsxwddx", "X", {plays:7}],
+  ["slipstream-sleds", "aj".repeat(12), "tie", {round:12,distance_p1:12,distance_p2:12}],
 ];
 
 // The practice tables choose a legal move from the current public
