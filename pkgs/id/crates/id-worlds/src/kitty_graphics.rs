@@ -656,6 +656,55 @@ mod tests {
     }
 
     #[test]
+    fn test_compressed_still_round_trips_across_quiet_chunks() {
+        // Fixed, varied RGBA channels ensure compression cannot turn
+        // this fixture into a single packet.
+        let mut state = 0x9e37_79b9_u32;
+        let pixels: Vec<u8> = (0..64 * 64 * 4)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[0]
+            })
+            .collect();
+        let out = encode_still(
+            id(17),
+            StillPayload::Rgba {
+                data: &pixels,
+                width: 64,
+                height: 64,
+                compress: true,
+            },
+            Action::Store,
+        )
+        .unwrap();
+        let chunks = apcs(&out);
+        assert!(chunks.len() > 2);
+        assert_eq!(chunks[0].0, "a=t,f=32,t=d,s=64,v=64,o=z,i=17,q=2,m=1");
+        let mut payload = String::new();
+        for (index, (control, fragment)) in chunks.iter().enumerate() {
+            let is_last = index + 1 == chunks.len();
+            if index != 0 {
+                assert_eq!(control, if is_last { "m=0,q=2" } else { "m=1,q=2" });
+            }
+            if is_last {
+                assert!(!fragment.is_empty());
+                assert!(fragment.len() <= CHUNK_CHARS);
+            } else {
+                assert_eq!(fragment.len(), CHUNK_CHARS);
+            }
+            payload.push_str(fragment);
+        }
+        let packed = unb64(&payload);
+        let mut inflated = Vec::new();
+        flate2::read::ZlibDecoder::new(packed.as_slice())
+            .read_to_end(&mut inflated)
+            .unwrap();
+        assert_eq!(inflated, pixels);
+    }
+
+    #[test]
     fn malformed_payloads_emit_nothing() {
         let rgba = |data: &'static [u8], width, height| StillPayload::Rgba {
             data,
