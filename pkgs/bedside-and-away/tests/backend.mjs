@@ -194,3 +194,17 @@ console.log('PASS: invitations expire, replays of accepted or expired invitation
  assert.deepEqual((await call('stores/'+hid))[1].state,state);
 }
 console.log('PASS: invalid authoritative history rejects atomically; valid legacy history and retry remain compatible.');
+{
+ const hid=(await call('stores',{data:{name:'Editor malformed access',type:'shared',initialState:state}}))[1].store.id;
+ sql.prepare("INSERT INTO memberships(store_id,user_id,email,role,created_at) VALUES(?,?,?,?,?)").run(hid,'bob','bob@example.com','editor',new Date().toISOString());
+ assert.equal((await call('stores/'+hid+'/events',{data:{expectedVersion:0,event:{id:'deep_access_original',after:{...state,rules:{count:1}}}}}))[0],200);
+ // JSON.parse can read this stored shape; the former editor snapshot gate recursively stringified access before history bounds ran.
+ const deeplyNested='{"x":'.repeat(10000)+'null'+'}'.repeat(10000);
+ const stateJson=JSON.stringify({...state,access:{schemaVersion:1,groups:{},policies:{}}}).replace('"policies":{}','"policies":{},"malformed":'+deeplyNested);
+ sql.prepare('UPDATE stores SET state_json=? WHERE id=?').run(stateJson,hid);
+ const before={store:sql.prepare('SELECT * FROM stores WHERE id=?').get(hid),events:sql.prepare('SELECT * FROM events WHERE store_id=? ORDER BY version').all(hid)};
+ const [status,result]=await call('stores/'+hid+'/history',{user:'bob',data:{expectedVersion:1,commandId:'deep_access_reject',action:'undo',targetEventId:'deep_access_original'}});
+ assert.equal(status,409);assert.match(result.error,/^Invalid historical snapshot/);
+ assert.deepEqual({store:sql.prepare('SELECT * FROM stores WHERE id=?').get(hid),events:sql.prepare('SELECT * FROM events WHERE store_id=? ORDER BY version').all(hid)},before);
+}
+console.log('PASS: non-admin history bounds malformed deeply nested access before snapshot mutation comparison.');
