@@ -798,7 +798,7 @@ define_provider_registry! {
         argument_schema: ArgumentSchema::NotApplicable,
         bounds: &[],
         required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
+        default_ceiling: DefaultCeiling::Excluded,
         class: cap_class::CLASS_DEVICE_SPEAKER,
     },
     "Key" => {

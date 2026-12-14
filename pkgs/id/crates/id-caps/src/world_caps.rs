@@ -2602,6 +2602,7 @@ mod tests {
                 "speech.transcribe",
                 "speech.capture",
                 "speech.synthesize",
+                "AudioOut",
                 "Key",
                 "Screen",
                 "RocJson",
