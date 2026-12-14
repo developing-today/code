@@ -758,6 +758,18 @@
               test-unit = mkCheck "test-unit" "test-unit";
               test-crate-integration = mkCheck "test-crate-integration" "test-crate-integration";
               test-native-shell = mkCheckCargoOnly "test-native-shell" "test-native-shell";
+              # The release driver runs this focused contract check on
+              # Darwin without entering the full dev shell, which imports
+              # Roc and is not evaluable on that platform.
+              shell-conformance = mkCheckWith {
+                name = "shell-conformance";
+                checkCommand = ''
+                  cargo run --locked -q -p id --no-default-features --features world -- world contract --check-suite contract/shell-suite.v1.json
+                '';
+                installWebDeps = false;
+                buildWebAssets = false;
+                compileRocWorldHost = false;
+              };
               test-android-remote = mkCheckCargoOnly "test-android-remote" "test-android-remote";
               test-tui-shell = mkCheck "test-tui-shell" "test-tui-shell";
               test-hw-shell = mkCheck "test-hw-shell" "test-hw-shell";
@@ -1343,6 +1355,13 @@
         # Packages: nix build
         # =======================================================================
         packages = nativeShellPackages // {
+          # GNU Bash and coreutils are required by the release driver on
+          # macOS (mapfile, readlink -f, and sha256sum).
+          id-shell-release-tools = pkgs.buildEnv {
+            name = "id-shell-release-tools";
+            paths = [ pkgs.bash pkgs.coreutils ];
+          };
+
           # Disposable test fixture only; not part of the production CLI.
           signed-world-e2e-fixture = signedWorldFixture;
 

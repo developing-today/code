@@ -89,6 +89,58 @@ if output=$(bash "$release" id-tui-shell linux-x86_64 "$tmp/outfifo" 2>&1); then
 fi
 grep -Fq 'OUTDIR exists and is not a directory' <<<"$output"
 
+# Named orchestration oracle: Linux retains its dev-shell conformance path;
+# Darwin uses the isolated Nix check and stops if that gate fails. The fake
+# nix command records the exact calls and fails only the conformance gate.
+fakebin="$tmp/fake-bin"
+mkdir -p "$fakebin"
+cat >"$fakebin/nix" <<'NIX'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$NIX_CALLS"
+if [[ ${1:-} == develop || $* == *shell-conformance* ]]; then
+  exit 73
+fi
+NIX
+chmod +x "$fakebin/nix"
+
+if output=$(PATH="$fakebin:$PATH" NIX_CALLS="$tmp/darwin-nix-calls" \
+  bash "$release" id-native-shell macos-aarch64 "$tmp/darwin-out" 2>&1); then
+  echo "Darwin release unexpectedly passed a failing conformance gate" >&2
+  exit 1
+fi
+mapfile -t darwin_calls <"$tmp/darwin-nix-calls"
+[[ ${#darwin_calls[@]} == 2 ]] || {
+  printf 'expected two Darwin gate calls before failure, got %s:\n%s\n' \
+    "${#darwin_calls[@]}" "$(cat "$tmp/darwin-nix-calls")" >&2
+  exit 1
+}
+[[ ${darwin_calls[0]} == *'checks.aarch64-darwin.test-native-shell' ]]
+[[ ${darwin_calls[1]} == *'checks.aarch64-darwin.shell-conformance' ]]
+if grep -Fq 'develop' "$tmp/darwin-nix-calls"; then
+  echo "Darwin release entered nix develop" >&2
+  exit 1
+fi
+if grep -Fq 'packages.aarch64-darwin.id-native-shell' "$tmp/darwin-nix-calls"; then
+  echo "Darwin release built the package after its conformance gate failed" >&2
+  exit 1
+fi
+
+if output=$(PATH="$fakebin:$PATH" NIX_CALLS="$tmp/linux-nix-calls" \
+  bash "$release" id-native-shell linux-x86_64 "$tmp/linux-out" 2>&1); then
+  echo "Linux release unexpectedly passed a failing conformance gate" >&2
+  exit 1
+fi
+mapfile -t linux_calls <"$tmp/linux-nix-calls"
+[[ ${#linux_calls[@]} == 2 ]] || {
+  printf 'expected two Linux gate calls before failure, got %s:\n%s\n' \
+    "${#linux_calls[@]}" "$(cat "$tmp/linux-nix-calls")" >&2
+  exit 1
+}
+[[ ${linux_calls[0]} == *'checks.x86_64-linux.test-native-shell' ]]
+[[ ${linux_calls[1]} == develop* ]]
+echo "pass: Darwin uses isolated conformance gate; Linux keeps dev shell"
+
 # Traversal GRADLE_VERSION refuses before use in paths/URL (#23766).
 if output=$(GRADLE_VERSION='../../etc' bash "$release" --plan id-android-shell android 2>&1); then
   echo "traversal GRADLE_VERSION unexpectedly succeeded" >&2

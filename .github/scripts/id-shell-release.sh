@@ -238,9 +238,13 @@ for gate_check in "${gate_checks[@]}"; do
 done
 
 echo "--- gate: shell conformance suite"
-nix develop "$idroot" --command bash -c \
-  'cd "$1" && cargo run --locked -q -p id --no-default-features --features world -- world contract --check-suite contract/shell-suite.v1.json' \
-  _ "$idroot"
+if [[ $system == aarch64-darwin ]]; then
+  nix build -L --no-link "$idroot#checks.$system.shell-conformance"
+else
+  nix develop "$idroot" --command bash -c \
+    'cd "$1" && cargo run --locked -q -p id --no-default-features --features world -- world contract --check-suite contract/shell-suite.v1.json' \
+    _ "$idroot"
+fi
 
 echo "--- build: $app ($package) for $system"
 out=$(nix build -L --no-link --print-out-paths "$idroot#packages.$system.$package")
