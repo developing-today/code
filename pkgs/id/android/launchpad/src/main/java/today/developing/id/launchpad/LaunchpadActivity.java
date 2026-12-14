@@ -81,6 +81,13 @@ public final class LaunchpadActivity extends Activity {
         title.setCompoundDrawables(mark, null, null, null);
         title.setCompoundDrawablePadding(dp(8));
         bar.addView(title, flex());
+        Button appearance = button("⚙", () -> hosted(HostedLinks.APPEARANCE), false);
+        appearance.setContentDescription("Appearance");
+        appearance.setTextSize(21);
+        appearance.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams gear = new LinearLayout.LayoutParams(dp(48), WRAP_CONTENT);
+        gear.setMarginEnd(dp(4));
+        bar.addView(appearance, gear);
         Button account = button("Sign in", () -> hosted(HostedActivity.ACCOUNT), true);
         bar.addView(account);
         root.addView(bar);
@@ -166,10 +173,11 @@ public final class LaunchpadActivity extends Activity {
         root.addView(results, fill());
 
         LinearLayout nav = row();
-        nav.addView(button("Graph", () -> graph(null), false), flex());
-        nav.addView(button("Chat", () -> app("irc"), false), flex());
-        nav.addView(button("Forums", () -> app("phpbb"), false), flex());
-        nav.addView(button("Store", () -> hosted(Catalog.STORE), false), flex());
+        ViewerControls.action(nav, "Graph", 1, () -> graph(null));
+        ViewerControls.action(nav, "Chat", 1, () -> app("irc"));
+        ViewerControls.action(nav, "Forums", 1.15f, () -> app("phpbb"));
+        ViewerControls.action(nav, "Pages", 1, () -> hosted(HostedLinks.PAGES));
+        ViewerControls.action(nav, "Store", 1, () -> hosted(Catalog.STORE));
         root.addView(nav, margin(8));
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -181,6 +189,7 @@ public final class LaunchpadActivity extends Activity {
         });
         filter();
         load(true);
+        NativeAppearance.apply(this);
     }
 
     private void load(boolean first) {
@@ -244,6 +253,7 @@ public final class LaunchpadActivity extends Activity {
             tab.setSelected(on);
             tab.setTextColor(on ? MINT : MUTED);
             tab.setBackground(card(on ? LIGHT : NIGHT));
+            NativeAppearance.applyRow(this, tab);
         }
         summary.setText(visible.size() + " of " + entries.size() + "  ·  " + status);
         message.setText(entries.isEmpty()
@@ -304,6 +314,10 @@ public final class LaunchpadActivity extends Activity {
         super.onResume();
         badge.resume();
         updates.resume();
+        NativeAppearance.apply(this);
+        if (dialog != null && dialog.isShowing()) {
+            NativeAppearance.applyRow(this, dialog.findViewById(android.R.id.content));
+        }
     }
 
     @Override protected void onPause() {
@@ -347,6 +361,7 @@ public final class LaunchpadActivity extends Activity {
             heading.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             ((TextView) view.getChildAt(1)).setText(x.optString("title"));
             ((TextView) view.getChildAt(2)).setText(x.optString("description"));
+            NativeAppearance.applyRow(LaunchpadActivity.this, view);
             return view;
         }
     }
@@ -428,6 +443,7 @@ public final class LaunchpadActivity extends Activity {
             if (x.optInt("recommendedFps") > 0) specs.add("recommended " + x.optInt("recommendedFps") + " FPS");
             group(body, "Session", String.join("   ·   ", specs));
         }
+        NativeAppearance.applyRow(this, scroll);
         dialog.show();
     }
 

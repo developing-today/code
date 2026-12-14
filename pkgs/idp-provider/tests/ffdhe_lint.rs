@@ -1,12 +1,20 @@
-use idp_provider::ffdhe_lint::{audit_listener, audit_listeners, FfdheRule, ListenerGroups};
+use idp_provider::ffdhe_lint::{FfdheRule, ListenerGroups, audit_listener, audit_listeners};
 
 fn listener(name: &str, groups: &[&str], custom: Option<u32>) -> ListenerGroups {
-    ListenerGroups { name: name.into(), groups: groups.iter().map(|s| s.to_string()).collect(), custom_dh_bits: custom }
+    ListenerGroups {
+        name: name.into(),
+        groups: groups.iter().map(|s| s.to_string()).collect(),
+        custom_dh_bits: custom,
+    }
 }
 
 #[test]
 fn rfc7919_ffdhe2048_to_8192_with_ecdhe_first_is_compliant() {
-    let l = listener("api", &["x25519", "secp256r1", "ffdhe2048", "ffdhe8192"], None);
+    let l = listener(
+        "api",
+        &["x25519", "secp256r1", "ffdhe2048", "ffdhe8192"],
+        None,
+    );
     assert!(audit_listener(&l).is_empty());
 }
 
@@ -42,6 +50,9 @@ fn ffdhe_before_ecdhe_defeats_preference() {
 
 #[test]
 fn estate_audit_aggregates_findings() {
-    let estate = vec![listener("ok", &["x25519"], None), listener("bad", &["ffdhe2048"], None)];
+    let estate = vec![
+        listener("ok", &["x25519"], None),
+        listener("bad", &["ffdhe2048"], None),
+    ];
     assert_eq!(audit_listeners(&estate).len(), 1);
 }

@@ -13,7 +13,8 @@ val seedCatalog by tasks.registering(Sync::class) {
     // Both the player and its gallery statically import this shared policy.
     // A Fleet handoff may contain only built/try/player, so take the exact
     // source file from this checkout, just as build-starter.sh does.
-    from(rootProject.file("../../id-explorer/community/target.mjs")) {
+    from(rootProject.file("../../id-explorer/community")) {
+        include("target.mjs", "appearance.mjs", "appearance.css")
         into("try/community")
     }
     // Compile once in the web job and pass the verified tree to the

@@ -1,4 +1,4 @@
-use idp_provider::jcs_canonical_lint::{check_keys, scan_json_text, utf16_before, JcsRule};
+use idp_provider::jcs_canonical_lint::{JcsRule, check_keys, scan_json_text, utf16_before};
 
 fn keys(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
@@ -36,9 +36,18 @@ fn lone_surrogates_rejected_pairs_accepted() {
 
 #[test]
 fn non_finite_literals_rejected() {
-    assert_eq!(scan_json_text("{\"a\":NaN}")[0].rule, JcsRule::NonFiniteLiteral);
-    assert_eq!(scan_json_text("{\"a\":Infinity}")[0].rule, JcsRule::NonFiniteLiteral);
-    assert_eq!(scan_json_text("{\"a\":-Infinity}")[0].rule, JcsRule::NonFiniteLiteral);
+    assert_eq!(
+        scan_json_text("{\"a\":NaN}")[0].rule,
+        JcsRule::NonFiniteLiteral
+    );
+    assert_eq!(
+        scan_json_text("{\"a\":Infinity}")[0].rule,
+        JcsRule::NonFiniteLiteral
+    );
+    assert_eq!(
+        scan_json_text("{\"a\":-Infinity}")[0].rule,
+        JcsRule::NonFiniteLiteral
+    );
     // The words inside a string are data, not literals.
     assert!(scan_json_text(r#"{"a":"NaN and Infinity"}"#).is_empty());
 }

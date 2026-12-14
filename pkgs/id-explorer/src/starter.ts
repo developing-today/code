@@ -26,6 +26,8 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/flight",
       "/try/peers",
       "/try/store",
+      "/try/pages",
+      "/try/community",
       "/try/graph",
       "/try/player",
       "/try/tables",
@@ -52,6 +54,8 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/peers/",
       "/try/flight/",
       "/try/graph/",
+      "/try/pages/",
+      "/try/community/",
       "/try/player/",
       "/try/tables/",
       "/try/realms/",
@@ -95,7 +99,11 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
             : url.pathname === "/try/reach/"
               ? "connect-src 'self' " + (url.protocol === "https:" ? "wss://" : "ws://") + url.host + "/try/reach/ws"
               : "connect-src 'self'",
-      store ? "img-src 'self' https:" : "img-src 'self'",
+      store
+        ? "img-src 'self' https:"
+        : url.pathname.startsWith("/try/pages/")
+          ? "img-src 'self' data:"
+          : "img-src 'self'",
       "form-action 'none'",
       "base-uri 'none'",
       store ? "frame-src 'self'" : "frame-src 'none'",
