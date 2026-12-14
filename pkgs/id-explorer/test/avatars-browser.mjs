@@ -23,6 +23,11 @@ try{
   const id=await a.locator("#active-profile .id-person").getAttribute("title");
   await a.goto(origin+"/try/community/");
   const page=a.locator("#profile");
+  await page.locator(".id-presets summary").tap();
+  const classic=await page.locator(".id-presets bdi").last().innerText();
+  await page.locator(".id-presets button").last().tap();
+  assert.equal(await page.getByLabel("Public alias").inputValue(),classic);
+  await page.locator(".id-presets summary").tap();
   await page.getByLabel("Public alias").fill("Bluebird");
   await page.getByLabel("About me · public").fill("Likes <trees> & birds");
   await page.getByText("Change avatar",{exact:true}).tap();
@@ -53,8 +58,61 @@ try{
   assert.equal(await view.locator(".id-confirm").count(),0);
   assert.ok(await guest.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   if(process.env.FLEET_OUTPUT_DIR)await guest.screenshot({path:process.env.FLEET_OUTPUT_DIR+"/profile-public.png"});
+  // The owner's photo and public ID-derived marks are independent.
+  await view.locator(".id-presets summary").tap();
+  await view.locator(".id-presets svg").waitFor();
+  assert.equal(await view.locator(".id-presets canvas").evaluate(c=>c.width),9);
+  const original=await view.locator(".id-presets svg").evaluate(n=>n.outerHTML);
+  assert.equal(await view.locator(".id-picture,.id-presets button").count(),0);
+  assert.equal(await view.locator(".id-presets bdi").last().innerText(),classic);
+  await guest.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:undefined,configurable:true}));
+  await view.getByText("Copy ID link",{exact:true}).tap();
+  assert.equal(await view.getByLabel("Link to copy").inputValue(),"id:user/"+id);
+  assert.ok(await guest.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+
+  // Locks survive a reroll. Reloading proves we saved actual choices, and
+  // changing traits must never change what guests see under ID presets.
+  await a.goto(origin+path);
+  await page.locator(".id-picture summary").first().tap();
+  const style=page.locator(".id-portrait-options > label > select");
+  assert.equal(await style.inputValue(),"photo");
+  await style.selectOption("legacy");
+  assert.equal(await page.locator(".id-preview canvas").evaluate(c=>c.width),9);
+  await page.getByRole("button",{name:"Revert",exact:true}).tap();
+  assert.equal(await page.locator(".id-preview canvas").evaluate(c=>c.width),32);
+  await style.selectOption("pinned");
+  await page.locator(".id-traits summary").tap();
+  const base=page.locator('select[aria-label="Animal"]'),hat=page.locator('select[aria-label="Headwear"]');
+  await base.selectOption("Dolphin");
+  await hat.selectOption("Wizard");
+  for(const lock of ["Lock animal","Lock headwear"]) {
+    const checkbox=page.getByLabel(lock,{exact:true});
+    await checkbox.evaluate(el=>el.scrollIntoView({block:"center"}));
+    await checkbox.check();
+  }
+  const preview=page.locator(".id-portrait-live svg");
+  const before=await page.locator(".id-traits select").evaluateAll(nodes=>nodes.map(n=>n.value));
+  const reroll=page.getByRole("button",{name:"Reroll unlocked"});
+  await reroll.evaluate(el=>el.scrollIntoView({block:"center"}));
+  await reroll.tap();
+  assert.equal(await base.inputValue(),"Dolphin");
+  assert.equal(await hat.inputValue(),"Wizard");
+  const after=await page.locator(".id-traits select").evaluateAll(nodes=>nodes.map(n=>n.value));
+  assert.notDeepEqual(after,before);
+  await preview.waitFor();
+  assert.ok(await a.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  if(process.env.FLEET_OUTPUT_DIR)await a.screenshot({path:process.env.FLEET_OUTPUT_DIR+"/avatar-editor.png"});
+  await page.locator(".id-confirm").tap();
+  await page.getByText("Profile saved.",{exact:true}).waitFor();
+  await a.reload();
+  await page.locator(".id-picture summary").first().tap();
+  assert.deepEqual(await page.locator(".id-traits select").evaluateAll(nodes=>nodes.map(n=>n.value)),after);
+  await guest.reload();
+  await view.locator(".id-preview svg").waitFor();
+  await view.locator(".id-presets summary").tap();
+  assert.equal(await view.locator(".id-presets svg").evaluate(n=>n.outerHTML),original);
   await guest.goto(origin+path+"&offline=1");
   assert.equal(await guest.locator("#profile").innerText(),"Profiles are available on Launchpad.");
   assert.deepEqual(errors,[]);
-  console.log("Verified public picture crop, profile links, guest isolation and public activity");
+  console.log("Verified picture crop, profile links, presets, locks, reroll, persistence, guest isolation and public activity");
 }finally{await browser?.close();await mf.dispose();}

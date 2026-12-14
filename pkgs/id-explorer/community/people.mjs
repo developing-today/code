@@ -1,4 +1,6 @@
-import {avatarSide,colorCSS,colorPolicy,defaultAlias,displayName,drawAvatar,personID,pickedColor,policyKey,savePolicy,shortID,symbols,trueColor,validAbout,validName} from "../player/club/identity.mjs";
+import {avatarPicker,presetGallery} from "./portrait-editor.mjs";
+import {formatIdLink} from "./id-links.mjs";
+import {avatarSide,colorCSS,colorPolicy,defaultAlias,displayName,drawAvatar,personID,pickedColor,policyKey,savePolicy,shortID,trueColor,validAbout,validName} from "../player/club/identity.mjs";
 import {conversationURL} from "./discussion.mjs";
 import {hasOverride} from "./target.mjs";
 
@@ -183,40 +185,6 @@ async function picture(file){
   }finally{image.close();}
 }
 
-function avatarPicker(initial,update){
-  const picker=el("details",null,"id-picture"),options=el("div",null,"id-symbols");
-  const file=el("input"),label=el("label","Upload a public picture"),message=el("small");
-  file.type="file";file.accept="image/png,image/jpeg,image/webp";label.append(file);
-  message.setAttribute("role","status");
-  let avatar=initial||"",busy=false;
-  function pick(value){
-    avatar=value;
-    for(const btn of options.children)btn.setAttribute("aria-pressed",String(btn.value===value));
-    message.textContent=value.length===4096?"Picture ready. Save your profile to publish it.":"";
-    file.value="";
-    update(value);
-  }
-  for(const value of ["",...symbols]){
-    const btn=button(value||"ID pattern",()=>pick(value));
-    btn.value=value;
-    btn.setAttribute("aria-pressed",String(avatar===value));options.append(btn);
-  }
-  file.onchange=async()=>{
-    if(!file.files?.length)return;
-    busy=true;disable(true);message.textContent="Preparing picture…";
-    try{pick(await picture(file.files[0]));}
-    catch(e){message.textContent=e.message;}
-    finally{busy=false;disable(false);}
-  };
-  function disable(value){
-    file.disabled=value;
-    for(const btn of options.children)btn.disabled=value;
-  }
-  picker.append(el("summary","Change avatar"),options,label,
-    el("small","PNG, JPEG or WebP up to 5 MB. Only the center square is shared, at 32 × 32 pixels."),message);
-  return {picker,disable,saved(){message.textContent="";},get avatar(){return avatar;},get busy(){return busy;}};
-}
-
 function activityLine(item){
   const li=el("li"),stamp=el("small");
   let kind,href,description;
@@ -295,12 +263,26 @@ export async function inspectPerson(id,expected,mount=null){
     bio.hidden=!row.about;
   }
   const share=el("a","Profile link");share.href=profileURL(id);
-  const copyLink=button("Copy profile link",async()=>{
-    try{await navigator.clipboard.writeText(share.href);copyLink.textContent="Link copied";}
-    catch{copyLink.textContent="Press and hold Profile link to copy";}
-  });
+  const manual=el("input");
+  manual.readOnly=true;manual.hidden=true;
+  manual.setAttribute("aria-label","Link to copy");
+  function copyButton(label,value){
+    const control=button(label,async()=>{
+      manual.hidden=true;
+      try{
+        await navigator.clipboard.writeText(value);
+        control.textContent="Link copied";
+        setTimeout(()=>{control.textContent=label;},1500);
+      }catch{
+        manual.value=value;manual.hidden=false;manual.focus();manual.select();
+      }
+    });
+    return control;
+  }
   text.append(name,hash);summary.append(dot,text,bio);preview();
-  const links=el("div",null,"id-profile-links");links.append(share,copyLink);
+  const links=el("div",null,"id-profile-links");
+  links.append(share,copyButton("Copy profile link",share.href),
+    copyButton("Copy ID link",formatIdLink({kind:"user",target:id})),manual);
   content.append(summary,links);
   const colors=el("div",null,"id-colors");
   function describe(){
@@ -317,7 +299,7 @@ export async function inspectPerson(id,expected,mount=null){
   full.append(el("summary","Inspect full ID"),el("code",id),copy);
   const editor=el("section",null,"id-edit"),feedback=el("p",null,"id-feedback");
   feedback.setAttribute("role","status");
-  let picker,about;
+  let picker,about,chooseName;
   if(viewer){
     const field=el("label",own?"Public alias":"Private nickname");
     const input=el("input");input.type="text";input.autocomplete="off";input.maxLength=20;
@@ -330,10 +312,18 @@ export async function inspectPerson(id,expected,mount=null){
       slider.disabled=reset.checked;
       sample.parentNode.lastChild.textContent=reset.checked?"True color":"Hue "+slider.value+"°";
       paint(sample,reset.checked?trueColor(id)%360:Number(slider.value));
-      drawAvatar(dot,id,picker?.avatar??row.avatar,pickedColor(id,reset.checked?null:Number(slider.value),policy.strict),policy.palette);
+      const value=pickedColor(id,reset.checked?null:Number(slider.value),policy.strict);
+      drawAvatar(dot,id,picker?.avatar??row.avatar,value,policy.palette);
+      picker?.paint(value,policy.palette);
     }
     if(own){
-      picker=avatarPicker(row.avatar,showChoice);
+      chooseName=alias=>{
+        if(input.disabled)return;
+        input.value=alias;
+        input.focus();
+        feedback.textContent="Save your public profile to keep this name.";
+      };
+      picker=avatarPicker(id,row.avatar,showChoice,picture);
       const aboutField=el("label","About me · public");
       about=el("textarea");about.rows=2;about.maxLength=180;about.value=row.about||"";
       about.placeholder="A little about you";aboutField.append(about);
@@ -382,7 +372,7 @@ export async function inspectPerson(id,expected,mount=null){
   }
   const recent=el("section",null,"id-recent"),results=el("div");
   recent.append(el("h3","Recent activity"),el("small",viewer?"Only activity you can see.":"Public activity only."),results);
-  content.append(editor,recent,colors,full);
+  content.append(presetGallery(id,fallback,chooseName),editor,recent,colors,full);
   displaySettings(content,()=>{preview();if(own)editor.querySelector("input[type=range]").oninput();});
 
   let token=0,reconnect;

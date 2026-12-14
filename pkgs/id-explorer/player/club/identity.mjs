@@ -1,3 +1,5 @@
+import {decodePortrait, drawPortrait, portraitFor, validPortrait} from "../../community/portraits.mjs";
+
 // Only the immutable account ID supplies the default name and true color.
 // Other clients can map the same number to their own accessible palette.
 const names=[
@@ -12,9 +14,21 @@ const names=[
 ];
 export const personID=id=>typeof id==="string" && /^u-[0-9a-f]{64}$/.test(id) && id!=="u-"+"0".repeat(64);
 export const trueColor=id=>parseInt(id.slice(-6),16);
-// Use separate digits for the name and suffix. Keep the original short
-// codes (including Otter 82) and never rewrite an explicitly saved name.
-export const defaultAlias=n=>names[n<10000?n%8:Math.floor(n/10000)%names.length]+" "+(n%10000);
+// Stable order. Each 24-bit number selects a stem independently from
+// the four-digit suffix. Preserve the original short codes and first cycle.
+// Stored public aliases and private names always win over either generator.
+const modifiers=[
+  "Amber","Azure","Coral","Ivory","Quiet","Honey","Sunny","Lilac",
+  "Polar","Cobalt","Lunar","Jade","Velvet","Silver","Golden","Rusty",
+  "Cosmic","Ruby","Violet","Indigo","Snowy","Copper","Lucky","Dusky",
+  "Cloudy","Winter",
+];
+export const legacyAlias=n=>names[n<10000?n%8:Math.floor(n/10000)%64]+" "+(n%10000);
+export function defaultAlias(n){
+  if(n<=649999)return legacyAlias(n);
+  const index=Math.floor(n/10000)-65;
+  return modifiers[Math.floor(index/64)]+" "+names[index%64]+" "+n%10000;
+}
 export const shortID=id=>id.slice(0,10)+"…"+id.slice(-8);
 export const validName=name=>typeof name==="string" && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,19}$/u.test(name);
 export const validHue=h=>Number.isInteger(h) && h>=0 && h<360;
@@ -33,7 +47,7 @@ export function colorCSS(h,palette){
 export const avatarSide=32;
 export const symbols=["🌱","🦊","🐙","🦉","🐝","🐢","🌻","🪐","🌙","🌊","🍄","🦋"];
 export const validAvatar=value=>typeof value==="string" &&
-  (value==="" || symbols.includes(value) || (value.length===4096 && /^[A-Za-z0-9+/]+$/.test(value)));
+  (value==="" || value==="p1" || validPortrait(value) || symbols.includes(value) || (value.length===4096 && /^[A-Za-z0-9+/]+$/.test(value)));
 export const validAbout=value=>typeof value==="string" && value.length<=180 &&
   !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(value);
 
@@ -50,6 +64,11 @@ export function drawAvatar(node,id,avatar,hue,palette){
   node.classList.add("id-avatar");
   node.setAttribute("aria-hidden","true");
   if(!validAvatar(avatar))avatar="";
+  if(!avatar || avatar.startsWith("p2:")){
+    drawPortrait(node,id,avatar ? decodePortrait(avatar) : portraitFor(id),hue,palette);
+    return;
+  }
+  if(avatar==="p1")avatar="";
   if(symbols.includes(avatar)){node.textContent=avatar;return;}
   const tile=document.createElement("canvas");
   tile.width=tile.height=avatar?avatarSide:9;
