@@ -124,6 +124,38 @@
           };
         };
 
+        # test-rust-examples also builds standalone workspaces. Their locked
+        # registry dependencies are not present in the root Cargo.lock.
+        rustExamplesCargoDeps =
+          let
+            exampleCargoDeps = map (lockFile: pkgs.rustPlatform.importCargoLock { inherit lockFile; }) [
+              ./examples/rust-world/Cargo.lock
+              ./examples/rust-counter/Cargo.lock
+              ./examples/rust-cells/Cargo.lock
+              ./examples/rust-orbit/Cargo.lock
+              ./examples/rust-colony/Cargo.lock
+              ./examples/rust-sketch/Cargo.lock
+              ./examples/flock-avian/Cargo.lock
+              ./examples/flock-comparison/Cargo.lock
+              ./examples/flock-component/Cargo.lock
+            ];
+          in
+          pkgs.runCommand "id-rust-examples-cargo-deps" { } ''
+            mkdir -p "$out"
+            cp -rs ${cargoDeps}/. "$out/"
+            for vendor in ${pkgs.lib.escapeShellArgs (map toString exampleCargoDeps)}; do
+              for entry in "$vendor"/*; do
+                name="$(basename "$entry")"
+                # Keep the root lockfile and hidden .cargo configuration,
+                # including the p2panda git-source replacement.
+                [ "$name" = Cargo.lock ] && continue
+                if [ ! -e "$out/$name" ] && [ ! -L "$out/$name" ]; then
+                  ln -s "$entry" "$out/$name"
+                fi
+              done
+            done
+          '';
+
         # Root runtime packages use Crane's separate dependency derivation so
         # source-only changes rebuild the ID workspace without recompiling its
         # registry/git dependencies. Standalone checked packages keep the
@@ -756,7 +788,11 @@
               test-bevy-presenter = mkCheckCargoOnly "test-bevy-presenter" "test-bevy-presenter";
               # Independently built Rust example suites, including the
               # fixed-step Rapier replay slice for #22773.
-              test-rust-examples = mkCheckCargoOnly "test-rust-examples" "test-rust-examples";
+              test-rust-examples =
+                (mkCheckCargoOnly "test-rust-examples" "test-rust-examples").overrideAttrs
+                  (_: {
+                    cargoDeps = rustExamplesCargoDeps;
+                  });
               # Rebuild the Rust counter guest from source and run the
               # sandbox tests against the rebuilt module (#7904) -- the
               # roc-examples pattern. Wasm bytes are not reproducible

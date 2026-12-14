@@ -1673,6 +1673,7 @@ mod tests {
 
     use tempfile::TempDir;
 
+    use super::file_journal::{nearest_existing_ancestor, sync_created_journal_dirs};
     #[cfg(feature = "sandbox-exec")]
     use super::template::{
         remove_template_gaps, remove_template_gaps_with_dir_sync, write_template_gaps,

@@ -324,7 +324,11 @@ mod tests {
             let citation = source.insert(link(&origin, "related", &target, "", false)?)?;
             let competing = source.insert(link(&unrelated, "related", &target, "", false)?)?;
             let mut checks = Vec::new();
-            for binding in [json!({"a":origin}), json!({"edge":citation}), json!({"a":isolated})] {
+            for binding in [
+                json!({"a":origin}),
+                json!({"edge":citation}),
+                json!({"a":isolated}),
+            ] {
                 let request = json!({
                     "match": [{"from":"a","edge":"edge","to":"b","relation":"related"}],
                     "bind": binding,
@@ -335,7 +339,11 @@ mod tests {
                 let evidence = export(&source, &rows, false)?;
                 checks.push((request, rows, evidence));
             }
-            (checks, [origin, target, citation], [unrelated, isolated, competing])
+            (
+                checks,
+                [origin, target, citation],
+                [unrelated, isolated, competing],
+            )
         };
 
         // The database has been dropped. Inspect only the exported
@@ -348,12 +356,23 @@ mod tests {
                 assert!(evidence.is_null());
                 assert!(checked.is_none());
             } else {
-                assert_eq!(rows, [json!({"a":expected_ids[0],"b":expected_ids[1],"edge":expected_ids[2]})]);
+                assert_eq!(
+                    rows,
+                    [json!({"a":expected_ids[0],"b":expected_ids[1],"edge":expected_ids[2]})]
+                );
                 let pack = checked.context("missing citation evidence")?;
                 assert!(!pack.full);
                 assert_eq!(pack.descriptors.len(), expected_ids.len());
-                assert!(expected_ids.iter().all(|id| pack.descriptors.contains_key(id)));
-                assert!(unrelated.iter().all(|id| !pack.descriptors.contains_key(id)));
+                assert!(
+                    expected_ids
+                        .iter()
+                        .all(|id| pack.descriptors.contains_key(id))
+                );
+                assert!(
+                    unrelated
+                        .iter()
+                        .all(|id| !pack.descriptors.contains_key(id))
+                );
                 packs.push(pack.descriptors);
             }
         }
