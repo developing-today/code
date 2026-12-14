@@ -1,0 +1,31 @@
+name: Roc Rust basic CLI template
+
+# The template flake pins the Roc compiler in its own flake.lock. Run the
+# documented full driver nightly and on manual dispatch; CI policy excludes
+# push and pull_request triggers.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Daily, off the hour and separate from the repository's other Nix jobs.
+    - cron: "53 6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  template-tests:
+    name: "rust-basic-cli-template / all tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Run roc.cli-template test driver
+        working-directory: pkgs/roc/platforms/rust-basic-cli-template
+        run: |
+          nix develop --no-update-lock-file --no-write-lock-file -c bash -e -u -o pipefail -c 'ROC="$(command -v roc)" EXAMPLES_DIR=./examples/ ./ci/all_tests.sh'

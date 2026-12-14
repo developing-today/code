@@ -36,6 +36,9 @@ Roc loves Rust
 $ ROC=roc EXAMPLES_DIR=examples/ ./ci/all_tests.sh
 ```
 
+GitHub Actions also runs this driver nightly and on manual dispatch in
+`.github/workflows/roc-rust-basic-cli-template.yml`, using the Roc compiler pinned by this flake.
+
 ## Packaging the platform
 
 Bundle the platform first using `roc build.roc`, and then create a bundle with:

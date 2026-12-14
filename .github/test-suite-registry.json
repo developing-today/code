@@ -3906,11 +3906,16 @@
     {
       "id": "roc.cli-template",
       "paths": ["pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh"],
-      "invocation": "bash pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6185,
-      "reason": "Standalone template test driver; product-boundary disposition and venue need Phase 2 follow-up."
+      "invocation": "cd pkgs/roc/platforms/rust-basic-cli-template && nix develop --no-update-lock-file --no-write-lock-file -c bash -e -u -o pipefail -c 'ROC=\"$(command -v roc)\" EXAMPLES_DIR=./examples/ ./ci/all_tests.sh'",
+      "venue": {
+        "workflow": ".github/workflows/roc-rust-basic-cli-template.yml",
+        "job_step": "rust-basic-cli-template / Run roc.cli-template test driver",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25409],
+      "notes": "Wired by #25409. The workflow uses the template's locked Roc flake via nix develop and runs nightly plus manual dispatch, per the repository CI policy."
     },
     {
       "id": "hello.nix-prelude",
