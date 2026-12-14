@@ -188,6 +188,20 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 	}
 }
 
+func TestClientRequestIDExhaustionBoundary(t *testing.T) {
+	// Oracle: the last positive ID is issued once; exhaustion is permanent.
+	client := &Client{}
+	client.nextID.Store(math.MaxInt64 - 1)
+	if id, err := client.allocateRequestID(); err != nil || id != math.MaxInt64 {
+		t.Fatalf("last ID = %d, %v", id, err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := client.allocateRequestID(); err == nil || client.nextID.Load() != math.MaxInt64 {
+			t.Fatal("exhaustion must not wrap the counter")
+		}
+	}
+}
+
 func TestClientRejectsExhaustedRequestIDs(t *testing.T) {
 	// Oracle: an exhausted or invalid inherited watermark never wraps or
 	// sends a request, including repeated attempts on successor clients.
@@ -199,12 +213,21 @@ func TestClientRejectsExhaustedRequestIDs(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // Keep the pre-fix regression bounded if it sends anyway.
 			for attempt := 0; attempt < 2; attempt++ {
-				_, err := client.roundTripOnce(ctx, "ping", nil)
-				if err == nil || !strings.Contains(err.Error(), "request ID space exhausted") {
-					t.Fatalf("base %d attachment %d: error = %v", base, attachment, err)
+				_, callErr := client.roundTripOnce(ctx, "ping", nil)
+				_, probe, done := client.begin(ctx, "server/discover", nil)
+				probeErr := (<-probe).sendErr
+				<-done
+				l := &listener{c: client}
+				_, subscription, stop := l.open(ListenFilter{})
+				listenErr := (<-subscription).sendErr
+				stop()
+				for path, err := range map[string]error{"call": callErr, "probe": probeErr, "listen": listenErr} {
+					if err == nil || !strings.Contains(err.Error(), "request ID space exhausted") {
+						t.Fatalf("base %d attachment %d %s: error = %v", base, attachment, path, err)
+					}
 				}
-				if client.nextID.Load() != base || len(tr.sent) != 0 {
-					t.Fatalf("base %d: exhausted counter changed or request sent", base)
+				if client.nextID.Load() != base || len(tr.sent) != 0 || l.id != "" {
+					t.Fatalf("base %d: exhausted counter changed, request sent, or listener registered", base)
 				}
 			}
 		}

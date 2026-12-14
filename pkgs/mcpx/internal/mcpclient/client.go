@@ -1396,10 +1396,8 @@ func (c *Client) reinitializeLegacy(ctx context.Context, gen uint64, resumedFirs
 	return true
 }
 
-// roundTripOnce sends one request once and returns its raw result, with no
-// recovery: both recoveries live in roundTrip, and the retries they make
-// go through here so a call is never recovered twice.
-func (c *Client) roundTripOnce(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+// allocateRequestID is shared by probes, subscriptions and ordinary calls.
+func (c *Client) allocateRequestID() (int64, error) {
 	// A supervised successor can inherit a child-supplied numeric watermark.
 	// Never wrap it into negative IDs: another attachment would inherit the
 	// same maximum and could reuse an ID still present in a delayed reply.
@@ -1407,12 +1405,22 @@ func (c *Client) roundTripOnce(ctx context.Context, method string, params json.R
 	for {
 		base := c.nextID.Load()
 		if base < 0 || base == math.MaxInt64 {
-			return nil, errors.New("request ID space exhausted; restart supervised child")
+			return 0, errors.New("request ID space exhausted; restart supervised child")
 		}
 		id = base + 1
 		if c.nextID.CompareAndSwap(base, id) {
-			break
+			return id, nil
 		}
+	}
+}
+
+// roundTripOnce sends one request once and returns its raw result, with no
+// recovery: both recoveries live in roundTrip, and the retries they make
+// go through here so a call is never recovered twice.
+func (c *Client) roundTripOnce(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+	id, err := c.allocateRequestID()
+	if err != nil {
+		return nil, err
 	}
 	ch := make(chan *rpcResponse, 1)
 
