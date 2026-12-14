@@ -8,6 +8,7 @@ import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
@@ -36,7 +37,9 @@ import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayInputStream;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /** Online first-party pages share WebView cookies and DOM storage. Browser credentials stay in the browser. */
@@ -64,14 +67,40 @@ public final class HostedActivity extends Activity {
         return start(context, intent);
     }
 
-    /** Use the default browser's non-ephemeral Custom Tab. No cookie or token is attached to this intent. */
-    public static boolean signed(Context context, String url) {
-        if (!HostedLinks.page(url)) return false;
-        Bundle extras = new Bundle();
-        extras.putBinder("android.support.customtabs.extra.SESSION", null);
-        Intent tab = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
-        tab.putExtras(extras);
-        return start(context, tab);
+    static boolean externalBrowser(Context context, String url) {
+        String link = HostedLinks.share(url);
+        return link != null && launchBrowser(context, link);
+    }
+
+    // Resolving our verified URL directly would send the user right back to Launchpad.
+    // Query a generic HTTPS destination locally and use only explicit browser packages.
+    private static boolean launchBrowser(Context context, String url) {
+        PackageManager manager = context.getPackageManager();
+        Intent probe = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/"))
+                .addCategory(Intent.CATEGORY_BROWSABLE);
+        ResolveInfo preferred = manager.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY);
+        String browser = preferred == null || preferred.activityInfo == null
+                ? null : preferred.activityInfo.packageName;
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        for (ResolveInfo info : manager.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)) {
+            if (info.activityInfo != null && info.activityInfo.exported) {
+                String name = info.activityInfo.packageName;
+                if (!context.getPackageName().equals(name) && !"android".equals(name)) candidates.add(name);
+            }
+        }
+        if (candidates.isEmpty()) {
+            Toast.makeText(context, "Install or enable a web browser to open this page.", Toast.LENGTH_LONG).show();
+            return false;
+        }
+        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+        if (candidates.contains(browser)) return start(context, view.setPackage(browser));
+        List<Intent> targets = new ArrayList<>();
+        for (String name : candidates) targets.add(new Intent(view).setPackage(name));
+        Intent first = targets.remove(0);
+        if (targets.isEmpty()) return start(context, first);
+        Intent chooser = Intent.createChooser(first, "Open in browser");
+        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, targets.toArray(new Intent[0]));
+        return start(context, chooser);
     }
 
     private static boolean start(Context context, Intent intent) {
@@ -103,8 +132,8 @@ public final class HostedActivity extends Activity {
         account.setTextColor(0xff70e1c2);
         badge = new AccountBadge(this, account, null);
         ViewerControls.action(bar, "Full", 1, () -> viewer.expand()).setContentDescription("Full screen");
+        ViewerControls.action(bar, "Browser", 1.45f, this::browser).setContentDescription("Open in browser");
         ViewerControls.action(bar, "More", 1, this::more);
-        ViewerControls.action(bar, "Close", 1, this::finish);
         root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         loading = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         root.addView(loading, new LinearLayout.LayoutParams(-1, -2));
@@ -130,7 +159,7 @@ public final class HostedActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new LocalPages());
         web.setWebChromeClient(new Chrome());
-        web.setDownloadListener((url, agent, disposition, type, length) -> browser());
+        web.setDownloadListener((url, agent, disposition, type, length) -> download());
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
@@ -155,19 +184,33 @@ public final class HostedActivity extends Activity {
 
     private void more() {
         new AlertDialog.Builder(this).setTitle(badge.description())
-                .setItems(new String[]{"Share a public link", "Open in browser", "View settings"},
-                        (dialog, which) -> {
-                            if (which == 0) share();
-                            else if (which == 1) browser();
-                            else viewer.settings();
-                        })
+                .setItems(new String[]{"Share a public link", "My profile", "Pages", "Appearance",
+                        "View settings", "Sign-in help", "Close page"}, (dialog, which) -> {
+                    switch (which) {
+                        case 0: share(); break;
+                        case 1: open(this, HostedLinks.PROFILE); break;
+                        case 2: open(this, HostedLinks.PAGES); break;
+                        case 3: open(this, HostedLinks.APPEARANCE); break;
+                        case 4: viewer.settings(); break;
+                        case 5: signInHelp(); break;
+                        case 6: finish(); break;
+                    }
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void signInHelp() {
+        new AlertDialog.Builder(this).setTitle("Your app account")
+                .setMessage(badge.description() + "\n\nOnline pages in Launchpad use this app’s sign-in. "
+                        + "Open your account to use Google, pair without Google or switch IDs.\n\n"
+                        + "Your external browser has a separate sign-in. Offline saves stay on this device.")
+                .setPositiveButton("Open account", (d, w) -> account())
                 .setNegativeButton("Cancel", null).show();
     }
 
     private void unavailable() {
         new AlertDialog.Builder(this).setTitle("Online player unavailable")
                 .setMessage("Update Android System WebView or open this page in your browser.")
-                .setPositiveButton("Browser", (dialog, which) -> signed(this, current))
+                .setPositiveButton("Browser", (dialog, which) -> browser())
                 .setNegativeButton("Close", null).setOnDismissListener(dialog -> finish()).show();
     }
 
@@ -187,12 +230,16 @@ public final class HostedActivity extends Activity {
     }
 
     private void browser() {
-        String page = current;
-        new AlertDialog.Builder(this).setTitle("Open in your browser?")
-                .setMessage(badge.description() + "\n\nYour browser has a separate sign-in. "
-                        + "Local files and edits stay in this app. Choose App account to sign in or switch IDs here.")
-                .setPositiveButton("Open page", (d, w) -> signed(this, page))
-                .setNeutralButton("App account", (d, w) -> account())
+        if (externalBrowser(this, current)) {
+            Toast.makeText(this, "Your browser has a separate sign-in.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void download() {
+        new AlertDialog.Builder(this).setTitle("Download in your browser?")
+                .setMessage("Open this page in your browser and start the download there. "
+                        + "Your browser has a separate sign-in. Unsaved edits stay in the app.")
+                .setPositiveButton("Open in browser", (d, w) -> browser())
                 .setNegativeButton("Cancel", null).show();
     }
 
@@ -214,14 +261,15 @@ public final class HostedActivity extends Activity {
                 return true;
             }
             if (HostedLinks.handoff(url)) {
-                if (tap) signed(HostedActivity.this, url);
+                // Only an explicit tap on the account page may send a pairing code.
+                if (tap && HostedLinks.accountPage(view.getUrl())) launchBrowser(HostedActivity.this, url);
                 return true;
             }
             if (HostedLinks.page(url)) return false;
             if (tap) {
                 URI uri = HostedLinks.https(url);
                 if (uri != null && !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) external(uri);
-                else if (url.endsWith(".download") || url.startsWith("blob:")) browser();
+                else if (url.endsWith(".download") || url.startsWith("blob:")) download();
             }
             return true;
         }
@@ -237,7 +285,10 @@ public final class HostedActivity extends Activity {
         }
 
         @Override public void onPageFinished(WebView view, String url) {
-            if (web == view) badge.refresh();
+            if (web == view && HostedLinks.page(url) && !HostedLinks.handoff(url)) {
+                NativeAppearance.read(web);
+                badge.refresh();
+            }
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
@@ -286,7 +337,8 @@ public final class HostedActivity extends Activity {
             pending = callback;
             multiple = many;
             picking = true;
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .setType(DocumentSelection.mimeType(params.getAcceptTypes()))
                     .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
             try {
@@ -338,7 +390,8 @@ public final class HostedActivity extends Activity {
 
     private boolean readable(Uri uri) {
         return "content".equals(uri.getScheme()) && uri.getAuthority() != null
-                && !uri.getAuthority().equals(getPackageName()) && DocumentsContract.isDocumentUri(this, uri)
+                && !uri.getAuthority().equals(getPackageName()) && !uri.getAuthority().equals(getPackageName() + ".updates")
+                && DocumentsContract.isDocumentUri(this, uri)
                 && checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     == PackageManager.PERMISSION_GRANTED;
     }
@@ -357,6 +410,7 @@ public final class HostedActivity extends Activity {
     @Override protected void onPause() {
         if (badge != null) badge.pause();
         if (web != null) {
+            NativeAppearance.read(web);
             web.onPause();
             CookieManager.getInstance().flush();
         }
@@ -365,6 +419,7 @@ public final class HostedActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        NativeAppearance.apply(this);
         if (web != null) {
             web.onResume();
             badge.resume();

@@ -7,6 +7,15 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class DocumentSelectionTest {
+    @Test public void imageInputsFilterThePickerButMixedPacksKeepAllFiles() {
+        assertEquals("image/*", DocumentSelection.mimeType(new String[]{"image/*"}));
+        assertEquals("image/*", DocumentSelection.mimeType(new String[]{"image/png, image/jpeg", ".WEBP"}));
+        assertEquals("*/*", DocumentSelection.mimeType(new String[]{"image/png", "application/zip"}));
+        assertEquals("*/*", DocumentSelection.mimeType(new String[]{""}));
+        assertEquals("*/*", DocumentSelection.mimeType(new String[0]));
+        assertEquals("*/*", DocumentSelection.mimeType(null));
+    }
+
     @Test public void singleAndMultiRespectTheInputAndPickerOrder() {
         // Oracle: single-select never exposes a second document. In a
         // multi-select the first occurrence of each returned URI wins.
