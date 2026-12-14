@@ -285,10 +285,15 @@ fn publish_live_backends(
     publish_pages: impl FnOnce() -> Result<bool>,
     sync_r2: impl FnOnce() -> Result<Vec<String>>,
 ) -> Result<(bool, Vec<String>)> {
-    // Keep the current order while the regression oracle is introduced; the
-    // test requires the source push to precede the public mirror writes.
-    let uploaded = sync_r2()?;
     let repository_changed = publish_pages()?;
+    // Pages is the durable source; never update the R2 mirror unless its
+    // source tree is already current. If the mirror fails, the source commit
+    // remains valid and a retry safely replays the complete tree.
+    let uploaded = sync_r2().map_err(|error| {
+        crate::error::CertError::engine(format!(
+            "R2 mirror synchronization failed after the Pages source is current; retry publish apply: {error}"
+        ))
+    })?;
     Ok((repository_changed, uploaded))
 }
 
