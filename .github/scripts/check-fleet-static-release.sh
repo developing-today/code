@@ -48,7 +48,7 @@ if [[ $# -eq 1 ]]; then
 else
   script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
   if [[ -z $script_path ]]; then
-    echo "check-fleet-static-release: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    printf 'check-fleet-static-release: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
     exit 2
   fi
   ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
@@ -60,7 +60,7 @@ KEEPER="$ROOT/scripts/muse/fleet-binary-keeper.sh"
 PUBLISHER="$ROOT/scripts/muse/publish-fleet.sh"
 
 if [ ! -d "$ROOT" ]; then
-  echo "check-fleet-static-release: ROOT is not a directory: $ROOT" >&2
+  printf 'check-fleet-static-release: ROOT is not a directory: %q\n' "$ROOT" >&2
   exit 2
 fi
 
