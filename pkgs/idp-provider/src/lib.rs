@@ -114,6 +114,7 @@ pub mod pg_migration_lint;
 pub mod pg_replication_slots_lint;pub mod pg_stat_wal_lint;
 
 pub mod prepared_xacts;
+pub mod postgres_fdw_lint;
 pub mod prom_lint;
 pub mod proto_lint;
 pub mod pushgateway;
