@@ -50,6 +50,8 @@ export const routes = [
   ["cistern-keep", "dxsxaxwzxdxzxsxzxaxzxwxzxdxzxsxzxaxzzzzz", "survived", {night:12, rain:48, spilled:0, drawn:60}],
   ["switchback", "w"+bends.repeat(2), "finished", {stars:15, row:64}],
   ["faultline", "d".repeat(12)+"ssss"+"a".repeat(11)+"ssssawwwwwwww", "rescued", {saved:3, turns:40}],
+  // P2 starts behind, earns heat twice, passes on the first turn, then coasts home.
+  ["slipstream-sleds", "ak".repeat(3)+"al"+"aj".repeat(7), "P2", {round:11, distance_p1:11, distance_p2:12}],
   ["lantern-karts", "wi"+".".repeat(45), "draw", {a:72, b:72}],
   ["drift-salvage", "d........x.s....x.a........x.w....x.", "docked", {cargo:4, fuel:16}],
   ["emberhold", "xxdddxxfbwxaaaxxsxaaxxfbfbawawdwpp", "survived", {day:24}],
