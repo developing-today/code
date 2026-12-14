@@ -54,12 +54,35 @@ pub struct WorldBlobAccessDenied;
 /// Returns the same refusal for missing/foreign caller, unassigned partition,
 /// unknown world, failed actor, or invalid/revoked/insufficient capability.
 pub async fn resolve_world_blob_authorization(
-    _hub: &WorldHub,
-    _caller: Option<&VerifiedWorldCaller>,
-    _name: &str,
-    _capability: JoinCapability,
+    hub: &WorldHub,
+    caller: Option<&VerifiedWorldCaller>,
+    name: &str,
+    capability: JoinCapability,
 ) -> Result<WorldBlobAuthorization, WorldBlobAccessDenied> {
-    Err(WorldBlobAccessDenied)
+    let caller = caller.ok_or(WorldBlobAccessDenied)?;
+    // Legacy hubs deliberately admit every partition in their other APIs.
+    // Blob admission must require an explicitly configured partition instead.
+    if hub.partition().is_none()
+        || !hub.admits_caller_jurisdiction(Some(caller.jurisdiction.as_str()))
+    {
+        return Err(WorldBlobAccessDenied);
+    }
+    let lease = hub
+        .lease(Some(name), None)
+        .await
+        .map_err(|_| WorldBlobAccessDenied)?;
+    let world = lease.service().world();
+    let participant_id = world
+        .participant_id(capability)
+        .await
+        .map_err(|_| WorldBlobAccessDenied)?;
+    Ok(WorldBlobAuthorization {
+        world_id: world.world_id().to_owned(),
+        // The exact configured partition match above makes this server-owned,
+        // not a routing hint. Never substitute the caller's binding identity.
+        jurisdiction: caller.jurisdiction,
+        participant_id,
+    })
 }
 
 #[cfg(test)]
