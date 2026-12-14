@@ -109,7 +109,8 @@ pub mod owner_ref_lint;pub mod otel_filter_lint;
 
 pub mod passkeys;
 pub mod paxos_faults;
-pub mod pg_migration_lint;pub mod pg_stat_wal_lint;
+pub mod pg_migration_lint;
+pub mod pg_replication_slots_lint;pub mod pg_stat_wal_lint;
 
 pub mod prepared_xacts;
 pub mod prom_lint;
