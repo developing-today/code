@@ -137,6 +137,47 @@ class HomeManagerApplyTests(unittest.TestCase):
                 run.assert_not_called()
                 self.assertFalse(directory.exists())
 
+    def test_scope_mismatch_precedes_ledger_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp) / "overrides"
+            record = valid_record()
+            record["host"] = "other-host"
+            with (
+                patch.object(ledger, "load_ledger") as load,
+                patch.object(ledger, "append_record") as publish,
+                patch.object(ledger.shutil, "which", return_value="/bin/home-manager"),
+                patch.object(ledger.subprocess, "run") as run,
+            ):
+                with self.assertRaisesRegex(ledger.LedgerError, "local.*scope"):
+                    ledger.apply_with_home_manager(directory, record, ["switch"])
+            load.assert_not_called()
+            publish.assert_not_called()
+            run.assert_not_called()
+
+    def test_identity_lookup_failures_fail_closed_before_side_effects(self):
+        for failure in (OSError("uname unavailable"), KeyError(4242)):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                directory = pathlib.Path(tmp) / "overrides"
+                with (
+                    patch.object(os, "uname", side_effect=failure)
+                    if isinstance(failure, OSError)
+                    else patch.object(
+                        os, "uname", return_value=SimpleNamespace(nodename="amd-6")
+                    ),
+                    patch.object(pwd, "getpwuid", side_effect=failure),
+                    patch.object(ledger, "append_record") as publish,
+                    patch.object(ledger.subprocess, "run") as run,
+                ):
+                    with self.assertRaisesRegex(
+                        ledger.LedgerError, "trusted local scope"
+                    ):
+                        ledger.apply_with_home_manager(
+                            directory, valid_record(), ["switch"]
+                        )
+                publish.assert_not_called()
+                run.assert_not_called()
+                self.assertFalse(directory.exists())
+
     def test_cli_wrong_scope_cannot_run_home_manager(self):
         """Oracle: CLI exits 1 before publication or even mocked HM execution."""
         for field, value in (("host", "other-host"), ("user", "other-user")):

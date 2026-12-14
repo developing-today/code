@@ -58,6 +58,7 @@ import grp
 import json
 import os
 import pathlib
+import pwd
 import re
 import shutil
 import stat
@@ -364,6 +365,14 @@ def apply_with_home_manager(
         )
 
 
+def _trusted_local_scope() -> tuple[str, str]:
+    """Return host and account identity from kernel/passwd state, not environment."""
+    try:
+        return os.uname().nodename, pwd.getpwuid(os.geteuid()).pw_name
+    except (KeyError, OSError) as exc:
+        raise LedgerError(f"cannot determine trusted local scope: {exc}") from exc
+
+
 def _apply_with_home_manager_locked(
     ledger_dir: pathlib.Path,
     record: object,
@@ -383,6 +392,12 @@ def _apply_with_home_manager_locked(
     if record.get("status", "open") != "open":
         raise LedgerError(
             "apply requires an open record; closed overrides cannot protect activation"
+        )
+    local_host, local_user = _trusted_local_scope()
+    if record["host"] != local_host or record["user"] != local_user:
+        raise LedgerError(
+            f"apply record scope {record['host']}/{record['user']} does not match "
+            f"local scope {local_host}/{local_user}"
         )
     if ledger_dir.exists():
         load_ledger(ledger_dir)
