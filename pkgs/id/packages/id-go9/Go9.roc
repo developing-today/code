@@ -52,6 +52,46 @@ Go9 := {}.{
     start : State
     start = { board: List.repeat(0, 81), previous: [], status: Status.ToMove(Player.Black), consecutive_passes: 0, ply: 0 }
 
+    HandicapFailure := [WrongCount, OutOfBounds, Duplicate].{}
+    HandicapReplayFailure := [InvalidSetup(HandicapFailure), RefusedTurn(Rejection)].{}
+
+    ## Place two to nine caller-selected Black stones before the first turn.
+    ## Setup is not a move, cannot contain duplicates, and leaves White to
+    ## play. This does not choose standard handicap points or change komi.
+    start_with_handicap : List(Position) -> Try(State, HandicapFailure)
+    start_with_handicap = |points| {
+        size = List.len(points)
+        if size < 2 or size > 9 { Err(HandicapFailure.WrongCount) }
+        else {
+            validated = List.fold_until(points, Ok([]), |progress, point| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(indices) => {
+                    if point.x >= 9 or point.y >= 9 { Break(Err(HandicapFailure.OutOfBounds)) }
+                    else {
+                        index = index_of(point)
+                        if listed(indices, index) { Break(Err(HandicapFailure.Duplicate)) }
+                        else { Continue(Ok(List.append(indices, index))) }
+                    }
+                }
+            })
+            match validated {
+                Err(reason) => Err(reason)
+                Ok(indices) => Ok({ ..start, board: paint(start.board, indices, 1), status: Status.ToMove(Player.White) })
+            }
+        }
+    }
+
+    ## Replay against explicit setup coordinates. The first played move still
+    ## has ordinal 1; setup stones are not part of the turn tape.
+    replay_with_handicap : List(Position), List(Action) -> Try(State, HandicapReplayFailure)
+    replay_with_handicap = |points, actions| match start_with_handicap(points) {
+        Err(reason) => Err(HandicapReplayFailure.InvalidSetup(reason))
+        Ok(initial) => match replay_from(initial, actions, 0) {
+            Err(rejected) => Err(HandicapReplayFailure.RefusedTurn(rejected))
+            Ok(finished) => Ok(finished)
+        }
+    }
+
     tile : State, Position -> Try(Tile, Failure)
     tile = |state, at| {
         if at.x >= 9 or at.y >= 9 { Err(Failure.OutOfBounds) }
@@ -129,6 +169,40 @@ Go9 := {}.{
         }
     }
 
+    ## A second local-play policy: prefer avoiding self-atari (one liberty)
+    ## when possible, then prefer captures, center proximity, and row-major
+    ## order. This is one-move advice, not life-and-death analysis.
+    suggest_safer_action : State -> Try(Action, Failure)
+    suggest_safer_action = |state| match state.status {
+        Status.ScoringReady => Err(Failure.Finished)
+        Status.ToMove(player) => {
+            selected = List.fold_with_index(state.board, Err(NoPlacement), |best, stone, index|
+                if index >= 81 or stone != 0 { best }
+                else match placing(state, player, index) {
+                    Err(_) => best
+                    Ok(move) => {
+                        point = { x: index % 9, y: index / 9 }
+                        safer = has_two_liberties(move.state.board, code(player), index)
+                        candidate = { point, safer, captures: move.captured }
+                        match best {
+                            Err(NoPlacement) => Ok(candidate)
+                            Ok(chosen) =>
+                                if (safer and !chosen.safer) or
+                                    (safer == chosen.safer and (candidate.captures > chosen.captures or
+                                        (candidate.captures == chosen.captures and center_gap(point) < center_gap(chosen.point)))) {
+                                    Ok(candidate)
+                                } else { best }
+                        }
+                    }
+                }
+            )
+            match selected {
+                Err(NoPlacement) => Ok(Action.Pass(player))
+                Ok(chosen) => Ok(Action.Place({ player, at: chosen.point }))
+            }
+        }
+    }
+
     center_gap : Position -> U64
     center_gap = |point| {
         dx = if point.x < 4 { 4 - point.x } else { point.x - 4 }
@@ -169,6 +243,18 @@ neighbors = |position| {
     above = if position < 9 { [] } else { [position - 9] }
     below = if position >= 72 { [] } else { [position + 9] }
     List.concat(List.concat(left, right), List.concat(above, below))
+}
+
+has_two_liberties : List(U64), U64, U64 -> Bool
+has_two_liberties = |board, color, origin| {
+    connected = group(board, color, origin)
+    found = List.fold_until(connected.stones, [], |known, stone| {
+        around = List.fold(neighbors(stone), known, |acc, point|
+            if cell(board, point) == 0 and !listed(acc, point) { List.append(acc, point) } else { acc }
+        )
+        if List.len(around) >= 2 { Break(around) } else { Continue(around) }
+    })
+    List.len(found) >= 2
 }
 
 paint : List(U64), List(U64), U64 -> List(U64)
@@ -366,7 +452,7 @@ expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.
 }
 
 
-# Resolve every anchor against the same unchanged final board. Two anchors
+# Resolve every anchor against the same unchanged finished board. Two anchors
 # on one group are an error rather than silently counting a group twice.
 adjudicate : List(U64), List(Go9.Position) -> Try(List(U64), Go9.ScoreFailure)
 adjudicate = |board, anchors| List.fold(anchors, Ok([]), |result, anchor| match result {
@@ -633,6 +719,70 @@ expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.
     Err(_) => Bool.False
     Ok(auto_finished) => match Go9.suggest_action(auto_finished) {
         Err(Go9.Failure.Finished) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match Go9.suggest_safer_action(Go9.start) {
+    Ok(Go9.Action.Place(move)) => move.at.x == 4 and move.at.y == 4
+    _ => Bool.False
+}
+
+expect {
+    surrounded = fixture([], [31, 39, 41])
+    match (Go9.suggest_action(surrounded), Go9.suggest_safer_action(surrounded)) {
+        (Ok(Go9.Action.Place(greedy)), Ok(Go9.Action.Place(safer))) => {
+            applied = match Go9.apply(surrounded, Go9.Action.Place(safer)) {
+                Ok(entry) => entry.state.ply == surrounded.ply + 1
+                Err(_) => Bool.False
+            }
+            greedy.at.x == 4 and greedy.at.y == 4 and safer.at.x == 4 and safer.at.y == 5 and applied
+        }
+        _ => Bool.False
+    }
+}
+
+expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
+    Err(_) => Bool.False
+    Ok(done) => match Go9.suggest_safer_action(done) {
+        Err(Go9.Failure.Finished) => Bool.True
+        _ => Bool.False
+    }
+}
+
+small_handicap : List(Go9.Position)
+small_handicap = [{ x: 2, y: 2 }, { x: 6, y: 6 }]
+
+expect match Go9.start_with_handicap(small_handicap) {
+    Err(_) => Bool.False
+    Ok(initial) => match (initial.status, Go9.tile(initial, { x: 2, y: 2 }), Go9.tile(initial, { x: 6, y: 6 })) {
+        (Go9.Status.ToMove(Go9.Player.White), Ok(Go9.Tile.BlackStone), Ok(Go9.Tile.BlackStone)) =>
+            initial.ply == 0 and initial.consecutive_passes == 0 and List.is_empty(initial.previous)
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Go9.start_with_handicap([{ x: 2, y: 2 }]),
+    Go9.start_with_handicap([{ x: 2, y: 2 }, { x: 2, y: 2 }]),
+    Go9.start_with_handicap([{ x: 2, y: 2 }, { x: 9, y: 0 }]),
+) {
+    (Err(Go9.HandicapFailure.WrongCount), Err(Go9.HandicapFailure.Duplicate), Err(Go9.HandicapFailure.OutOfBounds)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Go9.replay_with_handicap(small_handicap, [Go9.Action.Pass(Go9.Player.Black)]) {
+    Err(Go9.HandicapReplayFailure.RefusedTurn(turn)) => match turn.reason {
+        Go9.Failure.WrongPlayer => turn.ordinal == 1
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Go9.replay_with_handicap(small_handicap, [place(Go9.Player.White, 4, 4), Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
+    Err(_) => Bool.False
+    Ok(finished) => match (finished.status, Go9.tile(finished, { x: 4, y: 4 }), Go9.tile(finished, { x: 6, y: 6 })) {
+        (Go9.Status.ScoringReady, Ok(Go9.Tile.WhiteStone), Ok(Go9.Tile.BlackStone)) => finished.ply == 3
         _ => Bool.False
     }
 }

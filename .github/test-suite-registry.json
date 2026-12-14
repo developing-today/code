@@ -627,6 +627,25 @@
       "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986)."
     },
     {
+      "id": "id.roc.slipstream-sleds",
+      "paths": [
+        "pkgs/id/apps/slipstream-sleds/game/Game.roc",
+        "pkgs/id/apps/slipstream-sleds/program/main.roc",
+        "pkgs/id/apps/slipstream-sleds/web/main.roc",
+        "pkgs/id/apps/slipstream-sleds/stdio/main.roc"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/slipstream-sleds/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "game / Slipstream Sleds game tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23599],
+      "notes": "Inline Roc expects name the simultaneous-input oracle, straight drafting, turn boost overtake, finish tie/reset, replay and bounded snapshot behavior. The game job also builds program, web and stdio hosts."
+    },
+    {
       "id": "id.roc.examples",
       "paths": [
         "pkgs/id/examples/lounge/**",
@@ -1055,7 +1074,7 @@
       "invocation": "bash .github/scripts/id-bench-compare.test.sh",
       "venue": {
         "workflow": ".github/workflows/id-bench.yml",
-        "job_step": "Test the compare script",
+        "job_step": "Test benchmark reporting scripts",
         "state": "active",
         "dispatchable": true
       },
@@ -1063,6 +1082,20 @@
       "phase3_issue": 6187,
       "related_issues": [1619, 17876],
       "notes": "Truthed by #17876: the id-bench workflow is active (Actions API, 2026-11-30) and its scheduled runs on main conclude success (run 46503580383, 2026-11-30T20:12:27Z; also 46282830061 on 2026-11-29), while this entry still read uncovered-in-fact / disabled_manually from the 2026-11-05 audit. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.bench.pipeline-failure",
+      "paths": [".github/scripts/id-bench-pipeline.test.sh"],
+      "invocation": "bash .github/scripts/id-bench-pipeline.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-bench.yml",
+        "job_step": "Test benchmark reporting scripts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25515],
+      "notes": "Runs a failing benchmark command through the workflow's explicit bash pipeline with a successful tee, then verifies the failed-run warning path is selected."
     },
     {
       "id": "id.planted-bug.preflight",

@@ -33,6 +33,12 @@ doc) → Google Drive filing. The repair filter sits in the Turso export path
 Shipped and operating nightly. Designed 2026-10-25; first recorded failure
 2026-10-27, fixed in place; clean full-house run 2026-10-28.
 
+The nightly set also archives `fleet-platform` from the active D1 Gateway
+binding. Its same-named Turso database is a stale pre-cutover copy and is kept
+in the separate Turso archive stream for lineage. `fleet-mirror` remains on
+Turso and stays in that stream. The D1 Gateway export rebuilds and integrity
+checks the SQLite snapshot before filing it under `db-backups/d1/`.
+
 ## Next steps
 
 - Immediate: none recorded.

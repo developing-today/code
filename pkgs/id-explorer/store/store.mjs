@@ -1,3 +1,5 @@
+import { installIDLinks } from "../community/id-open.mjs";
+import { inspectPerson, personBadge } from "../community/people.mjs";
 import { presenceClient } from "../community/presence.mjs";
 import { retryAfter, watchReads } from "../community/refresh.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
@@ -612,7 +614,7 @@ function discussion(room) {
         const post = link(headline.slice(0,140),player("phpbb",{thread:item.id}));
         post.dir = "auto";
         const row = el("div");
-        row.append(post,el("small",short(item.actor)));
+        row.append(post,document.body.hasAttribute("data-people") ? personBadge(item.actor,data.actor.guest?null:data.actor.id) : el("small",short(item.actor)));
         list.append(row);
       }
       if (!items.length) list.textContent = "No topics yet. Open Forums to start one.";
@@ -1207,6 +1209,8 @@ async function ping(target) {
 setInterval(()=>{ if (session) ping(session); },30000);
 
 async function start() {
+  // Keep the transport fragment before browse() selects a catalog listing.
+  const incomingID = location.hash;
   const params = new URLSearchParams(location.search);
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
   libraryState();
@@ -1249,6 +1253,15 @@ async function start() {
   $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
   if (accounts) {
     $(".home").hidden = true;
+    if (document.body.hasAttribute("data-people") && !hasOverride(params)) {
+      const owner=data.actor.guest ? null : data.actor.id;
+      const strip=el("div",null,"id-account-strip");
+      strip.id="active-profile";
+      if (owner) strip.append(el("small","Signed in"),personBadge(owner,owner));
+      else strip.append(el("small","Signed out · device saves stay separate"));
+      strip.append(button(owner?"Edit profile":"Names & colors",()=>inspectPerson(owner,owner),"profile-settings"));
+      $("main").prepend(strip);
+    }
     $("#manage-ids").hidden = !!data.actor.guest;
     $("#manage-ids").onclick = ()=>manageIDs(data.actor.id);
     $("#account").hidden = false;
@@ -1276,8 +1289,30 @@ async function start() {
     swap.href = community ? "./" : "?community=1";
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
-  $("#search").oninput = $("#platform").onchange = ()=>browse();
+  const showID = installIDLinks({
+    listings:entries, actor:()=>data.actor,
+    people:document.body.hasAttribute("data-people") && !hasOverride(params),
+    chooseListing(item) {
+      if (!entries().includes(item)) return;
+      tab = "all";
+      publisher = "";
+      $("#search").value = $("#platform").value = "";
+      browse(item.id);
+      if (item.namespace === "id" && item.launch && item.shards === 1 && selected() === item)
+        launch(item,1).catch(report);
+      else $("#detail").scrollIntoView({block:"start"});
+    },
+  });
+  $("#platform").onchange = ()=>browse();
+  $("#search").oninput = event=>{
+    if (!/^id:/i.test(event.target.value.trim())) browse();
+  };
   $("#search").onkeydown = event=>{
+    if (event.key === "Enter" && !event.isComposing && /^id:/i.test(event.target.value.trim())) {
+      event.preventDefault();
+      showID.open(event.target.value.trim());
+      return;
+    }
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !visible.length) return;
     if (event.key === "ArrowDown" || event.key === "Enter") {
       event.preventDefault();
@@ -1326,6 +1361,9 @@ async function start() {
       accountDialog({androidApproval:params.get("android")});
     }
     else approveAndroid(params.get("android"),data.actor.id);
+  } else if (accounts && params.get("profile")==="1" && document.body.hasAttribute("data-people")) {
+    const owner=data.actor.guest ? null : data.actor.id;
+    inspectPerson(owner,owner);
   } else if (accounts && params.get("account")==="1") {
     const app=/IDLaunchpadAndroid\//.test(navigator.userAgent);
     if (app && params.get("pair")==="1") accountDialog({browser:true,switchFrom:data.actor.guest ? undefined : data.actor.id});
@@ -1341,6 +1379,7 @@ async function start() {
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
   }
+  if (!document.querySelector("dialog[open]")) showID.fragment(incomingID);
   // Refresh counters in place. Discard reads overtaken by a user action.
   let resume = false, readError;
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) resume = true; });

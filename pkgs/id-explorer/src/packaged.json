@@ -110,6 +110,26 @@
     "surface": "semantic"
   },
   {
+    "id": "bookmarks",
+    "title": "Bookmarks",
+    "version": "0.1.0",
+    "description": "Archiving web-clipper bookmarks: save links with titles, tags and notes, clip the page text so it outlives the page, search everything, and import or export the Netscape bookmark file every browser reads.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "brass-darts",
     "title": "Brass Darts",
     "version": "0.1.0",
@@ -1878,6 +1898,16 @@
     "permissions": [],
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "semantic"
+  },
+  {
+    "id": "slipstream-sleds",
+    "title": "Slipstream Sleds",
+    "version": "0.1.0",
+    "description": "A two-rider drafting race with simultaneous turns and contact-free overtakes.",
+    "service": false,
+    "permissions": [],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "screen"
   },
   {
     "id": "space-invaders",

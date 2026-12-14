@@ -121,7 +121,7 @@ function makeStick(pad,keys) {
   return {stick,knob};
 }
 
-export function installArcade({id,pad,surface,encode,send,begin,active}) {
+export function installArcade({id,pad,surface,encode,send,begin,active,response}) {
   const repeat=arcade.get(id);
   if (!repeat) return;
   const doc=pad.ownerDocument, win=doc.defaultView;
@@ -219,7 +219,11 @@ export function installArcade({id,pad,surface,encode,send,begin,active}) {
       const dx=e.clientX-rect.left-rect.width/2, dy=e.clientY-rect.top-rect.height/2;
       const range=rect.width*0.33, distance=Math.hypot(dx,dy);
       const travel=Math.min(1,distance/range);
-      const scale=Math.max(0,(travel-.12)/.88)/(distance || 1);
+      const normal=Math.max(0,(travel-.12)/.88);
+      const curve=response?.();
+      // Leave dead zone, diagonal normalization and maximum speed identical.
+      const amount=curve==="fine" ? normal*normal : curve==="fast" ? Math.sqrt(normal) : normal;
+      const scale=amount/(distance || 1);
       x=scale*dx;
       y=scale*dy;
       knob.style.transform="translate("+(x*range)+"px,"+(y*range)+"px)";
