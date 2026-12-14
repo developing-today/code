@@ -18,7 +18,7 @@ const actor = id => "u-" + id.toString(16).padStart(64, "0");
 if (isMainThread) {
   if (process.argv.length !== 2) throw new Error("usage: node benches/loomdeep-threaded-neighbors.mjs");
   for (const days of [63, 64, 65]) await runBoundary(days);
-  await runProgressComparison();
+  for (const due of [129, 35 * 24 * 12]) await runProgressComparison(due);
 } else {
   runWorker();
 }
@@ -156,10 +156,11 @@ async function runBoundary(days) {
   }
 }
 
-async function runProgressComparison() {
+async function runProgressComparison(days) {
   // Same world ID, clock and members, but independent stores. Revision
   // tokens may differ; compare visible game state and actual upsert counts.
-  const days = 129;
+  const daysPerPass = 64; // 16,384 hall-days at 256 halls.
+  const passes = Math.ceil(days / daysPerPass);
   const legacy = openWorker(17);
   const compact = openWorker(17);
   try {
@@ -173,7 +174,8 @@ async function runProgressComparison() {
     let compactBytes = 0;
     let finalLegacy;
     let finalCompact;
-    for (const [index, behind] of [65, 1, 0].entries()) {
+    for (let index = 0; index < passes; index++) {
+      const behind = Math.max(0, days - (index + 1) * daysPerPass);
       const [full, reduced] = await Promise.all([
         legacy.call({ op: "play", seat: owners, transport: "fetch" }),
         compact.call({ op: "play", seat: owners, tag: compactTag, progress: true, transport: "fetch" }),
@@ -208,11 +210,11 @@ async function runProgressComparison() {
     assert.deepEqual(legacyOrder.frame, compactOrder.frame);
     assert.equal(compactOrder.frame.me, owners);
     assert.equal(compactOrder.frame.version, finalCompact.version + finalCompact.capacity);
-    assert.equal(legacyOrder.writes, owners + 4);
+    assert.equal(legacyOrder.writes, owners + passes + 1);
     assert.equal(compactOrder.writes, legacyOrder.writes);
     console.log("THREADED_PROGRESS_BYTES_OK", JSON.stringify({
       days, owners, transport: "fetch", legacyBytes, compactBytes, savedBytes: legacyBytes - compactBytes,
-      progressPasses: 2, fullPassesWithoutProgress: 3, equalFinalView: true,
+      progressPasses: passes - 1, fullPassesWithoutProgress: passes, equalFinalView: true,
       acceptedSeat: compactOrder.frame.me, writesAfterSetup: compactOrder.writes - owners,
     }));
   } finally {
