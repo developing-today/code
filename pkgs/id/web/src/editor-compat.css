@@ -265,6 +265,13 @@ img.ProseMirror-separator {
   /* No visible focus ring */
 }
 
+/* Native-caret editor preference (#26267): the base .ProseMirror rule
+   keeps caret-color transparent for the app-drawn cursor; the settings
+   panel's Cursor = Native caret preference adds this class instead. */
+.ProseMirror.id-editor-native-caret {
+  caret-color: auto;
+}
+
 .ProseMirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;
