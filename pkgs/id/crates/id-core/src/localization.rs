@@ -251,7 +251,11 @@ impl MessageCatalog {
             base_locale,
             base_resource,
             overlay_policy: Arc::new(OverlayPolicy {
-                app_release, format_version, translatable_ids, protected_ids, variables_by_id,
+                app_release,
+                format_version,
+                translatable_ids,
+                protected_ids,
+                variables_by_id,
             }),
         })
     }
@@ -290,7 +294,8 @@ impl MessageCatalog {
                     message_id.clone(),
                 ));
             }
-            let allowed = self.overlay_policy
+            let allowed = self
+                .overlay_policy
                 .variables_by_id
                 .get(message_id)
                 .ok_or_else(|| LocalizationError::UnknownMessage(message_id.clone()))?;
@@ -339,12 +344,8 @@ impl MessageCatalog {
         });
         if let Some(overlay) = overlay_matches {
             if overlay.message_ids.contains(message_id) {
-                let text = format_message(
-                    &overlay.resource,
-                    &overlay.locale,
-                    message_id,
-                    arguments,
-                )?;
+                let text =
+                    format_message(&overlay.resource, &overlay.locale, message_id, arguments)?;
                 return Ok(ResolvedMessage {
                     message_id: message_id.to_owned(),
                     requested_locale: requested_locale.to_owned(),
@@ -360,7 +361,12 @@ impl MessageCatalog {
                     text,
                 });
             }
-            let text = format_message(&self.base_resource, &self.base_locale, message_id, arguments)?;
+            let text = format_message(
+                &self.base_resource,
+                &self.base_locale,
+                message_id,
+                arguments,
+            )?;
             return Ok(ResolvedMessage {
                 message_id: message_id.to_owned(),
                 requested_locale: requested_locale.to_owned(),
@@ -375,7 +381,12 @@ impl MessageCatalog {
         } else {
             ResolutionStatus::UnsupportedLocaleFallback
         };
-        let text = format_message(&self.base_resource, &self.base_locale, message_id, arguments)?;
+        let text = format_message(
+            &self.base_resource,
+            &self.base_locale,
+            message_id,
+            arguments,
+        )?;
         Ok(ResolvedMessage {
             message_id: message_id.to_owned(),
             requested_locale: requested_locale.to_owned(),
@@ -387,7 +398,8 @@ impl MessageCatalog {
     }
 
     fn overlay_for_catalog<'a>(
-        &self, overlay: &'a ValidatedOverlay,
+        &self,
+        overlay: &'a ValidatedOverlay,
     ) -> Result<Cow<'a, ValidatedOverlay>, LocalizationError> {
         if overlay.app_id != self.app_id {
             return Err(LocalizationError::InvalidOverlay(
@@ -404,7 +416,8 @@ impl MessageCatalog {
                 app_release: overlay.app_release.clone(),
                 format_version: overlay.format_version.clone(),
                 source: overlay.resource.source().to_owned(),
-            }).map(Cow::Owned)
+            })
+            .map(Cow::Owned)
         }
     }
 
@@ -649,8 +662,12 @@ long-label = عنوان عربي طويل { $value }
         assert!(Arc::ptr_eq(&catalog.base_resource, &cloned.base_resource));
         assert!(Arc::ptr_eq(&overlay.resource, &overlay.clone().resource));
         let args = MessageArguments::from([("count".to_owned(), MessageArgument::Number(2))]);
-        let translated = cloned.resolve("ar", Some(&overlay), "item-count", &args).unwrap();
-        let fallback = cloned.resolve("ar", Some(&overlay), "empty-state", &args).unwrap();
+        let translated = cloned
+            .resolve("ar", Some(&overlay), "item-count", &args)
+            .unwrap();
+        let fallback = cloned
+            .resolve("ar", Some(&overlay), "empty-state", &args)
+            .unwrap();
         assert_eq!(translated.text, "عنصران");
         assert_eq!(translated.status, ResolutionStatus::CommunityOverlay);
         assert_eq!(fallback.text, "No items yet");
@@ -675,8 +692,12 @@ long-label = عنوان عربي طويل { $value }
             Cow::Owned(_)
         ));
         let args = MessageArguments::from([("count".to_owned(), MessageArgument::Number(2))]);
-        let reused = original.resolve("ar", Some(&selected), "item-count", &args).unwrap();
-        let revalidated = independent.resolve("ar", Some(&selected), "item-count", &args).unwrap();
+        let reused = original
+            .resolve("ar", Some(&selected), "item-count", &args)
+            .unwrap();
+        let revalidated = independent
+            .resolve("ar", Some(&selected), "item-count", &args)
+            .unwrap();
         assert_eq!(reused.status, ResolutionStatus::CommunityOverlay);
         assert_eq!(reused.text, "عنصران");
         assert_eq!(reused, revalidated);
@@ -733,7 +754,9 @@ long-label = عنوان عربي طويل { $value }
             .unwrap();
         let args = MessageArguments::new();
         let requested = "ZH-HANT-tw";
-        let displayed = catalog.resolve(requested, Some(&overlay), "empty-state", &args).unwrap();
+        let displayed = catalog
+            .resolve(requested, Some(&overlay), "empty-state", &args)
+            .unwrap();
         assert_eq!(displayed.requested_locale, requested);
         assert_eq!(displayed.resolved_locale, "zh-Hant-TW");
         assert_eq!(displayed.status, ResolutionStatus::CommunityOverlay);
@@ -744,7 +767,9 @@ long-label = عنوان عربي طويل { $value }
         ));
 
         for different in ["zh-Hans-TW", "zh-Hant-HK", "zh-Hant", "zh"] {
-            let fallback = catalog.resolve(different, Some(&overlay), "empty-state", &args).unwrap();
+            let fallback = catalog
+                .resolve(different, Some(&overlay), "empty-state", &args)
+                .unwrap();
             assert_eq!(fallback.requested_locale, different);
             assert_eq!(fallback.resolved_locale, "en-US");
             assert_eq!(fallback.status, ResolutionStatus::UnsupportedLocaleFallback);
@@ -910,9 +935,12 @@ long-label = عنوان عربي طويل { $value }
     #[test]
     fn selected_overlay_is_bound_to_its_app_at_the_same_release() {
         let original = catalog();
-        let overlay = original.validate_overlay(arabic_overlay()).expect("valid selection");
+        let overlay = original
+            .validate_overlay(arabic_overlay())
+            .expect("valid selection");
         let arguments = MessageArguments::from([(
-            "name".to_owned(), MessageArgument::Text("Nadia".to_owned()),
+            "name".to_owned(),
+            MessageArgument::Text("Nadia".to_owned()),
         )]);
         let mut other_app = original.clone();
         other_app.app_id = "separate-checklist".to_owned();
@@ -928,7 +956,10 @@ long-label = عنوان عربي طويل { $value }
         let unselected = original
             .resolve("ar", None, "checklist-title", &arguments)
             .expect("packaged fallback if no overlay was selected");
-        assert_eq!(unselected.status, ResolutionStatus::UnsupportedLocaleFallback);
+        assert_eq!(
+            unselected.status,
+            ResolutionStatus::UnsupportedLocaleFallback
+        );
     }
 
     #[test]

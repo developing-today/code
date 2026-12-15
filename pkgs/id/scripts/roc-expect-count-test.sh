@@ -6,7 +6,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
 touch "$work/fixture.roc"
-export PIN="$(cat "$root/nix/roc-version")"
+PIN="$(cat "$root/nix/roc-version")"
+export PIN
 export PATH="$work/bin:$PATH"
 export FIXTURE_OUTPUT="$work/output"
 

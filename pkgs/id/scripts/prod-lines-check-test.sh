@@ -157,11 +157,11 @@ ln -s "$tmp/elsewhere" "$tmp/src/linked"
 check_fail 2500 'symlinked src dir refused' 'symlinked directory src/linked contains .rs files'
 reset_tree
 write_small src
-if PROD_LINES_ROOT= bash "$script" >"$out" 2>&1; then
+if PROD_LINES_ROOT='' bash "$script" >"$out" 2>&1; then
   echo "unexpected success: empty PROD_LINES_ROOT defaulted" >&2; exit 1
 fi
 grep -q 'PROD_LINES_ROOT must not be empty' "$out" || { cat "$out" >&2; exit 1; }
-if PROD_LINES_ROOT="$tmp" PROD_LINES_LIMIT= bash "$script" >"$out" 2>&1; then
+if PROD_LINES_ROOT="$tmp" PROD_LINES_LIMIT='' bash "$script" >"$out" 2>&1; then
   echo "unexpected success: empty PROD_LINES_LIMIT defaulted" >&2; exit 1
 fi
 grep -q 'PROD_LINES_LIMIT must not be empty' "$out" || { cat "$out" >&2; exit 1; }

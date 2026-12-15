@@ -889,7 +889,11 @@ mod tests {
         let still = StillPayload::Png(&png);
         gate.record_answer(PayloadClass::Png, true);
         gate.record_answer(PayloadClass::Rgba, true);
-        assert!(gate.encode_still(id(1), still, Action::Store).unwrap().is_some());
+        assert!(
+            gate.encode_still(id(1), still, Action::Store)
+                .unwrap()
+                .is_some()
+        );
 
         assert!(gate.query(PayloadClass::Png).is_some());
         assert!(gate.accepts(PayloadClass::Rgba));
@@ -899,7 +903,11 @@ mod tests {
 
         assert!(gate.query(PayloadClass::Png).is_some());
         assert!(gate.observe_reply(b"Gi=41;OK"));
-        assert!(gate.encode_still(id(1), still, Action::Store).unwrap().is_some());
+        assert!(
+            gate.encode_still(id(1), still, Action::Store)
+                .unwrap()
+                .is_some()
+        );
         assert!(gate.accepts(PayloadClass::Rgba));
     }
 

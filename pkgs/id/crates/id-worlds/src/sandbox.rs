@@ -2448,9 +2448,15 @@ mod tests {
 
         let mut first = pooled.instantiate(7).unwrap();
         let second = clone.instantiate(9).unwrap();
-        first.memory.write(&mut first.store, 60_000, &[0xa5; 32]).unwrap();
+        first
+            .memory
+            .write(&mut first.store, 60_000, &[0xa5; 32])
+            .unwrap();
         let mut tail = [0xff; 32];
-        second.memory.read(&second.store, 60_000, &mut tail).unwrap();
+        second
+            .memory
+            .read(&second.store, 60_000, &mut tail)
+            .unwrap();
         assert_eq!(tail, [0; 32]);
     }
 
@@ -3432,8 +3438,8 @@ mod tests {
         let documented = abi_documented_signatures();
         assert_eq!(
             documented.len(),
-            14,
-            "ABI.md should document 14 plaza_* exports, parsed: {documented:?}"
+            16,
+            "ABI.md should document 16 plaza_* exports, parsed: {documented:?}"
         );
         for (label, wasm) in CONFORMANCE_MODULES {
             let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();

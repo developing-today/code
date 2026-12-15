@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash release-plan.sh (no arguments). Inputs come from GitHub Actions.
+# shellcheck disable=SC2154 # GITHUB_EVENT_NAME/GITHUB_REF/GITHUB_OUTPUT/GITHUB_REPOSITORY are set by GitHub Actions
 set -euo pipefail
 if (($#)); then echo 'Usage: bash release-plan.sh' >&2; exit 2; fi
 cd "$(dirname "$0")"
