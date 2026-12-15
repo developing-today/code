@@ -246,7 +246,9 @@ mod tests {
         assert!(!membrane.is_live(pane));
         assert!(!membrane.is_live(bridge));
         assert!(membrane.is_live(other));
-        assert_eq!(membrane.check(bridge), Err(MembraneError::Revoked(pane)));
+        // Revocation recorded the whole subtree, so the bridge
+        // handle itself is the first revoked handle its check meets.
+        assert_eq!(membrane.check(bridge), Err(MembraneError::Revoked(bridge)));
     }
 
     #[test]
@@ -266,7 +268,7 @@ mod tests {
         assert!(membrane.revoke(root).unwrap().is_empty());
         assert_eq!(
             membrane.derive(bridge, Boundary::Embed, "world.enter"),
-            Err(MembraneError::Revoked(root))
+            Err(MembraneError::Revoked(bridge))
         );
         assert!(!membrane.is_live(pane));
     }
