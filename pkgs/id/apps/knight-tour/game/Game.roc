@@ -16,7 +16,15 @@ Game := {}.{
     State : Model
 
     program : {
-        init : U64 -> Model,
+        ## Result.with_default does not exist in the pinned Roc nightly;
+## this is the local equivalent.
+with_default : Result(a, *), a -> a
+with_default = |result, fallback| match result {
+    Ok(value) => value
+    Err(_) => fallback
+}
+
+init : U64 -> Model,
         update : Model, U64, Str -> Model,
         view : Model -> Str,
         layout : Model, U64, U64 -> Str,
@@ -72,7 +80,7 @@ is_knight_move = |m, from, to| {
 }
 
 current : Model -> U64
-current = |m| List.last(m.visited) |> Result.with_default(0)
+current = |m| List.last(m.visited) |> with_default(0)
 
 legal_moves : Model -> List(U64)
 legal_moves = |m|
@@ -105,8 +113,8 @@ move_of = |m, text| {
     if List.len(bytes) != 2 {
         999
     } else {
-        r = digit(List.get(bytes, 0) |> Result.with_default(0))
-        c = digit(List.get(bytes, 1) |> Result.with_default(0))
+        r = digit(List.get(bytes, 0) |> with_default(0))
+        c = digit(List.get(bytes, 1) |> with_default(0))
         if r >= m.size or c >= m.size { 999 } else { r * m.size + c }
     }
 }
@@ -180,7 +188,7 @@ play : Model, List(Str) -> Model
 play = |start, moves| List.fold(moves, start, |m, move| update(m, 1, move))
 
 parse_num : Str -> U64
-parse_num = |text| U64.from_str(text) |> Result.with_default(999999)
+parse_num = |text| U64.from_str(text) |> with_default(999999)
 
 ## Split a string of digit pairs into two-character moves.
 chunks : Str -> List(Str)
@@ -195,12 +203,12 @@ chunks = |text| {
 restore : Str -> Model
 restore = |text| {
     parts = Str.split_on(text, ":")
-    if List.len(parts) != 3 or !(List.get(parts, 0) |> Result.with_default("") |> Str.starts_with("K1")) {
+    if List.len(parts) != 3 or !(List.get(parts, 0) |> with_default("") |> Str.starts_with("K1")) {
         init(0)
     } else {
-        size = parse_num(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(List.get(parts, 0) |> Result.with_default("")), 2)))
-        seed = parse_num(List.get(parts, 1) |> Result.with_default(""))
-        moves_text = List.get(parts, 2) |> Result.with_default("")
+        size = parse_num(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(List.get(parts, 0) |> with_default("")), 2)))
+        seed = parse_num(List.get(parts, 1) |> with_default(""))
+        moves_text = List.get(parts, 2) |> with_default("")
         if (size != 5 and size != 6 and size != 8) or seed > 100000 {
             init(0)
         } else {
