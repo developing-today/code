@@ -178,7 +178,12 @@ impl IdempotencyStore {
 
     /// Register the start of a request under `key` in `scope`, or
     /// report why it must not execute (see [`BeginOutcome`]).
-    pub fn begin(&mut self, scope: &str, key: &IdempotencyKey, request_body: &[u8]) -> BeginOutcome {
+    pub fn begin(
+        &mut self,
+        scope: &str,
+        key: &IdempotencyKey,
+        request_body: &[u8],
+    ) -> BeginOutcome {
         let fingerprint = Self::fingerprint(request_body);
         let slot = (scope.to_owned(), key.clone());
         if let Some(entry) = self.entries.get(&slot) {
@@ -250,7 +255,10 @@ mod tests {
     fn first_request_starts_and_its_replay_returns_the_recorded_response() {
         let mut store = IdempotencyStore::new(8);
         let key = key("order-123");
-        assert_eq!(store.begin("POST /v1/orders", &key, b"body"), BeginOutcome::Started);
+        assert_eq!(
+            store.begin("POST /v1/orders", &key, b"body"),
+            BeginOutcome::Started
+        );
         assert!(store.complete("POST /v1/orders", &key, 201, b"created".to_vec()));
         assert_eq!(
             store.begin("POST /v1/orders", &key, b"body"),
@@ -265,7 +273,10 @@ mod tests {
     fn same_key_with_a_different_body_is_a_fingerprint_mismatch() {
         let mut store = IdempotencyStore::new(8);
         let key = key("order-124");
-        assert_eq!(store.begin("POST /v1/orders", &key, b"body-a"), BeginOutcome::Started);
+        assert_eq!(
+            store.begin("POST /v1/orders", &key, b"body-a"),
+            BeginOutcome::Started
+        );
         assert_eq!(
             store.begin("POST /v1/orders", &key, b"body-b"),
             BeginOutcome::FingerprintMismatch
@@ -276,7 +287,10 @@ mod tests {
     fn a_duplicate_of_an_in_progress_request_is_reported_not_started() {
         let mut store = IdempotencyStore::new(8);
         let key = key("order-125");
-        assert_eq!(store.begin("POST /v1/orders", &key, b"body"), BeginOutcome::Started);
+        assert_eq!(
+            store.begin("POST /v1/orders", &key, b"body"),
+            BeginOutcome::Started
+        );
         assert_eq!(
             store.begin("POST /v1/orders", &key, b"body"),
             BeginOutcome::InProgress
@@ -287,9 +301,15 @@ mod tests {
     fn keys_are_scoped_per_route() {
         let mut store = IdempotencyStore::new(8);
         let key = key("shared-key");
-        assert_eq!(store.begin("POST /v1/orders", &key, b"body"), BeginOutcome::Started);
+        assert_eq!(
+            store.begin("POST /v1/orders", &key, b"body"),
+            BeginOutcome::Started
+        );
         // The same key on a different route is a different request.
-        assert_eq!(store.begin("POST /v1/refunds", &key, b"body"), BeginOutcome::Started);
+        assert_eq!(
+            store.begin("POST /v1/refunds", &key, b"body"),
+            BeginOutcome::Started
+        );
     }
 
     #[test]
@@ -302,7 +322,10 @@ mod tests {
         }
         assert_eq!(store.len(), 2);
         // k1 was evicted: its replay starts over instead of replaying.
-        assert_eq!(store.begin("POST /v1/x", &key("k1"), b"b"), BeginOutcome::Started);
+        assert_eq!(
+            store.begin("POST /v1/x", &key("k1"), b"b"),
+            BeginOutcome::Started
+        );
         // k3 survived eviction and still replays.
         assert!(matches!(
             store.begin("POST /v1/x", &key("k3"), b"b"),
@@ -315,7 +338,10 @@ mod tests {
         let mut store = IdempotencyStore::new(8);
         let key = key("order-126");
         assert!(!store.complete("POST /v1/orders", &key, 200, b"ok".to_vec()));
-        assert_eq!(store.begin("POST /v1/orders", &key, b"body"), BeginOutcome::Started);
+        assert_eq!(
+            store.begin("POST /v1/orders", &key, b"body"),
+            BeginOutcome::Started
+        );
         assert!(store.complete("POST /v1/orders", &key, 200, b"ok".to_vec()));
         assert!(!store.complete("POST /v1/orders", &key, 200, b"ok".to_vec()));
     }
@@ -328,8 +354,14 @@ mod tests {
             Err(KeyError::TooLong)
         );
         assert!(IdempotencyKey::parse(&"a".repeat(MAX_KEY_LENGTH)).is_ok());
-        assert_eq!(IdempotencyKey::parse("has space"), Err(KeyError::InvalidCharacter));
-        assert_eq!(IdempotencyKey::parse("unié"), Err(KeyError::InvalidCharacter));
+        assert_eq!(
+            IdempotencyKey::parse("has space"),
+            Err(KeyError::InvalidCharacter)
+        );
+        assert_eq!(
+            IdempotencyKey::parse("unié"),
+            Err(KeyError::InvalidCharacter)
+        );
         assert!(IdempotencyKey::parse("V1StGXR8_Z5jdHi6B-myT").is_ok());
     }
 }
