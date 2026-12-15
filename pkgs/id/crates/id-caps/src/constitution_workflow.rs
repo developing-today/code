@@ -74,7 +74,7 @@ pub struct Appeal {
 }
 
 /// Why an appeal could not be filed or decided.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AppealError {
     /// The charter in force is itself invalid.
     Charter(ConstitutionError),
@@ -249,7 +249,7 @@ pub struct PreApprovalQueue {
 }
 
 /// Why a queue operation was refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueueError {
     /// The charter in force is itself invalid.
     Charter(ConstitutionError),
