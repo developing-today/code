@@ -180,8 +180,8 @@ impl Cid {
         let mut out = [0u8; 32];
         for (i, byte) in out.iter_mut().enumerate() {
             let pair = &hex_part[2 * i..2 * i + 2];
-            *byte = u8::from_str_radix(pair, 16)
-                .map_err(|_| PcapError::InvalidCid(self.0.clone()))?;
+            *byte =
+                u8::from_str_radix(pair, 16).map_err(|_| PcapError::InvalidCid(self.0.clone()))?;
         }
         Ok(out)
     }
@@ -1162,7 +1162,10 @@ mod tests {
         let mut changed = a;
         changed.byte_len += 1;
         let other = compute_input_bundle_cid(&[changed]).unwrap_or_else(|_| cid_of(b"x"));
-        assert_ne!(other, compute_input_bundle_cid(&[slot("a", b"one")]).unwrap_or_else(|_| cid_of(b"x")));
+        assert_ne!(
+            other,
+            compute_input_bundle_cid(&[slot("a", b"one")]).unwrap_or_else(|_| cid_of(b"x"))
+        );
     }
 
     #[test]
@@ -1195,7 +1198,10 @@ mod tests {
         let archive = sample_archive(1);
         let mut bytes = write_archive(&archive).unwrap_or_default();
         bytes.push(0);
-        assert!(matches!(read_archive(&bytes), Err(PcapError::TrailingBytes)));
+        assert!(matches!(
+            read_archive(&bytes),
+            Err(PcapError::TrailingBytes)
+        ));
     }
 
     #[test]
@@ -1239,7 +1245,13 @@ mod tests {
         let mut forged = PCAP_MAGIC.to_vec();
         forged.extend_from_slice(&(manifest_dup.len() as u32).to_le_bytes());
         forged.extend_from_slice(manifest_dup);
-        forged.extend_from_slice(&bytes[PCAP_MAGIC.len() + 4 + canonical_json_bytes(&archive.manifest).unwrap_or_default().len()..]);
+        forged.extend_from_slice(
+            &bytes[PCAP_MAGIC.len()
+                + 4
+                + canonical_json_bytes(&archive.manifest)
+                    .unwrap_or_default()
+                    .len()..],
+        );
         assert!(matches!(
             read_archive(&forged),
             Err(PcapError::MalformedJson(_))
@@ -1250,11 +1262,13 @@ mod tests {
         if let serde_json::Value::Object(map) = &mut record_value {
             map.insert("surprise".to_owned(), serde_json::Value::Bool(true));
         }
-        assert!(parse_canonical::<PhaseRecord>(
-            &canonical_json_bytes(&record_value).unwrap_or_default(),
-            "phase record"
-        )
-        .is_err());
+        assert!(
+            parse_canonical::<PhaseRecord>(
+                &canonical_json_bytes(&record_value).unwrap_or_default(),
+                "phase record"
+            )
+            .is_err()
+        );
     }
 
     #[test]
