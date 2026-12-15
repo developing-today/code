@@ -6,7 +6,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const css = readFileSync(new URL("../player/player.css", import.meta.url), "utf8");
+const css = readFileSync(new URL("../player/player.css", import.meta.url), "utf8").replace(
+  /\/\*[\s\S]*?\*\//g,
+  "",
+);
 
 /** Split a stylesheet into {prelude, body} blocks at one nesting level. */
 function blocks(source) {
