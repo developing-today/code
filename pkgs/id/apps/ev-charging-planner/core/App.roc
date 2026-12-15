@@ -71,7 +71,7 @@ decimal2 = |hundredths| {
 decimal3 : U64 -> Str
 decimal3 = |thousandths| {
     part = thousandths % 1000
-    zero = if part < 100 { "0" } else if part < 10 { "00" } else { "" }
+    zero = if part < 10 { "00" } else if part < 100 { "0" } else { "" }
     "${(thousandths / 1000).to_str()}.${zero}${part.to_str()}"
 }
 
