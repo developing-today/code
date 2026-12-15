@@ -16,7 +16,15 @@ Game := {}.{
     State : Model
 
     program : {
-        init : U64 -> Model,
+        ## Result.with_default does not exist in the pinned Roc nightly;
+## this is the local equivalent.
+with_default : Result(a, *), a -> a
+with_default = |result, fallback| match result {
+    Ok(value) => value
+    Err(_) => fallback
+}
+
+init : U64 -> Model,
         update : Model, U64, Str -> Model,
         view : Model -> Str,
         layout : Model, U64, U64 -> Str,
@@ -52,7 +60,7 @@ deal = |seed| {
     dealt = List.fold(range_list(4), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: seed % 10000, out: "" }, |acc, _i| {
         rng = advance(acc.rng)
         idx = rng % List.len(acc.pool)
-        picked = List.get(acc.pool, idx) |> Result.with_default(0)
+        picked = List.get(acc.pool, idx) |> with_default(0)
         { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
     })
     dealt.out
@@ -81,7 +89,7 @@ score_of = |secret, guess| {
     secret_bytes = Str.to_utf8(secret)
     guess_bytes = Str.to_utf8(guess)
     bulls = List.fold(range_list(4), 0, |n, i|
-        if (List.get(secret_bytes, i) |> Result.with_default(0)) == (List.get(guess_bytes, i) |> Result.with_default(1)) { n + 1 } else { n })
+        if (List.get(secret_bytes, i) |> with_default(0)) == (List.get(guess_bytes, i) |> with_default(1)) { n + 1 } else { n })
     common = List.fold(guess_bytes, 0, |n, b| if List.contains(secret_bytes, b) { n + 1 } else { n })
     { bulls, cows: common - bulls }
 }
@@ -144,15 +152,15 @@ restore = |text| {
     if List.len(parts) != 2 {
         init(0)
     } else {
-        head = List.get(parts, 0) |> Result.with_default("")
-        tail = List.get(parts, 1) |> Result.with_default("")
+        head = List.get(parts, 0) |> with_default("")
+        tail = List.get(parts, 1) |> with_default("")
         guesses = if tail == "" { [] } else { List.drop_first(Str.split_on(tail, "."), 1) }
         base =
             if Str.starts_with(head, "B1c") {
                 code = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(head), 3))
                 if valid_code(code) { { seed: 0, secret: code, guesses: [], phase: "in_progress", custom: Bool.True } } else { init(0) }
             } else if Str.starts_with(head, "B1s") {
-                seed = U64.from_str(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(head), 3))) |> Result.with_default(999999)
+                seed = U64.from_str(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(head), 3))) |> with_default(999999)
                 if seed > 100000 { init(0) } else { init(seed) }
             } else {
                 init(0)
