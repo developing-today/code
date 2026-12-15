@@ -50,11 +50,10 @@ use crate::model::{
     RootCreateRequest, RootRenewRequest, RootRotateRequest, SignerSource,
 };
 use crate::naming::slugify;
-use crate::timeparse::{CalendarDuration, Rfc3339};
+use crate::timeparse::CalendarDuration;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-const TIME_FLAGS: &[&str] = &["not-before", "not-after", "valid-for"];
 const DEFAULT_BASE_DOMAIN: &str = "pki.developing.today";
 
 // ------------------------------------------------------------------ helpers
