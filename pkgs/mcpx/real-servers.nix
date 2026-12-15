@@ -25,10 +25,10 @@
 # the realsoftware test subset (pkgs/mcpx/internal/e2e/real_*_test.go).
 # Tests resolve servers from this directory via MCPX_REAL_SERVERS_DIR
 # (testsupport.RealServer); the nightly workflow builds this derivation
-# and points the variable at it. Not in the subset yet: playwright-mcp —
-# its browser legs belong with the tier-2 container work (#136);
+# and points the variable at it. The separately pinned browser closure
+# stays in real-browser-servers.nix so this general bundle stays small;
 # server-everything joined the subset with #1990 item 7 via its own
-# packaging under pkgs/. Both are recorded on #1990.
+# packaging under pkgs/.
 buildEnv {
   name = "mcpx-real-servers";
   # Only bin/ is linked: mcp-server-filesystem and mcp-server-memory are

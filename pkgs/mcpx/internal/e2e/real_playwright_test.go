@@ -1,4 +1,4 @@
-//go:build realsoftware
+//go:build realsoftware && realbrowser
 
 package e2e_test
 
