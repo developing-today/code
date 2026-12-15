@@ -281,7 +281,7 @@ elif sys.argv[1] == "build":
         self.cli("bundle", "all")
         moved = (self.root / "all").rename(self.root / "moved")
         manifests = sorted(moved.glob("packages/*/tests/package.roc"))
-        self.assertEqual(len(manifests), 7)
+        self.assertEqual(len(manifests), 8)
         for manifest in manifests:
             with self.subTest(package=manifest.parent.parent.name):
                 self.roc(moved, str(manifest.relative_to(moved)))

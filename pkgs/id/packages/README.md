@@ -13,9 +13,10 @@ app's host still owns I/O, time, permissions and durable storage.
 | [id-scene](id-scene/README.md) | Convert pointer coordinates, cull tiles and sample animations on a fixed clock | Viewport, Camera, Grid, StepClock, Animation |
 | [id-sync](id-sync/README.md) | Track remote events, resume streams, replay writes and resolve edits | LogicalClock, Register, Cursor, Outbox, Reconcile, OrderedLog |
 | [id-live](id-live/README.md) | Schedule simulation and snapshot updates, capture short taps, order peer inputs and smooth motion | Frame, Controls, Sequence, Interpolate |
+| [id-sim](id-sim/README.md) | Store a board of up to 64 cells in a deterministic U64 mask | BitBoard |
 | [id-app-kit](id-app-kit/README.md) | Reuse the same commands and results across semantic UI, text and JSON | Commands, Panel |
 
-The first six packages have no external imports. The app kit adds the pure
+The first seven packages have no external imports. The app kit adds the pure
 [roc-world](../examples/roc-world/package.roc) helpers and foundation. Existing
 specialized packages still cover [layout](id-layout/Layout.roc),
 [recurrence](id-calendar-recurrence/package.roc), [QR](id-qr/README.md),
@@ -24,7 +25,7 @@ specialized packages still cover [layout](id-layout/Layout.roc),
 ## Find a function
 
 From `pkgs/id`, use the Python standard-library tool. Search matches package
-names, module names, summaries and public signatures in the seven portable
+names, module names, summaries and public signatures in the eight portable
 packages. Use `--all` to include other ID packages. The CLI marks these
 `source only` and sets `bundled` to false in JSON. Search terms are
 case-insensitive. An empty result returns exit code 1, prints a hint to
@@ -150,7 +151,8 @@ expect History.undo(after).current == "0:01:00"
 ## Verify changes
 
 Use the [pinned compiler](../nix/roc-version) on Fleet. Run
-`roc test packages/id-scene/tests/package.roc` for one package, or
+`roc test packages/id-scene/tests/package.roc` or
+`roc test packages/id-sim/tests/package.roc` for one package, or
 `python3 scripts/test_roc_kit.py` for the catalog, CLI failures, generated app
 and relocated package consumers. The existing `bash scripts/roc-test.sh` includes
 these checks and all fourteen migrated utility cores. After building their web
