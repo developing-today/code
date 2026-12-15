@@ -110,7 +110,9 @@ impl CompactionConfig {
     /// nothing rather than planning badly.
     #[must_use]
     pub fn is_valid(&self) -> bool {
-        self.min_bytes > 0 && self.min_bytes <= self.target_bytes && self.target_bytes <= self.max_bytes
+        self.min_bytes > 0
+            && self.min_bytes <= self.target_bytes
+            && self.target_bytes <= self.max_bytes
     }
 }
 
@@ -264,32 +266,46 @@ pub fn plan(events: &[ColdEvent], config: &CompactionConfig) -> CompactionPlan {
         clean.push(group[0]);
     }
     // BTreeMap iteration already delivered sort-key order.
-    debug_assert!(clean.windows(2).all(|pair| pair[0].sort_key() <= pair[1].sort_key()));
+    debug_assert!(
+        clean
+            .windows(2)
+            .all(|pair| pair[0].sort_key() <= pair[1].sort_key())
+    );
 
     let mut current: Option<SegmentBuilder> = None;
     for event in clean {
-        let boundary = current.as_ref().is_some_and(|segment| {
-            segment.tenant != event.tenant || segment.graph != event.graph
-        });
+        let boundary = current
+            .as_ref()
+            .is_some_and(|segment| segment.tenant != event.tenant || segment.graph != event.graph);
         if boundary {
             if let Some(segment) = current.take() {
-                outcome.segments.push(segment.finish(outcome.segments.len()));
+                outcome
+                    .segments
+                    .push(segment.finish(outcome.segments.len()));
             }
         }
-        let mut segment = current.take().unwrap_or_else(|| SegmentBuilder::new(event, config));
+        let mut segment = current
+            .take()
+            .unwrap_or_else(|| SegmentBuilder::new(event, config));
         if !segment.fits(event, config) {
-            outcome.segments.push(segment.finish(outcome.segments.len()));
+            outcome
+                .segments
+                .push(segment.finish(outcome.segments.len()));
             segment = SegmentBuilder::new(event, config);
         }
         segment.add(event);
         if segment.total_bytes >= config.target_bytes {
-            outcome.segments.push(segment.finish(outcome.segments.len()));
+            outcome
+                .segments
+                .push(segment.finish(outcome.segments.len()));
         } else {
             current = Some(segment);
         }
     }
     if let Some(segment) = current.take() {
-        outcome.segments.push(segment.finish(outcome.segments.len()));
+        outcome
+            .segments
+            .push(segment.finish(outcome.segments.len()));
     }
     outcome
 }
@@ -331,7 +347,8 @@ impl SegmentBuilder {
     /// oversize-single case); a non-empty one refuses what would push
     /// it past the maximum.
     fn fits(&self, event: &ColdEvent, config: &CompactionConfig) -> bool {
-        self.event_count == 0 || self.total_bytes.saturating_add(event.encoded_bytes) <= config.max_bytes
+        self.event_count == 0
+            || self.total_bytes.saturating_add(event.encoded_bytes) <= config.max_bytes
     }
 
     fn add(&mut self, event: &ColdEvent) {
@@ -436,10 +453,18 @@ mod tests {
             .collect();
         let planned = plan(&events, &config());
         for segment in &planned.segments {
-            assert!(segment.total_bytes <= 256 * MIB, "segment {} is {} bytes", segment.index, segment.total_bytes);
+            assert!(
+                segment.total_bytes <= 256 * MIB,
+                "segment {} is {} bytes",
+                segment.index,
+                segment.total_bytes
+            );
             assert!(!segment.oversize);
         }
-        assert_eq!(planned.segments.iter().map(|s| s.event_count).sum::<u64>(), 5);
+        assert_eq!(
+            planned.segments.iter().map(|s| s.event_count).sum::<u64>(),
+            5
+        );
     }
 
     #[test]
@@ -464,7 +489,10 @@ mod tests {
         let planned = plan(&[original.clone(), original, fork], &config());
         assert_eq!(planned.conflicts.len(), 1);
         assert_eq!(planned.conflicts[0].hashes.len(), 2);
-        assert!(planned.segments.is_empty(), "a forked key must not be planned");
+        assert!(
+            planned.segments.is_empty(),
+            "a forked key must not be planned"
+        );
         assert_eq!(planned.duplicates_dropped, 0);
 
         let dup = event("t", "g", "s", 1, 10, 1);
@@ -476,20 +504,41 @@ mod tests {
     #[test]
     fn bloom_filter_has_no_false_negatives() {
         let events: Vec<ColdEvent> = (0..40)
-            .map(|i| event("t", "g", &format!("subject-{i}"), 1, 4, u8::try_from(i).unwrap()))
+            .map(|i| {
+                event(
+                    "t",
+                    "g",
+                    &format!("subject-{i}"),
+                    1,
+                    4,
+                    u8::try_from(i).unwrap(),
+                )
+            })
             .collect();
         let planned = plan(&events, &config());
         assert_eq!(planned.segments.len(), 1);
         let bloom = &planned.segments[0].subjects;
         for i in 0..40 {
-            assert!(bloom.may_contain(&format!("subject-{i}")), "subject-{i} must not be a false negative");
+            assert!(
+                bloom.may_contain(&format!("subject-{i}")),
+                "subject-{i} must not be a false negative"
+            );
         }
     }
 
     #[test]
     fn planning_is_deterministic_under_shuffle() {
         let events: Vec<ColdEvent> = (0..20)
-            .map(|i| event("t", "g", &format!("s-{i:02}"), 1, 10, u8::try_from(i).unwrap()))
+            .map(|i| {
+                event(
+                    "t",
+                    "g",
+                    &format!("s-{i:02}"),
+                    1,
+                    10,
+                    u8::try_from(i).unwrap(),
+                )
+            })
             .collect();
         let mut shuffled = events.clone();
         shuffled.reverse();
