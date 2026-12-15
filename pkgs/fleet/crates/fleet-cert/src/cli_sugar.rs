@@ -1183,6 +1183,13 @@ pub fn renew_any_cmd(args: &[String], json_out: bool) -> Result<i32> {
         CalendarDuration::years(crate::timeparse::ISSUER_DEFAULT_LIFETIME_YEARS);
 
     let (verb, manifest) = match manifest.bundle_type {
+        BundleType::Trust => {
+            return Err(CertError::usage(
+                "renew-any: a trust bundle carries no key material and is \
+                 never renewed — re-export it from its root set instead \
+                 (`fleet cert trust export`)",
+            ));
+        }
         BundleType::RootSet => {
             let set_slug = manifest.slug.clone();
             let (key_dir, _guard) = signer_dir(
