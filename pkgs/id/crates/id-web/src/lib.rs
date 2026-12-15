@@ -56,6 +56,7 @@ mod explore;
 pub mod gallery;
 mod groups;
 mod home;
+pub mod idempotency;
 mod identity;
 mod login_http;
 mod markdown;
