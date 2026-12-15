@@ -583,7 +583,9 @@ pub fn compute_input_bundle_cid(slots: &[InputSlot]) -> Result<Cid, PcapError> {
         put_cid(&mut hasher, &slot.provenance_digest)?;
         match &slot.plaintext_commitment {
             Some(commitment) => put_cid(&mut hasher, commitment)?,
-            None => hasher.update(&[0u8; 32]),
+            None => {
+                hasher.update(&[0u8; 32]);
+            }
         }
     }
     Ok(Cid::from_digest(hasher.finalize().as_bytes()))
