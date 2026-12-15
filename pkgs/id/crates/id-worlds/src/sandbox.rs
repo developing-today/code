@@ -3465,10 +3465,32 @@ mod tests {
                     })
                     .collect()
             };
+            // ABI.md documents the profile getters
+            // (`plaza_compiler_dialect_version` / `plaza_state_codec_version`)
+            // as an optional pair: "legacy modules may omit both profile
+            // getters". The host enforces the same rule (an incomplete pair
+            // is a GuestProfileRefusal), so a module may omit both — but
+            // never exactly one — and any getter that is present must match
+            // the documented signature checked below. Every other documented
+            // export is required. (#13843: all four checked-in conformance
+            // modules omit the pair, as ABI.md permits.)
+            const PROFILE_GETTERS: [&str; 2] = [
+                "plaza_compiler_dialect_version",
+                "plaza_state_codec_version",
+            ];
             for (name, params, results) in &documented {
-                let func = instance
-                    .get_func(&mut store, name)
-                    .unwrap_or_else(|| panic!("{label}: documented export `{name}` is missing"));
+                let Some(func) = instance.get_func(&mut store, name) else {
+                    if PROFILE_GETTERS.contains(&name.as_str()) {
+                        for getter in PROFILE_GETTERS {
+                            assert!(
+                                instance.get_func(&mut store, getter).is_none(),
+                                "{label}: profile getter `{getter}` is present but `{name}` is missing: the documented profile getters are an optional pair, never a single"
+                            );
+                        }
+                        continue;
+                    }
+                    panic!("{label}: documented export `{name}` is missing");
+                };
                 let ty = func.ty(&mut store);
                 assert_eq!(
                     type_names(ty.params().collect()),
