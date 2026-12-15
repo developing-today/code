@@ -39,6 +39,7 @@ pub mod library_attach;
 pub mod library_gate;
 pub mod library_manifest;
 pub mod library_resolution;
+pub mod lock_diff;
 pub mod mcp_attach;
 pub mod mcp_bridge;
 pub mod mcp_gateway;
