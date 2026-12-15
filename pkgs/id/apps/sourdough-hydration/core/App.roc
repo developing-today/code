@@ -120,11 +120,16 @@ lines = |m| {
         []
     } else {
         tenths = hydration_tenths(m)
+        whole = tenths / 10
+        part = tenths % 10
+        flour_g = scaled(m, m.flour)
+        water_g = scaled(m, m.water)
+        starter_g = scaled(m, m.starter)
         [
-            "Total hydration: ${tenths / 10}.${tenths % 10}%",
-            "Scaled flour: ${scaled(m, m.flour).to_str()} g",
-            "Scaled water: ${scaled(m, m.water).to_str()} g",
-            "Scaled starter: ${scaled(m, m.starter).to_str()} g",
+            "Total hydration: ${whole.to_str()}.${part.to_str()}%",
+            "Scaled flour: ${flour_g.to_str()} g",
+            "Scaled water: ${water_g.to_str()} g",
+            "Scaled starter: ${starter_g.to_str()} g",
         ]
     }
 }
