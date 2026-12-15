@@ -23,6 +23,7 @@ import { EditorState, type Plugin, Selection, TextSelection, type Transaction } 
 import { ReplaceStep } from "prosemirror-transform";
 import { EditorView } from "prosemirror-view";
 import { createActiveLinePlugin } from "./active-line";
+import { initEditorChrome } from "./editor-chrome";
 import { createCursorPlugin, type SendCursorFn } from "./cursors";
 import { createGotoLinePlugin } from "./goto-line";
 import { createSyntaxHighlightPlugin } from "./highlight";
@@ -941,6 +942,12 @@ export function initEditor(
       spellcheck: "false",
     },
   });
+
+  // Auto-collapse the page chrome (header/footer) on editor pages
+  // (#26242): collapses after idle, reappears on hover/focus, Alt+H
+  // toggles. No-op when the editor is not rendered inside .editor-page.
+  const page = container.closest(".editor-page");
+  if (page instanceof HTMLElement) initEditorChrome(page);
 
   return { view, schema: editorSchema, clientID, mode };
 }
