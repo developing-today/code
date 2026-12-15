@@ -1,6 +1,6 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `e070727eca7de0ead16d419447ef2b45f7849dd2b7ebbda32e8810deeeae6b10` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `2b0d19f7648fcde8715c6931e9374ea9e08ccb66d8ecae802ad42f0c07264402` (sorted paths and manifest contents).
 
 Tracked app manifests: **156**.
 
@@ -163,4 +163,4 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `vault-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `velvet-twenty-one` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `volt-vault` | `program/` | roc-world, roc-web-wasm, roc-stdio |
-| `yacht` | `program/` | roc-world, roc-web-wasm |
+| `yacht` | `program/` | roc-world, roc-web-wasm, roc-stdio |
