@@ -23,7 +23,8 @@
   "name": "id-explorer",
   "private": true,
   "scripts": {
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.mjs"
   },
   "version": "0.1.0"
 }
