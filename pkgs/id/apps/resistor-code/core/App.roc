@@ -203,9 +203,9 @@ bands = |model, words, count| {
         } else if count == 6 and ppm < 0 {
             fail(model, "The tempco band must be black, brown, red, orange, yellow, blue or violet.")
         } else {
-            milliohms = significand.to_u64() * pow10((mult + 3).to_u64())
+            milliohms = significand.to_u64_wrap() * pow10((mult + 3).to_u64_wrap())
             saved = Str.join_with(words, " ")
-            decoded(model, saved, milliohms, tol.to_u64(), ppm.to_u64())
+            decoded(model, saved, milliohms, tol.to_u64_wrap(), ppm.to_u64_wrap())
         }
     }
 }
@@ -262,9 +262,9 @@ eia96 = |model, words| {
         } else {
             significand = List.get(e96, ((get(0) - 48) * 10 + (get(1) - 48) - 1).to_u64()) ?? 0
             milliohms = if scale >= 0 {
-                significand * pow10((scale + 3).to_u64())
+                significand * pow10((scale + 3).to_u64_wrap())
             } else {
-                significand * pow10((3 + scale).to_u64())
+                significand * pow10((3 + scale).to_u64_wrap())
             }
             decoded(model, "eia96 ${code}", milliohms, 100, 0)
         }
@@ -289,7 +289,7 @@ mult_name : I64 -> Str
 mult_name = |e| match e {
     -2 => "silver"
     -1 => "gold"
-    _ => color_name(e.to_u64())
+    _ => color_name(e.to_u64_wrap())
 }
 
 ## Parse an exact ohms amount (up to 9 whole digits, 3 decimals) to
@@ -326,7 +326,7 @@ encode = |model, words| {
         ## Strip trailing zeros: value = sig x 10^exp, sig in milliohms/10^k.
         stripped = strip(milliohms, 0)
         sig = stripped.0
-        exp = stripped.1.to_i64() - 3
+        exp = stripped.1.to_i64_wrap() - 3
         if sig < 10 or sig > 99 or exp < -2 or exp > 9 {
             fail(model, "${arg(words, 1)} ohms has no exact four-band code; try two significant digits times a power of ten.")
         } else {
