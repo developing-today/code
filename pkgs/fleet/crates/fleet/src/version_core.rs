@@ -1712,8 +1712,16 @@ fn find_redeploy(
 /// ledger entries (R-ATT-2) under the plan's deploy sequence.
 pub fn publish(record: &Record, plan: &DeployPlan) -> Result<Record, Refusal> {
     let mut out = record.clone();
+    // Revalidation reads the record as it stands at publish time,
+    // never the partially built output: this plan's own mints are
+    // not an intervening deploy for its own counters (R-PRE-2's
+    // `intervening` runs up to *this* deploy), and a plan mints at
+    // most one clean tag per unit, so exactly-next is judged
+    // against the same state the planner saw — advanced by any
+    // competing publication in between, which is what refuses.
+    let mut planned_names: Vec<(&str, &str)> = Vec::new();
     for planned in &plan.minted {
-        if let Some(standing) = out.tag_named(&planned.name) {
+        if let Some(standing) = record.tag_named(&planned.name) {
             if standing.commit != planned.commit {
                 return Err(Refusal::TagTakenByDifferentCommit {
                     name: planned.name.clone(),
@@ -1721,10 +1729,22 @@ pub fn publish(record: &Record, plan: &DeployPlan) -> Result<Record, Refusal> {
             }
             continue;
         }
+        if let Some((_, commit)) = planned_names
+            .iter()
+            .find(|(name, _)| *name == planned.name.as_str())
+        {
+            if *commit != planned.commit.as_str() {
+                return Err(Refusal::TagTakenByDifferentCommit {
+                    name: planned.name.clone(),
+                });
+            }
+            continue;
+        }
+        planned_names.push((planned.name.as_str(), planned.commit.as_str()));
         if planned.version.dev.is_none() && planned.version.meta.is_none() {
             // Clean tag: revalidate exactly-next against the
             // record as it stands now.
-            let last = out.last_clean(&planned.unit);
+            let last = record.last_clean(&planned.unit);
             let ok = match last {
                 None => planned.version.core == CleanVersion::INITIAL,
                 Some(l) => {
@@ -1748,10 +1768,10 @@ pub fn publish(record: &Record, plan: &DeployPlan) -> Result<Record, Refusal> {
                     core: planned.version.core,
                     refslug: meta.branch.clone(),
                 };
-                if next_counter(&out, &key) != counter {
+                if next_counter(record, &key) != counter {
                     return Err(Refusal::NotExactlyNext {
                         unit: planned.unit.clone(),
-                        expected: format!("counter {}", next_counter(&out, &key)),
+                        expected: format!("counter {}", next_counter(record, &key)),
                         requested: format!("counter {counter}"),
                     });
                 }
