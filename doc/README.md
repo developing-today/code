@@ -24,6 +24,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [Worker source preservation — exception Workers from the #25903 census (#25907)](2026-12-15T13-23-21Z_record_worker-source-preservation-25907/README.md) — live Cloudflare downloads of the nine deploy-coverage exception Workers whose only copies were a deployed Worker or a hatch-personal tree (fleet-gh-cache, cold-store-reaper, queue-transport-alert, webhook-gateway + sink, agent-inbox, ledger-svc, two fixtures), plus the hatch-personal source trees landed under pm-stack/.
 - [World-blob R2 binding resolver — first slice of #9935](2026-12-13T22-35-45Z_feature_world_blob_r2_binding/2026-12-13T22-35-45Z_feature_world_blob_r2_binding.md) — initial fail-closed binding selector from the immutable world jurisdiction; route wiring and world-scoped authorization remain open; lane oc-code-04.
 - [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 
