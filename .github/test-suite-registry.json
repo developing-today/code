@@ -617,6 +617,7 @@
         "pkgs/id/packages/id-journal/**",
         "pkgs/id/packages/id-foundation/**",
         "pkgs/id/packages/id-interaction/**",
+        "pkgs/id/packages/id-ui/**",
         "pkgs/id/packages/id-runtime/**",
         "pkgs/id/packages/id-scene/**",
         "pkgs/id/packages/id-sync/**",
@@ -634,7 +635,7 @@
         "pkgs/id/scripts/test_roc_kit.py",
         "pkgs/id/examples/roc-kit-starter/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc, portable kit consumers, generated app and utility cores",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc, packages/id-journal/tests/package.roc, packages/id-ui/tests/package.roc, portable kit consumers, generated app and utility cores",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",
@@ -642,8 +643,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5957, 19948, 21986],
-      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986)."
+      "related_issues": [5957, 19948, 21986, 21988],
+      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986). The id-ui consumer checks typed App/Wasm embed kinds, reuses id-layout's EmbedMode, and pins the existing semantic wire projection (#21988)."
     },
     {
       "id": "id.roc.slipstream-sleds",
