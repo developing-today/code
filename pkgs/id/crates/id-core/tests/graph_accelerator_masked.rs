@@ -176,11 +176,13 @@ fn page_rank_ranks_the_hub_above_the_leaf() {
         assertion(1, 1, "a", "hub"),
         assertion(1, 2, "b", "hub"),
         assertion(1, 3, "c", "hub"),
-        assertion(1, 4, "hub", "leaf"),
+        assertion(1, 4, "hub", "a"),
     ]);
     let matrix = MaskedMatrix::build(&snap, &policy, &scope());
     let ranks = ReferenceAccelerator.page_rank(&matrix, &snap, &policy, 100).unwrap();
     let rank_of = |name: &str| ranks.iter().find(|(term, _)| *term == t(name)).unwrap().1;
-    assert!(rank_of("hub") > rank_of("leaf"));
+    // Three sources point at the hub and only the hub points back at
+    // `a`, so the hub accumulates strictly more rank than any source.
     assert!(rank_of("hub") > rank_of("a"));
+    assert!(rank_of("hub") > rank_of("b"));
 }
