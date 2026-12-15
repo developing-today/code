@@ -180,14 +180,15 @@ describe("coalesced recomputation (#26211)", () => {
     expect(initial[0].to).toBe(20); // 1 open + 18 text + 1 close
 
     // Held-key style burst: step the cursor through every position.
+    const initialSet = activeLineKey.getState(state);
     let current = state;
     for (let pos = 2; pos <= 19; pos++) {
       current = current.apply(current.tr.setSelection(TextSelection.create(current.doc, pos)));
+      // The very same DecorationSet instance survives the whole burst:
+      // no recomputation happened for any of these transactions.
+      expect(activeLineKey.getState(current)).toBe(initialSet);
       const found = activeLineKey.getState(current)!.find();
       expect(found).toHaveLength(1);
-      // The very same decoration object survives the whole burst: no
-      // recomputation happened for any of these transactions.
-      expect(found[0]).toBe(initial[0]);
     }
     // Final position is exact: still the whole block, nothing stale.
     const final = activeLineKey.getState(current)!.find();
@@ -206,9 +207,9 @@ describe("coalesced recomputation (#26211)", () => {
     expect(second[0].from).toBe(13);
     expect(second[0].to).toBe(27);
 
-    // Further movement inside the second block reuses the new decoration.
+    // Further movement inside the second block reuses the new set verbatim.
     const moved = inSecond.apply(inSecond.tr.setSelection(TextSelection.create(inSecond.doc, 20)));
-    expect(activeLineKey.getState(moved)!.find()[0]).toBe(second[0]);
+    expect(activeLineKey.getState(moved)).toBe(activeLineKey.getState(inSecond));
   });
 
   it("a doc change that grows the active block still recomputes the range", () => {

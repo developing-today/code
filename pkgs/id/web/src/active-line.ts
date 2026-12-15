@@ -70,7 +70,7 @@ export function createActiveLinePlugin(): Plugin {
           const mapped = decorations.map(tr.mapping, tr.doc);
           const range = getActiveBlockRange(newState);
           const existing = mapped.find();
-          // Coalesce: the active block is unchanged, so the mapped
+          // Coalesce: the active block is unchanged, so the existing
           // decoration already highlights exactly the right node.
           if (
             (range === null && existing.length === 0) ||
@@ -79,7 +79,10 @@ export function createActiveLinePlugin(): Plugin {
               existing[0].from === range.from &&
               existing[0].to === range.to)
           ) {
-            return mapped;
+            // A selection-only transaction moves no positions, so the
+            // previous set can be returned verbatim — the same instance,
+            // which is what makes the coalescing observable (and free).
+            return tr.docChanged ? mapped : decorations;
           }
           return getActiveLineDecoration(newState);
         }
