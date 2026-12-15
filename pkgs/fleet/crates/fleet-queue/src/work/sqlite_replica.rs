@@ -148,21 +148,34 @@ impl SqliteReplica {
         Ok(())
     }
 
-    /// The claim the cloud store currently honors for `task_id`,
-    /// if a sync has applied one.
+    /// The claim the cloud store currently honors for `task_id`:
+    /// a claim the cloud side is recorded as holding (injected via
+    /// [`SqliteReplica::inject_cloud_claim`] and not yet consumed
+    /// by a sync) takes precedence; otherwise a claim a sync has
+    /// applied to the cloud store. Mirrors `MemoryReplica`, where
+    /// one map holds the cloud's claims for both purposes — an
+    /// injected claim the reader cannot see is a claim the replica
+    /// fails to mirror (contract test
+    /// `sqlite_replica_opens_and_mirrors_cloud_claims`, #25918).
     pub fn cloud_claim(&self, task_id: i64) -> Result<Option<(String, String)>, ReplicaError> {
         let cloud = self
             .cloud
             .as_ref()
             .ok_or_else(|| ReplicaError::Unavailable("no cloud store attached".to_string()))?;
-        cloud
-            .query_row(
-                "SELECT worker, lane FROM cloud_claims WHERE task_id = ?1",
-                params![task_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(|e| unavailable("read cloud claim", e))
+        let read = |table: &str| -> Result<Option<(String, String)>, ReplicaError> {
+            cloud
+                .query_row(
+                    &format!("SELECT worker, lane FROM {table} WHERE task_id = ?1"),
+                    params![task_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| unavailable("read cloud claim", e))
+        };
+        match read("cloud_view")? {
+            Some(claim) => Ok(Some(claim)),
+            None => read("cloud_claims"),
+        }
     }
 
     /// Every recorded local claim, live or expired, in task-id
