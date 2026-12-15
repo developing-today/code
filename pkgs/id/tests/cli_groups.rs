@@ -19,7 +19,6 @@ fn id_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id")))
 }
 
-
 use id::groups::log::GroupLog;
 use id::groups::{Event, GroupView, Outcome, Refusal, Role};
 use iroh_base::{EndpointAddr, SecretKey, TransportAddr};

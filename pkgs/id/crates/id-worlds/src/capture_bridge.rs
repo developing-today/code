@@ -866,7 +866,9 @@ fn decompress_body(
         match body.read(&mut trailing) {
             Ok(0) => return Ok(DecodedSegmentBody { frames, state }),
             Ok(_) if body.limit() == 0 => {
-                return Err(CaptureError::Mismatch("segment body exceeds its declared bound"));
+                return Err(CaptureError::Mismatch(
+                    "segment body exceeds its declared bound",
+                ));
             }
             Ok(_) => return Err(CaptureError::Mismatch("segment body has trailing bytes")),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
@@ -990,7 +992,8 @@ impl ReplayCursor {
         blob: &OpenedBlobObject,
         bytes: &[u8],
     ) -> Result<SegmentCommit, CaptureError> {
-        self.apply_inner(entry, blob, bytes, false).map(|segment| segment.commit)
+        self.apply_inner(entry, blob, bytes, false)
+            .map(|segment| segment.commit)
     }
 
     /// Verify a bounded batch without retaining frames. Commit cursor state
@@ -1010,13 +1013,18 @@ impl ReplayCursor {
         }
         let mut remaining = compressed_byte_budget;
         for segment in segments {
-            remaining = remaining.checked_sub(segment.bytes.len()).ok_or(ReplayBatchError::ByteBudget)?;
+            remaining = remaining
+                .checked_sub(segment.bytes.len())
+                .ok_or(ReplayBatchError::ByteBudget)?;
         }
         let mut candidate = *self;
         let mut commits = Vec::with_capacity(segments.len());
         for (index, segment) in segments.iter().enumerate() {
-            commits.push(candidate.verify(segment.entry, segment.blob, segment.bytes)
-                .map_err(|error| ReplayBatchError::Segment { index, error })?);
+            commits.push(
+                candidate
+                    .verify(segment.entry, segment.blob, segment.bytes)
+                    .map_err(|error| ReplayBatchError::Segment { index, error })?,
+            );
         }
         *self = candidate;
         Ok(commits)
