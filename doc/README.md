@@ -105,6 +105,7 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-15T08-58-05Z_design_unified-deploy-pmid/` — design of record for the unified PM/ID platform + fleet deploy/release system (epic #25896, series item 2 #25897): the superset design reconciling #5790, #11177/PR #13302, #13306, the 2026-11-04 interim policy, CF-1 #14866 and #9078 with Drew's 2026-12-14 directive — supersessions C1–C12 marked explicitly, terminology disambiguated (release tags vs ID graph tags vs wire versions), tag convention decided (`<unit>/vX.Y.Z`, repo as unit `repo/vX.Y.Z`, version files keep bare semver), version algebra, the fleet-binary deploy engine (host + Cloudflare/OpenTofu classes), the PM and ID app shapes, the OpenFeature-on-Cloudflare flag decision, the R2→Drive data pipeline, and the 19-item series map #25897–#25914.
 - `2026-12-05T11-49-02Z_verification_backup-freshness-frontier-15001/` — #20134 slice of the #15001 family: frontier re-verification — 9 open [backup-freshness] children; the three 2026-12-05 filings duplicate the 2026-12-04 ones (#20063/#15501, #20064/#15502, #20065/#15503), pointer comments posted; wake WAKE-0452L-15001 recorded. Author: Archer lane 0452-L.
 
 - `2026-12-05T11-42-34Z_verification_mcpx-ci-frontier-10471/` — #20133 slice of #10471: frontier re-verification — mcpx.yml last 15 runs: 0 success / 10 failure / 5 cancelled, 17–66 min each, no run started since 2026-12-04T12:27:39Z; wake WAKE-0452L-10471 recorded. Author: Archer lane 0452-L.
