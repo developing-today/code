@@ -6,10 +6,10 @@
     missing_debug_implementations
 )]
 
-use std::net::IpAddr;
-use std::sync::Arc;
 use id_core::abuse::{AbuseEvaluator, AbusePolicy, Refusal};
 use id_core::block_list::{BlockKind, BlockList, BlockLookup, BlockLookupFailure};
+use std::net::IpAddr;
+use std::sync::Arc;
 
 #[derive(Debug)]
 struct MockBlockList {
@@ -58,7 +58,10 @@ fn block_list_refuses_blocked_peer_and_direct_ip_and_fails_open_on_indeterminate
         Err(Refusal::blocked_by_operator())
     );
     // Relayed connection passes direct_ip = None -> not blocked by IP.
-    assert!(eval.open_connection_with_direct_ip(ok_peer, None, 0).is_ok());
+    assert!(
+        eval.open_connection_with_direct_ip(ok_peer, None, 0)
+            .is_ok()
+    );
     // Indeterminate lookup fails open.
     assert!(eval.open_connection(indet_peer, 0).is_ok());
 }

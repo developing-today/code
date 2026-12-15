@@ -6,7 +6,6 @@
     missing_debug_implementations
 )]
 
-use std::collections::BTreeSet;
 use id_core::boundary::{
     ActorId, AssuranceLevel, BoundaryDeclaration, BoundaryDeclarationBody, CapabilityKind,
     EnforcementPoint, EvidenceRequirement, FailureBehaviour, ScopeRef, SubjectClass,
@@ -15,6 +14,7 @@ use id_core::intranet::{
     BreakGlassPolicy, ConsentModel, DegradedOutcome, EscrowPolicy, IntranetDeclaration,
     NetworkEvidence, NetworkMechanism, StepUpEvent, StepUpPolicy,
 };
+use std::collections::BTreeSet;
 
 fn base_declaration() -> IntranetDeclaration {
     let boundary = BoundaryDeclaration::new(BoundaryDeclarationBody {

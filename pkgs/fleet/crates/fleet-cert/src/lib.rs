@@ -73,6 +73,7 @@ pub mod ocsp;
 pub mod pkcs12;
 pub mod profile;
 pub mod publish;
+pub mod publish_live;
 pub mod replace;
 pub mod revoke;
 pub mod timeparse;

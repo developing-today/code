@@ -1,13 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, Annotation, FileOperationLedger, HookId, MemoryOperationLedger,
-    MemoryOutboxJournal, OpState, OperationId, OperationLedger, OutboxEvent, OutboxHook, PipelineOutcome,
-    PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+    MemoryOutboxJournal, OpState, OperationId, OperationLedger, OutboxEvent, OutboxHook,
+    PipelineOutcome, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -124,7 +124,10 @@ fn revocation_runs_after_prepare_and_blocks_commit_and_ledger() {
         ledger.clone(),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(CountPrepare { id: HookId::new("p").unwrap(), n: prep_n.clone() }));
+    pipeline.register_prepare(Arc::new(CountPrepare {
+        id: HookId::new("p").unwrap(),
+        n: prep_n.clone(),
+    }));
 
     let env = signed_env("alice", &key(11), TENANT_A, b"rev".to_vec());
     let mut commit_ran = false;
@@ -140,6 +143,8 @@ fn revocation_runs_after_prepare_and_blocks_commit_and_ledger() {
     // Production contract: a reauthorization rejection records the entry as
     // OpState::Rejected (it is what makes the operation resumable), it does not
     // erase it. The commit step still never ran.
-    let entry = ledger.entry(&op("op-rev")).expect("reauth rejection must record a ledger entry");
+    let entry = ledger
+        .entry(&op("op-rev"))
+        .expect("reauth rejection must record a ledger entry");
     assert_eq!(entry.state, OpState::Rejected);
 }
