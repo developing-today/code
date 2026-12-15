@@ -1,0 +1,21 @@
+[app]
+id = "moving-load-estimator"
+name = "Moving Box & Van Load Estimator"
+version = "0.1.0"
+description = "Room-by-room box counts and furniture volumes with a van size recommendation and packing checklist."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/moving-load-estimator"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/moving-load-estimator-web.wasm"
+purity = "pure"
+permissions = []
