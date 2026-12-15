@@ -503,8 +503,9 @@ fn custody_arg(p: &Parsed) -> Result<Custody> {
 /// directory — never a bundle's checksummed `private/keys`). Vault:
 /// store each key under its canonical name, then delete the
 /// plaintext copy (custody has moved). Drive: write an age-escrow
-/// file per key into `escrow_dir` (uploading those files to Drive
-/// is not wired in this crate and is called out in the report).
+/// file per key into `escrow_dir` and upload it to Drive via
+/// Desktop Commander (see the drive escrow upload section below);
+/// an upload failure aborts with the local escrow files kept.
 /// Returns human-readable report lines (names only, never values).
 fn apply_custody(
     custody: Custody,
