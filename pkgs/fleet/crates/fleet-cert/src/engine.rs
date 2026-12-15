@@ -525,6 +525,7 @@ fn base_manifest(
         parent,
         key_location: key_location.to_string(),
         cross_signing,
+        base_domain: None,
         certificates: Vec::new(),
         revocations: Vec::new(),
         files: Vec::new(),
@@ -926,6 +927,7 @@ fn create_issuer_set_at(
         warnings,
     )?;
     manifest.predecessor = predecessor;
+    manifest.base_domain = root_bundle.manifest.base_domain.clone();
     manifest.bundle_id = format!(
         "issuerset-{}-{}",
         manifest.slug,
@@ -1317,6 +1319,7 @@ pub fn renew_issuer_set(
     )?;
     manifest.revision = old.manifest.revision + 1;
     manifest.predecessor = Some(old.manifest.bundle_id.clone());
+    manifest.base_domain = old.manifest.base_domain.clone();
     manifest.bundle_id = format!(
         "issuerset-{}-{}",
         manifest.slug,
@@ -1752,6 +1755,7 @@ fn issue_leaf_at(
         warnings,
     )?;
     manifest.predecessor = predecessor;
+    manifest.base_domain = issuer_bundle.manifest.base_domain.clone();
     manifest.bundle_id = format!("leaf-{}-{}", manifest.slug, &rec.fingerprint_sha256[..12]);
     manifest.certificates = vec![rec];
     let manifest = write_bundle(out_dir, manifest, &artifacts)?;
@@ -2023,6 +2027,7 @@ pub fn renew_leaf(req: &crate::model::LeafRenewRequest, out_dir: &Path) -> Resul
     )?;
     manifest.revision = old.manifest.revision + 1;
     manifest.predecessor = Some(old.manifest.bundle_id.clone());
+    manifest.base_domain = old.manifest.base_domain.clone();
     manifest.bundle_id = format!("leaf-{}-{}", manifest.slug, &rec.fingerprint_sha256[..12]);
     manifest.certificates = vec![rec];
     let manifest = write_bundle(out_dir, manifest, &artifacts)?;

@@ -1107,6 +1107,8 @@ pub fn synthetic_e2e(dir: &std::path::Path) -> Result<Vec<Check>> {
     let root_dir = dir.join("roots");
     crate::engine::create_root_set(
         &RootCreateRequest {
+            set_name: None,
+            base_domain: None,
             organization: "OCSP Synthetic Org".into(),
             country: "US".into(),
             algorithms: vec![AlgorithmId::Ed25519, AlgorithmId::P256],

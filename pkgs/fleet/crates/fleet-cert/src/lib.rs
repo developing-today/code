@@ -58,6 +58,7 @@ pub mod bundle;
 pub mod chain;
 pub mod cli;
 mod cli_display;
+mod cli_sugar;
 mod cli_ocsp;
 pub mod crl;
 pub mod dns;
