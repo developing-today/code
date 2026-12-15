@@ -1,0 +1,21 @@
+[app]
+id = "subnet-cidr"
+name = "Subnet, CIDR and IPv6 Calculator"
+version = "0.1.0"
+description = "IPv4 subnet description with netmask, wildcard, broadcast and usable hosts, plus subnet splitting."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/subnet-cidr"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/subnet-cidr-web.wasm"
+purity = "pure"
+permissions = []
