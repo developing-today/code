@@ -85,7 +85,8 @@ pub fn lint(uses: &[HashUseSnapshot]) -> Vec<HashDosFinding> {
                 ),
             });
         }
-        if is_default_hasher(&u.hasher) && (u.persists_hasher_output || u.asserts_on_hasher_output) {
+        if is_default_hasher(&u.hasher) && (u.persists_hasher_output || u.asserts_on_hasher_output)
+        {
             findings.push(HashDosFinding {
                 rule: HashDosRule::DefaultHasherOutputDependedOn,
                 subject: u.path.clone(),

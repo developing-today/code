@@ -35,7 +35,10 @@ fn primary_checkout_detection_includes_subdirectories_and_stops_at_worktrees() {
     fs::create_dir(primary.join(".git")).expect("create primary .git dir");
     let primary_subdirectory = primary.join("pkgs/fleet");
     fs::create_dir_all(&primary_subdirectory).expect("create primary subdirectory");
-    assert!(is_primary_checkout(&primary), "oracle: primary root has a .git directory");
+    assert!(
+        is_primary_checkout(&primary),
+        "oracle: primary root has a .git directory"
+    );
     assert!(
         is_primary_checkout(&primary_subdirectory),
         "oracle: subdirectory resolves to its nearest primary .git directory"
@@ -45,14 +48,20 @@ fn primary_checkout_detection_includes_subdirectories_and_stops_at_worktrees() {
     let worktree_subdirectory = worktree.join("pkgs/fleet");
     fs::create_dir_all(&worktree_subdirectory).expect("create worktree subdirectory");
     fs::write(worktree.join(".git"), "gitdir: /tmp/fake-git-dir\n").expect("write .git file");
-    assert!(!is_primary_checkout(&worktree), "oracle: linked worktree has a .git file");
+    assert!(
+        !is_primary_checkout(&worktree),
+        "oracle: linked worktree has a .git file"
+    );
     assert!(
         !is_primary_checkout(&worktree_subdirectory),
         "oracle: nearest linked-worktree marker keeps its subdirectory eligible"
     );
 
     let plain = unique_temp_dir("plain");
-    assert!(!is_primary_checkout(&plain), "oracle: plain directory has no git marker");
+    assert!(
+        !is_primary_checkout(&plain),
+        "oracle: plain directory has no git marker"
+    );
 
     let _ = fs::remove_dir_all(&primary);
     let _ = fs::remove_dir_all(&plain);

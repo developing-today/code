@@ -1,5 +1,5 @@
 use idp_provider::buildhasher_dos_lint::{
-    is_default_hasher, is_unkeyed_deterministic, lint, HashDosRule, HashUseSnapshot,
+    HashDosRule, HashUseSnapshot, is_default_hasher, is_unkeyed_deterministic, lint,
 };
 
 fn u(path: &str, hasher: &str, untrusted: bool, persists: bool, asserts: bool) -> HashUseSnapshot {
@@ -29,7 +29,13 @@ fn fxhash_on_untrusted_keys_fires() {
 fn fnv_and_buildhasher_default_on_untrusted_fire() {
     let us = vec![
         u("src/a.rs", "FnvHashMap", true, false, false),
-        u("src/b.rs", "BuildHasherDefault<FxHasher>", true, false, false),
+        u(
+            "src/b.rs",
+            "BuildHasherDefault<FxHasher>",
+            true,
+            false,
+            false,
+        ),
     ];
     assert_eq!(lint(&us).len(), 2);
 }
@@ -71,6 +77,8 @@ fn hasher_classification_helpers() {
     assert!(is_unkeyed_deterministic("FxHasher"));
     assert!(is_unkeyed_deterministic("FnvHashMap"));
     assert!(!is_unkeyed_deterministic("RandomState"));
-    assert!(is_default_hasher("std::collections::hash_map::DefaultHasher"));
+    assert!(is_default_hasher(
+        "std::collections::hash_map::DefaultHasher"
+    ));
     assert!(!is_default_hasher("BuildHasherDefault<FxHasher>"));
 }
