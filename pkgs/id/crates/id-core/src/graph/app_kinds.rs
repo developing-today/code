@@ -33,7 +33,7 @@ use std::fmt;
 
 /// One delta operation of a live graph subscription, mirroring
 /// [`super::live_sub::DeltaOp`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DeltaKind {
     /// A row entered the subscription's result.
     Insert,
