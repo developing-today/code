@@ -12,15 +12,7 @@ Game := {}.{
     State : Model
 
     program : {
-        ## Result.with_default does not exist in the pinned Roc nightly;
-## this is the local equivalent.
-with_default : Result(a, *), a -> a
-with_default = |result, fallback| match result {
-    Ok(value) => value
-    Err(_) => fallback
-}
-
-init : U64 -> Model,
+        init : U64 -> Model,
         update : Model, U64, Str -> Model,
         view : Model -> Str,
         layout : Model, U64, U64 -> Str,
@@ -41,6 +33,14 @@ init : U64 -> Model,
         update: |m, line| update(m, 1, line),
         view: view,
     }
+}
+
+## Result.with_default does not exist in the pinned Roc nightly;
+## this is the local equivalent.
+with_default : Result(a, e), a -> a
+with_default = |result, fallback| match result {
+    Ok(value) => value
+    Err(_) => fallback
 }
 
 init : U64 -> Model
