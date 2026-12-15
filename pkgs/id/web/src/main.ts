@@ -36,6 +36,7 @@ import {
 } from "./file-op-responses";
 import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
+import { checkAssetsAfterReconnect, loadedAssetManifest, swapStylesheet } from "./asset-reload";
 import { cycleTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
 
 /**
@@ -321,6 +322,11 @@ let scrollCleanup: (() => void) | null = null;
 // Track peers auto-refresh interval
 let peersRefreshInterval: ReturnType<typeof setInterval> | null = null;
 
+// Whether the tags socket has ever connected in this page (#26248):
+// every later onopen is a reconnect (or a switch to another server),
+// which is when the served shell assets may have changed.
+let tagsWsHasConnected = false;
+
 let fileBatch: ReturnType<typeof bindFileBatch>;
 let clearFileSearch: (() => void) | undefined;
 
@@ -556,6 +562,34 @@ async function init(): Promise<void> {
       ws.onopen = () => {
         console.log("[id] Tags WS connected");
         this.tagsWsReconnectAttempts = 0;
+
+        // Rebuilt-server check (#26248): on reconnect, compare the
+        // served asset manifest against the loaded one — swap a
+        // changed stylesheet in place, reload only when the shell
+        // script changed, and warn first when a draft is dirty.
+        const isReconnect = tagsWsHasConnected;
+        tagsWsHasConnected = true;
+        if (isReconnect) {
+          void checkAssetsAfterReconnect({
+            fetchManifest: async () => {
+              const res = await fetch("/assets/manifest.json", { cache: "no-store" });
+              if (!res.ok) throw new Error(`manifest HTTP ${res.status}`);
+              return (await res.json()) as unknown;
+            },
+            loaded: () => loadedAssetManifest(),
+            draftDirty: () => document.getElementById("editor-container")?.dataset.dirty !== undefined,
+            warn: (pending) =>
+              window.confirm(
+                pending === "reload-document"
+                  ? "The server was updated and this page needs to reload, but you have unsaved changes. Reload now?"
+                  : "The server was updated with new styles, but you have unsaved changes. Apply the new styles now?",
+              ),
+            swap: (href) => {
+              swapStylesheet(href);
+            },
+            reload: () => window.location.reload(),
+          });
+        }
 
         // Reconnection cannot replay missed broadcast events. Refresh the
         // visible views after every connection so a server close after lag
