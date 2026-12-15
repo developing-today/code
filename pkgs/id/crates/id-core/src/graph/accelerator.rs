@@ -25,7 +25,7 @@
 //! the port is the masking contract, and a GraphBLAS backend is
 //! expected to sit behind the same [`GraphAcceleratorPort`] surface.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fmt;
 
 use super::cursor::Frontier;
@@ -42,7 +42,7 @@ pub const MAX_PAGERANK_ITERATIONS: u32 = 100;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisibilityScope {
     /// The graphs in the partition.
-    pub graphs: BTreeSet<LogicalGraphId>,
+    pub graphs: HashSet<LogicalGraphId>,
 }
 
 impl VisibilityScope {
