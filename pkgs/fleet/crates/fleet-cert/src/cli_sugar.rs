@@ -2008,8 +2008,31 @@ fn completions_zsh() -> String {
             ));
         }
     }
+    out.push_str("  esac\n  local -a values\n  case \"${words[CURRENT-1]}\" in\n");
+    for flag in [
+        "algorithms",
+        "algorithm",
+        "issuer-algorithm",
+        "cross-signing",
+        "purpose",
+        "profile",
+        "to",
+        "custody",
+    ] {
+        if let Some(values) = value_candidates(flag) {
+            out.push_str(&format!(
+                "    --{flag}) values=({}) ;;\n",
+                values
+                    .iter()
+                    .map(|v| format!("'{v}'"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ));
+        }
+    }
     out.push_str(
-        "  esac\n  if (( CURRENT == 3 )); then _describe 'cert group' groups; return; fi\n  \
+        "  esac\n  if (( ${#values} )); then _describe 'value' values; return; fi\n  \
+         if (( CURRENT == 3 )); then _describe 'cert group' groups; return; fi\n  \
          if (( CURRENT == 4 )) && (( ${#verbs} )); then _describe 'verb' verbs; return; fi\n  \
          _describe 'flag' flags\n}\n_fleet_cert \"$@\"\n",
     );
@@ -2157,12 +2180,17 @@ mod tests {
     }
 
     fn escrow_scratch(bytes: &[u8]) -> PathBuf {
+        // Unique path per call: the escrow tests run in parallel
+        // threads in one process and must never share a scratch file.
+        static COUNTER: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let dir = std::env::temp_dir().join(format!(
             "fleet-cert-escrow-test-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("scratch dir");
-        let path = dir.join("ed25519.pk8.age");
+        let path = dir.join(format!("escrow-{n}.pk8.age"));
         std::fs::write(&path, bytes).expect("escrow file");
         path
     }
