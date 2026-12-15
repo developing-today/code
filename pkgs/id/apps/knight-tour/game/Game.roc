@@ -134,14 +134,31 @@ update = |m, _pid, raw| {
     } else if raw == "size 8" {
         fresh(m.seed, 8)
     } else {
-        pos = move_of(m, raw)
-        if pos > 999 or won(m) {
-            m
-        } else if List.contains(legal_moves(m), pos) {
-            { ..m, visited: List.append(m.visited, pos) }
-        } else {
-            m
-        }
+        step_pos(m, move_of(m, raw))
+    }
+}
+
+## Move to a board position when it is a legal knight move.
+step_pos : Model, U64 -> Model
+step_pos = |m, pos|
+    if won(m) {
+        m
+    } else if List.contains(legal_moves(m), pos) {
+        { ..m, visited: List.append(m.visited, pos) }
+    } else {
+        m
+    }
+
+## A two-digit decimal position from a snapshot chunk.
+chunk_pos : Str -> U64
+chunk_pos = |text| {
+    bytes = Str.to_utf8(text)
+    if List.len(bytes) != 2 {
+        999
+    } else {
+        hi = digit(List.get(bytes, 0) |> with_default(0))
+        lo = digit(List.get(bytes, 1) |> with_default(0))
+        if hi > 9 or lo > 9 { 999 } else { hi * 10 + lo }
     }
 }
 
@@ -212,7 +229,7 @@ restore = |text| {
         if (size != 5 and size != 6 and size != 8) or seed > 100000 {
             init(0)
         } else {
-            rebuilt = play(fresh(seed, size), chunks(moves_text))
+            rebuilt = List.fold(List.map(chunks(moves_text), chunk_pos), fresh(seed, size), |acc, pos| step_pos(acc, pos))
             if snapshot(rebuilt) == text { rebuilt } else { init(0) }
         }
     }
@@ -238,4 +255,4 @@ expect {
 }
 expect Str.contains(view(play(init(0), ["12"])), "Visited 2/64")
 expect Str.contains(records(play(init(0), ["12"])), "\"visited\":2")
-expect restore("K18:0:12") == play(init(0), ["12"]) and restore("K19:0:") == init(0) and restore("junk") == init(0)
+expect restore("K18:0:10") == play(init(0), ["12"]) and restore("K19:0:") == init(0) and restore("junk") == init(0)
