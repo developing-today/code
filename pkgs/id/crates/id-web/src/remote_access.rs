@@ -317,7 +317,14 @@ mod tests {
     }
 
     fn fresh_proof(signing: &SigningKey, scopes: BTreeSet<RemoteScope>) -> RemoteProof {
-        RemoteProof::sign(signing, "ops".to_string(), scopes, [7u8; 16], NOW, NOW + 120)
+        RemoteProof::sign(
+            signing,
+            "ops".to_string(),
+            scopes,
+            [7u8; 16],
+            NOW,
+            NOW + 120,
+        )
     }
 
     // The oracle is the issue's contract: loopback-only fail-closed
@@ -353,7 +360,14 @@ mod tests {
         let policy = policy(verifying, both_scopes());
         let proof = fresh_proof(&signing, both_scopes());
         assert_eq!(
-            gate(false, false, Some(&policy), Some(&proof), RemoteScope::Runs, NOW),
+            gate(
+                false,
+                false,
+                Some(&policy),
+                Some(&proof),
+                RemoteScope::Runs,
+                NOW
+            ),
             GateDecision::Remote {
                 key_id: "ops".to_string()
             }
@@ -361,7 +375,14 @@ mod tests {
         // A forwarded request from a loopback proxy peer is remote, and
         // the same proof admits it: that is the credentialed path.
         assert_eq!(
-            gate(true, true, Some(&policy), Some(&proof), RemoteScope::Sessions, NOW),
+            gate(
+                true,
+                true,
+                Some(&policy),
+                Some(&proof),
+                RemoteScope::Sessions,
+                NOW
+            ),
             GateDecision::Remote {
                 key_id: "ops".to_string()
             }
@@ -379,7 +400,14 @@ mod tests {
         let mut proof = fresh_proof(&signing, both_scopes());
         proof.key_id = "intruder".to_string();
         assert_eq!(
-            gate(false, false, Some(&policy), Some(&proof), RemoteScope::Runs, NOW),
+            gate(
+                false,
+                false,
+                Some(&policy),
+                Some(&proof),
+                RemoteScope::Runs,
+                NOW
+            ),
             GateDecision::Denied(RemoteDeny::UnknownKey)
         );
     }
@@ -392,14 +420,28 @@ mod tests {
         let mut proof = fresh_proof(&signing, both_scopes());
         proof.expires_at += 60;
         assert_eq!(
-            gate(false, false, Some(&policy), Some(&proof), RemoteScope::Runs, NOW),
+            gate(
+                false,
+                false,
+                Some(&policy),
+                Some(&proof),
+                RemoteScope::Runs,
+                NOW
+            ),
             GateDecision::Denied(RemoteDeny::BadSignature)
         );
         // A proof from a different key under the same id is a forgery.
         let (other, _) = key_pair(5);
         let forged = fresh_proof(&other, both_scopes());
         assert_eq!(
-            gate(false, false, Some(&policy), Some(&forged), RemoteScope::Runs, NOW),
+            gate(
+                false,
+                false,
+                Some(&policy),
+                Some(&forged),
+                RemoteScope::Runs,
+                NOW
+            ),
             GateDecision::Denied(RemoteDeny::BadSignature)
         );
     }
@@ -417,7 +459,14 @@ mod tests {
             NOW - 60,
         );
         assert_eq!(
-            gate(false, false, Some(&policy), Some(&stale), RemoteScope::Runs, NOW),
+            gate(
+                false,
+                false,
+                Some(&policy),
+                Some(&stale),
+                RemoteScope::Runs,
+                NOW
+            ),
             GateDecision::Denied(RemoteDeny::ProofExpired)
         );
         let future = RemoteProof::sign(
@@ -429,7 +478,14 @@ mod tests {
             NOW + 3720,
         );
         assert_eq!(
-            gate(false, false, Some(&policy), Some(&future), RemoteScope::Runs, NOW),
+            gate(
+                false,
+                false,
+                Some(&policy),
+                Some(&future),
+                RemoteScope::Runs,
+                NOW
+            ),
             GateDecision::Denied(RemoteDeny::ProofNotYetValid)
         );
     }
@@ -447,17 +503,27 @@ mod tests {
             NOW + 3600,
         );
         assert_eq!(
-            gate(false, false, Some(&policy), Some(&long), RemoteScope::Runs, NOW),
+            gate(
+                false,
+                false,
+                Some(&policy),
+                Some(&long),
+                RemoteScope::Runs,
+                NOW
+            ),
             GateDecision::Denied(RemoteDeny::ProofWindowTooLong)
         );
-        policy
-            .keys
-            .get_mut("ops")
-            .unwrap()
-            .expires_at = Some(NOW);
+        policy.keys.get_mut("ops").unwrap().expires_at = Some(NOW);
         let proof = fresh_proof(&signing, both_scopes());
         assert_eq!(
-            gate(false, false, Some(&policy), Some(&proof), RemoteScope::Runs, NOW),
+            gate(
+                false,
+                false,
+                Some(&policy),
+                Some(&proof),
+                RemoteScope::Runs,
+                NOW
+            ),
             GateDecision::Denied(RemoteDeny::KeyExpired)
         );
     }
@@ -470,7 +536,14 @@ mod tests {
         // Claiming runs as well is over-scope, however well signed.
         let greedy = fresh_proof(&signing, both_scopes());
         assert_eq!(
-            gate(false, false, Some(&policy), Some(&greedy), RemoteScope::Sessions, NOW),
+            gate(
+                false,
+                false,
+                Some(&policy),
+                Some(&greedy),
+                RemoteScope::Sessions,
+                NOW
+            ),
             GateDecision::Denied(RemoteDeny::ScopeNotGranted)
         );
         // A sessions-only proof cannot drive the runs route.
