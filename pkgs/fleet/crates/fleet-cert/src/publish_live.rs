@@ -35,7 +35,7 @@ use crate::model::PublishPlanRequest;
 use crate::publish::{plan_bundle, url_path_for};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -306,17 +306,25 @@ fn r2_request(
         true,
     );
     let agent = agent();
-    let mut req = match method {
-        "PUT" => agent.put(&url),
-        _ => agent.get(&url),
-    };
-    for (k, v) in &headers {
-        req = req.header(k, v);
-    }
-    let mut resp = if method == "PUT" {
-        req.send(body)
-    } else {
-        req.call()
+    // ureq types its request builders by body state (WithBody for
+    // PUT, WithoutBody for GET), so the two cannot share one `req`
+    // binding; build and send inside each arm — `send` and `call`
+    // return the same response type.
+    let mut resp = match method {
+        "PUT" => {
+            let mut req = agent.put(&url);
+            for (k, v) in &headers {
+                req = req.header(k, v);
+            }
+            req.send(body)
+        }
+        _ => {
+            let mut req = agent.get(&url);
+            for (k, v) in &headers {
+                req = req.header(k, v);
+            }
+            req.call()
+        }
     }
     .map_err(|e| CertError::engine(format!("R2 {method} {key}: {e}")))?;
     let status = resp.status().as_u16();
