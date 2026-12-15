@@ -268,7 +268,7 @@ fn oracle_clean_tag_shape() {
             _ => (format!("{core}+main.{}.drew.dt20261215T120000Z", "g".to_string() + &sha(7)[..7]), false),
         };
         let parsed = parse_tag_name(&format!("{unit}/v{text}")).expect("grammar forms parse");
-        prop_assert_eq!(parsed.version.is_clean(), expect_clean, "tag {text}");
+        prop_assert_eq!(parsed.version.is_clean(), expect_clean, "tag {}", text);
     });
     for bad in ["pm/v0.1", "pm/v0.1.0.1", "pm/v00.1.0", "pm/v0.01.0", "pm/v0.1.0-", "pm/v"] {
         assert_eq!(parse_tag_name(bad), None, "{bad} must not parse");
@@ -341,7 +341,7 @@ fn oracle_tag_immutability() {
         let record_before = sim.record.clone();
         prop_assert!(publish(&sim.record, &evil).is_err());
         prop_assert_eq!(&sim.record, &record_before);
-        prop_assert_eq!(sim.record.tag_named(&pm_tag.name).unwrap().commit, sha(1));
+        prop_assert_eq!(&sim.record.tag_named(&pm_tag.name).unwrap().commit, &sha(1));
         let _ = c1;
         // Same name, same commit: no-op success, no duplicate.
         let again = publish(&sim.record, &plan).expect("idempotent re-publish");
@@ -518,7 +518,7 @@ fn oracle_exactly_next() {
         prop_assert!(matches!(
             plan_deploy(&record, &registry(), &req),
             Err(Refusal::NotExactlyNext { .. })
-        ));
+        ), "expected a NotExactlyNext refusal");
         let mut unit = change("pm", ChangeClass::Fix);
         unit.requested_version = Some(correct);
         req.units = vec![unit];
@@ -537,10 +537,11 @@ fn oracle_version_file_mirrors_tag() {
             for tag in plan.all_tags() {
                 if tag.version.is_clean() {
                     let standing = record.tag_named(&tag.name).expect("published tag stands");
-                    prop_assert_eq!(standing.version, tag.version);
+                    prop_assert_eq!(&standing.version, &tag.version);
+                    let core_text = tag.version.core.to_string();
                     prop_assert_eq!(
                         tag.version_file_contents.as_deref(),
-                        Some(tag.version.core.to_string().as_str()),
+                        Some(core_text.as_str()),
                         "version file mirrors the tag at {}",
                         tag.name
                     );
@@ -586,7 +587,7 @@ fn oracle_kind_is_derived() {
                 prop_assert!(matches!(
                     plan_deploy(&record, &registry(), &req),
                     Err(Refusal::KindMismatch { .. })
-                ));
+                ), "expected a KindMismatch refusal");
             }
             _ => {
                 let plan = plan_deploy(&record, &registry(), &req).expect("agreeing kinds plan");
@@ -689,7 +690,7 @@ fn oracle_promotion_mints_cores() {
         prop_assert!(matches!(
             stale,
             Err(Refusal::NotExactlyNext { .. }) | Err(Refusal::TagTakenByDifferentCommit { .. })
-        ), "stale promotion must refuse, got {stale:?}");
+        ), "stale promotion must refuse, got {:?}", stale);
     });
 }
 
@@ -718,7 +719,7 @@ fn oracle_counter_rules() {
                     }
                 };
                 prop_assert_eq!(tag.version.dev.unwrap(), want,
-                    "counter for {key:?} at op {i}");
+                    "counter for {:?} at op {}", key, i);
                 mints.push((key.0, key.1, key.2, want));
             }
             for (unit, core, refslug, counter) in mints {
@@ -986,7 +987,7 @@ fn oracle_latest_is_a_pointer() {
         prop_assert_eq!(names(&marked), names(&unmarked));
         let a = publish(&record, &marked).unwrap();
         let b = publish(&record, &unmarked).unwrap();
-        prop_assert_eq!(a.tags, b.tags);
+        prop_assert_eq!(&a.tags, &b.tags);
         prop_assert_eq!(a.last_clean("pm"), b.last_clean("pm"));
     });
 }
@@ -1000,9 +1001,10 @@ fn oracle_attestation_complete() {
         for tag in &record.tags {
             let att = tag.attestation.as_ref().expect("minted tags carry attestations");
             prop_assert!(att.is_complete(), "attestation for {} complete", tag.name);
-            prop_assert_eq!(Attestation::parse(&att.render()).as_ref(), Some(att));
+            let rendered = att.render();
+            prop_assert_eq!(Attestation::parse(&rendered).as_ref(), Some(att));
             prop_assert_eq!(&att.unit, &tag.unit);
-            prop_assert_eq!(att.version, tag.version.to_string());
+            prop_assert_eq!(&att.version, &tag.version.to_string());
             prop_assert_eq!(&att.commit, &tag.commit);
         }
     });
@@ -1037,7 +1039,8 @@ fn oracle_ledger_mirrors_tags() {
         });
         let reports = ledger_disagreements(&tampered);
         prop_assert_eq!(reports.len(), 1);
-        prop_assert!(matches!(reports[0], Disagreement::LedgerExtra { .. }));
+        prop_assert!(matches!(reports[0], Disagreement::LedgerExtra { .. }),
+            "expected a LedgerExtra disagreement");
     });
 }
 
@@ -1063,7 +1066,7 @@ fn oracle_concurrent_deploys_serialize() {
         let after_a = publish(&record, &plan_a).expect("winner publishes");
         let raced = publish(&after_a, &plan_b);
         prop_assert!(matches!(raced, Err(Refusal::TagTakenByDifferentCommit { .. })),
-            "loser's stale plan must refuse, got {raced:?}");
+            "loser's stale plan must refuse, got {:?}", raced);
         // Re-read, recompute, retry: lands on top of the winner.
         let plan_b2 = plan_deploy(&after_a, &registry(), &req_b).unwrap();
         let after_b = publish(&after_a, &plan_b2).expect("retry publishes");
