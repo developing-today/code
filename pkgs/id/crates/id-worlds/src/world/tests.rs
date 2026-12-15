@@ -5072,10 +5072,7 @@ mod tests {
 
         proptest!(|(present in proptest::collection::vec(any::<bool>(), 0..16))| {
             let mut core = WorldCore::new("presence-property", WorldLimits::default()).unwrap();
-            let mut entries = vec![JournalEntry::Created {
-                world_id: "presence-property".to_owned(),
-                version: JOURNAL_VERSION,
-            }];
+            let mut entries = Vec::new();
             for (index, is_present) in present.iter().enumerate() {
                 let name = format!("participant-{index}");
                 let (participant, _) = core
@@ -5094,6 +5091,23 @@ mod tests {
                     });
                 }
             }
+            // The header names the version the entries require, as the
+            // store's append path leaves it: live-minted `Issued` entries
+            // carry `issued_at`, which requires the join-times version
+            // (#11960), so a version-1 header over them is a journal no
+            // writer produces and restore rightly refuses it.
+            let version = entries
+                .iter()
+                .map(journal_version_required_by)
+                .max()
+                .unwrap_or(JOURNAL_VERSION);
+            entries.insert(
+                0,
+                JournalEntry::Created {
+                    world_id: "presence-property".to_owned(),
+                    version,
+                },
+            );
             let restored = WorldCore::restore(
                 "presence-property", WorldLimits::default(), entries.clone(),
             ).unwrap();
