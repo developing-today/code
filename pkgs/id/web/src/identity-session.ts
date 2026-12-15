@@ -14,6 +14,75 @@ const IDENTITY_REFRESHED_AT_KEY = "id_identity_refreshed_at";
 /** How often to re-validate identity with the server (milliseconds). */
 const IDENTITY_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
+/**
+ * Server token lifetime (milliseconds): identity.rs rejects a token
+ * older than 30 days, and every successful validation returns a fresh
+ * token that resets the clock — so a stored session expires
+ * SESSION_TTL after the refreshed-at stamp was written.
+ */
+export const IDENTITY_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+/**
+ * Warn when this much (or less) of the session remains. The window is
+ * deliberately wider than the 24h refresh cadence: a session whose
+ * refreshes keep succeeding never enters it, so reaching the window
+ * means refreshes have been failing or the user has been away, and
+ * three days leaves room to act before the token actually expires.
+ */
+export const IDENTITY_EXPIRY_WARNING_WINDOW_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
+
+/** Expiry instant (epoch ms) for a session refreshed at `refreshedAtMs`. */
+export function sessionExpiryMs(refreshedAtMs: number | null): number | null {
+  if (refreshedAtMs === null || !Number.isFinite(refreshedAtMs)) return null;
+  return refreshedAtMs + IDENTITY_SESSION_TTL_MS;
+}
+
+/** Milliseconds until expiry, or null when no usable stamp exists. */
+export function sessionTimeToExpiryMs(nowMs: number, refreshedAtMs: number | null): number | null {
+  const expiry = sessionExpiryMs(refreshedAtMs);
+  return expiry === null ? null : expiry - nowMs;
+}
+
+/**
+ * True only inside the warning window: the session is still valid
+ * (time remains) but expiry is close. Never warns for a missing or
+ * unparseable stamp (nothing to count down from), a session with
+ * plenty of time left, or an already-expired session (re-registering
+ * on the next validation is the remedy there, not a warning).
+ */
+export function isSessionExpiryWarningDue(nowMs: number, refreshedAtMs: number | null): boolean {
+  const remaining = sessionTimeToExpiryMs(nowMs, refreshedAtMs);
+  return remaining !== null && remaining > 0 && remaining <= IDENTITY_EXPIRY_WARNING_WINDOW_MS;
+}
+
+/** The stored refreshed-at stamp as epoch ms, or null when absent/bad. */
+export function storedRefreshedAtMs(): number | null {
+  try {
+    const stamp = temporary ? String(temporarySince) : localStorage.getItem(IDENTITY_REFRESHED_AT_KEY);
+    if (stamp === null) return null;
+    const parsed = Number(stamp);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface SessionExpiryStatus {
+  expiresAtMs: number | null;
+  timeToExpiryMs: number | null;
+  warningDue: boolean;
+}
+
+/** Expiry status of the currently stored session, as of `nowMs`. */
+export function sessionExpiryStatus(nowMs: number = Date.now()): SessionExpiryStatus {
+  const refreshedAtMs = storedRefreshedAtMs();
+  return {
+    expiresAtMs: sessionExpiryMs(refreshedAtMs),
+    timeToExpiryMs: sessionTimeToExpiryMs(nowMs, refreshedAtMs),
+    warningDue: isSessionExpiryWarningDue(nowMs, refreshedAtMs),
+  };
+}
+
 /** Stored identity state from localStorage. */
 export interface IdentityState {
   token: string;
@@ -158,6 +227,16 @@ export async function ensureIdentity(): Promise<IdentityState | null> {
     console.error("[id] Identity registration error:", err);
     return null;
   }
+}
+
+/**
+ * One-click session refresh for the expiry warning: re-validates with
+ * the server through the existing ensureIdentity flow, which stores
+ * the fresh token (resetting the 30-day clock) without any navigation.
+ * Returns the refreshed identity, or null on failure.
+ */
+export async function refreshSession(): Promise<IdentityState | null> {
+  return ensureIdentity();
 }
 
 /**
