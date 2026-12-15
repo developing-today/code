@@ -60,7 +60,7 @@ deal = |seed| {
 
 ## Result.with_default does not exist in the pinned Roc nightly;
 ## this is the local equivalent.
-with_default : Result(a, e), a -> a
+with_default : Try(a, e), a -> a
 with_default = |result, fallback| match result {
     Ok(value) => value
     Err(_) => fallback
