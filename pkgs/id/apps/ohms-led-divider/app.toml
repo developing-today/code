@@ -1,0 +1,21 @@
+[app]
+id = "ohms-led-divider"
+name = "Ohm, LED and Voltage-Divider Calculator"
+version = "0.1.0"
+description = "Ohm's-law solver, series-LED forward-resistor sizing with power rating, and voltage-divider output."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/ohms-led-divider"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/ohms-led-divider-web.wasm"
+purity = "pure"
+permissions = []
