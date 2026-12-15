@@ -9,20 +9,21 @@
 
 ## 1. Entry Accounting Table (8 Entries)
 
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0019` | 1 | **Clustered -> Packet D1-A** | Portable `id://` URI scheme naming objects and namespaces in text form with per-namespace handlers and encodings (`#9117`). |
-| `IDEA-0040` | 2 | **Partially landed / deduped (`#10706`, `#10708`, `#10712`, `#18519` closed)** | Publish-to-pkarr (`#10706`), resolver (`#10708`), registry endpoint (`#10712`), and Mainline DHT (`#18519`) landed; remaining visibility/federation tracked by `#10709`, `#6277`, `#2091`. |
-| `IDEA-0041` | 2 | **Flagged: broad roadmap umbrella (`#6312`, `#6276`)** | Multi-phase milestone ("hosted worlds v1 and discovery, then agents in worlds") — too broad for a single issue; already decomposed under `#6312` / `#6276`. |
-| `IDEA-0042` | 2 | **Flagged: already tracked by Epic `#9106` / `#9109`** | Statement verbatim references Epic `#9106` and Atlas Part C `#9109`. |
-| `IDEA-0043` | 2 | **Clustered -> Packet D1-B** | Program ecosystem ladder v1 (`#6291`): signed bundle export, offline import, fork with structural attribution, world template export/import. |
-| `IDEA-0379` | 3 | **Clustered -> Packet D1-C** | Authenticated peer announcements and bounded discovery preventing spoofing and flooding. |
-| `IDEA-0380` | 3 | **Partially landed / deduped (`#10706`, `#10708` closed; `#10709` open)** | Operator-signed pkarr publish (`#10706`) and resolver (`#10708`) are closed; `#10709` owns remaining subscription/visibility settings. |
-| `IDEA-0385` | 3 | **Clustered -> Packet D1-C** | Private-world holder discovery protocol plugging into `ProviderTable`/`HolderAnnouncement` without leaking holdings (`holders.rs:16`). |
+| Entry ID    | Tier | Disposition                                                                    | Target Packet / Existing Issue / Reason                                                                                                                                                    |
+| ----------- | ---- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `IDEA-0019` | 1    | **Clustered -> Packet D1-A**                                                   | Portable `id://` URI scheme naming objects and namespaces in text form with per-namespace handlers and encodings (`#9117`).                                                                |
+| `IDEA-0040` | 2    | **Partially landed / deduped (`#10706`, `#10708`, `#10712`, `#18519` closed)** | Publish-to-pkarr (`#10706`), resolver (`#10708`), registry endpoint (`#10712`), and Mainline DHT (`#18519`) landed; remaining visibility/federation tracked by `#10709`, `#6277`, `#2091`. |
+| `IDEA-0041` | 2    | **Flagged: broad roadmap umbrella (`#6312`, `#6276`)**                         | Multi-phase milestone ("hosted worlds v1 and discovery, then agents in worlds") — too broad for a single issue; already decomposed under `#6312` / `#6276`.                                |
+| `IDEA-0042` | 2    | **Flagged: already tracked by Epic `#9106` / `#9109`**                         | Statement verbatim references Epic `#9106` and Atlas Part C `#9109`.                                                                                                                       |
+| `IDEA-0043` | 2    | **Clustered -> Packet D1-B**                                                   | Program ecosystem ladder v1 (`#6291`): signed bundle export, offline import, fork with structural attribution, world template export/import.                                               |
+| `IDEA-0379` | 3    | **Clustered -> Packet D1-C**                                                   | Authenticated peer announcements and bounded discovery preventing spoofing and flooding.                                                                                                   |
+| `IDEA-0380` | 3    | **Partially landed / deduped (`#10706`, `#10708` closed; `#10709` open)**      | Operator-signed pkarr publish (`#10706`) and resolver (`#10708`) are closed; `#10709` owns remaining subscription/visibility settings.                                                     |
+| `IDEA-0385` | 3    | **Clustered -> Packet D1-C**                                                   | Private-world holder discovery protocol plugging into `ProviderTable`/`HolderAnnouncement` without leaking holdings (`holders.rs:16`).                                                     |
 
 ## 2. Issue-Ready Packets
 
 ### Packet D1-A: Portable `id://` URI scheme parser, formatter, and per-namespace encodings
+
 - **Proposed title**: `feat(id-core): implement portable id:// URI scheme parser, formatter, and per-namespace handler encodings`
 - **Covers**: `IDEA-0019`
 - **Problem statement**: Objects and namespaces need a canonical portable `id://` URI representation with strict parsing, round-trip formatting, and per-namespace handler/encoding dispatch (`#9117`).
@@ -32,6 +33,7 @@
   2. Add property/conformance tests covering valid URIs, malformed inputs, and round-trip canonicalization.
 
 ### Packet D1-B: Program ecosystem ladder v1 (offline bundle export/import, attribution fork, world templates)
+
 - **Proposed title**: `feat(id-worlds,id-cli): complete program ecosystem ladder v1 (signed bundle export/import, attribution fork, world templates)`
 - **Covers**: `IDEA-0043`
 - **Problem statement**: Offline program sharing (`#6291`) requires four zero-network operations: export a program as one signed bundle file, import it offline into a world, fork it with structural attribution, and export/import worlds as template packages.
@@ -41,6 +43,7 @@
   2. Add offline round-trip integration tests proving zero network dependency and intact attribution lineage.
 
 ### Packet D1-C: Authenticated bounded peer announcements and private-world holder discovery
+
 - **Proposed title**: `feat(id-core,id-sync): add authenticated bounded peer announcements and private-world holder discovery protocol`
 - **Covers**: `IDEA-0379`, `IDEA-0385`
 - **Problem statement**: Peer discovery needs authenticated announcements with strict result bounds to prevent spoofing and flooding, and `holders.rs:16` currently implements only public-world holder discovery while deferring private-world holder discovery that must avoid leaking holdings to unauthorized observers.

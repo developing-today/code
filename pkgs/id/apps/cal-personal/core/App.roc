@@ -1203,6 +1203,14 @@ apply_property = |draft, prop| {
             }
         }
         "RRULE" => { ..draft, rrule: prop.value }
+        # RDATE adds occurrences outside the RRULE expansion this slice
+        # models. Admitting the event without them would silently
+        # truncate the schedule (and could replace a stored series with
+        # an incomplete one), so the whole event is skipped and counted
+        # with the stable reason `rdate` (#22399). The guard is on the
+        # property's presence, so DATE and DATE-TIME values, with or
+        # without parameters and comma-separated, are all covered.
+        "RDATE" => note_problem(draft, "rdate")
         # An override instance shares its master's UID, so admitting it
         # would replace the whole series. It is skipped and counted instead.
         "RECURRENCE-ID" => note_problem(draft, "recurrence_id")
@@ -1679,7 +1687,9 @@ occurrences = |e, from, to| {
 }
 
 ## Instance starts in `[from, to)` of the event's own clock. COUNT counts
-## every instance from `DTSTART`, including ones an `EXDATE` later removes.
+## valid instances from `DTSTART`, including ones an `EXDATE` later removes.
+## Generated nonexistent wall times are ignored before counting (RFC 5545
+## section 3.3.10); explicit `DTSTART` retains section 3.3.5 interpretation.
 wall_occurrences : Event, U64, U64 -> List(U64)
 wall_occurrences = |e, from, to| {
     k0 = first_period(e, from)
@@ -1725,12 +1735,19 @@ consume = |candidates, e, from, to, emitted, acc| {
             state
         } else if c >= to or (e.count > 0 and state.emitted >= e.count) or (e.until > 0 and c > e.until) {
             { ..state, stop: Bool.True }
+        } else if c != e.start and !wall_time_exists(e.tzid, c) {
+            state
         } else {
             keep = c >= from and !List.any(e.exdates, |x| x == c)
             { stop: Bool.False, emitted: state.emitted + 1, acc: if keep { List.append(state.acc, c) } else { state.acc } }
         }
     })
 }
+
+## A skipped local minute converts back after the spring gap instead of to
+## itself. Overlaps round-trip through their first instance and remain valid.
+wall_time_exists : Str, U64 -> Bool
+wall_time_exists = |zone, local| zone == "" or to_local(zone, to_utc(zone, local)) == local
 
 period_candidates : Event, U64 -> List(U64)
 period_candidates = |e, k| {
@@ -2452,6 +2469,38 @@ expect {
     and List.map(m.events, |e| e.summary) == ["Lunch with team"]
 }
 
+# An RDATE-bearing event is skipped whole with the stable reason `rdate`:
+# its extra occurrences are unsupported here, so it must never report as
+# an unqualified successful single-occurrence import (#22399; oracle:
+# RFC 5545 recurrence-set semantics, or explicit whole-event rejection
+# with truthful accounting).
+expect {
+    ics = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Calendar regression fixture//EN\nBEGIN:VEVENT\nUID:rdate-example\nDTSTAMP:20261201T000000Z\nDTSTART:20261207T090000Z\nDURATION:PT30M\nSUMMARY:Appointment\nRDATE:20261209T090000Z\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    m.last_msg == "IMPORTED added=0 replaced=0 skipped=1 reasons=rdate"
+    and List.is_empty(m.events)
+}
+
+# DATE and comma-separated RDATE forms are guarded the same way, and an
+# RDATE-bearing reimport leaves an existing event with the same UID
+# unchanged and does not count as a replacement.
+expect {
+    plain = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:rdate-example\nDTSTART:20261207T090000Z\nDURATION:PT30M\nSUMMARY:Appointment\nEND:VEVENT\nEND:VCALENDAR"
+    dated = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:rdate-example\nDTSTART:20261207T090000Z\nDURATION:PT30M\nSUMMARY:Appointment\nRDATE;VALUE=DATE:20261209,20261210\nEND:VEVENT\nBEGIN:VEVENT\nUID:other\nDTSTART:20261207T090000Z\nRDATE:20261209T090000Z,20261210T090000Z\nEND:VEVENT\nEND:VCALENDAR"
+    m1 = update(init(0), 1, "import ${plain}")
+    m2 = update(m1, 1, "import ${dated}")
+    m2.last_msg == "IMPORTED added=0 replaced=0 skipped=2 reasons=rdate"
+    and List.map(m2.events, |e| e.summary) == ["Appointment"]
+}
+
+# A supported RRULE/EXDATE control event still imports normally.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:standup\nDTSTART:20261201T090000Z\nDURATION:PT15M\nRRULE:FREQ=WEEKLY;COUNT=6\nEXDATE:20261208T090000Z\nSUMMARY:Standup\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    m.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and List.map(m.events, |e| e.uid) == ["standup"]
+}
+
 # A generated UID never takes one an imported event already uses.
 expect {
     ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:ev1\nDTSTART:20261201T090000Z\nEND:VEVENT\nBEGIN:VEVENT\nDTSTART:20261202T090000Z\nEND:VEVENT\nEND:VCALENDAR"
@@ -2661,6 +2710,76 @@ expect utc_text("America/New_York", local_at(2026, 11, 1, 1, 30)) == "2026-11-01
 expect utc_text("America/New_York", local_at(2026, 11, 1, 2, 0)) == "2026-11-01 07:00"
 expect utc_text("Europe/London", local_at(2026, 3, 29, 1, 30)) == "2026-03-29 01:30"
 expect utc_text("Europe/London", local_at(2026, 10, 25, 1, 30)) == "2026-10-25 00:30"
+
+# RFC 5545 section 3.3.10 oracle: generated gap instances neither appear nor
+# consume COUNT; the imported fixture must reach March 10 in both projections.
+expect {
+    ics = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:dst-gap-count\nDTSTART;TZID=America/New_York:20260307T023000\nDURATION:PT30M\nRRULE:FREQ=DAILY;COUNT=3\nSUMMARY:Daily appointment\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    from = local_at(2026, 3, 7, 0, 0)
+    to = local_at(2026, 3, 11, 0, 0)
+    wanted = [local_at(2026, 3, 7, 7, 30), local_at(2026, 3, 9, 6, 30), local_at(2026, 3, 10, 6, 30)]
+    e = List.first(m.events) ?? init_event
+    agenda = agenda_occurrences({ ..m, agenda_from: day_number(2026, 3, 7), agenda_days: 4 })
+    List.len(m.events) == 1 and occurrences(e, from, to) == wanted
+    and List.map(agenda, |o| o.start) == wanted
+}
+
+# The same RFC oracle applies at the shared counting seam for every supported
+# frequency, including weekly BYDAY and the southern hemisphere's spring.
+expect {
+    daily = { ..init_event, tzid: "America/New_York", start: local_at(2026, 3, 7, 2, 30), freq: "DAILY", count: 3 }
+    weekly = { ..daily, start: local_at(2026, 3, 1, 2, 30), freq: "WEEKLY" }
+    monthly = { ..daily, start: local_at(2026, 2, 8, 2, 30), freq: "MONTHLY" }
+    yearly = { ..daily, start: local_at(2025, 3, 8, 2, 30), freq: "YEARLY" }
+    south = { ..daily, tzid: "Australia/Sydney", start: local_at(2026, 10, 3, 2, 30) }
+    from = local_at(2025, 1, 1, 0, 0)
+    to = local_at(2030, 1, 1, 0, 0)
+    wall_occurrences(weekly, from, to) == [weekly.start, local_at(2026, 3, 15, 2, 30), local_at(2026, 3, 22, 2, 30)]
+    and wall_occurrences({ ..weekly, byday: [6] }, from, to) == wall_occurrences(weekly, from, to)
+    and wall_occurrences(monthly, from, to) == [monthly.start, local_at(2026, 4, 8, 2, 30), local_at(2026, 5, 8, 2, 30)]
+    and wall_occurrences(yearly, from, to) == [yearly.start, local_at(2027, 3, 8, 2, 30), local_at(2028, 3, 8, 2, 30)]
+    and wall_occurrences(south, from, to) == [south.start, local_at(2026, 10, 5, 2, 30), local_at(2026, 10, 6, 2, 30)]
+}
+
+# Pinned-zone model oracle: the first minute of each spring gap is absent
+# from DAILY generation, across every supported DST rule (including starts
+# encoded past midnight). The valid days on either side still fill COUNT.
+expect {
+    List.all(List.keep_if(zones, |z| z.save > 0), |z| {
+        gap = dst_bounds(z, 2026).start
+        e = { ..init_event, tzid: z.name, start: gap - minutes_per_day, freq: "DAILY", count: 3 }
+        wall_occurrences(e, e.start, gap + 3 * minutes_per_day) == [e.start, gap + minutes_per_day, gap + 2 * minutes_per_day]
+    })
+}
+
+# Unlimited/UNTIL windows may fast-forward periods. A skipped BYDAY candidate
+# must not stop consumption of the next valid weekday in that same period.
+expect {
+    e = { ..init_event, tzid: "America/New_York", start: local_at(2026, 1, 1, 2, 30), freq: "DAILY" }
+    from = local_at(2026, 3, 8, 0, 0)
+    to = local_at(2026, 3, 11, 0, 0)
+    wanted = [local_at(2026, 3, 9, 2, 30), local_at(2026, 3, 10, 2, 30)]
+    weekly = { ..e, tzid: "Asia/Jerusalem", start: local_at(2026, 3, 20, 2, 30), freq: "WEEKLY", byday: [4, 6], count: 4 }
+    wall_occurrences(e, from, to) == wanted
+    and wall_occurrences({ ..e, until: local_at(2026, 3, 9, 2, 30) }, from, to) == [local_at(2026, 3, 9, 2, 30)]
+    and wall_occurrences(weekly, weekly.start, local_at(2026, 4, 10, 0, 0)) == [weekly.start, local_at(2026, 3, 22, 2, 30), local_at(2026, 3, 29, 2, 30), local_at(2026, 4, 3, 2, 30)]
+}
+
+# EXDATE removes already-counted valid starts; it does not extend COUNT. An
+# explicit gap DTSTART still uses section 3.3.5, even with an RRULE. Autumn
+# overlaps remain one instance, using the first (daylight) UTC interpretation.
+expect {
+    daily = { ..init_event, tzid: "America/New_York", start: local_at(2026, 3, 7, 2, 30), freq: "DAILY", count: 3, exdates: [local_at(2026, 3, 9, 2, 30)] }
+    gap = { ..daily, start: local_at(2026, 3, 8, 2, 30), count: 2, exdates: [] }
+    autumn = { ..daily, start: local_at(2026, 10, 31, 1, 30), exdates: [] }
+    from = local_at(2026, 1, 1, 0, 0)
+    to = local_at(2027, 1, 1, 0, 0)
+    occurrences(daily, from, to) == [local_at(2026, 3, 7, 7, 30), local_at(2026, 3, 10, 6, 30)]
+    and occurrences(gap, from, to) == [local_at(2026, 3, 8, 7, 30), local_at(2026, 3, 9, 6, 30)]
+    and occurrences({ ..gap, freq: "", count: 0 }, from, to) == [local_at(2026, 3, 8, 7, 30)]
+    and occurrences(autumn, from, to) == [local_at(2026, 10, 31, 5, 30), local_at(2026, 11, 1, 5, 30), local_at(2026, 11, 2, 6, 30)]
+}
 
 # UTC back to wall clock is the inverse outside the skipped hour.
 expect {

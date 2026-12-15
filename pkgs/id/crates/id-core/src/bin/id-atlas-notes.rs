@@ -76,6 +76,10 @@ fn main() -> Result<()> {
         .arg(app_root.join(script))
         .args(args)
         .env("ID_ATLAS_NOTES_CONTRACT", std::env::current_exe()?);
+    let access_helper = std::env::current_exe()?.with_file_name("id-atlas-notes-access");
+    if access_helper.is_file() {
+        command.env("ID_ATLAS_NOTES_ACCESS", access_helper);
+    }
     // Forward the launcher's PID and signals to the app, including shutdown
     // that cleans up its isolated Atlas child process.
     #[cfg(unix)]

@@ -257,6 +257,44 @@ async function listScenario(store: QueueStore, label: string): Promise<void> {
   );
 }
 
+// Negative dep-recheck limit (#22827): the door must refuse it with
+// the typed input error before any store scan — a negative LIMIT
+// means "no limit" in D1/SQLite, defeating the bounded-scan
+// guarantee. Runs over every store backend.
+async function negativeDepRecheckLimit(store: QueueStore, label: string): Promise<void> {
+  clock = T0;
+  const env = hostedEnv();
+  const refused = await executeQueueVerb(store, "dep-recheck", { limit: -1 }, env);
+  assert.equal(refused["exit"], 2, `${label}: negative dep-recheck limit refused`);
+  assert.ok(String(refused["error"]).includes("limit"), `${label}: refusal names the limit`);
+  const byDefault = await executeQueueVerb(store, "dep-recheck", {}, env);
+  assert.equal(byDefault["ok"], true, `${label}: default limit still scans`);
+}
+
+test("dep-recheck rejects a negative limit over the fixture store (#22827)", async () => {
+  await negativeDepRecheckLimit(new FixtureQueueStore(), "fixture");
+});
+
+test("dep-recheck rejects a negative limit over the LibSQL store (#22827)", async () => {
+  const opened = openLibSQL();
+  try {
+    await negativeDepRecheckLimit(opened.store, "libsql");
+  } finally {
+    opened.db.close();
+    rmSync(opened.dir, { recursive: true, force: true });
+  }
+});
+
+test("dep-recheck rejects a negative limit over the D1 store (#22827)", async () => {
+  const opened = openD1();
+  try {
+    await negativeDepRecheckLimit(opened.store, "d1");
+  } finally {
+    opened.db.close();
+    rmSync(opened.dir, { recursive: true, force: true });
+  }
+});
+
 test("bounded list/events reads match over the fixture store", async () => {
   await listScenario(new FixtureQueueStore(), "fixture");
 });

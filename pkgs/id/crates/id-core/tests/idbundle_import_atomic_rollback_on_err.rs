@@ -13,8 +13,16 @@ fn failed_import_leaves_existing_target_completely_untouched() {
         "b-rollback",
         "alice",
         vec![
-            (String::from("existing"), String::from("text/plain"), b"overwrite-attempt".to_vec()),
-            (String::from("new-entry"), String::from("text/plain"), b"payload".to_vec()),
+            (
+                String::from("existing"),
+                String::from("text/plain"),
+                b"overwrite-attempt".to_vec(),
+            ),
+            (
+                String::from("new-entry"),
+                String::from("text/plain"),
+                b"payload".to_vec(),
+            ),
         ],
     )
     .expect("pack");
@@ -28,5 +36,8 @@ fn failed_import_leaves_existing_target_completely_untouched() {
         .expect_err("tampered bundle must fail import");
     assert!(matches!(err, IdBundleError::EntryDigestMismatch { .. }));
     assert_eq!(target.len(), 1);
-    assert_eq!(target.get("existing").map(Vec::as_slice), Some(b"original".as_slice()));
+    assert_eq!(
+        target.get("existing").map(Vec::as_slice),
+        Some(b"original".as_slice())
+    );
 }

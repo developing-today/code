@@ -38,7 +38,12 @@ import {
   tenantWorkerStub,
 } from "./routing.ts";
 import { HDR_PUBLICATION_PUBLISHER, HDR_PUBLICATION_SWEEP } from "./public-plane-do.ts";
-import { authenticateFrontDoor, frontDoorCallersFromEnv } from "./front-door-auth.ts";
+import { authenticateFrontDoor, frontDoorCallersFromEnv, type FrontDoorCaller } from "./front-door-auth.ts";
+import {
+  mintWorldCallerContext,
+  WORLD_CALLER_CONTEXT_HEADER,
+  type WorldCallerContextConfig,
+} from "./world-caller-context.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "./persistent-account-directory.ts";
 import { handleMigrationOperatorRequest, migrationOperatorEnabled } from "./migration-operator.ts";
@@ -104,6 +109,14 @@ interface Env extends BlobsEnv {
    * records. Absent means NO callers are admitted — the front door
    * fails closed for every non-operator request. */
   FRONT_DOOR_CALLERS?: string;
+  /** Authenticated Rust world-session service. Optional until the
+   * service is provisioned; a missing binding denies world sessions. */
+  WORLD_SESSION_SERVICE?: { fetch(request: Request): Promise<Response> };
+  /** Dedicated HMAC key and fixed claims for the short-lived service context.
+   * These are secrets/configuration, not caller-controlled request fields. */
+  WORLD_CALLER_CONTEXT_SECRET?: string;
+  WORLD_CALLER_CONTEXT_ISSUER?: string;
+  WORLD_CALLER_CONTEXT_AUDIENCE?: string;
   USER_CEILING_BYTES?: string;
 }
 
@@ -191,7 +204,7 @@ async function tenantOpsFetch(
  * export stays open); everything else is a write. The bridge
  * WebSocket counts as a write: a session can push. */
 function isDataPlaneRead(method: string, path: string): boolean {
-  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws";
+  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws" && path !== "/ws/world";
   return method === "POST" && path === "/v1/bridge/pull";
 }
 
@@ -253,6 +266,114 @@ async function publicationFetch(
     duplex: "half",
   } as RequestInit);
   return await stub.fetch(forwarded);
+}
+
+function isWorldSessionPath(pathname: string): boolean {
+  return pathname === "/ws/world" || pathname === "/id/session" || pathname.startsWith("/id/session/");
+}
+
+function validWorldSessionTransport(request: Request): boolean {
+  const url = new URL(request.url);
+  if (url.pathname === "/ws/world") {
+    return request.method === "GET" && request.headers.get("upgrade")?.toLowerCase() === "websocket";
+  }
+  const sessionPath = /^\/id\/session\/[^/]+$/.test(url.pathname);
+  const streamPath = /^\/id\/session\/[^/]+\/stream$/.test(url.pathname);
+  return (sessionPath && (request.method === "POST" || request.method === "DELETE"))
+    || (streamPath && request.method === "GET");
+}
+
+function worldCallerContextConfig(env: Env): WorldCallerContextConfig {
+  const secret = env.WORLD_CALLER_CONTEXT_SECRET;
+  const issuer = env.WORLD_CALLER_CONTEXT_ISSUER;
+  const audience = env.WORLD_CALLER_CONTEXT_AUDIENCE;
+  if (typeof secret !== "string" || new TextEncoder().encode(secret).byteLength < 32
+      || typeof issuer !== "string" || issuer.trim() === ""
+      || typeof audience !== "string" || audience.trim() === "") {
+    throw new FailClosed(
+      503,
+      "world_session_unavailable",
+      "world caller context is not configured; failing closed",
+    );
+  }
+  return { secret: new TextEncoder().encode(secret), issuer, audience };
+}
+
+function withoutCallerOverrides(url: URL): URL {
+  const stripped = new URL(url);
+  for (const key of [...stripped.searchParams.keys()]) {
+    const normalized = key.toLowerCase().replace(/[-_]/g, "");
+    if (normalized.includes("jurisdiction") || normalized.includes("binding")
+        || normalized.includes("caller") || normalized.includes("partition")
+        || normalized === "region") {
+      stripped.searchParams.delete(key);
+    }
+  }
+  return stripped;
+}
+
+/** Forward the existing Rust session transports only after the trusted
+ * front door has authenticated the bearer and checked the active binding.
+ * The service binding is optional and this module never provisions it. */
+async function worldSessionFetch(
+  request: Request,
+  env: Env,
+  caller: FrontDoorCaller,
+  jurisdiction: FrontDoorCaller["jurisdiction"],
+): Promise<Response> {
+  const service = env.WORLD_SESSION_SERVICE;
+  if (!service || typeof service.fetch !== "function") {
+    throw new FailClosed(503, "world_session_unavailable", "world session service is not configured; failing closed");
+  }
+  if (!validWorldSessionTransport(request)) {
+    throw new FailClosed(404, "world_session_not_found", "world session not found");
+  }
+
+  const config = worldCallerContextConfig(env);
+  let callerContext: string;
+  try {
+    callerContext = await mintWorldCallerContext({ ...caller, jurisdiction }, config, Math.floor(Date.now() / 1000));
+  } catch {
+    throw new FailClosed(503, "world_session_unavailable", "world caller context could not be minted; failing closed");
+  }
+
+  const headers = new Headers(request.headers);
+  for (const name of [
+    "authorization", "x-binding-id", "x-jurisdiction", "x-iroh-id", HDR_IROH,
+    "x-client-side-encryption", HDR_CSE, HDR_MIGRATION, HDR_ROUTED, HDR_TENANT_DATABASE_ID,
+    WORLD_CALLER_CONTEXT_HEADER, "x-world-caller-context", "x-caller-context", "x-caller-jurisdiction",
+  ]) {
+    headers.delete(name);
+  }
+  for (const name of [...headers.keys()]) {
+    const normalized = name.toLowerCase().replace(/[-_]/g, "");
+    if (normalized.includes("jurisdiction") || normalized.includes("binding")
+        || normalized.includes("caller") || normalized.includes("partition")) {
+      headers.delete(name);
+    }
+  }
+  headers.delete("host");
+  headers.set(WORLD_CALLER_CONTEXT_HEADER, callerContext);
+
+  const targetUrl = withoutCallerOverrides(new URL(request.url));
+  targetUrl.protocol = "https:";
+  targetUrl.hostname = "world-session.internal";
+  targetUrl.port = "";
+  targetUrl.username = "";
+  targetUrl.password = "";
+  const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  const forwarded = new Request(targetUrl.toString(), {
+    method: request.method,
+    headers,
+    body: hasBody ? (request.body ?? undefined) : undefined,
+    redirect: "manual",
+    duplex: "half",
+  } as RequestInit);
+  try {
+    return await service.fetch(forwarded);
+  } catch {
+    throw new FailClosed(503, "world_session_unavailable", "world session service is unavailable; failing closed");
+  }
 }
 
 export default {
@@ -381,6 +502,9 @@ export default {
       // above stay open so the state stays readable in every state.
       const lifecycleRefusal = tenantStateRefusal(binding.tenantState ?? null, req.method, url.pathname);
       if (lifecycleRefusal !== null) throw lifecycleRefusal;
+      if (isWorldSessionPath(url.pathname)) {
+        return await worldSessionFetch(req, env, caller, jurisdiction);
+      }
       // Publication routes ride the same authenticated edge: caller
       // authentication (#15479) and the registry check above
       // already gated them, and the publisher is minted from the

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -106,7 +106,9 @@ impl Reauthorizer for DenyReauth {
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized { problem: "revoked".to_string() })
+        Err(AdmissionRejection::Unauthorized {
+            problem: "revoked".to_string(),
+        })
     }
 }
 
@@ -116,9 +118,20 @@ fn world_journal_reauth_revocation_prevents_append() {
     let jpath = tmp.path().join("world.journal");
     let (mut journal, initial) = FileJournal::open(&jpath, "world-revoked").unwrap();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), Arc::new(DenyReauth));
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(9)));
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(21),
+        TENANT_A,
+        entry_payload(&sample_entry(9)),
+    );
 
-    let res = admission.admit_append(&mut journal, op("wj-revoked-1"), &env, &ctx("alice", TENANT_A));
+    let res = admission.admit_append(
+        &mut journal,
+        op("wj-revoked-1"),
+        &env,
+        &ctx("alice", TENANT_A),
+    );
     assert!(res.is_err());
     drop(journal);
     let (_, entries) = FileJournal::open(&jpath, "world-revoked").unwrap();
