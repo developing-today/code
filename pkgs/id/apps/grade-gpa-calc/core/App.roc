@@ -156,14 +156,15 @@ lines = |model| {
 
 needed_lines : List(Str) -> List(Str)
 needed_lines = |words| {
-    current = Portions.amount(arg(words, 1), 1).to_i64()
-    weight = Portions.amount(arg(words, 2), 1).to_i64()
-    target = Portions.amount(arg(words, 3), 1).to_i64()
-    numerator = 1000 * target - current * (1000 - weight)
-    if numerator <= 0 {
+    current = Portions.amount(arg(words, 1), 1)
+    weight = Portions.amount(arg(words, 2), 1)
+    target = Portions.amount(arg(words, 3), 1)
+    secured = current * (1000 - weight)
+    goal = 1000 * target
+    if goal <= secured {
         ["Needed on final: 0.0%", "The target is already secured without the final."]
     } else {
-        needed = (numerator + weight / 2) / weight
+        needed = (goal - secured + weight / 2) / weight
         first = "Needed on final: ${decimal1(needed)}%"
         if needed > 1000 {
             [first, "Above 100%: the target is out of reach even with a perfect final."]
@@ -194,7 +195,7 @@ collect_pairs = |pairs| match pairs {
     _ => []
 }
 
-decimal1 : I64 -> Str
+decimal1 : U64 -> Str
 decimal1 = |tenths| "${(tenths / 10).to_str()}.${(tenths % 10).to_str()}"
 
 decimal2 : U64 -> Str
