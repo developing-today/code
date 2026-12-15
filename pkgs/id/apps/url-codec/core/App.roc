@@ -83,7 +83,7 @@ hex_digit = |n| if n < 10 { 48 + n } else { 55 + n }
 ## uppercase hex: "a b&c" -> "a%20b%26c".
 encode_text : Str -> Str
 encode_text = |text| {
-    bytes = List.flat_map(Str.to_utf8(text), |b| if is_unreserved(b) { [b] } else { [37, hex_digit(b / 16), hex_digit(b % 16)] })
+    bytes = List.fold(Str.to_utf8(text), [], |acc, b| List.concat(acc, if is_unreserved(b) { [b] } else { [37, hex_digit(b / 16), hex_digit(b % 16)] }))
     Str.from_utf8_lossy(bytes)
 }
 
