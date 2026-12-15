@@ -3390,7 +3390,11 @@
       "shebang": true
     },
     "crash-gate": {
-      "attributes": [{ "group": "id" }],
+      "attributes": [
+        {
+          "group": "id"
+        }
+      ],
       "body": [["just --justfile pkgs/id/justfile crash-gate"]],
       "dependencies": [],
       "doc": "Run the identity module crash-safety gate through its module justfile.",
@@ -3920,7 +3924,11 @@
       "shebang": false
     },
     "test-shard-sandbox": {
-      "attributes": [{ "group": "id" }],
+      "attributes": [
+        {
+          "group": "id"
+        }
+      ],
       "body": [
         ["just --justfile pkgs/id/justfile test-shard-sandbox ", [["variable", "SHARD"]], " ", [["variable", "COUNT"]]]
       ],

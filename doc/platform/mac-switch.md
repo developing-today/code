@@ -9,7 +9,7 @@ the build/activation privilege boundary. Linux `just switch` is unchanged.
 Default source: `~/.config/nix`. For a review checkout:
 
 ```sh
-DREWRY_NIX_SOURCE="$HOME/.local/share/opencode/worktree/python-darwin-switch-20261215" \
+DREWRY_NIX_SOURCE="/path/to/darwin-nix-review" \
   just mac-switch --dry-run --build-only
 ```
 
