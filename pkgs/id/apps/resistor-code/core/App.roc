@@ -93,12 +93,16 @@ digit = |color| match color {
     _ => -1
 }
 
-## Multiplier exponent: digit colours are 0..9, gold is -1, silver is -2.
+## Multiplier exponent: digit colours are 0..9, gold is -1, silver is -2,
+## and -99 is the invalid sentinel (digit's own -1 would collide with gold).
 power : Str -> I64
 power = |color| match color {
     "gold" => -1
     "silver" => -2
-    _ => digit(color)
+    _ => {
+        d = digit(color)
+        if d < 0 { -99 } else { d }
+    }
 }
 
 ## Tolerance in hundredths of a percent; -1 when the colour has none.
