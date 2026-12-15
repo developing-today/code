@@ -109,7 +109,12 @@ impl Membrane {
         Self::default()
     }
 
-    fn mint(&mut self, parent: Option<HandleId>, boundary: Option<Boundary>, capability: &str) -> HandleId {
+    fn mint(
+        &mut self,
+        parent: Option<HandleId>,
+        boundary: Option<Boundary>,
+        capability: &str,
+    ) -> HandleId {
         let id = HandleId(self.next);
         self.next += 1;
         self.handles.insert(
@@ -178,7 +183,10 @@ impl Membrane {
     pub fn check(&self, id: HandleId) -> Result<(), MembraneError> {
         let mut current = Some(id);
         while let Some(at) = current {
-            let handle = self.handles.get(&at).ok_or(MembraneError::UnknownHandle(id))?;
+            let handle = self
+                .handles
+                .get(&at)
+                .ok_or(MembraneError::UnknownHandle(id))?;
             if self.revoked.contains(&at) {
                 return Err(MembraneError::Revoked(at));
             }
@@ -192,7 +200,9 @@ impl Membrane {
     /// liveness is [`Membrane::check`]'s question, not this one's.
     #[must_use]
     pub fn capability(&self, id: HandleId) -> Option<&str> {
-        self.handles.get(&id).map(|handle| handle.capability.as_str())
+        self.handles
+            .get(&id)
+            .map(|handle| handle.capability.as_str())
     }
 
     /// The boundary a handle crossed when it was derived, or `None`
@@ -278,9 +288,7 @@ mod tests {
         let mut membrane = Membrane::new();
         let root = membrane.grant("world.enter");
         let left = membrane.derive(root, Boundary::Embed, "a").unwrap();
-        let right = membrane
-            .derive(root, Boundary::Integrate, "b")
-            .unwrap();
+        let right = membrane.derive(root, Boundary::Integrate, "b").unwrap();
         let leaf = membrane
             .derive(left, Boundary::ExternalBridge, "c")
             .unwrap();
@@ -293,8 +301,14 @@ mod tests {
     fn unknown_handles_are_refused_not_silently_dead() {
         let mut membrane = Membrane::new();
         let ghost = HandleId(99);
-        assert_eq!(membrane.check(ghost), Err(MembraneError::UnknownHandle(ghost)));
-        assert_eq!(membrane.revoke(ghost), Err(MembraneError::UnknownHandle(ghost)));
+        assert_eq!(
+            membrane.check(ghost),
+            Err(MembraneError::UnknownHandle(ghost))
+        );
+        assert_eq!(
+            membrane.revoke(ghost),
+            Err(MembraneError::UnknownHandle(ghost))
+        );
         assert!(!membrane.is_live(ghost));
         assert_eq!(membrane.capability(ghost), None);
     }
