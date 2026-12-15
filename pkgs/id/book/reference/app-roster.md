@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `e070727eca7de0ead16d419447ef2b45f7849dd2b7ebbda32e8810deeeae6b10` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `da2a07488e64cb348c856796465756bc2bbb77f656a726633eb8568d9022ac32` (sorted paths and manifest contents).
 
-Tracked app manifests: **156**.
+Tracked app manifests: **157**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -133,6 +133,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `rune-caverns` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `sale-price` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `savings-goal` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `set-daily` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `sheets` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shift-hours` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shutter-nine` | `program/` | roc-world, roc-web-wasm, roc-stdio |
