@@ -109,6 +109,26 @@ move_of = |text| {
     }
 }
 
+## Place or remove a queen by board position (0-63).
+place_pos : Model, U64 -> Model
+place_pos = |m, pos| {
+    if pos > 63 {
+        m
+    } else if List.contains(m.queens, pos) {
+        { ..m, queens: List.keep_if(m.queens, |q| q != pos) }
+    } else if List.len(m.queens) >= 8 {
+        m
+    } else {
+        placed = { ..m, queens: List.append(m.queens, pos) }
+        if solved(placed) {
+            key = solution_key(placed.queens)
+            if List.contains(placed.found, key) { placed } else { { ..placed, found: List.append(placed.found, key) } }
+        } else {
+            placed
+        }
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     if raw == "reset" {
@@ -116,22 +136,20 @@ update = |m, _pid, raw| {
     } else if raw == "undo" {
         { ..m, queens: List.drop_last(m.queens, 1) }
     } else {
-        pos = move_of(raw)
-        if pos > 63 {
-            m
-        } else if List.contains(m.queens, pos) {
-            { ..m, queens: List.keep_if(m.queens, |q| q != pos) }
-        } else if List.len(m.queens) >= 8 {
-            m
-        } else {
-            placed = { ..m, queens: List.append(m.queens, pos) }
-            if solved(placed) {
-                key = solution_key(placed.queens)
-                if List.contains(placed.found, key) { placed } else { { ..placed, found: List.append(placed.found, key) } }
-            } else {
-                placed
-            }
-        }
+        place_pos(m, move_of(raw))
+    }
+}
+
+## A two-digit decimal position from a snapshot chunk.
+chunk_pos : Str -> U64
+chunk_pos = |text| {
+    bytes = Str.to_utf8(text)
+    if List.len(bytes) != 2 {
+        999
+    } else {
+        hi = digit(List.get(bytes, 0) |> with_default(0))
+        lo = digit(List.get(bytes, 1) |> with_default(0))
+        if hi > 9 or lo > 9 { 999 } else { hi * 10 + lo }
     }
 }
 
@@ -180,9 +198,9 @@ restore = |text| {
             head = List.get(parts, 0) |> with_default("")
             tail = List.get(parts, 1) |> with_default("")
             placed_text = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(head), 2))
-            queen_moves = chunks(placed_text)
+            queen_positions = List.map(chunks(placed_text), chunk_pos)
             found_keys = if tail == "" { [] } else { List.drop_first(Str.split_on(tail, "."), 1) }
-            rebuilt = play({ queens: [], found: found_keys }, queen_moves)
+            rebuilt = List.fold(queen_positions, { queens: [], found: found_keys }, |acc, pos| place_pos(acc, pos))
             if snapshot(rebuilt) == text { rebuilt } else { init(0) }
         }
     }
