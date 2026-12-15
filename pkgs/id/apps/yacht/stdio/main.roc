@@ -17,8 +17,11 @@ Model : {
 
 program = { init, update, view }
 
+scored_count : List(U64) -> U64
+scored_count = |scores| List.fold(scores, 0, |acc, s| if s == 255 { acc } else { acc + 1 })
+
 summary : Game.State -> Str
-summary = |g| "rolls=${g.rolls.to_str()} scored=${(List.fold(g.scores, 0, |acc, s| if s == 255 { acc } else { acc + 1 })).to_str()}"
+summary = |g| "rolls=${g.rolls.to_str()} scored=${(scored_count(g.scores)).to_str()}"
 
 init : U64 -> Model
 init = |seed| {
