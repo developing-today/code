@@ -10,7 +10,7 @@ import { notebookEditor, readNotebook } from "./notebook.mjs";
 import { renderCloud } from "./cloud.mjs";
 import { boardGames, boardHints, createTable } from "./boards.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
-import { commandPad, commands } from "./commands.mjs";
+import { commandPad, commands, gamepadEdges } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { mountScorebook } from "./club/scores.mjs";
 import { clubBoard } from "./club/view.mjs";
@@ -90,7 +90,7 @@ let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {};
-let pilot, pilotScreen, arcadeControls, arena;
+let pilot, pilotScreen, arcadeControls, arena, gamepadControls;
 let restoring = false;
 let intervals = [];
 const seated = new Set();
@@ -196,6 +196,8 @@ function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
   arcadeControls?.destroy();
+  gamepadControls?.destroy();
+  gamepadControls = undefined;
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
   $("keys").replaceChildren(...keys.map((key,i)=>{
     const b = document.createElement("button");
@@ -356,6 +358,21 @@ function controls(kind) {
       },
     });
     if (arcadeControls) cancelHold=arcadeControls.cancel;
+  }
+  if (pad && !game) {
+    // Gamepad parity (#26276): poll the first connected standard pad and
+    // feed newly pressed tokens through input(), the keyboard's own path.
+    // Embedded players may deny the gamepad permission; fail silent.
+    let held;
+    const timer = setInterval(() => {
+      let padState;
+      try { padState = navigator.getGamepads?.()?.[0]; } catch { padState = null; }
+      if (!padState || padState.connected === false) { held = undefined; return; }
+      const edges = gamepadEdges(held, padState);
+      held = edges.held;
+      for (const token of edges.pressed) input(token);
+    }, 50);
+    gamepadControls = { destroy() { clearInterval(timer); } };
   }
   $("controls").hidden = false;
   if(id==="light-trails") configureRiders();

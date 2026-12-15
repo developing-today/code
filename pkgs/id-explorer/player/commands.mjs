@@ -112,6 +112,53 @@ function editorCommands(id, text, records) {
   return [];
 }
 
+// Gamepad parity (#26276): a standard-layout gamepad (W3C "standard"
+// mapping) speaks the same token vocabulary as the keyboard, so a pad
+// press dispatches exactly the command a key press would. club/console.mjs
+// is a draw-only scene renderer with no input surface, so the mapping
+// lives here, beside the keyboard vocabulary it mirrors, and player.mjs
+// polls it into the same input() path the keyboard uses.
+//
+//   D-pad (buttons 12-15) / left stick -> Arrow keys (the WASD equivalents)
+//   A (0) -> Enter, X (2) -> Space, Y (3) -> step's keyboard peers below
+//   Start (9) -> reset, LB (4) -> undo, RB (5) -> next
+// Buttons name pad keys directly where a pad has them ("step", "undo",
+// "next", "reset"); every token still goes through commands(), so a game
+// that does not know a token answers [] exactly as it does for a key.
+const gamepadButtons = [
+  [0,"enter"],[2," "],[3,"step"],[9,"reset"],[4,"undo"],[5,"next"],
+  [12,"arrowup"],[13,"arrowdown"],[14,"arrowleft"],[15,"arrowright"],
+];
+export const GAMEPAD_DEADZONE = 0.5;
+
+/** Tokens for the controls currently held on a standard gamepad snapshot. */
+export function gamepadTokens(pad) {
+  if (!pad || !Array.isArray(pad.buttons)) return [];
+  const tokens = [];
+  for (const [index,token] of gamepadButtons) {
+    if (pad.buttons[index]?.pressed) tokens.push(token);
+  }
+  const [x,y] = Array.isArray(pad.axes) ? pad.axes : [];
+  if (typeof x === "number" && typeof y === "number") {
+    if (y <= -GAMEPAD_DEADZONE) tokens.push("arrowup");
+    if (y >= GAMEPAD_DEADZONE) tokens.push("arrowdown");
+    if (x <= -GAMEPAD_DEADZONE) tokens.push("arrowleft");
+    if (x >= GAMEPAD_DEADZONE) tokens.push("arrowright");
+  }
+  return [...new Set(tokens)];
+}
+
+/** Newly pressed tokens since the previous snapshot (edge detection). */
+export function gamepadEdges(previous, pad) {
+  const held = new Set(gamepadTokens(pad));
+  return { held, pressed: [...held].filter(token => !previous?.has(token)) };
+}
+
+/** The dispatched commands for a gamepad snapshot: gamepad in, keyboard out. */
+export function gamepadCommands(id, pad, records) {
+  return gamepadTokens(pad).flatMap(token => commands(id, token, records));
+}
+
 export function commands(id, token, records) {
   if (typeof token !== "string") return [];
   if (token.trimStart().startsWith("{")) return [token];

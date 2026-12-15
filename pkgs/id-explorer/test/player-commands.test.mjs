@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { commandPad, commands } from "../player/commands.mjs";
+import { commandPad, commands, gamepadCommands, gamepadEdges, gamepadTokens } from "../player/commands.mjs";
 
 const decode = (...args) => commands(...args).map(raw=>JSON.parse(raw));
 
@@ -89,4 +89,55 @@ test("oracle: map and sketch examples produce guest events without rewriting IDs
     const raw = ' {"kind":"Custom"}';
     assert.deepEqual(commands(id,raw),[raw]);
   }
+});
+
+const padWith = (pressed = [], axes = [0, 0]) => ({
+  buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i) })),
+  axes,
+});
+
+test("oracle: gamepad D-pad and left stick produce the keyboard arrows' commands", () => {
+  for (const [button, stick, key] of [
+    [12, [0, -1], "ArrowUp"], [13, [0, 1], "ArrowDown"],
+    [14, [-1, 0], "ArrowLeft"], [15, [1, 0], "ArrowRight"],
+  ]) {
+    assert.deepEqual(gamepadTokens(padWith([button])), [key.toLowerCase()]);
+    assert.deepEqual(gamepadTokens(padWith([], stick)), [key.toLowerCase()]);
+    for (const id of ["burrow", "colony", "orbit", "cloud-cobbler"]) {
+      assert.deepEqual(gamepadCommands(id, padWith([button]), { tick: 0 }),
+        commands(id, key, { tick: 0 }), id + " button " + button);
+      assert.deepEqual(gamepadCommands(id, padWith([], stick), { tick: 0 }),
+        commands(id, key, { tick: 0 }), id + " stick " + key);
+    }
+  }
+  // Inside the deadzone the stick is silent, and a missing pad is silent.
+  assert.deepEqual(gamepadTokens(padWith([], [0.49, -0.49])), []);
+  assert.deepEqual(gamepadTokens(null), []);
+  assert.deepEqual(gamepadCommands("cells", null), []);
+});
+
+test("oracle: gamepad face and shoulder buttons dispatch the same commands as their keys", () => {
+  for (const [button, token] of [[0, "enter"], [2, " "], [3, "step"], [9, "reset"], [4, "undo"], [5, "next"]]) {
+    assert.deepEqual(gamepadTokens(padWith([button])), [token]);
+    for (const id of ["chip8", "cells", "cloud-cobbler", "burrow", "colony", "orbit"]) {
+      assert.deepEqual(gamepadCommands(id, padWith([button]), { tick: 0 }),
+        commands(id, token, { tick: 0 }), id + " button " + button);
+    }
+  }
+  assert.deepEqual(gamepadCommands("cells", padWith([0])), ["step"]);
+  assert.deepEqual(gamepadCommands("cells", padWith([9])), ["reset"]);
+  assert.deepEqual(gamepadCommands("cloud-cobbler", padWith([4])), ["undo"]);
+  assert.deepEqual(gamepadCommands("cloud-cobbler", padWith([5])), ["next"]);
+  assert.deepEqual(decode("colony", "Enter"), gamepadCommands("colony", padWith([0])).map(raw => JSON.parse(raw)));
+});
+
+test("oracle: gamepad edges fire once per press, not per poll", () => {
+  const first = gamepadEdges(undefined, padWith([15]));
+  assert.deepEqual(first.pressed, ["arrowright"]);
+  const stillHeld = gamepadEdges(first.held, padWith([15]));
+  assert.deepEqual(stillHeld.pressed, []);
+  const released = gamepadEdges(stillHeld.held, padWith([]));
+  assert.deepEqual(released.pressed, []);
+  const repressed = gamepadEdges(released.held, padWith([15, 0]));
+  assert.deepEqual(repressed.pressed, ["enter", "arrowright"]);
 });
