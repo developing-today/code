@@ -33,10 +33,14 @@
 //! vault. Key VALUES travel base64-encoded over the child's stdin
 //! (the vault is a text store; PKCS#8 DER is binary) and are never
 //! printed or logged. The `drive` leg writes age-escrow files via
-//! the existing `key escrow` machinery into `<set>/escrow/`;
-//! uploading those files to Drive is NOT wired in this crate (no
-//! Drive client exists in fleet-cert) and is reported, not faked.
-//! Raw private keys NEVER go to the public R2 artifacts bucket:
+//! the existing `key escrow` machinery into `<set>/escrow/` and
+//! uploads them to Drive through Desktop Commander (Drew's route
+//! decision, 2026-12-15; see the drive escrow upload section
+//! below): success is reported only after a read-back verifies
+//! the uploaded file's name and size, and an unavailable route
+//! fails the command with the local escrow files kept — never a
+//! silent skip. Raw private keys NEVER go to Drive (only the
+//! age-escrow files do) or to the public R2 artifacts bucket:
 //! `publish-now` publishes bundles through the existing publish
 //! path, which ships public artifacts only.
 
@@ -536,11 +540,25 @@ fn apply_custody(
             std::fs::create_dir_all(escrow_dir)?;
             let out = escrow_dir.join(format!("{stem}.pk8.age"));
             crate::cli::encrypt_private_key(&algo, key_file, &out, recipient)?;
+            let upload_name = format!("{set_slug}--{owner_slug}--{stem}.pk8.age");
+            let up = upload_escrow_to_drive(&FleetCommanderExec, &out, &upload_name)
+                .map_err(|e| {
+                    CertError::engine(format!(
+                        "custody: Drive upload of escrow file {} via Desktop \
+                         Commander failed: {e} — the escrow file is kept \
+                         locally; fix the route and re-run, or re-run \
+                         without the drive custody leg",
+                        out.display()
+                    ))
+                })?;
             lines.push(format!(
-                "escrow: {} -> {} (age v1; upload to Drive is not wired in \
-                 fleet-cert — the file is ready in the set's escrow folder)",
+                "escrow: {} -> Drive folder {ESCROW_DRIVE_FOLDER_NAME} ({}) \
+                 as {} (file {}, {} bytes, read-back verified)",
                 custody_name(set_slug, owner_slug, algo),
-                out.display()
+                up.folder_id,
+                up.name,
+                up.file_id,
+                up.size
             ));
         }
         if custody.vault {
@@ -560,6 +578,284 @@ fn apply_custody(
         ));
     }
     Ok(lines)
+}
+
+// ------------------------------------------------- drive escrow upload
+//
+// The `drive` custody leg uploads the age-escrow files to Google
+// Drive through Desktop Commander (Drew's route decision,
+// 2026-12-15). fleet-cert shells out to `fleet commander exec` —
+// the same pattern the vault leg uses with `fleet secrets
+// set/get` — which runs commands on the laptop through the
+// Desktop Commander MCP endpoint (commander.security.cab), where
+// Drew's Google sign-in and the gws CLI live. The laptop stages
+// the file under ~/.fleet-pki-escrow/ and uploads it with
+// `gws drive +upload`; fleet-cert then reads the file back
+// (`gws drive files get`) and only reports success when the
+// read-back name and size match the local escrow file.
+//
+// Destination (recorded in the landing commit): the folder named
+// `pki-escrow` under the fleet Drive root — the fleet-root
+// convention of the patch-series exchange — resolved by name on
+// first use and created if absent. Files land flat in that folder
+// named `<set>--<owner>--<stem>.pk8.age`, so a set's escrow files
+// stay identifiable without a folder per set; a re-run for a new
+// generation uploads a fresh file beside the old one (Drive
+// allows same-name files; the read-back pins the new file id).
+// Overrides: FLEET_CERT_ESCROW_DRIVE_FOLDER pins the destination
+// folder id (skips resolve/create); FLEET_CERT_ESCROW_DRIVE_ROOT
+// changes the parent the `pki-escrow` folder is resolved under.
+//
+// Only age-escrow files ever take this route — raw private keys
+// never go to Drive. If the route is unavailable (laptop off,
+// Commander down, no gws on the laptop), the custody command
+// fails with the reason and the local escrow files are kept;
+// it never silently skips the upload or claims one it did not
+// read back.
+
+/// The Drive folder escrow files land in (under the fleet root).
+const ESCROW_DRIVE_FOLDER_NAME: &str = "pki-escrow";
+/// The fleet Drive root (patch-series exchange convention).
+const ESCROW_DRIVE_ROOT_DEFAULT: &str = "1oeFOcWAizNBsEo6ZDfrJKYwb7DRi57R0";
+
+/// Runs one command line on the laptop and returns its stdout.
+/// Production runs through Desktop Commander; tests substitute a
+/// scripted fake.
+trait RemoteExec {
+    fn exec(&self, command_line: &str, timeout_s: u64) -> Result<String>;
+}
+
+/// The production `RemoteExec`: `fleet commander exec` (tier T1),
+/// mirroring the vault leg's shell-out to `fleet secrets`.
+struct FleetCommanderExec;
+
+impl RemoteExec for FleetCommanderExec {
+    fn exec(&self, command_line: &str, timeout_s: u64) -> Result<String> {
+        let out = std::process::Command::new("fleet")
+            .args([
+                "commander",
+                "exec",
+                "--timeout",
+                &timeout_s.to_string(),
+                "--",
+                command_line,
+            ])
+            .output()
+            .map_err(|e| {
+                CertError::engine(format!(
+                    "cannot run `fleet commander exec` ({e}) — is the \
+                     fleet binary on PATH?"
+                ))
+            })?;
+        if !out.status.success() {
+            return Err(CertError::engine(format!(
+                "`fleet commander exec` failed ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
+/// Every remote line starts by resolving the laptop's gws CLI
+/// (either name it ships under) and failing honestly without one.
+const GWS_RESOLVE: &str = "G=$(command -v gws || command -v hatch_gws_cli); \
+    if [ -z \"$G\" ]; then echo 'no gws CLI (gws or hatch_gws_cli) on the \
+    laptop PATH' >&2; exit 3; fi; ";
+
+/// Slice the first JSON object out of a command's output (the
+/// commander path may frame the remote stdout with its own lines).
+fn extract_json(text: &str) -> Result<&str> {
+    let start = text
+        .find('{')
+        .ok_or_else(|| CertError::engine("no JSON object in remote output".into()))?;
+    let end = text
+        .rfind('}')
+        .ok_or_else(|| CertError::engine("no JSON object in remote output".into()))?;
+    if end < start {
+        return Err(CertError::engine("malformed JSON span in remote output".into()));
+    }
+    Ok(&text[start..=end])
+}
+
+fn parse_remote_json(output: &str, what: &str) -> Result<Value> {
+    let span = extract_json(output)?;
+    serde_json::from_str(span)
+        .map_err(|e| CertError::engine(format!("{what}: unparseable remote JSON: {e}")))
+}
+
+/// Remote line: list the escrow folder under the Drive root.
+fn list_folder_line(root_id: &str) -> String {
+    let params = json!({
+        "q": format!(
+            "name = '{ESCROW_DRIVE_FOLDER_NAME}' and '{root_id}' in parents \
+             and trashed = false"
+        ),
+        "fields": "files(id,name)",
+        "pageSize": 5,
+    })
+    .to_string();
+    format!(
+        "{GWS_RESOLVE}Q=$(printf %s '{}' | base64 -d); \
+         \"$G\" drive files list --params \"$Q\"",
+        b64_encode(params.as_bytes())
+    )
+}
+
+fn parse_folder_id(list_output: &str) -> Result<Option<String>> {
+    let v = parse_remote_json(list_output, "escrow folder list")?;
+    Ok(v.get("files")
+        .and_then(|f| f.as_array())
+        .and_then(|files| files.first())
+        .and_then(|first| first.get("id"))
+        .and_then(|id| id.as_str())
+        .map(str::to_string))
+}
+
+/// Remote line: create the escrow folder under the Drive root.
+fn create_folder_line(root_id: &str) -> String {
+    let body = json!({
+        "name": ESCROW_DRIVE_FOLDER_NAME,
+        "mimeType": "application/vnd.google-apps.folder",
+        "parents": [root_id],
+    })
+    .to_string();
+    format!(
+        "{GWS_RESOLVE}B=$(printf %s '{}' | base64 -d); \
+         \"$G\" drive files create --json \"$B\"",
+        b64_encode(body.as_bytes())
+    )
+}
+
+fn parse_created_id(create_output: &str) -> Result<String> {
+    let v = parse_remote_json(create_output, "escrow folder create")?;
+    v.get("id")
+        .and_then(|id| id.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| CertError::engine("escrow folder create named no folder id".into()))
+}
+
+/// Remote line: stage the escrow bytes on the laptop and upload
+/// them into the escrow folder under their Drive name.
+fn upload_line(folder_id: &str, upload_name: &str, content_b64: &str) -> String {
+    format!(
+        "{GWS_RESOLVE}D=\"$HOME/.fleet-pki-escrow\"; mkdir -p \"$D\" && \
+         printf %s '{content_b64}' | base64 -d > \"$D/{upload_name}\" && \
+         \"$G\" drive +upload \"$D/{upload_name}\" --parent {folder_id} \
+         --name \"{upload_name}\""
+    )
+}
+
+fn parse_upload_id(upload_output: &str) -> Result<String> {
+    let v = parse_remote_json(upload_output, "escrow upload")?;
+    v.get("id")
+        .and_then(|id| id.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| CertError::engine("escrow upload named no file id".into()))
+}
+
+/// Remote line: read the uploaded file's metadata back.
+fn file_get_line(file_id: &str) -> String {
+    format!(
+        "{GWS_RESOLVE}\"$G\" drive files get --params \
+         '{{\"fileId\":\"{file_id}\",\"fields\":\"id,name,size,webViewLink\"}}'"
+    )
+}
+
+/// What a verified escrow upload produced.
+struct EscrowUpload {
+    folder_id: String,
+    file_id: String,
+    name: String,
+    size: u64,
+}
+
+/// Verify the read-back: the file the destination reports must
+/// carry the upload's name and the local file's exact size (the
+/// Drive API reports size as a string; accept a number too).
+fn verify_readback(get_output: &str, expected_name: &str, expected_size: u64) -> Result<String> {
+    let v = parse_remote_json(get_output, "escrow read-back")?;
+    let name = v.get("name").and_then(|n| n.as_str()).unwrap_or_default();
+    if name != expected_name {
+        return Err(CertError::engine(format!(
+            "escrow read-back name mismatch: Drive reports '{name}', \
+             uploaded '{expected_name}'"
+        )));
+    }
+    let size = match v.get("size") {
+        Some(Value::String(s)) => s.parse::<u64>().ok(),
+        Some(Value::Number(n)) => n.as_u64(),
+        _ => None,
+    };
+    if size != Some(expected_size) {
+        return Err(CertError::engine(format!(
+            "escrow read-back size mismatch: Drive reports {size:?}, \
+             local file is {expected_size} bytes"
+        )));
+    }
+    v.get("id")
+        .and_then(|id| id.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| CertError::engine("escrow read-back named no file id".into()))
+}
+
+/// Resolve the escrow folder id: env pin, else find-or-create
+/// the `pki-escrow` folder under the Drive root.
+fn resolve_escrow_folder(
+    exec: &dyn RemoteExec,
+    folder_override: Option<String>,
+    root_id: &str,
+) -> Result<String> {
+    if let Some(id) = folder_override.filter(|s| !s.trim().is_empty()) {
+        return Ok(id.trim().to_string());
+    }
+    let out = exec.exec(&list_folder_line(root_id), 120)?;
+    if let Some(id) = parse_folder_id(&out)? {
+        return Ok(id);
+    }
+    let out = exec.exec(&create_folder_line(root_id), 120)?;
+    parse_created_id(&out)
+}
+
+/// Upload one local escrow file to Drive via the laptop, with
+/// read-back verification. `upload_name` is the Drive-side name
+/// (`<set>--<owner>--<stem>.pk8.age`).
+fn upload_escrow_to_drive(
+    exec: &dyn RemoteExec,
+    local_path: &Path,
+    upload_name: &str,
+) -> Result<EscrowUpload> {
+    let folder_override = std::env::var("FLEET_CERT_ESCROW_DRIVE_FOLDER").ok();
+    let root_id = std::env::var("FLEET_CERT_ESCROW_DRIVE_ROOT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| ESCROW_DRIVE_ROOT_DEFAULT.to_string());
+    upload_escrow_to_drive_with(exec, local_path, upload_name, folder_override, &root_id)
+}
+
+fn upload_escrow_to_drive_with(
+    exec: &dyn RemoteExec,
+    local_path: &Path,
+    upload_name: &str,
+    folder_override: Option<String>,
+    root_id: &str,
+) -> Result<EscrowUpload> {
+    let bytes = std::fs::read(local_path)?;
+    let folder_id = resolve_escrow_folder(exec, folder_override, root_id)?;
+    let out = exec.exec(
+        &upload_line(&folder_id, upload_name, &b64_encode(&bytes)),
+        300,
+    )?;
+    let file_id = parse_upload_id(&out)?;
+    let get_out = exec.exec(&file_get_line(&file_id), 120)?;
+    let verified_id = verify_readback(&get_out, upload_name, bytes.len() as u64)?;
+    Ok(EscrowUpload {
+        folder_id,
+        file_id: verified_id,
+        name: upload_name.to_string(),
+        size: bytes.len() as u64,
+    })
 }
 
 // ------------------------------------------------------------- publish-now
@@ -1834,5 +2130,169 @@ mod tests {
             assert!(script.contains("ml-dsa-87"), "registry values complete");
             assert!(script.contains("roots-only"), "cross-signing values complete");
         }
+    }
+
+    /// Scripted `RemoteExec` fake: records every command line and
+    /// answers from a queue of canned results.
+    struct MockExec {
+        responses: std::cell::RefCell<Vec<Result<String>>>,
+        lines: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl MockExec {
+        fn new(responses: Vec<Result<String>>) -> Self {
+            Self {
+                responses: std::cell::RefCell::new(responses),
+                lines: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl RemoteExec for MockExec {
+        fn exec(&self, command_line: &str, _timeout_s: u64) -> Result<String> {
+            self.lines.borrow_mut().push(command_line.to_string());
+            self.responses.borrow_mut().remove(0)
+        }
+    }
+
+    fn escrow_scratch(bytes: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "fleet-cert-escrow-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("ed25519.pk8.age");
+        std::fs::write(&path, bytes).expect("escrow file");
+        path
+    }
+
+    #[test]
+    fn escrow_upload_happy_path_with_existing_folder() {
+        let content = b"age-encrypted-key-bytes";
+        let path = escrow_scratch(content);
+        let exec = MockExec::new(vec![
+            Ok(r#"{"files":[{"id":"FOLDER9","name":"pki-escrow"}]}"#.to_string()),
+            Ok(r#"{"id":"FILE7","name":"main--roots--ed25519.pk8.age"}"#.to_string()),
+            Ok(format!(
+                r#"{{"id":"FILE7","name":"main--roots--ed25519.pk8.age","size":"{}"}}"#,
+                content.len()
+            )),
+        ]);
+        let up = upload_escrow_to_drive_with(
+            &exec,
+            &path,
+            "main--roots--ed25519.pk8.age",
+            None,
+            "ROOTID",
+        )
+        .expect("upload");
+        assert_eq!(up.folder_id, "FOLDER9");
+        assert_eq!(up.file_id, "FILE7");
+        assert_eq!(up.size, content.len() as u64);
+        let lines = exec.lines.borrow();
+        assert_eq!(lines.len(), 3, "list, upload, read-back: {lines:?}");
+        assert!(lines[0].contains("drive files list"), "first resolves the folder");
+        assert!(
+            lines[1].contains(&b64_encode(content)),
+            "upload line carries the escrow bytes"
+        );
+        assert!(lines[1].contains("--parent FOLDER9"), "upload targets the folder");
+        assert!(lines[2].contains("drive files get"), "read-back last");
+    }
+
+    #[test]
+    fn escrow_upload_creates_folder_when_absent() {
+        let path = escrow_scratch(b"x");
+        let exec = MockExec::new(vec![
+            Ok(r#"{"files":[]}"#.to_string()),
+            Ok(r#"{"id":"MADE1","name":"pki-escrow"}"#.to_string()),
+            Ok(r#"{"id":"FILE8"}"#.to_string()),
+            Ok(r#"{"id":"FILE8","name":"s--o--ed25519.pk8.age","size":"1"}"#.to_string()),
+        ]);
+        let up = upload_escrow_to_drive_with(&exec, &path, "s--o--ed25519.pk8.age", None, "ROOTID")
+            .expect("upload");
+        assert_eq!(up.folder_id, "MADE1");
+        let lines = exec.lines.borrow();
+        assert_eq!(lines.len(), 4, "list, create, upload, read-back");
+        assert!(lines[1].contains("drive files create"), "creates the folder");
+    }
+
+    #[test]
+    fn escrow_upload_folder_pin_skips_resolution() {
+        let path = escrow_scratch(b"yy");
+        let exec = MockExec::new(vec![
+            Ok(r#"{"id":"FILE9"}"#.to_string()),
+            Ok(r#"{"id":"FILE9","name":"s--o--ed25519.pk8.age","size":"2"}"#.to_string()),
+        ]);
+        let up = upload_escrow_to_drive_with(
+            &exec,
+            &path,
+            "s--o--ed25519.pk8.age",
+            Some("PINNED".to_string()),
+            "ROOTID",
+        )
+        .expect("upload");
+        assert_eq!(up.folder_id, "PINNED");
+        assert_eq!(exec.lines.borrow().len(), 2, "upload + read-back only");
+    }
+
+    #[test]
+    fn escrow_upload_readback_mismatch_fails() {
+        let path = escrow_scratch(b"three");
+        let exec = MockExec::new(vec![
+            Ok(r#"{"id":"FILEA"}"#.to_string()),
+            Ok(r#"{"id":"FILEA","name":"s--o--ed25519.pk8.age","size":"999"}"#.to_string()),
+        ]);
+        let err = upload_escrow_to_drive_with(
+            &exec,
+            &path,
+            "s--o--ed25519.pk8.age",
+            Some("PINNED".to_string()),
+            "ROOTID",
+        )
+        .err()
+        .expect("must fail");
+        assert!(
+            err.to_string().contains("size mismatch"),
+            "honest read-back failure: {err}"
+        );
+    }
+
+    #[test]
+    fn escrow_upload_route_failure_propagates() {
+        let path = escrow_scratch(b"zz");
+        let exec = MockExec::new(vec![Err(CertError::engine(
+            "commander endpoint unreachable".into(),
+        ))]);
+        let err = upload_escrow_to_drive_with(
+            &exec,
+            &path,
+            "s--o--ed25519.pk8.age",
+            Some("PINNED".to_string()),
+            "ROOTID",
+        )
+        .err()
+        .expect("must fail");
+        assert!(
+            err.to_string().contains("commander endpoint unreachable"),
+            "the route's own reason surfaces: {err}"
+        );
+    }
+
+    #[test]
+    fn escrow_line_builders_carry_the_payloads() {
+        let list = list_folder_line("ROOTID");
+        let b64 = list
+            .split("printf %s '")
+            .nth(1)
+            .and_then(|rest| rest.split('\'').next())
+            .expect("base64 params in list line");
+        let params = String::from_utf8(b64_decode(b64).expect("decode")).expect("utf8");
+        assert!(params.contains("pki-escrow"), "query names the folder: {params}");
+        assert!(params.contains("ROOTID"), "query scopes to the root: {params}");
+        let create = create_folder_line("ROOTID");
+        assert!(create.contains("drive files create"));
+        let get = file_get_line("FILE7");
+        assert!(get.contains("FILE7") && get.contains("drive files get"));
     }
 }
