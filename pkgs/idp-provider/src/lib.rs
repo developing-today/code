@@ -99,6 +99,7 @@ pub mod ffdhe_lint;
 pub mod flatbuffers_verifier_lint;
 
 pub mod flow;
+pub mod fluentbit_lint;
 pub mod heap_queue;
 pub mod histogram_rule_lint;
 pub mod hpack_policy;
