@@ -61,14 +61,14 @@ update = |model, _pid, raw| match Commands.read(raw, 160) {
 
 ## is_umask distinguishes a plain mode reading from a umask application,
 ## whose lines also name the requested mode and the mask.
-Model : { value : U64, requested : U64, mask : U64, is_umask : Bool, has : Bool, message : Str, ok : Bool }
+Model : { value : U64, requested : U64, mask : U64, is_umask : Bool, has_value : Bool, message : Str, ok : Bool }
 
 title = "chmod and umask Helper"
 app_id = "chmod-bitmask"
 help = "Enter a mode to convert. Try mode 750"
 
 init : U64 -> Model
-init = |_seed| { value: 0, requested: 0, mask: 0, is_umask: Bool.False, has: Bool.False, message: help, ok: Bool.True }
+init = |_seed| { value: 0, requested: 0, mask: 0, is_umask: Bool.False, has_value: Bool.False, message: help, ok: Bool.True }
 
 example : Model -> Model
 example = |model| apply(model, ["mode", "750"])
@@ -80,7 +80,7 @@ parse_octal = |text| {
     if List.len(bytes) != 3 or !List.all(bytes, |b| b >= 48 and b <= 55) {
         Err("BAD")
     } else {
-        Ok(List.fold(bytes, 0, |acc, b| acc * 8 + Num.to_u64(b - 48)))
+        Ok(List.fold(bytes, 0, |acc, b| acc * 8 + (b - 48).to_u64()))
     }
 }
 
@@ -115,9 +115,9 @@ bit = |n| if n == 0 { 1 } else { 2 * bit(n - 1) }
 ## Render a 9-bit mode as three octal digits, e.g. 488 -> "750".
 octal_text : U64 -> Str
 octal_text = |v| Str.from_utf8_lossy([
-    48 + Num.to_u8((v / 64) % 8),
-    48 + Num.to_u8((v / 8) % 8),
-    48 + Num.to_u8(v % 8),
+    (48 + ((v / 64) % 8)).to_u8_wrap(),
+    (48 + ((v / 8) % 8)).to_u8_wrap(),
+    (48 + (v % 8)).to_u8_wrap(),
 ])
 
 ## Render a 9-bit mode in symbolic form, e.g. 488 -> "rwxr-x---".
@@ -148,7 +148,7 @@ apply = |model, words| match arg(words, 0) {
             { ..model, ok: Bool.False, message: "Try mode 750 to read an octal mode." }
         } else {
             match parse_octal(arg(words, 1)) {
-                Ok(v) => { value: v, requested: 0, mask: 0, is_umask: Bool.False, has: Bool.True, ok: Bool.True, message: "Mode ${octal_text(v)} is ${symbolic_text(v)}." }
+                Ok(v) => { value: v, requested: 0, mask: 0, is_umask: Bool.False, has_value: Bool.True, ok: Bool.True, message: "Mode ${octal_text(v)} is ${symbolic_text(v)}." }
                 Err(_) => { ..model, ok: Bool.False, message: "Enter exactly three octal digits, each from 0 to 7, e.g. mode 750." }
             }
         }
@@ -158,7 +158,7 @@ apply = |model, words| match arg(words, 0) {
             { ..model, ok: Bool.False, message: "Try symbolic rwxr-x--- to read a symbolic mode." }
         } else {
             match parse_symbolic(arg(words, 1)) {
-                Ok(v) => { value: v, requested: 0, mask: 0, is_umask: Bool.False, has: Bool.True, ok: Bool.True, message: "Mode ${symbolic_text(v)} is ${octal_text(v)}." }
+                Ok(v) => { value: v, requested: 0, mask: 0, is_umask: Bool.False, has_value: Bool.True, ok: Bool.True, message: "Mode ${symbolic_text(v)} is ${octal_text(v)}." }
                 Err(_) => { ..model, ok: Bool.False, message: "Enter nine characters: r, w or x or - in each of the nine positions, e.g. symbolic rwxr-x---." }
             }
         }
@@ -173,7 +173,7 @@ apply = |model, words| match arg(words, 0) {
                     Err(_) => { ..model, ok: Bool.False, message: "Enter the requested mode as three octal digits, e.g. umask 022 666." }
                     Ok(requested) => {
                         v = U64.bitwise_and(requested, U64.bitwise_xor(mask, 511))
-                        { value: v, requested, mask, is_umask: Bool.True, has: Bool.True, ok: Bool.True, message: "umask ${octal_text(mask)} turns ${octal_text(requested)} into ${octal_text(v)}." }
+                        { value: v, requested, mask, is_umask: Bool.True, has_value: Bool.True, ok: Bool.True, message: "umask ${octal_text(mask)} turns ${octal_text(requested)} into ${octal_text(v)}." }
                     }
                 }
             }
@@ -184,7 +184,7 @@ apply = |model, words| match arg(words, 0) {
 
 lines : Model -> List(Str)
 lines = |model| {
-    if !model.has {
+    if !model.has_value {
         []
     } else if model.is_umask {
         [
@@ -207,7 +207,7 @@ lines = |model| {
 ## Snapshot the validated input, never the calculated result.
 snapshot : Model -> Str
 snapshot = |model| {
-    if !model.has {
+    if !model.has_value {
         ""
     } else if model.is_umask {
         "umask ${octal_text(model.mask)} ${octal_text(model.requested)}"
