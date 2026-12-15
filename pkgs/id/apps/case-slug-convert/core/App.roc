@@ -136,7 +136,7 @@ words_of = |text| {
             { words: state.words, current: List.append(state.current, lower_byte(byte)) }
         }
     }
-    done = List.walk(Str.to_utf8(text), { words: [], current: [] }, step)
+    done = List.fold(Str.to_utf8(text), { words: [], current: [] }, step)
     List.map(flush(done).words, Str.from_utf8_lossy)
 }
 
@@ -202,7 +202,7 @@ restore = |text| {
             model
         }
     }
-    done = List.walk(Str.split_on(text, "\n"), init(0), step)
+    done = List.fold(Str.split_on(text, "\n"), init(0), step)
     { ..done, message: help, ok: Bool.True }
 }
 
