@@ -107,23 +107,11 @@ struct Ceilings {
 
 const CEILINGS: Ceilings = Ceilings {
     // 16 MiB / 64 MiB / 256 MiB / 1 GiB / 4 GiB of WASM memory.
-    wasm_memory_bytes: [
-        16 << 20,
-        64 << 20,
-        256 << 20,
-        1 << 30,
-        4 << 30,
-    ],
+    wasm_memory_bytes: [16 << 20, 64 << 20, 256 << 20, 1 << 30, 4 << 30],
     // Fuel units per tick.
     per_tick_fuel: [10_000, 50_000, 200_000, 1_000_000, 5_000_000],
     // 1 MiB / 8 MiB / 32 MiB / 128 MiB / 512 MiB of downloads.
-    blob_download_bytes: [
-        1 << 20,
-        8 << 20,
-        32 << 20,
-        128 << 20,
-        512 << 20,
-    ],
+    blob_download_bytes: [1 << 20, 8 << 20, 32 << 20, 128 << 20, 512 << 20],
     // Media/frame complexity score.
     media_complexity: [100, 400, 1_600, 6_400, 25_600],
 };
