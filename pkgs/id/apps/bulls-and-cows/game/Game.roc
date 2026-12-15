@@ -221,3 +221,31 @@ expect {
     })
     two.out == "35"
 }
+expect List.fold(range_list(4), 0, |acc, _i| advance(acc)) == 6372
+expect {
+    one = List.fold(range_list(1), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: 0, out: "" }, |acc, _i| {
+        rng = advance(acc.rng)
+        idx = rng % List.len(acc.pool)
+        picked = List.get(acc.pool, idx) |> with_default(0)
+        { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
+    })
+    one.rng == 1723
+}
+expect {
+    one = List.fold(range_list(1), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: 0, out: "" }, |acc, _i| {
+        rng = advance(acc.rng)
+        idx = rng % List.len(acc.pool)
+        picked = List.get(acc.pool, idx) |> with_default(0)
+        { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
+    })
+    one.out == "3"
+}
+expect {
+    one = List.fold(range_list(1), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: 0, out: "" }, |acc, _i| {
+        rng = advance(acc.rng)
+        idx = rng % List.len(acc.pool)
+        picked = List.get(acc.pool, idx) |> with_default(0)
+        { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
+    })
+    one.pool == [0, 1, 2, 4, 5, 6, 7, 8, 9]
+}
