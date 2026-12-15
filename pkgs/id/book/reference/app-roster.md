@@ -1,6 +1,6 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `e070727eca7de0ead16d419447ef2b45f7849dd2b7ebbda32e8810deeeae6b10` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `38c3b5b8261f454ff0da87c471ffcdc6b63047b357eb697fcc1778b2e4841de8` (sorted paths and manifest contents).
 
 Tracked app manifests: **156**.
 
@@ -111,7 +111,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `paint-plan` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pairs-parlor` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `paper-comet` | `program/` | roc-world, roc-web-wasm, roc-stdio |
-| `patience` | `program/` | roc-world, roc-web-wasm |
+| `patience` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pebble-sow` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `phpbb` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pig-picnic` | `program/` | roc-world, roc-web-wasm, roc-stdio |
