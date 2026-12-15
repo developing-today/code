@@ -1,0 +1,21 @@
+[app]
+id = "timers"
+name = "Timers"
+version = "0.1.0"
+description = "Named countdown timers and a Pomodoro cycle that keep ringing while the app is closed: each running timer is one host schedule fire, with pause, resume and cancel."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/timers"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/timers-web.wasm"
+purity = "impure"
+permissions = ["time.now", "schedule.at", "schedule.cancel"]

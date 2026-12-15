@@ -75,6 +75,12 @@ pub trait SessionIo: Send {
     fn recv(&mut self) -> impl Future<Output = Inbound> + Send;
     /// Send one text frame. Returns `false` when the peer is gone.
     fn send(&mut self, frame: String) -> impl Future<Output = bool> + Send;
+    /// Send shared text without requiring the transport to own the payload.
+    /// Existing adapters keep the owned-string path. Override this method
+    /// when writes can borrow the text until completion.
+    fn send_shared(&mut self, frame: &str) -> impl Future<Output = bool> + Send {
+        self.send(frame.to_owned())
+    }
     /// Whether this transport can carry binary frames. Only a session
     /// on a byte-capable transport may negotiate binary screen patches
     /// (F12.11 phase 3); on any other transport the negotiation falls
@@ -92,11 +98,24 @@ pub trait SessionIo: Send {
     /// capability or admin credential has been validated.
     fn mark_authorized(&mut self) {}
 
+    /// Install a revocation flag for sends belonging to a joined session.
+    /// Transports with retrying outbound backpressure re-check it after waits.
+    fn set_revocation_flag(&mut self, _revoked: Option<Arc<std::sync::atomic::AtomicBool>>) {}
+
     /// An authenticated account supplied by the server-side transport.
     /// This is billing context only; it never grants world authority and
     /// must not be derived from a client frame. Capability-only transports
     /// leave it unset.
     fn authenticated_caller_account(&self) -> Option<&str> {
+        None
+    }
+
+    /// The authenticated caller's home jurisdiction, resolved by the
+    /// server-side transport from its authoritative account record. This is
+    /// a partition boundary only; it never grants world authority and must
+    /// not be derived from a client frame, query parameter, or header.
+    /// Capability-only transports leave it unset.
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
         None
     }
 
@@ -313,6 +332,22 @@ pub(crate) enum ClientFrame {
         /// Continue after this key (exclusive).
         after: Option<String>,
     },
+    /// Read a bounded explicit selection with per-ID authorization outcomes.
+    /// Values come back only for IDs the request-scoped check granted; denial
+    /// and budget outcomes carry no value or metadata.
+    SelectedRecords {
+        capability: String,
+        #[serde(rename = "requestId")]
+        request_id: u64,
+        /// Requested record IDs, unique and in the caller's priority order.
+        ids: Vec<String>,
+        /// Largest number of granted values the caller wants back.
+        #[serde(rename = "maxObjects")]
+        max_objects: usize,
+        /// Largest encoded byte total the caller wants back.
+        #[serde(rename = "maxBytes")]
+        max_bytes: usize,
+    },
     /// Ask for a read-only doc ticket to replicate the records peer-to-peer.
     RecordsTicket {
         capability: String,
@@ -422,6 +457,61 @@ pub(crate) enum ClientFrame {
         admin_token: Option<String>,
         signed: Option<Signed>,
     },
+    /// Admin, or a signed request from a holder of the `EDIT_LOCKS`
+    /// power: set the world's admission lock for one verb (#21488). A
+    /// signed request covers `PUT /world/<name>/locks/<verb>` with the
+    /// lock as compact JSON for its body.
+    SetWorldLock {
+        verb: id_caps::admission_lock::Verb,
+        /// A lock expression (`id_caps::admission_lock::LockExpr`), parsed
+        /// by the handler so a malformed one gets a named refusal.
+        lock: serde_json::Value,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `DELETE /world/<name>/locks/<verb>` from a
+    /// holder of `EDIT_LOCKS`: clear the world's lock for one verb.
+    ClearWorldLock {
+        verb: id_caps::admission_lock::Verb,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `GET /world/<name>/locks` from a holder of
+    /// `SEE_LOCKS`: list the world's admission locks.
+    GetWorldLocks {
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `GET /world/<name>/locks/<verb>/test/<subject>`
+    /// from a holder of `SEE_LOCKS`: dry-run the world's lock for one verb
+    /// against an account (#21488 slice 4b). `scopes` stands in for a
+    /// presented chain's scopes, for `scope` atoms; the signed body is the
+    /// scope names as a compact JSON array, or empty when none are given.
+    TestWorldLock {
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        #[serde(default)]
+        scopes: Option<Vec<String>>,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `PUT /world/<name>/tags/<subject>/<tag>` from a
+    /// holder of `TAG` (`MUTE` for the `muted` tag): put a tag on an
+    /// account.
+    AddTag {
+        subject: String,
+        tag: String,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `DELETE /world/<name>/tags/<subject>/<tag>`
+    /// under the same power as adding it: take a tag off an account.
+    RemoveTag {
+        subject: String,
+        tag: String,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
     /// Admin: compile Roc sources and install the result.
     Compile {
         admin_token: String,
@@ -505,6 +595,12 @@ pub(crate) enum ClientFrame {
         presentation_token: String,
         action: String,
         values: serde_json::Map<String, serde_json::Value>,
+        /// Stable browser retry identity, persisted before the first send.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<String>,
+        /// Form definition revision pinned by the presentation token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
         /// Stale-decision token; see [`ClientFrame::Chat`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen_revision: Option<u64>,
@@ -699,6 +795,23 @@ pub struct ModuleSignature {
     pub signature: String,
 }
 
+/// Status of one selected-ID authorization check.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SelectedRecordStatus {
+    Granted,
+    Missing,
+    Denied,
+    OverBudget,
+}
+
+/// Per-ID result; deliberately contains no denial metadata.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct SelectedRecordOutcome {
+    pub(crate) id: String,
+    pub(crate) status: SelectedRecordStatus,
+}
+
 // Install frames are only produced/consumed with the `sandbox` feature.
 #[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Serialize)]
@@ -732,6 +845,10 @@ pub(crate) enum ServerFrame<'a> {
     FormResultStatus {
         form_id: &'a str,
         ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         presentation_token: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -813,6 +930,18 @@ pub(crate) enum ServerFrame<'a> {
         /// Present when more keys follow; pass as `after` to continue.
         next_after: Option<String>,
     },
+    /// Request-scoped selected-record answer: a status per requested ID in
+    /// request order, and values for granted IDs only. Denied, missing and
+    /// over-budget IDs carry no value, denial reason, or metadata, and IDs the
+    /// request did not name appear nowhere in the frame.
+    SelectedRecords {
+        #[serde(rename = "requestId")]
+        request_id: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sequence: Option<u64>,
+        selection: Vec<SelectedRecordOutcome>,
+        records: crate::world::Records,
+    },
     /// A read-only iroh-docs ticket for the records document.
     RecordsTicket {
         ticket: String,
@@ -884,6 +1013,43 @@ pub(crate) enum ServerFrame<'a> {
     Isolation {
         world: &'a str,
         isolation: Isolation,
+    },
+    /// An admission lock was set (#21488).
+    WorldLock {
+        world: &'a str,
+        verb: id_caps::admission_lock::Verb,
+        version: u64,
+    },
+    /// An admission lock was cleared; `cleared` is `false` when the verb
+    /// had none.
+    WorldLockCleared {
+        world: &'a str,
+        verb: id_caps::admission_lock::Verb,
+        cleared: bool,
+    },
+    /// The world's admission locks.
+    WorldLocks {
+        world: &'a str,
+        locks: Vec<super::admission::WorldLockEntry>,
+    },
+    /// A lock dry run (#21488 slice 4b): whether the verb has a lock,
+    /// whether it admits the account, and the atom that decided it.
+    WorldLockTest {
+        world: &'a str,
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        locked: bool,
+        admitted: bool,
+        deciding: Option<id_caps::admission_lock::LockExpr>,
+    },
+    /// A tag change: whether the account now carries the tag, and whether
+    /// this frame changed it.
+    Tag {
+        world: &'a str,
+        subject: String,
+        tag: String,
+        carried: bool,
+        changed: bool,
     },
     /// The world's sharing and file settings after a change.
     Policy {
@@ -1072,6 +1238,9 @@ pub(crate) struct CompileFile {
 #[derive(Clone)]
 pub struct WorldService {
     pub(crate) world: WorldHandle,
+    /// Optional read-only service selected for member joins on a hosted
+    /// replica. Hub-level creation and admin-first frames remain on primary.
+    pub(crate) member_read_replica: Option<Arc<WorldService>>,
     pub(crate) admin_token: Option<String>,
     pub(crate) blobs: Option<Store>,
     pub(crate) module_pin: Arc<Mutex<Option<TempTag>>>,

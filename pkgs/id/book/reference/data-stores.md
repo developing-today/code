@@ -44,6 +44,14 @@ Other named hash domains in `id-store`: `id.name-candidate/v1`, `id.name-curatio
 | Record format  | CBOR records with `RECORD_VERSION = 1`.     |
 | Head domain    | `id.sidecar-head/v1`.                       |
 
+Related links are stored in the sidecar payload addressed by `hash.metadata`,
+with no separate index required to preserve them. The public
+`id_store::related_links` module orders links canonically so input order
+does not change the snapshot ID. Path references are normalized relative to
+their namespace, and unresolved targets remain explicit dangling links on
+rewrite. The [shipped implementation](https://github.com/developing-today/code/pull/13801)
+has conformance coverage for these rules.
+
 ## The event store (id-events)
 
 | Item          | Value                                                                                                                                                                    |
