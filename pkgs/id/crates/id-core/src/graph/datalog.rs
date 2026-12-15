@@ -332,10 +332,11 @@ fn stratify(program: &Program) -> Result<BTreeMap<Vec<u8>, u32>, DatalogError> {
                 let pred = bytes(&literal.predicate);
                 if let Some(&body_stratum) = strata.get(&pred) {
                     let need = body_stratum + u32::from(literal.negated);
-                    let entry = strata.get_mut(&head).unwrap_or(&mut 0);
-                    if *entry < need {
-                        *entry = need;
-                        changed = true;
+                    if let Some(entry) = strata.get_mut(&head) {
+                        if *entry < need {
+                            *entry = need;
+                            changed = true;
+                        }
                     }
                 }
             }
