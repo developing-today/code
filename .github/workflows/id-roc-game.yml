@@ -1,4 +1,4 @@
-# Verification + artifact publishing for the Roc space-invaders game
+# Verification + artifact publishing for selected Roc games
 # (#14939, slice 5 of #14861).
 #
 # Builds the game to wasm with the pinned Roc toolchain (the pkgs/id
@@ -202,6 +202,9 @@ jobs:
 
       - name: Checkers tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/checkers/program/main.roc
+
+      - name: Harbor Hex tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/harbor-hex/program/main.roc
 
       - name: Chess tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/chess/program/main.roc
