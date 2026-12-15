@@ -510,7 +510,7 @@ mod tests {
                     "g",
                     &format!("subject-{i}"),
                     1,
-                    4,
+                    2,
                     u8::try_from(i).unwrap(),
                 )
             })
