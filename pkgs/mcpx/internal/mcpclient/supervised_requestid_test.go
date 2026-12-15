@@ -126,8 +126,25 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 			return
 		default:
 		}
-		if err := TerminateSupervisorSocket(sock); err != nil {
-			t.Errorf("terminate supervisor: %v", err)
+		// Detach is asynchronous supervisor-side: the last transport's
+		// Close lands before pumpStdin observes EOF and detaches, so a
+		// terminate issued immediately can be refused as "a daemon is
+		// attached" (the flake behind #25119's basic: test failures).
+		// Retry only while the refusal is that async-detach refusal —
+		// the same pattern as terminateOnceDetached in
+		// supervised_terminate_unlink_test.go — and treat any other
+		// error, or a refusal that outlives the deadline, as real.
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			err := TerminateSupervisorSocket(sock)
+			if err == nil {
+				break
+			}
+			if !IsSupervisorRefusal(err) || time.Now().After(deadline) {
+				t.Errorf("terminate supervisor: %v", err)
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		select {
 		case runErr := <-runDone:
