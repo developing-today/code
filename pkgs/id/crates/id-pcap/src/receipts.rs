@@ -64,7 +64,6 @@ use id_sync::federation::slices::b19_signed_receipt::{
     self as b19, Issuer, RECEIPT_DOMAIN, ReceiptClaim, ReceiptContext, ReceiptError,
     SignedReceipt, VerifiedReceipt,
 };
-use id_sync::federation::slices::b32_ingest_gate::payload_digest as sha256_payload_digest;
 
 use crate::{
     Archive, Cid, PcapError, PhaseRecord, RuntimeProfile, canonical_json_bytes, validate_chain,
@@ -101,8 +100,11 @@ pub enum ReceiptBindingError {
     #[error(transparent)]
     Pcap(#[from] PcapError),
     /// A B19 receipt error (issuance, parse, or verification).
-    #[error(transparent)]
-    Receipt(#[from] ReceiptError),
+    /// B19's `ReceiptError` implements neither `Display` nor
+    /// `Error`, so it is carried as a value with a manual `From`,
+    /// not as a thiserror source.
+    #[error("B19 receipt error: {0:?}")]
+    Receipt(ReceiptError),
     /// A B05 signer-binding error.
     #[error(transparent)]
     Binding(#[from] BindingError),
@@ -184,11 +186,20 @@ fn validate_before_signing<'a>(
     Ok(&phase.record)
 }
 
+impl From<ReceiptError> for ReceiptBindingError {
+    fn from(error: ReceiptError) -> Self {
+        Self::Receipt(error)
+    }
+}
+
 /// The digest a Gatherer Witness binds for `record` (§6.1):
-/// SHA-256 of the 32 phase-record CID bytes.
+/// SHA-256 of the 32 phase-record CID bytes (the same digest B19's
+/// `verify_present` computes over the CID bytes as its content).
 pub fn gatherer_payload_digest(record: &PhaseRecord) -> Result<[u8; 32], ReceiptBindingError> {
     let cid_bytes = record.phase_record_cid()?.digest()?;
-    Ok(sha256_payload_digest(&cid_bytes))
+    let mut hasher = Sha256::new();
+    hasher.update(cid_bytes);
+    Ok(hasher.finalize().into())
 }
 
 /// Issue a Gatherer Witness receipt for one phase of `archive`
