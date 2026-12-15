@@ -61,8 +61,8 @@ use id_sync::federation::slices::b05_signer_binding::{
     BindingError, BindingRegistry, VerifiedIdentity, verify_bound_signature,
 };
 use id_sync::federation::slices::b19_signed_receipt::{
-    self as b19, Issuer, RECEIPT_DOMAIN, ReceiptClaim, ReceiptContext, ReceiptError,
-    SignedReceipt, VerifiedReceipt,
+    self as b19, Issuer, RECEIPT_DOMAIN, ReceiptClaim, ReceiptContext, ReceiptError, SignedReceipt,
+    VerifiedReceipt,
 };
 
 use crate::{
@@ -126,7 +126,9 @@ pub enum ReceiptBindingError {
     PayloadMismatch(String),
     /// Sign-time refusal: the target phase fails §9 step 4 purity
     /// admission, so no receipt may be issued for it (§6.4).
-    #[error("purity admission failed for phase {phase}: kernel is not pure/reproducible_with_deps with certified caps")]
+    #[error(
+        "purity admission failed for phase {phase}: kernel is not pure/reproducible_with_deps with certified caps"
+    )]
     PurityViolation {
         /// The phase index that failed admission.
         phase: u64,
@@ -294,7 +296,11 @@ pub fn runtime_profile_digest(profile: &RuntimeProfile) -> Result<Cid, PcapError
 pub fn pae(payload_type: &str, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"DSSEv1");
-    out.extend_from_slice(&u32::try_from(payload_type.len()).unwrap_or(u32::MAX).to_be_bytes());
+    out.extend_from_slice(
+        &u32::try_from(payload_type.len())
+            .unwrap_or(u32::MAX)
+            .to_be_bytes(),
+    );
     out.extend_from_slice(payload_type.as_bytes());
     out.extend_from_slice(&u32::try_from(body.len()).unwrap_or(u32::MAX).to_be_bytes());
     out.extend_from_slice(body);
@@ -532,7 +538,9 @@ fn take_u64_be(bytes: &[u8], pos: &mut usize) -> Result<u64, ReceiptBindingError
 /// structural validation.
 fn b19_frame_len(bytes: &[u8]) -> Result<usize, ReceiptBindingError> {
     if !bytes.starts_with(RECEIPT_DOMAIN) {
-        return Err(malformed("frame does not start with the B19 receipt domain"));
+        return Err(malformed(
+            "frame does not start with the B19 receipt domain",
+        ));
     }
     let mut pos = RECEIPT_DOMAIN.len();
     take(bytes, &mut pos, 32)?; // receipt_id
@@ -623,12 +631,10 @@ fn parse_canonical<T>(bytes: &[u8], what: &'static str) -> Result<T, ReceiptBind
 where
     T: serde::de::DeserializeOwned + Serialize,
 {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| malformed(format!("{what}: not UTF-8")))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| malformed(format!("{what}: not UTF-8")))?;
     let value = id_core::json_unique::parse_json_without_duplicate_keys(text)
         .map_err(|e| malformed(format!("{what}: {e}")))?;
-    let parsed: T = serde_json::from_value(value)
-        .map_err(|e| malformed(format!("{what}: {e}")))?;
+    let parsed: T = serde_json::from_value(value).map_err(|e| malformed(format!("{what}: {e}")))?;
     if canonical_json_bytes(&parsed)? != bytes {
         return Err(malformed(format!("{what}: not in canonical form")));
     }
@@ -728,10 +734,10 @@ pub fn check_archive_receipts(
 mod tests {
     use super::*;
     use crate::{
-        Abi, Inputs, Kernel, Manifest, Outcome, Outputs, PhaseEntry, RedactionMode,
-        RuntimeProfile, Visibility, blob_cid, compute_dep_closure_cid,
-        compute_input_bundle_cid, compute_output_bundle_cid, derive_run_id, genesis_anchor_cid,
-        provenance_digest, read_archive, write_archive,
+        Abi, Inputs, Kernel, Manifest, Outcome, Outputs, PhaseEntry, RedactionMode, RuntimeProfile,
+        Visibility, blob_cid, compute_dep_closure_cid, compute_input_bundle_cid,
+        compute_output_bundle_cid, derive_run_id, genesis_anchor_cid, provenance_digest,
+        read_archive, write_archive,
     };
     use id_sync::federation::slices::b19_signed_receipt::ReceiptContext;
     use std::collections::BTreeMap;
@@ -986,10 +992,7 @@ mod tests {
             .unwrap_or_else(|_| blob_cid(b"x"))
             .digest()
             .unwrap_or([0u8; 32]);
-        let challenge = record
-            .prev_phase_receipt_cid
-            .digest()
-            .unwrap_or([0u8; 32]);
+        let challenge = record.prev_phase_receipt_cid.digest().unwrap_or([0u8; 32]);
         let foreign = issuer
             .verify_present(&cid_bytes, challenge, "id-pcap/other/v1", ctx())
             .unwrap_or_else(|_| panic!("foreign receipt issuance failed"));
@@ -1053,8 +1056,7 @@ mod tests {
         ));
         let archive = sample_archive("pure");
         let (witness, _) = issued_pair(&archive);
-        let mut segment =
-            encode_receipt_segment(&[ReceiptItem::B19(witness)]).unwrap_or_default();
+        let mut segment = encode_receipt_segment(&[ReceiptItem::B19(witness)]).unwrap_or_default();
         segment.push(0x00);
         assert!(matches!(
             split_receipt_segment(&segment),
