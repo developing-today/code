@@ -1157,7 +1157,7 @@ mod tests {
         let b = slot("b", b"two");
         let forward =
             compute_input_bundle_cid(&[a.clone(), b.clone()]).unwrap_or_else(|_| cid_of(b"x"));
-        let reverse = compute_input_bundle_cid(&[b, a]).unwrap_or_else(|_| cid_of(b"x"));
+        let reverse = compute_input_bundle_cid(&[b, a.clone()]).unwrap_or_else(|_| cid_of(b"x"));
         assert_eq!(forward, reverse);
         let mut changed = a;
         changed.byte_len += 1;
