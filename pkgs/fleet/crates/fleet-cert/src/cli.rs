@@ -2579,8 +2579,12 @@ mod key_ceremony_tests {
         for algo in [
             AlgorithmId::Ed25519,
             AlgorithmId::P256,
+            AlgorithmId::P384,
             AlgorithmId::Rsa2048,
+            AlgorithmId::Rsa4096,
             AlgorithmId::MlDsa44,
+            AlgorithmId::MlDsa65,
+            AlgorithmId::MlDsa87,
         ] {
             let key = engine::generate_key(algo).expect("generate");
             let cert = rcgen::CertificateParams::new(Vec::<String>::new())

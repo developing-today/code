@@ -535,8 +535,13 @@ fn signature_algorithm_for(algo: AlgorithmId) -> (&'static [u64], bool) {
     match algo {
         AlgorithmId::Ed25519 => (&[1, 3, 101, 112], false),
         AlgorithmId::P256 => (&[1, 2, 840, 10045, 4, 3, 2], false),
-        AlgorithmId::Rsa2048 | AlgorithmId::Rsa4096 => (&[1, 2, 840, 113549, 1, 1, 11], true),
+        AlgorithmId::P384 => (&[1, 2, 840, 10045, 4, 3, 3], false),
+        AlgorithmId::Rsa2048 | AlgorithmId::Rsa4096 | AlgorithmId::Rsa8192 => {
+            (&[1, 2, 840, 113549, 1, 1, 11], true)
+        }
         AlgorithmId::MlDsa44 => (&[2, 16, 840, 1, 101, 3, 4, 3, 17], false),
+        AlgorithmId::MlDsa65 => (&[2, 16, 840, 1, 101, 3, 4, 3, 18], false),
+        AlgorithmId::MlDsa87 => (&[2, 16, 840, 1, 101, 3, 4, 3, 19], false),
     }
 }
 
