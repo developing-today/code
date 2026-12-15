@@ -201,3 +201,23 @@ expect advance(1723) == 6826
 expect (List.get([10, 11, 12, 13], 3) |> with_default(99)) == 13
 expect range_list(4) == [0, 1, 2, 3]
 expect deal(0) == "3572"
+expect List.keep_if([0, 1, 2, 3], |d| d != 2) == [0, 1, 3]
+expect (1723 % 10) == 3
+expect {
+    one = List.fold(range_list(1), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: 0, out: "" }, |acc, _i| {
+        rng = advance(acc.rng)
+        idx = rng % List.len(acc.pool)
+        picked = List.get(acc.pool, idx) |> with_default(0)
+        { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
+    })
+    one.out == "3" and one.rng == 1723
+}
+expect {
+    two = List.fold(range_list(2), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: 0, out: "" }, |acc, _i| {
+        rng = advance(acc.rng)
+        idx = rng % List.len(acc.pool)
+        picked = List.get(acc.pool, idx) |> with_default(0)
+        { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
+    })
+    two.out == "35"
+}
