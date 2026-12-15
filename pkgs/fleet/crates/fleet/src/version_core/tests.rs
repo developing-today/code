@@ -1002,7 +1002,8 @@ fn oracle_attestation_complete() {
             let att = tag.attestation.as_ref().expect("minted tags carry attestations");
             prop_assert!(att.is_complete(), "attestation for {} complete", tag.name);
             let rendered = att.render();
-            prop_assert_eq!(Attestation::parse(&rendered).as_ref(), Some(att));
+            let parsed_att = Attestation::parse(&rendered);
+            prop_assert_eq!(parsed_att.as_ref(), Some(att));
             prop_assert_eq!(&att.unit, &tag.unit);
             prop_assert_eq!(&att.version, &tag.version.to_string());
             prop_assert_eq!(&att.commit, &tag.commit);
