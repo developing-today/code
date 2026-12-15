@@ -670,12 +670,12 @@ const GWS_RESOLVE: &str = "G=$(command -v gws || command -v hatch_gws_cli); \
 fn extract_json(text: &str) -> Result<&str> {
     let start = text
         .find('{')
-        .ok_or_else(|| CertError::engine("no JSON object in remote output".into()))?;
+        .ok_or_else(|| CertError::engine("no JSON object in remote output"))?;
     let end = text
         .rfind('}')
-        .ok_or_else(|| CertError::engine("no JSON object in remote output".into()))?;
+        .ok_or_else(|| CertError::engine("no JSON object in remote output"))?;
     if end < start {
-        return Err(CertError::engine("malformed JSON span in remote output".into()));
+        return Err(CertError::engine("malformed JSON span in remote output"));
     }
     Ok(&text[start..=end])
 }
@@ -734,7 +734,7 @@ fn parse_created_id(create_output: &str) -> Result<String> {
     v.get("id")
         .and_then(|id| id.as_str())
         .map(str::to_string)
-        .ok_or_else(|| CertError::engine("escrow folder create named no folder id".into()))
+        .ok_or_else(|| CertError::engine("escrow folder create named no folder id"))
 }
 
 /// Remote line: stage the escrow bytes on the laptop and upload
@@ -753,7 +753,7 @@ fn parse_upload_id(upload_output: &str) -> Result<String> {
     v.get("id")
         .and_then(|id| id.as_str())
         .map(str::to_string)
-        .ok_or_else(|| CertError::engine("escrow upload named no file id".into()))
+        .ok_or_else(|| CertError::engine("escrow upload named no file id"))
 }
 
 /// Remote line: read the uploaded file's metadata back.
@@ -798,7 +798,7 @@ fn verify_readback(get_output: &str, expected_name: &str, expected_size: u64) ->
     v.get("id")
         .and_then(|id| id.as_str())
         .map(str::to_string)
-        .ok_or_else(|| CertError::engine("escrow read-back named no file id".into()))
+        .ok_or_else(|| CertError::engine("escrow read-back named no file id"))
 }
 
 /// Resolve the escrow folder id: env pin, else find-or-create
@@ -2263,7 +2263,7 @@ mod tests {
     fn escrow_upload_route_failure_propagates() {
         let path = escrow_scratch(b"zz");
         let exec = MockExec::new(vec![Err(CertError::engine(
-            "commander endpoint unreachable".into(),
+            "commander endpoint unreachable",
         ))]);
         let err = upload_escrow_to_drive_with(
             &exec,
