@@ -401,7 +401,14 @@ pub fn encode_frame_update(
     if sync {
         out.push_str(SYNC_BEGIN);
     }
-    out.push_str(&encode_frame(image_id, format, root_width, root_height, rect, payload_base64)?);
+    out.push_str(&encode_frame(
+        image_id,
+        format,
+        root_width,
+        root_height,
+        rect,
+        payload_base64,
+    )?);
     let compose = encode_compose(image_id, frame_number, rect.x, rect.y);
     out.push_str(&compose);
     if sync {
@@ -424,7 +431,8 @@ mod tests {
     // the transfer, not an optional cleanup.
     #[test]
     fn shm_transfer_encodes_the_name_not_pixels() {
-        let transfer = ShmTransfer::encode(id(7), PixelFormat::Rgba, 64, 32, "/id-frame-7").unwrap();
+        let transfer =
+            ShmTransfer::encode(id(7), PixelFormat::Rgba, 64, 32, "/id-frame-7").unwrap();
         let expected_payload = base64::engine::general_purpose::STANDARD.encode("/id-frame-7");
         assert_eq!(
             transfer.sequence,
@@ -464,15 +472,33 @@ mod tests {
         };
         let encoded = encode_frame(id(3), PixelFormat::Rgba, 100, 100, rect, "QUJD").unwrap();
         assert_eq!(encoded, "\x1b_Ga=f,f=32,i=3,x=10,y=20,s=30,v=40;QUJD\x1b\\");
-        assert_eq!(encode_compose(id(3), 2, 10, 20), "\x1b_Ga=c,i=3,r=2,x=10,y=20\x1b\\");
+        assert_eq!(
+            encode_compose(id(3), 2, 10, 20),
+            "\x1b_Ga=c,i=3,r=2,x=10,y=20\x1b\\"
+        );
     }
 
     #[test]
     fn out_of_root_and_empty_rects_are_refused() {
         for rect in [
-            FrameRect { x: 90, y: 0, width: 20, height: 10 },
-            FrameRect { x: 0, y: 95, width: 10, height: 10 },
-            FrameRect { x: 0, y: 0, width: 0, height: 10 },
+            FrameRect {
+                x: 90,
+                y: 0,
+                width: 20,
+                height: 10,
+            },
+            FrameRect {
+                x: 0,
+                y: 95,
+                width: 10,
+                height: 10,
+            },
+            FrameRect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 10,
+            },
         ] {
             assert!(encode_frame(id(3), PixelFormat::Rgba, 100, 100, rect, "QUJD").is_err());
         }
@@ -481,9 +507,18 @@ mod tests {
     #[test]
     fn sync_reply_parsing_reads_decrqm_values() {
         assert_eq!(parse_sync_reply(b"\x1b[?2026;1$y"), Some(SyncSupport::Set));
-        assert_eq!(parse_sync_reply(b"\x1b[?2026;2$y"), Some(SyncSupport::Reset));
-        assert_eq!(parse_sync_reply(b"\x1b[?2026;0$y"), Some(SyncSupport::NotRecognised));
-        assert_eq!(parse_sync_reply(b"\x1b[?2026;4$y"), Some(SyncSupport::PermanentlyReset));
+        assert_eq!(
+            parse_sync_reply(b"\x1b[?2026;2$y"),
+            Some(SyncSupport::Reset)
+        );
+        assert_eq!(
+            parse_sync_reply(b"\x1b[?2026;0$y"),
+            Some(SyncSupport::NotRecognised)
+        );
+        assert_eq!(
+            parse_sync_reply(b"\x1b[?2026;4$y"),
+            Some(SyncSupport::PermanentlyReset)
+        );
         // Another mode's reply, and a truncated one, are not answers.
         assert_eq!(parse_sync_reply(b"\x1b[?25;1$y"), None);
         assert_eq!(parse_sync_reply(b"\x1b[?2026;1"), None);
@@ -536,10 +571,12 @@ mod tests {
             width: 4,
             height: 4,
         };
-        let synced = encode_frame_update(id(9), PixelFormat::Rgba, 8, 8, rect, 1, "AA==", true).unwrap();
+        let synced =
+            encode_frame_update(id(9), PixelFormat::Rgba, 8, 8, rect, 1, "AA==", true).unwrap();
         assert!(synced.starts_with(SYNC_BEGIN));
         assert!(synced.ends_with(SYNC_END));
-        let plain = encode_frame_update(id(9), PixelFormat::Rgba, 8, 8, rect, 1, "AA==", false).unwrap();
+        let plain =
+            encode_frame_update(id(9), PixelFormat::Rgba, 8, 8, rect, 1, "AA==", false).unwrap();
         assert!(!plain.contains("2026"));
     }
 }
