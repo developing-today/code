@@ -2,10 +2,10 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 
-App := {}.{{
+App := {}.{
     State : Model
 
-    program : {{
+    program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
         view : Model -> Str,
@@ -14,29 +14,29 @@ App := {}.{{
         wants : Model -> Str,
         snapshot : Model -> Str,
         restore : Str -> Model,
-    }}
-    program = {{ init, update, view, layout, records, wants, snapshot, restore }}
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
 
-    stdio_program : {{
+    stdio_program : {
         init : U64 -> Model,
         update : Model, Str -> Model,
         view : Model -> Str,
-    }}
-    stdio_program = {{
+    }
+    stdio_program = {
         init: init,
         update: |m, line| update(m, 1, line),
         view: stdio_view,
-    }}
-}}
+    }
+}
 
 wants : Model -> Str
-wants = |_model| "{{}}"
+wants = |_model| "{}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| {{ app_id, title, lines: lines(model), message: model.message, ok: model.ok }}
+panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -51,23 +51,23 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {{
-    TooLong => {{ ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }}
-    Multiline => {{ ..model, ok: Bool.False, message: Commands.multiline_message }}
-    Help => {{ ..model, ok: Bool.True, message: help }}
+update = |model, _pid, raw| match Commands.read(raw, 160) {
+    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
+    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
+    Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
     Example => example(model)
     Submit(words) => apply(model, words)
-}}
+}
 
 pair : U64 -> Str
-pair = |n| if n < 10 {{ "0${{n.to_str()}}" }} else {{ n.to_str() }}
+pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
 
 hundredths : U64 -> Str
-hundredths = |n| {{
+hundredths = |n| {
     units = n / 100
-    "${{units.to_str()}}.${{pair(n % 100)}}"
-}}
+    "${units.to_str()}.${pair(n % 100)}"
+}
 
 Model : { coffee : U64, ratio : U64, message : Str, ok : Bool }
 
