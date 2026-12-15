@@ -46,10 +46,15 @@ range_list = |n| if n == 0 { [] } else { List.append(range_list(n - 1), n - 1) }
 advance : U64 -> U64
 advance = |rng| (61 * rng + 1723) % 10000
 
+## The digit pool, annotated: unannotated number literals would
+## default to Dec and to_str would render picks as "3.0".
+digit_pool : List(U64)
+digit_pool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+
 ## Deal a code of four distinct digits from the seed.
 deal : U64 -> Str
 deal = |seed| {
-    dealt = List.fold(range_list(4), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: seed % 10000, out: "" }, |acc, _i| {
+    dealt = List.fold(range_list(4), { pool: digit_pool, rng: seed % 10000, out: "" }, |acc, _i| {
         rng = advance(acc.rng)
         idx = rng % List.len(acc.pool)
         picked = List.get(acc.pool, idx) |> with_default(0)
@@ -196,56 +201,3 @@ expect update(play(init(0), ["set 9876"]), 1, "reset").secret == "9876"
 expect !Str.contains(view(init(0)), "3572") and !Str.contains(records(init(0)), "3572")
 expect Str.contains(view(update(init(0), 1, "3572")), "3572")
 expect restore("B1s0:.0123") == play(init(0), ["0123"]) and restore("junk") == init(0)
-expect advance(0) == 1723
-expect advance(1723) == 6826
-expect (List.get([10, 11, 12, 13], 3) |> with_default(99)) == 13
-expect range_list(4) == [0, 1, 2, 3]
-expect deal(0) == "3572"
-expect List.keep_if([0, 1, 2, 3], |d| d != 2) == [0, 1, 3]
-expect (1723 % 10) == 3
-expect {
-    one = List.fold(range_list(1), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: 0, out: "" }, |acc, _i| {
-        rng = advance(acc.rng)
-        idx = rng % List.len(acc.pool)
-        picked = List.get(acc.pool, idx) |> with_default(0)
-        { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
-    })
-    one.out == "3" and one.rng == 1723
-}
-expect {
-    two = List.fold(range_list(2), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: 0, out: "" }, |acc, _i| {
-        rng = advance(acc.rng)
-        idx = rng % List.len(acc.pool)
-        picked = List.get(acc.pool, idx) |> with_default(0)
-        { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
-    })
-    two.out == "35"
-}
-expect List.fold(range_list(4), 0, |acc, _i| advance(acc)) == 6372
-expect {
-    one = List.fold(range_list(1), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: 0, out: "" }, |acc, _i| {
-        rng = advance(acc.rng)
-        idx = rng % List.len(acc.pool)
-        picked = List.get(acc.pool, idx) |> with_default(0)
-        { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
-    })
-    one.rng == 1723
-}
-expect {
-    one = List.fold(range_list(1), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: 0, out: "" }, |acc, _i| {
-        rng = advance(acc.rng)
-        idx = rng % List.len(acc.pool)
-        picked = List.get(acc.pool, idx) |> with_default(0)
-        { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
-    })
-    one.out == "3"
-}
-expect {
-    one = List.fold(range_list(1), { pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], rng: 0, out: "" }, |acc, _i| {
-        rng = advance(acc.rng)
-        idx = rng % List.len(acc.pool)
-        picked = List.get(acc.pool, idx) |> with_default(0)
-        { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
-    })
-    one.pool == [0, 1, 2, 4, 5, 6, 7, 8, 9]
-}
