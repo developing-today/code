@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `e070727eca7de0ead16d419447ef2b45f7849dd2b7ebbda32e8810deeeae6b10` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `22fd6603467d8ed798d56b5140405bff4afc3cc7f6883191cdc51b35e96f6b2d` (sorted paths and manifest contents).
 
-Tracked app manifests: **156**.
+Tracked app manifests: **157**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -39,6 +39,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `citadel-race` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `cloud-cobbler` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `codenames` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `coffee-brew-ratio` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `colony` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `comet-rally` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `compass-flip` | `program/` | roc-world, roc-web-wasm, roc-stdio |
