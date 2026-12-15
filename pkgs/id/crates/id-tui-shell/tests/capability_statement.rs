@@ -279,7 +279,7 @@ fn statement_sends_match_the_frame_builders_exactly() {
     record(
         frames::form_result(
             "form",
-            "presentation-token",
+            "abcd1234",
             "submit",
             &serde_json::Map::new(),
             None,
