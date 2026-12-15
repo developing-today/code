@@ -1043,6 +1043,13 @@ img.ProseMirror-separator {
   border-color: var(--color-primary);
 }
 
+/* Visible focus for keyboard operation of the panel (#26284): every
+   focusable control in the panel gets the same unmistakable ring. */
+.search-panel :focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
 .search-match-count {
   color: var(--color-base-content, #999);
   opacity: 0.6;
