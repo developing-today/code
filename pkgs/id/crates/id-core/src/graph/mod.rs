@@ -19,6 +19,7 @@ pub mod delete_policy;
 pub mod deletion;
 pub mod federated_delete;
 pub mod feed_cursor;
+pub mod graphql_guard;
 pub mod journal;
 pub mod journal_batch;
 pub mod link_display;
