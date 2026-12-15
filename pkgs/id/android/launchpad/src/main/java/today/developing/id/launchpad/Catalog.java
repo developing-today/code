@@ -234,6 +234,26 @@ final class Catalog {
         return true;
     }
 
+    /** Saved catalog view state: search text, tab filter and list scroll.
+     * Pure, so the save/restore round trip is testable without a Bundle. */
+    static final class ViewState {
+        final String query, filter;
+        final int position, offset;
+
+        ViewState(String query, String filter, int position, int offset) {
+            this.query = query == null ? "" : query;
+            this.filter = filter == null || filter.isEmpty() ? "All" : filter;
+            this.position = Math.max(0, position);
+            this.offset = Math.min(0, offset);
+        }
+
+        /** First-visible index to restore, clamped to the visible list;
+         * -1 when there is nothing to scroll to (empty catalog). */
+        int restorePosition(int visibleCount) {
+            return visibleCount <= 0 ? -1 : Math.min(position, visibleCount - 1);
+        }
+    }
+
     static final class Target {
         final String id;
         final String room;
