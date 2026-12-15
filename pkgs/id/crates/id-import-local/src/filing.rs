@@ -642,6 +642,41 @@ mod tests {
     }
 
     #[test]
+    fn test_filing_preview_accepts_64_and_refuses_65_without_partial_change() {
+        let entries: Vec<_> = (0..65)
+            .map(|index| entry(&format!("scan-{index:02}.txt"), b"synthetic scan"))
+            .collect();
+        let old = FilingLabel::new("Original", "review").unwrap();
+        let proposed = FilingLabel::new("Confirmed", "filed").unwrap();
+        let choices: Vec<_> = entries
+            .iter()
+            .map(|entry| (entry, proposed.clone()))
+            .collect();
+        let mut book = LocalFilingBook::new([1; 16]);
+        book.confirm(&entries[0], old.clone()).unwrap();
+
+        assert_eq!(MAX_FILING_PREVIEW_ROWS, 64);
+        assert!(matches!(
+            book.preview_batch(&choices),
+            Err(FilingBatchPreviewError::TooManyRows)
+        ));
+        assert_eq!(book.label_for(&entries[0]), Some(&old));
+        assert!(entries[1..].iter().all(|entry| book.label_for(entry).is_none()));
+
+        let preview = book.preview_batch(&choices[..64]).unwrap();
+        assert_eq!(preview.rows().len(), 64);
+        let receipts = book.confirm_preview(preview).unwrap();
+        assert_eq!(receipts.len(), 64);
+        assert!(entries[..64].iter().all(|entry| book.label_for(entry) == Some(&proposed)));
+        assert!(book.label_for(&entries[64]).is_none());
+
+        let receipt_refs: Vec<_> = receipts.iter().collect();
+        book.undo_batch(&receipt_refs).unwrap();
+        assert_eq!(book.label_for(&entries[0]), Some(&old));
+        assert!(entries[1..].iter().all(|entry| book.label_for(entry).is_none()));
+    }
+
+    #[test]
     fn preview_filing_batch_refuses_stale_later_row_and_foreign_scope() {
         let first = entry("one.txt", b"one");
         let second = entry("two.txt", b"two");

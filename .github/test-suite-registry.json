@@ -813,7 +813,8 @@
         "pkgs/id/crates/id-currency-registry/tests/*.rs",
         "pkgs/id/crates/id-platform-html/tests/*.rs",
         "pkgs/id/crates/id-platform-gemini/tests/*.rs",
-        "pkgs/id/crates/id-worlds/src/shell_listing/tests/*.rs"
+        "pkgs/id/crates/id-worlds/src/shell_listing/tests/*.rs",
+        "pkgs/id/crates/id-worlds/src/world_blob_authorization.rs"
       ],
       "invocation": "cargo nextest run --all-features -E 'not test(serve_tests)' (test-sandbox flake check; default pkgs/id workspace members)",
       "venue": {
@@ -3906,11 +3907,16 @@
     {
       "id": "roc.cli-template",
       "paths": ["pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh"],
-      "invocation": "bash pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6185,
-      "reason": "Standalone template test driver; product-boundary disposition and venue need Phase 2 follow-up."
+      "invocation": "cd pkgs/roc/platforms/rust-basic-cli-template && nix develop -c sh -c 'roc ./build.roc' && nix develop -c sh -c 'export ROC=roc && export EXAMPLES_DIR=./examples/ && ./ci/all_tests.sh'",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "rust-basic-cli-template / Run all template tests (flake-pinned Roc)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25409],
+      "notes": "Runs in the existing nightly/manual Roc workflow using the template flake lock (Roc revision 90db3b2db013de6f1e69d2dcd54be39e83ffacd8); builds platform prebuilt hosts, then runs all_tests.sh from the template directory with explicit ROC and EXAMPLES_DIR. No push or PR trigger is added under the current CI policy."
     },
     {
       "id": "hello.nix-prelude",
@@ -5825,6 +5831,20 @@
       "status": "uncovered",
       "related_issues": [22076],
       "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+    },
+    {
+      "id": "id-explorer.unit-price-packaged-browser",
+      "paths": ["pkgs/id-explorer/test/unit-price-browser.mjs"],
+      "invocation": "cd pkgs/id-explorer && npm install --no-save --no-audit --no-fund playwright-core@1.63.0 && ID_CANDIDATE_SHA=\"$(git rev-parse HEAD)\" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN=\"$(command -v chromium)\" node test/unit-price-browser.mjs'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps before releasing the Worker",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24400],
+      "notes": "After build-starter.sh, opens the exact packaged stable id=unit-price at 360px, checks all three visible lines for the documented 3.75/12 versus 6.50/24 comparison, and reports target checkout SHA plus stable app ID (not runner GITHUB_SHA)."
     },
     {
       "id": "id.peer-explorer.view",

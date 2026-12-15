@@ -71,16 +71,19 @@ pub mod authorization_details;
 pub mod avro_lint;
 pub mod binary_heap_queue;
 pub mod bson_framing_guard;
+pub mod buildhasher_dos_lint;
 pub mod buffercache_lint;
 
 pub mod cargo_manifest_lint;
 pub mod cargo_publish_hygiene_lint;
+pub mod capnproto_limits_lint;
 pub mod conditional;
 pub mod configmap_lint;
 pub mod craq;
 pub mod cronjob_lint;
 pub mod csv_rfc4180;
 pub mod daemonset_lint;
+pub mod der_strict_lint;
 pub mod deprecation;
 pub mod digest_auth_policy;
 pub mod doors;
@@ -93,6 +96,7 @@ pub mod etp_local_lint;
 
 pub mod factors;
 pub mod ffdhe_lint;
+pub mod flatbuffers_verifier_lint;
 
 pub mod flow;
 pub mod heap_queue;

@@ -802,6 +802,38 @@ mod tests {
         assert_eq!(is_click, Some(true));
     }
 
+    #[test]
+    fn test_refused_contact_does_not_reset_the_primary_long_press() {
+        let mut translator = GestureTranslator::new();
+        down(&mut translator, 7, 5, 5, 100);
+        let (gesture, reason) = only_refusal(translator.handle(TouchInput::Down {
+            pointer_id: 8,
+            x: 9,
+            y: 9,
+            at_ms: 450,
+        }));
+        assert_eq!(gesture, "press");
+        assert_eq!(reason, InputRefusalReason::MultiTouchDeferred);
+        assert!(translator.handle(TouchInput::Cancel { pointer_id: 8 }).is_empty());
+        assert!(translator.advance_time(599).is_empty());
+
+        let frame = only_frame(translator.advance_time(600));
+        let (event, id, x, y, ..) = pointer_fields(frame);
+        assert_eq!((event, id, x, y), (PointerEvent::LongPress, 7, 5, 5));
+        assert!(translator.advance_time(900).is_empty());
+
+        let frame = only_frame(translator.handle(TouchInput::Up {
+            pointer_id: 7,
+            x: 5,
+            y: 5,
+            at_ms: 901,
+        }));
+        let (event, id, x, y, _, held, is_click, ..) = pointer_fields(frame);
+        assert_eq!((event, id, x, y), (PointerEvent::Release, 7, 5, 5));
+        assert_eq!(held, Some(801));
+        assert_eq!(is_click, Some(false));
+    }
+
     // Oracle: design refusal table — pinch is refused
     // gesture_not_in_subset in the Android column.
     #[test]

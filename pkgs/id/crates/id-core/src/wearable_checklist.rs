@@ -256,6 +256,63 @@ mod tests {
     }
 
     #[test]
+    fn test_watch_request_checks_fresh_authority_after_reconnect() {
+        let payload = encode_wearable_tap_v1(wearable_checklist(Some(PIN), LIVE).1).unwrap();
+        let target = "synthetic checklist entry";
+        let current = Some((PIN, target));
+        let held_contexts = [
+            WearableContext {
+                can_contact_phone: false,
+                ..LIVE
+            },
+            WearableContext {
+                ambient_or_locked: true,
+                ..LIVE
+            },
+            WearableContext {
+                current_pairing_and_reader: false,
+                ..LIVE
+            },
+        ];
+        for context in held_contexts {
+            assert_eq!(
+                check_wearable_payload_on_phone(&payload, current, context, |_| {
+                    panic!("an unavailable or expired request must not reach the reader")
+                }),
+                None
+            );
+        }
+
+        let mut checks = 0;
+        assert_eq!(
+            check_wearable_payload_on_phone(&payload, current, LIVE, |selected| {
+                checks += 1;
+                assert_eq!(selected, target);
+                false
+            }),
+            None
+        );
+        assert_eq!(
+            check_wearable_payload_on_phone(&payload, current, LIVE, |selected| {
+                checks += 1;
+                selected == target
+            }),
+            Some(target)
+        );
+        assert_eq!(checks, 2);
+        let expired = WearableContext {
+            now_unix_s: PIN.expires_at_unix_s,
+            ..LIVE
+        };
+        assert_eq!(
+            check_wearable_payload_on_phone(&payload, current, expired, |_| {
+                panic!("the request expires even after a successful check")
+            }),
+            None
+        );
+    }
+
+    #[test]
     fn companion_payload_is_fixed_size_and_never_authorizes_a_tap() {
         let tap = wearable_checklist(Some(PIN), LIVE).1;
         let bytes = encode_wearable_tap_v1(tap).unwrap();
