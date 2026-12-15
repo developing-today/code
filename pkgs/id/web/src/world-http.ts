@@ -379,17 +379,67 @@ export async function verifyCurrentReleasePayload(
   };
 }
 
+/** Default per-request bound for the current-release GETs below. */
+export const WORLD_REQUEST_TIMEOUT_MS = 10_000;
+
+/**
+ * Typed timeout for a world HTTP request that exceeded its bound, so the
+ * UI can distinguish "the connection hung" from the "Release unavailable"
+ * HTTP/shape failures. Before this, the current-release GETs had no
+ * timeout at all: a never-answering connection wedged the pre-join
+ * release resolution (and world loading behind it) indefinitely.
+ */
+export class WorldRequestTimeoutError extends Error {
+  readonly url: string;
+  readonly timeoutMs: number;
+  constructor(url: string, timeoutMs: number) {
+    super(`World request timed out after ${timeoutMs} ms: ${url}`);
+    this.name = "WorldRequestTimeoutError";
+    this.url = url;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+/**
+ * One bounded GET with a single retry. Both current-release requests are
+ * idempotent GETs, so a transport failure (including a timeout abort)
+ * earns exactly one retry; an HTTP response — success or error status —
+ * is returned as-is and never retried.
+ */
+async function fetchWorldGet(
+  fetcher: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetcher(url, { ...init, signal: controller.signal });
+    } catch (error) {
+      lastError = controller.signal.aborted ? new WorldRequestTimeoutError(url, timeoutMs) : error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError;
+}
+
 /** Fetch the signed pointer and its exact payload bytes before creating a join socket. */
 export async function resolveCurrentWorldRelease(
   world: string | null,
   capability: string,
   fetcher: typeof fetch = fetch,
+  options: { timeoutMs?: number } = {},
 ): Promise<VerifiedWorldRelease> {
   if (!capability) throw new Error("Release unavailable: a join capability is required");
+  const timeoutMs = options.timeoutMs ?? WORLD_REQUEST_TIMEOUT_MS;
   const query = new URLSearchParams();
   if (world) query.set("world", world);
   const headers = { authorization: `Bearer ${capability}` };
-  const proofResponse = await fetcher(`/api/world/current-release?${query}`, { headers, cache: "no-store" });
+  const proofResponse = await fetchWorldGet(fetcher, `/api/world/current-release?${query}`, { headers, cache: "no-store" }, timeoutMs);
   if (!proofResponse.ok) throw new Error(`Release unavailable: proof request returned ${proofResponse.status}`);
   const proof = (await proofResponse.json()) as unknown;
   if (!isRecord(proof) || typeof proof.active_module_hash !== "string") {
@@ -406,10 +456,10 @@ export async function resolveCurrentWorldRelease(
   }
   const moduleQuery = new URLSearchParams({ module_hash: proof.active_module_hash });
   if (world) moduleQuery.set("world", world);
-  const moduleResponse = await fetcher(`/api/world/current-release/module?${moduleQuery}`, {
+  const moduleResponse = await fetchWorldGet(fetcher, `/api/world/current-release/module?${moduleQuery}`, {
     headers,
     cache: "no-store",
-  });
+  }, timeoutMs);
   if (!moduleResponse.ok) throw new Error(`Release unavailable: module request returned ${moduleResponse.status}`);
   return verifyCurrentReleasePayload(proof, new Uint8Array(await moduleResponse.arrayBuffer()));
 }
