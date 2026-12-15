@@ -286,7 +286,10 @@ mod tests {
         let cap = read_cap_hash(b"world-read-cap");
         let mine = vec![(interest("world-a", "chat"), cap)];
         let theirs = vec![PioAnnouncement::new(&interest("world-a", "chat"), &cap, 3)];
-        assert_eq!(overlap(&mine, &theirs, 3), vec![bind_hash(&mine[0].0, &cap)]);
+        assert_eq!(
+            overlap(&mine, &theirs, 3),
+            vec![bind_hash(&mine[0].0, &cap)]
+        );
     }
 
     #[test]
@@ -312,7 +315,10 @@ mod tests {
         // not the cap hash, the raw cap, or either name field's hash
         // under any trivial reading.
         assert_ne!(announcement.bind.0, cap);
-        assert_ne!(announcement.bind, bind_hash(&interest("world-a", "chat"), &[0u8; 32]));
+        assert_ne!(
+            announcement.bind,
+            bind_hash(&interest("world-a", "chat"), &[0u8; 32])
+        );
         assert_eq!(announcement.epoch, 9);
     }
 
@@ -364,7 +370,10 @@ mod tests {
         remote.insert(entry(202));
         let outcome = reconcile(&local, &remote, 4);
         assert_eq!(outcome.only_local, BTreeSet::from([entry(10), entry(50)]));
-        assert_eq!(outcome.only_remote, BTreeSet::from([entry(201), entry(202)]));
+        assert_eq!(
+            outcome.only_remote,
+            BTreeSet::from([entry(201), entry(202)])
+        );
         assert!(outcome.rounds > 1, "differing sets must cost splits");
     }
 
