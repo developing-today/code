@@ -1213,7 +1213,7 @@ pub fn renew_any_cmd(args: &[String], json_out: bool) -> Result<i32> {
                     root_signer: SignerSource { key_dir },
                     not_before: nb,
                     not_after: na,
-                    allow_key_reuse: p.has("allow-key-reuse"),
+                    allow_key_reuse: true, // invoking renew-any IS the explicit key-reuse opt-in (§5.2)
                 };
                 (
                     "Root set renewed",
@@ -1280,7 +1280,7 @@ pub fn renew_any_cmd(args: &[String], json_out: bool) -> Result<i32> {
                     root_signer: signer,
                     not_before: nb,
                     not_after: na,
-                    allow_key_reuse: p.has("allow-key-reuse"),
+                    allow_key_reuse: true, // invoking renew-any IS the explicit key-reuse opt-in (§5.2)
                 };
                 (
                     "Issuer set renewed",
@@ -1349,7 +1349,7 @@ pub fn renew_any_cmd(args: &[String], json_out: bool) -> Result<i32> {
                     issuer_signer: signer,
                     not_before: nb,
                     not_after: na,
-                    allow_key_reuse: p.has("allow-key-reuse"),
+                    allow_key_reuse: true, // invoking renew-any IS the explicit key-reuse opt-in (§5.2)
                 };
                 ("Leaf renewed", crate::engine::renew_leaf(&req, &out)?)
             }
