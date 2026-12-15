@@ -8,6 +8,7 @@ import {
   formResultFrame,
   formTextProjection,
   validateFormForPresenter,
+  validateWorldFormFields,
   validateFormSurface,
 } from "./world-form";
 
@@ -233,6 +234,11 @@ describe("form presenter", () => {
 
     expect(presenter.present(signupForm({ revision: 1, presentation_token: NEXT_TOKEN }))).toBe(true);
     expect(root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe("Ada");
+    // #26229: a fresh submit is now gated on per-field validation, so the
+    // required confirm must be answered before the frame can be sent.
+    // (This test's oracle is the rotated token on the sent frame, not
+    // required-field laxity.)
+    root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.value = "true";
     root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
     expect(sent[0]?.presentation_token).toBe(NEXT_TOKEN);
     expect(sent[0]?.values).toMatchObject({ name: "Ada" });
@@ -427,5 +433,96 @@ describe("form presenter", () => {
     expect(projection.split("\n")[0]).toBe("Sign up");
     expect(projection).toContain("1. Name — text, max 40 (required)");
     expect(projection).not.toContain("\u001b");
+  });
+});
+
+describe("per-field validation errors (#26229)", () => {
+  function mounted() {
+    localStorage.clear();
+    const root = document.createElement("div");
+    document.body.append(root);
+    const sent: FormResultFrame[] = [];
+    const presenter = createFormPresenter(root, {
+      send: (frame) => {
+        sent.push(frame);
+        return true;
+      },
+    });
+    return { root, sent, presenter };
+  }
+
+  it("validateWorldFormFields reports required and out-of-range fields in field order", () => {
+    const form = signupForm({
+      fields: [
+        { kind: "text", id: "name", label: "Name", required: true, max_length: 40 },
+        { kind: "number", id: "age", label: "Age", required: true, min: 0, max: 120 },
+        { kind: "choice", id: "plan", label: "Plan", required: false, options: ["free", "pro"] },
+      ],
+    });
+    expect(validateWorldFormFields(form, { age: 900, plan: null })).toEqual([
+      { fieldId: "name", message: "Name is required." },
+      { fieldId: "age", message: "Age must be a whole number between 0 and 120." },
+    ]);
+    expect(validateWorldFormFields(form, { name: "Ada", age: 36, plan: "pro" })).toEqual([]);
+  });
+
+  it("blocks the submit, wires aria-describedby/aria-invalid per field, and focuses the first invalid field", () => {
+    const { root, sent, presenter } = mounted();
+    presenter.present(signupForm());
+    root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+
+    // Nothing was sent and no attempt frame exists.
+    expect(sent).toHaveLength(0);
+
+    const name = root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!;
+    const terms = root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!;
+    const nameError = root.querySelector<HTMLElement>('[data-world-form-error="name"]')!;
+    const termsError = root.querySelector<HTMLElement>('[data-world-form-error="terms"]')!;
+    expect(nameError.textContent).toBe("Name is required.");
+    expect(termsError.textContent).toBe("Accept terms is required.");
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(name.getAttribute("aria-describedby")).toBe(nameError.id);
+    expect(terms.getAttribute("aria-invalid")).toBe("true");
+    expect(terms.getAttribute("aria-describedby")).toBe(termsError.id);
+    // The optional field carries no error.
+    const plan = root.querySelector<HTMLSelectElement>('[data-world-form-field="plan"]')!;
+    expect(plan.hasAttribute("aria-invalid")).toBe(false);
+    // Focus lands on the first invalid field.
+    expect(document.activeElement).toBe(name);
+  });
+
+  it("clears a field's error when it is corrected, and a fixed form submits", () => {
+    const { root, sent, presenter } = mounted();
+    presenter.present(signupForm());
+    root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    expect(sent).toHaveLength(0);
+
+    const name = root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!;
+    name.value = "Ada";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(root.querySelector<HTMLElement>('[data-world-form-error="name"]')!.textContent).toBe("");
+    expect(name.hasAttribute("aria-invalid")).toBe(false);
+    expect(name.hasAttribute("aria-describedby")).toBe(false);
+
+    root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.value = "true";
+    root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.values).toMatchObject({ name: "Ada", terms: true });
+  });
+
+  it("does not flag a branch-hidden required field", () => {
+    const { root, sent, presenter } = mounted();
+    const form = signupForm({
+      fields: [
+        { kind: "confirm", id: "needs_details", label: "Add details?", required: true },
+        { kind: "text", id: "details", label: "Details", required: true, max_length: 40 },
+      ],
+      branches: [{ field_id: "details", depends_on: "needs_details", equals: true }],
+    });
+    presenter.present(form);
+    root.querySelector<HTMLSelectElement>('[data-world-form-field="needs_details"]')!.value = "false";
+    root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    expect(sent).toHaveLength(1);
+    expect(root.querySelector<HTMLElement>('[data-world-form-error="details"]')!.textContent).toBe("");
   });
 });

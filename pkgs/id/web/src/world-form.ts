@@ -237,6 +237,57 @@ function validFieldValue(field: FormField, value: unknown): boolean {
   }
 }
 
+/** One field's validation failure, keyed by field id (#26229). */
+export type FormFieldError = { fieldId: string; message: string };
+
+function fieldErrorMessage(field: FormField): string {
+  switch (field.kind) {
+    case "text":
+      return `${field.label} must be at most ${field.max_length} characters.`;
+    case "choice":
+      return `${field.label} must be one of the listed options.`;
+    case "number":
+      return `${field.label} must be a whole number between ${field.min} and ${field.max}.`;
+    case "date":
+      return `${field.label} must be a valid date${field.min ? ` from ${field.min}` : ""}${field.max ? ` to ${field.max}` : ""}.`;
+    case "confirm":
+      return `${field.label} must be answered Yes or No.`;
+  }
+}
+
+/**
+ * Per-field validation of collected answers (#26229).
+ *
+ * Until this existed the presenter had no per-field errors at all: a
+ * submit with a missing required field or an out-of-range value was
+ * sent (or silently dropped downstream) with nothing linking a
+ * problem to its input. Returns one error per invalid field, in field
+ * order; a field the caller reports as not visible (branch-hidden) is
+ * skipped, mirroring how `collect` omits hidden fields. An answer that
+ * is absent, null, or an empty string counts as unanswered: an error
+ * only when the field is required.
+ */
+export function validateWorldFormFields(
+  form: FormSurface,
+  values: Record<string, string | number | boolean | null>,
+  isVisible?: (field: FormField) => boolean,
+): FormFieldError[] {
+  const errors: FormFieldError[] = [];
+  for (const field of form.fields) {
+    if (isVisible && !isVisible(field)) continue;
+    const value = values[field.id];
+    const answered = Object.hasOwn(values, field.id) && value !== null && value !== "";
+    if (!answered) {
+      if (field.required) errors.push({ fieldId: field.id, message: `${field.label} is required.` });
+      continue;
+    }
+    if (!validFieldValue(field, value)) {
+      errors.push({ fieldId: field.id, message: fieldErrorMessage(field) });
+    }
+  }
+  return errors;
+}
+
 /**
  * Check that THIS presenter's manifest can collect every field, mirroring
  * Rust `FormSurface::validate_device_input`. The hosting server's manifest
@@ -619,8 +670,41 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       control.addEventListener("input", saveCurrentDraft);
       control.addEventListener("change", saveCurrentDraft);
       control.addEventListener("change", updateBranchVisibility);
+      // Per-field error slot (#26229): empty until a submit names this
+      // field; the control points at it with aria-describedby only
+      // while an error is showing.
+      const errorSlot = document.createElement("span");
+      errorSlot.className = "id-world-form-field-error";
+      errorSlot.id = `world-form-error-${field.id}`;
+      errorSlot.setAttribute("data-world-form-error", field.id);
+      const clearFieldError = () => {
+        if (errorSlot.textContent === "") return;
+        errorSlot.textContent = "";
+        control.removeAttribute("aria-invalid");
+        control.removeAttribute("aria-describedby");
+      };
+      control.addEventListener("input", clearFieldError);
+      control.addEventListener("change", clearFieldError);
       row.append(control);
+      row.append(errorSlot);
       container.append(row);
+    }
+
+    // Show each invalid field's error on its own control and move focus
+    // to the first one, so the failure is announced per field instead of
+    // the submit silently going nowhere (#26229).
+    function showFieldErrors(errors: FormFieldError[]): void {
+      let firstInvalid: HTMLElement | null = null;
+      for (const error of errors) {
+        const control = root.querySelector<HTMLElement>(`[data-world-form-field="${error.fieldId}"]`);
+        const slot = root.querySelector<HTMLElement>(`[data-world-form-error="${error.fieldId}"]`);
+        if (!control || !slot) continue;
+        slot.textContent = error.message;
+        control.setAttribute("aria-invalid", "true");
+        control.setAttribute("aria-describedby", slot.id);
+        firstInvalid ??= control;
+      }
+      firstInvalid?.focus();
     }
 
     const actions = document.createElement("div");
@@ -642,6 +726,20 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         }
         const existing = pendingAttempt;
         const values = existing ? existing.values : collect(current);
+        if (!existing) {
+          // Per-field validation gate (#26229): a fresh submit with an
+          // invalid field goes nowhere — no attempt is persisted and no
+          // frame is sent — until every field validates. A retry of a
+          // persisted attempt skips this gate: its values were already
+          // accepted for delivery by the first attempt.
+          const errors = validateWorldFormFields(current, values, (field) =>
+            fieldVisible(current, field.id, values),
+          );
+          if (errors.length > 0) {
+            showFieldErrors(errors);
+            return;
+          }
+        }
         const attempt = existing ?? {
           attempt_id: (options.createAttemptId ?? randomSubmissionAttemptId)(),
           revision: formRevision(current),
