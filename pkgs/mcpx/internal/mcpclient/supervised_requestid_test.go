@@ -126,8 +126,17 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 			return
 		default:
 		}
-		if err := TerminateSupervisorSocket(sock); err != nil {
-			t.Errorf("terminate supervisor: %v", err)
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			err := TerminateSupervisorSocket(sock)
+			if err == nil {
+				break
+			}
+			if !IsSupervisorRefusal(err) || !strings.Contains(err.Error(), "supervisor in use") || !time.Now().Before(deadline) {
+				t.Errorf("terminate supervisor: %v", err)
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
 		select {
 		case runErr := <-runDone:
