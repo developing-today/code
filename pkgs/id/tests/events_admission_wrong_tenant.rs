@@ -120,7 +120,13 @@ fn events_admission_refuses_wrong_tenant_before_ingest() {
     let ev = make_event(&chain_key(42), 0, None);
     let env = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, ev.bytes.clone());
 
-    let res = admission.admit(&mut store, op("ev-wt-1"), &env, &ctx("alice", TENANT_B), 1000);
+    let res = admission.admit(
+        &mut store,
+        op("ev-wt-1"),
+        &env,
+        &ctx("alice", TENANT_B),
+        1000,
+    );
     assert!(res.is_err());
     assert!(ledger.entry(&op("ev-wt-1")).is_none());
 }

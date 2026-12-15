@@ -54,6 +54,23 @@ func execRunSettings() []Setting {
 				"is the exact cost code mode exists to avoid (CODE-16).",
 		},
 		{
+			Path: "script.resultBudget", Scope: ScopeCall, Hot: true, Commands: runCommands, Kind: KindBytes, Default: "0",
+			Name:  "Result budget",
+			Short: "spill an emitted or final value over this size to an artifact",
+			Long: "Off (0) by default, which leaves every result exactly as " +
+				"before. Set, a value the script hands back with emit() or " +
+				"as its final expression whose JSON is larger than the " +
+				"budget is written once to the artifact store and replaced " +
+				"in the result by {spilled: true, artifact, uri, bytes, " +
+				"preview}: bytes is the full serialized size and preview " +
+				"its first few hundred bytes, so the caller sees that it " +
+				"spilled and can fetch it, and nothing is silently cut. " +
+				"Printed output (console.log) is never projected; " +
+				"exec.maxOutputBytes bounds that. A value exactly at the " +
+				"budget passes through. 262144 (256KiB) is a reasonable " +
+				"value when a caller's context is the cost (#21058).",
+		},
+		{
 			Path: "exec.where", Scope: ScopeCall, Hot: true, Commands: runCommands, Kind: KindEnum, Default: "auto",
 			Enum:  []string{"auto", "local", "remote"},
 			Name:  "Where a script runs",

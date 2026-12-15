@@ -2,15 +2,14 @@
 
 mod common;
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc};
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OutboxEvent, OutboxHook, 
-    Reauthorizer,
+    OutboxEvent, OutboxHook, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -167,7 +166,11 @@ fn events_outbox_failure_recovers_via_retry_outbox() {
         .admit(&mut store, op("op-ev-ob"), &env, &ctx("alice", TENANT_A), 0)
         .unwrap();
     match out {
-        EventsAdmissionOutcome::Committed { pending_outbox, ingest, .. } => {
+        EventsAdmissionOutcome::Committed {
+            pending_outbox,
+            ingest,
+            ..
+        } => {
             assert!(matches!(ingest, Ingest::Accepted { .. }));
             assert_eq!(pending_outbox, vec![HookId::new("notify").unwrap()]);
         }

@@ -1240,3 +1240,62 @@ next slice must tame the persistent input-ack tail blowouts (runs 1
 and 4 above) and account for the isolation calm-phase outlier (run 2:
 calm p99 4.816 ms with calm input-ack p99 3.790 ms — a calm-phase
 anomaly, not spinner-caused). No production bound change is proposed.
+
+## F12.11 precise-ticker driver (2026-12-08; slice 2 advance)
+
+The slice-2 follow-up changes only how the fuel-spin victim ticks
+are driven: a dedicated ticker thread sleeps with
+`std::thread::sleep` (nanosleep) and sends absolute deadlines over an
+mpsc channel, so the async driver only awaits the channel handoff
+instead of a tokio `sleep_until` woken through the epoll timer.
+Branch `xaltha/0936-R-CE-15577-precise-driver`, commit `3b8468264`
+(the measurement below ran at `4e22aa752`; `3b8468264` adds only the
+`--only` registry entry for the new dispatch). The oracles live as
+`check_*` fns beside the ticker with thin `#[tokio::test]` wrappers
+and a `ticker_selfcheck` bench dispatch, following the
+`stress_selfcheck` pattern (`harness = false` never builds with
+`--test`).
+
+Measured on a GitHub-hosted runner (fleet-build image, 3 spinner
+worlds), Fleet run
+[48120154293](https://github.com/dezren39/fleet/actions/runs/48120154293)
+— **not** the AMD reference host, so these numbers are not
+comparable to the laptop baseline above; they are a same-host
+sanity check of the new driver:
+
+| Workload               | Calm victim p99, ms | Spinning victim p99, ms | p99 ratio | Calm wake p99, ms | Spinning wake p99, ms | Calm input-ack p99, ms | Spinning input-ack p99, ms |
+| ---------------------- | ------------------: | ----------------------: | --------: | -----------------: | ---------------------: | -----------------------: | ---------------------------: |
+| `fuel_spin_isolation`  |               0.942 |                   1.059 |     1.124 |              0.268 |                  0.108 |                    0.726 |                        0.804 |
+| `fuel_spin_persistent` |               0.964 |                   0.769 |     0.797 |              0.408 |                  0.316 |                    0.784 |                        0.588 |
+
+Same run, same host, the `many_worlds` driver — still on tokio
+`sleep_until` — recorded wake p50 1.191 ms / p95 1.946 ms / p99
+2.048 ms, against the fuel-spin victim's 0.108–0.408 ms wake p99
+under the precise ticker. That contrast is consistent with the
+diagnosis (the tail is the bench driver's own wake lateness, not
+guest scheduling), but it is one run on a different host class, not
+acceptance evidence.
+
+Verification of the change itself: `ticker_selfcheck` printed both
+oracles ok (Fleet run
+[48136855313](https://github.com/dezren39/fleet/actions/runs/48136855313));
+`cargo test --lib bench_only_filter` passed 4/4 (Fleet run
+[48136942983](https://github.com/dezren39/fleet/actions/runs/48136942983));
+scoped `rustfmt --check` on `benches/world_bench.rs` is clean
+(`cargo fmt --check` on the whole package still reports pre-existing
+drift in untouched files at this base). The release binary for the
+new head is cached as Actions cache key
+`world-bench-15577-3b8468264-v2` in `dezren39/fleet`
+(`nix-store` path
+`/nix/store/i10s4p1blq50ca8ds5x5fq0gfczpggh1-world_bench`).
+
+**Decision:** the driver change lands as a slice-2 advance; it does
+not close #15577. Slice-2 acceptance — five reference-host runs for
+both workloads at the production default — remains open pending the
+laptop 5+5 re-measure with the new binary. That re-measure is
+blocked on `fleet queue dispatch` placement (all surfaces 422 since
+2026-12-08 ~17:10 UTC), which is the only path that uploads a
+`fleet-output` artifact retrievable on the laptop; the raw
+`fleet-run.yml` fallback has no upload step, and an in-leg artifact
+upload is impossible (the leg container receives no
+`ACTIONS_RUNTIME_TOKEN`).
