@@ -5,7 +5,7 @@
 
 import "@starfederation/datastar";
 import { bindFileBatch } from "./file-batch";
-import { bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
+import { bindFileListKeyboard, bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
 import { initHome } from "./home";
 import "./world";
 import { AutoSaveManager, type SaveResult } from "./auto-save";
@@ -400,6 +400,8 @@ function onMainSwapped(): void {
     app.initBulkSelect();
     // Re-initialize search debounce (new DOM elements)
     clearFileSearch = bindFileSearch((url) => void fetchPartial(url, "#file-list-content"));
+    // Keyboard/ARIA model for the file list (#26257)
+    bindFileListKeyboard();
     // Populate display name input on settings page
     initSettingsIdentity();
   }
@@ -416,6 +418,8 @@ function onPartialSwapped(targetSelector: string): void {
   // Re-apply show-auto before reconciling visible selections.
   initFileFilter();
   fileBatch?.refresh();
+  // Keyboard/ARIA model for the swapped-in list (#26257).
+  bindFileListKeyboard();
 }
 
 /**
