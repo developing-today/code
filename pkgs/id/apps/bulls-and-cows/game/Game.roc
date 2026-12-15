@@ -196,3 +196,8 @@ expect update(play(init(0), ["set 9876"]), 1, "reset").secret == "9876"
 expect !Str.contains(view(init(0)), "3572") and !Str.contains(records(init(0)), "3572")
 expect Str.contains(view(update(init(0), 1, "3572")), "3572")
 expect restore("B1s0:.0123") == play(init(0), ["0123"]) and restore("junk") == init(0)
+expect advance(0) == 1723
+expect advance(1723) == 6826
+expect (List.get([10, 11, 12, 13], 3) |> with_default(99)) == 13
+expect range_list(4) == [0, 1, 2, 3]
+expect deal(0) == "3572"
