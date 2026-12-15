@@ -16,15 +16,7 @@ Game := {}.{
     State : Model
 
     program : {
-        ## Result.with_default does not exist in the pinned Roc nightly;
-## this is the local equivalent.
-with_default : Result(a, *), a -> a
-with_default = |result, fallback| match result {
-    Ok(value) => value
-    Err(_) => fallback
-}
-
-init : U64 -> Model,
+        init : U64 -> Model,
         update : Model, U64, Str -> Model,
         view : Model -> Str,
         layout : Model, U64, U64 -> Str,
@@ -64,6 +56,14 @@ deal = |seed| {
         { pool: List.keep_if(acc.pool, |d| d != picked), rng, out: "${acc.out}${picked.to_str()}" }
     })
     dealt.out
+}
+
+## Result.with_default does not exist in the pinned Roc nightly;
+## this is the local equivalent.
+with_default : Result(a, e), a -> a
+with_default = |result, fallback| match result {
+    Ok(value) => value
+    Err(_) => fallback
 }
 
 init : U64 -> Model
