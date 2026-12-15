@@ -255,9 +255,8 @@ mod tests {
         // `layout.self` is pure; `fs.sandbox.read` is an ambient read.
         // Neither can exfiltrate or write state.
         let used = scan(&["layout.self", "fs.sandbox.read"], true);
-        let proof =
-            verify_factory_discreetness(&used, &names(&["layout.self", "fs.sandbox.read"]))
-                .unwrap();
+        let proof = verify_factory_discreetness(&used, &names(&["layout.self", "fs.sandbox.read"]))
+            .unwrap();
         assert_eq!(proof.used, names(&["layout.self", "fs.sandbox.read"]));
         assert_eq!(proof.ambient_reads, names(&["fs.sandbox.read"]));
     }
