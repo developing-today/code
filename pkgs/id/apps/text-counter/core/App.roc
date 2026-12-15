@@ -91,7 +91,7 @@ lines = |model| {
     } else {
         count = List.len(model.words)
         chars = List.fold(model.words, 0, |sum, word| sum + Str.count_utf8_bytes(word)) + (count - 1)
-        sentences = List.fold(model.words, 0, |sum, word| sum + if ends_sentence(word) { 1 } else { 0 })
+        sentences = List.fold(model.words, 0u64, |sum, word| sum + if ends_sentence(word) { 1u64 } else { 0u64 })
         top = top_word(model.words)
         [
             "Words: ${count.to_str()}",
