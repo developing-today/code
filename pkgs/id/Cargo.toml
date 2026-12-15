@@ -54,6 +54,8 @@ members = [
   "crates/id-transport-nats",
   "examples/flock-rapier-replay",
   "examples/flock-avian",
+  "examples/flock-comparison",
+  "examples/flock-component",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
