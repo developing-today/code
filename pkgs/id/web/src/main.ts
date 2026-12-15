@@ -905,6 +905,31 @@ async function init(): Promise<void> {
             // Cancel any pending auto-save — their version is newer
             this.autoSave?.onNewVersion();
           },
+          (conflict) => {
+            // Conflict UI (#26263): both versions stay available in the
+            // frozen state; live sync resumes only after the user picks
+            // a resolution. The local editor keeps every keystroke
+            // while this prompt is open.
+            console.error("[id] Collaboration conflict:", conflict.draftName);
+            const choice = window.prompt(
+              `This document changed on the server while you had unsaved edits.\n` +
+                `Your copy is frozen as "${conflict.draftName}".\n` +
+                `Type "mine" to keep your version, "theirs" to take the server version, ` +
+                `or "manual" to keep editing your copy here and sync it as the merged result:`,
+              "mine",
+            );
+            if (choice === "theirs") {
+              this.collab?.resolveConflict("theirs");
+            } else if (choice === "manual") {
+              const state = this.collab?.editor ? getEditorState(this.collab.editor.view) : null;
+              const doc = state?.doc as { toJSON?: () => unknown } | undefined;
+              this.collab?.resolveConflict("manual", doc?.toJSON ? doc.toJSON() : state?.doc);
+            } else if (choice === "mine") {
+              this.collab?.resolveConflict("mine");
+            }
+            // Dismissing the prompt leaves the conflict frozen; the
+            // user can resolve it on the next reconnect prompt.
+          },
         );
         console.log("[id] Collab connection initiated");
       } catch (err) {
