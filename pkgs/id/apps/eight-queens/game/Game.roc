@@ -12,7 +12,15 @@ Game := {}.{
     State : Model
 
     program : {
-        init : U64 -> Model,
+        ## Result.with_default does not exist in the pinned Roc nightly;
+## this is the local equivalent.
+with_default : Result(a, *), a -> a
+with_default = |result, fallback| match result {
+    Ok(value) => value
+    Err(_) => fallback
+}
+
+init : U64 -> Model,
         update : Model, U64, Str -> Model,
         view : Model -> Str,
         layout : Model, U64, U64 -> Str,
@@ -95,8 +103,8 @@ move_of = |text| {
     if List.len(bytes) != 2 {
         99
     } else {
-        r = digit(List.get(bytes, 0) |> Result.with_default(0))
-        c = digit(List.get(bytes, 1) |> Result.with_default(0))
+        r = digit(List.get(bytes, 0) |> with_default(0))
+        c = digit(List.get(bytes, 1) |> with_default(0))
         if r > 7 or c > 7 { 99 } else { r * 8 + c }
     }
 }
@@ -169,8 +177,8 @@ restore = |text| {
         if List.len(parts) != 2 {
             init(0)
         } else {
-            head = List.get(parts, 0) |> Result.with_default("")
-            tail = List.get(parts, 1) |> Result.with_default("")
+            head = List.get(parts, 0) |> with_default("")
+            tail = List.get(parts, 1) |> with_default("")
             placed_text = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(head), 2))
             queen_moves = chunks(placed_text)
             found_keys = if tail == "" { [] } else { List.drop_first(Str.split_on(tail, "."), 1) }
