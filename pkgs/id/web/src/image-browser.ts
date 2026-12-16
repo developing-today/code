@@ -249,12 +249,13 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
       const thumb = document.createElement("img");
       thumb.alt = img.name;
       thumb.className = "pm-image-browser-thumb";
-      thumb.hidden = true;
+      thumb.setAttribute("aria-hidden", "true");
       thumb.loading = observer ? "eager" : "lazy";
       thumb.addEventListener("load", () => {
         if (closed) return;
         placeholder.hidden = true;
-        thumb.hidden = false;
+        thumb.removeAttribute("aria-hidden");
+        thumb.classList.add("is-ready");
       }, { once: true });
       thumb.addEventListener("error", () => {
         if (!closed) placeholder.textContent = "Preview unavailable";
