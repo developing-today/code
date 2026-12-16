@@ -719,7 +719,7 @@ fn app_catalog_discovers_all_167_apps_and_rejects_symlink_escapes_and_oversized_
     let pure_count = catalog.entries().iter().filter(|e| e.is_pure).count();
     let impure_count = catalog.entries().iter().filter(|e| !e.is_pure).count();
     assert_eq!(pure_count, 115);
-    assert_eq!(impure_count, 52);
+    assert_eq!(impure_count, 53);
 
     let ttt = catalog.get("tic-tac-toe").unwrap();
     assert!(ttt.wasm_path.is_some());
