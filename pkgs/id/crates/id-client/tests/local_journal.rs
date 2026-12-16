@@ -75,6 +75,73 @@ async fn test_a_saved_event_survives_reopen_and_reads_as_saved_locally() {
     assert_eq!(reopened.state(id).await, SyncState::SavedLocally);
 }
 
+#[test]
+fn test_offline_journal_reopens_in_a_new_process_with_same_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let executable = std::env::current_exe().unwrap();
+    for phase in ["save", "reopen"] {
+        let status = std::process::Command::new(&executable)
+            .args([
+                "--ignored",
+                "--exact",
+                "process_restart_child_helper",
+                "--nocapture",
+            ])
+            .env("ID_CLIENT_PROCESS_RESTART_DIR", dir.path())
+            .env("ID_CLIENT_PROCESS_RESTART_PHASE", phase)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "child process phase {phase} failed: {status}"
+        );
+    }
+}
+
+/// Child entry point for the process-restart integration test above.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "spawned by test_offline_journal_reopens_in_a_new_process_with_same_identity"]
+async fn process_restart_child_helper() {
+    let (Ok(dir), Ok(phase)) = (
+        std::env::var("ID_CLIENT_PROCESS_RESTART_DIR"),
+        std::env::var("ID_CLIENT_PROCESS_RESTART_PHASE"),
+    ) else {
+        return;
+    };
+    // Both child processes use the same fixture signing key; this test
+    // does not claim to implement a platform key store.
+    let journal = ClientJournal::open(
+        std::path::PathBuf::from(dir),
+        SigningKey::from_bytes(&[14; 32]),
+    )
+    .unwrap();
+    match phase.as_str() {
+        "save" => {
+            let saved = journal
+                .save("text/plain", b"committed before process exit")
+                .await
+                .unwrap();
+            assert!(journal.holds(saved).await);
+            assert_eq!(journal.unsynchronized().await.unwrap(), [saved]);
+        }
+        "reopen" => {
+            let before = journal.unsynchronized().await.unwrap();
+            assert_eq!(before.len(), 1, "the saved page was lost or duplicated");
+            let saved = before[0];
+            assert!(journal.holds(saved).await);
+            assert_eq!(journal.state(saved).await, SyncState::SavedLocally);
+
+            let after = journal
+                .save("text/plain", b"offline edit after restart")
+                .await
+                .unwrap();
+            assert_eq!(journal.unsynchronized().await.unwrap(), [saved, after]);
+            assert!(journal.holds(after).await);
+        }
+        other => panic!("unknown process-restart test phase: {other}"),
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_a_save_is_synchronized_only_after_a_clean_session() {
     let client_dir = tempfile::tempdir().unwrap();
