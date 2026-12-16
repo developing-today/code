@@ -132,6 +132,40 @@ func TestPoolCacheConcurrentExpiredCollapse(t *testing.T) {
 	}
 }
 
+func TestPoolCanceledRefreshWaiterReturnsPromptly(t *testing.T) {
+	p, s := ttlPool(t, "modern", map[string]string{
+		"ERAMCP_TTL_MS": "0", "ERAMCP_LIST_DELAY": "500ms",
+	})
+	schemas(t, p)
+
+	refreshDone := make(chan error, 1)
+	go func() {
+		_, _, err := p.Schemas(context.Background())
+		refreshDone <- err
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for listCalls(t, s) < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if listCalls(t, s) < 2 {
+		t.Fatal("in-flight refresh did not reach tools/list")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	started := time.Now()
+	_, _, err := p.Schemas(ctx)
+	if err != context.Canceled {
+		t.Fatalf("canceled waiter error = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
+		t.Fatalf("canceled waiter took %v, want prompt return", elapsed)
+	}
+	if err := <-refreshDone; err != nil {
+		t.Fatalf("uncanceled refresh failed: %v", err)
+	}
+}
+
 func TestPoolCacheLegacyNeverExpires(t *testing.T) {
 	// A legacy upstream's hints (if it sends any at all) are ignored: the
 	// catalogue behaves exactly as it did before #1602.

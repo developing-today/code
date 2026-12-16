@@ -258,25 +258,39 @@ type Tool struct {
 // CacheHints is what a list result said about how long it may be cached
 // (2026-07-28 ttlMs/cacheScope), aggregated across the list's pages.
 //
-// TTLMs is the minimum declared ttlMs among pages that declared one;
-// HasTTL=false means no page declared one, so "absent" stays
-// distinguishable from an explicit 0 at this boundary -- the pool maps
-// absent, zero and negative to "immediately stale" for modern servers.
-// Private is true when any page declared cacheScope "private".
+// TTLMs is the minimum effective ttlMs across pages; an absent, zero, or
+// negative value contributes zero. HasTTL reports whether any page was
+// observed. FreshUntil is the earliest absolute per-page expiry. Private is
+// true when any page declared cacheScope "private".
 type CacheHints struct {
-	TTLMs   int64
-	HasTTL  bool
-	Private bool
+	TTLMs      int64
+	HasTTL     bool
+	Private    bool
+	FreshUntil time.Time
 }
 
-// merge folds one page's hints into the aggregate: the smallest declared
-// TTL wins, and private on any page marks the whole list private.
-func (h *CacheHints) merge(ttlMs *int64, cacheScope string) {
-	if ttlMs != nil {
-		if !h.HasTTL || *ttlMs < h.TTLMs {
-			h.TTLMs = *ttlMs
+// merge folds one page's hints into the aggregate. Every page contributes a
+// freshness deadline: an absent, zero, or negative TTL expires at receipt.
+func (h *CacheHints) merge(ttlMs *int64, cacheScope string, receivedAt time.Time) {
+	effectiveTTL := int64(0)
+	if ttlMs != nil && *ttlMs > 0 {
+		effectiveTTL = *ttlMs
+	}
+	if !h.HasTTL || effectiveTTL < h.TTLMs {
+		h.TTLMs = effectiveTTL
+	}
+	h.HasTTL = true
+	deadline := receivedAt
+	if effectiveTTL > 0 {
+		maxMillis := int64((1<<63 - 1) / int64(time.Millisecond))
+		if effectiveTTL > maxMillis {
+			deadline = time.Unix(1<<62, 0)
+		} else {
+			deadline = receivedAt.Add(time.Duration(effectiveTTL) * time.Millisecond)
 		}
-		h.HasTTL = true
+	}
+	if h.FreshUntil.IsZero() || deadline.Before(h.FreshUntil) {
+		h.FreshUntil = deadline
 	}
 	if cacheScope == "private" {
 		h.Private = true
@@ -1102,7 +1116,7 @@ func (c *Client) ListResourceTemplatesWithHints(ctx context.Context) ([]Resource
 		if err := c.call(ctx, "resources/templates/list", pageParams(cursor), &tres); err != nil {
 			return all, hints, err
 		}
-		hints.merge(tres.TTLMs, tres.CacheScope)
+		hints.merge(tres.TTLMs, tres.CacheScope, time.Now())
 		all = append(all, tres.ResourceTemplates...)
 		next, more := c.nextPage(tres.NextCursor, cursor)
 		if !more {
@@ -1540,7 +1554,7 @@ func (c *Client) ListToolsWithHints(ctx context.Context) ([]Tool, CacheHints, er
 		if err := c.call(ctx, "tools/list", pageParams(cursor), &res); err != nil {
 			return all, hints, err
 		}
-		hints.merge(res.TTLMs, res.CacheScope)
+		hints.merge(res.TTLMs, res.CacheScope, time.Now())
 		all = append(all, res.Tools...)
 		next, more := c.nextPage(res.NextCursor, cursor)
 		if !more {
@@ -1616,7 +1630,7 @@ func (c *Client) ListResourcesWithHints(ctx context.Context) ([]Resource, CacheH
 		if err := c.call(ctx, "resources/list", pageParams(cursor), &res); err != nil {
 			return all, hints, err
 		}
-		hints.merge(res.TTLMs, res.CacheScope)
+		hints.merge(res.TTLMs, res.CacheScope, time.Now())
 		all = append(all, res.Resources...)
 		next, more := c.nextPage(res.NextCursor, cursor)
 		if !more {
@@ -1630,7 +1644,7 @@ func (c *Client) ListResourcesWithHints(ctx context.Context) ([]Resource, CacheH
 		if err := c.call(ctx, "resources/templates/list", pageParams(tcursor), &tres); err != nil {
 			break
 		}
-		hints.merge(tres.TTLMs, tres.CacheScope)
+		hints.merge(tres.TTLMs, tres.CacheScope, time.Now())
 		all = append(all, tres.ResourceTemplates...)
 		next, more := c.nextPage(tres.NextCursor, tcursor)
 		if !more {
@@ -1697,7 +1711,7 @@ func (c *Client) ListPromptsWithHints(ctx context.Context) ([]Prompt, CacheHints
 			}
 			return all, hints, err
 		}
-		hints.merge(res.TTLMs, res.CacheScope)
+		hints.merge(res.TTLMs, res.CacheScope, time.Now())
 		all = append(all, res.Prompts...)
 		next, more := c.nextPage(res.NextCursor, cursor)
 		if !more {

@@ -255,11 +255,10 @@ type Pool struct {
 	// stores the scope; enforcing it is Phase 2).
 	schemaDeadline time.Time
 	schemaPrivate  bool
-	// refreshMu serialises catalogue refreshes so concurrent readers of
-	// an expired cache collapse into one re-list instead of each running
-	// their own (#1602: Acquire hands out concurrent leases, so nothing
-	// else serialised this).
-	refreshMu sync.Mutex
+	// refreshMu protects lazy initialization of refreshGate. The gate itself
+	// makes refresh waiting cancellable while coalescing concurrent readers.
+	refreshMu   sync.Mutex
+	refreshGate chan struct{}
 
 	// watched counts, per upstream resource URI, the subscribers that want
 	// its updates; watchKey is the scope key they were resolved under.
@@ -1447,7 +1446,17 @@ func (p *Pool) refreshSchemas(ctx context.Context, staleGen *time.Time) ([]mcpcl
 
 func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.ResolvedScope, staleGen *time.Time) ([]mcpclient.Tool, []mcpclient.Resource, error) {
 	p.refreshMu.Lock()
-	defer p.refreshMu.Unlock()
+	if p.refreshGate == nil {
+		p.refreshGate = make(chan struct{}, 1)
+	}
+	gate := p.refreshGate
+	p.refreshMu.Unlock()
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
 	if staleGen != nil {
 		p.schemaMu.RLock()
 		if !p.schemaAt.IsZero() && !p.schemaAt.Equal(*staleGen) {
@@ -1532,14 +1541,13 @@ func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.Resolved
 	var deadline time.Time
 	var private bool
 	if cl.Era == mcpclient.EraModern {
-		minTTL := int64(-1) // sentinel: no fetched list yet
+		var earliest time.Time
 		consider := func(h mcpclient.CacheHints) {
-			eff := int64(0)
-			if h.HasTTL && h.TTLMs > 0 {
-				eff = h.TTLMs
+			if h.FreshUntil.IsZero() {
+				h.FreshUntil = fetchedAt
 			}
-			if minTTL < 0 || eff < minTTL {
-				minTTL = eff
+			if earliest.IsZero() || h.FreshUntil.Before(earliest) {
+				earliest = h.FreshUntil
 			}
 			private = private || h.Private
 		}
@@ -1550,13 +1558,10 @@ func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.Resolved
 		if promptsFetched {
 			consider(promptHints)
 		}
-		if minTTL < 0 {
-			minTTL = 0
+		deadline = earliest
+		if cap := fetchedAt.Add(maxSchemaTTL); deadline.After(cap) {
+			deadline = cap
 		}
-		if maxTTL := maxSchemaTTL.Milliseconds(); minTTL > maxTTL {
-			minTTL = maxTTL
-		}
-		deadline = fetchedAt.Add(time.Duration(minTTL) * time.Millisecond)
 	}
 
 	p.schemaMu.Lock()
