@@ -36,6 +36,7 @@ const FIXTURE_CASES: &[(ConformanceSuite, &str)] = &[
     (C4PreflightExpressionOracle, "c4.user_denial_overrides_offer"),
     (C4PreflightExpressionOracle, "c4.any_of_lowest_disclosure_risk"),
     (C4PreflightExpressionOracle, "c4.prefer_left_to_right"),
+    (C4PreflightExpressionOracle, "c4.optional_preferences_degrade_without_blocking"),
     (C4PreflightExpressionOracle, "c4.time_tick_interval_direction"),
     (C4PreflightExpressionOracle, "c4.agreement_digest_deterministic"),
     (C4PreflightExpressionOracle, "c4.preflight_uncertified_scan_blocks"),
