@@ -34,6 +34,40 @@ class ArtifactPaginationTests(unittest.TestCase):
                          f"actions/artifacts?name={pub.ARTIFACT}&per_page=100&page=2")
 
 
+class OptionalAPITests(unittest.TestCase):
+    def call(self, returncode, stdout=b"", stderr=b"", optional=True):
+        result = subprocess.CompletedProcess([], returncode, stdout, stderr)
+        with patch.object(pub.subprocess, "run", return_value=result):
+            return pub.api("releases/tags/tag", optional=optional)
+
+    def test_only_a_parsed_404_is_an_optional_miss(self):
+        # Oracle: absent releases return None; every other gh failure stays fatal.
+        self.assertIsNone(self.call(1, b'{"message": "Not Found", "status": "404"}'))
+        self.assertIsNone(self.call(1, b'{"status": 404}', optional=True))
+        with self.assertRaises(ValueError):
+            self.call(1, b'{"status": "404"}', optional=False)
+        for stdout in (b'{"message": "Bad credentials", "status": "401"}',
+                       b'{"message": "Server Error", "status": "500"}',
+                       b"[1, 2]", b'"oops"'):
+            with self.assertRaises(ValueError):
+                self.call(1, stdout)
+            with self.assertRaises(ValueError):
+                self.call(1, stdout, optional=False)
+
+    def test_empty_or_malformed_failure_reports_the_command(self):
+        # Oracle: a transport/auth failure is the error, not a decode crash.
+        for stdout in (b"", b"boom", b'{"truncated":'):
+            with self.assertRaises(ValueError) as caught:
+                self.call(1, stdout, b"error: boom")
+            self.assertIn("failed with exit 1", str(caught.exception))
+            self.assertIn("error: boom", str(caught.exception))
+        with self.assertRaises(ValueError):
+            self.call(1, b"", b"")
+
+    def test_success_parses_the_json_body(self):
+        self.assertEqual(self.call(0, b'{"tag_name": "v1"}'), {"tag_name": "v1"})
+
+
 class SigningTests(unittest.TestCase):
     def test_trust_requires_our_successful_main_workflow_and_origin(self):
         # Oracle: any one origin, branch or status mismatch is fatal.
