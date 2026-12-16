@@ -107,25 +107,44 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
   const footer = document.createElement("div");
   footer.className = "pm-image-browser-footer";
 
+  const altLabel = document.createElement("label");
+  altLabel.className = "pm-image-browser-alt";
+  altLabel.textContent = "Image description";
+  const alt = document.createElement("input");
+  alt.type = "text";
+  alt.placeholder = "Describe this image";
+  alt.disabled = true;
+  altLabel.appendChild(alt);
+
+  const decorativeLabel = document.createElement("label");
+  decorativeLabel.className = "pm-image-browser-decorative";
+  const decorative = document.createElement("input");
+  decorative.type = "checkbox";
+  decorative.disabled = true;
+  decorativeLabel.append(decorative, "Decorative image");
+
   const insertBtn = document.createElement("button");
   insertBtn.className = "pm-image-browser-insert";
   insertBtn.textContent = "Insert";
   insertBtn.disabled = true;
-  insertBtn.addEventListener("click", () => {
-    if (selectedImage) {
+  function insertSelected(): void {
+    if (selectedImage && !insertBtn.disabled) {
       // Dispatching on a destroyed view throws: log it and dismiss in a
       // finally, so the dialog never stays stuck on screen (#1381).
       try {
-        insertImage(selectedImage);
+        insertImage(selectedImage, decorative.checked ? "" : alt.value.trim());
       } catch (err) {
         console.warn("[image-browser] Insert failed:", err);
       } finally {
         close();
       }
     }
-  });
+  }
 
-  footer.appendChild(insertBtn);
+  alt.addEventListener("input", updateInsertState);
+  decorative.addEventListener("change", updateInsertState);
+  insertBtn.addEventListener("click", insertSelected);
+  footer.append(altLabel, decorativeLabel, insertBtn);
 
   const loadMoreBtn = document.createElement("button");
   loadMoreBtn.className = "pm-image-browser-load-more";
@@ -153,6 +172,12 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
 
   // State
   let selectedImage: ImageEntry | null = null;
+
+  function updateInsertState(): void {
+    alt.disabled = selectedImage === null || decorative.checked;
+    decorative.disabled = selectedImage === null;
+    insertBtn.disabled = selectedImage === null || (!decorative.checked && !alt.value.trim());
+  }
 
   let nextCursor: string | null = null;
   let hasCards = false;
@@ -216,18 +241,16 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
         }
         card.classList.add("selected");
         card.setAttribute("aria-pressed", "true");
-        selectedImage = img;
-        insertBtn.disabled = false;
+        if (selectedImage !== img) {
+          selectedImage = img;
+          alt.value = img.name.trim();
+          decorative.checked = false;
+        }
+        updateInsertState();
       });
       card.addEventListener("dblclick", () => {
-        selectedImage = img;
-        try {
-          insertImage(img);
-        } catch (err) {
-          console.warn("[image-browser] Insert failed:", err);
-        } finally {
-          close();
-        }
+        if (selectedImage !== img) card.click();
+        insertSelected();
       });
       card.addEventListener("keydown", (e: KeyboardEvent) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -257,10 +280,10 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
     }
   }
 
-  function insertImage(img: ImageEntry): void {
+  function insertImage(img: ImageEntry, altText: string): void {
     const imageNode = schema.nodes.image.create({
       src: img.url,
-      alt: img.name,
+      alt: altText,
     });
     const tr = view.state.tr.replaceSelectionWith(imageNode);
     view.dispatch(tr);
