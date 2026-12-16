@@ -72,6 +72,26 @@ BitBoard := { mask : U64 }.{
         union(step(board, Direction.South), step(board, Direction.West)),
     )
 
+    ## Every passable cell within the supplied number of cardinal moves
+    ## from a passable seed (including the seeds at distance zero).
+    ## The search stops when no new cell is found, so even U64.max cannot
+    ## cause more than 64 board expansions. Blocked seeds are ignored.
+    reachable_within : BitBoard, BitBoard, U64 -> BitBoard
+    reachable_within = |seeds, passable, moves| {
+        start = intersect(seeds, passable)
+        expand(start, start, passable, moves)
+    }
+
+    expand : BitBoard, BitBoard, BitBoard, U64 -> BitBoard
+    expand = |seen, frontier, passable, remaining| {
+        if remaining == 0 or frontier.mask == 0 {
+            seen
+        } else {
+            next = difference(intersect(neighbors(frontier), passable), seen)
+            expand(union(seen, next), next, passable, remaining - 1)
+        }
+    }
+
     bit_at : U64 -> Try(U64, [Outside])
     bit_at = |at| {
         # A wrapping integer shift alone would alias slot 64 to slot 0.

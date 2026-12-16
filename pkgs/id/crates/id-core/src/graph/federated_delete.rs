@@ -213,7 +213,7 @@ pub fn apply_foreign_delete(
 mod tests {
     use super::{
         DeleteAuthorities, FederatedDeleteMode, FederatedDeleteRefusal, ForeignDelete,
-        apply_foreign_delete,
+        TRUE_DELETE_ACTIONS, apply_foreign_delete,
     };
     use crate::graph::deletion::{
         DeletionAction, DeletionState, DeletionStateMachine, TransitionOutcome,
