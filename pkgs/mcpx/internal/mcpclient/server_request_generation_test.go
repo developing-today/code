@@ -3,6 +3,7 @@ package mcpclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -18,6 +19,54 @@ func (t *serverRequestReplyTransport) Send(_ context.Context, msg []byte) error 
 func (*serverRequestReplyTransport) Recv() ([]byte, error) { return nil, context.Canceled }
 func (*serverRequestReplyTransport) Close() error          { return nil }
 func (*serverRequestReplyTransport) Info() string          { return "server-request-reply-test" }
+
+type failedRecoveryTransport struct{}
+
+func (failedRecoveryTransport) Send(context.Context, []byte) error {
+	return errors.New("replacement initialize failed")
+}
+
+func (failedRecoveryTransport) Recv() ([]byte, error) { return nil, context.Canceled }
+func (failedRecoveryTransport) Close() error          { return nil }
+func (failedRecoveryTransport) Info() string          { return "failed-recovery-test" }
+func (failedRecoveryTransport) forgetSession() bool   { return true }
+
+func TestFailedLegacyRecoveryKeepsServerRequestAdmissionClosed(t *testing.T) {
+	var oldCancelled bool
+	old := &askedReq{
+		generation: 0,
+		cancel:     func() { oldCancelled = true },
+	}
+	c := &Client{
+		t:             failedRecoveryTransport{},
+		pending:       map[int64]chan *rpcResponse{},
+		asked:         map[string]*askedReq{idKey(json.RawMessage(`17`)): old},
+		clientName:    "mcpx",
+		clientVersion: "test",
+	}
+
+	if c.reinitializeLegacy(context.Background(), 0, false) {
+		t.Fatal("recovery succeeded despite the replacement initialize failing")
+	}
+	c.serverRequestMu.Lock()
+	recovering := c.serverRequestRecovering
+	generation := c.serverRequestGeneration
+	c.serverRequestMu.Unlock()
+	if !recovering || generation != 1 {
+		t.Fatalf("failed recovery state = recovering:%v generation:%d, want true and 1", recovering, generation)
+	}
+	if !oldCancelled || !old.cancelled {
+		t.Fatal("failed recovery did not retire the old server request")
+	}
+
+	c.handleServerRequest(nil, json.RawMessage(`17`), "elicitation/create", json.RawMessage(`{"mode":"form"}`))
+	c.mu.Lock()
+	remaining := len(c.asked)
+	c.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("failed recovery admitted %d ambiguous server requests", remaining)
+	}
+}
 
 func TestOldServerRequestReplyCannotCrossLegacyRecoveryWithReusedID(t *testing.T) {
 	transport := &serverRequestReplyTransport{sent: make(chan []byte, 2)}

@@ -1432,7 +1432,9 @@ func (c *Client) reinitializeLegacy(ctx context.Context, gen uint64, resumedFirs
 	c.serverRequestMu.Unlock()
 
 	if err := c.initializeLegacy(ctx, c.clientName, c.clientVersion); err != nil {
-		c.finishServerRequestRecovery()
+		// The old session has already been forgotten and no replacement was
+		// established. Keep server-request admission closed: any late frame
+		// is still attributable to an ambiguous session.
 		return false
 	}
 	c.reinitGen.Add(1)
