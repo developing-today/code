@@ -23,10 +23,17 @@ export interface IdWorldSessionBinding<Frame, Intent> {
   sendIntent(intent: Intent): void;
 }
 
+/** A native button owned by one scene; its label and keyboard activation stay native. */
+export interface PhaserSemanticControl<Intent> {
+  button: HTMLButtonElement;
+  toIntent(): Intent | null;
+}
+
 export interface PhaserSceneAdapterOptions<Frame, Intent> {
   scene: PhaserSceneLike;
   session: IdWorldSessionBinding<Frame, Intent>;
   pointerToIntent(pointer: PhaserPointerLike): Intent;
+  semanticControls?: readonly PhaserSemanticControl<Intent>[];
   onFrame?(frame: Frame): void;
 }
 
@@ -38,9 +45,15 @@ export function bindPhaserSceneToWorld<Frame, Intent>(
   options: PhaserSceneAdapterOptions<Frame, Intent>,
 ): { destroy(): void } {
   const { scene, session, pointerToIntent, onFrame } = options;
+  const controls = [...(options.semanticControls ?? [])];
+  if (new Set(controls.map(({ button }) => button)).size !== controls.length) {
+    throw new Error("A semantic button may be bound only once per scene");
+  }
+
   type Activation = {
     handlePointer: (...args: unknown[]) => void;
     unsubscribe: (() => void) | null;
+    buttons: Array<{ button: HTMLButtonElement; handleClick: (event: MouseEvent) => void }>;
   };
   let current: Activation | null = null;
   let destroyed = false;
@@ -52,6 +65,9 @@ export function bindPhaserSceneToWorld<Frame, Intent>(
     // may arrive after the next start, and must not act on behalf of that scene.
     current = null;
     try {
+      for (const { button, handleClick } of activation.buttons) {
+        button.removeEventListener("click", handleClick);
+      }
       scene.input.off("pointerdown", activation.handlePointer);
     } finally {
       activation.unsubscribe?.();
@@ -61,6 +77,7 @@ export function bindPhaserSceneToWorld<Frame, Intent>(
     if (current || destroyed) return;
     const activation: Activation = {
       unsubscribe: null,
+      buttons: [],
       handlePointer: (...args: unknown[]) => {
         if (current !== activation) return;
         const pointer = args[0] as PhaserPointerLike | undefined;
@@ -69,9 +86,23 @@ export function bindPhaserSceneToWorld<Frame, Intent>(
         if (current === activation) session.sendIntent(intent);
       },
     };
+    activation.buttons = controls.map(({ button, toIntent }) => ({
+      button,
+      handleClick: (event) => {
+        if (current !== activation || button.disabled || event.defaultPrevented) return;
+        const intent = toIntent();
+        if (intent !== null && current === activation) {
+          event.preventDefault();
+          session.sendIntent(intent);
+        }
+      },
+    }));
     current = activation;
     try {
       scene.input.on("pointerdown", activation.handlePointer);
+      for (const { button, handleClick } of activation.buttons) {
+        button.addEventListener("click", handleClick);
+      }
       const release = session.subscribe((frame) => {
         if (current === activation) onFrame?.(frame);
       });
