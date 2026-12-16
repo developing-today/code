@@ -33,3 +33,9 @@ expect {
         "1.2.3+", "1.2.3-alpha..beta", "1.2.3-01", "1.2.3-état", "1.2.3+a+b", "1.2.3+bad_under"]
     List.all(invalid, |value| Semver.compare(value, "1.0.0") == Err(InvalidLeft))
 }
+
+expect {
+    at_limit = Str.concat("1.2.3+", Str.join_with(List.repeat("a", 506), ""))
+    over_limit = Str.concat(at_limit, "a")
+    Semver.compare(at_limit, "1.2.3") == Ok(Same) and Semver.compare(over_limit, "1.2.3") == Err(InvalidLeft)
+}

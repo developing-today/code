@@ -6,10 +6,10 @@ Precedence : [Older, Same, Newer]
 Semver := {}.{
     ## Parse exact versions or compare them without integer coercion.
     ## This is not a parser for npm's range syntax or loose version strings.
-    parse : Str -> Result(Version, [InvalidVersion])
+    parse : Str -> Try(Version, [InvalidVersion])
     parse = |text| parse_version(text)
 
-    compare : Str, Str -> Result(Precedence, [InvalidLeft, InvalidRight])
+    compare : Str, Str -> Try(Precedence, [InvalidLeft, InvalidRight])
     compare = |left, right| match parse_version(left) {
         Err(_) => Err(InvalidLeft)
         Ok(a) => match parse_version(right) {
@@ -46,7 +46,7 @@ valid_identifier = |value| {
 valid_prerelease : Str -> Bool
 valid_prerelease = |value| valid_identifier(value) and (!numeric(value) or canonical_number(value))
 
-parse_version : Str -> Result(Version, [InvalidVersion])
+parse_version : Str -> Try(Version, [InvalidVersion])
 parse_version = |text| {
     if List.len(Str.to_utf8(text)) > 512 {
         Err(InvalidVersion)
