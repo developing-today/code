@@ -50,6 +50,8 @@ class MainActivity : Activity() {
     private var statusView: TextView? = null
     private var surfaceView: TextView? = null
     private var ndefStatusView: TextView? = null
+    private var ndefPreviewView: TextView? = null
+    private var ndefDetailsButton: Button? = null
     private var nfcAdapter: NfcAdapter? = null
     private var foregroundDispatchEnabled = false
     private var ndefOutcome: NdefReadOutcome = NdefReadOutcome.ReaderUnavailable
@@ -78,6 +80,16 @@ class MainActivity : Activity() {
         ndefStatusView = TextView(this).apply {
             text = "NFC reader unavailable"
             contentDescription = "NDEF reader status"
+        }
+        ndefPreviewView = TextView(this).apply {
+            visibility = View.GONE
+            setPadding(12, 8, 12, 8)
+            setBackgroundColor(0xffeeeeee.toInt())
+            setTextColor(0xff222222.toInt())
+        }
+        ndefDetailsButton = Button(this).apply {
+            text = "Show validated ID"
+            visibility = View.GONE
         }
         nfcAdapter = NfcAdapter.getDefaultAdapter(this)
         // Touch relay (#1831 slices S3c and S3d): every raw touch
@@ -208,6 +220,8 @@ class MainActivity : Activity() {
             setPadding(24, 24, 24, 24)
             addView(status, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(ndefStatusView, LinearLayout.LayoutParams(-1, -2))
+            addView(ndefPreviewView, LinearLayout.LayoutParams(-1, -2))
+            addView(ndefDetailsButton, LinearLayout.LayoutParams(-1, -2))
             addView(address, LinearLayout.LayoutParams(-1, -2))
             addView(world, LinearLayout.LayoutParams(-1, -2))
             addView(capability, LinearLayout.LayoutParams(-1, -2))
@@ -314,7 +328,9 @@ class MainActivity : Activity() {
             NdefUriDecoder.Record(record.tnf, record.type, record.payload)
         }
         when (val decoded = NdefUriDecoder.decode(records)) {
-            is NdefUriDecoder.Candidate -> showNdefOutcome(validateNdefCandidate(decoded.uriText()))
+            is NdefUriDecoder.Candidate -> {
+                showNdefOutcome(validateNdefCandidate(decoded.uriText()), decoded.uriText())
+            }
             is NdefUriDecoder.Rejected -> showNdefOutcome(NdefReadOutcome.UnsupportedPayload(decoded.reason()))
         }
         setIntent(Intent(this, MainActivity::class.java))
@@ -337,11 +353,11 @@ class MainActivity : Activity() {
         return rawMessages.single() as? NdefMessage
     }
 
-    private fun showNdefOutcome(outcome: NdefReadOutcome) {
+    private fun showNdefOutcome(outcome: NdefReadOutcome, candidate: String? = null) {
         ndefOutcome = outcome
         ndefStatusView?.text = when (outcome) {
             is NdefReadOutcome.Candidate -> "NDEF ID candidate ready (not opened)"
-            is NdefReadOutcome.Validated -> "Valid ID URI candidate (not opened): ${outcome.canonicalUri}"
+            is NdefReadOutcome.Validated -> "Valid ID URI candidate (not opened)"
             NdefReadOutcome.Malformed -> "Malformed ID URI candidate"
             NdefReadOutcome.ParserUnavailable -> "ID URI parser unavailable; candidate not opened"
             is NdefReadOutcome.UnsupportedPayload -> "Unsupported NDEF payload: ${outcome.reason.name}"
@@ -350,6 +366,20 @@ class MainActivity : Activity() {
             NdefReadOutcome.Canceled -> "NFC scan canceled"
             NdefReadOutcome.Offline -> "NFC reader offline"
             NdefReadOutcome.Ready -> "Ready to scan one NDEF ID record"
+        }
+        ndefPreviewView?.apply {
+            text = candidate?.let { "Tag text: ${NdefUriDecoder.previewText(it)}" }.orEmpty()
+            visibility = if (candidate == null) View.GONE else View.VISIBLE
+        }
+        ndefDetailsButton?.apply {
+            visibility = if (outcome is NdefReadOutcome.Validated) View.VISIBLE else View.GONE
+            setOnClickListener(null)
+            if (outcome is NdefReadOutcome.Validated) {
+                setOnClickListener {
+                    ndefPreviewView?.text = "Validated ID: ${NdefUriDecoder.previewText(outcome.canonicalUri)}"
+                    visibility = View.GONE
+                }
+            }
         }
     }
 
