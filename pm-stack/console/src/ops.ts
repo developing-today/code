@@ -570,24 +570,60 @@ export class Ops {
     return changed.affected_row_count === 1;
   }
 
-  async queueCounts(): Promise<Record<string, number>> {
-    const rows = await this.sql(
-      "SELECT status, count(*) AS n FROM tasks WHERE queue = ? AND status NOT IN ('done','cancelled','failed') GROUP BY status",
-      [this.cfg.queue],
-    );
+  /** The Queue screen's grouped counts, as a statement rather than a
+   * round trip: it travels beside the page's row read in `queuePage`. */
+  private queueCountsStatement(): { sql: string; args: (string | number)[] } {
+    return {
+      sql: "SELECT status, count(*) AS n FROM tasks WHERE queue = ? AND status NOT IN ('done','cancelled','failed') GROUP BY status",
+      args: [this.cfg.queue],
+    };
+  }
+
+  private static queueCountsOf(rows: Row[]): Record<string, number> {
     return Object.fromEntries(rows.map((r) => [String(r.status), Number(r.n)]));
   }
 
-  async queueList(status: unknown, search: unknown, limit: unknown) {
+  /** The Queue screen's filtered page of tasks, as a statement. The
+   * status is checked here, before any read leaves for the store. */
+  private queueListStatement(
+    status: unknown,
+    search: unknown,
+    limit: unknown,
+  ): { sql: string; args: (string | number)[] } {
     if (!QUEUE_STATUSES.includes(status as (typeof QUEUE_STATUSES)[number]))
       throw new OpError(400, `status: one of ${QUEUE_STATUSES.join(", ")}`);
     const n = limit === undefined || limit === null || limit === "" ? 50 : id(limit, "limit");
     const q = typeof search === "string" ? search.trim().slice(0, 100) : "";
     const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
-    return this.sql(
-      `SELECT id, status, priority, title, dedupe_key, substr(updated_at,1,16) AS updated, substr(coalesce(json_extract(progress,'$.reason'), json_extract(progress,'$.blocker'), ready_condition, ''),1,${QUEUE_WHY_CHARS}) AS why FROM tasks WHERE queue = ? AND status = ? AND title LIKE ? ESCAPE '\\' ORDER BY (priority IS NULL), priority ASC, created_at ASC, id ASC LIMIT ?`,
-      [this.cfg.queue, status as string, like, Math.min(n, 200)],
-    );
+    return {
+      sql: `SELECT id, status, priority, title, dedupe_key, substr(updated_at,1,16) AS updated, substr(coalesce(json_extract(progress,'$.reason'), json_extract(progress,'$.blocker'), ready_condition, ''),1,${QUEUE_WHY_CHARS}) AS why FROM tasks WHERE queue = ? AND status = ? AND title LIKE ? ESCAPE '\\' ORDER BY (priority IS NULL), priority ASC, created_at ASC, id ASC LIMIT ?`,
+      args: [this.cfg.queue, status as string, like, Math.min(n, 200)],
+    };
+  }
+
+  async queueCounts(): Promise<Record<string, number>> {
+    const st = this.queueCountsStatement();
+    return Ops.queueCountsOf(await this.sql(st.sql, st.args));
+  }
+
+  async queueList(status: unknown, search: unknown, limit: unknown) {
+    const st = this.queueListStatement(status, search, limit);
+    return this.sql(st.sql, st.args);
+  }
+
+  /**
+   * Both of the Queue screen's reads in one round trip to the queue
+   * store. They are independent, so one pipeline ask serves them: half
+   * the store requests, one token fetch and one ask deadline instead of
+   * two (measured as request count in `test/console.test.ts`). Validation
+   * still happens before the request, so a bad status is the same 400.
+   */
+  async queuePage(status: unknown, search: unknown, limit: unknown) {
+    const [counts, tasks] = await this.reads([
+      this.queueCountsStatement(),
+      this.queueListStatement(status, search, limit),
+    ]);
+    return { counts: Ops.queueCountsOf(counts), tasks };
   }
 
   async queueAct(action: unknown, task: unknown, reason: unknown) {

@@ -26,6 +26,9 @@ test-utils = []
 
 [dependencies]
 anyhow = "1"
+# Text-carrier armor for #5808 frames (wire_frame::carrier, #21548); the
+# same version the rest of the workspace already uses.
+base64 = "0.23"
 blake3 = "1"
 cbor-core = { version = "=0.10.1", features = ["serde"] }
 futures-lite = "2"
@@ -94,6 +97,9 @@ unused_qualifications = "warn"
 # unused_imports = "deny"
 
 [lints.clippy]
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = 0 }
 # Enable standard lint groups
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }

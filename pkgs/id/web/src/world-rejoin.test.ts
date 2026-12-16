@@ -121,12 +121,12 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
     expect(q("[data-world-release-summary]").textContent).toContain("This tab has not accepted this publisher key.");
     expect(q("[data-world-release-summary]").textContent).toContain(
-      "Publisher key: 3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      "Publisher key: 2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1",
     );
     expect(q<HTMLButtonElement>("[data-world-connect-once]").textContent).toBe("Accept publisher and connect once");
     q<HTMLButtonElement>("[data-world-connect-once]").click();
     expect(sessionStorage.getItem(`id-world-accepted-publisher:${window.location.host}:default`)).toBe(
-      "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      "2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1",
     );
     await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
     const first = FakeSocket.all[0];
@@ -198,7 +198,7 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     expect(FakeSocket.all).toHaveLength(0);
     sessionStorage.setItem(
       `id-world-accepted-publisher:${window.location.host}:default`,
-      "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      "2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1",
     );
   });
 
@@ -207,7 +207,7 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     const first: VerifiedWorldRelease = {
       moduleHash: "ab".repeat(32),
       releaseIdentity: TEST_RELEASE_IDENTITY,
-      publisher: "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      publisher: "2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1",
       messageSet: ["chat.read"],
       tableVersion: 3,
     };
