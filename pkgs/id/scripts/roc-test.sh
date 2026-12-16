@@ -107,6 +107,8 @@ echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
 roc test apps/slitherlink/game/main.roc
 echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
 roc test apps/sokoban/game/main.roc
+echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
+roc test apps/oh-hell/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="

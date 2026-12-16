@@ -4,8 +4,8 @@ import { midway, gameKey, gamepadEdges } from "../web/midway.mjs";
 
 test("oracle: every labeled touch control is also a legal keyboard command",()=>{
   assert.ok(midway.size >= 38);
-  assert.equal([...midway.values()].filter(g=>g.family && !g.playhouse).length,22);
-  assert.equal([...midway.values()].filter(g=>g.playhouse).length,25);
+  assert.equal([...midway.values()].filter(g=>g.family && !g.playhouse).length,26);
+  assert.equal([...midway.values()].filter(g=>g.playhouse).length,26);
   assert.ok(midway.has("loomdeep"));
   for (const [,game] of midway) {
     assert.ok(game.hint && game.keys.length);
