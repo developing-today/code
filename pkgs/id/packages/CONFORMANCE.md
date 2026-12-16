@@ -21,8 +21,10 @@ keep the preceding `record` exit status in any publishing step.
 Both formats list the full inventory. A selected fixture is marked
 `suite-passed` only when its invocation succeeds with a positive Roc
 test total. The count is **aggregate**, including dependencies; it does
-not independently show which assertions ran in the dedicated fixture. A package with shared fixtures but no dedicated
-test manifest remains `no-dedicated-fixture`. Other packages remain
+not independently show which assertions ran in the dedicated fixture. The recorder
+prefers a package's own `tests/package.roc`. A known dedicated external fixture,
+like the Portions suite, also qualifies if the inventory observes its import.
+A package with only shared fixtures remains `no-dedicated-fixture`. Other packages remain
 `not-run`. A selected unavailable fixture, timeout, or failed suite
 causes a nonzero exit.
 
