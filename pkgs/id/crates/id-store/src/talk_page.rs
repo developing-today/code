@@ -56,7 +56,8 @@ pub const CHANGELOG_ENTRY_DOMAIN: &str = "id.changelog-entry/v1";
 pub const CHANGELOG_ENTRY_DOMAIN_V2: &str = "id.changelog-entry/v2";
 /// Record version written by this module.
 pub const RECORD_VERSION: u64 = 2;
-const LEGACY_RECORD_VERSION: u64 = 1;
+/// Version number of the legacy bare-hash talk records.
+pub const LEGACY_RECORD_VERSION: u64 = 1;
 /// Domain separator used before a body's salt and bytes.
 pub const BODY_COMMITMENT_DOMAIN: &[u8] = b"id.talk-body-commitment/v1\x00";
 /// Maximum byte length of an object id.
@@ -946,6 +947,11 @@ impl SignedEntry {
         self.summary.as_deref()
     }
 
+    /// The signed-record version, including legacy v1 records.
+    pub const fn record_version(&self) -> u64 {
+        self.record_version
+    }
+
     /// The signed versioned commitment of the summary, kept after redaction.
     pub const fn summary_hash(&self) -> Option<ContentId> {
         self.summary_hash
@@ -987,6 +993,17 @@ impl SignedEntry {
         }
         self.summary = Some(material.body);
         self.summary_salt = Some(material.salt);
+        self.verify()
+    }
+
+    /// Hydrate an unchanged v1 summary from separate legacy material bytes.
+    pub fn attach_legacy_summary(&mut self, summary: String) -> Result<(), TalkPageError> {
+        if self.record_version != LEGACY_RECORD_VERSION {
+            return Err(TalkPageError::Invalid(
+                "salted changelog summaries require body material",
+            ));
+        }
+        self.summary = Some(summary);
         self.verify()
     }
 
@@ -1146,6 +1163,11 @@ impl ChangelogEntry {
         self.signed.attach_summary_material(material)
     }
 
+    /// Reattach a v1 summary from its legacy hash-verified sidecar bytes.
+    pub fn attach_legacy_summary(&mut self, summary: String) -> Result<(), TalkPageError> {
+        self.signed.attach_legacy_summary(summary)
+    }
+
     /// The server's receipt time, in milliseconds since the Unix epoch.
     pub const fn received_at(&self) -> u64 {
         self.received_at
@@ -1233,9 +1255,6 @@ impl ChangelogEntry {
         } else {
             &["summary_hash"]
         })?;
-        if record_version == LEGACY_RECORD_VERSION {
-            fields.get("summary")?;
-        }
         let Value::Array(refs) = fields.get("refs")? else {
             return Err(TalkPageError::Invalid("refs must be an array"));
         };

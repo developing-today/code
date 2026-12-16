@@ -873,9 +873,9 @@ impl CollabState {
 
     /// The checkpoint log's durable snapshot: the applied events
     /// and the per-note policies together (#3819), with every note's
-    /// changelog (#14272) — the document
-    /// [`Self::restore_note_snapshot`] rebuilds from, and the form
-    /// persisted at the installed snapshot path.
+    /// changelog record bytes and separate summary material (#14272) —
+    /// the document [`Self::restore_note_snapshot`] rebuilds from, and
+    /// the form persisted at the installed snapshot path.
     ///
     /// # Errors
     ///
@@ -885,7 +885,7 @@ impl CollabState {
     /// cannot be encoded.
     pub async fn note_snapshot(&self) -> Result<NoteCheckpointSnapshot, NoteSnapshotError> {
         let log = self.note_log.lock().await;
-        let mut summary_materials = Vec::new();
+        let mut summary_materials_by_key = HashMap::new();
         let mut changelogs = self
             .note_changelogs
             .lock()
@@ -895,22 +895,30 @@ impl CollabState {
                 let entries = entries
                     .iter()
                     .map(|entry| {
-                        if let Some(material) = entry.signed().summary_material()? {
+                        let record_version = entry.signed().record_version();
+                        let material = match entry.signed().summary_material()? {
+                            Some(material) => Some(material.canonical_bytes()?),
+                            None => entry
+                                .signed()
+                                .summary()
+                                .map(|summary| summary.as_bytes().to_vec()),
+                        };
+                        if let Some(material) = material {
                             let commitment = entry.signed().summary_hash().ok_or(
                                 TalkPageError::Invalid("summary material has no commitment"),
                             )?;
-                            summary_materials.push(ChangelogSummaryMaterial {
-                                commitment: commitment.to_string(),
-                                material: material.canonical_bytes()?,
-                            });
-                            entry.record_bytes()
-                        } else if entry.signed().summary().is_some() {
-                            // Preserve legacy v1 snapshot reads; their bare hash
-                            // has no salt-backed sidecar representation.
-                            entry.canonical_bytes()
-                        } else {
-                            entry.record_bytes()
+                            let key = (record_version, commitment.to_string());
+                            if let Some(existing) = summary_materials_by_key.get(&key) {
+                                if existing != &material {
+                                    return Err(TalkPageError::Invalid(
+                                        "conflicting summary material for one commitment",
+                                    ));
+                                }
+                            } else {
+                                summary_materials_by_key.insert(key, material);
+                            }
                         }
+                        entry.record_bytes()
                     })
                     .collect::<Result<Vec<_>, TalkPageError>>()?;
                 Ok(NoteChangelogRecord {
@@ -921,7 +929,18 @@ impl CollabState {
             .collect::<Result<Vec<_>, TalkPageError>>()
             .map_err(SessionEntryError::Entry)?;
         changelogs.sort_by_key(|record| *record.note.as_bytes());
-        summary_materials.sort_by(|left, right| left.commitment.cmp(&right.commitment));
+        let mut summary_materials: Vec<_> = summary_materials_by_key
+            .into_iter()
+            .map(|((record_version, commitment), material)| ChangelogSummaryMaterial {
+                record_version,
+                commitment,
+                material,
+            })
+            .collect();
+        summary_materials.sort_by(|left, right| {
+            (left.record_version, &left.commitment)
+                .cmp(&(right.record_version, &right.commitment))
+        });
         let grants = {
             let grants = self.note_grants.lock().await;
             grants
@@ -4685,7 +4704,8 @@ mod tests {
         live.publish_note_checkpoint_text(&key, author, "checkpoint")
             .await
             .unwrap();
-        live.end_note_session(&key, 10, sign)
+        let original = live
+            .end_note_session(&key, 10, sign)
             .await
             .unwrap()
             .unwrap();
@@ -4702,6 +4722,36 @@ mod tests {
         assert_eq!(decoded.signed().summary(), None);
         assert_eq!(decoded.signed().summary_material().unwrap(), None);
         assert!(verify_chain(note.as_bytes(), None, &[decoded]).is_ok());
+
+        assert_eq!(snapshot.summary_materials.len(), 1);
+        let material = BodyMaterial::from_canonical_bytes(&snapshot.summary_materials[0].material)
+            .unwrap();
+        assert_eq!(material.body(), "private session summary");
+        assert_eq!(
+            snapshot.summary_materials[0].commitment,
+            original.signed().summary_hash().unwrap().to_string()
+        );
+
+        let restored = CollabState::new();
+        restored.restore_note_snapshot(snapshot.clone()).await.unwrap();
+        let restored_entries = restored.note_changelog(note).await;
+        assert_eq!(
+            restored_entries[0].signed().summary(),
+            Some("private session summary")
+        );
+        assert_eq!(restored_entries[0].entry_hash(), original.entry_hash());
+        assert!(verify_chain(note.as_bytes(), None, &restored_entries).is_ok());
+
+        let mut without_material = snapshot;
+        without_material.summary_materials.clear();
+        let tombstoned = CollabState::new();
+        tombstoned
+            .restore_note_snapshot(without_material)
+            .await
+            .unwrap();
+        let entries = tombstoned.note_changelog(note).await;
+        assert_eq!(entries[0].signed().summary(), None);
+        assert!(verify_chain(note.as_bytes(), None, &entries).is_ok());
     }
 
     #[tokio::test]

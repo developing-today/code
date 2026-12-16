@@ -16,7 +16,10 @@ use id_grants::{GrantError, GrantSetSnapshot, LoadError};
 use id_store::documents::DocumentRef;
 use id_store::note_checkpoints::{CheckpointError, NotePolicyRecord};
 use id_store::notes::AppliedNote;
-use id_store::talk_page::{BodyMaterial, ChangelogEntry, TalkPageError, verify_chain};
+use id_store::talk_page::{
+    BodyMaterial, ChangelogEntry, LEGACY_RECORD_VERSION, RECORD_VERSION, TalkPageError,
+    verify_chain,
+};
 use p2panda_core::Hash;
 
 use super::SessionEntryError;
@@ -57,8 +60,9 @@ pub struct NoteCheckpointSnapshot {
 }
 
 /// One note's changelog in the persisted snapshot (#14272): its
-/// entries' canonical bytes, in chain order. A restore decodes them
-/// and verifies the chain end to end from its first entry.
+/// signed/chained record bytes, in chain order. Summary material is
+/// stored separately in [`ChangelogSummaryMaterial`]. A restore decodes
+/// the records and verifies the chain end to end from its first entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteChangelogRecord {
     /// The note the changelog belongs to.
@@ -70,9 +74,11 @@ pub struct NoteChangelogRecord {
 /// One salted v2 summary stored outside its immutable changelog entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangelogSummaryMaterial {
+    /// Signed-record version that defines how to verify the commitment.
+    pub record_version: u64,
     /// Canonical text encoding of the commitment ID used as the storage key.
     pub commitment: String,
-    /// Opaque canonical `BodyMaterial` bytes (summary text and its salt).
+    /// V1 UTF-8 summary bytes, or canonical V2 `BodyMaterial` bytes.
     pub material: Vec<u8>,
 }
 
@@ -214,8 +220,13 @@ pub(crate) fn restore_changelogs(
     records: Vec<NoteChangelogRecord>,
     summary_materials: Vec<ChangelogSummaryMaterial>,
 ) -> Result<HashMap<Hash, Vec<ChangelogEntry>>, SessionEntryError> {
-    let mut materials = HashMap::<ContentId, Vec<u8>>::new();
+    let mut materials = HashMap::<(u64, ContentId), Vec<u8>>::new();
     for record in summary_materials {
+        if !matches!(record.record_version, LEGACY_RECORD_VERSION | RECORD_VERSION) {
+            return Err(SessionEntryError::Entry(TalkPageError::Invalid(
+                "summary material has an unsupported record version",
+            )));
+        }
         let commitment = match Id::parse_text(&record.commitment) {
             Ok(Id::Content(commitment)) => commitment,
             _ => {
@@ -224,13 +235,24 @@ pub(crate) fn restore_changelogs(
                 )));
             }
         };
-        let decoded = BodyMaterial::from_canonical_bytes(&record.material)?;
-        if decoded.commitment()? != commitment {
-            return Err(SessionEntryError::Entry(TalkPageError::Invalid(
-                "summary material does not match its snapshot key",
-            )));
+        if record.record_version == LEGACY_RECORD_VERSION {
+            std::str::from_utf8(&record.material).map_err(|_| {
+                SessionEntryError::Entry(TalkPageError::Invalid(
+                    "legacy summary material is not UTF-8",
+                ))
+            })?;
+        } else {
+            let decoded = BodyMaterial::from_canonical_bytes(&record.material)?;
+            if decoded.commitment()? != commitment {
+                return Err(SessionEntryError::Entry(TalkPageError::Invalid(
+                    "summary material does not match its snapshot key",
+                )));
+            }
         }
-        if materials.insert(commitment, record.material).is_some() {
+        if materials
+            .insert((record.record_version, commitment), record.material)
+            .is_some()
+        {
             return Err(SessionEntryError::Entry(TalkPageError::Invalid(
                 "a snapshot contains duplicate summary material keys",
             )));
@@ -249,11 +271,22 @@ pub(crate) fn restore_changelogs(
             let Some(commitment) = entry.signed().summary_hash() else {
                 continue;
             };
-            let Some(material) = materials.get(&commitment) else {
+            let version = entry.signed().record_version();
+            let key = (version, commitment);
+            let Some(material) = materials.get(&key) else {
                 continue;
             };
-            entry.attach_summary_material(BodyMaterial::from_canonical_bytes(material)?)?;
-            referenced.insert(commitment);
+            if version == LEGACY_RECORD_VERSION {
+                let summary = String::from_utf8(material.clone()).map_err(|_| {
+                    SessionEntryError::Entry(TalkPageError::Invalid(
+                        "legacy summary material is not UTF-8",
+                    ))
+                })?;
+                entry.attach_legacy_summary(summary)?;
+            } else {
+                entry.attach_summary_material(BodyMaterial::from_canonical_bytes(material)?)?;
+            }
+            referenced.insert(key);
         }
         verify_chain(record.note.as_bytes(), None, &entries)?;
         if changelogs.insert(record.note, entries).is_some() {
