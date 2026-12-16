@@ -33,10 +33,14 @@ if ! command -v roc >/dev/null 2>&1; then
   exit 1
 fi
 echo "roc-test: $(roc version)"
+echo "=== Calendar: external recurrence model and consumers (#26120) ==="
+roc test packages/id-calendar-recurrence/tests/package.roc
 for module in RocJson Screen Key Term RocCap Viewer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done
+echo "=== Layout: external split geometry consumer (#26133) ==="
+roc test packages/id-layout/tests/package.roc
 echo "=== viewer identity: exported package consumer and model-based identity matrix (#21985) ==="
 roc test examples/roc-world/viewer-tests/package.roc
 echo "=== key-parity: kitty-disambiguate-v1 corpus vs the actual Roc decoder (#787 Slice D) ==="
@@ -63,6 +67,8 @@ for app in bill-split drive-time floor-pack focus-blocks paint-plan power-cost p
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
+echo "=== word-search seeded state and adapter contract (#26190) ==="
+roc test apps/word-search/program/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
