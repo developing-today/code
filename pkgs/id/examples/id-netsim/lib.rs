@@ -225,6 +225,7 @@ mod tests {
         let trace = run(true);
         assert_eq!(trace, run(false));
         assert!(trace.iter().filter(|e| e.direction == A_TO_B).all(|e| (9..=12).contains(&e.arrival)));
+        assert!(trace.iter().any(|e| e.direction == A_TO_B && e.arrival > 9));
         assert!(trace.iter().filter(|e| e.direction == B_TO_A).all(|e| e.arrival == 4));
     }
 
