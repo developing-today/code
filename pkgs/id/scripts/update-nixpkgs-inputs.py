@@ -424,6 +424,33 @@ def update_input(input_name, repo_dir):
     return result.returncode == 0
 
 
+# A real flake.lock nests only a handful of levels (nodes -> node ->
+# locked/original -> scalars). Anything remotely this deep is a hostile
+# or corrupt hand-edited lock, not data nix wrote.
+MAX_LOCK_DEPTH = 100
+
+
+def _exceeds_depth(data, max_depth):
+    """True if a parsed-JSON value nests deeper than max_depth.
+
+    Iterative on purpose: the check itself must not recurse on the
+    hostile input it exists to reject.
+    """
+    stack = [(data, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            children = node.values()
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        if depth + 1 > max_depth:
+            return True
+        stack.extend((child, depth + 1) for child in children)
+    return False
+
+
 def pin_input(input_name, repo_dir, locked):
     """Pin an input to a pre-fetched locked entry, rewriting only the
     node's `locked` in flake.lock (`original` stays untouched, so the
@@ -433,6 +460,13 @@ def pin_input(input_name, repo_dir, locked):
     if not _locked_entry_ok(locked, require_complete=False):
         return False
     lock_data = load_flake_lock(repo_dir)
+    # Refuse absurdly deep locks explicitly instead of relying on
+    # json.dumps to fail: whether the encoder raises RecursionError at
+    # a given depth depends on the CPython version (3.14's C encoder
+    # happily serializes a 3000-deep lock that 3.12 rejects), so the
+    # fail-closed boundary must not ride on encoder internals.
+    if _exceeds_depth(lock_data, MAX_LOCK_DEPTH):
+        return False
     node = get_input_node(lock_data, input_name)
     if node is None:
         return False
