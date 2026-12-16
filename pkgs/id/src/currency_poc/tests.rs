@@ -1050,6 +1050,106 @@ fn conversion_id_reuse_cannot_replace_persisted_intent() {
 }
 
 #[test]
+fn prepare_retry_after_exact_balance_posting_returns_the_posted_intent() {
+    // #24643 oracle: after an exact-balance conversion posts, an
+    // identical retry succeeds with the same persisted intent in
+    // Posted state, and account balances remain as after exactly one
+    // posting. The user is funded with exactly amount_in + fee
+    // (1_025), so the posting spends the source balance to zero: a
+    // prepare that ran funding preflight before resolving the
+    // existing intent would fail this retry on current balances.
+    let mut ledger = InMemoryLedger::new();
+    let results = ledger.create_accounts(&[
+        account(ISSUER_SRC, SRC, false),
+        account(ISSUER_DST, DST, false),
+        account(USER_SRC, SRC, true),
+        account(LP_SRC, SRC, false),
+        account(FEE, SRC, false),
+        account(LP_DST, DST, true),
+        account(USER_DST, DST, false),
+    ]);
+    assert!(results.iter().all(|result| result.is_ok()));
+    let results = ledger.create_transfers(&[
+        funding_transfer(501, ISSUER_SRC, USER_SRC, 1_025, SRC),
+        funding_transfer(502, ISSUER_DST, LP_DST, 50_000, DST),
+    ]);
+    assert!(results.iter().all(|result| result.is_ok()));
+    let mut executor = ConversionExecutor::new(ledger, InMemoryIntentStore::new());
+
+    let record = executor
+        .execute(&request())
+        .expect("exact-balance conversion posts");
+    assert_eq!(record.state, IntentState::Posted);
+    assert_eq!(
+        executor
+            .backend
+            .account_balance(USER_SRC)
+            .unwrap()
+            .spendable(),
+        0
+    );
+
+    // The identical retry resolves the persisted intent instead of
+    // re-running funding preflight against the spent balance.
+    let retry = executor
+        .prepare(&request())
+        .expect("identical retry returns the persisted intent");
+    assert_eq!(retry, record);
+    assert_eq!(retry.state, IntentState::Posted);
+
+    // Balances are exactly as after one posting — nothing moved twice.
+    assert_eq!(
+        executor
+            .backend
+            .account_balance(USER_SRC)
+            .unwrap()
+            .spendable(),
+        0
+    );
+    assert_eq!(
+        executor
+            .backend
+            .account_balance(LP_SRC)
+            .unwrap()
+            .credits_posted,
+        1_000
+    );
+    assert_eq!(
+        executor.backend.account_balance(FEE).unwrap().credits_posted,
+        25
+    );
+    assert_eq!(
+        executor
+            .backend
+            .account_balance(USER_DST)
+            .unwrap()
+            .credits_posted,
+        2_000
+    );
+    assert_eq!(
+        executor
+            .backend
+            .account_balance(LP_DST)
+            .unwrap()
+            .spendable(),
+        48_000
+    );
+
+    // A conflicting request reusing the conversion ID is still
+    // rejected, and a genuinely new conversion still runs funding
+    // preflight (it fails here: the source balance is spent).
+    let mut conflicting = request();
+    conflicting.amount_in = 500;
+    conflicting.transfer_ids = vec![611, 612, 613];
+    assert!(executor.prepare(&conflicting).is_err());
+    let mut fresh = request();
+    fresh.conversion_id = 888;
+    fresh.transfer_ids = vec![621, 622, 623];
+    assert!(executor.prepare(&fresh).is_err());
+    assert_eq!(executor.store.get(777).unwrap().unwrap(), record);
+}
+
+#[test]
 fn recovery_scan_continues_after_a_rejected_resubmission() {
     let mut executor = executor();
     let _record_a = executor.prepare(&request()).expect("intent A prepared");
