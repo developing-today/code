@@ -137,7 +137,8 @@ describe("thumbnail scheduling", () => {
     expect(dog.getAttribute("src")).toBeNull();
     expect(unobserve).toHaveBeenCalledWith(first);
     cat.dispatchEvent(new Event("load"));
-    expect(cat.hidden).toBe(false);
+    expect(cat.classList.contains("is-ready")).toBe(true);
+    expect(cat.hasAttribute("aria-hidden")).toBe(false);
     expect(first.querySelector<HTMLElement>(".pm-image-browser-thumb-placeholder")?.hidden).toBe(true);
     closeImageBrowser();
     expect(disconnect).toHaveBeenCalledTimes(1);
@@ -153,7 +154,8 @@ describe("thumbnail scheduling", () => {
     expect(thumb.loading).toBe("lazy");
     expect(thumb.getAttribute("src")).toBe(IMAGES[0].url);
     thumb.dispatchEvent(new Event("error"));
-    expect(thumb.hidden).toBe(true);
+    expect(thumb.classList.contains("is-ready")).toBe(false);
+    expect(thumb.getAttribute("aria-hidden")).toBe("true");
     expect(document.querySelector(".pm-image-browser-thumb-placeholder")?.textContent).toBe("Preview unavailable");
   });
 });
