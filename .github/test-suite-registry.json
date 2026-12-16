@@ -3563,6 +3563,7 @@
       "id": "nixos.home.shell-checks",
       "paths": [
         "nixos/home/atlas-backup.test.sh",
+        "nixos/home/codex-remote-control-watchdog.test.sh",
         "nixos/home/laptop-autocommit-deletion-guard.test.sh",
         "nixos/home/laptop-autocommit-in-progress.test.sh",
         "nixos/home/laptop-autocommit-marker-guard.test.sh",
