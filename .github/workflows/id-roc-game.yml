@@ -271,6 +271,9 @@ jobs:
       - name: Connect Four tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/program/main.roc
 
+      - name: Word Search tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/word-search/program/main.roc
+
       - name: Reversi tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/reversi/program/main.roc
 
@@ -324,6 +327,21 @@ jobs:
 
       - name: Build Connect Four to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/connect-four/program/build.sh
+
+      - name: Build Word Search to wasm
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/program/build.sh
+
+      - name: Build Word Search web adapter
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/web/build.sh
+
+      - name: Word Search web record check
+        run: node pkgs/id/apps/word-search/test-web.mjs
+
+      - name: Word Search browser record check
+        run: nix develop ./pkgs/id --command bash -c 'set -euo pipefail; cd pkgs/id/e2e; bun install --frozen-lockfile; cd ../../..; node pkgs/id/apps/word-search/test-browser.mjs'
+
+      - name: Build Word Search stdio adapter
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/stdio/build.sh
 
       - name: Build Reversi to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/reversi/program/build.sh
