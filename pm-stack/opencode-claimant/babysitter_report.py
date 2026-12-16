@@ -22,7 +22,10 @@ carries two identities:
   final verdict from a later fire overrides an earlier one.
 - `landed_rate`: landed / sessions_run (null when nothing ran).
 - `done_unreported`: last-verdict `done-unreported` regardless of
-  harvest readiness. `escalations` counts applied stall `escalate`
+  harvest readiness. `final_verdicts` breaks the pool's sessions down
+  by their last verdict, so a `landed: 0` row is readable: `idle`
+  means finished but unbound (nothing to harvest), not "produced
+  nothing". `escalations` counts applied stall `escalate`
   actions (an unapplied action is not an intervention, nudges.py);
   `escalation_stall_reasons` carries the same-fire stall context, not
   a claimed route cause. `frontier_escalations` counts observed
@@ -337,11 +340,17 @@ def summarize(entries, *, since_ms=None, until_ms=None):
         stalled_final = sum(1 for s in state if s.get("verdict") == "stalled")
         provider = _provider_of(pool)
         landed_by_provider[provider] = landed_by_provider.get(provider, 0) + landed
+        final_verdicts = {}
+        for s in state:
+            verdict = s.get("verdict")
+            if isinstance(verdict, str) and verdict:
+                final_verdicts[verdict] = final_verdicts.get(verdict, 0) + 1
         out_pools[pool] = {
             "provider": provider,
             "sessions_run": ran,
             "landed": landed,
             "landed_rate": (landed / ran) if ran else None,
+            "final_verdicts": dict(sorted(final_verdicts.items())),
             "done_unreported": done_unreported,
             "stalled_final": stalled_final,
             "escalations": row["escalations"],
@@ -424,7 +433,8 @@ def render_text(report):
             f"done-unreported {row['done_unreported']}, "
             f"stalled-final {row['stalled_final']}, "
             f"Frontier transitions {row['frontier_escalations']}, "
-            f"stall escalations {row['escalations']}"
+            f"stall escalations {row['escalations']}, "
+            f"final verdicts {row['final_verdicts']}"
         )
         for reason, count in row["frontier_escalation_reasons"].items():
             lines.append(f"    Frontier transition: {reason} ({count})")
