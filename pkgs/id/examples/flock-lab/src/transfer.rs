@@ -49,6 +49,28 @@ impl Transfer {
         self.refused += 1;
     }
 
+    fn install_candidate(
+        &mut self,
+        current: &mut Engine,
+        owner: &mut Backend,
+        target: Backend,
+        candidate: &mut Engine,
+        buffer: &mut State,
+        tick: usize,
+    ) {
+        current.host().visit(|id, p, v| buffer[id] = (p, v));
+        if candidate.host().load(buffer).is_err() {
+            self.refuse("restore");
+            return;
+        }
+        // The ready target now represents exactly the last acknowledged tick.
+        std::mem::swap(current, candidate);
+        *owner = target;
+        self.wanted = None;
+        self.commits += 1;
+        self.status = format!("Switched at {tick}");
+    }
+
     /// Poll only between complete ticks. Joining is restricted to finished jobs.
     pub(super) fn poll(
         &mut self,
@@ -77,14 +99,14 @@ impl Transfer {
                 }
                 Ok(Some((target, mut candidate, mut buffer))) => {
                     if self.wanted.is_some_and(|(next, _, _)| next == target) {
-                        current.host().visit(|id, p, v| buffer[id] = (p, v));
-                        candidate.host().load(&buffer);
-                        // The ready target now represents exactly the last acknowledged tick.
-                        std::mem::swap(current, &mut candidate);
-                        *owner = target;
-                        self.wanted = None;
-                        self.commits += 1;
-                        self.status = format!("Switched at {tick}");
+                        self.install_candidate(
+                            current,
+                            owner,
+                            target,
+                            candidate.as_mut(),
+                            &mut buffer,
+                            tick,
+                        );
                     }
                     // Same bound for obsolete candidates and old owners. If spawning
                     // fails the closure drops its captures here, preserving ownership.
@@ -162,6 +184,32 @@ mod tests {
                 assert_eq!(tx.commits, 1);
             }
         }
+    }
+
+    #[test]
+    fn test_candidate_restore_failure_preserves_source_authority() {
+        let mut owner = Backend::Packed;
+        let init = initial(33, 7, Grid::new(33).side());
+        let mut current = Engine::new(owner, init.clone(), None);
+        let mut candidate = Engine::new(Backend::Bevy, initial(32, 11, Grid::new(32).side()), None);
+        let mut buffer = vec![Default::default(); 33];
+        let mut tx = Transfer::new(256 << 20);
+        tx.wanted = Some((Backend::Bevy, Instant::now(), 0));
+
+        tx.install_candidate(
+            &mut current,
+            &mut owner,
+            Backend::Bevy,
+            &mut candidate,
+            &mut buffer,
+            0,
+        );
+
+        assert_eq!(owner, Backend::Packed);
+        assert_eq!(current.host().snapshot(), init);
+        assert_eq!(tx.commits, 0);
+        assert_eq!(tx.refused, 1);
+        assert_eq!(tx.status, "Stayed / restore");
     }
 
     #[test]
