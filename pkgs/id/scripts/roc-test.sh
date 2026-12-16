@@ -33,6 +33,8 @@ if ! command -v roc >/dev/null 2>&1; then
   exit 1
 fi
 echo "roc-test: $(roc version)"
+echo "=== Calendar: external recurrence model and consumers (#26120) ==="
+roc test packages/id-calendar-recurrence/tests/package.roc
 for module in RocJson Screen Key Term RocCap Viewer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
