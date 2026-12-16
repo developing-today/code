@@ -37,7 +37,7 @@ Monthly := {}.{
                     from_slot = slot(from)
                     aligned = if from_slot <= start { start } else {
                         distance = from_slot - start
-                        start + ((distance + rule.interval - 1) // rule.interval) * rule.interval
+                        start + ((distance + rule.interval - 1) / rule.interval) * rule.interval
                     }
                     first = match rule.ending {
                         Ending.Count(_) => start
@@ -91,7 +91,7 @@ collect = |rule, month_slot, seen, from_key, window, skipped, limit, dates| {
         { dates, truncated: Bool.False }
     } else {
         requested : Recurrence.Date
-        requested = { year: month_slot // 12 + 1, month: month_slot % 12 + 1, day: rule.start.day }
+        requested = { year: month_slot / 12 + 1, month: month_slot % 12 + 1, day: rule.start.day }
         next = month_slot + rule.interval
         skip_short = match rule.month_end {
             Recurrence.MonthEnd.SkipMonth => Bool.True
