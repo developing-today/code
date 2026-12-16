@@ -133,8 +133,10 @@ pub const fn source_of(name: &str) -> CapSource {
 
         // External inputs. The sandbox has no journaled executor, so a
         // read of it is treated as an external input until one exists.
-        b"http.fetch" | b"http.request" | b"ws.connect" | b"net.connect" | b"exec.python"
-        | b"form.result" | b"fs.sandbox.read" => CapSource::External,
+        b"http.fetch" | b"http.request" | b"ws.connect" | b"ws.send" | b"ws.close"
+        | b"net.connect" | b"exec.python" | b"form.result" | b"fs.sandbox.read" => {
+            CapSource::External
+        }
 
         // Bridges to other apps and worlds.
         b"ipc.call" | b"ipc.subscribe" | b"portal.send" | b"layout.integrate" => {
@@ -143,7 +145,9 @@ pub const fn source_of(name: &str) -> CapSource {
 
         // Effects visible outside the world, with no input.
         b"notify" | b"client.notify" | b"speech.synthesize" | b"form.present" | b"form.cancel"
-        | b"stream.post" | b"clipboard.write" | b"fs.sandbox.write" | b"AudioOut" => CapSource::Outward,
+        | b"stream.post" | b"clipboard.write" | b"fs.sandbox.write" | b"AudioOut" => {
+            CapSource::Outward
+        }
 
         _ => CapSource::Unknown,
     }

@@ -603,7 +603,9 @@ fn purity_level_provider_bijection_and_fail_closed_probe() {
             "speech.capture",
             "speech.synthesize",
             "speech.transcribe",
+            "ws.close",
             "ws.connect",
+            "ws.send",
         ])
     );
 

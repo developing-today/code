@@ -56,6 +56,7 @@ pub mod spill_gate;
 pub mod spill_pool;
 mod upgrade;
 mod util;
+mod ws_client;
 
 #[cfg(test)]
 mod tests;
