@@ -336,7 +336,10 @@ has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_)
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
+has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
+    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
+    Err(_) => Bool.False
+}
 has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
 number_field = |json, key| number_value(field(json, key))
@@ -365,6 +368,7 @@ expect List.all(fixture.placements, |p| List.all(List.map_with_index(p.cells, |c
 expect select_path(fixture, (List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).start, List.last((List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).cells) ?? 100).found == ["CAT"]
 expect select_path(fixture, 0, 99) == fixture
 expect select_path(fixture, 100, 101) == fixture
+expect update(fixture, 0, "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":-1,\"y\":0}") == fixture
 expect {
     target = List.first(fixture.placements) ?? { word: "", start: 100, direction: 0, cells: [] }
     finish = List.last(target.cells) ?? 100
