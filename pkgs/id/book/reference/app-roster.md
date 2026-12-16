@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `e0f69cd0fd30a1a40c79f0a78266d1b9224bc1019e670001782402d4efc6dc7f` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `5fda7c5461d8fd76b0199e284be0be8e807b11e955e4442469557f5dabe05634` (sorted paths and manifest contents).
 
-Tracked app manifests: **177**.
+Tracked app manifests: **182**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -53,6 +53,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `craps` | `program/` | roc-world, roc-web-wasm |
 | `crest-tricks` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `crown-crossing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `cube-drills` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `decks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `default-view` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `delta-works` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -63,6 +64,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `drive-time` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `eights` | `program/` | roc-world |
 | `emberhold` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `epoch-time-convert` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `euchre-table` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `farkle` | `program/` | roc-world, roc-web-wasm |
 | `faultline` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -117,6 +119,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `notion` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `obsidian` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `orbit` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `orbit-arcade` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `orbit-sweep` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `orchard-eights` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pacifism` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -130,6 +133,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `phpbb` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pig-picnic` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pinwheel-pier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `pipe-puzzle` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `poker-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `poll` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `power-cost` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -145,6 +149,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `recommendations` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `reversi` | `program/` | roc-world, roc-web-wasm |
 | `ribbon-rush` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `river-crossing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `rune-caverns` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `sale-price` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `savings-goal` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
