@@ -1335,8 +1335,10 @@ area = "authority-and-trust"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/research/research-discovery-search.md"]
+# #22148 decided the three propositions in doc/2026-12-16T20-53-00Z_design_id22148_searchable_corpus and added the
+# hosted-model egress gate (`hosted_model_context`) to id-core discovery_search; no hosted route calls it yet.
+status = "partially-landed"
+sources = ["pkgs/id/book/research/research-discovery-search.md", "doc/2026-12-16T20-53-00Z_design_id22148_searchable_corpus/2026-12-16T20-53-00Z_design_id22148_searchable_corpus.md"]
 depends_on = "Atlas retrieval pipeline"
 unblocks = "local-first search design; IDEA-0663"
 issues = [22148]
