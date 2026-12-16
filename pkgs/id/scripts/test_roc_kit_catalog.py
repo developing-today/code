@@ -40,7 +40,7 @@ class Catalog(unittest.TestCase):
         self.assertFalse(qr["bundled"])
         self.assertTrue(any(sig.startswith("to_svg :") for sig in qr["signatures"]))
         self.assertFalse(any(sig.startswith("format_bits :") for sig in qr["signatures"]))
-        self.assertEqual(by_key["id-feed-reader", "App"]["path"], "packages/id-feed-reader/main.roc")
+        self.assertEqual(by_key["id-feed-reader", "App"]["path"], "packages/id-feed-reader/package.roc")
         self.assertIn(("id-runtime", "Agenda"), by_key)
         self.assertIn(("id-calendar-recurrence", "Agenda"), by_key)
         sprites = ROOT / "packages/id-sprites"
@@ -83,9 +83,12 @@ note = "../not-a-dependency/package.roc"
         self.assertIn("packages/id-qr/tests/package.roc", by_name["id-qr"]["consumer_manifests"])
         self.assertIn("packages/id-starter-witness/package.roc",
                       by_name["id-calculator"]["consumer_manifests"])
-        self.assertEqual(by_name["id-feed-reader"]["manifest"], "packages/id-feed-reader/main.roc")
-        self.assertEqual(by_name["id-feed-reader"]["import_policy"], "unclassified")
-        self.assertTrue(by_name["id-feed-reader"]["import_observations"])
+        feed = by_name["id-feed-reader"]
+        self.assertEqual(feed["manifest"], "packages/id-feed-reader/package.roc")
+        self.assertEqual(feed["modules"], ["App"])
+        self.assertEqual(feed["import_policy"], "zero-dependency")
+        self.assertEqual(feed["import_observations"], [])
+        self.assertIn("packages/id-feed-reader/tests/package.roc", feed["consumer_manifests"])
         for row in inventory:
             for consumer in row["consumer_manifests"]:
                 self.assertTrue((ROOT / consumer).is_file(), consumer)
