@@ -13,14 +13,16 @@
 //! Two boundaries are deliberate, and both come from the substrate as
 //! it exists today:
 //!
-//! - **The frontier is a pin, not a ceiling.** The frontier a query
-//!   page reports is `id_core::graph::cursor::Frontier`, a hash of the
-//!   snapshot's assertions; its byte order carries no freshness
-//!   meaning, so "serve anything up to this frontier" is not a
-//!   checkable statement. A cap therefore pins the exact frontier it
-//!   was issued at. (The partial-order frontier of
-//!   `id_core::freshness` is a different type that the query path
-//!   never produces or consumes.)
+//! - **The frontier is a per-graph pin, not a ceiling.** The frontier a
+//!   query page reports is `id_core::graph::cursor::Frontier`, a hash of
+//!   the caller-visible logical graphs' assertions; its byte order carries
+//!   no freshness meaning, so "serve anything up to this frontier" is not
+//!   a checkable statement. A cap therefore pins the exact logical-graph
+//!   frontier (`Snapshot::graph_frontier(&cap.graph)`) it was issued at,
+//!   so mutations in unrelated graphs neither invalidate the cap nor leak
+//!   through `ServeError::FrontierMismatch`. (The partial-order frontier
+//!   of `id_core::freshness` is a different type that the query path never
+//!   produces or consumes.)
 //! - **Attenuation narrows the expiry only.** The graph, the query
 //!   digest, and the frontier pin are fixed at issuance; an attenuated
 //!   copy may carry an earlier expiry, never a later one. Serving
@@ -47,6 +49,8 @@ use id_core::graph::query::{
 };
 use id_core::signed_envelope::LogicalGraphId;
 
+use crate::query_policy::ClassifiedQueryContext;
+
 /// An attenuable reference naming one graph read: one logical graph,
 /// one declared query by digest, one pinned snapshot frontier, and an
 /// expiry instant (unix seconds).
@@ -67,10 +71,11 @@ pub struct QueryCap {
 
 impl QueryCap {
     /// Issue a cap for `query` against the graph it is served from,
-    /// pinned to `frontier_pin`, expiring at `expires_at` (unix
-    /// seconds). The query digest is taken from the query itself, so
-    /// a cap can never name a query other than the one presented at
-    /// issuance.
+    /// pinned to `frontier_pin` (normally
+    /// [`Snapshot::graph_frontier`] for `graph`), expiring at
+    /// `expires_at` (unix seconds). The query digest is taken from the
+    /// query itself, so a cap can never name a query other than the
+    /// one presented at issuance.
     #[must_use]
     pub fn issue(
         graph: LogicalGraphId,
@@ -84,6 +89,23 @@ impl QueryCap {
             frontier_pin,
             expires_at,
         }
+    }
+
+    /// Issue a cap for `query` against `graph`, pinning `graph`'s
+    /// logical frontier from `snapshot` ([`Snapshot::graph_frontier`]),
+    /// expiring at `expires_at` (unix seconds).
+    ///
+    /// Pinning the per-graph frontier ensures mutations in unrelated
+    /// logical graphs never invalidate this cap or leak through
+    /// [`ServeError::FrontierMismatch`].
+    #[must_use]
+    pub fn issue_for_snapshot(
+        graph: LogicalGraphId,
+        query: &Query,
+        snapshot: &Snapshot,
+        expires_at: u64,
+    ) -> Self {
+        Self::issue(graph, query, snapshot.graph_frontier(&graph), expires_at)
     }
 
     /// Whether the cap has expired at `now` (unix seconds): at or
@@ -146,7 +168,8 @@ pub struct QueryPathCap {
 
 impl QueryPathCap {
     /// Issue a path cap for `queries` against the graph they are
-    /// served from, pinned to `frontier_pin`, expiring at
+    /// served from, pinned to `frontier_pin` (normally
+    /// [`Snapshot::graph_frontier`] for `graph`), expiring at
     /// `expires_at` (unix seconds). The digests are derived from the
     /// queries themselves, so a cap can never name a query that was
     /// not presented at issuance.
@@ -170,6 +193,28 @@ impl QueryPathCap {
             frontier_pin,
             expires_at,
         })
+    }
+
+    /// Issue a path cap for `queries` against `graph`, pinning
+    /// `graph`'s logical frontier from `snapshot`
+    /// ([`Snapshot::graph_frontier`]), expiring at `expires_at` (unix
+    /// seconds).
+    ///
+    /// Pinning the per-graph frontier ensures mutations in unrelated
+    /// logical graphs never invalidate this cap or leak through
+    /// [`ServeError::FrontierMismatch`].
+    ///
+    /// # Errors
+    ///
+    /// [`PathIssueError::EmptyPathSet`] when `queries` is empty: a
+    /// cap that names no read is not a capability.
+    pub fn issue_for_snapshot(
+        graph: LogicalGraphId,
+        queries: &[Query],
+        snapshot: &Snapshot,
+        expires_at: u64,
+    ) -> Result<Self, PathIssueError> {
+        Self::issue(graph, queries, snapshot.graph_frontier(&graph), expires_at)
     }
 
     /// The single-query cap as a one-member path set: same graph,
@@ -340,8 +385,11 @@ impl fmt::Display for AttenuateError {
 
 impl std::error::Error for AttenuateError {}
 
+const CAP_GRAPH_GENERATION_DOMAIN: &[u8] = b"id/query-cap-graph-gen/v1\0";
+
 /// The engine read policy derived from a [`QueryCap`]: exactly the
-/// cap's graph is readable.
+/// cap's graph is readable, and its authority generation is bound to
+/// that graph so cursors cannot cross between caps for different graphs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CapReadPolicy {
     graph: LogicalGraphId,
@@ -350,6 +398,18 @@ struct CapReadPolicy {
 impl GraphReadPolicy for CapReadPolicy {
     fn may_read(&self, graph: &LogicalGraphId) -> bool {
         *graph == self.graph
+    }
+
+    fn authority_generation(&self) -> u64 {
+        use sha2::{Digest as _, Sha256};
+
+        let mut hasher = Sha256::new();
+        hasher.update(CAP_GRAPH_GENERATION_DOMAIN);
+        hasher.update(self.graph.as_bytes());
+        let digest = hasher.finalize();
+        u64::from_be_bytes([
+            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+        ])
     }
 }
 
@@ -438,10 +498,42 @@ pub fn serve(
     if query.digest() != cap.query_digest {
         return Err(ServeError::DigestMismatch);
     }
-    if snapshot.frontier() != cap.frontier_pin {
+    if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
         return Err(ServeError::FrontierMismatch);
     }
     Ok(run(query, snapshot, &cap.policy(), profile)?)
+}
+
+/// Serve a query cap under server-resolved graph classifications.
+///
+/// The cap remains the graph authority; `context` can only narrow that
+/// authority by applying its classification, clearance, and origin rules.
+/// The ordinary cap checks run before the evaluator, as in [`serve`].
+///
+/// # Errors
+///
+/// [`ServeError`] for an expired cap, a digest or frontier mismatch,
+/// or the engine's own refusal of the read.
+pub fn serve_classified(
+    cap: &QueryCap,
+    query: &Query,
+    snapshot: &Snapshot,
+    profile: &Profile,
+    now: u64,
+    context: &ClassifiedQueryContext<'_>,
+) -> Result<QueryPage, ServeError> {
+    if cap.is_expired(now) {
+        return Err(ServeError::Expired);
+    }
+    if query.digest() != cap.query_digest {
+        return Err(ServeError::DigestMismatch);
+    }
+    if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
+        return Err(ServeError::FrontierMismatch);
+    }
+    let authority = cap.policy();
+    let policy = context.policy(&authority);
+    Ok(run(query, snapshot, &policy, profile)?)
 }
 
 /// Serve a read under a path cap: check the cap against the
@@ -473,19 +565,56 @@ pub fn serve_path(
     if !cap.names(query) {
         return Err(ServeError::DigestNotInSet);
     }
-    if snapshot.frontier() != cap.frontier_pin {
+    if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
         return Err(ServeError::FrontierMismatch);
     }
     Ok(run(query, snapshot, &cap.policy(), profile)?)
 }
 
+/// Serve a read under a path cap and server-resolved graph classifications.
+///
+/// The cap remains the graph authority; `context` can only narrow that
+/// authority by applying its classification, clearance, and origin rules.
+/// Expiry, membership, and frontier checks run before the evaluator, as in
+/// [`serve_path`].
+///
+/// # Errors
+///
+/// [`ServeError`] for an expired cap, a digest outside the set, a frontier
+/// mismatch, or the engine's own refusal of the read.
+pub fn serve_path_classified(
+    cap: &QueryPathCap,
+    query: &Query,
+    snapshot: &Snapshot,
+    profile: &Profile,
+    now: u64,
+    context: &ClassifiedQueryContext<'_>,
+) -> Result<QueryPage, ServeError> {
+    if cap.is_expired(now) {
+        return Err(ServeError::Expired);
+    }
+    if !cap.names(query) {
+        return Err(ServeError::DigestNotInSet);
+    }
+    if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
+        return Err(ServeError::FrontierMismatch);
+    }
+    let authority = cap.policy();
+    let policy = context.policy(&authority);
+    Ok(run(query, snapshot, &policy, profile)?)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use std::collections::HashMap;
+
     use id_core::graph::query::{StoredAssertion, TermPattern, TriplePattern, Variable};
     use id_core::graph::term::{Term, Triple};
     use id_core::id_shape::{ContentId, HashProfile};
     use id_core::signed_envelope::EnvelopeId;
+
+    use crate::query_policy::{QueryOrigin, QuerySensitivity};
 
     use super::*;
 
@@ -535,7 +664,7 @@ mod tests {
     }
 
     fn cap_for(snapshot: &Snapshot, query: &Query, expires_at: u64) -> QueryCap {
-        QueryCap::issue(graph(7), query, snapshot.frontier(), expires_at)
+        QueryCap::issue_for_snapshot(graph(7), query, snapshot, expires_at)
     }
 
     #[test]
@@ -548,6 +677,107 @@ mod tests {
         // policy never visits it, so exactly one row comes back.
         assert_eq!(page.rows.len(), 1);
         assert!(page.complete);
+    }
+
+    #[test]
+    fn classified_serve_composes_clearance_with_cap_authority() {
+        let snapshot = snapshot();
+        let query = query_for(7);
+        let cap = cap_for(&snapshot, &query, 1_000);
+        let classifications = HashMap::from([
+            (graph(7), QuerySensitivity::S1),
+            (graph(8), QuerySensitivity::S0),
+        ]);
+        let allowed =
+            ClassifiedQueryContext::new(&classifications, QuerySensitivity::S1, QueryOrigin::Local);
+
+        let page =
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &allowed).unwrap();
+        // The cap grants graph 7 only; public graph 8 remains outside its
+        // authority even though it is classified below the caller's clearance.
+        assert_eq!(page.rows.len(), 1);
+        assert!(page.complete);
+
+        let unclassified = HashMap::new();
+        let denied =
+            ClassifiedQueryContext::new(&unclassified, QuerySensitivity::S1, QueryOrigin::Local);
+        let page =
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &denied).unwrap();
+        // Missing classifications default to S2, so the cap's graph is hidden
+        // from an S1 caller under low disclosure.
+        assert!(page.rows.is_empty());
+        assert!(page.complete);
+    }
+
+    #[test]
+    fn classified_path_serve_applies_the_same_clearance() {
+        let snapshot = snapshot();
+        let query = query_named(7, "s");
+        let cap = path_cap_for(&snapshot, std::slice::from_ref(&query), 1_000);
+        let classifications = HashMap::from([(graph(7), QuerySensitivity::S2)]);
+        let denied =
+            ClassifiedQueryContext::new(&classifications, QuerySensitivity::S1, QueryOrigin::Local);
+
+        let page = serve_path_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &denied)
+            .unwrap();
+        assert!(page.rows.is_empty());
+        assert!(page.complete);
+    }
+
+    #[test]
+    fn classified_serving_keeps_cap_refusal_precedence() {
+        let snapshot = snapshot();
+        let query = query_for(7);
+        let mut cap = cap_for(&snapshot, &query, 1_000);
+        let classifications = HashMap::new();
+        let context =
+            ClassifiedQueryContext::new(&classifications, QuerySensitivity::S3, QueryOrigin::Local);
+
+        assert_eq!(
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 1_000, &context)
+                .unwrap_err(),
+            ServeError::Expired
+        );
+        assert_eq!(
+            serve_classified(
+                &cap,
+                &query_for(8),
+                &snapshot,
+                &Profile::INITIAL,
+                500,
+                &context,
+            )
+            .unwrap_err(),
+            ServeError::DigestMismatch
+        );
+
+        cap.frontier_pin = Frontier([9; 32]);
+        assert_eq!(
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &context)
+                .unwrap_err(),
+            ServeError::FrontierMismatch
+        );
+
+        let mut path = path_cap_for(&snapshot, std::slice::from_ref(&query), 1_000);
+        path.frontier_pin = Frontier([9; 32]);
+        // Membership refusal precedes a wrong frontier, just as in `serve_path`.
+        assert_eq!(
+            serve_path_classified(
+                &path,
+                &query_for(8),
+                &snapshot,
+                &Profile::INITIAL,
+                500,
+                &context,
+            )
+            .unwrap_err(),
+            ServeError::DigestNotInSet
+        );
+        assert_eq!(
+            serve_path_classified(&path, &query, &snapshot, &Profile::INITIAL, 500, &context,)
+                .unwrap_err(),
+            ServeError::FrontierMismatch
+        );
     }
 
     #[test]
@@ -623,7 +853,7 @@ mod tests {
     }
 
     fn path_cap_for(snapshot: &Snapshot, queries: &[Query], expires_at: u64) -> QueryPathCap {
-        QueryPathCap::issue(graph(7), queries, snapshot.frontier(), expires_at).unwrap()
+        QueryPathCap::issue_for_snapshot(graph(7), queries, snapshot, expires_at).unwrap()
     }
 
     #[test]
@@ -649,7 +879,7 @@ mod tests {
     fn empty_path_set_issuance_is_refused() {
         let snapshot = snapshot();
         assert_eq!(
-            QueryPathCap::issue(graph(7), &[], snapshot.frontier(), 1_000).unwrap_err(),
+            QueryPathCap::issue_for_snapshot(graph(7), &[], &snapshot, 1_000).unwrap_err(),
             PathIssueError::EmptyPathSet
         );
     }

@@ -1,0 +1,93 @@
+package today.developing.id.launchpad;
+
+import org.junit.Test;
+import java.util.function.Consumer;
+
+import static org.junit.Assert.*;
+
+public class PageExitTest {
+    private static final class Editor implements PageExit.Host {
+        final PageExit guard = new PageExit(this);
+        Consumer<String> answer;
+        Runnable poll, timeout, leave, stay;
+        int checks, prompts, exits;
+
+        @Override public void evaluate(String script, Consumer<String> result) {
+            answer = result;
+            checks++;
+        }
+
+        @Override public void later(int delay, Runnable task) {
+            if (delay >= 1000) timeout = task;
+            else poll = task;
+        }
+
+        @Override public void confirm(Runnable leave, Runnable stay) {
+            this.leave = leave;
+            this.stay = stay;
+            prompts++;
+        }
+
+        void back() { guard.leave(() -> exits++); }
+    }
+
+    @Test public void waitForTheFlushAndIgnoreRepeatedBackAndStaleTimeouts() {
+        Editor editor = new Editor();
+        editor.back();
+        editor.back();
+        assertEquals(1, editor.checks);
+        editor.answer.accept("0");
+        editor.poll.run();
+        assertEquals(2, editor.checks);
+        assertEquals(0, editor.exits);
+        editor.answer.accept("1");
+        editor.timeout.run();
+        assertEquals(1, editor.exits);
+        assertEquals(0, editor.prompts);
+    }
+
+    @Test public void aFailedSaveNeedsExplicitConfirmationAndStayAllowsRetry() {
+        Editor editor = new Editor();
+        editor.back();
+        editor.answer.accept("-1");
+        editor.stay.run();
+        assertEquals(0, editor.exits);
+        editor.back();
+        editor.answer.accept(null);
+        assertEquals(2, editor.prompts);
+        editor.leave.run();
+        assertEquals(1, editor.exits);
+    }
+
+    @Test public void hangingRendererAndLateSuccessCannotOverrideTheDialog() {
+        Editor editor = new Editor();
+        editor.back();
+        editor.timeout.run();
+        editor.answer.accept("1");
+        assertEquals(1, editor.prompts);
+        assertEquals(0, editor.exits);
+        editor.stay.run();
+        editor.back();
+        editor.answer.accept("1");
+        assertEquals(1, editor.exits);
+    }
+
+    @Test public void leavingTheActivityInvalidatesAllOutstandingCallbacks() {
+        Editor editor = new Editor();
+        editor.back();
+        editor.answer.accept("0");
+        Consumer<String> old = editor.answer;
+        editor.guard.cancel();
+        editor.poll.run();
+        editor.timeout.run();
+        editor.back();
+        old.accept("1");
+        assertEquals(2, editor.checks);
+        assertEquals(0, editor.exits);
+        assertEquals(0, editor.prompts);
+        editor.answer.accept("-1");
+        editor.guard.cancel();
+        editor.leave.run();
+        assertEquals(0, editor.exits);
+    }
+}
