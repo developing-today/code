@@ -462,7 +462,9 @@ area = "store-and-data"
 kind = "half-design"
 size = "XL"
 tier = 2
-status = "open-issue"
+# The worlds runtime (id-worlds host, Wasmtime sandbox, world_caps protocol) runs the roc-* examples and packaged
+# apps; #22088 closed as delivered, remaining worlds work tracked under #5955.
+status = "landed"
 sources = ["pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "capability protocol, Plaza ABI"
 unblocks = "all world apps, shells, agents in worlds; IDEA-0549, IDEA-0553, IDEA-0609"
