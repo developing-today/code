@@ -10,8 +10,13 @@ empty_feed = { title: "", entries: [] }
 
 ## Parse the commonly used RSS 2.0 and Atom feed shape into a shared model.
 ## It is intentionally a small feed subset, not a general-purpose XML parser.
-parse_feed : Str -> Feed
-parse_feed = |xml| {
+App := {}.{
+    parse_feed : Str -> Feed
+    parse_feed = |xml| parse_feed_impl(xml)
+}
+
+parse_feed_impl : Str -> Feed
+parse_feed_impl = |xml| {
     is_atom = Str.contains(xml, "<feed")
     is_rss = Str.contains(xml, "<rss")
     kind = if is_atom { "entry" } else { "item" }
@@ -28,19 +33,20 @@ collect_entries = |xml, kind, acc| {
         acc
     } else {
         bytes = Str.to_utf8(xml)
-        open = "<${kind}>"
-        close = "</${kind}>"
-        start = find_bytes(bytes, Str.to_utf8(open), 0)
+        open = Str.to_utf8("<${kind}>")
+        close = Str.to_utf8("</${kind}>")
+        start = find_bytes(bytes, open, 0)
         if start >= List.len(bytes) {
             acc
         } else {
-            body_start = start + Str.len(open)
-            end = find_bytes(bytes, Str.to_utf8(close), body_start)
+            body_start = start + List.len(open)
+            end = find_bytes(bytes, close, body_start)
             if end >= List.len(bytes) {
                 acc
             } else {
                 body = slice(xml, body_start, end - body_start)
-                rest = slice(xml, end + Str.len(close), List.len(bytes) - end - Str.len(close))
+                rest_start = end + List.len(close)
+                rest = slice(xml, rest_start, List.len(bytes) - rest_start)
                 collect_entries(rest, kind, List.append(acc, [parse_entry(body, kind == "entry")]))
             }
         }
@@ -56,8 +62,8 @@ parse_entry = |xml, is_atom| {
     { title, link, id, summary }
 }
 
-## Atom links carry the URL in an href attribute; ignore non-alternate links
-## for this minimal reader core by selecting the first href.
+## Atom links carry the URL in an href attribute. This minimal reader
+## selects the first href without distinguishing link relations.
 atom_link : Str -> Str
 atom_link = |xml| {
     bytes = Str.to_utf8(xml)
@@ -77,14 +83,14 @@ atom_link = |xml| {
 element_text : Str, Str -> Str
 element_text = |xml, tag| {
     bytes = Str.to_utf8(xml)
-    open = "<${tag}>"
-    close = "</${tag}>"
-    start = find_bytes(bytes, Str.to_utf8(open), 0)
+    open = Str.to_utf8("<${tag}>")
+    close = Str.to_utf8("</${tag}>")
+    start = find_bytes(bytes, open, 0)
     if start >= List.len(bytes) {
         ""
     } else {
-        value_start = start + Str.len(open)
-        end = find_bytes(bytes, Str.to_utf8(close), value_start)
+        value_start = start + List.len(open)
+        end = find_bytes(bytes, close, value_start)
         if end >= List.len(bytes) { "" } else { slice(xml, value_start, end - value_start) }
     }
 }
@@ -126,7 +132,7 @@ slice : Str, U64, U64 -> Str
 slice = |text, start, len| Str.from_utf8_lossy(List.sublist(Str.to_utf8(text), { start, len }))
 
 expect {
-    feed = parse_feed("<rss version=\"2.0\"><channel><title>Daily notes</title><item><title>First</title><link>https://example.test/1</link><guid>one</guid><description>Welcome</description></item></channel></rss>")
+    feed = App.parse_feed("<rss version=\"2.0\"><channel><title>Daily notes</title><item><title>First</title><link>https://example.test/1</link><guid>one</guid><description>Welcome</description></item></channel></rss>")
     entry_title = match List.first(feed.entries) {
         Ok(entry) => entry.title
         Err(_) => ""
@@ -135,7 +141,7 @@ expect {
 }
 
 expect {
-    feed = parse_feed("<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>Atom news</title><entry><title>Update</title><id>tag:example.test,2026:1</id><link href=\"https://example.test/update\" rel=\"alternate\"/><summary>Brief</summary></entry></feed>")
+    feed = App.parse_feed("<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>Atom news</title><entry><title>Update</title><id>tag:example.test,2026:1</id><link href=\"https://example.test/update\" rel=\"alternate\"/><summary>Brief</summary></entry></feed>")
     entry_link = match List.first(feed.entries) {
         Ok(entry) => entry.link
         Err(_) => ""
@@ -145,4 +151,4 @@ expect {
 
 ## The parser never reads an item-shaped tag outside the feed's entry type and
 ## caps pathological feeds at 100 entries.
-expect List.is_empty(parse_feed("<root><item><title>Not a feed</title></item></root>").entries)
+expect List.is_empty(App.parse_feed("<root><item><title>Not a feed</title></item></root>").entries)
