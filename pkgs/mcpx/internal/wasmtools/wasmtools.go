@@ -67,6 +67,34 @@ const (
 	maxLogLines = 1024
 )
 
+type guestFunctionSignature struct {
+	name    string
+	params  []api.ValueType
+	results []api.ValueType
+}
+
+var requiredGuestFunctionSignatures = []guestFunctionSignature{
+	{name: inputPtrFn, results: []api.ValueType{api.ValueTypeI32}},
+	{name: outputPtrFn, results: []api.ValueType{api.ValueTypeI32}},
+	{name: listFn, results: []api.ValueType{api.ValueTypeI32}},
+	{name: callFn, params: []api.ValueType{api.ValueTypeI32, api.ValueTypeI32}, results: []api.ValueType{api.ValueTypeI32}},
+}
+
+// GuestSignatureError reports a required guest export whose WebAssembly
+// signature does not match the mcpx guest ABI.
+type GuestSignatureError struct {
+	Function    string
+	Params      []api.ValueType
+	Results     []api.ValueType
+	WantParams  []api.ValueType
+	WantResults []api.ValueType
+}
+
+func (e *GuestSignatureError) Error() string {
+	return fmt.Sprintf("wasmtools: guest export %s has signature params=%v results=%v; want params=%v results=%v",
+		e.Function, e.Params, e.Results, e.WantParams, e.WantResults)
+}
+
 // maxLogLineSize bounds one log line a guest may hand the host; it is
 // declared with the defaults (wasm.logLineSize), not here.
 var maxLogLineSize = int(defaults.WasmLogLineSize)

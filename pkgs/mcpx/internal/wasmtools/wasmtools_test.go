@@ -4,8 +4,11 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/tetratelabs/wazero/api"
 )
 
 //go:embed testdata/echo.wasm
@@ -55,6 +58,69 @@ func TestSameModuleWithoutGrantIsDenied(t *testing.T) {
 	// echo.wasm imports mcpx.log; with no grant the loader must refuse it.
 	if _, err := Load(ctx, echoWasm); err == nil {
 		t.Fatal("echo.wasm loaded without the log grant; want instantiation failure")
+	}
+}
+
+func TestLoadRejectsInvalidRequiredGuestSignatures(t *testing.T) {
+	for _, expected := range requiredGuestFunctionSignatures {
+		expected := expected
+		cases := []struct {
+			name   string
+			mutate func(*testWasmSignature)
+		}{
+			{
+				name: "wrong parameter count",
+				mutate: func(sig *testWasmSignature) {
+					if len(sig.params) == 0 {
+						sig.params = []api.ValueType{api.ValueTypeI32}
+					} else {
+						sig.params = sig.params[:len(sig.params)-1]
+					}
+				},
+			},
+			{
+				name: "missing result",
+				mutate: func(sig *testWasmSignature) {
+					sig.results = sig.results[:len(sig.results)-1]
+				},
+			},
+			{
+				name: "wrong result type",
+				mutate: func(sig *testWasmSignature) {
+					sig.results[0] = api.ValueTypeI64
+				},
+			},
+		}
+		if len(expected.params) > 0 {
+			cases = append(cases, struct {
+				name   string
+				mutate func(*testWasmSignature)
+			}{
+				name: "wrong parameter type",
+				mutate: func(sig *testWasmSignature) {
+					sig.params[0] = api.ValueTypeI64
+				},
+			})
+		}
+
+		for _, tc := range cases {
+			tc := tc
+			t.Run(expected.name+"/"+tc.name, func(t *testing.T) {
+				signatures := validTestWasmSignatures()
+				invalid := signatures[expected.name]
+				tc.mutate(&invalid)
+				signatures[expected.name] = invalid
+
+				_, err := Load(context.Background(), guestWithSignatures(signatures))
+				var signatureErr *GuestSignatureError
+				if !errors.As(err, &signatureErr) {
+					t.Fatalf("Load error = %v, want GuestSignatureError", err)
+				}
+				if signatureErr.Function != expected.name {
+					t.Fatalf("signature error function = %q, want %q", signatureErr.Function, expected.name)
+				}
+			})
+		}
 	}
 }
 
@@ -147,6 +213,91 @@ func appendWasmU32(dst []byte, value uint32) []byte {
 		value >>= 7
 	}
 	return append(dst, byte(value))
+}
+
+type testWasmSignature struct {
+	params  []api.ValueType
+	results []api.ValueType
+}
+
+func validTestWasmSignatures() map[string]testWasmSignature {
+	signatures := make(map[string]testWasmSignature, len(requiredGuestFunctionSignatures))
+	for _, required := range requiredGuestFunctionSignatures {
+		signatures[required.name] = testWasmSignature{
+			params:  append([]api.ValueType(nil), required.params...),
+			results: append([]api.ValueType(nil), required.results...),
+		}
+	}
+	return signatures
+}
+
+// guestWithSignatures constructs a minimal module with exported memory and all
+// required functions. Its bodies return zero values matching each signature;
+// Load's ABI validation is the behavior under test.
+func guestWithSignatures(signatures map[string]testWasmSignature) []byte {
+	module := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
+	appendSection := func(id byte, payload []byte) {
+		module = append(module, id)
+		module = appendWasmU32(module, uint32(len(payload)))
+		module = append(module, payload...)
+	}
+	appendName := func(dst []byte, name string) []byte {
+		dst = appendWasmU32(dst, uint32(len(name)))
+		return append(dst, name...)
+	}
+	appendTypes := func(dst []byte, values []api.ValueType) []byte {
+		dst = appendWasmU32(dst, uint32(len(values)))
+		for _, value := range values {
+			dst = append(dst, byte(value))
+		}
+		return dst
+	}
+
+	typeSection := appendWasmU32(nil, uint32(len(requiredGuestFunctionSignatures)))
+	for _, required := range requiredGuestFunctionSignatures {
+		sig := signatures[required.name]
+		typeSection = append(typeSection, 0x60)
+		typeSection = appendTypes(typeSection, sig.params)
+		typeSection = appendTypes(typeSection, sig.results)
+	}
+	appendSection(1, typeSection)
+
+	functionSection := appendWasmU32(nil, uint32(len(requiredGuestFunctionSignatures)))
+	for i := range requiredGuestFunctionSignatures {
+		functionSection = appendWasmU32(functionSection, uint32(i))
+	}
+	appendSection(3, functionSection)
+	appendSection(5, []byte{1, 0, 1}) // one memory, minimum one page
+
+	exports := appendWasmU32(nil, uint32(len(requiredGuestFunctionSignatures)+1))
+	exports = appendName(exports, "memory")
+	exports = append(exports, 2, 0) // memory export, index zero
+	for i, required := range requiredGuestFunctionSignatures {
+		exports = appendName(exports, required.name)
+		exports = append(exports, 0)
+		exports = appendWasmU32(exports, uint32(i))
+	}
+	appendSection(7, exports)
+
+	code := appendWasmU32(nil, uint32(len(requiredGuestFunctionSignatures)))
+	for _, required := range requiredGuestFunctionSignatures {
+		body := []byte{0} // no locals
+		for _, result := range signatures[required.name].results {
+			switch result {
+			case api.ValueTypeI32:
+				body = append(body, 0x41, 0) // i32.const 0
+			case api.ValueTypeI64:
+				body = append(body, 0x42, 0) // i64.const 0
+			default:
+				panic("unsupported result type in test fixture")
+			}
+		}
+		body = append(body, 0x0b) // end
+		code = appendWasmU32(code, uint32(len(body)))
+		code = append(code, body...)
+	}
+	appendSection(10, code)
+	return module
 }
 
 func TestUngrantedCapabilityImportIsDenied(t *testing.T) {
