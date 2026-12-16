@@ -3034,6 +3034,21 @@ mod tests {
         assert_eq!(reply["type"], "event");
     }
 
+    #[tokio::test]
+    async fn records_failures_have_a_records_specific_code() {
+        let service = service_with_records(None);
+        let mut peer = Peer::connect(service, SessionConfig::default());
+
+        peer.say(serde_json::json!({
+            "type": "records",
+            "capability": "invalid-records-capability",
+        }))
+        .await;
+        let error = peer.next().await.unwrap();
+        assert_eq!(error["type"], "error");
+        assert_eq!(error["code"], "records_fetch_failed");
+    }
+
     async fn put_document(store: &iroh_blobs::api::Store, name: &str, bytes: Vec<u8>) {
         let outcome = store.blobs().add_bytes(bytes).await.unwrap();
         store.tags().set(name, outcome.hash).await.unwrap();
