@@ -29,7 +29,7 @@
 //! §5: "past expiry evaluates as unknown"), so the decision takes the
 //! evaluation instant explicitly rather than reading a clock.
 
-use crate::peers::parse_rfc3339;
+use crate::peers::{PeerInstant, parse_rfc3339};
 use crate::{PeerClass, PeerEntry, PeerOperation, ResolvedConfig, ResolvedLinks};
 
 /// A plane of the config document (record §7.4). The planes stay
@@ -221,14 +221,35 @@ pub fn authorize(
     operation: PeerOperation,
     now_unix: i64,
 ) -> Result<(), Denial> {
+    authorize_nanos(
+        peers,
+        peer_id,
+        operation,
+        i128::from(now_unix) * 1_000_000_000,
+    )
+}
+
+/// Decide a peer operation at signed nanoseconds since the Unix epoch.
+/// Policy bounds retain all their decimal digits, including sub-nanosecond
+/// precision. The start is inclusive and expiry is exclusive.
+///
+/// # Errors
+/// Returns the [`Denial`] naming the first rule that refuses the operation.
+pub fn authorize_nanos(
+    peers: &[PeerEntry],
+    peer_id: &str,
+    operation: PeerOperation,
+    now_unix_nanos: i128,
+) -> Result<(), Denial> {
+    let now = PeerInstant::from_unix_nanos(now_unix_nanos);
     let Some(entry) = peers.iter().find(|entry| entry.peer_id == peer_id) else {
         return Err(Denial::UnknownPeer);
     };
     let instant = |text: Option<&str>| text.and_then(parse_rfc3339);
-    if instant(entry.valid_from.as_deref()).is_some_and(|from| now_unix < from) {
+    if instant(entry.valid_from.as_deref()).is_some_and(|from| now < from) {
         return Err(Denial::NotYetValid);
     }
-    if instant(entry.expires_at.as_deref()).is_some_and(|until| now_unix >= until) {
+    if instant(entry.expires_at.as_deref()).is_some_and(|until| now >= until) {
         return Err(Denial::Expired);
     }
     if entry.class == PeerClass::Unknown {
@@ -285,8 +306,21 @@ impl ResolvedConfig {
     /// Storage, tiers, namespaces and the mode are not consulted.
     #[must_use]
     pub fn decide(&self, peer_id: &str, operation: PeerOperation, now_unix: i64) -> PlaneDecision {
+        self.decide_nanos(peer_id, operation, i128::from(now_unix) * 1_000_000_000)
+    }
+
+    /// Decide an operation at signed nanoseconds since the Unix epoch.
+    /// Like [`Self::decide`], this keeps peer authorization separate from
+    /// the carrying link, but permits sub-second evaluation instants.
+    #[must_use]
+    pub fn decide_nanos(
+        &self,
+        peer_id: &str,
+        operation: PeerOperation,
+        now_unix_nanos: i128,
+    ) -> PlaneDecision {
         PlaneDecision {
-            authorization: authorize(&self.peers, peer_id, operation, now_unix),
+            authorization: authorize_nanos(&self.peers, peer_id, operation, now_unix_nanos),
             carrier: carrier(&self.links, operation),
         }
     }

@@ -1,0 +1,85 @@
+## Fixed 8x8 occupancy encoded as one U64. Bit y*8+x is cell (x,y).
+BitBoard := { mask : U64 }.{
+    Direction := [North, East, South, West].{}
+
+    empty : BitBoard
+    empty = { mask: 0 }
+
+    from_mask : U64 -> BitBoard
+    from_mask = |bits| { mask: bits }
+
+    to_mask : BitBoard -> U64
+    to_mask = |board| board.mask
+
+    ## Return the row-major slot only for a valid cell.
+    slot : U64, U64 -> Try(U64, [Outside])
+    slot = |x, y| if x < 8 and y < 8 { Ok(y * 8 + x) } else { Err(Outside) }
+
+    contains : BitBoard, U64 -> Try(Bool, [Outside])
+    contains = |board, at| match bit_at(at) {
+        Err(Outside) => Err(Outside)
+        Ok(bit) => Ok(U64.bitwise_and(board.mask, bit) != 0)
+    }
+
+    insert : BitBoard, U64 -> Try(BitBoard, [Outside])
+    insert = |board, at| match bit_at(at) {
+        Err(Outside) => Err(Outside)
+        Ok(bit) => Ok({ mask: U64.bitwise_or(board.mask, bit) })
+    }
+
+    remove : BitBoard, U64 -> Try(BitBoard, [Outside])
+    remove = |board, at| match bit_at(at) {
+        Err(Outside) => Err(Outside)
+        Ok(bit) => Ok({ mask: U64.bitwise_and(board.mask, U64.bitwise_not(bit)) })
+    }
+
+    toggle : BitBoard, U64 -> Try(BitBoard, [Outside])
+    toggle = |board, at| match bit_at(at) {
+        Err(Outside) => Err(Outside)
+        Ok(bit) => Ok({ mask: U64.bitwise_xor(board.mask, bit) })
+    }
+
+    union : BitBoard, BitBoard -> BitBoard
+    union = |left, right| { mask: U64.bitwise_or(left.mask, right.mask) }
+
+    intersect : BitBoard, BitBoard -> BitBoard
+    intersect = |left, right| { mask: U64.bitwise_and(left.mask, right.mask) }
+
+    difference : BitBoard, BitBoard -> BitBoard
+    difference = |left, right| { mask: U64.bitwise_and(left.mask, U64.bitwise_not(right.mask)) }
+
+    count : BitBoard -> U64
+    count = |board| population(board.mask, 0)
+
+    ## Shift all occupied cells once, dropping cells that leave the board.
+    ## Horizontal shifts never carry a cell into the next or previous row.
+    step : BitBoard, Direction -> BitBoard
+    step = |board, direction| {
+        moved = match direction {
+            Direction.North => U64.shr_zf_wrap(board.mask, 8)
+            Direction.East => U64.shl_wrap(U64.bitwise_and(board.mask, 0x7f7f7f7f7f7f7f7f), 1)
+            Direction.South => U64.shl_wrap(board.mask, 8)
+            Direction.West => U64.shr_zf_wrap(U64.bitwise_and(board.mask, 0xfefefefefefefefe), 1)
+        }
+        { mask: moved }
+    }
+
+    ## Cells adjacent cardinally to any occupied cell. Can include an
+    ## occupied cell if it is adjacent to a different occupied cell.
+    neighbors : BitBoard -> BitBoard
+    neighbors = |board| union(
+        union(step(board, Direction.North), step(board, Direction.East)),
+        union(step(board, Direction.South), step(board, Direction.West)),
+    )
+
+    bit_at : U64 -> Try(U64, [Outside])
+    bit_at = |at| {
+        # A wrapping integer shift alone would alias slot 64 to slot 0.
+        if at < 64 { Ok(U64.shl_wrap(1, U64.to_u8_wrap(at))) } else { Err(Outside) }
+    }
+
+    population : U64, U64 -> U64
+    population = |remaining, total|
+        if remaining == 0 { total }
+        else { population(U64.bitwise_and(remaining, remaining - 1), total + 1) }
+}

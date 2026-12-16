@@ -7,7 +7,7 @@ export interface EpicRollup {
   total: number;
   /** Children closed/merged in GitHub or marked Done in Project Status. */
   done: number;
-  /** Open children with at least one unresolved blocker. */
+  /** Open children not marked Done with at least one unresolved blocker. */
   blocked: number;
   /** Counts of the Project Status values, including items with no status. */
   statusMix: { status: string; count: number }[];
@@ -149,10 +149,11 @@ export function buildEpicRollups(pool: readonly ProjectPoolItem[]): Map<RefKey, 
       if (isEpicChildDone(child)) done += 1;
       if (
         child.state === "open" &&
+        !isEpicChildDone(child) &&
         (child.blockedBy ?? []).some((ref) => {
           if (!isValidRef(ref)) return false;
           const blocker = byRef.get(ref);
-          return blocker === undefined || blocker.state === "open";
+          return blocker === undefined || (blocker.state === "open" && !isEpicChildDone(blocker));
         })
       ) {
         blocked += 1;
