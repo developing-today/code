@@ -45,17 +45,17 @@
 //! path, which ships public artifacts only.
 
 use crate::algorithm::{self, AlgorithmId};
-use crate::cli::{emit, parse_args, validity, Parsed};
+use crate::cli::{Parsed, emit, parse_args, validity};
 use crate::error::{CertError, Result};
 use crate::graph::CrossSigningMode;
 use crate::model::{
     BundleManifest, BundleType, IssuerCreateRequest, IssuerPurpose, IssuerRenewRequest,
-    IssuerRotateRequest, LeafIssueRequest, LeafRenewRequest, LeafRotateRequest,
-    RootCreateRequest, RootRenewRequest, RootRotateRequest, SignerSource,
+    IssuerRotateRequest, LeafIssueRequest, LeafRenewRequest, LeafRotateRequest, RootCreateRequest,
+    RootRenewRequest, RootRotateRequest, SignerSource,
 };
 use crate::naming::slugify;
 use crate::timeparse::CalendarDuration;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 const DEFAULT_BASE_DOMAIN: &str = "pki.developing.today";
@@ -362,10 +362,8 @@ impl TempKeyDir {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!(
-            "fleet-cert-custody-{}-{nonce}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fleet-cert-custody-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         #[cfg(unix)]
         {
@@ -542,8 +540,8 @@ fn apply_custody(
             let out = escrow_dir.join(format!("{stem}.pk8.age"));
             crate::cli::encrypt_private_key(&algo, key_file, &out, recipient)?;
             let upload_name = format!("{set_slug}--{owner_slug}--{stem}.pk8.age");
-            let up = upload_escrow_to_drive(&FleetCommanderExec, &out, &upload_name)
-                .map_err(|e| {
+            let up =
+                upload_escrow_to_drive(&FleetCommanderExec, &out, &upload_name).map_err(|e| {
                     CertError::engine(format!(
                         "custody: Drive upload of escrow file {} via Desktop \
                          Commander failed: {e} — the escrow file is kept \
@@ -895,7 +893,11 @@ fn publish_now_flow(bundle_dir: &Path, hosts: &[String]) -> Result<(String, Valu
     }
     text.push_str(&format!(
         "  result: {}\n",
-        if report.valid { "IN SYNC" } else { "OUT OF SYNC" }
+        if report.valid {
+            "IN SYNC"
+        } else {
+            "OUT OF SYNC"
+        }
     ));
     let value = json!({
         "apply": [r2, git],
@@ -958,10 +960,7 @@ pub fn new_set_cmd(args: &[String], json_out: bool) -> Result<i32> {
     let p = parse_args(args, NEW_SET_VALUE_FLAGS, NEW_SET_BOOL_FLAGS)?;
     let set_name = p.get("name").unwrap_or("main").to_string();
     let set_slug = slugify(&set_name)?;
-    let domain = p
-        .get("domain")
-        .unwrap_or(DEFAULT_BASE_DOMAIN)
-        .to_string();
+    let domain = p.get("domain").unwrap_or(DEFAULT_BASE_DOMAIN).to_string();
     let base = PathBuf::from(p.get("base").unwrap_or("."));
     let set_dir = base.join(&set_slug);
     let generation = generation_arg(&p)?;
@@ -981,9 +980,8 @@ pub fn new_set_cmd(args: &[String], json_out: bool) -> Result<i32> {
     } else {
         None
     };
-    let store_for = |owner: &str| -> Option<PathBuf> {
-        store_root.as_ref().map(|root| root.join(owner))
-    };
+    let store_for =
+        |owner: &str| -> Option<PathBuf> { store_root.as_ref().map(|root| root.join(owner)) };
 
     let (nb, na) = validity(
         &p,
@@ -1121,7 +1119,11 @@ pub fn new_set_cmd(args: &[String], json_out: bool) -> Result<i32> {
         "published": published,
     });
     let code = emit(json_out, text, value);
-    Ok(if p.has("publish") && !published { 1 } else { code })
+    Ok(if p.has("publish") && !published {
+        1
+    } else {
+        code
+    })
 }
 
 // --------------------------------------------------------- new-intermediate
@@ -1157,9 +1159,7 @@ pub fn new_intermediate_cmd(args: &[String], json_out: bool) -> Result<i32> {
         .get("set")
         .map(|s| s.to_string())
         .or_else(|| p.positional(0).map(|s| s.to_string()))
-        .ok_or_else(|| {
-            CertError::usage("new-intermediate requires --set <name-or-dir>")
-        })?;
+        .ok_or_else(|| CertError::usage("new-intermediate requires --set <name-or-dir>"))?;
     let base = PathBuf::from(p.get("base").unwrap_or("."));
     let (root_dir, root_manifest) =
         resolve_bundle(&base, &set_ref, BundleType::RootSet, "root set")?;
@@ -1293,7 +1293,11 @@ pub fn new_intermediate_cmd(args: &[String], json_out: bool) -> Result<i32> {
         "published": published,
     });
     let code = emit(json_out, text, value);
-    Ok(if p.has("publish") && !published { 1 } else { code })
+    Ok(if p.has("publish") && !published {
+        1
+    } else {
+        code
+    })
 }
 
 // ---------------------------------------------------------------- new-leaf
@@ -1325,9 +1329,7 @@ pub fn new_leaf_cmd(args: &[String], json_out: bool) -> Result<i32> {
         .get("issuer")
         .map(|s| s.to_string())
         .or_else(|| p.positional(0).map(|s| s.to_string()))
-        .ok_or_else(|| {
-            CertError::usage("new-leaf requires --issuer <name-or-dir>")
-        })?;
+        .ok_or_else(|| CertError::usage("new-leaf requires --issuer <name-or-dir>"))?;
     let base = PathBuf::from(p.get("base").unwrap_or("."));
     let (issuer_dir, issuer_manifest) =
         resolve_bundle(&base, &issuer_ref, BundleType::IssuerSet, "issuer set")?;
@@ -1422,7 +1424,11 @@ pub fn new_leaf_cmd(args: &[String], json_out: bool) -> Result<i32> {
         "published": published,
     });
     let code = emit(json_out, text, value);
-    Ok(if p.has("publish") && !published { 1 } else { code })
+    Ok(if p.has("publish") && !published {
+        1
+    } else {
+        code
+    })
 }
 
 // --------------------------------------------------------------- renew-any
@@ -1470,13 +1476,9 @@ pub fn renew_any_cmd(args: &[String], json_out: bool) -> Result<i32> {
         };
         bundle_dir.with_file_name(format!("{file_name}-{suffix}"))
     };
-    let out = p
-        .get("out")
-        .map(PathBuf::from)
-        .unwrap_or(default_out);
+    let out = p.get("out").map(PathBuf::from).unwrap_or(default_out);
     let root_default = CalendarDuration::years(crate::timeparse::ROOT_DEFAULT_LIFETIME_YEARS);
-    let issuer_default =
-        CalendarDuration::years(crate::timeparse::ISSUER_DEFAULT_LIFETIME_YEARS);
+    let issuer_default = CalendarDuration::years(crate::timeparse::ISSUER_DEFAULT_LIFETIME_YEARS);
 
     let (verb, manifest) = match manifest.bundle_type {
         BundleType::Trust => {
@@ -1626,13 +1628,10 @@ pub fn renew_any_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 "renew-any",
             )?;
             let signer = SignerSource { key_dir };
-            let prof = crate::profile::resolve_profile(
-                manifest.purpose.as_deref().ok_or_else(|| {
-                    CertError::manifest(
-                        "the leaf bundle records no profile to renew under",
-                    )
-                })?,
-            )?;
+            let prof =
+                crate::profile::resolve_profile(manifest.purpose.as_deref().ok_or_else(|| {
+                    CertError::manifest("the leaf bundle records no profile to renew under")
+                })?)?;
             let (nb, na) = validity(&p, prof.default_validity)?;
             if rotate {
                 let req = LeafRotateRequest {
@@ -1701,21 +1700,43 @@ const SURFACE: &[GroupSpec] = &[
             v(
                 "create",
                 &[
-                    "out", "name", "domain", "organization", "country", "algorithms",
-                    "generation", "partition", "cross-signing", "private-store",
-                    "not-before", "not-after", "valid-for",
+                    "out",
+                    "name",
+                    "domain",
+                    "organization",
+                    "country",
+                    "algorithms",
+                    "generation",
+                    "partition",
+                    "cross-signing",
+                    "private-store",
+                    "not-before",
+                    "not-after",
+                    "valid-for",
                 ],
                 &["allow-legacy-root-strength", "private-in-bundle", "json"],
             ),
             v(
                 "renew",
-                &["root", "root-key-dir", "out", "not-before", "not-after", "valid-for"],
+                &[
+                    "root",
+                    "root-key-dir",
+                    "out",
+                    "not-before",
+                    "not-after",
+                    "valid-for",
+                ],
                 &["allow-key-reuse", "json"],
             ),
             v(
                 "rotate",
                 &[
-                    "root", "out", "private-store", "not-before", "not-after", "valid-for",
+                    "root",
+                    "out",
+                    "private-store",
+                    "not-before",
+                    "not-after",
+                    "valid-for",
                 ],
                 &["allow-legacy-root-strength", "private-in-bundle", "json"],
             ),
@@ -1727,16 +1748,32 @@ const SURFACE: &[GroupSpec] = &[
             v(
                 "create",
                 &[
-                    "root", "root-key-dir", "out", "name", "purpose", "ou", "algorithms",
-                    "partitions", "cross-signing", "permitted-dns", "private-store",
-                    "not-before", "not-after", "valid-for",
+                    "root",
+                    "root-key-dir",
+                    "out",
+                    "name",
+                    "purpose",
+                    "ou",
+                    "algorithms",
+                    "partitions",
+                    "cross-signing",
+                    "permitted-dns",
+                    "private-store",
+                    "not-before",
+                    "not-after",
+                    "valid-for",
                 ],
                 &["allow-legacy-root-strength", "json"],
             ),
             v(
                 "renew",
                 &[
-                    "issuer", "root", "root-key-dir", "out", "not-before", "not-after",
+                    "issuer",
+                    "root",
+                    "root-key-dir",
+                    "out",
+                    "not-before",
+                    "not-after",
                     "valid-for",
                 ],
                 &["allow-key-reuse", "json"],
@@ -1744,8 +1781,15 @@ const SURFACE: &[GroupSpec] = &[
             v(
                 "rotate",
                 &[
-                    "issuer", "root", "root-key-dir", "out", "private-store",
-                    "overlap-root", "overlap-root-key-dir", "not-before", "not-after",
+                    "issuer",
+                    "root",
+                    "root-key-dir",
+                    "out",
+                    "private-store",
+                    "overlap-root",
+                    "overlap-root-key-dir",
+                    "not-before",
+                    "not-after",
                     "valid-for",
                 ],
                 &["allow-legacy-root-strength", "json"],
@@ -1758,16 +1802,34 @@ const SURFACE: &[GroupSpec] = &[
             v(
                 "issue",
                 &[
-                    "issuer", "issuer-key-dir", "out", "profile", "name", "cn", "dns",
-                    "ip", "csr", "algorithm", "issuer-algorithm", "issuer-partition",
-                    "private-store", "not-before", "not-after", "valid-for",
+                    "issuer",
+                    "issuer-key-dir",
+                    "out",
+                    "profile",
+                    "name",
+                    "cn",
+                    "dns",
+                    "ip",
+                    "csr",
+                    "algorithm",
+                    "issuer-algorithm",
+                    "issuer-partition",
+                    "private-store",
+                    "not-before",
+                    "not-after",
+                    "valid-for",
                 ],
                 &["json"],
             ),
             v(
                 "renew",
                 &[
-                    "leaf", "issuer", "issuer-key-dir", "out", "not-before", "not-after",
+                    "leaf",
+                    "issuer",
+                    "issuer-key-dir",
+                    "out",
+                    "not-before",
+                    "not-after",
                     "valid-for",
                 ],
                 &["allow-key-reuse", "json"],
@@ -1775,8 +1837,15 @@ const SURFACE: &[GroupSpec] = &[
             v(
                 "rotate",
                 &[
-                    "leaf", "issuer", "issuer-key-dir", "out", "csr", "private-store",
-                    "not-before", "not-after", "valid-for",
+                    "leaf",
+                    "issuer",
+                    "issuer-key-dir",
+                    "out",
+                    "csr",
+                    "private-store",
+                    "not-before",
+                    "not-after",
+                    "valid-for",
                 ],
                 &["json"],
             ),
@@ -1787,19 +1856,38 @@ const SURFACE: &[GroupSpec] = &[
         verbs: &[
             v(
                 "plan",
-                &["bundle", "host", "aia-base-url", "dns-target", "format", "out"],
+                &[
+                    "bundle",
+                    "host",
+                    "aia-base-url",
+                    "dns-target",
+                    "format",
+                    "out",
+                ],
                 &["json"],
             ),
             v("apply", &["bundle", "staging-dir", "to"], &["json"]),
-            v("verify", &["bundle", "published-dir", "host", "hosts"], &["json", "live"]),
+            v(
+                "verify",
+                &["bundle", "published-dir", "host", "hosts"],
+                &["json", "live"],
+            ),
             v("status", &["bundle", "staging-dir"], &["json", "live"]),
         ],
     },
     GroupSpec {
         name: "key",
         verbs: &[
-            v("escrow", &["algorithm", "in", "out", "recipient"], &["json"]),
-            v("restore", &["algorithm", "in", "identity-file", "out"], &["json"]),
+            v(
+                "escrow",
+                &["algorithm", "in", "out", "recipient"],
+                &["json"],
+            ),
+            v(
+                "restore",
+                &["algorithm", "in", "identity-file", "out"],
+                &["json"],
+            ),
             v("export", &["algorithm", "in", "out", "format"], &["json"]),
             v("inspect", &["algorithm", "in"], &["json"]),
             v("generate", &["algorithm", "out"], &["json"]),
@@ -1820,7 +1908,11 @@ const SURFACE: &[GroupSpec] = &[
     },
     GroupSpec {
         name: "new-intermediate",
-        verbs: &[v("", NEW_INTERMEDIATE_VALUE_FLAGS, NEW_INTERMEDIATE_BOOL_FLAGS)],
+        verbs: &[v(
+            "",
+            NEW_INTERMEDIATE_VALUE_FLAGS,
+            NEW_INTERMEDIATE_BOOL_FLAGS,
+        )],
     },
     GroupSpec {
         name: "new-leaf",
@@ -1872,7 +1964,12 @@ fn value_candidates(flag: &str) -> Option<Vec<String>> {
                 .collect(),
         ),
         "profile" => Some(profile_names()),
-        "to" => Some(["r2", "git", "both"].iter().map(|s| s.to_string()).collect()),
+        "to" => Some(
+            ["r2", "git", "both"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        ),
         "custody" => Some(
             ["vault", "drive", "vault,drive"]
                 .iter()
@@ -1889,10 +1986,7 @@ fn completions_bash() -> String {
         "# fleet cert shell completions (bash) — generated by `fleet cert completions bash`\n\
          _fleet_cert() {\n  local cur prev words cword\n  _init_completion || return\n",
     );
-    out.push_str(&format!(
-        "  local groups=\"{}\"\n",
-        groups.join(" ")
-    ));
+    out.push_str(&format!("  local groups=\"{}\"\n", groups.join(" ")));
     // Per group/verb flag + value tables as case arms.
     out.push_str("  local flags=\"\" values=\"\"\n  case \"${words[2]:-}\" in\n");
     for g in SURFACE {
@@ -1953,7 +2047,12 @@ fn completions_bash() -> String {
          if [[ $cword -eq 3 ]]; then\n    case \"${words[2]:-}\" in\n",
     );
     for g in SURFACE {
-        let verbs: Vec<&str> = g.verbs.iter().map(|v| v.name).filter(|n| !n.is_empty()).collect();
+        let verbs: Vec<&str> = g
+            .verbs
+            .iter()
+            .map(|v| v.name)
+            .filter(|n| !n.is_empty())
+            .collect();
         if !verbs.is_empty() {
             out.push_str(&format!(
                 "      {}) COMPREPLY=( $(compgen -W \"{}\" -- \"$cur\") ); return ;;\n",
@@ -1977,7 +2076,12 @@ fn completions_zsh() -> String {
     }
     out.push_str("  )\n  local -a verbs\n  case \"$words[3]\" in\n");
     for g in SURFACE {
-        let verbs: Vec<&str> = g.verbs.iter().map(|v| v.name).filter(|n| !n.is_empty()).collect();
+        let verbs: Vec<&str> = g
+            .verbs
+            .iter()
+            .map(|v| v.name)
+            .filter(|n| !n.is_empty())
+            .collect();
         if !verbs.is_empty() {
             out.push_str(&format!(
                 "    {}) verbs=({}) ;;\n",
@@ -2068,9 +2172,7 @@ fn completions_fish() -> String {
                         g.name, verb.name
                     )
                 };
-                out.push_str(&format!(
-                    "complete -c fleet -n '{cond}' -l {f} -r\n"
-                ));
+                out.push_str(&format!("complete -c fleet -n '{cond}' -l {f} -r\n"));
                 if let Some(values) = value_candidates(f) {
                     out.push_str(&format!(
                         "complete -c fleet -n '{cond}' -l {f} -xa '{}'\n",
@@ -2148,11 +2250,20 @@ mod tests {
     #[test]
     fn completions_cover_the_sugar_surface_and_registry() {
         for script in [completions_bash(), completions_zsh(), completions_fish()] {
-            for needle in ["new-set", "new-intermediate", "new-leaf", "renew-any", "publish-now"] {
+            for needle in [
+                "new-set",
+                "new-intermediate",
+                "new-leaf",
+                "renew-any",
+                "publish-now",
+            ] {
                 assert!(script.contains(needle), "missing {needle}");
             }
             assert!(script.contains("ml-dsa-87"), "registry values complete");
-            assert!(script.contains("roots-only"), "cross-signing values complete");
+            assert!(
+                script.contains("roots-only"),
+                "cross-signing values complete"
+            );
         }
     }
 
@@ -2182,13 +2293,10 @@ mod tests {
     fn escrow_scratch(bytes: &[u8]) -> PathBuf {
         // Unique path per call: the escrow tests run in parallel
         // threads in one process and must never share a scratch file.
-        static COUNTER: std::sync::atomic::AtomicUsize =
-            std::sync::atomic::AtomicUsize::new(0);
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "fleet-cert-escrow-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fleet-cert-escrow-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let path = dir.join(format!("escrow-{n}.pk8.age"));
         std::fs::write(&path, bytes).expect("escrow file");
@@ -2220,12 +2328,18 @@ mod tests {
         assert_eq!(up.size, content.len() as u64);
         let lines = exec.lines.borrow();
         assert_eq!(lines.len(), 3, "list, upload, read-back: {lines:?}");
-        assert!(lines[0].contains("drive files list"), "first resolves the folder");
+        assert!(
+            lines[0].contains("drive files list"),
+            "first resolves the folder"
+        );
         assert!(
             lines[1].contains(&b64_encode(content)),
             "upload line carries the escrow bytes"
         );
-        assert!(lines[1].contains("--parent FOLDER9"), "upload targets the folder");
+        assert!(
+            lines[1].contains("--parent FOLDER9"),
+            "upload targets the folder"
+        );
         assert!(lines[2].contains("drive files get"), "read-back last");
     }
 
@@ -2243,7 +2357,10 @@ mod tests {
         assert_eq!(up.folder_id, "MADE1");
         let lines = exec.lines.borrow();
         assert_eq!(lines.len(), 4, "list, create, upload, read-back");
-        assert!(lines[1].contains("drive files create"), "creates the folder");
+        assert!(
+            lines[1].contains("drive files create"),
+            "creates the folder"
+        );
     }
 
     #[test]
@@ -2317,8 +2434,14 @@ mod tests {
             .and_then(|rest| rest.split('\'').next())
             .expect("base64 params in list line");
         let params = String::from_utf8(b64_decode(b64).expect("decode")).expect("utf8");
-        assert!(params.contains("pki-escrow"), "query names the folder: {params}");
-        assert!(params.contains("ROOTID"), "query scopes to the root: {params}");
+        assert!(
+            params.contains("pki-escrow"),
+            "query names the folder: {params}"
+        );
+        assert!(
+            params.contains("ROOTID"),
+            "query scopes to the root: {params}"
+        );
         let create = create_folder_line("ROOTID");
         assert!(create.contains("drive files create"));
         let get = file_get_line("FILE7");
