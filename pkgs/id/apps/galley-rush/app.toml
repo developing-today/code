@@ -1,0 +1,21 @@
+[app]
+id = "galley-rush"
+name = "Galley Rush"
+version = "0.1.0"
+description = "A two-cook hotseat game about coordinating one shared oven."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/galley-rush"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/galley-rush-web.wasm"
+purity = "pure"
+permissions = []

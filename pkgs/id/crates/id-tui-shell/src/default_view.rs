@@ -776,6 +776,34 @@ pub(crate) fn lines_text(lines: &[String]) -> Text<'_> {
     )
 }
 
+// The compact labels are ASCII, so their byte length equals terminal columns.
+fn narrow_navigation(cols: u16) -> String {
+    const LABELS: [&str; 5] = ["1:Graph", "2:Feed", "3:New", "4:App", "5:Q"];
+    let width = usize::from(cols);
+    let full = LABELS.join(" ");
+    if full.len() <= width {
+        return full;
+    }
+    if width == 0 {
+        return String::new();
+    }
+
+    // Keep complete shortcuts in priority order and reserve one cell for ….
+    let mut line = String::new();
+    for label in LABELS {
+        let separator = if line.is_empty() { 0 } else { 1 };
+        if line.len() + separator + label.len() >= width {
+            break;
+        }
+        if separator != 0 {
+            line.push(' ');
+        }
+        line.push_str(label);
+    }
+    line.push('…');
+    line
+}
+
 /// Draw the outer chrome regions (`nav`, `qotd`, `stream`, `discover`) shared
 /// by [`draw_default_view`] and the live multiplexer renderer.
 pub(crate) fn draw_chrome_regions(
@@ -784,11 +812,15 @@ pub(crate) fn draw_chrome_regions(
     state: &DefaultViewState,
 ) {
     if areas.nav.width > 0 && areas.nav.height > 0 {
-        let nav_line = format!(
-            "{REGION_EXPLORE_GRAPH} {REGION_STREAM} {REGION_DISCOVER} {REGION_APPS} {REGION_QOTD} | PAGE: {} restarts={}",
-            state.active_page.id(),
-            state.restarts
-        );
+        let nav_line = if areas.nav.width < 40 {
+            narrow_navigation(areas.nav.width)
+        } else {
+            format!(
+                "{REGION_EXPLORE_GRAPH} {REGION_STREAM} {REGION_DISCOVER} {REGION_APPS} {REGION_QOTD} | PAGE: {} restarts={}",
+                state.active_page.id(),
+                state.restarts
+            )
+        };
         frame.render_widget(Paragraph::new(Line::raw(escape_free(&nav_line))), areas.nav);
     }
 
@@ -891,6 +923,40 @@ mod tests {
             out.push('\n');
         }
         out
+    }
+
+    #[test]
+    fn narrow_navigation_renders_all_keys_at_30_and_39_columns() {
+        let mut state = DefaultViewState::new();
+        for width in [30, 39] {
+            let mut term = Terminal::new(TestBackend::new(width, 12)).unwrap();
+            for page in DefaultViewPage::ALL {
+                state.select_page(page);
+                let areas = compute_areas(Rect::new(0, 0, width, 12), &state);
+                let main = match page {
+                    DefaultViewPage::ExploreGraph => areas.explore_graph,
+                    DefaultViewPage::Stream => areas.stream,
+                    DefaultViewPage::Discover => areas.discover,
+                    DefaultViewPage::Apps => areas.apps,
+                    DefaultViewPage::Qotd => areas.qotd,
+                };
+                assert_eq!(areas.nav, Rect::new(0, 0, width, 1));
+                assert_eq!(main, Rect::new(0, 1, width, 11));
+                term.draw(|f| draw_default_view(f, &state)).unwrap();
+                let screen = buffer_text(&term);
+                assert_eq!(
+                    screen.lines().next().unwrap().trim_end(),
+                    "1:Graph 2:Feed 3:New 4:App 5:Q"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_navigation_drops_whole_labels_before_the_ellipsis() {
+        assert_eq!(narrow_navigation(0), "");
+        assert_eq!(narrow_navigation(1), "…");
+        assert_eq!(narrow_navigation(15), "1:Graph 2:Feed…");
     }
 
     #[test]

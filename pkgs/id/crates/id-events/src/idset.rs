@@ -1,5 +1,5 @@
 //! Writer-set objects: the schema types and canonical body encoding for the
-//! `idset.writer` and `idset.rescind` event kinds (writer-set spec §2 and §3.3,
+//! `idset.writer`, `idset.rescind`, and `idset.view` event kinds (writer-set spec §2 and §3.3,
 //! implementation routing §9 item 1; issue #3854, origin #3789).
 //!
 //! A writer set is its own signed event kind, with the entry list in the event
@@ -34,8 +34,10 @@
 //! | `key`    | `["key", author, include_history]`         |
 //! | `group`  | `["group", id, role_min, include_history]` |
 //! | `public` | `["public", include_history]`              |
+//! | `view`   | `["view", view_id, mode, include_history]` |
 //!
-//! `role_min` is the [`Role`] as an unsigned integer: `0` pull, `1` read,
+//! A view `mode` is the text `pinned` or `tracking`. `role_min` is the [`Role`]
+//! as an unsigned integer: `0` pull, `1` read,
 //! `2` write, `3` manage, `4` admin.
 //!
 //! `include_history` is spelled on every shape (spec §D3): it is per entry, so
@@ -58,8 +60,12 @@
 //!
 //! This module is the types and encoding. Expansion now lives beside the
 //! types: [`expand`] wires [`view`]'s pure projection to the membership
-//! layer (spec §9 item 2). Counting is a later slice of the spec's routing
-//! (§9 item 4) and is deliberately absent here.
+//! layer (spec §9 item 2). Counting lives with it (spec §9 item 4):
+//! [`view::count_set`] is the pure exact-or-refuse writer-set count and
+//! [`expand::Expander::count`] its store-wired form. The pure projection
+//! returns counted and uncounted
+//! claims for a pinned view (§9 item 4). It does not fetch or authorize the
+//! candidates; a local projection is not an authorized or globally complete count.
 
 use cbor_core::{DecodeOptions, Strictness, Value};
 use p2panda_core::Hash;
@@ -82,6 +88,12 @@ pub const WRITER_KIND: &str = "idset.writer";
 
 /// The kind of a rescind event, as the header's `kind` names it.
 pub const RESCIND_KIND: &str = "idset.rescind";
+
+/// The kind of a published view descriptor event.
+pub const VIEW_KIND: &str = "idset.view";
+
+/// The most hashes a published view frontier may contain.
+pub const MAX_VIEW_FRONTIER: usize = 4096;
 
 /// The version of the body format this code writes and reads.
 pub const VERSION: u64 = 1;
@@ -158,8 +170,8 @@ impl WriterSet {
     /// for a scoped set whose `set_id` is not
     /// `derive_set_id(owner, scope)` (a `scope: None` set is not checked, see
     /// [`WriterSet::set_id`]), for more than [`MAX_ENTRIES`] entries in total, or for a duplicate
-    /// entry identity within `entries` or within `excludes` (see
-    /// [`check_entry_identities`]).
+    /// entry identity within `entries` or within `excludes` (a view identity
+    /// includes its reference mode; see [`check_entry_identities`]).
     pub fn check(&self) -> Result<(), IdsetError> {
         if let Some(scope) = &self.scope {
             check_scope(scope)?;
@@ -195,6 +207,7 @@ impl WriterSet {
 fn check_entry_identities(entries: &[Entry], list: &str) -> Result<(), IdsetError> {
     let mut keys: std::collections::HashSet<AuthorKey> = std::collections::HashSet::new();
     let mut groups: std::collections::HashSet<(Hash, u64)> = std::collections::HashSet::new();
+    let mut views: std::collections::HashSet<(Hash, RefMode)> = std::collections::HashSet::new();
     let mut public_seen = false;
     for entry in entries {
         match entry {
@@ -210,6 +223,11 @@ fn check_entry_identities(entries: &[Entry], list: &str) -> Result<(), IdsetErro
                     )));
                 }
             }
+            Entry::View { view_id, mode, .. } => {
+                if !views.insert((*view_id, *mode)) {
+                    return Err(IdsetError::Shape(format!("duplicate view entry in {list}")));
+                }
+            }
             Entry::Public { .. } => {
                 if public_seen {
                     return Err(IdsetError::Shape(format!(
@@ -223,8 +241,19 @@ fn check_entry_identities(entries: &[Entry], list: &str) -> Result<(), IdsetErro
     Ok(())
 }
 
-/// One entry of a writer set (spec §D3): a union of three shapes, each
-/// carrying its own `include_history`.
+/// Whether a writer-set entry follows a published view's fixed snapshot or
+/// its current published version (writer-set v2 §1 D2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RefMode {
+    /// Count the referenced view's published snapshot until explicitly repinned.
+    Pinned,
+    /// Follow the referenced view's current published version at evaluation time.
+    Tracking,
+}
+
+/// One entry of a writer set (spec §D3): each admission shape carries its own
+/// `include_history` flag. View references use the most restrictive flag along
+/// their reference path when retro-import is evaluated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
     /// One author, named by their verifying key.
@@ -250,6 +279,16 @@ pub enum Entry {
         /// Whether this entry also admits every author's earlier claims.
         include_history: bool,
     },
+    /// A reference to a published view (writer-set v2 §1 D2).
+    View {
+        /// Stable identity of the referenced view.
+        view_id: Hash,
+        /// Whether to follow the view's published snapshot or current version.
+        mode: RefMode,
+        /// Whether this reference admits history; all reference-path flags
+        /// must be true for retro-import to include an author.
+        include_history: bool,
+    },
 }
 
 impl Entry {
@@ -263,7 +302,10 @@ impl Entry {
             | Entry::Group {
                 include_history, ..
             }
-            | Entry::Public { include_history } => *include_history,
+            | Entry::Public { include_history }
+            | Entry::View {
+                include_history, ..
+            } => *include_history,
         }
     }
 }
@@ -287,6 +329,54 @@ pub struct Rescind {
     pub target: Entry,
     /// The erasure is bounded to claims in this event's causal past, when named.
     pub through: Option<Hash>,
+}
+
+/// A pinned reference to one writer-set version (writer-set v2 §1 D1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetRef {
+    /// Stable identity of the set.
+    pub set_id: Hash,
+    /// Owner-chain sequence at which this version was published.
+    pub seq: u64,
+    /// Content hash identifying the published set event.
+    pub head_hash: Hash,
+}
+
+/// The published, signed descriptor of a view (writer-set v2 §1 D1).
+///
+/// The descriptor names its configuration and causal frontier; it does not
+/// embed a computed projection. Resolution and signature checks belong to the
+/// store layer, not this canonical body codec.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewDescriptor {
+    /// Stable identity of this view.
+    pub view_id: Hash,
+    /// The owner publishing this descriptor.
+    pub owner: AuthorKey,
+    /// The exact writer-set version selected by this view.
+    pub set_ref: SetRef,
+    /// Hash committing to the view configuration.
+    pub config_hash: Hash,
+    /// Causal frontier at which the projection was computed.
+    pub frontier: Vec<Hash>,
+}
+
+impl ViewDescriptor {
+    /// Checks bounds and uniqueness required for a canonical descriptor.
+    pub fn check(&self) -> Result<(), IdsetError> {
+        if self.frontier.len() > MAX_VIEW_FRONTIER {
+            return Err(IdsetError::Shape(format!(
+                "{} frontier hashes, the most is {MAX_VIEW_FRONTIER}",
+                self.frontier.len()
+            )));
+        }
+        if self.frontier.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(IdsetError::Shape(
+                "the view frontier must be strictly sorted by hash".to_owned(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Why an idset body was refused, or why one could not be encoded.
@@ -364,6 +454,76 @@ pub fn decode_writer_body(body: &[u8]) -> Result<WriterSet, IdsetError> {
     };
     set.check()?;
     Ok(set)
+}
+
+/// Whether `kind` is a published view-descriptor event.
+#[must_use]
+pub fn is_view_kind(kind: &str) -> bool {
+    kind == VIEW_KIND
+}
+
+/// Encodes a published view descriptor as an event body.
+///
+/// Wire shape: `["idset.view", 1, view_id, owner, [set_id, seq, head_hash], config_hash, frontier]`.
+pub fn encode_view_body(view: &ViewDescriptor) -> Result<Vec<u8>, IdsetError> {
+    view.check()?;
+    let body = Value::Array(vec![
+        Value::TextString(VIEW_KIND.into()),
+        Value::Unsigned(VERSION),
+        hash_value(&view.view_id),
+        Value::ByteString(view.owner.to_vec().into()),
+        Value::Array(vec![
+            hash_value(&view.set_ref.set_id),
+            Value::Unsigned(view.set_ref.seq),
+            hash_value(&view.set_ref.head_hash),
+        ]),
+        hash_value(&view.config_hash),
+        Value::Array(view.frontier.iter().map(hash_value).collect()),
+    ])
+    .encode();
+    check_size(body)
+}
+
+/// Decodes a published view descriptor using strict canonical CBOR rules.
+pub fn decode_view_body(body: &[u8]) -> Result<ViewDescriptor, IdsetError> {
+    let items = top_level(body, VIEW_KIND, 7)?;
+    let Value::Array(set_ref) = &items[4] else {
+        return Err(IdsetError::Shape(
+            "the view set_ref is not an array".to_owned(),
+        ));
+    };
+    if set_ref.len() != 3 {
+        return Err(IdsetError::Shape(
+            "the view set_ref must have 3 items".to_owned(),
+        ));
+    }
+    let Value::Array(frontier_values) = &items[6] else {
+        return Err(IdsetError::Shape(
+            "the view frontier is not an array".to_owned(),
+        ));
+    };
+    if frontier_values.len() > MAX_VIEW_FRONTIER {
+        return Err(IdsetError::Shape(format!(
+            "{} frontier hashes, the most is {MAX_VIEW_FRONTIER}",
+            frontier_values.len()
+        )));
+    }
+    let descriptor = ViewDescriptor {
+        view_id: hash_field(&items[2])?,
+        owner: key_field(&items[3])?,
+        set_ref: SetRef {
+            set_id: hash_field(&set_ref[0])?,
+            seq: unsigned(&set_ref[1])?,
+            head_hash: hash_field(&set_ref[2])?,
+        },
+        config_hash: hash_field(&items[5])?,
+        frontier: frontier_values
+            .iter()
+            .map(hash_field)
+            .collect::<Result<_, _>>()?,
+    };
+    descriptor.check()?;
+    Ok(descriptor)
 }
 
 /// Encodes a rescind as an event body.
@@ -487,6 +647,22 @@ fn entry_value(entry: &Entry) -> Value<'static> {
         ]),
         Entry::Public { include_history } => Value::Array(vec![
             Value::TextString("public".into()),
+            Value::from(*include_history),
+        ]),
+        Entry::View {
+            view_id,
+            mode,
+            include_history,
+        } => Value::Array(vec![
+            Value::TextString("view".into()),
+            hash_value(view_id),
+            Value::TextString(
+                match mode {
+                    RefMode::Pinned => "pinned",
+                    RefMode::Tracking => "tracking",
+                }
+                .into(),
+            ),
             Value::from(*include_history),
         ]),
     }
@@ -636,8 +812,31 @@ fn entry_field(value: &Value<'_>) -> Result<Entry, IdsetError> {
                 include_history: flag(items, 1)?,
             })
         }
+        "view" => {
+            arity(items, "view", 4)?;
+            Ok(Entry::View {
+                view_id: hash_field(&items[1])?,
+                mode: ref_mode_field(&items[2])?,
+                include_history: flag(items, 3)?,
+            })
+        }
         other => Err(IdsetError::Shape(format!(
             "the entry shape {other:?} is unknown"
+        ))),
+    }
+}
+
+fn ref_mode_field(value: &Value<'_>) -> Result<RefMode, IdsetError> {
+    let Value::TextString(mode) = value else {
+        return Err(IdsetError::Shape(
+            "a view reference mode is not text".to_owned(),
+        ));
+    };
+    match mode.as_ref() {
+        "pinned" => Ok(RefMode::Pinned),
+        "tracking" => Ok(RefMode::Tracking),
+        other => Err(IdsetError::Shape(format!(
+            "view reference mode {other:?} is unknown"
         ))),
     }
 }
@@ -665,6 +864,22 @@ mod tests {
         std::array::from_fn(|i| u8::try_from(i).unwrap())
     }
 
+    fn sample_view() -> ViewDescriptor {
+        let mut frontier = vec![Hash::digest(b"frontier-a"), Hash::digest(b"frontier-b")];
+        frontier.sort_unstable();
+        ViewDescriptor {
+            view_id: Hash::digest(b"view"),
+            owner: owner(),
+            set_ref: SetRef {
+                set_id: Hash::digest(b"set-id"),
+                seq: 12,
+                head_hash: Hash::digest(b"set-head"),
+            },
+            config_hash: Hash::digest(b"config"),
+            frontier,
+        }
+    }
+
     fn sample_set() -> WriterSet {
         WriterSet {
             set_id: WriterSet::derive_set_id(&owner(), "dog-care"),
@@ -689,6 +904,64 @@ mod tests {
                 author: [4u8; 32],
                 include_history: false,
             }]),
+        }
+    }
+
+    #[test]
+    fn view_descriptor_body_round_trips_and_is_canonical() {
+        let view = sample_view();
+        let body = encode_view_body(&view).unwrap();
+        assert!(is_view_kind(VIEW_KIND));
+        assert_eq!(decode_view_body(&body).unwrap(), view);
+        assert_eq!(
+            encode_view_body(&decode_view_body(&body).unwrap()).unwrap(),
+            body
+        );
+    }
+
+    #[test]
+    fn view_descriptor_rejects_duplicate_frontier_hashes() {
+        let duplicate = Hash::digest(b"same frontier");
+        let view = ViewDescriptor {
+            frontier: vec![duplicate, duplicate],
+            ..sample_view()
+        };
+        assert!(matches!(
+            view.check(),
+            Err(IdsetError::Shape(ref message)) if message.contains("strictly sorted")
+        ));
+        assert!(matches!(
+            encode_view_body(&view),
+            Err(IdsetError::Shape(ref message)) if message.contains("strictly sorted")
+        ));
+    }
+
+    #[test]
+    fn view_descriptor_rejects_unsorted_frontier() {
+        let mut frontier = vec![Hash::digest(b"a"), Hash::digest(b"b")];
+        frontier.sort_unstable();
+        frontier.reverse();
+        let view = ViewDescriptor {
+            frontier,
+            ..sample_view()
+        };
+        assert!(matches!(
+            view.check(),
+            Err(IdsetError::Shape(ref message)) if message.contains("strictly sorted")
+        ));
+    }
+
+    #[test]
+    fn writer_set_view_ref_body_round_trips() {
+        for mode in [RefMode::Pinned, RefMode::Tracking] {
+            let mut set = sample_set();
+            set.entries = vec![Entry::View {
+                view_id: Hash::digest(b"referenced-view"),
+                mode,
+                include_history: true,
+            }];
+            let body = encode_writer_body(&set).unwrap();
+            assert_eq!(decode_writer_body(&body).unwrap(), set);
         }
     }
 
@@ -967,6 +1240,21 @@ mod tests {
                         include_history: true,
                     },
                     Entry::Public {
+                        include_history: false,
+                    },
+                ],
+                vec![],
+            ),
+            (
+                vec![
+                    Entry::View {
+                        view_id: Hash::digest(b"view"),
+                        mode: RefMode::Pinned,
+                        include_history: true,
+                    },
+                    Entry::View {
+                        view_id: Hash::digest(b"view"),
+                        mode: RefMode::Pinned,
                         include_history: false,
                     },
                 ],

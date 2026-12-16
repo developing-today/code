@@ -1,0 +1,19 @@
+{
+  "generation": "orchard-v1",
+  "reader": {
+    "reader_id": "synthetic-reader",
+    "policy_epoch": 1,
+    "allowed_revisions": [
+      {"source_id":"note-a","revision_id":"r1"},
+      {"source_id":"note-a","revision_id":"r2"},
+      {"source_id":"note-b","revision_id":"r1"}
+    ],
+    "allowed_edges": ["a-to-b"]
+  },
+  "documents": [
+    {"source":{"source_id":"note-a","revision_id":"r2"},"text":"The orchard ledger records spring grafts.","current":true,"provenance_id":"pub-a2","links":[{"edge_id":"a-to-b","target":{"source_id":"note-b","revision_id":"r1"},"provenance_id":"pub-edge-ab"},{"edge_id":"hidden-edge","target":{"source_id":"note-h","revision_id":"r1"},"provenance_id":"pub-edge-ah"}]},
+    {"source":{"source_id":"note-b","revision_id":"r1"},"text":"The orchard ledger records winter pruning.","current":true,"provenance_id":"pub-b1","links":[]},
+    {"source":{"source_id":"note-a","revision_id":"r1"},"text":"Retired orchard planting draft.","current":false,"provenance_id":"pub-a1","links":[]},
+    {"source":{"source_id":"note-h","revision_id":"r1"},"text":"Restricted orchard planting detail.","current":true,"provenance_id":"pub-h1","links":[]}
+  ]
+}
