@@ -114,13 +114,22 @@ clue_target = |level| if level == 1 { 40 } else if level == 2 { 32 } else { 26 }
 ## A fresh game: the seed also picks the difficulty, so every level is
 ## reachable from the seed alone. `new <seed> <level>` picks it directly.
 init : U64 -> Model
-init = |seed| deal(seed, 1 + seed % 3)
+init = |seed| deal(seed, level_for_seed(seed))
+
+level_for_seed : U64 -> U64
+level_for_seed = |seed| 1 + seed % 3
 
 deal : U64, U64 -> Model
 deal = |seed, level| {
     solution = solved_grid(seed)
     order = shuffle(range(0, 81), rng_next(U64.bitwise_xor(seed, 6364136223846793005)))
-    givens = carve(solution, order.items, clue_target(level))
+    fresh(seed, level, solution, carve(solution, order.items, clue_target(level)))
+}
+
+## The start of a game from its clues. Reset and restore rebuild from the
+## clues, so they never repeat the carving search.
+fresh : U64, U64, List(U64), List(U64) -> Model
+fresh = |seed, level, solution, givens| {
     {
         seed,
         level,
@@ -286,7 +295,7 @@ update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = lower(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
-        if List.is_empty(model.history) { model } else { deal(model.seed, model.level) }
+        if List.is_empty(model.history) { model } else { fresh(model.seed, model.level, model.solution, model.givens) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", lower(List.get(args, 2) ?? "easy"))
     } else if command == "" {
@@ -490,7 +499,7 @@ records = |model| encode(
         { key: "app_id", value: RocJson.String("sudoku") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "level", value: RocJson.String(level_name(model.level)) },
-        { key: "givens", value: json_strings(grid_rows(model.givens)) },
+        { key: "givens", value: json_strings(givens_rows) },
         { key: "cells", value: json_strings(grid_rows(model.cells)) },
         { key: "notes", value: json_strings(List.map(model.notes, note_digits)) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
@@ -516,11 +525,15 @@ records = |model| encode(
 ## Canonical complete state: seed and level fix the deal and the history
 ## replays the moves. Cells, mistakes and won are kept as checks.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| snapshot_with(model, grid_rows(model.givens))
+
+snapshot_with : Model, List(Str) -> Str
+snapshot_with = |model, givens_rows| encode(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "level", value: RocJson.String(level_name(model.level)) },
+        { key: "givens", value: json_strings(givens_rows) },
         { key: "history", value: json_strings(model.history) },
         { key: "cells", value: json_strings(grid_rows(model.cells)) },
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
@@ -528,8 +541,10 @@ snapshot = |model| encode(
     ]),
 )
 
-## Re-deal and replay; any move that does not apply, or a check field that
-## disagrees with the replay, restores a fresh seed-zero game.
+## Rebuild from the seed's solution and the saved clues, then replay. The
+## clues must be digits of that solution and at least the level's count.
+## Any move that does not apply, or a check field that disagrees with the
+## replay, restores a fresh seed-zero game.
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
@@ -538,13 +553,20 @@ restore = |text| match RocJson.decode(text) {
         if !well_formed {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"), level)
+            seed = number_field(doc, "seed")
+            solution = solved_grid(seed)
+            givens = parse_grid(strings_field(doc, "givens"))
+            clues_fit = List.len(givens) == 81 and List.len(List.keep_if(givens, |v| v != 0)) >= clue_target(level) and List.all(range(0, 81), |i| {
+                v = List.get(givens, i) ?? 0
+                v == 0 or v == (List.get(solution, i) ?? 0)
+            })
+            base = fresh(seed, level, solution, givens)
             replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "cells") == grid_rows(m.cells) and has_numeric_field(doc, "mistakes") and number_field(doc, "mistakes") == m.mistakes and bool_field(doc, "won") == m.won
+            consistent = clues_fit and replayed.ok and strings_field(doc, "cells") == grid_rows(m.cells) and has_numeric_field(doc, "mistakes") and number_field(doc, "mistakes") == m.mistakes and bool_field(doc, "won") == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -552,6 +574,15 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
+
+## Nine rows of nine characters, digits or "." for blank, as 81 cells; any
+## other shape gives an empty list.
+parse_grid : List(Str) -> List(U64)
+parse_grid = |rows| {
+    bytes = List.fold(rows, [], |acc, row| List.concat(acc, Str.to_utf8(row)))
+    ok = List.len(rows) == 9 and List.len(bytes) == 81 and List.all(bytes, |b| b == 46 or (b >= 49 and b <= 57))
+    if ok { List.map(bytes, |b| if b == 46 { 0 } else { (b - 48).to_u64() }) } else { [] }
+}
 
 range : U64, U64 -> List(U64)
 range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
@@ -624,17 +655,16 @@ expect count_solutions(set_at(set_at(List.repeat(0, 81), 0, 5), 1, 5), 2) == 0
 
 ## Deal determinism, clue targets and one solution at every level.
 expect deal(11, 2) == deal(11, 2)
-expect init(3) == deal(3, 1) and init(4) == deal(4, 2) and init(5) == deal(5, 3)
-expect List.all([1, 2, 3], |level| {
-    g = deal(7, level)
-    count_solutions(g.givens, 2) == 1 and clue_count(g) >= clue_target(level) and List.all(range(0, 81), |i| {
+expect init(3) == deal(3, 1) and level_for_seed(4) == 2 and level_for_seed(5) == 3
+expect {
+    games = List.map([1, 2, 3], |level| deal(7, level))
+    counts = List.map(games, clue_count)
+    sound = List.all(games, |g| count_solutions(g.givens, 2) == 1 and List.all(range(0, 81), |i| {
         v = List.get(g.givens, i) ?? 0
         v == 0 or v == (List.get(g.solution, i) ?? 0)
-    })
-})
-expect clue_count(deal(7, 1)) == 40 and clue_count(deal(7, 2)) == 32
-expect clue_count(deal(7, 3)) < clue_count(deal(7, 2))
-expect count_solutions(deal(3, 3).givens, 2) == 1
+    }))
+    sound and counts == [40, 32, 26]
+}
 
 ## Illegal moves leave the state unchanged.
 expect {
@@ -733,11 +763,18 @@ expect {
 }
 expect restore("not json") == init(0)
 expect {
-    g = update(deal(2, 1), 0, List.first(solving_moves(deal(2, 1))) ?? "")
+    start = deal(2, 1)
+    g = update(start, 0, List.first(solving_moves(start)) ?? "")
     restore(snapshot({ ..g, won: Bool.True })) == init(0) and restore(snapshot({ ..g, mistakes: 3 })) == init(0)
 }
-expect update(update(deal(2, 1), 0, "select 1 1"), 0, "reset") == deal(2, 1)
-expect update(deal(2, 1), 0, "new 7 easy") == deal(7, 1) and update(deal(2, 1), 0, "new 7 medium") == deal(7, 2)
+expect {
+    g = deal(2, 1)
+    update(update(g, 0, "select 1 1"), 0, "reset") == g and update(g, 0, "new 4 medium") == deal(4, 2) and update(g, 0, "new 2") == g
+}
+expect {
+    g = deal(2, 1)
+    restore(snapshot_with(g, grid_rows(solved_grid(3)))) == init(0) and restore(snapshot_with(g, grid_rows(g.solution))) == init(0) and restore(snapshot_with(g, ["123"])) == init(0)
+}
 
 ## Hidden information: before the win, no record or view holds the
 ## solution of an empty cell beyond what the player has entered.
@@ -747,5 +784,7 @@ expect {
     full = Str.join_with(grid_rows(g.solution), "")
     List.all(steps, |s| !(Str.contains(records(s), full)) and !(Str.contains(view(s), "SOLVED")) and !(Str.contains(records(s), "solution")))
 }
-expect Str.contains(records(play(deal(8, 2), solving_moves(deal(8, 2)))), "\"outcome\":\"won\"")
-expect Str.contains(view(deal(0, 1)), "SUDOKU easy seed=0")
+expect {
+    g = deal(0, 1)
+    Str.contains(records(play(g, solving_moves(g))), "\"outcome\":\"won\"") and Str.contains(view(g), "SUDOKU easy seed=0")
+}

@@ -36,11 +36,13 @@ unchanged.
 
 ## State
 
-`snapshot` holds the seed, the level, the move history, the cells, the
-mistake count and the win flag; `restore` re-deals and replays the history,
-and restores a fresh seed-zero game if any move does not apply or a check
-field disagrees. `records` shows the givens, your digits and candidates, the
-conflicting cells and the mistake count. The solution is never included.
+`snapshot` holds the seed, the level, the clues, the move history, the
+cells, the mistake count and the win flag. `restore` rebuilds the seed's
+solution, checks that the saved clues are digits of it and at least the
+level's count, and replays the history; it restores a fresh seed-zero game
+if any of that fails or a check field disagrees. `records` shows the givens,
+your digits and candidates, the conflicting cells and the mistake count. The
+solution is never included.
 
 ## Build and test
 
