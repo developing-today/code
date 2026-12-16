@@ -1,10 +1,15 @@
-use idp_provider::www_authenticate_lint::{challenge_well_formed, lint, AuthRule, ResponseSnapshot};
+use idp_provider::www_authenticate_lint::{
+    AuthRule, ResponseSnapshot, challenge_well_formed, lint,
+};
 
 fn resp(route: &str, status: u16, headers: &[(&str, &str)], applies: bool) -> ResponseSnapshot {
     ResponseSnapshot {
         route: route.into(),
         status,
-        headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        headers: headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
         challenge_applies: applies,
     }
 }
@@ -15,7 +20,12 @@ fn rules(fs: &[idp_provider::www_authenticate_lint::AuthFinding]) -> Vec<AuthRul
 
 #[test]
 fn compliant_401_with_challenge_is_quiet() {
-    let rs = vec![resp("/a", 401, &[("WWW-Authenticate", "Bearer realm=\"api\"")], true)];
+    let rs = vec![resp(
+        "/a",
+        401,
+        &[("WWW-Authenticate", "Bearer realm=\"api\"")],
+        true,
+    )];
     assert!(lint(&rs).is_empty());
 }
 
@@ -56,7 +66,12 @@ fn no_challenge_applies_suggests_forbidden() {
 fn proxy_407_requires_proxy_authenticate() {
     let rs = vec![
         resp("/p", 407, &[], true),
-        resp("/q", 407, &[("Proxy-Authenticate", "Basic realm=\"proxy\"")], true),
+        resp(
+            "/q",
+            407,
+            &[("Proxy-Authenticate", "Basic realm=\"proxy\"")],
+            true,
+        ),
     ];
     assert_eq!(rules(&lint(&rs)), vec![AuthRule::MissingProxyChallenge]);
 }

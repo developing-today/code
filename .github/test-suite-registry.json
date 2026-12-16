@@ -346,6 +346,25 @@
       "status": "mapped"
     },
     {
+      "id": "id.roc.galley-rush",
+      "paths": [
+        "pkgs/id/apps/galley-rush/app.toml",
+        "pkgs/id/apps/galley-rush/game/Game.roc",
+        "pkgs/id/apps/galley-rush/program/main.roc",
+        "pkgs/id/apps/galley-rush/web/main.roc",
+        "pkgs/id/apps/galley-rush/stdio/main.roc"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/galley-rush/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "galley-rush / Galley Rush executable model oracles",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Inline Roc oracles cover one-bake oven contention, same-seed replay, versioned bounded saves and touch release; the workflow builds the shared ID world, browser WASM and stdio hosts."
+    },
+    {
       "id": "id.roc.flock.host-parity",
       "paths": [
         "pkgs/id/examples/flock-roc/core/Flight.roc",
@@ -613,9 +632,19 @@
         "pkgs/id/scripts/roc-kit-web.html",
         "pkgs/id/scripts/test_roc_kit_catalog.py",
         "pkgs/id/scripts/test_roc_kit.py",
+        "pkgs/id/scripts/roc-test.sh",
+        "pkgs/id/scripts/roc-fixtures/portions/**",
+        "pkgs/id/scripts/roc_abi_check.py",
+        "pkgs/id/scripts/test_roc_abi_check.py",
+        "pkgs/id/scripts/roc-abi-deltas.json",
+        "pkgs/id/examples/roc-web-wasm/host/src/roc_platform_abi.zig",
+        "pkgs/id/examples/roc-stdio/host/src/roc_platform_abi.zig",
+        "pkgs/id/scripts/roc_package_import_policy.py",
+        "pkgs/id/scripts/test_roc_package_import_policy.py",
+        "pkgs/id/packages/**",
         "pkgs/id/examples/roc-kit-starter/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc, portable kit consumers, generated app and utility cores",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc, portable kit consumers, generated app and utility cores, and the documented zero-dependency package import guard and generated host ABI drift gate",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",
@@ -623,7 +652,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5957, 19948, 21986],
+      "related_issues": [5957, 19948, 21986, 26112, 26088],
       "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986)."
     },
     {
@@ -813,7 +842,8 @@
         "pkgs/id/crates/id-currency-registry/tests/*.rs",
         "pkgs/id/crates/id-platform-html/tests/*.rs",
         "pkgs/id/crates/id-platform-gemini/tests/*.rs",
-        "pkgs/id/crates/id-worlds/src/shell_listing/tests/*.rs"
+        "pkgs/id/crates/id-worlds/src/shell_listing/tests/*.rs",
+        "pkgs/id/crates/id-worlds/src/world_blob_authorization.rs"
       ],
       "invocation": "cargo nextest run --all-features -E 'not test(serve_tests)' (test-sandbox flake check; default pkgs/id workspace members)",
       "venue": {
@@ -3906,11 +3936,16 @@
     {
       "id": "roc.cli-template",
       "paths": ["pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh"],
-      "invocation": "bash pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6185,
-      "reason": "Standalone template test driver; product-boundary disposition and venue need Phase 2 follow-up."
+      "invocation": "cd pkgs/roc/platforms/rust-basic-cli-template && nix develop -c sh -c 'roc ./build.roc' && nix develop -c sh -c 'export ROC=roc && export EXAMPLES_DIR=./examples/ && ./ci/all_tests.sh'",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "rust-basic-cli-template / Run all template tests (flake-pinned Roc)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25409],
+      "notes": "Runs in the existing nightly/manual Roc workflow using the template flake lock (Roc revision 90db3b2db013de6f1e69d2dcd54be39e83ffacd8); builds platform prebuilt hosts, then runs all_tests.sh from the template directory with explicit ROC and EXAMPLES_DIR. No push or PR trigger is added under the current CI policy."
     },
     {
       "id": "hello.nix-prelude",
@@ -3963,6 +3998,20 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "id.android-launchpad.jvm",
+      "paths": ["pkgs/id/android/launchpad/src/test/java/today/developing/id/launchpad/*Test.java"],
+      "invocation": "cd pkgs/id/android && gradle -PlaunchpadUnsignedInputs=true :launchpad:testDebugUnitTest :launchpad:testReleaseUnitTest",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "android / Verify release files and build the unsigned signing input",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26030],
+      "notes": "The conditional Android release job invokes launchpad/build-release.sh, which runs the full debug and release JVM suites. AccountBadgeTest uses the SDK stubs and requires no emulator or device. Per-PR Fleet verification may run a focused subset; this row does not imply every pull request runs a release."
     },
     {
       "id": "id.android-shell.structure",
@@ -5825,6 +5874,20 @@
       "status": "uncovered",
       "related_issues": [22076],
       "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+    },
+    {
+      "id": "id-explorer.unit-price-packaged-browser",
+      "paths": ["pkgs/id-explorer/test/unit-price-browser.mjs"],
+      "invocation": "cd pkgs/id-explorer && npm install --no-save --no-audit --no-fund playwright-core@1.63.0 && ID_CANDIDATE_SHA=\"$(git rev-parse HEAD)\" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN=\"$(command -v chromium)\" node test/unit-price-browser.mjs'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps before releasing the Worker",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24400],
+      "notes": "After build-starter.sh, opens the exact packaged stable id=unit-price at 360px, checks all three visible lines for the documented 3.75/12 versus 6.50/24 comparison, and reports target checkout SHA plus stable app ID (not runner GITHUB_SHA)."
     },
     {
       "id": "id.peer-explorer.view",

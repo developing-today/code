@@ -5,6 +5,8 @@ import subprocess
 import sys
 import unittest
 
+from roc_kit_catalog import fixture_package_aliases
+
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts/roc-kit.py"
 
@@ -38,7 +40,7 @@ class Catalog(unittest.TestCase):
         self.assertFalse(qr["bundled"])
         self.assertTrue(any(sig.startswith("to_svg :") for sig in qr["signatures"]))
         self.assertFalse(any(sig.startswith("format_bits :") for sig in qr["signatures"]))
-        self.assertEqual(by_key["id-feed-reader", "App"]["path"], "packages/id-feed-reader/main.roc")
+        self.assertEqual(by_key["id-feed-reader", "App"]["path"], "packages/id-feed-reader/package.roc")
         self.assertIn(("id-runtime", "Agenda"), by_key)
         self.assertIn(("id-calendar-recurrence", "Agenda"), by_key)
         sprites = ROOT / "packages/id-sprites"
@@ -53,6 +55,43 @@ class Catalog(unittest.TestCase):
         for row in rows:
             self.assertTrue((ROOT / row["path"]).is_file(), row)
         self.assertIn("source only", self.search("--all", "Qr.to_svg").stdout)
+
+    def test_consumer_alias_discovery_ignores_comments_and_body_strings(self):
+        fixture = '''# historical: "../unused/package.roc"
+package [Consumer] {
+    # commented: "../old/package.roc",
+    public_api: "../package.roc",
+    sibling: "../../../packages/other/package.roc", # alias used by the fixture
+}
+note = "../not-a-dependency/package.roc"
+'''
+        self.assertEqual(fixture_package_aliases(fixture),
+                         ["../package.roc", "../../../packages/other/package.roc"])
+        self.assertEqual(fixture_package_aliases('note = "../unrelated/package.roc"'), [])
+
+    def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
+        result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        inventory = json.loads(result.stdout)
+        by_name = {row["package"]: row for row in inventory}
+        self.assertEqual(list(by_name), sorted(by_name))
+        self.assertEqual(set(by_name), {p.name for p in (ROOT / "packages").glob("id-*")
+                                       if (p / "package.roc").is_file() or (p / "main.roc").is_file()})
+        self.assertEqual(by_name["id-qr"]["modules"], ["Qr"])
+        self.assertEqual(by_name["id-qr"]["import_policy"], "zero-dependency")
+        self.assertIn("packages/id-qr/tests/package.roc", by_name["id-qr"]["consumer_manifests"])
+        self.assertIn("packages/id-starter-witness/package.roc",
+                      by_name["id-calculator"]["consumer_manifests"])
+        feed = by_name["id-feed-reader"]
+        self.assertEqual(feed["manifest"], "packages/id-feed-reader/package.roc")
+        self.assertEqual(feed["modules"], ["App"])
+        self.assertEqual(feed["import_policy"], "zero-dependency")
+        self.assertEqual(feed["import_observations"], [])
+        self.assertIn("packages/id-feed-reader/tests/package.roc", feed["consumer_manifests"])
+        for row in inventory:
+            for consumer in row["consumer_manifests"]:
+                self.assertTrue((ROOT / consumer).is_file(), consumer)
 
     def test_typo_hint_keeps_stdout_machine_readable(self):
         # Oracle: stderr carries human hints independently of the JSON protocol.

@@ -1,5 +1,5 @@
 use idp_provider::cargo_publish_hygiene_lint::{
-    lint, CrateSnapshot, PublishRule, WorkflowSnapshot,
+    CrateSnapshot, PublishRule, WorkflowSnapshot, lint,
 };
 
 fn krate(name: &str, internal: bool, publish: Option<&str>) -> CrateSnapshot {
@@ -61,7 +61,10 @@ fn no_verify_and_allow_dirty_fire() {
     )];
     assert_eq!(
         rules(&lint(&[], &ws)),
-        vec![PublishRule::ForbiddenNoVerify, PublishRule::ForbiddenAllowDirty]
+        vec![
+            PublishRule::ForbiddenNoVerify,
+            PublishRule::ForbiddenAllowDirty
+        ]
     );
 }
 
