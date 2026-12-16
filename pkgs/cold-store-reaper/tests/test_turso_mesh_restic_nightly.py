@@ -142,6 +142,9 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                 "RESTIC_LOG": str(self.restic_log),
                 "TURSO_MESH_RESTIC_COMPRESS_CMD": "cat",
                 "TURSO_MESH_RESTIC_WORK_DIR": str(self.root / "runner-work"),
+                "TURSO_MESH_RESTIC_RUN_RECORD": str(
+                    self.root / "class-b-last-run.json"
+                ),
                 "TURSO_MESH_RESTIC_REPOSITORY": "r2:test-only-repository",
                 "TURSO_MESH_RESTIC_PASSWORD_ENV": "TEST_RESTIC_PASSWORD",
                 "TEST_RESTIC_PASSWORD": "test-only-secret-value",
@@ -163,6 +166,10 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
         result = self.run_script("--date", DAY)
         self.assertEqual(result.returncode, 0, result.stderr)
         record = json.loads(result.stdout)
+        persisted = json.loads(
+            Path(self.env["TURSO_MESH_RESTIC_RUN_RECORD"]).read_text(encoding="utf-8")
+        )
+        self.assertEqual(persisted, record)
         self.assertEqual(record["date"], DAY)
         self.assertEqual(record["cohort"], self.cohort)
         self.assertEqual(record["class"], "B")
@@ -191,11 +198,17 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
             )
         )
 
-    def test_failed_database_run_record_is_persisted_for_watchdog(self):
+    def test_removed_due_database_is_persisted_for_watchdog(self):
+        # The name is in Turso's initial inventory but the fake exporter
+        # returns 7, simulating removal before its due-cohort export.
+        # Oracle: the atomic receipt equals stdout and keeps the failed
+        # database identity/reason instead of preserving the old success.
         failed_db = self.due[0]
         record_path = self.root / "watchdog" / "class-b-last-run.json"
         self.env["FAIL_EXPORT_DB"] = failed_db
         self.env["TURSO_MESH_RESTIC_RUN_RECORD"] = str(record_path)
+        record_path.parent.mkdir(parents=True)
+        record_path.write_text('{"class":"B","ok":true}', encoding="utf-8")
 
         result = self.run_script("--date", DAY)
 
@@ -212,6 +225,7 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("unexpected argument", result.stderr)
         self.assertFalse(self.turso_log.exists(), "invalid CLI must not call Turso")
+        self.assertFalse(Path(self.env["TURSO_MESH_RESTIC_RUN_RECORD"]).exists())
 
     def test_invalid_calendar_date_is_rejected_before_runtime_inventory(self):
         result = self.run_script("--date", "2026-99-99")

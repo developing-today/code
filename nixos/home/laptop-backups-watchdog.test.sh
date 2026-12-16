@@ -112,7 +112,7 @@ run_watchdog() {
 }
 run_watchdog_jobs() { # $1 jobs list
   HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
-    LAPTOP_STATE_MARKER="$MARKER" \
+    LAPTOP_STATE_MARKER="$MARKER" LAPTOP_BACKUPS_MESH_CLASS_B_RECORD="${MESH_CLASS_B_RECORD:-$TMP_ROOT/mesh/class-b-last-run.json}" \
     PATH="$BIN:$PATH" bash "$SCRIPT" 26 "$1" >"$TMP_ROOT/out.log" 2>&1
   RC=$?
 }
@@ -499,9 +499,21 @@ set_class_b_result exit-code
 write_class_b_record failed "missing-class-b-db"
 run_watchdog_mesh
 expect_named_failure mesh-class-b-failed-cohort 'turso-mesh-restic-class-b'
-if grep -q 'database=missing-class-b-db' "$TMP_ROOT/out.log"; then
+if grep -q 'database="missing-class-b-db"' "$TMP_ROOT/out.log"; then
   echo "ok: mesh-class-b-failed-cohort: output names database=missing-class-b-db"
 else fail "mesh-class-b-failed-cohort: output does not name failed DB: $(cat "$TMP_ROOT/out.log")"; fi
+set_class_b_result success
+write_class_b_record ok ""
+
+# The daily class-B failure check can be enabled without turning on the
+# incomplete quarterly restore-verification matrix.
+set_class_b_result exit-code
+write_class_b_record failed "missing-class-b-db"
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-only 'turso-mesh-restic-class-b'
+if grep -q 'database="missing-class-b-db"' "$TMP_ROOT/out.log"; then
+  echo "ok: mesh-class-b-only: failure is independent of restore matrix"
+else fail "mesh-class-b-only: failed DB is not named: $(cat "$TMP_ROOT/out.log")"; fi
 set_class_b_result success
 write_class_b_record ok ""
 
