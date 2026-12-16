@@ -5,6 +5,7 @@ const bends = Array.from({length:32}, (_, i) =>
 ).join("");
 export const routes = [
   ["orbit-sweep","aawddwddwaaw".repeat(2),"won",{p1:1132}],
+  ["artillery-wind","xxddddddx","won",{p1:640,volley:3}],
   ["river-crossing","w.w.w.w.a.w.a..w.w.wa.d.w.w.w.w.w.d.d.d.w.w.a.ww.w.d.d.w.w.a.a.a.a.w.w.a.w.w","won",{p1:1156,homes:3,lives:3}],
   ["orbit-arcade","w..sx.sx.w...sx.wwx...ssx...........wx....","won",{p1:1118,kills:6,fuel:2,hull:3}],
   ["ice-crown","uuu"+"x".repeat(16),"p3",{p1:11,p2:9}],
