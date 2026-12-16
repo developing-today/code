@@ -121,6 +121,14 @@ echo "=== cube-drills bank, scoring and moves (#26258) ==="
 roc test apps/cube-drills/game/main.roc
 echo "=== Cryptogram deals, derangement key, hints and snapshots (#26199) ==="
 roc test apps/cryptogram/game/main.roc
+echo "=== Anagram Arena racks, word list, scoring and snapshots (#26187) ==="
+roc test apps/anagram-arena/game/main.roc
+echo "=== Wireworld Lab rules, presets, replay and snapshots (#26019) ==="
+roc test apps/wireworld-lab/game/main.roc
+echo "=== Boids Flock steering, predator, replay and snapshots (#26031) ==="
+roc test apps/boids-flock/game/main.roc
+echo "=== JSON, KDL & TOML formatter parsing, conversion and snapshots (#26043) ==="
+roc test apps/data-schema-format/core/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
