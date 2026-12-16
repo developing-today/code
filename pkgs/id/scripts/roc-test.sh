@@ -106,6 +106,8 @@ echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
 roc test apps/sokoban/game/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
+echo "=== cube-drills bank, scoring and moves (#26258) ==="
+roc test apps/cube-drills/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
