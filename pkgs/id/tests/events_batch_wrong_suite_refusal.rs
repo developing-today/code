@@ -1,6 +1,12 @@
 //! Non-Ed25519 suite refusal oracle for `EventsAdmission::admit_batch` (P-WR-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -114,11 +120,11 @@ fn unsupported_signature_suite_is_refused_at_gate() {
     let admission = EventsAdmission::new(pipeline);
     let alice = key(11);
     let c = ctx("alice");
-    let ev_env = signed_event(61, 0, None);
+    let ev_env = signed_event(11, 0, None);
     let env = carrier("alice", &alice, &ev_env);
     let mut env = env;
     env.body.suite = "rsa-2048-pkcs1".to_owned();
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let items = [BatchAdmissionItem::new(op("op-suite"), &env, &c)];
     let mut outcomes = admission.admit_batch(&mut store, &items, 1_000);
