@@ -83,8 +83,8 @@ use id_store::note_checkpoints::{
 use id_store::notes::{AppliedNote, NoteRecord};
 use id_store::read_authority::{ReadDefaults, resolve_read};
 use id_store::talk_page::{
-    ChainError, ChangeKind, ChangelogEntry, EntryDraft, OpLogRange, SignedEntry, TalkPageError,
-    verify_chain,
+    BodyMaterial, ChainError, ChangeKind, ChangelogEntry, EntryDraft, OpLogRange, SignedEntry,
+    TalkPageError, verify_chain,
 };
 use p2panda_core::Hash;
 
@@ -92,7 +92,8 @@ mod errors;
 mod notes;
 pub use errors::{PublishCheckpointError, SessionEntryError, StepsRejected};
 pub use notes::{
-    NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME, NoteCheckpointSnapshot, NoteSnapshotError, note_session_key,
+    NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME, ChangelogSummaryMaterial, NoteCheckpointSnapshot,
+    NoteSnapshotError, note_session_key,
 };
 use notes::{
     NoteChangelogRecord, NoteGrantError, mint_checkpoint_event_id, parse_note_doc_id,
@@ -884,23 +885,43 @@ impl CollabState {
     /// cannot be encoded.
     pub async fn note_snapshot(&self) -> Result<NoteCheckpointSnapshot, NoteSnapshotError> {
         let log = self.note_log.lock().await;
+        let mut summary_materials = Vec::new();
         let mut changelogs = self
             .note_changelogs
             .lock()
             .await
             .iter()
             .map(|(note, entries)| {
+                let entries = entries
+                    .iter()
+                    .map(|entry| {
+                        if let Some(material) = entry.signed().summary_material()? {
+                            let commitment = entry.signed().summary_hash().ok_or(
+                                TalkPageError::Invalid("summary material has no commitment"),
+                            )?;
+                            summary_materials.push(ChangelogSummaryMaterial {
+                                commitment: commitment.to_string(),
+                                material: material.canonical_bytes()?,
+                            });
+                            entry.record_bytes()
+                        } else if entry.signed().summary().is_some() {
+                            // Preserve legacy v1 snapshot reads; their bare hash
+                            // has no salt-backed sidecar representation.
+                            entry.canonical_bytes()
+                        } else {
+                            entry.record_bytes()
+                        }
+                    })
+                    .collect::<Result<Vec<_>, TalkPageError>>()?;
                 Ok(NoteChangelogRecord {
                     note: *note,
-                    entries: entries
-                        .iter()
-                        .map(ChangelogEntry::canonical_bytes)
-                        .collect::<Result<Vec<_>, _>>()?,
+                    entries,
                 })
             })
             .collect::<Result<Vec<_>, TalkPageError>>()
             .map_err(SessionEntryError::Entry)?;
         changelogs.sort_by_key(|record| *record.note.as_bytes());
+        summary_materials.sort_by(|left, right| left.commitment.cmp(&right.commitment));
         let grants = {
             let grants = self.note_grants.lock().await;
             grants
@@ -913,6 +934,7 @@ impl CollabState {
             events: log.events().to_vec(),
             policies: log.policies()?,
             changelogs,
+            summary_materials,
             grants,
         })
     }
@@ -935,7 +957,7 @@ impl CollabState {
     ) -> Result<(), NoteSnapshotError> {
         let rebuilt =
             NoteCheckpoints::from_events_with_policies(snapshot.events, snapshot.policies)?;
-        let changelogs = restore_changelogs(snapshot.changelogs)?;
+        let changelogs = restore_changelogs(snapshot.changelogs, snapshot.summary_materials)?;
         let grants = match snapshot.grants {
             Some(grants) => GrantSet::from_snapshot(grants)?,
             None => GrantSet::new(),
@@ -4123,6 +4145,7 @@ mod tests {
             events: Vec::new(),
             policies: Vec::new(),
             changelogs: Vec::new(),
+            summary_materials: Vec::new(),
             grants: None,
         };
 
@@ -4155,6 +4178,7 @@ mod tests {
             events: Vec::new(),
             policies: Vec::new(),
             changelogs: Vec::new(),
+            summary_materials: Vec::new(),
             grants: None,
         };
 

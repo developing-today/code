@@ -10,12 +10,13 @@ use std::{collections::HashMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use id_core::id_shape::{ContentId, Id};
 use id_core::waiting::AuthorKey;
 use id_grants::{GrantError, GrantSetSnapshot, LoadError};
 use id_store::documents::DocumentRef;
 use id_store::note_checkpoints::{CheckpointError, NotePolicyRecord};
 use id_store::notes::AppliedNote;
-use id_store::talk_page::{ChangelogEntry, TalkPageError, verify_chain};
+use id_store::talk_page::{BodyMaterial, ChangelogEntry, TalkPageError, verify_chain};
 use p2panda_core::Hash;
 
 use super::SessionEntryError;
@@ -41,6 +42,10 @@ pub struct NoteCheckpointSnapshot {
     /// with none, so those read and write exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changelogs: Vec<NoteChangelogRecord>,
+    /// Salted v2 summary bodies stored separately from immutable changelog
+    /// entries, indexed by their signed content commitment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub summary_materials: Vec<ChangelogSummaryMaterial>,
     /// The node's selective-sharing grants (#14790): every grant,
     /// revocation and served `snapshot_once` grant, in the grants
     /// model's own stored form. Absent from snapshots written before
@@ -60,6 +65,15 @@ pub struct NoteChangelogRecord {
     pub note: Hash,
     /// The entries' canonical bytes, in chain order.
     pub entries: Vec<Vec<u8>>,
+}
+
+/// One salted v2 summary stored outside its immutable changelog entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangelogSummaryMaterial {
+    /// Canonical text encoding of the commitment ID used as the storage key.
+    pub commitment: String,
+    /// Opaque canonical `BodyMaterial` bytes (summary text and its salt).
+    pub material: Vec<u8>,
 }
 
 /// Why restoring a persisted note checkpoint snapshot failed (#3819).
@@ -192,25 +206,66 @@ pub(crate) fn parse_note_hash(id: &str) -> Option<Hash> {
     (hash.to_hex() == id).then_some(hash)
 }
 
-/// Decodes the changelogs of a persisted snapshot (#14272), verifying
-/// each chain end to end from its first entry. A note named twice is
-/// refused: a snapshot holds one chain per note.
+/// Decodes the changelogs of a persisted snapshot (#14272), reattaches any
+/// separately stored v2 summary material, and verifies each chain end to end
+/// from its first entry. A note named twice or an unreferenced material row is
+/// refused.
 pub(crate) fn restore_changelogs(
     records: Vec<NoteChangelogRecord>,
+    summary_materials: Vec<ChangelogSummaryMaterial>,
 ) -> Result<HashMap<Hash, Vec<ChangelogEntry>>, SessionEntryError> {
+    let mut materials = HashMap::<ContentId, Vec<u8>>::new();
+    for record in summary_materials {
+        let commitment = match Id::parse_text(&record.commitment) {
+            Ok(Id::Content(commitment)) => commitment,
+            _ => {
+                return Err(SessionEntryError::Entry(TalkPageError::Invalid(
+                    "summary material key is not a content ID",
+                )));
+            }
+        };
+        let decoded = BodyMaterial::from_canonical_bytes(&record.material)?;
+        if decoded.commitment()? != commitment {
+            return Err(SessionEntryError::Entry(TalkPageError::Invalid(
+                "summary material does not match its snapshot key",
+            )));
+        }
+        if materials.insert(commitment, record.material).is_some() {
+            return Err(SessionEntryError::Entry(TalkPageError::Invalid(
+                "a snapshot contains duplicate summary material keys",
+            )));
+        }
+    }
+
+    let mut referenced = std::collections::HashSet::new();
     let mut changelogs = HashMap::new();
     for record in records {
-        let entries = record
+        let mut entries = record
             .entries
             .iter()
             .map(|bytes| ChangelogEntry::from_canonical_bytes(bytes))
             .collect::<Result<Vec<_>, _>>()?;
+        for entry in &mut entries {
+            let Some(commitment) = entry.signed().summary_hash() else {
+                continue;
+            };
+            let Some(material) = materials.get(&commitment) else {
+                continue;
+            };
+            entry.attach_summary_material(BodyMaterial::from_canonical_bytes(material)?)?;
+            referenced.insert(commitment);
+        }
         verify_chain(record.note.as_bytes(), None, &entries)?;
         if changelogs.insert(record.note, entries).is_some() {
             return Err(SessionEntryError::Entry(TalkPageError::Invalid(
                 "a snapshot holds one changelog per note",
             )));
         }
+    }
+    if referenced.len() != materials.len() {
+        return Err(SessionEntryError::Entry(TalkPageError::Invalid(
+            "a snapshot contains unreferenced summary material",
+        )));
     }
     Ok(changelogs)
 }
