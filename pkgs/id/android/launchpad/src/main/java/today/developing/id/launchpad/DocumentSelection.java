@@ -1,0 +1,41 @@
+package today.developing.id.launchpad;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.function.IntFunction;
+import java.util.function.Predicate;
+
+/** Deliver a bounded, ordered selection only if every document has a read grant. */
+final class DocumentSelection {
+    static final int LIMIT = 500;
+
+    private DocumentSelection() {}
+
+    // Keep mixed imports (sprite packs, notebooks) unrestricted. Pages and profile
+    // image inputs get a photo-focused document picker with the same URI grants.
+    static String mimeType(String[] accept) {
+        if (accept == null || accept.length == 0) return "*/*";
+        for (String value : accept) {
+            if (value == null) return "*/*";
+            for (String type : value.split(",", -1)) {
+                if (!type.trim().matches("(?i)image/(?:\\*|[a-z0-9.+-]+)|\\.(?:png|jpe?g|gif|webp|avif)")) {
+                    return "*/*";
+                }
+            }
+        }
+        return "image/*";
+    }
+
+    static <T> List<T> collect(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
+        if (count < 1 || count > (multiple ? LIMIT : 1)) return Collections.emptyList();
+        LinkedHashSet<T> accepted = new LinkedHashSet<>();
+        for (int i = 0; i < count; i++) {
+            T value = item.apply(i);
+            if (value == null || !readable.test(value)) return Collections.emptyList();
+            accepted.add(value);
+        }
+        return new ArrayList<>(accepted);
+    }
+}
