@@ -26,7 +26,7 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Text};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::present::{Panels, escape_free};
@@ -113,16 +113,75 @@ fn text(lines: &[String]) -> Text<'_> {
     )
 }
 
-/// The newest lines that fit in `height` rows.
-fn tail(lines: &[String], height: u16) -> &[String] {
-    let keep = usize::from(height).min(lines.len());
-    &lines[lines.len() - keep..]
+/// Keep the end of a long draft visible without splitting grapheme
+/// clusters, including wide characters and combining marks.
+fn draft_suffix(value: &str, cells: u16) -> &str {
+    let line = Line::raw(value);
+    let mut excess = line.width().saturating_sub(usize::from(cells));
+    let mut start = 0;
+    for grapheme in line.styled_graphemes(Style::default()) {
+        if excess == 0 {
+            break;
+        }
+        excess = excess.saturating_sub(Span::raw(grapheme.symbol).width());
+        start += grapheme.symbol.len();
+    }
+    &value[start..]
+}
+
+fn focused_areas(area: Rect, focus: Focus) -> Areas {
+    let mut panels = areas(area);
+    if area.width < 56 || area.height < 12 {
+        let body = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(3));
+        panels.selector = Rect::default();
+        panels.document = Rect::default();
+        panels.chat = Rect::default();
+        match focus {
+            Focus::Selector => panels.selector = body,
+            Focus::Document => panels.document = body,
+            Focus::Chat => panels.chat = body,
+        }
+    }
+    panels
+}
+
+fn help(focus: Focus, width: u16) -> &'static str {
+    match (focus, width) {
+        (_, 0..=15) => " Tab ",
+        (_, 16..=28) => " Tab · Esc ",
+        (Focus::Selector, 29..=49) => " ↑↓ Move · Enter Next · Tab ",
+        (Focus::Selector, _) => " ↑↓ Move · Enter Next · Ctrl-R First · Tab · Esc ",
+        (Focus::Document, _) => " Keys to world · Tab · Esc ",
+        (Focus::Chat, 29..=49) => " ↑↓ History · Enter Send · Tab ",
+        (Focus::Chat, _) => " ↑↓ Chat history · Enter Send · Tab · Esc ",
+    }
+}
+
+/// Chat height in lines after the border, not counting the prompt.
+pub(crate) fn chat_rows(area: Rect, focus: Focus) -> usize {
+    usize::from(focused_areas(area, focus).chat.height.saturating_sub(2))
+}
+
+/// The lines ending `offset` above the live tail, clamped to the oldest
+/// full viewport when the window grows or history is trimmed.
+fn chat_window(lines: &[String], height: usize, offset: usize) -> &[String] {
+    let end = lines.len() - offset.min(lines.len().saturating_sub(height));
+    &lines[end.saturating_sub(height)..end]
 }
 
 /// Draw the panels and the input line into `frame`, and place the
 /// cursor after the typed text.
 pub fn draw(frame: &mut Frame<'_>, panels: &Panels, prompt: &Prompt) {
-    let areas = areas(frame.area());
+    draw_with_chat_offset(frame, panels, prompt, 0);
+}
+
+pub(crate) fn draw_with_chat_offset(
+    frame: &mut Frame<'_>,
+    panels: &Panels,
+    prompt: &Prompt,
+    chat_offset: usize,
+) {
+    let areas = focused_areas(frame.area(), prompt.focus);
 
     frame.render_widget(
         Paragraph::new(text(&panels.selector))
@@ -135,9 +194,9 @@ pub fn draw(frame: &mut Frame<'_>, panels: &Panels, prompt: &Prompt) {
             .block(block(DOCUMENT_TITLE, prompt.focus == Focus::Document)),
         areas.document,
     );
-    let chat_rows = areas.chat.height.saturating_sub(2);
+    let chat_rows = usize::from(areas.chat.height.saturating_sub(2));
     frame.render_widget(
-        Paragraph::new(text(tail(&panels.chat, chat_rows)))
+        Paragraph::new(text(chat_window(&panels.chat, chat_rows, chat_offset)))
             .block(block(CHAT_TITLE, prompt.focus == Focus::Chat)),
         areas.chat,
     );
@@ -146,22 +205,24 @@ pub fn draw(frame: &mut Frame<'_>, panels: &Panels, prompt: &Prompt) {
         || INPUT_TITLE.to_owned(),
         |status| format!("{INPUT_TITLE}· {} ", escape_free(status)),
     );
-    let typed = Line::raw(format!("{PROMPT}{}", escape_free(&prompt.text)));
+    let input = block(&title, prompt.focus == Focus::Chat)
+        .title_bottom(help(prompt.focus, areas.input.width));
+    let inside = input.inner(areas.input);
+    frame.render_widget(input, areas.input);
+    if inside.is_empty() {
+        return;
+    }
+    let draft = escape_free(&prompt.text);
+    let prefix = if inside.width >= 4 { PROMPT } else { "" };
+    let prefix_width = u16::try_from(Span::raw(prefix).width()).unwrap_or(0);
+    let budget = inside.width.saturating_sub(1 + prefix_width);
+    let typed = Line::raw(format!("{prefix}{}", draft_suffix(&draft, budget)));
     let width = u16::try_from(typed.width()).unwrap_or(u16::MAX);
-    frame.render_widget(
-        Paragraph::new(typed).block(block(&title, prompt.focus == Focus::Chat)),
-        areas.input,
-    );
+    frame.render_widget(typed, inside);
     if prompt.focus == Focus::Chat {
-        let inner_right = areas.input.right().saturating_sub(2);
         frame.set_cursor_position(Position::new(
-            areas
-                .input
-                .x
-                .saturating_add(1)
-                .saturating_add(width)
-                .min(inner_right),
-            areas.input.y.saturating_add(1),
+            inside.x.saturating_add(width).min(inside.right() - 1),
+            inside.y,
         ));
     }
 }

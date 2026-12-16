@@ -124,7 +124,9 @@ fn web_route_optional_subject_and_graph_produce_distinct_envelope_ids() {
     );
     let admission = WebRouteAdmission::new(pipeline);
     assert!(matches!(
-        admission.admit_route(op("web-sg-1"), &e_both, &ctx("alice", TENANT_A), |_| Ok(())).unwrap(),
+        admission
+            .admit_route(op("web-sg-1"), &e_both, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap(),
         WebRouteAdmissionOutcome::Committed { .. }
     ));
 }

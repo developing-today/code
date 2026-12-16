@@ -1,0 +1,35 @@
+import layout.Layout
+
+Consumer := {}.{}
+
+## Check every slot against the next expected edge, not merely a total
+## that could hide overlap plus a gap. Exercise the public package import.
+covers_thirds : Bool, U32, U32 -> Bool
+covers_thirds = |vertical, width, height| {
+    origin_x = 17.U32
+    origin_y = 23.U32
+    parent = { x: origin_x, y: origin_y, width, height }
+    tree = if vertical { Layout.preset_thirds_v } else { Layout.preset_thirds_h }
+    slots = Layout.solve(tree, parent)
+    origin = if vertical { origin_y } else { origin_x }
+    end = origin + if vertical { height } else { width }
+    folded = List.fold(slots, { next: origin, valid: Bool.True }, |acc, slot| {
+        start = if vertical { slot.rect.y } else { slot.rect.x }
+        span = if vertical { slot.rect.height } else { slot.rect.width }
+        same_plane = if vertical {
+            slot.rect.x == origin_x and slot.rect.width == width
+        } else {
+            slot.rect.y == origin_y and slot.rect.height == height
+        }
+        valid = acc.valid and slot.active and same_plane and start == acc.next and start + span <= end
+        { next: start + span, valid }
+    })
+    folded.valid and folded.next == end and List.len(slots) == 3
+}
+
+spans : List(U32)
+spans = [0, 1, 2, 3, 4, 37, 100, 101]
+
+expect List.all(spans, |width| covers_thirds(Bool.False, width, 13))
+expect List.all(spans, |height| covers_thirds(Bool.True, 13, height))
+expect covers_thirds(Bool.True, 0, 101) and covers_thirds(Bool.False, 101, 0)

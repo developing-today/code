@@ -195,17 +195,19 @@ pub async fn links_list(State(st): State<crate::AppState>, headers: HeaderMap) -
             "audit write failed",
         );
     }
-    no_store(Json(serde_json::json!({
-        "account_id": session.account_id,
-        "links": links.iter().map(|r| serde_json::json!({
-            "provider": r.provider,
-            "subject": r.subject,
-            "status": r.status,
-            "linked_at": r.linked_at,
-            "unlinked_at": r.unlinked_at,
-        })).collect::<Vec<_>>(),
-    }))
-    .into_response())
+    no_store(
+        Json(serde_json::json!({
+            "account_id": session.account_id,
+            "links": links.iter().map(|r| serde_json::json!({
+                "provider": r.provider,
+                "subject": r.subject,
+                "status": r.status,
+                "linked_at": r.linked_at,
+                "unlinked_at": r.unlinked_at,
+            })).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+    )
 }
 
 fn no_store(mut response: Response) -> Response {
@@ -216,10 +218,19 @@ fn no_store(mut response: Response) -> Response {
     response
 }
 
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 /// `GET /account`: small browser page for the authenticated account's
-/// linked-door history. The browser reads the same account-scoped JSON
-/// surface as API clients; dynamic values are inserted with `textContent`
-/// so provider subjects can never become markup.
+/// linked-door history and configured door-link actions. The browser reads
+/// the same account-scoped JSON surface as API clients; dynamic values are
+/// inserted with `textContent` so provider subjects can never become markup.
 pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap) -> Response {
     let flow = match flow_or_503(&st) {
         Ok(f) => f,
@@ -250,6 +261,24 @@ pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap)
         );
     }
 
+    let link_forms = flow
+        .doors
+        .iter()
+        .filter(|door| door.enabled())
+        .map(|door| {
+            let name = html_escape(&crate::registry::url_encode(door.name()));
+            let label = html_escape(&door.config.display_name);
+            format!(
+                "<form method=\"post\" action=\"/account/doors/{name}/start\"><button type=\"submit\">Link {label}</button></form>"
+            )
+        })
+        .collect::<Vec<_>>();
+    let link_controls = if link_forms.is_empty() {
+        "<p>No federated doors are configured.</p>".to_string()
+    } else {
+        link_forms.join("\n")
+    };
+
     let page = r##"<!doctype html>
 <html lang="en">
 <head>
@@ -261,6 +290,11 @@ pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap)
   <main>
     <h1>Sign-in doors</h1>
     <p>Current links and retained sign-in history for this account.</p>
+    <section aria-labelledby="link-door-heading">
+      <h2 id="link-door-heading">Add a sign-in door</h2>
+      <p>Verify with a configured provider to link it to this account.</p>
+      <div id="account-door-link-actions"><!-- account-door-link-forms --></div>
+    </section>
     <p id="account-status" role="status">Loading sign-in history…</p>
     <table>
       <thead><tr><th scope="col">Provider</th><th scope="col">Identity</th><th scope="col">Status</th><th scope="col">Linked at</th><th scope="col">Unlinked at</th></tr></thead>
@@ -291,6 +325,7 @@ pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap)
   </script>
 </body>
 </html>"##;
+    let page = page.replace("<!-- account-door-link-forms -->", &link_controls);
     no_store(Html(page).into_response())
 }
 

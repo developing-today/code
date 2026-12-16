@@ -1,0 +1,128 @@
+import sim.DenseGrid
+
+DenseConsumer := {}.{}
+
+dense_over_budget = |attempt| match attempt {
+    Err(OverCellBudget) => Bool.True
+    _ => Bool.False
+}
+
+dense_outside = |attempt| match attempt {
+    Err(Outside) => Bool.True
+    _ => Bool.False
+}
+
+expect match DenseGrid.filled(3, 2, 6, "blank") {
+    Err(_) => Bool.False
+    Ok(grid) => {
+        shape = DenseGrid.dimensions(grid)
+        shape.columns == 3 and shape.rows == 2 and List.len(DenseGrid.values(grid)) == 6 and
+            DenseGrid.get(grid, 2, 1) == Ok("blank")
+    }
+}
+
+expect match DenseGrid.filled(0, 18446744073709551615, 1, "none") {
+    Err(Empty) => Bool.True
+    _ => Bool.False
+}
+
+expect dense_over_budget(DenseGrid.filled(3, 2, 5, Bool.False)) and
+    dense_over_budget(DenseGrid.filled(18446744073709551615, 2, 18446744073709551615, Bool.False)) and
+    dense_over_budget(DenseGrid.filled(65537, 1, 65537, Bool.False))
+
+expect match DenseGrid.filled(65536, 1, 65536, Bool.True) {
+    Err(_) => Bool.False
+    Ok(grid) => DenseGrid.get(grid, 65535, 0) == Ok(Bool.True) and dense_outside(DenseGrid.get(grid, 65536, 0))
+}
+
+expect match DenseGrid.from_cells(3, 2, 6, [0, 1, 2, 3, 4, 5]) {
+    Err(_) => Bool.False
+    Ok(grid) => DenseGrid.get(grid, 2, 0) == Ok(2) and DenseGrid.get(grid, 0, 1) == Ok(3) and
+        dense_outside(DenseGrid.get(grid, 3, 0)) and dense_outside(DenseGrid.get(grid, 0, 2))
+}
+
+expect match (DenseGrid.from_cells(2, 2, 4, [1, 2, 3]), DenseGrid.from_cells(2, 2, 4, [1, 2, 3, 4, 5])) {
+    (Err(WrongLength), Err(WrongLength)) => Bool.True
+    _ => Bool.False
+}
+
+expect match DenseGrid.from_cells(2, 2, 4, ["a", "b", "c", "d"]) {
+    Err(_) => Bool.False
+    Ok(grid) => match DenseGrid.replace(grid, 0, 1, "new") {
+        Err(_) => Bool.False
+        Ok(updated) => updated.previous == "c" and DenseGrid.values(updated.grid) == ["a", "b", "new", "d"] and
+            DenseGrid.values(grid) == ["a", "b", "c", "d"]
+    }
+}
+
+expect match DenseGrid.filled(2, 1, 2, Bool.False) {
+    Err(_) => Bool.False
+    Ok(grid) => match DenseGrid.set(grid, 1, 0, Bool.True) {
+        Err(_) => Bool.False
+        Ok(changed) => DenseGrid.get(changed, 1, 0) == Ok(Bool.True) and DenseGrid.get(grid, 1, 0) == Ok(Bool.False) and
+            dense_outside(DenseGrid.set(changed, 0, 18446744073709551615, Bool.True))
+    }
+}
+
+copy_fixture : DenseGrid(U64)
+copy_fixture = DenseGrid.from_cells(4, 3, 12, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) ?? crash "exact copy fixture"
+
+snapshot_copy : U64, U64, U64, U64, U64, U64 -> Bool
+snapshot_copy = |sx, sy, dx, dy, width, height| {
+    actual = DenseGrid.copy_within(copy_fixture, { x: sx, y: sy, width, height }, { x: dx, y: dy }, 12)
+    match DenseGrid.window(copy_fixture, sx, sy, width, height, 12) {
+        Err(Outside) => match actual {
+            Err(Outside) => Bool.True
+            _ => Bool.False
+        }
+        Err(_) => Bool.False
+        Ok(patch) => match (DenseGrid.paste(copy_fixture, dx, dy, 12, patch), actual) {
+            (Err(Outside), Err(Outside)) => Bool.True
+            (Ok(expected), Ok(changed)) => DenseGrid.values(expected) == DenseGrid.values(changed)
+                and DenseGrid.dimensions(changed) == { columns: 4, rows: 3 }
+            _ => Bool.False
+        }
+    }
+}
+
+expect {
+    match DenseGrid.copy_within(copy_fixture, { x: 0, y: 0, width: 3, height: 2 }, { x: 1, y: 1 }, 6) {
+        Err(_) => Bool.False
+        Ok(changed) => DenseGrid.values(changed) == [0, 1, 2, 3, 4, 0, 1, 2, 8, 4, 5, 6]
+            and DenseGrid.values(copy_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    }
+}
+
+expect {
+    match DenseGrid.copy_within(copy_fixture, { x: 1, y: 1, width: 3, height: 2 }, { x: 0, y: 0 }, 6) {
+        Err(_) => Bool.False
+        Ok(changed) => DenseGrid.values(changed) == [5, 6, 7, 3, 9, 10, 11, 7, 8, 9, 10, 11]
+    }
+}
+
+expect {
+    rect = { x: 0, y: 0, width: 4, height: 3 }
+    match (
+        DenseGrid.copy_within(copy_fixture, rect, { x: 0, y: 0 }, 11),
+        DenseGrid.copy_within(copy_fixture, { ..rect, height: 0 }, { x: 0, y: 0 }, 12),
+        DenseGrid.copy_within(copy_fixture, rect, { x: 18446744073709551615, y: 0 }, 12),
+        DenseGrid.copy_within(copy_fixture, { ..rect, y: 18446744073709551615 }, { x: 0, y: 0 }, 12),
+        DenseGrid.copy_within(copy_fixture, rect, { x: 0, y: 0 }, 12),
+    ) {
+        (Err(OverCellBudget), Err(Empty), Err(Outside), Err(Outside), Ok(unchanged)) =>
+            DenseGrid.values(unchanged) == DenseGrid.values(copy_fixture)
+        _ => Bool.False
+    }
+}
+
+expect List.all([0, 1, 2, 3], |sx|
+    List.all([0, 1, 2], |sy|
+        List.all([0, 1, 3], |dx|
+            List.all([0, 2], |dy|
+                List.all([1, 2, 4], |width|
+                    List.all([1, 2, 3], |height| snapshot_copy(sx, sy, dx, dy, width, height))
+                )
+            )
+        )
+    )
+)

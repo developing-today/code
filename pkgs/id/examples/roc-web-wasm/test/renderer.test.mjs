@@ -727,6 +727,37 @@ test("parseView & renderSurface: handles text/1, semantic/1 (incl. XSS/URL block
     assert.deepEqual(events, ["do-go", "refresh"]);
   }
 
+  // Semantic forms submit their named values and the clicked action.
+  {
+    const { container } = makeContainer();
+    const results = [];
+    const form = {
+      kind: "semantic",
+      root: {
+        kind: "form",
+        attrs: { form_id: "add_task" },
+        children: [
+          { kind: "field", attrs: { input_type: "text", label: "Task id", name: "id", value: "task-1" } },
+          { kind: "field", attrs: { input_type: "text", label: "New task", name: "text", value: "Morning plan" } },
+          { kind: "button", attrs: { action: "add_task", label: "Add task" } },
+        ],
+      },
+    };
+    const renderOptions = { onFormSubmit: (result) => results.push(result) };
+    renderSurface(container, form, renderOptions);
+    const fields = container.querySelectorAll(".sem-field-input");
+    fields[0].value = "task-1";
+    fields[1].value = "Morning plan draft";
+    const formElement = container.querySelector(".sem-form");
+    const submitter = container.querySelector(".sem-button");
+    formElement.dispatchEvent({ type: "submit", submitter });
+    assert.equal(results.length, 1);
+    assert.equal(results[0].form_id, "add_task");
+    assert.equal(results[0].action_id, "add_task");
+    assert.equal(results[0].kind, "submit");
+    assert.deepEqual({ ...results[0].values }, { id: "task-1", text: "Morning plan draft" });
+  }
+
   // form/1
   {
     const { container } = makeContainer();
@@ -1573,6 +1604,90 @@ test("semantic/2: parseView accepts version 2 and the six new kinds render nativ
     summary.dispatchEvent(other);
     assert.equal(other.propagationStopped, false);
   }
+});
+
+test("semantic/2: two trees with identical branch labels keep expansion independent across rerenders", () => {
+  const raw = JSON.stringify({
+    kind: "semantic",
+    version: 2,
+    title: "Two trees",
+    root: {
+      kind: "page",
+      children: [
+        {
+          kind: "tree",
+          attrs: { title: "Files" },
+          children: [
+            {
+              kind: "tree-item",
+              attrs: { label: "src", expanded: false },
+              children: [{ kind: "tree-item", attrs: { label: "main.rs" } }],
+            },
+          ],
+        },
+        {
+          kind: "tree",
+          attrs: { title: "Files" },
+          children: [
+            {
+              kind: "tree-item",
+              attrs: { label: "src", expanded: false },
+              children: [{ kind: "tree-item", attrs: { label: "main.rs" } }],
+            },
+          ],
+        },
+      ],
+    },
+    actions: [],
+  });
+  const parsed = parseView(raw);
+  const { container } = makeContainer();
+  renderSemantic(container, parsed);
+
+  const trees = container.querySelectorAll(".sem-tree");
+  assert.equal(trees.length, 2);
+  const branches = container.querySelectorAll(".sem-tree-item");
+  assert.equal(branches.length, 4);
+  const firstDetails = branches[0].querySelector("details");
+  const secondDetails = branches[2].querySelector("details");
+  // Identical labels and positions in separate trees must not share a key,
+  // even when the trees carry the same title.
+  assert.notEqual(firstDetails.dataset.treeKey, secondDetails.dataset.treeKey);
+
+  const branchOpen = (i) =>
+    container.querySelectorAll(".sem-tree-item")[i].querySelector("details").hasAttribute("open");
+  const branchExpanded = (i) =>
+    container.querySelectorAll(".sem-tree-item")[i].getAttribute("aria-expanded");
+
+  // Open only the first tree's branch, then rerender after an unrelated update.
+  firstDetails.setAttribute("open", "");
+  firstDetails.dispatchEvent({ type: "toggle" });
+  assert.equal(branchExpanded(0), "true");
+  assert.equal(branchExpanded(2), "false");
+  renderSemantic(container, parsed);
+  assert.equal(branchOpen(0), true);
+  assert.equal(branchOpen(2), false);
+  assert.equal(branchExpanded(0), "true");
+  assert.equal(branchExpanded(2), "false");
+
+  // When the app changes the second tree's branch expanded value, the app wins.
+  const reopenedDoc = JSON.parse(raw);
+  reopenedDoc.root.children[1].children[0].attrs.expanded = true;
+  renderSemantic(container, parseView(JSON.stringify(reopenedDoc)));
+  assert.equal(branchOpen(0), true);
+  assert.equal(branchOpen(2), true);
+  renderSemantic(container, parsed);
+  assert.equal(branchOpen(0), true);
+  assert.equal(branchOpen(2), false);
+  assert.equal(branchExpanded(0), "true");
+  assert.equal(branchExpanded(2), "false");
+
+  // Keyboard disclosure on the second tree's summary keeps its native action.
+  const summary = container.querySelectorAll(".sem-tree-item")[2].querySelector("summary");
+  const ev = { type: "keydown", key: "Enter" };
+  summary.dispatchEvent(ev);
+  assert.equal(ev.propagationStopped, true);
+  assert.equal(ev.defaultPrevented, false);
 });
 
 test("renderScreen: invalid and no-op style spans do not mask overlapping subsequent valid spans", () => {
@@ -2926,3 +3041,21 @@ test("<roc-wasm-app>: supports data-app, data-slot, data-mode, wasm-url, and dat
   el3.destroy();
 });
 
+
+
+test("semantic/2: extreme finite meter and sparkline ranges remain usable", () => {
+  const { container } = makeContainer();
+  renderSemantic(container, {
+    root: { kind: "page", children: [
+      { kind: "meter", attrs: { label: "Change", min: -1e308, value: 0, max: 1e308 } },
+      { kind: "sparkline", attrs: { title: "Extreme", points: "-1e308,0,1e308" } },
+    ] },
+  });
+  const meter = container.querySelector("meter");
+  assert.equal(meter.getAttribute("min"), "-1e308");
+  assert.equal(meter.getAttribute("max"), "1e308");
+  assert.equal(container.querySelector(".sem-meter-value").textContent, "0/1e308 (50%)");
+  const spark = container.querySelector(".sem-sparkline-glyphs");
+  assert.equal(spark.textContent, "▁▅█");
+  assert.equal(spark.getAttribute("aria-label"), "Extreme: min -1e308, max 1e308, last 1e308");
+});

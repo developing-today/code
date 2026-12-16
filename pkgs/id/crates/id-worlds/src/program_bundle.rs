@@ -95,6 +95,23 @@ pub const PLAZA_ABI_FAMILY: &str = "plaza";
 /// The guest ABI version programs target today; `plaza_abi_version` returns it.
 pub const PLAZA_ABI_VERSION: u32 = 1;
 
+/// The compiler dialect of the pinned guest/library profile (IDEA-0010,
+/// #22064): Roc source compiled for the plaza platform.
+pub const PLAZA_COMPILER_DIALECT: &str = "roc-v1";
+
+/// Guest ABI value returned by `plaza_compiler_dialect_version` for
+/// [`PLAZA_COMPILER_DIALECT`].
+pub const PLAZA_COMPILER_DIALECT_VERSION: u32 = 1;
+
+/// The state codec of the pinned guest/library profile (IDEA-0010,
+/// #22064): `plaza_snapshot` bytes are UTF-8 text, per
+/// `examples/roc-world/ABI.md`.
+pub const PLAZA_STATE_CODEC: &str = "utf8-text-v1";
+
+/// Guest ABI value returned by `plaza_state_codec_version` for
+/// [`PLAZA_STATE_CODEC`].
+pub const PLAZA_STATE_CODEC_VERSION: u32 = 1;
+
 /// A program's portable identity (D1): author key, per-author name, the
 /// author's version claim, and the content hash that is the fact.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +153,35 @@ impl AbiDescriptor {
         Self {
             family: PLAZA_ABI_FAMILY.to_owned(),
             version: PLAZA_ABI_VERSION,
+        }
+    }
+}
+
+/// The named guest/library profile a payload was built for (IDEA-0010,
+/// #22064): the compiler dialect and state codec that, together with the
+/// manifest's [`AbiDescriptor`] and D1 identity, pin what this build
+/// hosts. A bundle that states no profile is a legacy bundle, admitted
+/// under the recorded legacy profile — the same rule as a guest without
+/// the `plaza_abi_version` getter. A bundle that states a profile this
+/// build does not host is refused at the profile check.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuestProfile {
+    /// The compiler dialect the payload was compiled from.
+    pub compiler_dialect: String,
+    /// The codec `plaza_snapshot` bytes are written in: the replay codec.
+    pub state_codec: String,
+}
+
+impl GuestProfile {
+    /// The profile every current guest targets: Roc source compiled for
+    /// the plaza platform, with UTF-8 snapshot text as the state codec
+    /// (`examples/roc-world/ABI.md`).
+    #[must_use]
+    pub fn plaza_v1() -> Self {
+        Self {
+            compiler_dialect: PLAZA_COMPILER_DIALECT.to_owned(),
+            state_codec: PLAZA_STATE_CODEC.to_owned(),
         }
     }
 }
@@ -201,6 +247,15 @@ pub struct BundleManifest {
     /// Missing means the release is unknown to the browser and must be held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capability_release: Option<CapabilityReleaseDeclaration>,
+    /// The named guest/library profile this program was built for
+    /// (IDEA-0010, #22064), signed with the manifest: the compiler
+    /// dialect and state codec, pinned alongside the ABI descriptor
+    /// and the D1 identity. Absent (the default) states no profile and
+    /// the bundle is admitted as a legacy bundle; a stated profile that
+    /// differs from [`GuestProfile::plaza_v1`] refuses the install at
+    /// the profile check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<GuestProfile>,
 }
 
 /// Authoritative release inputs. `requested` comes from the signed program
@@ -305,6 +360,9 @@ pub enum BundleError {
     /// The manifest names an ABI this build does not host.
     #[error("bundle refused at the abi check: {0}")]
     Abi(String),
+    /// The manifest states a guest/library profile this build does not host.
+    #[error("bundle refused at the profile check: {0}")]
+    Profile(String),
     /// The fork lineage is malformed.
     #[error("bundle refused at the lineage check: {0}")]
     Lineage(String),
@@ -345,6 +403,7 @@ impl BundleError {
             Self::Framing(_) => "framing",
             Self::Manifest(_) => "manifest",
             Self::Abi(_) => "abi",
+            Self::Profile(_) => "profile",
             Self::Lineage(_) => "lineage",
             Self::Payload(_) => "payload",
             Self::ContentHash { .. } => "content_hash",
@@ -607,8 +666,49 @@ impl ProgramBundle {
             release_proof_signature: self.seal.release_proof_signature.clone(),
             module_signature: Some(self.seal.module_signature.clone()),
             publisher_trust: None,
+            capability_audit: None,
             policy: crate::world::InstallPolicy::Pinned,
         }
+    }
+
+    /// Build the world-local install record with capability evidence from a
+    /// scan of this exact bundle. The resulting audit is persisted with the
+    /// install event; it does not itself authorize admission or grants.
+    ///
+    /// # Errors
+    /// Refuses bundles without a requested-capability declaration, invalid
+    /// derived usage, or serialization failure.
+    pub fn provenance_with_capability_scan(
+        &self,
+        used: &id_caps::used_caps::UsedCaps,
+        analyzer: [u8; 32],
+    ) -> Result<crate::world::BundleProvenance, BundleError> {
+        use id_caps::cap_disclosure::{
+            BoundCapabilityScan, ReleaseAuditTarget, ReleaseCapabilityDisclosure,
+        };
+
+        let declaration = self.manifest.capability_release.as_ref().ok_or_else(|| {
+            BundleError::Manifest(
+                "capability scan requires a signed requested-capability declaration".to_owned(),
+            )
+        })?;
+        let target = ReleaseAuditTarget {
+            release: *blake3::hash(&self.manifest_bytes).as_bytes(),
+            program: *blake3::hash(&self.payload).as_bytes(),
+        };
+        let scan = BoundCapabilityScan {
+            target,
+            analyzer,
+            used,
+        };
+        let requested = declaration.requested.iter().cloned().collect();
+        let audit = ReleaseCapabilityDisclosure::from_bound_scan(target, requested, Some(scan))
+            .map_err(|error| BundleError::Manifest(format!("capability audit: {error:?}")))?;
+        let capability_audit = serde_json::to_value(audit)
+            .map_err(|error| BundleError::Manifest(error.to_string()))?;
+        let mut provenance = self.provenance();
+        provenance.capability_audit = Some(capability_audit);
+        Ok(provenance)
     }
 
     /// The F12.17 signature to present when installing the payload into a
@@ -633,7 +733,7 @@ pub fn export(
     spec: ProgramSpec<'_>,
     author: &SigningKey,
 ) -> Result<ProgramBundle, BundleError> {
-    seal(payload, spec, Vec::new(), None, author, None)
+    seal(payload, spec, Vec::new(), None, author, None, None)
 }
 
 /// Export an original program (empty lineage) with an optional signed author
@@ -649,7 +749,25 @@ pub fn export_with_changelog(
     changelog: Option<&str>,
     author: &SigningKey,
 ) -> Result<ProgramBundle, BundleError> {
-    seal(payload, spec, Vec::new(), changelog, author, None)
+    seal(payload, spec, Vec::new(), changelog, author, None, None)
+}
+
+/// Export an original program stating the guest/library profile it was
+/// built for (IDEA-0010, #22064). The stated profile is signed with the
+/// manifest and checked by the same [`check_manifest`] [`ProgramBundle::decode`]
+/// applies, so a profile this build does not host is refused before signing.
+///
+/// # Errors
+///
+/// The spec, payload or stated profile fails the checks
+/// [`ProgramBundle::decode`] applies; nothing is signed in that case.
+pub fn export_with_profile(
+    payload: Vec<u8>,
+    spec: ProgramSpec<'_>,
+    profile: GuestProfile,
+    author: &SigningKey,
+) -> Result<ProgramBundle, BundleError> {
+    seal(payload, spec, Vec::new(), None, author, None, Some(profile))
 }
 
 /// Export a bundle with a capability release declaration derived from its
@@ -660,7 +778,7 @@ pub fn export_with_capability_release(
     inputs: CapabilityReleaseInputs,
     author: &SigningKey,
 ) -> Result<ProgramBundle, BundleError> {
-    seal(payload, spec, Vec::new(), None, author, Some(inputs))
+    seal(payload, spec, Vec::new(), None, author, Some(inputs), None)
 }
 
 /// Fork `parent` as a new program signed by `author` (D3).
@@ -684,7 +802,7 @@ pub fn fork(
 ) -> Result<ProgramBundle, BundleError> {
     let mut lineage = parent.manifest.lineage.clone();
     lineage.push(parent.identity());
-    seal(payload, spec, lineage, None, author, None)
+    seal(payload, spec, lineage, None, author, None, None)
 }
 
 /// Fork `parent` as a new program signed by `author` with an optional signed
@@ -703,7 +821,7 @@ pub fn fork_with_changelog(
 ) -> Result<ProgramBundle, BundleError> {
     let mut lineage = parent.manifest.lineage.clone();
     lineage.push(parent.identity());
-    seal(payload, spec, lineage, changelog, author, None)
+    seal(payload, spec, lineage, changelog, author, None, None)
 }
 
 /// Fork a bundle while deriving a fresh, signed capability declaration for
@@ -717,7 +835,7 @@ pub fn fork_with_capability_release(
 ) -> Result<ProgramBundle, BundleError> {
     let mut lineage = parent.manifest.lineage.clone();
     lineage.push(parent.identity());
-    seal(payload, spec, lineage, None, author, Some(inputs))
+    seal(payload, spec, lineage, None, author, Some(inputs), None)
 }
 
 fn seal(
@@ -727,6 +845,7 @@ fn seal(
     changelog: Option<&str>,
     author: &SigningKey,
     release_inputs: Option<CapabilityReleaseInputs>,
+    profile: Option<GuestProfile>,
 ) -> Result<ProgramBundle, BundleError> {
     let content_hash = module_hash(&payload);
     let payload_sha256 = encode_hex(Sha256::digest(&payload).as_slice());
@@ -748,6 +867,7 @@ fn seal(
         http_fetch_sources: spec.http_fetch_sources.to_vec(),
         level: spec.level.cloned(),
         capability_release,
+        profile,
     };
     check_manifest(&manifest)?;
     check_payload(&payload)?;
@@ -973,6 +1093,14 @@ fn check_manifest(manifest: &BundleManifest) -> Result<VerifyingKey, BundleError
             manifest.abi.family, manifest.abi.version
         )));
     }
+    if let Some(profile) = &manifest.profile
+        && profile != &GuestProfile::plaza_v1()
+    {
+        return Err(BundleError::Profile(format!(
+            "the payload targets dialect {} with state codec {}; this build hosts dialect {PLAZA_COMPILER_DIALECT} with state codec {PLAZA_STATE_CODEC}",
+            profile.compiler_dialect, profile.state_codec
+        )));
+    }
     if manifest.lineage.len() > MAX_LINEAGE_DEPTH {
         return Err(BundleError::Lineage(format!(
             "{} ancestors; the limit is {MAX_LINEAGE_DEPTH}",
@@ -986,6 +1114,13 @@ fn check_manifest(manifest: &BundleManifest) -> Result<VerifyingKey, BundleError
         if *ancestor == own {
             return Err(BundleError::Lineage(format!(
                 "ancestor {index} is this program's own identity"
+            )));
+        }
+        // The lineage depth is already bounded. Compare full identities
+        // rather than channels: distinct releases by one author are valid.
+        if manifest.lineage[..index].contains(ancestor) {
+            return Err(BundleError::Lineage(format!(
+                "ancestor {index} repeats an earlier identity"
             )));
         }
     }
@@ -1256,7 +1391,9 @@ mod tests {
     }
 
     fn scan(names: &[&str], certified: bool) -> id_caps::used_caps::UsedCaps {
-        id_caps::used_caps::UsedCaps::new(
+        // #25003: certified records are analyzer-sealed; tests simulate a
+        // genuine scan result through id-caps' test-support feature.
+        id_caps::used_caps::UsedCaps::new_for_test(
             names.iter().map(|name| (*name).to_owned()).collect(),
             certified,
             std::collections::BTreeSet::from(["main.program".to_owned()]),
@@ -1527,6 +1664,40 @@ mod tests {
     }
 
     #[test]
+    fn capability_audit_is_bound_to_and_persisted_with_bundle_provenance() {
+        let inputs = CapabilityReleaseInputs {
+            requested: BTreeSet::from(["chat.say".to_owned()]),
+            optional: BTreeSet::new(),
+        };
+        let bundle =
+            export_with_capability_release(PAYLOAD.to_vec(), spec("chess", 3), inputs, &alice())
+                .unwrap();
+        let used = id_caps::used_caps::UsedCaps::new_for_test(
+            BTreeSet::from(["chat.say".to_owned()]),
+            true,
+            BTreeSet::from(["Main.main".to_owned()]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        let provenance = bundle
+            .provenance_with_capability_scan(&used, [3; 32])
+            .unwrap();
+        let audit = provenance.capability_audit.as_ref().unwrap();
+        assert_eq!(audit["format"], "id.release-capability-audit.v1");
+        assert_eq!(
+            audit["disclosure"]["discovered_used"],
+            serde_json::json!({"state":"certified","caps":["chat.say"]}),
+        );
+        assert_eq!(audit["analyzer_blake3"], "03".repeat(32));
+
+        let event = crate::world::ModuleProvenance::Bundle(provenance.clone());
+        let restored: crate::world::ModuleProvenance =
+            serde_json::from_value(serde_json::to_value(event).unwrap()).unwrap();
+        assert_eq!(restored, crate::world::ModuleProvenance::Bundle(provenance));
+    }
+
+    #[test]
     fn legacy_bundle_without_capability_release_remains_unverified() {
         let bundle = original();
         let decoded = ProgramBundle::decode(&bundle.to_bytes()).unwrap();
@@ -1665,6 +1836,65 @@ mod tests {
     }
 
     #[test]
+    fn test_profile_pin_admitted_and_foreign_profiles_refused() {
+        // Oracle: the pinned plaza v1 profile in examples/roc-world/ABI.md
+        // (dialect roc-v1, state codec utf8-text-v1). A separately changed
+        // dialect or codec gets the expected refusal.
+        let key = alice();
+        let pinned = export_with_profile(
+            PAYLOAD.to_vec(),
+            spec("chess", 3),
+            GuestProfile::plaza_v1(),
+            &key,
+        )
+        .unwrap();
+        assert_eq!(pinned.manifest().profile, Some(GuestProfile::plaza_v1()));
+        let decoded = ProgramBundle::decode(&pinned.to_bytes()).unwrap();
+        assert_eq!(decoded.manifest().profile, Some(GuestProfile::plaza_v1()));
+        assert_eq!(
+            decoded.record().verify().unwrap().profile,
+            Some(GuestProfile::plaza_v1())
+        );
+
+        for foreign in [
+            GuestProfile {
+                compiler_dialect: PLAZA_COMPILER_DIALECT.to_owned(),
+                state_codec: "cbor-v1".to_owned(),
+            },
+            GuestProfile {
+                compiler_dialect: "zig-v1".to_owned(),
+                state_codec: PLAZA_STATE_CODEC.to_owned(),
+            },
+        ] {
+            let error =
+                export_with_profile(PAYLOAD.to_vec(), spec("chess", 3), foreign, &key).unwrap_err();
+            assert_eq!(error.check(), "profile", "{error}");
+        }
+
+        let bytes = pinned.to_bytes();
+        let (range, _) = layout(&bytes);
+        let manifest = std::str::from_utf8(&bytes[range]).unwrap();
+        let edited = manifest.replacen(
+            r#""state_codec":"utf8-text-v1""#,
+            r#""state_codec":"cbor-v1""#,
+            1,
+        );
+        assert_ne!(edited, manifest);
+        let error = ProgramBundle::decode(&with_manifest(&bytes, edited.as_bytes())).unwrap_err();
+        assert_eq!(error.check(), "profile", "{error}");
+        assert!(error.to_string().contains("cbor-v1"), "{error}");
+    }
+
+    #[test]
+    fn test_legacy_bundle_without_profile_still_admitted() {
+        // Oracle: ABI.md's legacy rule, applied to profiles: a bundle that
+        // states no profile is a legacy bundle and verifies as before.
+        let decoded = ProgramBundle::decode(&original().to_bytes()).unwrap();
+        assert_eq!(decoded.manifest().profile, None);
+        assert_eq!(decoded.record().verify().unwrap().profile, None);
+    }
+
+    #[test]
     fn export_refuses_bad_specs_and_payloads_before_signing() {
         let key = alice();
         let check = |payload: &[u8], spec: ProgramSpec<'_>| {
@@ -1766,6 +1996,26 @@ mod tests {
             "the fork is the forking author's work"
         );
         assert_ne!(decoded.identity(), parent.identity());
+    }
+
+    #[test]
+    fn manifest_lineage_requires_distinct_full_identities() {
+        let parent = original();
+        let child = fork(&parent, PAYLOAD.to_vec(), spec("chess", 1), &bob()).unwrap();
+        let current = fork(&child, PAYLOAD.to_vec(), spec("chess", 2), &bob()).unwrap();
+
+        let a = parent.identity();
+        let b = child.identity();
+        assert!(check_manifest(current.manifest()).is_ok());
+        for ancestors in [vec![a.clone(), a.clone()], vec![a.clone(), b, a]] {
+            // Exercise the shared validator directly; no signed test
+            // artifact needs to be produced from an invalid manifest.
+            let mut manifest = current.manifest().clone();
+            manifest.lineage = ancestors;
+            let error = check_manifest(&manifest).unwrap_err();
+            assert_eq!(error.check(), "lineage");
+            assert!(error.to_string().contains("repeats an earlier identity"));
+        }
     }
 
     #[test]

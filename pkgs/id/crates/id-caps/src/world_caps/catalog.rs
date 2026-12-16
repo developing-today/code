@@ -790,6 +790,17 @@ define_provider_registry! {
         default_ceiling: DefaultCeiling::Included,
         class: cap_class::CLASS_DEVICE_SPEAKER,
     },
+    // The presentation surface consumes authorized shell audio frames.
+    // This module is not a new capability-call endpoint or PCM decoder.
+    "AudioOut" => {
+        version: 1,
+        kind: ProviderKind::PlatformModule,
+        argument_schema: ArgumentSchema::NotApplicable,
+        bounds: &[],
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_DEVICE_SPEAKER,
+    },
     "Key" => {
         version: 1,
         kind: ProviderKind::PlatformModule,

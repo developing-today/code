@@ -36,10 +36,12 @@ pub(crate) mod audit;
 mod clock;
 mod coordinator;
 mod core;
+mod fanout;
 mod handle;
 mod handoff_operations;
 pub mod hotness;
 mod http_fetch;
+mod http_request;
 mod journal;
 mod metrics;
 pub mod native_handoff;
@@ -77,12 +79,14 @@ pub use admission_lease::{
 pub use audit::{GrantsState, WorldAuditLog, export_otlp_json, replay_grants};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use coordinator::{
-    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner, ExportReceipt,
-    HandoffCompletion, HandoffStage, ImportReceipt, ObserveOutcome, OwnerAssignment,
-    ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
+    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner,
+    ExportDispatchPermit, ExportReceipt, HandoffCompletion, HandoffStage, ImportReceipt,
+    ObserveOutcome, OwnerAssignment, ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
 };
 pub(crate) use core::AdminHistoryByteLedger;
 pub use core::WorldCore;
+pub(crate) use fanout::LiveEvent;
+pub(crate) use handle::ProjectedLive;
 pub use handle::WorldHandle;
 pub use handoff_operations::{
     ClientRoute, HandoffOperations, HandoffOpsEntry, HandoffOpsSnapshot, OperationKind, OpsError,
@@ -223,13 +227,19 @@ pub struct WorldLimits {
     /// Capabilities the server allows any world to use. Runtime configuration,
     /// not journaled; a world's own ceiling and grants only narrow it.
     pub server_caps: BTreeSet<String>,
-    /// Hosts the `http.fetch` provider may fetch from (#1062): the
-    /// admin allowlist. Runtime configuration, not journaled; empty
-    /// by default, which refuses every fetch. Entries are matched
-    /// exactly against the URL's normalized host — no wildcards, no
-    /// implied subdomains. A bare host admits only the scheme's
-    /// default port; `host:port` admits that port only.
+    /// Hosts the `http.fetch` and `http.request` providers may reach (#1062,
+    /// #21545): the admin allowlist. Runtime configuration, not journaled;
+    /// empty by default, which refuses every request. Entries are matched
+    /// exactly against the URL's normalized host — no wildcards, no implied
+    /// subdomains. A bare host admits only the scheme's default port;
+    /// `host:port` admits that port only.
     pub http_fetch_hosts: BTreeSet<String>,
+    /// Host-only credentials used by `http.request`; names and header
+    /// bindings are runtime configuration and never enter the world journal.
+    pub http_request_bindings: Vec<id_caps::http_request::HostHeaderBinding>,
+    /// Directory of private files named by `http_request_bindings`. The
+    /// secret bytes are read only by the host executor, never by the program.
+    pub http_request_secret_dir: Option<std::path::PathBuf>,
 }
 
 impl Default for WorldLimits {
@@ -248,6 +258,8 @@ impl Default for WorldLimits {
             grant_on_use: false,
             server_caps: crate::world_caps::default_ceiling_names(),
             http_fetch_hosts: BTreeSet::new(),
+            http_request_bindings: Vec::new(),
+            http_request_secret_dir: None,
         }
     }
 }
@@ -302,6 +314,27 @@ pub struct WorldEvent {
     pub participant_id: u64,
     /// Event payload.
     pub kind: WorldEventKind,
+}
+
+/// Stable identity for one browser form submission, pinned to the form
+/// revision that supplied its answers. Replays of the same identity can
+/// return the host's recorded acknowledgement without delivering twice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormSubmissionAttempt {
+    pub id: String,
+    pub revision: u32,
+}
+
+impl FormSubmissionAttempt {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.revision > 0
+            && !self.id.is_empty()
+            && self.id.len() <= 64
+            && self
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    }
 }
 
 /// Outcome of submitting a deferred result to a pending form.
@@ -483,6 +516,11 @@ pub struct BundleProvenance {
     /// The server trust-list decision that admitted this installed bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_trust: Option<TrustDecision>,
+    /// Optional local capability audit evidence bound to this release and
+    /// module. This is persisted with the install event but is not an
+    /// admission decision; consumers must revalidate provenance before use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_audit: Option<serde_json::Value>,
     /// How this install follows later versions.
     #[serde(default)]
     pub policy: InstallPolicy,
@@ -1482,7 +1520,7 @@ pub fn is_capability_denied(error: &anyhow::Error) -> bool {
 }
 
 /// A durable change delivered to replication subscribers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum ReplicationUpdate {
     /// One entry appended and fsynced after the subscriber's snapshot.
     Append {
@@ -1491,8 +1529,12 @@ pub enum ReplicationUpdate {
         /// Exact serialized JSONL entry bytes, including its newline.
         entry: Vec<u8>,
     },
-    /// The journal was compacted or its header version changed.
-    Reset(JournalSnapshot),
+    /// The journal was compacted or its header version changed. The image
+    /// travels as a deferred source (#24004): the actor captures only the
+    /// pinned source in its serial command path, and each subscriber
+    /// materializes the bytes from its own clone of the source, off the
+    /// actor, when it serves the reset.
+    Reset(JournalSnapshotSource),
     /// A reset became necessary but the journal image could not be captured.
     ResetFailed,
 }
@@ -1521,6 +1563,10 @@ pub struct RestoredWorld {
     /// Inputs committed after the install or checkpoint, in order, to replay
     /// through it.
     pub replay: Vec<WorldEvent>,
+    /// Writer-recovery leaves synthesized from open journal presence. The
+    /// durable writer-open path must append these before exposing replication;
+    /// replica restore leaves this empty and preserves journaled presence.
+    pub recovery_events: Vec<WorldEvent>,
     /// Live presence reconstructed from journaled `players` events. Writer
     /// restore clears it after synthesizing the process-restart leaves;
     /// replica restore retains it at the verified cursor.
@@ -2177,6 +2223,14 @@ pub(crate) struct AdminEventHistory {
 /// through the journal/admin path.
 #[must_use]
 pub fn project_event_for(scopes: WorldScopes, event: &WorldEvent) -> Option<WorldEvent> {
+    projected_event(scopes, event).map(std::borrow::Cow::into_owned)
+}
+
+// Unchanged payloads can stay shared. A redaction gets its own storage.
+fn projected_event(
+    scopes: WorldScopes,
+    event: &WorldEvent,
+) -> Option<std::borrow::Cow<'_, WorldEvent>> {
     match &event.kind {
         WorldEventKind::Chat(_) if !scopes.reads_chat() => None,
         WorldEventKind::System { .. } => None,
@@ -2187,9 +2241,9 @@ pub fn project_event_for(scopes: WorldScopes, event: &WorldEvent) -> Option<Worl
             if let WorldEventKind::ProgramInstalled { seed, .. } = &mut shown.kind {
                 *seed = 0;
             }
-            Some(shown)
+            Some(std::borrow::Cow::Owned(shown))
         }
-        _ => Some(event.clone()),
+        _ => Some(std::borrow::Cow::Borrowed(event)),
     }
 }
 

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,7 +92,9 @@ impl Reauthorizer for AllowReauth {
 
 struct FlakyOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -111,7 +113,13 @@ fn world_journal_durable_outbox_recovers_after_restart() {
     let odir = tmp.path().join("outbox");
     let fail = Arc::new(AtomicBool::new(true));
     let cnt = Arc::new(AtomicUsize::new(0));
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(4)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(4)).unwrap(),
+    );
 
     {
         let (mut journal, _) = FileJournal::open(&jpath, "world-dob").unwrap();
@@ -121,10 +129,19 @@ fn world_journal_durable_outbox_recovers_after_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+        p.register_outbox(Arc::new(FlakyOut(
+            HookId::new("o1").unwrap(),
+            fail.clone(),
+            cnt.clone(),
+        )));
         let adm = WorldJournalAdmission::new(p);
-        let out = adm.admit_append(&mut journal, op("wj-dob-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-        assert!(matches!(out, WorldJournalAdmissionOutcome::Committed { .. }));
+        let out = adm
+            .admit_append(&mut journal, op("wj-dob-1"), &env, &ctx("alice", TENANT_A))
+            .unwrap();
+        assert!(matches!(
+            out,
+            WorldJournalAdmissionOutcome::Committed { .. }
+        ));
         assert_eq!(cnt.load(Ordering::SeqCst), 0);
     }
 
@@ -135,7 +152,11 @@ fn world_journal_durable_outbox_recovers_after_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+    p2.register_outbox(Arc::new(FlakyOut(
+        HookId::new("o1").unwrap(),
+        fail.clone(),
+        cnt.clone(),
+    )));
     let remaining = p2.retry_outbox().unwrap();
     assert!(remaining.is_empty());
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
