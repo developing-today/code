@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `9337e606bfe75de666615f8ef73daa40501b81e97eac856a3f93ab12355f0f29` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `586a71802ee23e95a9783ecd3447a05712101da4a36023e20b2159adf6f49fb5` (sorted paths and manifest contents).
 
-Tracked app manifests: **160**.
+Tracked app manifests: **161**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -80,6 +80,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `harbor-auction` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `harbor-hex` | `program/` | roc-world |
 | `hearts` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `holdem` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `honey-run` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `html-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `ice-crown` | `program/` | roc-world, roc-web-wasm, roc-stdio |
