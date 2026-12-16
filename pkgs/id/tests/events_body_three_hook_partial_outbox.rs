@@ -150,7 +150,7 @@ fn partial_outbox_failure_only_retries_failed_hook() {
     let admission = EventsAdmission::new(pipeline);
     let alice = key(11);
     let body_bytes: &[u8] = b"committed-body-1";
-    let ev_env = signed_event(41, 0, None, Some(body_bytes));
+    let ev_env = signed_event(11, 0, None, Some(body_bytes));
     let env = carrier("alice", &alice, &ev_env);
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
