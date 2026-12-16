@@ -1,6 +1,6 @@
 # Research Supplement: Bidirectional Web Equivalents & Asset-Slot Substitution (Track F §4 & §5)
 
-- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md` (§4 *Everyday Utilities Audit & Bidirectional "Website Equivalents"* & §5 *User-Supplied Assets: Tilesets, Sprites & Generalized Blob Substitution*, `IDEA-0450`)
+- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md` (§4 _Everyday Utilities Audit & Bidirectional "Website Equivalents"_ & §5 _User-Supplied Assets: Tilesets, Sprites & Generalized Blob Substitution_, `IDEA-0450`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Cells covered**: `F7` (Progressive-enhanced ID App → Web serving — HTML Living Standard & MDN Progressive Enhancement), `F8` (Content-addressed asset verification — W3C Subresource Integrity), `F9` (Untrusted user-supplied asset confinement — W3C CSP Level 3 & pure handle substitution)
 - **Audit date**: `2026-12-11` (all external primary URLs verified live HTTP 200)
@@ -26,9 +26,9 @@ Following [MDN Progressive Enhancement](https://developer.mozilla.org/en-US/docs
 
 User-supplied assets (custom sprites, SVG tilesets, fonts, audio) are a classic XSS and data-exfiltration vector on web gateways. Combining Track F §5's pure handle substitution with [W3C Content Security Policy (CSP) Level 3](https://www.w3.org/TR/CSP3/):
 
-| Boundary | Enforcement Mechanism | Threat Mitigated |
-|---|---|---|
-| Roc Guest Boundary | Guest receives only opaque `AssetHandle` IDs + validated metadata (width/height/duration); raw bytes never enter Roc linear memory | Parser bugs, memory exhaustion, and nondeterministic decoding inside pure world logic |
+| Boundary            | Enforcement Mechanism                                                                                                                                                                                                            | Threat Mitigated                                                                                             |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Roc Guest Boundary  | Guest receives only opaque `AssetHandle` IDs + validated metadata (width/height/duration); raw bytes never enter Roc linear memory                                                                                               | Parser bugs, memory exhaustion, and nondeterministic decoding inside pure world logic                        |
 | Browser Web Gateway | Strict `CSP Level 3`: `default-src 'none'; img-src 'self' blob:; media-src 'self' blob:; script-src 'none'` on asset origins, plus `Content-Disposition` / `X-Content-Type-Options: nosniff` and sanitized/rasterized SVG policy | Script execution inside uploaded SVGs, MIME-confusion attacks, and unauthorized third-party tracking beacons |
 
 ## 5. Primary Sources (Verified Live 2026-12-11)

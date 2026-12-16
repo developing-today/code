@@ -10,7 +10,7 @@
 Track G §1.2 and §5.1 build ID's `L1`–`L6` purity lattice and content-ID memoization on top of reproducible-build and content-addressed execution literature:
 
 - **Reproducible Builds definition & `SOURCE_DATE_EPOCH`**: Per the [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/) and [`SOURCE_DATE_EPOCH` specification](https://reproducible-builds.org/docs/source-date-epoch/), a build is reproducible only when independent parties recreating it from the same source, pinned environment, and build instructions produce bit-for-bit identical outputs. Unpinned build timestamps, locale/collation order, and host paths are the most common silent spoilers.
-- **Nix purely functional deployment & CA derivations**: Eelco Dolstra's [PhD thesis (*The Purely Functional Software Deployment Model*, 2006)](https://edolstra.github.io/pubs/phd-thesis.pdf) and [Nix RFC 0062 (Content-Addressed Paths)](https://github.com/NixOS/rfcs/blob/master/rfcs/0062-content-addressed-paths.md) distinguish input-addressed outputs (where any upstream comment/timestamp tweak invalidates the entire downstream DAG) from content-addressed outputs, which unlock **early cutoff**: if an upstream phase rebuilds to identical output bytes, all downstream `L1`/`L2` phases keep their cache hits untouched.
+- **Nix purely functional deployment & CA derivations**: Eelco Dolstra's [PhD thesis (_The Purely Functional Software Deployment Model_, 2006)](https://edolstra.github.io/pubs/phd-thesis.pdf) and [Nix RFC 0062 (Content-Addressed Paths)](https://github.com/NixOS/rfcs/blob/master/rfcs/0062-content-addressed-paths.md) distinguish input-addressed outputs (where any upstream comment/timestamp tweak invalidates the entire downstream DAG) from content-addressed outputs, which unlock **early cutoff**: if an upstream phase rebuilds to identical output bytes, all downstream `L1`/`L2` phases keep their cache hits untouched.
 - **Bazel Remote Execution API (REAPI v2)**: Per [`bazelbuild/remote-apis`](https://github.com/bazelbuild/remote-apis), an `ActionCache` maps `Digest(Action)` (command, input root Merkle tree, platform properties, salt, `do_not_cache`) to an `ActionResult` referencing CAS blobs. Track G §1.2 highlights a crucial improvement for ID: REAPI embeds wall-clock `timeout` inside the cache key, whereas ID's deterministic Wasm fuel allows any caller with `caller_fuel_limit >= entry.fuel_spent` to reuse the same memoized result safely.
 
 ## 2. Provenance Attestation (`SLSA v1.0`) for `ID-PCAP-v1`
@@ -21,11 +21,11 @@ Per the [SLSA Provenance v1.0 specification](https://slsa.dev/spec/v1.0/provenan
 2. **`buildDefinition`**: Explicit `buildType`, untrusted `externalParameters` (inputs supplied by a caller or `L6` gatherer), internal `internalParameters`, and pinned `resolvedDependencies` (`dep_closure_cid`, `module_cid`, `compiler_blake3`, `platform_tree_hash`).
 3. **`runDetails.builder`**: Identity of the executing runtime/profile (`runtime_profile.profile_id`, e.g., `id-wasmtime-strict-v1`) and cryptographic signature.
 
-Aligning `ID-PCAP-v1`'s `PhaseRecord` fields with SLSA v1.0's separation of `externalParameters` (untrusted gathered data) from `resolvedDependencies` (certified pure kernels) makes it trivial for offline verifiers to distinguish *"the gatherer fetched untrusted web data"* from *"the `L1`/`L2` compute kernel deterministically produced this exact output from that frozen capture"*.
+Aligning `ID-PCAP-v1`'s `PhaseRecord` fields with SLSA v1.0's separation of `externalParameters` (untrusted gathered data) from `resolvedDependencies` (certified pure kernels) makes it trivial for offline verifiers to distinguish _"the gatherer fetched untrusted web data"_ from _"the `L1`/`L2` compute kernel deterministically produced this exact output from that frozen capture"_.
 
 ## 3. WebAssembly Nondeterminism Traps in Deterministic Replay
 
-Per the [WebAssembly Core Specification — Implementation Limitations & Nondeterminism](https://webassembly.github.io/spec/core/appendix/implementation.html), standard WebAssembly execution is *almost* deterministic, with well-defined exceptions that break bit-identical replay across CPUs (x86_64 vs. ARM64) if left unguarded:
+Per the [WebAssembly Core Specification — Implementation Limitations & Nondeterminism](https://webassembly.github.io/spec/core/appendix/implementation.html), standard WebAssembly execution is _almost_ deterministic, with well-defined exceptions that break bit-identical replay across CPUs (x86_64 vs. ARM64) if left unguarded:
 
 - **IEEE-754 NaN payload bits**: Floating-point operations producing a NaN may return different quiet-NaN bit patterns across hardware architectures unless NaN canonicalization is enabled in the compiler/JIT (e.g., Wasmtime `cranelift_nan_canonicalization(true)`).
 - **Resource exhaustion (`memory.grow` / `table.grow`)**: Host memory limits can cause `memory.grow` to return `-1` on one node and succeed on another unless every purity-certified `L1`/`L2`/`L3` execution pins an explicit deterministic linear-memory ceiling (`max_memory_pages`) inside `runtime_profile`.
@@ -41,7 +41,7 @@ Per the [WebAssembly Core Specification — Implementation Limitations & Nondete
 
 - Reproducible Builds — Definition: <https://reproducible-builds.org/docs/definition/>
 - Reproducible Builds — `SOURCE_DATE_EPOCH` Specification: <https://reproducible-builds.org/docs/source-date-epoch/>
-- Eelco Dolstra (2006), *The Purely Functional Software Deployment Model* (PhD Thesis): <https://edolstra.github.io/pubs/phd-thesis.pdf>
+- Eelco Dolstra (2006), _The Purely Functional Software Deployment Model_ (PhD Thesis): <https://edolstra.github.io/pubs/phd-thesis.pdf>
 - Nix RFC 0062 — Content-Addressed Paths: <https://github.com/NixOS/rfcs/blob/master/rfcs/0062-content-addressed-paths.md>
 - Bazel Remote Execution API (`bazelbuild/remote-apis`): <https://github.com/bazelbuild/remote-apis>
 - SLSA Provenance v1.0 Specification: <https://slsa.dev/spec/v1.0/provenance>
