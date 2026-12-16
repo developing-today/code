@@ -168,7 +168,7 @@ fn retrying_after_reauth_denial_does_not_rerun_already_completed_prepare_hook() 
     let c = ctx("alice");
     let ev_env = signed_event(61, 0, None);
     let env = carrier("alice", &alice, &ev_env);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let shared = SharedEventStore::new(store);
     let items = [BatchAdmissionItem::new(op("op-skip-prep"), &env, &c)];
