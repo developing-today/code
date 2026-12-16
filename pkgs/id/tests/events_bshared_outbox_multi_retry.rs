@@ -139,7 +139,7 @@ fn outbox_hook_converges_after_multiple_retry_attempts() {
     let admission = EventsAdmission::new(pipeline);
     let alice = key(11);
     let c = ctx("alice");
-    let ev_env = signed_event(61, 0, None);
+    let ev_env = signed_event(11, 0, None);
     let env = carrier("alice", &alice, &ev_env);
     let storage = MemStorage::default();
     let store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
