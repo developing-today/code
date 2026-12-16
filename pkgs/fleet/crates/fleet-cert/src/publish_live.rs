@@ -470,12 +470,19 @@ pub fn publish_git(bundle_dir: &Path, cfg: &LiveConfig) -> Result<LivePublishRep
     result
 }
 
-/// Publish to both live backends. The caller receives reports in the
-/// order in which each backend was applied.
+/// Publish both mirrors in source-first order: the Pages repository is
+/// the authoritative publish source and R2 mirrors it. If R2 fails after
+/// Pages succeeds, surface that partial state and its safe retry path.
 pub fn publish_both(bundle_dir: &Path, cfg: &LiveConfig) -> Result<Vec<LivePublishReport>> {
-    let r2 = publish_r2(bundle_dir, cfg)?;
-    let git = publish_git(bundle_dir, cfg)?;
-    Ok(vec![r2, git])
+    let pages = publish_git(bundle_dir, cfg)?;
+    let r2 = publish_r2(bundle_dir, cfg).map_err(|error| {
+        CertError::engine(format!(
+            "Pages source is current ({}), but the R2 mirror may be partial; "
+            "retry `publish apply --to both`: {error}",
+            pages.detail
+        ))
+    })?;
+    Ok(vec![pages, r2])
 }
 
 /// Verify the bundle against the live hosts. Per artifact and host:
