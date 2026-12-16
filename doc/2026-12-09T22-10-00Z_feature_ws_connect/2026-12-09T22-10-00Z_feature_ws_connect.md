@@ -91,3 +91,22 @@ with the same scope, ceiling, class, purity and source.
 
 Sockets live in memory only, so a reopened world starts with none.
 `net.connect` stays staged for slice 3b.
+
+## 2026-12-16T21-00-00Z Progress: slice 3b, the raw socket executor
+
+`net.connect` now runs in `id-worlds/src/world/ws_client.rs`, beside
+the WebSocket executor, and is off the staged list.
+
+- `net.connect` takes `host`, `port` and an optional `protocol`
+  (`tls`, the default, or `tcp`). The allowlist entry must name the
+  port. TLS is checked against the WebPKI roots, as for `wss://`.
+- `net.send` takes `{socket, data}` with base64 bytes, at most 64 KiB
+  decoded. `net.close` takes `{socket}`.
+- Bytes read arrive as `{"cap":"net","socket","type":"data","data"}`
+  events, at most 16 KiB each, and a close the program did not ask for
+  as a `closed` event with a reason, as for WebSockets.
+- Both kinds share socket ids and the eight-socket limit. A `ws.*`
+  call cannot name a raw socket, nor a `net.*` call a WebSocket.
+- Withdrawing one kind's connect grant closes that kind's sockets only.
+- An idle raw socket closes after the WebSocket default of 60 s; the
+  contract has no per-socket idle setting yet.

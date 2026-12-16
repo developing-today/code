@@ -488,6 +488,8 @@ mod tests {
             ("layout.inspect.pages", CLASS_LAYOUT_PAGES),
             ("layout.inspect.background", CLASS_LAYOUT_BACKGROUND),
             ("net.connect", CLASS_NET_OUT),
+            ("net.send", CLASS_NET_OUT),
+            ("net.close", CLASS_NET_OUT),
             ("http.request", CLASS_NET_OUT),
             ("ws.connect", CLASS_NET_OUT),
             ("ws.send", CLASS_NET_OUT),
@@ -524,8 +526,8 @@ mod tests {
             .map(|entry| entry.name)
             .collect();
         assert_eq!(fs_sandbox, ["fs.sandbox.read", "fs.sandbox.write"]);
-        // net.out holds http.fetch, net.connect, http.request and the
-        // three WebSocket providers.
+        // net.out holds http.fetch, http.request and the three raw
+        // socket and three WebSocket providers.
         let net_out: Vec<&str> = CATALOG_ENTRIES
             .iter()
             .filter(|entry| entry.class == CLASS_NET_OUT)
@@ -536,6 +538,8 @@ mod tests {
             [
                 "http.fetch",
                 "net.connect",
+                "net.send",
+                "net.close",
                 "http.request",
                 "ws.connect",
                 "ws.send",
