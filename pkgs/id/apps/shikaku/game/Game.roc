@@ -167,14 +167,14 @@ solved = |m| {
     covered(m) == n * n and List.all(m.rects, |q| rect_ok(m, q))
 }
 
-## Index of the rectangle covering a square, if any.
-owner : Model, U64, U64 -> Result(U64, [None])
+missing : U64
+missing = 999
+
+## Index of the rectangle covering a square, or `missing`.
+owner : Model, U64, U64 -> U64
 owner = |m, r, c| {
     hits = List.keep_if(List.map_with_index(m.rects, |q, k| if holds(q, r, c) { k + 1 } else { 0 }), |k| k != 0)
-    match List.first(hits) {
-        Ok(k) => Ok(k - 1)
-        Err(_) => Err(None)
-    }
+    (List.first(hits) ?? (missing + 1)) - 1
 }
 
 clue_count : Model -> U64
@@ -222,12 +222,12 @@ erase = |m| {
     if m.marking {
         { ..pressed, marking: Bool.False }
     } else {
-        match owner(m, m.cy, m.cx) {
-            Ok(k) => {
-                kept = List.keep_if(List.map_with_index(m.rects, |q, j| { q, j }), |e| e.j != k)
-                { ..pressed, rects: List.map(kept, |e| e.q) }
-            }
-            Err(_) => m
+        k = owner(m, m.cy, m.cx)
+        if k == missing {
+            m
+        } else {
+            kept = List.keep_if(List.map_with_index(m.rects, |q, j| { q, j }), |e| e.j != k)
+            { ..pressed, rects: List.map(kept, |e| e.q) }
         }
     }
 }
@@ -265,12 +265,12 @@ glyph = |m, r, c| {
     } else if m.marking and m.ar == r and m.ac == c {
         "+"
     } else {
-        match owner(m, r, c) {
-            Ok(k) => {
-                q = List.get(m.rects, k) ?? { r0: 0, c0: 0, r1: 0, c1: 0 }
-                if rect_ok(m, q) { as_text([List.get(letters, k % 26) ?? 97]) } else { "#" }
-            }
-            Err(_) => "."
+        k = owner(m, r, c)
+        if k == missing {
+            "."
+        } else {
+            q = List.get(m.rects, k) ?? { r0: 0, c0: 0, r1: 0, c1: 0 }
+            if rect_ok(m, q) { as_text([List.get(letters, k % 26) ?? 97]) } else { "#" }
         }
     }
 }
