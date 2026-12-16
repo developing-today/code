@@ -169,6 +169,13 @@ describe("resize clamps", () => {
 // ── Committed attrs on mouse-up ────────────────────────────────────
 
 describe("image alt-text editor accessibility", () => {
+  it("preserves empty alt for a decorative image from the first render", () => {
+    const { view } = createViewWithImage();
+    const image = richSchema.nodes.image.create({ src: "/api/images/abc123", alt: "" });
+    const { img } = createNodeView(view, image);
+    expect(img.getAttribute("alt")).toBe("");
+  });
+
   it.each(["Enter", " "])("opens the alt-text editor with %s", (key) => {
     const { nv } = setup();
     expect(nv.dom.getAttribute("role")).toBe("button");
