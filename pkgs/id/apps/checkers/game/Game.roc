@@ -740,7 +740,11 @@ complete_turn = |model| {
 }
 
 complete_turn_coord : Model -> Model
-complete_turn_coord = |model| {
+# Presence-aware games use the same AI as the cursor. A host without
+# presence can still send alternating coordinates for two distinct pids.
+complete_turn_coord = |model| if !List.is_empty(model.roster) {
+    complete_turn(model)
+} else {
     mover = model.turn
     passed = { ..model, turn: other_side(mover), note: "" }
     if side_beaten(passed.board, passed.turn) {
@@ -998,9 +1002,22 @@ result_summary = |model|
         "Checkers in progress (${model.plies.to_str()} plies, ${model.turn} to move)"
     }
 
+# Board indexes a touch host may highlight. Start squares can repeat for
+# pieces with several legal moves. After selection show only next landings.
+tap_choices : Model -> List(U64)
+tap_choices = |model|
+    if model.phase != "playing" {
+        []
+    } else if model.selected == 1 {
+        List.map(current_options(model), first_landing)
+    } else {
+        List.map(legal_moves(model.board, model.turn), |m| m.from)
+    }
+
 records : Model -> Str
 records = |model| encode_or_crash(
     RocJson.Object([
+        { key: "choices", value: RocJson.Array(List.map(tap_choices(model), |i| RocJson.Number(i.to_str()))) },
         { key: "red", value: RocJson.Number(count_side(model.board, "red").to_str()) },
         { key: "black", value: RocJson.Number(count_side(model.board, "black").to_str()) },
         { key: "phase", value: RocJson.String(model.phase) },
@@ -1443,3 +1460,14 @@ expect Str.contains(records(both_seated), "\"board\":\"${start_board}\"")
 expect restore(snapshot(black_moved)) == { ..black_moved, roster: [] }
 expect restore(snapshot({ ..both_seated, red: { pid: 7, name: "a\"b" } })).red == { pid: 7, name: "ab" }
 
+# Oracle: legal opening squares from the known positions above.
+expect tap_choices(picked) == [33]
+
+expect {
+    typed = update(red_seated, 7, "a3b4")
+    typed.plies == 2 and typed.turn == "red" and typed.black.pid == 0
+}
+expect {
+    typed = update(both_seated, 7, "a3b4")
+    typed.plies == 1 and typed.turn == "black" and typed.black.pid == 9
+}
