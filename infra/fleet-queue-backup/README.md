@@ -2,14 +2,15 @@
 
 The backup leg of the fleet-queue store, built for issue #8584
 (slice 6 of the fleet unification design, #8575): a scheduled export
-of the fleet-queue Turso database into a Cloudflare D1 database —
-same SQLite family, restorable — with a drilled restore path back
-into Turso. The D1 copy also serves as the analytics copy.
+of the live fleet-queue D1 database into a separate Cloudflare D1
+backup database — same SQLite family, restorable — with a drilled
+restore path. The backup D1 copy also serves as the analytics copy.
 
-**Name contract:** the live queue database is `fleet-queue` (Turso
-today; D1 after CF-2's verified cutover). The separate backup D1
-database is `fleet-queue-backup`; it remains the backup copy after
-that cutover.
+**Name contract:** the live queue database is D1 `fleet-queue`. The
+separate backup D1 database is `fleet-queue-backup`; it is a copy,
+not the live queue plane. The former live Turso `fleet-queue` database
+is retained only for the documented rollback window and is not the
+active backup source.
 
 Per #8575's wipe test, the queue database holds coordination only —
 claims, leases, heartbeats — so this backup is a convenience and an
@@ -29,14 +30,13 @@ decisions.
   counts against the counts the export recorded in the copy's
   `_fleet_queue_backup_meta` table.
 - `bin/fq_common.py` — the shared clients and the dump builder.
-- `bin/export_d1_to_d1.py` — the CF-3 leg (#14943): a full logical
-  export of the live D1 `fleet-queue` plane into the backup D1
-  `fleet-queue-backup`, through `fq_common.D1SourceClient` (the D1
+- `bin/export_d1_to_d1.py` — the active CF-3 leg (#14943): a full
+  logical export of the live D1 `fleet-queue` plane into the backup
+  D1 `fleet-queue-backup`, through `fq_common.D1SourceClient` (the D1
   query API presented in the dump builder's client shape), with the
   same read-back count verification. It refuses to run when source
-  and target names coincide. This leg succeeds the Turso -> D1 leg
-  as the daily export once CF-2's cutover is verified (activation in
-  `docs/RUNBOOK.md`).
+  and target names coincide. This is the daily export; the former
+  Turso -> D1 leg remains only for a deliberate rollback to Turso.
 - `bin/restore_drill_d1.py` — the CF-3 restore drill: rebuilds the
   backup D1 copy into a scratch D1 database and verifies its counts
   and table set against the export record in the backup's meta
@@ -50,14 +50,15 @@ decisions.
 - `bin/restore_drill_d1_home.py` — the class-D acceptance drill:
   rebuilds the D1 database from its Turso home into a local SQLite
   file and verifies counts against the home's import record.
-- `systemd/` — a daily user timer (`fleet-queue-backup-export.timer`,
-  02:15 + up to 30 min randomized delay) and a weekly one
-  (`fleet-queue-backup-d1-home.timer`, Sundays 03:40) whose wrappers
-  fetch the credentials from Bitwarden by name at runtime. The CF-3
-  successor pair (`fleet-queue-backup-export-d1.service/.timer`,
-  wrapper `run-export-d1.sh`, same 02:15 slot) is installed by
-  `install-units.sh` but not enabled until CF-3 activation. Both
-  services first run `systemd/update-checkout.sh` as ExecStartPre,
+- `systemd/` — the active daily user timer
+  (`fleet-queue-backup-export-d1.timer`, 02:15 + up to 30 min
+  randomized delay) exports live D1 `fleet-queue` to D1
+  `fleet-queue-backup`; the weekly
+  (`fleet-queue-backup-d1-home.timer`, Sundays 03:40) copies that
+  backup to its Turso backup home. The former daily
+  `fleet-queue-backup-export.timer` is retired and disabled. Wrappers
+  fetch credentials from Bitwarden by name at runtime. Both daily
+  export services first run `systemd/update-checkout.sh` as ExecStartPre,
   which brings the service-owned checkout they were installed from
   to origin/main (refusing a dirty tree; warning and continuing on a
   fetch failure), so the units follow main and never depend on a
@@ -78,8 +79,9 @@ decisions.
 ## Credentials
 
 Environment only, fetched by name, never written down:
-`turso.fleet-queue-rw-token` (export source) and
-`cloudflare.api-token-account-wide` (D1). The restore drill takes a
+`cloudflare.api-token-account-wide` (active D1 export source and target).
+The retired Turso export path uses `turso.fleet-queue-rw-token` only for
+an intentional rollback. The restore drill takes a
 token for its scratch target via `TURSO_TARGET_TOKEN` — never the
 production queue token. The class-D leg takes the home's token via
 `TURSO_HOME_TOKEN` (`turso.d1-backup-fleet-queue-backup-rw-token`,
@@ -87,11 +89,12 @@ minted when the home is provisioned; see the runbook).
 
 ## Status against #8584
 
-This directory covers the Turso -> D1 leg. The repo legs live in
-`infra/github-backup` (R2 bundles, plain org mirrors and their
-schedules). Still outstanding for #8584: the Cloudflare rehost leg
-and the unified five-copy freshness/lag readout with automatic issue
-filing; both are recorded on the issue.
+This directory covers the live D1 -> D1 backup leg and the retired
+Turso -> D1 rollback path. The repo legs live in `infra/github-backup`
+(R2 bundles, plain org mirrors and their schedules). Still outstanding
+for #8584: the Cloudflare rehost leg and the unified five-copy
+freshness/lag readout with automatic issue filing; both are recorded
+on the issue.
 
 ## Status against #13458 (mesh class D)
 
