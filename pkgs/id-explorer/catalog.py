@@ -37,7 +37,11 @@ for path in sorted(manifests, key=lambda p: p.parent.name):
     )
     if not target.is_file():
         p = manifest.get("platforms", {})
-        if service or "web" in manifest.get("interfaces", {}) or "roc-web-wasm" in p.get("supported", []):
+        if (
+            service
+            or "web" in manifest.get("interfaces", {})
+            or "roc-web-wasm" in p.get("supported", [])
+        ):
             raise ValueError(
                 f"missing browser target for {key}: it declares a browser route or roc-web-wasm, "
                 f"so add {target.relative_to(root.parent)} or drop that declaration"
