@@ -231,6 +231,7 @@ points = |m| {
 
 ## ---- building ------------------------------------------------------------------
 
+## Every X goes on the tape, refused or not, so a replay shows the same notice.
 build : Model -> Model
 build = |m| {
     c = m.cursor
@@ -246,7 +247,7 @@ build = |m| {
             { ..m, notice: "Level ${(t.level + 1).to_str()} needs ${price.to_str()} gold." }
         } else {
             towers = List.set(m.towers, slot, { cell: c, level: t.level + 1 }) ?? m.towers
-            { ..m, towers, gold: m.gold - price, notice: "Tower raised to level ${(t.level + 1).to_str()}.", path: "${m.path}x" }
+            { ..m, towers, gold: m.gold - price, notice: "Tower raised to level ${(t.level + 1).to_str()}." }
         }
     } else if m.gold < tower_cost {
         { ..m, notice: "A tower costs 10 gold." }
@@ -259,7 +260,7 @@ build = |m| {
             { ..m, notice: "That would block the route." }
         } else {
             towers = List.append(m.towers, { cell: c, level: 1 })
-            { ..m, towers, dist, gold: m.gold - tower_cost, notice: "Tower built.", path: "${m.path}x" }
+            { ..m, towers, dist, gold: m.gold - tower_cost, notice: "Tower built." }
         }
     }
 }
@@ -360,7 +361,7 @@ update = |m, _pid, key|
     else if RocCap.is_beat(key) { if m.running { capped(tick(m)) } else { m } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(steer(m, key)) }
-    else if key == "x" { capped(build(m)) }
+    else if key == "x" { capped(build({ ..m, path: "${m.path}x" })) }
     else if key == "f" { capped(launch(m)) }
     else { m }
 
@@ -469,11 +470,11 @@ expect {
 expect play(init(0), "....").beat == 0 and play(init(0), "....").path == "" and play(init(0), "f..").beat == 2
 expect {
     poor = play(init(0), "xdxdxdx")
-    poor.gold == 0 and List.len(poor.towers) == 3 and poor.path == "xdxdxd" and poor.notice == "A tower costs 10 gold."
+    poor.gold == 0 and List.len(poor.towers) == 3 and poor.path == "xdxdxdx" and poor.notice == "A tower costs 10 gold." and restore(snapshot(poor)) == poor
 }
 expect {
     walled = play(init(0), "aaaaasxsdxasx")
-    List.len(walled.towers) == 2 and walled.gold == 10 and walled.path == "aaaaasxsdxas" and walled.notice == "That would block the route." and distance(walled.dist, entry_cell) == 12
+    List.len(walled.towers) == 2 and walled.gold == 10 and walled.path == "aaaaasxsdxasx" and walled.notice == "That would block the route." and distance(walled.dist, entry_cell) == 12
 }
 expect play(init(0), "aaaaaaaaaaaaaaa").cursor == 11 and play(init(0), "wwwww").cursor == 5 and play(init(0), "aaaaassx").notice == "Gates and rocks can't hold a tower."
 expect {
