@@ -695,6 +695,30 @@
       "notes": "Inline Roc expects name the simultaneous-input oracle, straight drafting, turn boost overtake, finish tie/reset, replay and bounded snapshot behavior. The game job also builds program, web and stdio hosts."
     },
     {
+      "id": "id.roc.atc-sequencing",
+      "paths": [
+        "pkgs/id/apps/atc-sequencing/app.toml",
+        "pkgs/id/apps/atc-sequencing/game/Game.roc",
+        "pkgs/id/apps/atc-sequencing/game/main.roc",
+        "pkgs/id/apps/atc-sequencing/program/main.roc",
+        "pkgs/id/apps/atc-sequencing/program/build.sh",
+        "pkgs/id/apps/atc-sequencing/web/main.roc",
+        "pkgs/id/apps/atc-sequencing/web/build.sh",
+        "pkgs/id/apps/atc-sequencing/stdio/main.roc",
+        "pkgs/id/apps/atc-sequencing/stdio/build.sh"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "game / Tower Control game tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25998],
+      "notes": "Inline Roc expects cover seeded fuel deadlines, arrivals, runway separation, deterministic replay, and snapshot restore with identical continuation. The game job also builds program, web and stdio hosts."
+    },
+    {
       "id": "id.roc.examples",
       "paths": [
         "pkgs/id/examples/lounge/**",
