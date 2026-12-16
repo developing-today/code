@@ -166,6 +166,47 @@ test('appendLine writes the whole line in one append', () => {
   assert.deepEqual(readLines(target), ['{"a":1}', '{"b":2}']);
 });
 
+test('appendLine retries short byte writes until the complete UTF-8 record is stored', () => {
+  const target = tmpTarget();
+  const record = '{"note":"café"}';
+  let calls = 0;
+  const writeSync = (fd, buffer, offset, length, position) => {
+    calls += 1;
+    return fs.writeSync(fd, buffer, offset, Math.min(length, 3), position);
+  };
+
+  appendLine(target, record, { writeSync });
+
+  assert.ok(calls > 1, 'the injected writer returned fewer bytes than requested');
+  assert.equal(fs.readFileSync(target, 'utf8'), `${record}\n`);
+  assert.deepEqual(JSON.parse(readLines(target)[0]), { note: 'café' });
+});
+
+test('appendLine throws when a write makes no progress and record() does not report success', () => {
+  const directTarget = tmpTarget();
+  let calls = 0;
+  const permanentlyBlocked = () => {
+    calls += 1;
+    return 0;
+  };
+
+  assert.throws(
+    () => appendLine(directTarget, '{"a":1}', { writeSync: permanentlyBlocked }),
+    /write made no progress/
+  );
+  assert.equal(calls, 1);
+  assert.equal(fs.readFileSync(directTarget, 'utf8'), '');
+
+  const recordTarget = tmpTarget();
+  const outcome = record('{"kind":"x"}', {
+    target: recordTarget,
+    env: {},
+    writeSync: () => 0
+  });
+  assert.equal(outcome, 'noop');
+  assert.equal(fs.readFileSync(recordTarget, 'utf8'), '');
+});
+
 test('CLI: argument, stdin, quarantine and unwritable all exit 0', () => {
   const target = tmpTarget();
   const env = { ...process.env, AI_RECORDINGS_FILE: target };
