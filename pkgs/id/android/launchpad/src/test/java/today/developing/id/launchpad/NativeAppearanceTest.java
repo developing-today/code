@@ -2,6 +2,7 @@ package today.developing.id.launchpad;
 
 import android.content.res.Configuration;
 import android.view.WindowInsetsController;
+import org.json.JSONObject;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -11,9 +12,11 @@ public final class NativeAppearanceTest {
     private static final int DARK_ICONS = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
             | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
 
-    private static void assertAppearance(String theme, int nightMode, int background, int icons) {
-        AppearanceChoice choice = AppearanceChoice.decode("{\"theme\":\"" + theme + "\"}");
-        assertNotNull(choice);
+    private static void assertAppearance(String theme, int nightMode, int background, int icons)
+            throws Exception {
+        JSONObject values = new JSONObject(AppearanceChoice.DEFAULT.encode()).put("theme", theme);
+        AppearanceChoice choice = AppearanceChoice.decode(values.toString());
+        assertNotNull(theme, choice);
         AppearanceChoice.Palette result = NativeAppearance.resolvePalette(
                 choice, Configuration.UI_MODE_TYPE_CAR | nightMode);
         String example = theme + " / " + nightMode;
@@ -21,7 +24,7 @@ public final class NativeAppearanceTest {
         assertEquals(example + " system bar icons", icons, NativeAppearance.systemBarAppearance(result));
     }
 
-    @Test public void explicitAndSystemThemesResolveBarColorsAndIcons() {
+    @Test public void explicitAndSystemThemesResolveBarColorsAndIcons() throws Exception {
         int day = Configuration.UI_MODE_NIGHT_NO;
         int night = Configuration.UI_MODE_NIGHT_YES;
         assertAppearance("paper", day, 0xfff6f0df, DARK_ICONS);
