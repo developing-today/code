@@ -2133,6 +2133,36 @@ fn check_contract(text: &str) -> Result<String> {
     )
 }
 
+/// Resolve a file named by a suite manifest without allowing it to escape the
+/// manifest directory. Component checks reject rooted and parent paths before
+/// canonical containment catches symlink escapes.
+fn resolve_suite_reference(base: &std::path::Path, relative: &str) -> std::io::Result<PathBuf> {
+    use std::path::{Component, Path};
+
+    let path = Path::new(relative);
+    let mut components = path.components();
+    if relative.is_empty()
+        || !matches!(components.next(), Some(Component::Normal(_)))
+        || components
+            .any(|component| matches!(component, Component::RootDir | Component::ParentDir))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("suite path {relative:?} must be relative and contain no parent components"),
+        ));
+    }
+
+    let root = base.canonicalize()?;
+    let resolved = root.join(path).canonicalize()?;
+    if resolved.strip_prefix(&root).is_err() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("suite path {relative:?} resolves outside the manifest directory"),
+        ));
+    }
+    Ok(resolved)
+}
+
 /// Run a conformance-suite manifest: every shell's capability
 /// statement validated, every recorded session checked, in one
 /// pass. Returns the per-shell report.
@@ -2163,12 +2193,17 @@ fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String>
             "legacy",
         )
     };
-    let base = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let base = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
     let workflow_evidence_report = if profile == "strict-public/v1" {
         let relative = manifest_value["workflow_evidence"]
             .as_str()
             .context("strict public suite has no workflow_evidence path")?;
-        let evidence_bytes = std::fs::read(base.join(relative))
+        let evidence_path = resolve_suite_reference(base, relative)
+            .with_context(|| format!("resolve workflow evidence {relative}"))?;
+        let evidence_bytes = std::fs::read(&evidence_path)
             .with_context(|| format!("read workflow evidence {relative}"))?;
         let evidence_text = std::str::from_utf8(&evidence_bytes)
             .with_context(|| format!("workflow evidence {relative} is not UTF-8"))?;
@@ -2191,12 +2226,18 @@ fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String>
         .shells
         .iter()
         .map(|shell| {
-            shell.session.as_ref().map(|relative| {
-                let full = base.join(relative);
-                std::fs::read(&full).map_err(|error| format!("read {}: {error}", full.display()))
-            })
+            shell
+                .session
+                .as_ref()
+                .map(|relative| {
+                    let full = resolve_suite_reference(base, relative)
+                        .with_context(|| format!("resolve suite session {relative}"))?;
+                    Ok(std::fs::read(&full)
+                        .map_err(|error| format!("read {}: {error}", full.display())))
+                })
+                .transpose()
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let transcript_texts: Vec<Option<Result<String, String>>> = loaded
         .iter()
         .map(|loaded| {
@@ -3960,20 +4001,35 @@ mod tests {
             })
         };
         let run = |workflow_evidence: &str, session: &str| {
-            std::fs::write(&manifest, make_manifest(workflow_evidence, session).to_string())
-                .unwrap();
+            std::fs::write(
+                &manifest,
+                make_manifest(workflow_evidence, session).to_string(),
+            )
+            .unwrap();
             check_suite_file(&manifest, true)
         };
 
         // Oracle: any file read by a manifest must canonicalize beneath its own directory.
         assert!(run("workflow-evidence.json", "session.jsonl").is_ok());
-        assert!(run(
-            outside.path().join("workflow-evidence.json").to_str().unwrap(),
-            "session.jsonl",
-        )
-        .is_err());
+        assert!(
+            run(
+                outside
+                    .path()
+                    .join("workflow-evidence.json")
+                    .to_str()
+                    .unwrap(),
+                "session.jsonl",
+            )
+            .is_err()
+        );
         assert!(run(&relative_outside_evidence, "session.jsonl").is_err());
-        assert!(run("workflow-evidence.json", outside.path().join("session.jsonl").to_str().unwrap()).is_err());
+        assert!(
+            run(
+                "workflow-evidence.json",
+                outside.path().join("session.jsonl").to_str().unwrap()
+            )
+            .is_err()
+        );
         assert!(run("workflow-evidence.json", &relative_outside_session).is_err());
     }
 
