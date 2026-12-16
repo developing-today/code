@@ -120,11 +120,29 @@ ROC=/path/to/roc ZIG=zig ./build.sh
 
 ## Run
 
+The usual local launcher is `id serve`. The simple raw-Wasm command below is
+for local play; invitation sharing requires a signed app release to be active
+in the named world. The share command fails closed if the host cannot verify
+that release.
+
 ```sh
-id serve --world --world-admin-token "$WORLD_ADMIN" --world-module program/chess.wasm
-id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
-id world join HOST_NODE --capability TOKEN       # then: arrows/WASD, Enter to select and move
+id serve --world --world-name chess --world-admin-token "$WORLD_ADMIN" --world-module program/chess.wasm
 ```
+
+From the host's normal CLI, mint an invitation for that exact named world.
+The command prints pasteable text and writes an equivalent QR SVG to the
+user-selected path. A second client joins with only the invitation and can
+write a private receipt after receiving the first snapshot:
+
+```sh
+id world invite "$HOST_NODE" --world chess --admin-token "$WORLD_ADMIN" \
+  --name Ada --share --qr-svg ./chess-invitation.svg
+id world join --invitation '<paste the invitation text>' --receipt ./join-receipt.json
+# then: arrows/WASD, Enter to select and move
+```
+
+The create-only receipt records the world, publisher, signed release and join
+command. It omits the bearer invitation and uses mode `0600` on Unix.
 
 ## Standalone browser WASM (`roc-web-wasm`)
 

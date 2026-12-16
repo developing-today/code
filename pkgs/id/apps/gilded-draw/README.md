@@ -1,0 +1,21 @@
+# Gilded Draw
+
+Try to finish five hands above five play chips. X deals five cards for one chip. A and D move the cursor. Z toggles a hold on the selected card. X replaces all unheld cards once, left to right, and settles the hand. You may keep all five or discard all five. A fresh 52-card deck supplies each hand.
+
+T means ten. C, D, H and S mean clubs, diamonds, hearts and spades. An ace may be high or low in a straight. A pair of tens or lower returns nothing. The highest qualifying hand pays once.
+
+| Hand | Chips returned, including the stake |
+| --- | --- |
+| Jacks or better | 1 |
+| Two pair | 2 |
+| Three of a kind | 3 |
+| Straight | 4 |
+| Flush | 6 |
+| Full house | 9 |
+| Four of a kind | 25 |
+| Straight flush | 50 |
+| Royal flush | 250 |
+
+Seed zero route `xdzaazxxxxxxxxzdzdzx` keeps two aces on the first deal, redraws everything on the next three and keeps three tens on the last. It ends with seven chips.
+
+All chips are fictional, local to the run and have no monetary value. There are no purchases or external services. The seeded sequence is reproducible. Use `reset` to replay it.
