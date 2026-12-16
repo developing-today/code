@@ -453,8 +453,8 @@ when_first = |sorted, free| match List.first(sorted) {
         skip = when_first(List.drop_first(sorted, 1), free)
         cost = if holds(free, c) { 0 } else { value(c) }
         base = { dead: skip.dead + cost, melds: skip.melds, loose: List.prepend(skip.loose, c) }
-        options = List.keep_if(candidates(sorted), |m| holds(m, c))
-        List.fold(options, base, |acc, m| {
+        holding = List.keep_if(candidates(sorted), |m| holds(m, c))
+        List.fold(holding, base, |acc, m| {
             sub = when_first(List.keep_if(sorted, |x| !holds(m, x)), free)
             if sub.dead < acc.dead { { dead: sub.dead, melds: List.prepend(sub.melds, m), loose: sub.loose } } else { acc }
         })
@@ -815,7 +815,7 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
 put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
+put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
