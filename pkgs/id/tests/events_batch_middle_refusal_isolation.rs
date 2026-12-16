@@ -4,22 +4,17 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc};
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
-use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
-};
+use id::admission::{AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer};
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore, Ingest};
+use id::event_store::{EventStore};
 use id::events_admission::{
     BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
 };
@@ -126,7 +121,7 @@ fn middle_item_gate_refusal_does_not_block_valid_siblings() {
         BatchAdmissionItem::new(op("op-bad-2"), &e2, &c),
         BatchAdmissionItem::new(op("op-ok-3"), &e3, &c),
     ];
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let outcomes = admission.admit_batch(&mut store, &items, 1_000);
     assert_eq!(outcomes.len(), 3);
