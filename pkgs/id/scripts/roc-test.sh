@@ -63,6 +63,8 @@ for app in bill-split drive-time floor-pack focus-blocks paint-plan power-cost p
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
+echo "=== word-search seeded state and adapter contract (#26190) ==="
+roc test apps/word-search/program/main.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
 if command -v cargo >/dev/null 2>&1; then
   bash examples/roc-import-policy/roc-import-policy-test.sh
