@@ -137,6 +137,8 @@ echo "=== Nurikabe generation, marks, win check and snapshots (#26168) ==="
 roc test apps/nurikabe/game/main.roc
 echo "=== Akari Light Up generation, unique answers, lighting and snapshots (#26224) ==="
 roc test apps/akari-lightup/game/main.roc
+echo "=== Killer Sudoku generation, unique answers, cages and snapshots (#26165) ==="
+roc test apps/killer-sudoku/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
