@@ -316,6 +316,13 @@ pub(crate) enum ClientFrame {
         #[serde(default)]
         device_input: Option<serde_json::Value>,
     },
+    /// Store a bounded content-addressed blob in the joined world. The
+    /// session's join capability authorizes the existing `blob.put` effect;
+    /// the host recomputes `hash` before writing the journal.
+    BlobPut {
+        hash: String,
+        data_base64: String,
+    },
     Info {
         capability: String,
     },
@@ -959,6 +966,12 @@ pub(crate) enum ServerFrame<'a> {
         name: String,
         size: u64,
         text: String,
+    },
+    /// A world-local blob was stored; the host-derived address is safe to
+    /// use with this world's existing `blob.get` capability.
+    BlobStored {
+        hash: String,
+        size: usize,
     },
     ModuleBegin {
         module_hash: String,

@@ -68,6 +68,44 @@ class Provenance(unittest.TestCase):
                 tool.check(self.compiler, PIN, self.bundle)
             run.assert_not_called()
 
+    def test_duplicate_top_level_or_nested_keys_are_rejected(self):
+        with self.mock() as run:
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            path = self.bundle / tool.RECEIPT
+            raw = path.read_text()
+            for fragment in ('"schema": 1', '"version": "pinned"', '"name": "module.wasm"'):
+                with self.subTest(fragment=fragment):
+                    run.reset_mock()
+                    self.assertIn(fragment, raw)
+                    path.write_text(raw.replace(fragment, f"{fragment}, {fragment}"))
+                    with self.assertRaisesRegex(ValueError, "duplicate field"):
+                        tool.check(self.compiler, PIN, self.bundle)
+                    run.assert_not_called()
+
+    def test_unknown_fields_and_noncanonical_labels_are_rejected_early(self):
+        with self.mock() as run:
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            path = self.bundle / tool.RECEIPT
+            raw = path.read_text()
+            cases = [
+                (None, "timestamp", 1, "unexpected fields"),
+                ("compiler", "version", ["pinned"], "invalid compiler version"),
+                ("compiler", "version", " pinned ", "invalid compiler version"),
+                ("compiler", "version", "different", "version in receipt differs from pin"),
+                ("artifact", "name", "../module.wasm", "invalid Wasm artifact name"),
+                ("artifact", "name", True, "invalid Wasm artifact name"),
+            ]
+            for section, field, value, message in cases:
+                with self.subTest(section=section, field=field, value=value):
+                    run.reset_mock()
+                    data = json.loads(raw)
+                    piece = data if section is None else data[section]
+                    piece[field] = value
+                    path.write_text(json.dumps(data))
+                    with self.assertRaisesRegex(ValueError, message):
+                        tool.check(self.compiler, PIN, self.bundle)
+                    run.assert_not_called()
+
     def test_failed_build_cleans_output_and_cannot_reuse_existing_dir(self):
         with patch("roc_wasm_provenance.subprocess.run", side_effect=[
             subprocess.CompletedProcess([], 0, f"Roc compiler version {PIN}\n", ""),

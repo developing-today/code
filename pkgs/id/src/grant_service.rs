@@ -559,8 +559,9 @@ pub enum RegistrationOutcome {
     /// grant is in PendingHold (§2.3, §1.1).
     PendingHold(GrantRecord),
     /// The key produces no grant: already granted, or revoked by
-    /// its publisher before any grant (§2.2, §2.3 step 3). The
-    /// existing grant is untouched.
+    /// its publisher before any grant (§2.2, §2.3 step 3), or the
+    /// presentation carried no fingerprint. The existing grant is
+    /// untouched.
     Rejected {
         rejection: RegisterRejection,
         /// Abuse case 3 flag: re-presentation of a refunded or
