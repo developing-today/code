@@ -65,11 +65,12 @@ pub fn project(session: &Session) -> Panels {
     }
 }
 
-/// Replace every control character with U+FFFD so a line carries no
-/// terminal escape and no line break.
+/// Replace terminal control characters with U+FFFD and omit explicit
+/// directional formatting controls. Ordinary RTL script is preserved.
 #[must_use]
 pub fn escape_free(text: &str) -> String {
     text.chars()
+        .filter(|c| !matches!(*c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
         .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
         .collect()
 }
