@@ -111,7 +111,7 @@ usable = |model| model.battery * model.efficiency * model.depth
 per_load : Model, U64, U64 -> U64
 per_load = |model, load, scale| {
     num = usable(model) * scale * 1000
-    den = 100000000 * load
+    den = 10000000 * load
     (2 * num + den) / (2 * den)
 }
 

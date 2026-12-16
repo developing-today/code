@@ -13,7 +13,7 @@ const fixed = (n, places) => {
 // Watt-hours times efficiency times depth, over the load, rounded half up.
 const runtime = (wh, eff, dod, load, scale) => {
   const num = wh * eff * dod * scale * 1000n;
-  const den = 100000000n * load; // load in thousandths of a watt
+  const den = 10000000n * load; // load in thousandths of a watt
   return (2n * num + den) / (2n * den);
 };
 const duration = m => {
