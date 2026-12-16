@@ -258,9 +258,9 @@ short of re-deciding pass internals.
 - **Behaviour changes:** none from this record; it is documentation.
 - **Compatibility:** new work in pass 4 or 6 cites this record for the
   cross-pass rules and its own pass record for details.
-- **New failure modes:** a builder reading only this record may assume a slice
-  exists when it does not — the status table and D10's "not built yet" are the
-  guard.
+- **New failure modes:** a builder reading only this record may assume a
+  transport or graph-publication slice exists when it does not — the status
+  table and D10's explicit transport boundary are the guard.
 - **Monitoring:** the umbrella stays open until #10393, #10395 and #10405 close
   or are dispositioned; their own acceptance checks are the signal.
 
