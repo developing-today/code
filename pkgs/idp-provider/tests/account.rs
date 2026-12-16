@@ -921,6 +921,8 @@ async fn account_page_exposes_session_scoped_link_history_client() {
     assert!(html.contains("fetch('/account/links'"));
     assert!(html.contains("cache: 'no-store'"));
     assert!(html.contains("cell.textContent = value == null"));
+    assert!(html.contains("<form method=\"post\" action=\"/account/doors/google/start\">"));
+    assert!(html.contains("<button type=\"submit\">Link Google</button>"));
     assert!(!html.contains("innerHTML"));
 }
 
