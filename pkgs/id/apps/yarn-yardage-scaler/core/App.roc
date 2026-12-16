@@ -285,6 +285,14 @@ expect {
     }
 }
 
+## The app presentation matches the same hand-calculated worked example.
+expect lines(example(init(0))) == [
+    "Buy 7 skeins",
+    "Purchased yardage: 1050 m",
+    "Total project weight: 350 g",
+    "Gauge risk: DK substituted for Worsted; swatch before using.",
+]
+
 ## Zero or malformed measurements return an error and preserve the accepted state.
 expect {
     good = update(init(0), 1, "scale 1000 worsted dk 150 50")
