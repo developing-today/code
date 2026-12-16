@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/schemaval"
@@ -171,7 +172,7 @@ func requiredProps(raw json.RawMessage) map[string]bool {
 				}
 			}
 		}
-		if ref, ok := schema["$ref"].(string); ok && (ref == "#" || strings.HasPrefix(ref, "#/")) && !visitedRefs[ref] {
+		if ref, ok := schema["$ref"].(string); ok && strings.HasPrefix(ref, "#") && !visitedRefs[ref] {
 			visitedRefs[ref] = true
 			fragment, err := url.PathUnescape(strings.TrimPrefix(ref, "#"))
 			var target any = root
@@ -180,9 +181,15 @@ func requiredProps(raw json.RawMessage) map[string]bool {
 			} else if fragment != "" {
 				for _, part := range strings.Split(strings.TrimPrefix(fragment, "/"), "/") {
 					part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
-					obj, ok := target.(map[string]any)
-					if ok {
-						target, ok = obj[part]
+					var ok bool
+					switch container := target.(type) {
+					case map[string]any:
+						target, ok = container[part]
+					case []any:
+						index, err := strconv.Atoi(part)
+						if err == nil && index >= 0 && strconv.Itoa(index) == part && index < len(container) {
+							target, ok = container[index], true
+						}
 					}
 					if !ok {
 						target = nil

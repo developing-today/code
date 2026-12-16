@@ -157,6 +157,48 @@ func TestCallToolPercentEncodedLocalRefRequiredNullablePropertyReachesUpstream(t
 	}
 }
 
+func TestCallToolPercentEncodedLocalRefLeadingSlashRequiredNullablePropertyReachesUpstream(t *testing.T) {
+	const schema = `{"$ref":"#%2F$defs%2Fargs","$defs":{"args":{"type":"object","properties":{"x":{"type":["string","null"]}},"required":["x"]}}}`
+	ss, c, _ := newSchemaServer(t,
+		[]any{toolFixture("nullable", schema, "")},
+		map[string]any{"resultType": "complete", "content": []any{}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CallTool(ctx, "nullable", map[string]any{"x": nil}); err != nil {
+		t.Fatalf("required nullable property through percent-encoded local $ref: %v", err)
+	}
+	if got, _ := json.Marshal(ss.arguments); string(got) != `{"x":null}` {
+		t.Fatalf("upstream arguments = %s, want {\"x\":null}", got)
+	}
+	if got := ss.calls.Load(); got != 1 {
+		t.Fatalf("upstream received %d tools/call requests, want 1", got)
+	}
+}
+
+func TestCallToolLocalRefThroughArrayRequiredNullablePropertyReachesUpstream(t *testing.T) {
+	const schema = `{"$ref":"#/$defs/wrapper/allOf/0","$defs":{"wrapper":{"allOf":[{"type":"object","properties":{"x":{"type":["string","null"]}},"required":["x"]}]}}}`
+	ss, c, _ := newSchemaServer(t,
+		[]any{toolFixture("nullable", schema, "")},
+		map[string]any{"resultType": "complete", "content": []any{}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CallTool(ctx, "nullable", map[string]any{"x": nil}); err != nil {
+		t.Fatalf("required nullable property through array-index local $ref: %v", err)
+	}
+	if got, _ := json.Marshal(ss.arguments); string(got) != `{"x":null}` {
+		t.Fatalf("upstream arguments = %s, want {\"x\":null}", got)
+	}
+	if got := ss.calls.Load(); got != 1 {
+		t.Fatalf("upstream received %d tools/call requests, want 1", got)
+	}
+}
+
 // A tool whose inputSchema fails through a combinator (anyOf) must
 // surface the -32602 InvalidParamsError, never panic: the validation
 // error tree for combinators has interior units with no message
