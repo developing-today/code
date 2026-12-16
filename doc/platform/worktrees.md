@@ -28,6 +28,30 @@ git -C <main-clone> worktree add \
 Pick a name nobody else is using. One worktree per agent per task — do not
 create several for the same job, and do not work in another agent's.
 
+## First push: publish the branch by name
+
+After creating the worktree, publish the branch before any other push:
+
+```bash
+git push -u origin "$(git branch --show-current)"
+```
+
+Never `git push -u origin HEAD`. From a detached HEAD — which is how
+several sessions' worktrees ended up (see #23218) — that command fails:
+the remote reads the destination as a branch literally named `HEAD`
+(`error: failed to push some refs`, hint: `Did you mean to create a new
+branch by pushing to 'HEAD:refs/heads/HEAD'?`). If
+`git branch --show-current` prints nothing, the worktree is detached:
+create the branch first, then push it by name:
+
+```bash
+git switch -c <branch>
+git push -u origin "$(git branch --show-current)"
+```
+
+Regression: `scripts/worktree-first-push.test.sh` (bare-remote proof, wired
+into `scripts-test.yml`).
+
 ## Never work in the session's default worktree
 
 The user and other agents share it. Edits there have been silently clobbered,

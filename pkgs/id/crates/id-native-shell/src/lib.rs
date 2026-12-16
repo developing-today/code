@@ -41,6 +41,7 @@ pub mod commands;
 pub mod directory;
 pub mod events;
 pub mod form;
+pub mod offline_working_set;
 pub mod providers;
 pub mod render;
 pub mod scene;
