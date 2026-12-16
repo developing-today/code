@@ -169,7 +169,7 @@ import {
 } from "../src/saas-extract.ts";
 import type { ChargeRow, PaygLine, SaasService, SnapshotRecord } from "../src/model.ts";
 import { recordsFromDns, recordsFromPaygLines, recordsFromSaasServices } from "../src/snapshot-records.ts";
-import { isSnapshotRecord, snapshotKey } from "../src/snapshots.ts";
+import { stageCollectorSnapshotBatch } from "../src/snapshot-delivery.ts";
 import { fetchProjectBoardsSnapshot, fetchProjectSnapshot, type ProjectFetch } from "../src/projects.ts";
 import { PROJECT_BOARDS, validateBoardRegistry } from "../src/board-registry.ts";
 import type { ProjectPoolItem } from "../src/model.ts";
@@ -386,41 +386,6 @@ function poolFor(provider: string, model: string): string | null {
       // workspace (Personal vs Lab) a sandbox session burns is not
       // visible from the session list alone.
       return null;
-  }
-}
-
-/**
- * Drain the §4 writers' outbox: records appended by stewardship-cycle
- * (scripts/append-usage-snapshots.ts) and the keeper's check-usage.
- * Rename-then-read so a writer appending mid-collection lands in the
- * fresh file for the next run — nothing is lost, and the laptop store
- * dedupes anything forwarded twice.
- */
-async function drainSnapshotOutbox(): Promise<SnapshotRecord[]> {
-  const drainPath = `${snapshotOutboxPath}.drain-${process.pid}`;
-  try {
-    await rename(snapshotOutboxPath, drainPath);
-  } catch {
-    return []; // no outbox yet — the normal state until a writer runs
-  }
-  try {
-    const text = await readFile(drainPath, "utf8");
-    const out: SnapshotRecord[] = [];
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const parsed: unknown = JSON.parse(line);
-        if (isSnapshotRecord(parsed)) out.push(parsed);
-      } catch {
-        // one bad line never blocks the drain
-      }
-    }
-    return out;
-  } catch (err) {
-    console.error(`collector: snapshot outbox drain failed (${err}); records stay for the next run`);
-    return [];
-  } finally {
-    await unlink(drainPath).catch(() => {});
   }
 }
 
@@ -668,6 +633,11 @@ function aaRawFromRows(rows: unknown): AaRawPayload | null {
   return rows[0].aa as AaRawPayload;
 }
 
+export function aaLastGoodFallback(lastGood: AaSection | null, reason: string, generatedAt: string): AaFeedSection {
+  const safeReason = sanitizeCollectionError(reason);
+  return lastGood ? { ...lastGood, stale: true, staleReason: safeReason } : aaAbsent(safeReason, generatedAt);
+}
+
 /** Fetch one explicitly selected batch payload from the existing Turso store. */
 async function fetchAaPayload(
   batch: string,
@@ -705,8 +675,7 @@ async function fetchAaPayload(
 async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
   const lastGood = await readAaLastGood();
   const fingerprint = await opencodeConfigFingerprint();
-  const degrade = (reason: string): AaFeedSection =>
-    lastGood ? { ...lastGood.section, stale: true, staleReason: reason } : aaAbsent(reason, generatedAt);
+  const degrade = (reason: string): AaFeedSection => aaLastGoodFallback(lastGood?.section ?? null, reason, generatedAt);
   // Batch-independent config reads, done once for every assembly.
   let configText: string | null = null;
   try {
@@ -927,6 +896,19 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     section: withIndex,
   });
   return withIndex;
+}
+
+/** Describe the collection attempt independently of whether a useful
+ *  last-good payload is still available to serve. */
+export function aaCollectionOutcome(section: AaFeedSection): { status: "ok" | "error"; error?: string } {
+  if (section.status === "absent") return { status: "error", error: section.reason };
+  if (section.stale) {
+    return {
+      status: "error",
+      error: section.staleReason ?? "AA refresh failed; serving the last good payload",
+    };
+  }
+  return { status: "ok" };
 }
 
 export async function main(): Promise<void> {
@@ -1422,9 +1404,12 @@ export async function main(): Promise<void> {
     collectedAa.status === "absent"
       ? { ...collectedAa, reason: sanitizeCollectionError(collectedAa.reason) }
       : collectedAa;
-  if (aa.status === "absent") {
-    console.error(`collector: AA section absent (${sanitizeCollectionError(aa.reason)})`);
-    markSection("aa", "error", aa.reason);
+  const aaOutcome = aaCollectionOutcome(aa);
+  if (aaOutcome.status === "error") {
+    console.error(
+      `collector: AA ${aa.status === "absent" ? "section absent" : "refresh failed; serving last good payload"} (${sanitizeCollectionError(aaOutcome.error)})`,
+    );
+    markSection("aa", "error", aaOutcome.error);
   } else {
     markSection("aa", "ok");
   }
@@ -1446,18 +1431,11 @@ export async function main(): Promise<void> {
       console.error("collector: DNS register stat failed; dns snapshot records omitted this run");
     }
   }
-  snapshotRecords.push(...(await drainSnapshotOutbox()));
-  const dedupedSnapshots: SnapshotRecord[] = [];
-  {
-    const seen = new Set<string>();
-    for (const r of snapshotRecords) {
-      const k = snapshotKey(r);
-      if (!seen.has(k)) {
-        seen.add(k);
-        dedupedSnapshots.push(r);
-      }
-    }
-  }
+  const dedupedSnapshots = await stageCollectorSnapshotBatch({
+    feedFile: outPath,
+    outboxFile: snapshotOutboxPath,
+    records: snapshotRecords,
+  });
   markSection("snapshots", dedupedSnapshots.length ? "ok" : "skipped");
 
   // #1116 item 3: this collector runs from the pm-feed checkout of
