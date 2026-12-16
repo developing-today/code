@@ -55,6 +55,10 @@ echo "=== roc-cap-demo: capability-dependent library + app, both negative tests 
 bash examples/roc-cap-demo/roc-cap-demo-test.sh
 echo "=== QR: independent matrix and portable encoder consumer (#26130) ==="
 roc test packages/id-qr/tests/package.roc
+echo "=== Colony and Orbit: public game conservation and tick-order witnesses (#23193) ==="
+roc test scripts/roc-fixtures/colony-ledger/package.roc
+roc test scripts/roc-fixtures/orbit-tick/package.roc
+
 echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) ==="
 roc test packages/id-currency-quote/tests/package.roc
 echo "=== Portions: external fixed-point package consumer (#26133) ==="
