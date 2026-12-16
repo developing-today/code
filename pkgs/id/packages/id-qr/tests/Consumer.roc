@@ -87,19 +87,21 @@ modules = |rows| List.fold(rows, [], |bits, row| {
 expect List.len(alpha) == 21 and Qr.decode_matrix(modules(alpha), 21) == Ok("HELLO WORLD")
 expect List.len(byte_matrix) == 45 and Qr.decode_matrix(modules(byte_matrix), 45) == Ok("Café byte payload 123")
 
-## Exercise exported encoder/decoder together as well, not merely a private
-## helper or self-encoded reference matrix. Both D1 cases stay in Byte mode
-## because the set path contains '=' and ','.
-round_trip : Str -> Bool
-round_trip = |uri| match Qr.encode_d1_uri(uri) {
-    Ok(qr) => List.len(qr.modules) == qr.size * qr.size and Qr.decode_matrix(qr.modules, qr.size) == Ok(uri)
-    Err(_) => Bool.False
-}
-
+## Exercise the exported portable encoder and decoder as well. A small
+## alphanumeric object and a longer byte-mode path cross version sizes.
 expect {
-    prefix = "id://any/graph/v2/set/head/raw-blake3-256."
-    suffix = "/verbs=nest,reply"
-    short_uri = Str.concat(prefix, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
-    complete = Str.concat(short_uri, suffix)
-    round_trip(complete) and round_trip(Str.concat(complete, "/dir=in/count=4096"))
+    digest = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    object = "id://any/graph/v2/obj/raw-blake3-256.${digest}"
+    set_uri = "id://any/graph/v2/set/head/raw-blake3-256.${digest}/verbs=nest,reply/dir=in/count=4096"
+    upper = "ID://ANY/GRAPH/V2/OBJ/RAW-BLAKE3-256.000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F"
+    match (Qr.encode_d1_uri(object), Qr.encode_d1_uri(set_uri)) {
+        (Ok(small), Ok(large)) =>
+            small.version == 5.U8 and small.size == 37 and
+            large.version == 8.U8 and large.size == 49 and
+            List.len(small.modules) == small.size * small.size and
+            List.len(large.modules) == large.size * large.size and
+            Qr.decode_matrix(small.modules, small.size) == Ok(upper) and
+            Qr.decode_matrix(large.modules, large.size) == Ok(set_uri)
+        _ => Bool.False
+    }
 }
