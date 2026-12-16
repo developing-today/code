@@ -77,7 +77,12 @@ import {
   latestQuotaHeartbeat,
   overlayStandaloneQuotaHeartbeat,
 } from "../quota-current.ts";
-import { SnapshotStore, type SnapshotsRemote } from "../snapshots.ts";
+import { SnapshotStore, snapshotKey, type SnapshotsRemote } from "../snapshots.ts";
+import {
+  acknowledgePendingSnapshotBatch,
+  readPendingSnapshotBatches,
+  stagePendingSnapshotBatch,
+} from "../snapshot-delivery.ts";
 import { gristDocUrl, kaneoTaskUrl } from "../service-links.ts";
 
 // Cap `t` at `max` UTF-16 code units, but never leave half of a surrogate
@@ -1793,12 +1798,28 @@ export function liveSource(
       return view;
     },
     async ingestSnapshots(): Promise<number> {
-      // The server's background writer tick is the landing step for
-      // collector-derived records carried by the feed. Keep this out of
-      // usage(): GETs must remain safe with a read-only snapshot store.
+      // Keep this out of usage(): GETs must remain safe with a read-only store.
+      // Before the append, spool any latest-feed records not already pending;
+      // this also protects feeds published by an older collector during rollout.
       const feed = await getFeed();
-      if (!feed?.snapshots?.length) return 0;
-      return new SnapshotStore(cfg.snapshotsDir, opts?.snapshotRemote).append(feed.snapshots).catch(() => 0);
+      const batches = await readPendingSnapshotBatches(cfg.feedFile);
+      const pendingKeys = new Set(batches.flatMap((batch) => batch.records.map(snapshotKey)));
+      const unspooled = (feed?.snapshots ?? []).filter((record) => !pendingKeys.has(snapshotKey(record)));
+      if (unspooled.length > 0) await stagePendingSnapshotBatch(cfg.feedFile, unspooled);
+
+      const pending = await readPendingSnapshotBatches(cfg.feedFile);
+      const records = pending.flatMap((batch) => batch.records);
+      if (records.length === 0) return 0;
+
+      let appended: number;
+      try {
+        appended = await new SnapshotStore(cfg.snapshotsDir, opts?.snapshotRemote).append(records);
+      } catch {
+        // A failed append leaves every batch in place for the next writer tick.
+        return 0;
+      }
+      for (const batch of pending) await acknowledgePendingSnapshotBatch(batch);
+      return appended;
     },
     async usage(): Promise<UsageView> {
       // Usage & billing hub (design §3): feed sections first (the
