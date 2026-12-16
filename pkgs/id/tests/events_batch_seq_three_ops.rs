@@ -1,6 +1,12 @@
 //! Three-item batch causal ordering oracle for `EventsAdmission::admit_batch` (P-WR-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -115,9 +121,9 @@ fn three_item_batch_commits_all_events_in_causal_order() {
     let admission = EventsAdmission::new(pipeline);
     let alice = key(11);
     let c = ctx("alice");
-    let ev1 = signed_event(71, 0, None);
-    let ev2 = signed_event(71, 1, Some(ev1.id));
-    let ev3 = signed_event(71, 2, Some(ev2.id));
+    let ev1 = signed_event(11, 0, None);
+    let ev2 = signed_event(11, 1, Some(ev1.id));
+    let ev3 = signed_event(11, 2, Some(ev2.id));
     let e1 = carrier("alice", &alice, &ev1);
     let e2 = carrier("alice", &alice, &ev2);
     let e3 = carrier("alice", &alice, &ev3);
@@ -126,7 +132,7 @@ fn three_item_batch_commits_all_events_in_causal_order() {
         BatchAdmissionItem::new(op("op-2"), &e2, &c),
         BatchAdmissionItem::new(op("op-3"), &e3, &c),
     ];
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let outcomes = admission.admit_batch(&mut store, &items, 1_000);
     assert_eq!(outcomes.len(), 3);
