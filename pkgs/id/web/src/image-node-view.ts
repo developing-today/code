@@ -65,7 +65,7 @@ export class ImageNodeView implements NodeView {
 
     const img = document.createElement("img");
     img.src = node.attrs.src || "";
-    if (node.attrs.alt) img.alt = node.attrs.alt;
+    if (node.attrs.alt != null) img.alt = node.attrs.alt;
     if (node.attrs.title) img.title = node.attrs.title;
     if (node.attrs.width) {
       img.style.width = `${node.attrs.width}px`;
@@ -280,7 +280,8 @@ export class ImageNodeView implements NodeView {
     // (#1392).
     const nextSrc = node.attrs.src || "";
     if (this.img.getAttribute("src") !== nextSrc) this.img.src = nextSrc;
-    if (node.attrs.alt != null) this.img.alt = node.attrs.alt;
+    if (node.attrs.alt == null) this.img.removeAttribute("alt");
+    else this.img.alt = node.attrs.alt;
     this.dom.setAttribute("aria-label", editLabel(node.attrs.alt));
     if (node.attrs.title != null) this.img.title = node.attrs.title;
 
