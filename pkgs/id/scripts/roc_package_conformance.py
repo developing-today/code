@@ -14,6 +14,7 @@ VERSION = re.compile(r"Roc compiler version\s+([^\s]+)")
 PASS = re.compile(r"^All \(([1-9][0-9]*)\) tests passed in .+$", re.MULTILINE)
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 STATUSES = {"suite-passed", "failed", "not-run", "no-dedicated-fixture"}
+DEDICATED_EXTERNAL = {"id-portions": "scripts/roc-fixtures/portions/package.roc"}
 
 
 def invoke(root, args, *, timeout=20):
@@ -47,11 +48,14 @@ def identity(root):
 def base_rows(root):
     for item in package_inventory(root):
         own = (Path(item["manifest"]).parent / "tests/package.roc").as_posix()
+        candidates = (own, DEDICATED_EXTERNAL.get(item["package"]))
+        fixture = next((path for path in candidates if path and
+                        path in item["consumer_manifests"]), None)
         yield {
             "package": item["package"],
             "modules": item["modules"],
             "import_policy": item["import_policy"],
-            "fixture": own if own in item["consumer_manifests"] else None,
+            "fixture": fixture,
         }
 
 
