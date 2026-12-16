@@ -111,6 +111,8 @@ echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== mastermind peg scoring, secret code, solver wins and restore (#26143) ==="
+roc test apps/mastermind/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
 echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
