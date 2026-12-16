@@ -1692,7 +1692,7 @@ pub(super) fn present_in(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::event_store::waiting_rows::{self, Row};
     use crate::groups::event::encode as encode_group_event;
@@ -1706,11 +1706,11 @@ mod tests {
 
     const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 
-    fn key(n: u8) -> SigningKey {
+    pub(in crate::event_store) fn key(n: u8) -> SigningKey {
         SigningKey::from_bytes(&[n; 32])
     }
 
-    fn author(key: &SigningKey) -> AuthorKey {
+    pub(in crate::event_store) fn author(key: &SigningKey) -> AuthorKey {
         *key.verifying_key().as_bytes()
     }
 
@@ -1750,7 +1750,7 @@ mod tests {
         events
     }
 
-    fn open() -> (tempfile::TempDir, EventStore) {
+    pub(in crate::event_store) fn open() -> (tempfile::TempDir, EventStore) {
         open_with(WaitingLimits::default())
     }
 
@@ -1760,7 +1760,7 @@ mod tests {
         (dir, store)
     }
 
-    fn ingest(store: &mut EventStore, event: &Event) -> Ingest {
+    pub(in crate::event_store) fn ingest(store: &mut EventStore, event: &Event) -> Ingest {
         store.ingest(&event.bytes, 0).unwrap()
     }
 
@@ -5112,7 +5112,7 @@ mod tests {
     /// shuffled from `seed`. Their `after` hashes name the anchor chain, of `key(23)`, which has no
     /// fork. A fourth author's events name any event generated before them, rivals included, so an
     /// `after` hash can name a fork proof header, and a later fork at a lower point can supersede it.
-    fn scenario(seed: u64) -> Vec<Event> {
+    pub(in crate::event_store) fn scenario(seed: u64) -> Vec<Event> {
         let mut rng = Rng(seed);
         let mut all: Vec<Event> = Vec::new();
         let anchor_key = key(23);

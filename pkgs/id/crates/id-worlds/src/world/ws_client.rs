@@ -1,18 +1,22 @@
-//! Outbound WebSocket executor for `ws.connect`, `ws.send` and
-//! `ws.close` (#21547 slice 3).
+//! Outbound socket executor for `ws.connect`, `ws.send` and
+//! `ws.close` (#21547 slice 3) and `net.connect`, `net.send` and
+//! `net.close` (slice 3b).
 //!
-//! `ws.connect` dials an allowlisted `ws://` or `wss://` URL on the
-//! actor's Tokio runtime and hands back a socket id. One task per
-//! socket then pumps frames both ways: messages the program sends go
-//! out through a bounded queue, and messages the server sends come
-//! back to the actor, which delivers each as a `{"cap":"ws",...}`
-//! event. A socket closes when the program closes it, the server
-//! closes it, a frame breaks the message cap, or it sits idle past its
-//! timeout; every close but the program's own is reported as a
-//! `closed` event with a reason.
+//! `ws.connect` dials an allowlisted `ws://` or `wss://` URL, and
+//! `net.connect` a `host:port` the allowlist names with its port, over
+//! TLS by default or plain TCP. Both run on the actor's Tokio runtime
+//! and hand back a socket id from one shared space, under one limit
+//! of [`MAX_OUTBOUND_SOCKETS_PER_WORLD`]. One task per socket then
+//! pumps both ways: what the program sends goes out through a bounded
+//! queue, and what the server sends comes back to the actor, which
+//! delivers it as a `{"cap":"ws",...}` or `{"cap":"net",...}` event. A
+//! socket closes when the program closes it, the server closes it, a
+//! frame breaks the message cap, or it sits idle past its timeout;
+//! every close but the program's own is reported as a `closed` event
+//! with a reason.
 //!
 //! The allowlist is the one `http.fetch` and `http.request` use, with
-//! the WebSocket URL matched as its HTTP twin. The opening handshake
+//! a WebSocket URL matched as its HTTP twin. The opening handshake
 //! follows no redirects, so the URL that was checked is the URL that
 //! is dialled.
 
@@ -22,10 +26,12 @@ use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use id_caps::ws_connect::{
-    MAX_OUTBOUND_SOCKETS_PER_WORLD, WsConnect, WsPayload, WsSend, check_negotiated_protocol,
-    validate_ws_close, validate_ws_connect, validate_ws_send, ws_entry_admits,
+    DEFAULT_WS_IDLE_TIMEOUT_MS, MAX_NET_READ_CHUNK_BYTES, MAX_NET_SEND_BYTES,
+    MAX_OUTBOUND_SOCKETS_PER_WORLD, NetConnect, NetProtocol, WsConnect, WsPayload, WsSend,
+    check_negotiated_protocol, net_entry_admits, validate_net_close, validate_net_connect,
+    validate_net_send, validate_ws_close, validate_ws_connect, validate_ws_send, ws_entry_admits,
 };
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::WebSocketStream;
@@ -55,12 +61,41 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
 type Socket = WebSocketStream<Box<dyn Io>>;
 
+/// Which provider family opened a socket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SocketKind {
+    /// A WebSocket from `ws.connect`.
+    Ws,
+    /// A raw TCP or TLS socket from `net.connect`.
+    Net,
+}
+
+impl SocketKind {
+    /// The capability whose grant keeps sockets of this kind open.
+    #[must_use]
+    pub(crate) const fn connect_cap(self) -> &'static str {
+        match self {
+            Self::Ws => "ws.connect",
+            Self::Net => "net.connect",
+        }
+    }
+
+    /// The `cap` field of this kind's events.
+    const fn event_cap(self) -> &'static str {
+        match self {
+            Self::Ws => "ws",
+            Self::Net => "net",
+        }
+    }
+}
+
 /// What a socket's pump reports to the actor.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum WsInbound {
     /// A text message from the server.
     Text(String),
-    /// A binary message from the server.
+    /// A binary message from a WebSocket server, or bytes read from a
+    /// raw socket.
     Binary(Vec<u8>),
     /// The socket closed for the reason given.
     Closed(&'static str),
@@ -69,7 +104,7 @@ pub(crate) enum WsInbound {
 /// One report from one socket.
 #[derive(Debug)]
 pub(crate) struct WsNotice {
-    /// The socket id `ws.connect` returned.
+    /// The socket id `ws.connect` or `net.connect` returned.
     pub(crate) socket: u64,
     /// What happened.
     pub(crate) inbound: WsInbound,
@@ -78,17 +113,19 @@ pub(crate) struct WsNotice {
 /// What the program asked to do on an open socket.
 enum Outbound {
     Message(Message),
+    Bytes(Vec<u8>),
     Close,
 }
 
 /// One open socket, as the actor holds it.
 struct OpenSocket {
+    kind: SocketKind,
     outbound: mpsc::Sender<Outbound>,
     max_message_bytes: usize,
     pump: JoinHandle<()>,
 }
 
-/// Every outbound WebSocket one world holds open.
+/// Every outbound socket one world holds open.
 pub(crate) struct WsClients {
     notices_tx: mpsc::Sender<WsNotice>,
     notices_rx: mpsc::Receiver<WsNotice>,
@@ -132,6 +169,12 @@ impl WsClients {
         self.sockets.len()
     }
 
+    /// Which kind of socket `socket` is, while it is open.
+    #[must_use]
+    pub(crate) fn kind_of(&self, socket: u64) -> Option<SocketKind> {
+        self.sockets.get(&socket).map(|open| open.kind)
+    }
+
     /// Wait for the next report from any socket. Never ends: the
     /// clients hold a sender of their own.
     pub(crate) async fn next_notice(&mut self) -> Option<WsNotice> {
@@ -173,12 +216,99 @@ impl WsClients {
         self.sockets.insert(
             id,
             OpenSocket {
+                kind: SocketKind::Ws,
                 outbound,
                 max_message_bytes: request.max_message_bytes as usize,
                 pump,
             },
         );
         Ok(serde_json::json!({ "socket": id, "protocol": protocol }))
+    }
+
+    /// Run a `net.connect`: check the target, the socket limit and the
+    /// allowlist (an entry that names the port), dial, and start the
+    /// socket's pump.
+    ///
+    /// # Errors
+    ///
+    /// The contract's bad-args reasons, `too_many_sockets` and
+    /// `host_not_allowed` before any dial; `connect_timeout`,
+    /// `connect_failed` and `tls_failed` after one.
+    pub(crate) async fn connect_net(
+        &mut self,
+        args: &serde_json::Value,
+        allowed_hosts: &BTreeSet<String>,
+    ) -> Result<serde_json::Value, CapError> {
+        let target = validate_net_connect(args)?;
+        if self.sockets.len() >= MAX_OUTBOUND_SOCKETS_PER_WORLD {
+            return Err(CapError::failed_with("too_many_sockets"));
+        }
+        if !allowed_hosts
+            .iter()
+            .any(|entry| net_entry_admits(entry, &target))
+        {
+            return Err(CapError::bad_args_with("host_not_allowed"));
+        }
+        let stream = tokio::time::timeout(CONNECT_TIMEOUT, open_net(&target))
+            .await
+            .map_err(|_elapsed| CapError::failed_with("connect_timeout"))??;
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        let (outbound, outbound_rx) = mpsc::channel(OUTBOUND_QUEUE);
+        let idle = Duration::from_millis(DEFAULT_WS_IDLE_TIMEOUT_MS);
+        let pump = tokio::spawn(pump_net(
+            id,
+            stream,
+            outbound_rx,
+            self.notices_tx.clone(),
+            idle,
+        ));
+        self.sockets.insert(
+            id,
+            OpenSocket {
+                kind: SocketKind::Net,
+                outbound,
+                max_message_bytes: MAX_NET_SEND_BYTES,
+                pump,
+            },
+        );
+        let protocol = match target.protocol {
+            NetProtocol::Tls => "tls",
+            NetProtocol::Tcp => "tcp",
+        };
+        Ok(serde_json::json!({ "socket": id, "protocol": protocol }))
+    }
+
+    /// Run a `net.send`: queue bytes on an open raw socket.
+    ///
+    /// # Errors
+    ///
+    /// The contract's bad-args reasons, `unknown_socket`,
+    /// `malformed_data`, `message_too_large`, `send_queue_full` and
+    /// `socket_closed`.
+    pub(crate) fn send_net(
+        &mut self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        let (socket, data) = validate_net_send(args)?;
+        let decoded =
+            super::blob_decode(&data).ok_or_else(|| CapError::bad_args_with("malformed_data"))?;
+        let bytes = decoded.len();
+        self.queue(socket, SocketKind::Net, Outbound::Bytes(decoded), bytes)
+    }
+
+    /// Run a `net.close`: close an open raw socket. As with `ws.close`,
+    /// the result is the program's notice and no event follows.
+    ///
+    /// # Errors
+    ///
+    /// `malformed_args` and `unknown_socket`.
+    pub(crate) fn close_net(
+        &mut self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        let socket = validate_net_close(args)?;
+        self.close_socket(socket, SocketKind::Net)
     }
 
     /// Run a `ws.send`: queue one message on an open socket.
@@ -190,10 +320,6 @@ impl WsClients {
     /// cap), `send_queue_full` and `socket_closed`.
     pub(crate) fn send(&mut self, args: &serde_json::Value) -> Result<serde_json::Value, CapError> {
         let WsSend { socket, payload } = validate_ws_send(args)?;
-        let open = self
-            .sockets
-            .get(&socket)
-            .ok_or_else(|| CapError::bad_args_with("unknown_socket"))?;
         let (message, bytes) = match payload {
             WsPayload::Text(text) => {
                 let bytes = text.len();
@@ -206,10 +332,27 @@ impl WsClients {
                 (Message::binary(decoded), bytes)
             }
         };
+        self.queue(socket, SocketKind::Ws, Outbound::Message(message), bytes)
+    }
+
+    /// Queue one outbound item on an open socket of `kind`. A socket of
+    /// the other kind is as unknown as one that never opened.
+    fn queue(
+        &mut self,
+        socket: u64,
+        kind: SocketKind,
+        item: Outbound,
+        bytes: usize,
+    ) -> Result<serde_json::Value, CapError> {
+        let open = self
+            .sockets
+            .get(&socket)
+            .filter(|open| open.kind == kind)
+            .ok_or_else(|| CapError::bad_args_with("unknown_socket"))?;
         if bytes > open.max_message_bytes {
             return Err(CapError::bad_args_with("message_too_large"));
         }
-        match open.outbound.try_send(Outbound::Message(message)) {
+        match open.outbound.try_send(item) {
             Ok(()) => Ok(serde_json::json!({ "socket": socket, "bytes": bytes })),
             Err(mpsc::error::TrySendError::Full(_)) => {
                 Err(CapError::failed_with("send_queue_full"))
@@ -232,22 +375,48 @@ impl WsClients {
         args: &serde_json::Value,
     ) -> Result<serde_json::Value, CapError> {
         let socket = validate_ws_close(args)?;
-        let open = self
-            .sockets
-            .remove(&socket)
-            .ok_or_else(|| CapError::bad_args_with("unknown_socket"))?;
-        if open.outbound.try_send(Outbound::Close).is_err() {
-            open.pump.abort();
+        self.close_socket(socket, SocketKind::Ws)
+    }
+
+    fn close_socket(
+        &mut self,
+        socket: u64,
+        kind: SocketKind,
+    ) -> Result<serde_json::Value, CapError> {
+        if self.kind_of(socket) != Some(kind) {
+            return Err(CapError::bad_args_with("unknown_socket"));
         }
+        self.shut(socket);
         Ok(serde_json::json!({ "socket": socket }))
     }
 
-    /// Close every socket at once, as when the grant is withdrawn.
+    /// Close every socket of `kind` at once, as when its connect grant
+    /// is withdrawn.
+    pub(crate) fn close_kind(&mut self, kind: SocketKind) {
+        let doomed: Vec<u64> = self
+            .sockets
+            .iter()
+            .filter(|(_, open)| open.kind == kind)
+            .map(|(socket, _)| *socket)
+            .collect();
+        for socket in doomed {
+            self.shut(socket);
+        }
+    }
+
+    /// Close every socket of both kinds at once.
     pub(crate) fn close_all(&mut self) {
-        for (_, open) in std::mem::take(&mut self.sockets) {
-            if open.outbound.try_send(Outbound::Close).is_err() {
-                open.pump.abort();
-            }
+        self.close_kind(SocketKind::Ws);
+        self.close_kind(SocketKind::Net);
+    }
+
+    /// Ask a socket's pump to close it, or stop the pump when it cannot
+    /// hear, and forget the socket.
+    fn shut(&mut self, socket: u64) {
+        if let Some(open) = self.sockets.remove(&socket)
+            && open.outbound.try_send(Outbound::Close).is_err()
+        {
+            open.pump.abort();
         }
     }
 
@@ -256,33 +425,28 @@ impl WsClients {
     /// message too large for one event closes its socket and reports
     /// that instead.
     pub(crate) fn event_for(&mut self, notice: WsNotice) -> Option<String> {
-        if !self.sockets.contains_key(&notice.socket) {
-            return None;
-        }
+        let kind = self.kind_of(notice.socket)?;
+        let cap = kind.event_cap();
         let socket = notice.socket;
         let event = match notice.inbound {
             WsInbound::Text(text) => {
-                serde_json::json!({ "cap": "ws", "socket": socket, "type": "text", "text": text })
+                serde_json::json!({ "cap": cap, "socket": socket, "type": "text", "text": text })
             }
             WsInbound::Binary(data) => serde_json::json!({
-                "cap": "ws",
+                "cap": cap,
                 "socket": socket,
-                "type": "binary",
+                "type": if kind == SocketKind::Ws { "binary" } else { "data" },
                 "data": super::blob_encode(&data),
             }),
             WsInbound::Closed(reason) => {
                 self.forget(socket);
-                return Some(closed_event(socket, reason));
+                return Some(closed_event(cap, socket, reason));
             }
         }
         .to_string();
         if event.len() > MAX_EVENT_BYTES {
-            if let Some(open) = self.sockets.remove(&socket)
-                && open.outbound.try_send(Outbound::Close).is_err()
-            {
-                open.pump.abort();
-            }
-            return Some(closed_event(socket, "message_too_large"));
+            self.shut(socket);
+            return Some(closed_event(cap, socket, "message_too_large"));
         }
         Some(event)
     }
@@ -294,9 +458,71 @@ impl WsClients {
     }
 }
 
-fn closed_event(socket: u64, reason: &str) -> String {
-    serde_json::json!({ "cap": "ws", "socket": socket, "type": "closed", "reason": reason })
+fn closed_event(cap: &str, socket: u64, reason: &str) -> String {
+    serde_json::json!({ "cap": cap, "socket": socket, "type": "closed", "reason": reason })
         .to_string()
+}
+
+/// Dial a raw socket, wrapping it in TLS unless the target asked for
+/// plain TCP.
+async fn open_net(target: &NetConnect) -> Result<Box<dyn Io>, CapError> {
+    let tcp = tokio::net::TcpStream::connect((target.host.as_str(), target.port))
+        .await
+        .map_err(|_error| CapError::failed_with("connect_failed"))?;
+    let _ = tcp.set_nodelay(true);
+    Ok(match target.protocol {
+        NetProtocol::Tcp => Box::new(tcp),
+        NetProtocol::Tls => Box::new(wrap_tls(&target.host, tcp).await?),
+    })
+}
+
+/// Move bytes both ways on one raw socket until it closes. Each read
+/// is at most [`MAX_NET_READ_CHUNK_BYTES`] and becomes one event.
+async fn pump_net(
+    id: u64,
+    mut stream: Box<dyn Io>,
+    mut outbound: mpsc::Receiver<Outbound>,
+    notices: mpsc::Sender<WsNotice>,
+    idle: Duration,
+) {
+    let mut buffer = vec![0_u8; MAX_NET_READ_CHUNK_BYTES];
+    let reason = loop {
+        tokio::select! {
+            queued = outbound.recv() => match queued {
+                Some(Outbound::Bytes(bytes)) => {
+                    if stream.write_all(&bytes).await.is_err() || stream.flush().await.is_err() {
+                        break "send_failed";
+                    }
+                }
+                Some(Outbound::Message(_)) => {}
+                Some(Outbound::Close) | None => {
+                    let _ = stream.shutdown().await;
+                    return;
+                }
+            },
+            read = tokio::time::timeout(idle, stream.read(&mut buffer)) => match read {
+                Err(_elapsed) => {
+                    let _ = stream.shutdown().await;
+                    break "idle_timeout";
+                }
+                Ok(Ok(0)) => break "remote_closed",
+                Ok(Err(_)) => break "connection_failed",
+                Ok(Ok(read)) => {
+                    let chunk = buffer.get(..read).map(<[u8]>::to_vec).unwrap_or_default();
+                    let notice = WsNotice { socket: id, inbound: WsInbound::Binary(chunk) };
+                    if notices.send(notice).await.is_err() {
+                        return;
+                    }
+                }
+            },
+        }
+    };
+    let _ = notices
+        .send(WsNotice {
+            socket: id,
+            inbound: WsInbound::Closed(reason),
+        })
+        .await;
 }
 
 /// Dial, wrap in TLS for `wss`, and run the opening handshake. Returns
@@ -393,6 +619,7 @@ async fn pump(
                         break "send_failed";
                     }
                 }
+                Some(Outbound::Bytes(_)) => {}
                 Some(Outbound::Close) | None => {
                     let _ = socket.close(None).await;
                     return;
@@ -436,6 +663,8 @@ async fn pump(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     use super::*;
 
@@ -654,5 +883,128 @@ mod tests {
                 .map(String::as_str),
             Some("unknown_socket")
         );
+    }
+
+    async fn tcp_echo_server() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buffer = [0_u8; 1024];
+            loop {
+                match stream.read(&mut buffer).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => {
+                        if stream.write_all(&buffer[..read]).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        (address, task)
+    }
+
+    fn tcp_target(address: std::net::SocketAddr) -> serde_json::Value {
+        serde_json::json!({ "host": "127.0.0.1", "port": address.port(), "protocol": "tcp" })
+    }
+
+    #[tokio::test]
+    async fn a_raw_tcp_socket_echoes_bytes_and_reports_the_server_closing() {
+        // Oracle: a byte echo over plain TCP to a port-listed entry. The
+        // bytes come back as a `net` data event; the server going away
+        // is one `closed` event.
+        let (address, server) = tcp_echo_server().await;
+        let mut clients = WsClients::default();
+        let opened = clients
+            .connect_net(&tcp_target(address), &allow(address))
+            .await
+            .unwrap();
+        assert_eq!(opened["protocol"], "tcp");
+        let socket = opened["socket"].as_u64().unwrap();
+        assert_eq!(clients.kind_of(socket), Some(SocketKind::Net));
+
+        let sent = clients
+            .send_net(&serde_json::json!({ "socket": socket, "data": "AAEC" }))
+            .unwrap();
+        assert_eq!(sent["bytes"], 3);
+        let event = next_event(&mut clients).await;
+        assert_eq!(event["cap"], "net");
+        assert_eq!(event["type"], "data");
+        assert_eq!(event["data"], "AAEC");
+
+        // A WebSocket call cannot reach a raw socket.
+        let error = clients
+            .send(&serde_json::json!({ "socket": socket, "text": "hi" }))
+            .unwrap_err();
+        assert_eq!(error.reason().map(String::as_str), Some("unknown_socket"));
+
+        server.abort();
+        let event = next_event(&mut clients).await;
+        assert_eq!(event["cap"], "net");
+        assert_eq!(event["type"], "closed");
+        assert_eq!(clients.open_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_raw_socket_needs_an_entry_that_names_its_port() {
+        // Oracle: a bare host is a web entry and admits no raw socket;
+        // the refusal comes before any dial.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut clients = WsClients::default();
+        let error = clients
+            .connect_net(
+                &tcp_target(address),
+                &BTreeSet::from(["127.0.0.1".to_owned()]),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason().map(String::as_str), Some("host_not_allowed"));
+        let accepted = tokio::time::timeout(Duration::from_millis(100), listener.accept()).await;
+        assert!(accepted.is_err(), "no connection may reach the listener");
+    }
+
+    #[tokio::test]
+    async fn the_program_closes_a_raw_socket_and_both_kinds_share_the_limit() {
+        // Oracle: `net.close` frees the slot at once, a WebSocket close
+        // cannot name a raw socket, and the per-world limit counts
+        // WebSockets and raw sockets together.
+        let (address, _server) = tcp_echo_server().await;
+        let mut clients = WsClients::default();
+        let opened = clients
+            .connect_net(&tcp_target(address), &allow(address))
+            .await
+            .unwrap();
+        let socket = opened["socket"].as_u64().unwrap();
+        let error = clients
+            .close(&serde_json::json!({ "socket": socket }))
+            .unwrap_err();
+        assert_eq!(error.reason().map(String::as_str), Some("unknown_socket"));
+        clients
+            .close_net(&serde_json::json!({ "socket": socket }))
+            .unwrap();
+        assert_eq!(clients.open_count(), 0);
+
+        let mut servers = Vec::new();
+        for _ in 0..MAX_OUTBOUND_SOCKETS_PER_WORLD {
+            let (address, server) = tcp_echo_server().await;
+            servers.push(server);
+            clients
+                .connect_net(&tcp_target(address), &allow(address))
+                .await
+                .unwrap();
+        }
+        let (address, _ws_server) = echo_server(None).await;
+        let error = clients
+            .connect(
+                &serde_json::json!({ "url": format!("ws://127.0.0.1:{}/", address.port()) }),
+                &allow(address),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason().map(String::as_str), Some("too_many_sockets"));
+        clients.close_kind(SocketKind::Net);
+        assert_eq!(clients.open_count(), 0);
     }
 }
