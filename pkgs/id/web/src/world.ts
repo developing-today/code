@@ -1211,6 +1211,9 @@ function initWorld(): void {
   };
 
   view.addEventListener("keydown", (event: KeyboardEvent) => {
+    // An IME owns interim keystrokes even when the browser reports a
+    // printable key or Enter instead of a special Process/Dead key.
+    if (event.isComposing) return;
     // The paste shortcut belongs to the browser, not the terminal encoder:
     // encoding Ctrl+V as the C0 byte 0x16 and preventing default would
     // cancel the paste event the listener below forwards as a paste frame,
