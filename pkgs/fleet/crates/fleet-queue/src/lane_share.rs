@@ -315,12 +315,32 @@ fn per_queue_json(per_queue: &BTreeMap<String, Tally>) -> Value {
 /// The publishable `lane-share.json` document for one measurement
 /// run over the inclusive range `from`..=`through`: per-day tallies,
 /// the rolling `WINDOW_DAYS`-day shares, the below-floor alert fire
-/// dates, and the latest day's rolling share as the headline. Every
-/// tally in the document reconciles (see `Tally::reconciles`).
+/// dates with a per-alert miss breakdown, and the latest day's rolling
+/// share as the headline. Every tally in the document reconciles (see
+/// `Tally::reconciles`).
 pub fn report_json(rows: &[LedgerRow], from: &str, through: &str) -> Value {
     let days = tally_by_day(rows);
     let rolling = rolling_shares(rows);
     let alert_fire_dates = alert_fire_dates(&rolling);
+    let alerts = alert_fire_dates
+        .iter()
+        .filter_map(|date| {
+            rolling.iter().find(|day| &day.date == date).map(|day| {
+                json!({
+                    "date": day.date,
+                    "rolling_share": day.fleet_share(),
+                    "miss_breakdown": {
+                        "total": day.fleet.total,
+                        "opencode": day.fleet.opencode,
+                        "direct": day.fleet.direct,
+                        "excluded": day.fleet.excluded,
+                        "exclusions_by_reason": day.fleet.exclusions_by_reason,
+                        "fallbacks_by_reason": day.fleet.fallbacks_by_reason,
+                    }
+                })
+            })
+        })
+        .collect::<Vec<_>>();
     let latest = rolling.last().map(|day| {
         json!({
             "date": day.date,
@@ -354,8 +374,30 @@ pub fn report_json(rows: &[LedgerRow], from: &str, through: &str) -> Value {
             })
             .collect::<Vec<_>>(),
         "alert_fire_dates": alert_fire_dates,
+        "alerts": alerts,
         "latest": latest,
     })
+}
+
+/// One-line rolling share for the morning readout and stewardship log.
+/// The range ends on `through`, even when that day has no terminal rows.
+pub fn summary_line(rows: &[LedgerRow], through: &str) -> String {
+    let mut tally = Tally::default();
+    for row in rows
+        .iter()
+        .filter(|row| in_window(through, &row.completed_on))
+    {
+        tally.add(row);
+    }
+
+    let share = tally
+        .executed_share()
+        .map(|share| format!("{:.1}%", share * 100.0))
+        .unwrap_or_else(|| "unmeasured".to_string());
+    format!(
+        "Lane share (7d through {through}): {share} ({} opencode / {} direct executed; {} excluded)",
+        tally.opencode, tally.direct, tally.excluded
+    )
 }
 
 fn in_window(end: &str, date: &str) -> bool {
@@ -394,6 +436,41 @@ mod tests {
 
     fn direct(queue: &str, date: &str) -> LedgerRow {
         LedgerRow::executed(queue, date, ExecutedLane::Direct)
+    }
+
+    // Oracle: hand-computed 7-day window, ending on the requested date;
+    // older rows are excluded and excluded rows stay visible beside share.
+    #[test]
+    fn lane_share_summary_line_reports_current_window_and_no_data() {
+        let rows = vec![
+            oc("code", "2026-10-28"), // outside the 7-day window
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            LedgerRow::excluded("code", "2026-11-04", "terminal-cancelled"),
+        ];
+        assert_eq!(
+            summary_line(&rows, "2026-11-04"),
+            "Lane share (7d through 2026-11-04): 36.4% (4 opencode / 7 direct executed; 1 excluded)"
+        );
+
+        let no_executions = vec![LedgerRow::excluded(
+            "code",
+            "2026-11-04",
+            "terminal-cancelled",
+        )];
+        assert_eq!(
+            summary_line(&no_executions, "2026-11-04"),
+            "Lane share (7d through 2026-11-04): unmeasured (0 opencode / 0 direct executed; 1 excluded)"
+        );
     }
 
     // Oracle: the reconciliation invariant — opencode + direct +
@@ -635,8 +712,28 @@ mod tests {
         assert_eq!(report["latest"]["rolling_share"], json!(0.4));
 
         let mut rows = rows;
-        rows.push(direct("code", "2026-11-04"));
+        rows.push(direct("code", "2026-11-04").with_fallback("timeout"));
+        rows.push(LedgerRow::excluded(
+            "code",
+            "2026-11-04",
+            "terminal-cancelled",
+        ));
         let report = report_json(&rows, "2026-11-01", "2026-11-04");
         assert_eq!(report["alert_fire_dates"], json!(["2026-11-04"]));
+        assert_eq!(
+            report["alerts"],
+            json!([{
+                "date": "2026-11-04",
+                "rolling_share": 4.0 / 11.0,
+                "miss_breakdown": {
+                    "total": 12,
+                    "opencode": 4,
+                    "direct": 7,
+                    "excluded": 1,
+                    "exclusions_by_reason": {"terminal-cancelled": 1},
+                    "fallbacks_by_reason": {"timeout": 1},
+                }
+            }])
+        );
     }
 }

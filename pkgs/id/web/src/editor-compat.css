@@ -1182,6 +1182,15 @@ img.ProseMirror-separator {
   content: "Uploading...";
 }
 
+.image-upload-notice {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 3px solid var(--color-warning);
+  background-color: oklch(from var(--color-warning) l c h / 0.12);
+  color: var(--color-warning);
+  font-size: 0.875rem;
+}
+
 @keyframes image-upload-pulse {
   0%,
   100% {
