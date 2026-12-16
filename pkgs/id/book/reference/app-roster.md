@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `7f67e8395bf48d61f0347495c40400deceb0a7e95c4010b657996899d9907925` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `6ea154d6ee44730c6a74571d58508832d074ff5e3c2a869175dac21c432e9c29` (sorted paths and manifest contents).
 
-Tracked app manifests: **163**.
+Tracked app manifests: **164**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -43,6 +43,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `colony` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `comet-rally` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `compass-flip` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `compound-growth` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `connect-four` | `program/` | roc-world, roc-web-wasm |
 | `contacts` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `coral-casino` | `program/` | roc-world, roc-web-wasm, roc-stdio |
