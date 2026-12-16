@@ -103,12 +103,9 @@ impl PrepareHook for MultiAnnPrepare {
         let annotations = self
             .keys
             .iter()
-            .map(|k| Annotation::new(self.ns, *k, "v").unwrap())
+            .map(|k| Annotation::new(self.ns, *k, b"v".to_vec()).unwrap())
             .collect();
-        PrepareDecision::Proceed {
-            annotations,
-            follow_ups: Vec::new(),
-        }
+        PrepareDecision::Annotate(annotations)
     }
 }
 
@@ -142,7 +139,7 @@ fn multi_annotation_prepare_hooks_preserve_hook_and_intra_hook_order() {
     };
     let pairs: Vec<(&str, &str)> = annotations
         .iter()
-        .map(|a| (a.namespace.as_str(), a.key.as_str()))
+        .map(|a| (a.namespace(), a.key()))
         .collect();
     assert_eq!(
         pairs,
