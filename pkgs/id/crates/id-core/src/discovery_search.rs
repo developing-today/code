@@ -475,9 +475,9 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        EgressError, HostedModelGrant, OpenError, ReaderScope, SearchDocument, SearchRequest,
-        SearchStatus, SourceLink, SourceRevision, hosted_model_context, open_exact_revision,
-        search_local_exact, unavailable_response,
+        EgressError, HostedModelGrant, OpenError, ReaderScope, SearchDocument, SearchHit,
+        SearchRequest, SearchStatus, SourceLink, SourceRevision, hosted_model_context,
+        open_exact_revision, search_local_exact, unavailable_response,
     };
 
     fn source(source_id: &str, revision_id: &str) -> SourceRevision {
@@ -622,7 +622,7 @@ mod tests {
         let unavailable = unavailable_response(&request, "atlas", "offline");
 
         assert_eq!(no_match.status, SearchStatus::Ready);
-        assert!(no_match.hits.is_empty());
+        assert_eq!(no_match.hits, Vec::<SearchHit>::new());
         assert_eq!(
             unavailable.status,
             SearchStatus::Unavailable {
@@ -630,7 +630,7 @@ mod tests {
                 reason: "offline".to_owned(),
             }
         );
-        assert!(unavailable.hits.is_empty());
+        assert_eq!(unavailable.hits, Vec::<SearchHit>::new());
     }
 
     #[test]
@@ -672,7 +672,7 @@ mod tests {
             let hidden = source("note-hidden", "rev-1");
             let reader = scope(std::slice::from_ref(&visible), &[], 3);
             let base = vec![document(
-                visible.clone(),
+                visible,
                 "orchard beacon", true, "pub-visible", vec![]
             )];
             let before = search_local_exact(&base, &request(reader.clone(), "orchard beacon", 10));
@@ -730,13 +730,7 @@ mod tests {
                 "prov-linked",
                 Vec::new(),
             ),
-            document(
-                hidden.clone(),
-                "orchard secret",
-                true,
-                "prov-hidden",
-                Vec::new(),
-            ),
+            document(hidden, "orchard secret", true, "prov-hidden", Vec::new()),
         ];
         let reader = scope(&[note, linked], &["edge-note-linked"], 7);
         (corpus, reader)
@@ -774,7 +768,7 @@ mod tests {
     fn egress_grant_never_widens_reading() {
         let (corpus, reader) = egress_fixture();
         let response = search_local_exact(&corpus, &request(reader.clone(), "secret", 10));
-        assert!(response.hits.is_empty());
+        assert_eq!(response.hits, Vec::<SearchHit>::new());
         // A forged hit for the hidden revision cannot be sent even when granted.
         let wide_reader = scope(&[source("hidden", "r1")], &[], 7);
         let forged = search_local_exact(&corpus, &request(wide_reader, "secret", 10));
