@@ -490,6 +490,8 @@ mod tests {
             ("net.connect", CLASS_NET_OUT),
             ("http.request", CLASS_NET_OUT),
             ("ws.connect", CLASS_NET_OUT),
+            ("ws.send", CLASS_NET_OUT),
+            ("ws.close", CLASS_NET_OUT),
             ("exec.python", CLASS_EXEC_PYTHON),
             ("ipc.call", CLASS_APP_IPC),
             ("ipc.subscribe", CLASS_APP_IPC),
@@ -522,7 +524,8 @@ mod tests {
             .map(|entry| entry.name)
             .collect();
         assert_eq!(fs_sandbox, ["fs.sandbox.read", "fs.sandbox.write"]);
-        // net.out holds http.fetch, net.connect, http.request and ws.connect.
+        // net.out holds http.fetch, net.connect, http.request and the
+        // three WebSocket providers.
         let net_out: Vec<&str> = CATALOG_ENTRIES
             .iter()
             .filter(|entry| entry.class == CLASS_NET_OUT)
@@ -530,7 +533,14 @@ mod tests {
             .collect();
         assert_eq!(
             net_out,
-            ["http.fetch", "net.connect", "http.request", "ws.connect"]
+            [
+                "http.fetch",
+                "net.connect",
+                "http.request",
+                "ws.connect",
+                "ws.send",
+                "ws.close"
+            ]
         );
     }
 
