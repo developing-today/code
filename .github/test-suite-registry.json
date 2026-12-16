@@ -675,6 +675,20 @@
       "notes": "Inline Roc expects name the simultaneous-input oracle, straight drafting, turn boost overtake, finish tie/reset, replay and bounded snapshot behavior. The game job also builds program, web and stdio hosts."
     },
     {
+      "id": "id.roc.cart-runner.core",
+      "paths": ["pkgs/id/apps/cart-runner/game/Game.roc"],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/Game.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "Cart Runner replay and restore tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26003],
+      "notes": "First core slice: oracles pin seeded obstacle generation, equal-input replay, collision avoidance by jumping, and identical continuation after snapshot restore. App metadata and host adapters remain later slices."
+    },
+    {
       "id": "id.roc.examples",
       "paths": [
         "pkgs/id/examples/lounge/**",
