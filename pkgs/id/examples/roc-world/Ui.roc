@@ -549,13 +549,7 @@ Ui := {}.{
     ## 21. `alert` (`kind`: error|warning|info|success)
     alert : Str, Str -> Node
     alert = |alert_kind, message| {
-        norm = match lowercase_ascii(alert_kind) {
-            "error" => "error"
-            "warning" => "warning"
-            "success" => "success"
-            _ => "info"
-        }
-        make_text_node("alert", [str_attr("kind", norm)], message)
+        make_text_node("alert", [str_attr("kind", norm_tone(alert_kind))], message)
     }
 
     ## 22. `button`
@@ -732,17 +726,166 @@ Ui := {}.{
     }
 
     # =========================================================================
-    # JSON Serialization (`semantic/1`)
+    # semantic/2 elements (#21537): a document that uses any of these is
+    # emitted as version 2; a document that uses none stays version 1.
     # =========================================================================
 
-    ## Render a semantic `Doc` to exact `semantic/1` wire JSON:
-    ## `{"kind":"semantic","version":1,"title":"...","root":{...},"actions":[...]}`
+    ## `meter`: `value` out of `max` (min 0), with an optional `unit` such as
+    ## "GB". A `max` of zero or less has no ratio, so it degrades to text.
+    meter : Str, I64, I64, Str -> Node
+    meter = |label, value, max, unit| {
+        if max <= 0 {
+            make_text_node("text", [], "${label}: unknown")
+        } else {
+            base = [str_attr("label", label), int_attr("value", value), int_attr("max", max)]
+            clean_unit = Line.sanitize(unit)
+            attrs = if clean_unit == "" { base } else { List.append(base, str_attr("unit", clean_unit)) }
+            make_container("meter", attrs, [])
+        }
+    }
+
+    ## `badge`: a short status chip. `tone` is info|success|warning|error;
+    ## any other tone becomes info, as `alert` does.
+    badge : Str, Str -> Node
+    badge = |tone, content| tone_node("badge", tone, content)
+
+    ## `toast`: a transient notice; an error tone is announced as an alert,
+    ## any other as a polite status.
+    toast : Str, Str -> Node
+    toast = |tone, content| tone_node("toast", tone, content)
+
+    tone_node : Str, Str, Str -> Node
+    tone_node = |node_kind, tone, content| {
+        norm = norm_tone(tone)
+        clean = Line.sanitize(content)
+        blank = is_blank_text(clean)
+        make_text_node(node_kind, [str_attr("tone", norm)], if blank { norm } else { clean })
+    }
+
+    ## Blank as id-core reads it: empty, or only Unicode whitespace (Rust's
+    ## `char::is_whitespace`), so a no-break space alone still counts as blank.
+    is_blank_text : Str -> Bool
+    is_blank_text = |s| blank_from(Str.to_utf8(s), 0)
+
+    blank_from : List(U8), U64 -> Bool
+    blank_from = |bytes, i| {
+        if i >= List.len(bytes) {
+            Bool.True
+        } else {
+            step = whitespace_len(bytes, i)
+            if step == 0 { Bool.False } else { blank_from(bytes, i + step) }
+        }
+    }
+
+    ## Byte length of the whitespace character at `i`, or 0 when there is none.
+    whitespace_len : List(U8), U64 -> U64
+    whitespace_len = |bytes, i| {
+        b0 = List.get(bytes, i) ?? 0
+        b1 = List.get(bytes, i + 1) ?? 0
+        b2 = List.get(bytes, i + 2) ?? 0
+        if b0 == 32 or (b0 >= 9 and b0 <= 13) {
+            1
+        } else if b0 == 194 and (b1 == 133 or b1 == 160) {
+            2
+        } else if b0 == 225 and b1 == 154 and b2 == 128 {
+            3
+        } else if b0 == 226 and b1 == 128 and ((b2 >= 128 and b2 <= 138) or b2 == 168 or b2 == 169 or b2 == 175) {
+            3
+        } else if b0 == 226 and b1 == 129 and b2 == 159 {
+            3
+        } else if b0 == 227 and b1 == 128 and b2 == 128 {
+            3
+        } else {
+            0
+        }
+    }
+
+    norm_tone : Str -> Str
+    norm_tone = |tone| match lowercase_ascii(tone) {
+        "error" => "error"
+        "warning" => "warning"
+        "success" => "success"
+        _ => "info"
+    }
+
+    ## `sparkline`: a titled series of whole numbers. Only the last 512
+    ## points are kept (the semantic/2 bound); an empty series degrades to text.
+    sparkline : Str, List(I64) -> Node
+    sparkline = |title, points| {
+        count = List.len(points)
+        if count == 0 {
+            shown = if Line.sanitize(title) == "" { "Series" } else { title }
+            make_text_node("text", [], "${shown}: no data")
+        } else {
+            kept = if count > max_sparkline_points { List.drop_first(points, count - max_sparkline_points) } else { points }
+            joined = Str.join_with(List.map(kept, I64.to_str), ",")
+            make_container("sparkline", [str_attr("title", title), str_attr("points", joined)], [])
+        }
+    }
+
+    max_sparkline_points : U64
+    max_sparkline_points = 512
+
+    ## `tree`: a titled outline. semantic/2 allows only tree items inside a
+    ## tree, so any other child is dropped.
+    tree : Str, List(Node) -> Node
+    tree = |title, items| make_container("tree", [str_attr("title", title)], List.keep_if(items, is_tree_item))
+
+    ## `tree-item`: one labelled branch or leaf. semantic/2 only accepts a
+    ## tree item inside a `tree` or another tree item. A collapsed branch stays
+    ## reachable on every target; `expanded` only sets its starting state.
+    ## A blank label becomes "(untitled)", since semantic/2 needs one.
+    tree_item : Str, Bool, List(Node) -> Node
+    tree_item = |label, expanded, branches| {
+        clean = Line.sanitize(label)
+        shown = if is_blank_text(clean) { "(untitled)" } else { clean }
+        make_container(
+            "tree-item",
+            [str_attr("label", shown), bool_attr("expanded", expanded)],
+            List.keep_if(branches, is_tree_item),
+        )
+    }
+
+    is_tree_item : Node -> Bool
+    is_tree_item = |node| match node {
+        Element(el) => el.kind == "tree-item"
+        TextFragment(_) => Bool.False
+    }
+
+    ## The wire version a root needs: 2 when any semantic/2 kind appears
+    ## within the depth that `render_json` emits, else 1.
+    wire_version : Node -> U64
+    wire_version = |root| if uses_v2(root, 0) { 2 } else { 1 }
+
+    uses_v2 : Node, U64 -> Bool
+    uses_v2 = |node, depth| {
+        if depth >= max_depth {
+            Bool.False
+        } else {
+            match node {
+                TextFragment(_) => Bool.False
+                Element(el) => is_v2_kind(el.kind) or List.any(el.children, |c| uses_v2(c, depth + 1))
+            }
+        }
+    }
+
+    is_v2_kind : Str -> Bool
+    is_v2_kind = |k| k == "meter" or k == "badge" or k == "toast" or k == "sparkline" or k == "tree" or k == "tree-item"
+
+    # =========================================================================
+    # JSON Serialization (`semantic/1` and `semantic/2`)
+    # =========================================================================
+
+    ## Render a semantic `Doc` to exact wire JSON:
+    ## `{"kind":"semantic","version":1,"title":"...","root":{...},"actions":[...]}`.
+    ## The version is 2 when the document uses a semantic/2 kind.
     render_json : Doc -> Str
     render_json = |document_val| {
         title_json = Line.json_quote(Line.sanitize(document_val.title))
         root_json = render_node_json(document_val.root, 0)
         actions_json = Str.join_with(List.map(document_val.actions, render_action_json), ",")
-        "{\"kind\":\"semantic\",\"version\":1,\"title\":${title_json},\"root\":${root_json},\"actions\":[${actions_json}]}"
+        version = U64.to_str(wire_version(document_val.root))
+        "{\"kind\":\"semantic\",\"version\":${version},\"title\":${title_json},\"root\":${root_json},\"actions\":[${actions_json}]}"
     }
 
     render_action_json : Action -> Str
@@ -1025,6 +1168,26 @@ Ui := {}.{
                             }
                         }
                         "raw" => ["${pad}[raw:${attr_kind}] ${inline_text(el)}"]
+                        "meter" => {
+                            shown = if label == "" { "Meter" } else { label }
+                            unit = find_str_attr(el.attrs, "unit")
+                            suffix = if unit == "" { "" } else { " ${unit}" }
+                            v = find_int_attr(el.attrs, "value", 0)
+                            m = find_int_attr(el.attrs, "max", 0)
+                            ["${pad}${shown}: ${I64.to_str(v)}/${I64.to_str(m)}${suffix}"]
+                        }
+                        "badge" => ["${pad}[${find_str_attr(el.attrs, "tone")}] ${inline_text(el)}"]
+                        "toast" => ["${pad}[${find_str_attr(el.attrs, "tone")}] ${inline_text(el)}"]
+                        "sparkline" => {
+                            shown = if title == "" { "Series" } else { title }
+                            series = Str.join_with(Str.split_on(find_str_attr(el.attrs, "points"), ","), " ")
+                            ["${pad}${shown}: ${series}"]
+                        }
+                        "tree" => {
+                            head = if title == "" { [] } else { ["${pad}== ${title} =="] }
+                            List.concat(head, project_children(el.children, indent + 1, depth + 1))
+                        }
+                        "tree-item" => List.concat(["${pad}- ${label}"], project_children(el.children, indent + 1, depth + 1))
                         _ => {
                             t = inline_text(el)
                             head = if t == "" { [] } else { ["${pad}${t}"] }
@@ -1452,4 +1615,53 @@ expect {
     and Str.contains(json, "\"to\":\"/safe\"")
     and Str.contains(json, "\"src\":\"/ok.png\"")
     and Str.contains(json, "\"to\":\"https://example.com/new\"")
+}
+
+# semantic/2 kinds (#21537): the document is emitted as version 2, values and tones are normalised, and text_projection matches id-core
+expect {
+    d = Ui.doc("V2", Ui.page("P", [
+        Ui.meter("Disk", 3, 10, "GB"),
+        Ui.meter("Broken", 3, 0, ""),
+        Ui.badge("LOUD", "3 stale"),
+        Ui.toast("error", ""),
+        Ui.badge("success", "\u(a0)\u(3000)"),
+        Ui.sparkline("Load", [1, 5, 3, 9]),
+        Ui.sparkline("Empty", []),
+        Ui.tree("Files", [
+            Ui.text("dropped"),
+            Ui.tree_item("src", Bool.False, [Ui.tree_item("main.rs", Bool.True, [])]),
+            Ui.tree_item("", Bool.True, []),
+            Ui.tree_item("\u(a0)", Bool.True, []),
+        ]),
+    ]), [])
+    json = Ui.render_json(d)
+    proj = Ui.text_projection(d)
+    Str.starts_with(json, "{\"kind\":\"semantic\",\"version\":2,")
+    and Str.contains(json, "{\"kind\":\"meter\",\"attrs\":{\"label\":\"Disk\",\"value\":3,\"max\":10,\"unit\":\"GB\"}")
+    and Str.contains(json, "{\"kind\":\"badge\",\"attrs\":{\"tone\":\"info\"}")
+    and Str.contains(json, "{\"kind\":\"toast\",\"attrs\":{\"tone\":\"error\"}")
+    and Str.contains(json, "\"points\":\"1,5,3,9\"")
+    and Str.contains(json, "\"expanded\":false")
+    and Str.contains(json, "\"label\":\"(untitled)\"")
+    and !Str.contains(json, "dropped")
+    and Str.contains(proj, "Disk: 3/10 GB")
+    and Str.contains(proj, "Broken: unknown")
+    and Str.contains(proj, "[info] 3 stale")
+    and Str.contains(proj, "[error] error")
+    and Str.contains(proj, "[success] success")
+    and !Str.contains(json, "\u(a0)")
+    and Str.contains(proj, "Load: 1 5 3 9")
+    and Str.contains(proj, "Empty: no data")
+    and Str.contains(proj, "== Files ==")
+    and Str.contains(proj, "- src")
+    and Str.contains(proj, "- main.rs")
+}
+
+# A document with no semantic/2 kind stays version 1, and a sparkline keeps only its last 512 points
+expect {
+    plain = Ui.render_json(Ui.doc("V1", Ui.page("P", [Ui.text("hi"), Ui.alert("warning", "careful")]), []))
+    long = Ui.render_json(Ui.doc("Long", Ui.sparkline("S", List.repeat(7, 600)), []))
+    kept = Str.join_with(List.repeat("7", 512), ",")
+    Str.starts_with(plain, "{\"kind\":\"semantic\",\"version\":1,")
+    and Str.contains(long, "\"points\":\"${kept}\"")
 }
