@@ -331,7 +331,7 @@ shorthand = |model, word| {
             apply_move(model, "clear ${spot}")
         } else if List.len(bytes) == 1 and is_digit_text(word) {
             apply_move(model, "place ${spot} ${word}")
-        } else if List.len(bytes) == 2 and List.first(bytes) == Ok(110) {
+        } else if List.len(bytes) == 2 and (List.first(bytes) ?? 0) == 110 {
             rest = Str.from_utf8(List.drop_first(bytes, 1)) ?? ""
             if is_digit_text(rest) { apply_move(model, "note ${spot} ${rest}") } else { model }
         } else {
@@ -499,7 +499,7 @@ records = |model| encode(
         { key: "app_id", value: RocJson.String("sudoku") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "level", value: RocJson.String(level_name(model.level)) },
-        { key: "givens", value: json_strings(givens_rows) },
+        { key: "givens", value: json_strings(grid_rows(model.givens)) },
         { key: "cells", value: json_strings(grid_rows(model.cells)) },
         { key: "notes", value: json_strings(List.map(model.notes, note_digits)) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
