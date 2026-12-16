@@ -111,6 +111,8 @@ echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== koi-koi month matching, yaku, koi-koi calls, hidden hands and restore (#26277) ==="
+roc test apps/koi-koi/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
