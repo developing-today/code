@@ -172,7 +172,9 @@ describe("image alt-text editor accessibility", () => {
   it("preserves empty alt for a decorative image from the first render", () => {
     const { view } = createViewWithImage();
     const image = richSchema.nodes.image.create({ src: "/api/images/abc123", alt: "" });
-    const { img } = createNodeView(view, image);
+    const { nv, img } = createNodeView(view, image);
+    views.push(view);
+    nodeViews.push(nv);
     expect(img.getAttribute("alt")).toBe("");
   });
 
