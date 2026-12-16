@@ -65,7 +65,7 @@ pub struct FuelQuote {
 
 impl FuelQuote {
     /// Total units the quote reserves.
-    fn reserve_total(&self) -> Option<u64> {
+    const fn reserve_total(&self) -> Option<u64> {
         self.max_guest_units.checked_add(self.max_host_units)
     }
 }
@@ -478,23 +478,23 @@ impl FuelLedger {
 
     /// Check that a grant and every ancestor are unrevoked and unexpired.
     fn check_live(&self, grant_id: &str, now_ms: u64) -> Result<(), BudgetRefusal> {
-        let mut cursor = Some(grant_id.to_owned());
+        let mut cursor = Some(grant_id);
         let mut seen = BTreeSet::new();
         while let Some(id) = cursor {
-            if !seen.insert(id.clone()) {
-                return Err(BudgetRefusal::Revoked(id));
+            if !seen.insert(id) {
+                return Err(BudgetRefusal::Revoked(id.to_owned()));
             }
             let (grant, _) = self
                 .grants
-                .get(&id)
-                .ok_or_else(|| BudgetRefusal::UnknownGrant(id.clone()))?;
+                .get(id)
+                .ok_or_else(|| BudgetRefusal::UnknownGrant(id.to_owned()))?;
             if grant.revoked {
-                return Err(BudgetRefusal::Revoked(id));
+                return Err(BudgetRefusal::Revoked(id.to_owned()));
             }
             if grant.expires_at_ms <= now_ms {
                 return Err(BudgetRefusal::Expired);
             }
-            cursor = grant.parent.clone();
+            cursor = grant.parent.as_deref();
         }
         Ok(())
     }
