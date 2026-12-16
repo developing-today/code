@@ -10,8 +10,9 @@ Slice 1 landed the SDK skeleton plus the two pure helpers everything
 else builds on (`json`, `grid`); slice 2 adds `screen` and `cap`, so
 all four helpers are in. Slice 3 adds the playable example world,
 [`../zig-counter/`](../zig-counter/) — the counter twin of
-`../roc-counter/` and `../rust-counter/` — leaving the conformance
-run as the follow-up slice on #12596.
+`../roc-counter/` and `../rust-counter/`. The final slice
+[#14470](https://github.com/developing-today/code/pull/14470) added the
+checked-in Zig world to the F12.7 conformance matrix.
 
 ## Layout
 
@@ -60,15 +61,17 @@ build proving the SDK compiles for the guest target, and the
 `../zig-counter/` example's host tests plus guest-module build. No
 Roc toolchain, Rust toolchain, or laptop is needed.
 
-## What remains on #12596
+## F12.7 guest conformance
 
-1. A conformance run of the `../zig-counter/` example against the
-   F12.7 suite: add `zig-counter` (its checked-in `counter.wasm`) to
-   the module list in `pkgs/id/crates/id-worlds/src/sandbox.rs` and
-   record the passing run where the Phase 12 exit audit (#12231) can
-   cite it.
-2. Wiring `zig-sdk-test.sh` into the `roc-test` just recipe once the
-   nix-provided Zig version is confirmed to be 0.16.0 (the nix
-   `zig` package version was not verified in this slice, so the
-   wiring is deliberately left out rather than risk breaking
-   `just ci`).
+The [#12596 completion record](https://github.com/developing-today/code/issues/12596#issuecomment-7139604553)
+records all five checks passing with the checked-in `zig-counter/counter.wasm`
+alongside the Roc and Rust guest modules. From the repository root, reproduce it
+on a Fleet runner:
+
+```sh
+cd pkgs/id && cargo test --locked -p id-worlds --all-features sandbox::tests::conformance
+```
+
+This runs the host ABI, ownership, restore, and capability checks over the
+checked-in guests. It does not rebuild the Zig SDK or guest module. Pinning and
+wiring the separate SDK build script into shared CI is not part of this result.

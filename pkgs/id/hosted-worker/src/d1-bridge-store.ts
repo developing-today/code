@@ -150,6 +150,34 @@ export interface D1EventPage {
   more: boolean;
 }
 
+export type D1UnsupportedStoreTraitOperation =
+  | "prune_entries_tx"
+  | "associate_tx"
+  | "remove_tx"
+  | "resolve_topics"
+  | "topics";
+
+const UNSUPPORTED_STORE_TRAIT_REASONS: Record<D1UnsupportedStoreTraitOperation, string> = {
+  prune_entries_tx: "pruning is an open design question (task 10): headers or only bodies",
+  associate_tx: "a topic's membership is each event's group, written by ingest",
+  remove_tx: "a topic's membership is each event's group, written by ingest",
+  resolve_topics: "reverse topic lookup is not needed by `TopicLogSync`",
+  topics: "listing all topics is not needed by `TopicLogSync`",
+};
+
+/** A hosted adapter refusal that matches the native `TraitStoreError::Unsupported` contract. */
+export class UnsupportedStoreTraitOperationError extends Error {
+  readonly code = "STORE_OPERATION_UNSUPPORTED" as const;
+
+  constructor(
+    readonly operation: D1UnsupportedStoreTraitOperation,
+    readonly reason: string,
+  ) {
+    super(`not implemented: ${reason}`);
+    this.name = "UnsupportedStoreTraitOperationError";
+  }
+}
+
 function blobToBytes(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -164,6 +192,10 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
      checkpoint_header BLOB, checkpoint_seq TEXT,
      PRIMARY KEY (author, seq))`,
   `CREATE UNIQUE INDEX IF NOT EXISTS bridge_events_by_id ON bridge_events(id)`,
+  `CREATE TABLE IF NOT EXISTS bridge_topic_members (
+     topic TEXT NOT NULL, author TEXT NOT NULL, seq INTEGER NOT NULL,
+     PRIMARY KEY (author, seq))`,
+  `CREATE INDEX IF NOT EXISTS bridge_topic_members_by_topic ON bridge_topic_members(topic, author)`,
   `CREATE TABLE IF NOT EXISTS bridge_chains (
      author TEXT PRIMARY KEY, next_seq INTEGER NOT NULL,
      head TEXT)`,
@@ -222,10 +254,40 @@ export class D1BridgeStore {
     }
   }
 
+  /** The hosted boundary uses the same explicit unsupported result as native traits. These
+   * methods let callers handle that result uniformly without checking whether storage is hosted. */
+  async pruneEntriesTx(_author: string, _until: number): Promise<never> {
+    return this.unsupportedTrait("prune_entries_tx");
+  }
+
+  async associateTx(_topic: Uint8Array, _author: string): Promise<never> {
+    return this.unsupportedTrait("associate_tx");
+  }
+
+  async removeTx(_topic: Uint8Array, _author: string): Promise<never> {
+    return this.unsupportedTrait("remove_tx");
+  }
+
+  async resolveTopics(_author: string): Promise<never> {
+    return this.unsupportedTrait("resolve_topics");
+  }
+
+  async topics(): Promise<never> {
+    return this.unsupportedTrait("topics");
+  }
+
+  private unsupportedTrait(operation: D1UnsupportedStoreTraitOperation): never {
+    throw new UnsupportedStoreTraitOperationError(operation, UNSUPPORTED_STORE_TRAIT_REASONS[operation]);
+  }
+
   /** Append one signed event's exact bytes. The sequence must extend
    * the author's stored prefix; anything else is a verification
    * refusal, never a silent overwrite. */
-  async appendEvent(event: D1StoredEvent, checkpoint: D1Checkpoint | null = null): Promise<D1ChainHead> {
+  async appendEvent(
+    event: D1StoredEvent,
+    checkpoint: D1Checkpoint | null = null,
+    topic: Uint8Array | null = null,
+  ): Promise<D1ChainHead> {
     if (!event.author || !event.id || !Number.isSafeInteger(event.seq) || event.seq < 0) {
       throw new Error("malformed event: author, seq and id are required");
     }
@@ -250,6 +312,13 @@ export class D1BridgeStore {
       this.db
         .prepare("INSERT OR REPLACE INTO bridge_chains (author, next_seq, head) VALUES (?, ?, ?)")
         .bind(event.author, next.next_seq, next.head),
+      ...(topic === null
+        ? []
+        : [
+            this.db
+              .prepare("INSERT INTO bridge_topic_members (topic, author, seq) VALUES (?, ?, ?)")
+              .bind(bytesToHex(topic), event.author, event.seq),
+          ]),
       // An applied event is no longer waiting, and is no longer
       // anyone's missing dependency.
       ...this.leaveWaiting(event.id),
@@ -281,6 +350,26 @@ export class D1BridgeStore {
       id: String(r.id),
       bytes: blobToBytes(r.bytes),
     }));
+  }
+
+  /** Authors with an applied event in the topic, matching the native
+   * `TopicStore::resolve` contract. Stored events at or past the first
+   * fork are deliberately excluded by the applied chain head. */
+  async authorsIn(topic: Uint8Array): Promise<string[]> {
+    if (!(topic instanceof Uint8Array) || topic.length !== 32) {
+      throw new Error("topic must be a 32-byte hash");
+    }
+    const { results } = await this.db
+      .prepare(
+        `SELECT DISTINCT members.author
+           FROM bridge_topic_members AS members
+           JOIN bridge_chains AS chains ON chains.author = members.author
+          WHERE members.topic = ? AND members.seq < chains.next_seq
+          ORDER BY members.author`,
+      )
+      .bind(bytesToHex(topic))
+      .all<{ author: unknown }>();
+    return results.map((row) => String(row.author));
   }
 
   /** Bytes this store holds, for the tenant D1 plane of the budget
@@ -832,6 +921,7 @@ export class D1BridgeStore {
       event.checkpoint
         ? { header: event.checkpoint.headerEncoding, seq: event.checkpoint.segmentSeq.toString() }
         : null,
+      event.group,
     );
   }
 
