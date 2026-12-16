@@ -1,13 +1,14 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `4fdcf76ce53449a406a2aa2f92bc0be26cb984d38fde4fdaa7ff15c47cfe5ee7` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `196b21add96b48e6f7ea0e468a192df6660242ff14093209b764f7779b3756a4` (sorted paths and manifest contents).
 
-Tracked app manifests: **180**.
+Tracked app manifests: **183**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
 | App ID | Program source | Declared hosts |
 | --- | --- | --- |
+| `artillery-wind` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `asteroids` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `atc-sequencing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `atlas-notes` | `serve.py` | none declared |
@@ -74,6 +75,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `floor-pack` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `focus-blocks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `galley-rush` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `gear-pulley-ratio` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `gemini-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `gilded-draw` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `gin-rummy` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -148,6 +150,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `recommendations` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `reversi` | `program/` | roc-world, roc-web-wasm |
 | `ribbon-rush` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `river-crossing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `rune-caverns` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `sale-price` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `savings-goal` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
