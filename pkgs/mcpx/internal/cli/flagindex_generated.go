@@ -95,7 +95,6 @@ var handFlagIndex = map[string][]HandFlag{
 		{Name: "output", Usage: "output file path (default stdout)"},
 	},
 	"exec": {
-		{Name: "scope", Usage: "with --prompt, route through recipes (default) or plan a declared operation with ops"},
 		{Name: "ns", Usage: "restrict the client to these namespaces (comma separated)"},
 		{Name: "runtime", Usage: "javascript runtime: auto, deno, bun, node, a name from script.runtimes, or a path"},
 		{Name: "language", Usage: "script language: auto, typescript, javascript, python, or roc (default: script.language)"},
@@ -115,6 +114,7 @@ var handFlagIndex = map[string][]HandFlag{
 		{Name: "no-launcher", Usage: "run the script with no launcher: no globals, no capture, no wrapper"},
 		{Name: "typecheck", Usage: "check the program before running it: off, syntax (parse only), types, strict (on aliases types)"},
 		{Name: "prompt", Usage: "synthesize and execute a script from a natural language prompt"},
+		{Name: "scope", Usage: "with --prompt, route through recipes (default) or plan a declared operation with ops"},
 		{Name: "validate", Usage: "validate script structure, tool signatures, and syntax without executing"},
 		{Name: "repair", Usage: "automatically attempt script repair using configured model if execution fails"},
 		{Name: "dry-run", Usage: "run the script with every tool call intercepted (#1927): nothing executes, each call is reported and answered with a synthetic result"},
@@ -191,11 +191,11 @@ var handFlagIndex = map[string][]HandFlag{
 	},
 	"prompt": {
 		{Name: "run", Usage: "run the script instead of returning it, the same as --autonomy run"},
-		{Name: "scope", Usage: "recipes matches saved scripts; ops returns a declared-operation plan without executing it"},
 		{Name: "autonomy", Usage: "propose returns the script; run executes it (default: prompt.autonomy)"},
 		{Name: "session", Usage: "session key"},
 		{Name: "provider", Usage: "model provider to generate with, overriding legacy repair.provider for this request"},
 		{Name: "model", Usage: "model or profile for this prompt, overriding prompt.model/model.default; repair.model may override script repair"},
+		{Name: "scope", Usage: "route through saved recipes (default) or return a plan for a declared operation with ops"},
 		{Name: "set", Usage: "placeholder value for a matched recipe, key=value; repeatable"},
 	},
 	"prompts": {
@@ -245,6 +245,7 @@ var handFlagIndex = map[string][]HandFlag{
 		{Name: "no-launcher", Usage: "run the script with no launcher: no globals, no capture, no wrapper"},
 		{Name: "typecheck", Usage: "check the program before running it: off, syntax (parse only), types, strict (on aliases types)"},
 		{Name: "prompt", Usage: "synthesize and execute a script from a natural language prompt"},
+		{Name: "scope", Usage: "with --prompt, route through recipes (default) or plan a declared operation with ops"},
 		{Name: "validate", Usage: "validate script structure, tool signatures, and syntax without executing"},
 		{Name: "repair", Usage: "automatically attempt script repair using configured model if execution fails"},
 		{Name: "dry-run", Usage: "run the script with every tool call intercepted (#1927): nothing executes, each call is reported and answered with a synthetic result"},
