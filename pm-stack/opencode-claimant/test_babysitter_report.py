@@ -75,7 +75,21 @@ class TestSummarize(unittest.TestCase):
         self.assertAlmostEqual(row["landed_rate"], 0.5)
         self.assertEqual(row["done_unreported"], 1)
         self.assertEqual(row["stalled_final"], 1)
+        self.assertEqual(row["final_verdicts"], {"done-unreported": 1, "stalled": 1})
         self.assertEqual(out["fires"], 2)
+
+    def test_finished_unbound_idle_explains_zero_landed(self):
+        # A finished session with nothing bound is `idle`, not a
+        # landing: the breakdown must show why landed stays 0.
+        entries = [
+            fire(
+                "2026-12-10T00:00:00Z",
+                {"s1": verdict("opencode-route/workhorse", "idle")},
+            )
+        ]
+        row = report.summarize(entries)["pools"]["opencode-route/workhorse"]
+        self.assertEqual(row["landed"], 0)
+        self.assertEqual(row["final_verdicts"], {"idle": 1})
 
     def test_landed_requires_harvest_signal(self):
         entries = [
