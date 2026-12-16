@@ -257,6 +257,13 @@ fn hand_signed_v1_changelog_preserves_record_signature_id_and_bare_hash_validati
     assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
     assert_eq!(decoded.record_bytes().unwrap(), record);
     assert_eq!(decoded.signed().summary_hash(), Some(bare_hash));
+    let mut record_only = ChangelogEntry::from_canonical_bytes(&record).unwrap();
+    assert_eq!(record_only.signed().summary(), None);
+    record_only
+        .attach_legacy_summary("legacy summary".to_owned())
+        .unwrap();
+    assert_eq!(record_only.canonical_bytes().unwrap(), bytes);
+    assert_eq!(record_only.entry_hash().unwrap(), decoded.entry_hash().unwrap());
     assert_eq!(
         decoded.entry_hash().unwrap(),
         ContentId::new(
