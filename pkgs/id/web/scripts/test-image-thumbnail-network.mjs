@@ -100,11 +100,16 @@ try {
         const request = pending.get(message.id);
         if (!request) return;
         pending.delete(message.id);
+        clearTimeout(request.timer);
         message.error ? request.reject(new Error(message.error.message)) : request.resolve(message.result);
     });
     const rpc = (method, params = {}) => new Promise((resolve, reject) => {
         const id = ++next;
-        pending.set(id, { resolve, reject });
+        const timer = setTimeout(() => {
+            pending.delete(id);
+            reject(new Error(`DevTools timeout: ${method}`));
+        }, 5000);
+        pending.set(id, { resolve, reject, timer });
         sock.send(JSON.stringify({ id, method, params }));
     });
     const evaluate = async (expression) => {
@@ -123,6 +128,7 @@ try {
             placeholderHidden: placeholder.hidden, card: card.getAttribute('aria-label'),
         };
     })()`);
+    await rpc("Emulation.setDeviceMetricsOverride", { width: 800, height: 520, deviceScaleFactor: 1, mobile: false });
     await rpc("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/` });
     await until(async () => (await inspect(0))?.ready, "initial image did not load");
     await until(async () => (await inspect(1))?.placeholder === "Preview unavailable", "no fallback on failed image");
@@ -131,6 +137,18 @@ try {
     assert.equal((await inspect(1)).hidden, "true");
     assert.ok(hits.includes(0) && hits.includes(1));
     const before = hits.length;
+    const geometry = await evaluate(`(() => {
+        const grid = document.querySelector(".pm-image-browser-grid");
+        const tail = document.querySelector('[data-hash=test-59] .pm-image-browser-media');
+        return { viewport: innerHeight, scroll: grid.scrollTop, gridHeight: grid.clientHeight,
+            scrollHeight: grid.scrollHeight, gridBottom: grid.getBoundingClientRect().bottom,
+            tailTop: tail.getBoundingClientRect().top, tailHeight: tail.getBoundingClientRect().height,
+            display: getComputedStyle(grid).display, overflow: getComputedStyle(grid).overflowY };
+    })()`);
+    console.log("Initial thumbnail geometry", JSON.stringify({ geometry, hits }));
+    assert.equal(geometry.display, "grid", "real gallery CSS did not apply");
+    assert.ok(geometry.tailTop > geometry.gridBottom + 120 && geometry.tailHeight > 0,
+        "fixture tail was not beyond initial native overscan");
     assert.ok(before < expected.length && !hits.includes(last), "offscreen image requested too early");
     const tail = await inspect(last);
     assert.equal(tail.src, null);
