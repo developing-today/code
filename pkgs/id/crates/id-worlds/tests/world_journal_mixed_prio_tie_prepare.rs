@@ -104,10 +104,7 @@ impl PrepareHook for TiePrepare {
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.order.lock().unwrap().push(self.id.as_str().to_owned());
-        PrepareDecision::Proceed {
-            annotations: Vec::new(),
-            follow_ups: Vec::new(),
-        }
+        PrepareDecision::Proceed
     }
 }
 
