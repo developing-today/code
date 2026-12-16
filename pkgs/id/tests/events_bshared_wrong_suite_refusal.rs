@@ -115,7 +115,7 @@ fn unsupported_signature_suite_is_refused_at_gate() {
     let admission = EventsAdmission::new(pipeline);
     let alice = key(11);
     let c = ctx("alice");
-    let ev_env = signed_event(61, 0, None);
+    let ev_env = signed_event(11, 0, None);
     let env = carrier("alice", &alice, &ev_env);
     let mut env = env;
     env.body.suite = "rsa-2048-pkcs1".to_owned();
