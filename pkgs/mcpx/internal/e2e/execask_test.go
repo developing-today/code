@@ -62,6 +62,7 @@ func TestAScriptsQuestionsReachALegacyStdioClient(t *testing.T) {
 		"params": map[string]any{"protocolVersion": "2025-06-18",
 			"capabilities": map[string]any{"elicitation": map[string]any{}}}})
 	next()
+	send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
 
 	src := `const [a, b] = await Promise.all([tools.ask.need_repo({}), tools.ask.need_repo({})]);
 await artifact("note.txt", new Uint8Array([104, 105]));
