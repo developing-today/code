@@ -445,6 +445,13 @@ impl MediaStream {
     /// consumed or the assembly buffer extended, so the bytes retained during
     /// assembly never exceed the ceiling the finished artifact is held to.
     ///
+    /// No refusal ends the stream. A refused frame leaves the assembled
+    /// bytes, the credit window and the end state as they were, so after
+    /// [`MediaError::Oversize`] the caller still chooses between
+    /// [`MediaStream::finish_artifact`], which finalizes the admitted prefix,
+    /// and [`MediaStream::finish_discarded`], which releases the buffer, as
+    /// a disconnect does.
+    ///
     /// # Errors
     ///
     /// Returns [`StreamError::AlreadyEnded`] after the end frame,
