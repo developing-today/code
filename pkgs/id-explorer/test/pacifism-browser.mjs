@@ -20,7 +20,9 @@ for (const seed of [0n,1234n,0xffffffffffffffffn]) {
     app.update(1,event);
     const opening=app.records();
     assert.equal(opening.seed,String(seed));
-    assert.equal(JSON.stringify(opening.initial),event);
+    assert.deepEqual(opening.initial, {action:"pacifism.start",walls});
+    app.update(1,JSON.stringify(opening.initial));
+    assert.deepEqual(app.records(),opening);
     for (const [route,outcome] of [["wwddddd","post"],["ssddddd","post"],["ddddd","gate"],["wddddddd","chaser"]]) {
       app.update(1,"restart");
       for (const ch of route) app.update(1,ch);
