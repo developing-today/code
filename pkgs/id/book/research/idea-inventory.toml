@@ -2849,7 +2849,8 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "open-issue"
+# F12.13 (#806) delivered the signed stream, read-only replicas, oversized-checkpoint frames and JournalAckMode; #22268 closed.
+status = "landed"
 sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-11-01_design_id806.md"]
 depends_on = "journal format, region-seam handoff; World journals; receipt contract"
 unblocks = "hosted worlds, spill/read replicas, world mirror at scale; Read scale; hosted read paths"
