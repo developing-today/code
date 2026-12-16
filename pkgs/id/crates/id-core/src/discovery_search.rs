@@ -318,6 +318,147 @@ pub fn open_exact_revision(
     })
 }
 
+/// A provider-bound grant to place revision text in a hosted model request.
+///
+/// This is the third searchable-corpus proposition of #22148. It is separate
+/// from [`ReaderScope`]: reading a revision does not permit sending it, and a
+/// grant never widens what the reader may read. A grant is bound to one
+/// reader, one policy epoch and one named provider.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostedModelGrant {
+    /// Reader the grant was minted for.
+    pub reader_id: String,
+    /// Policy generation the grant was minted under.
+    pub policy_epoch: u64,
+    /// The one provider that may receive the granted text.
+    pub provider: String,
+    /// Exact revisions whose text may be sent.
+    pub revisions: BTreeSet<SourceRevision>,
+    /// Upper bound on the total text bytes in one request.
+    pub max_text_bytes: usize,
+}
+
+/// One revision's text as it may be placed in a hosted model request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostedModelEntry {
+    /// Exact source identity and revision.
+    pub source: SourceRevision,
+    /// Provenance identity for the revision.
+    pub provenance_id: String,
+    /// Revision text. Edges and their provenance are never included.
+    pub text: String,
+}
+
+/// The complete, approved context for one hosted model request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostedModelContext {
+    /// Provider that may receive this context.
+    pub provider: String,
+    /// Reader the context was built for.
+    pub reader_id: String,
+    /// Policy generation that authorized it.
+    pub policy_epoch: u64,
+    /// Corpus generation the hits came from.
+    pub generation: String,
+    /// Granted revisions, in the order the caller selected them.
+    pub entries: Vec<HostedModelEntry>,
+}
+
+/// Why a hosted model context could not be built. Nothing is sent on error.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum EgressError {
+    /// No hits were selected.
+    #[error("no results were selected for the model request")]
+    Empty,
+    /// A selected hit failed the exact-open checks under current state.
+    #[error("a selected result cannot be opened: {0}")]
+    Open(#[from] OpenError),
+    /// The grant was minted for another reader.
+    #[error("the model grant belongs to another reader")]
+    WrongReader,
+    /// The grant was minted under another policy epoch.
+    #[error("the model grant is from another policy generation")]
+    WrongEpoch,
+    /// The grant names another provider.
+    #[error("the model grant does not cover this provider")]
+    WrongProvider,
+    /// A readable revision is not covered by the grant.
+    #[error("source revision is readable but not granted for model requests")]
+    NotGranted,
+    /// The selected text exceeds the grant's byte budget.
+    #[error("selected text is {needed} bytes, over the {limit}-byte grant")]
+    OverBudget {
+        /// Total bytes the selection would send.
+        needed: usize,
+        /// The grant's byte budget.
+        limit: usize,
+    },
+}
+
+/// Build the context for one hosted model request, or refuse it whole.
+///
+/// Every selected hit is rechecked with [`open_exact_revision`] first, so a
+/// grant can never reach text the reader cannot currently open. Then the grant
+/// must match the reader, epoch and provider, cover every selected revision,
+/// and fit its byte budget. Nothing is dropped or truncated: any failure
+/// refuses the whole request. Edges are never placed in the context.
+pub fn hosted_model_context(
+    response: &SearchResponse,
+    selected: &[SearchHit],
+    current_reader: &ReaderScope,
+    current_generation: &str,
+    provider: &str,
+    grant: &HostedModelGrant,
+    corpus: &[SearchDocument],
+) -> Result<HostedModelContext, EgressError> {
+    if selected.is_empty() {
+        return Err(EgressError::Empty);
+    }
+    let opened = selected
+        .iter()
+        .map(|hit| open_exact_revision(response, hit, current_reader, current_generation, corpus))
+        .collect::<Result<Vec<_>, _>>()?;
+    if grant.reader_id != current_reader.reader_id {
+        return Err(EgressError::WrongReader);
+    }
+    if grant.policy_epoch != current_reader.policy_epoch {
+        return Err(EgressError::WrongEpoch);
+    }
+    if grant.provider != provider {
+        return Err(EgressError::WrongProvider);
+    }
+    if opened
+        .iter()
+        .any(|revision| !grant.revisions.contains(&revision.source))
+    {
+        return Err(EgressError::NotGranted);
+    }
+    let needed = opened.iter().fold(0_usize, |total, revision| {
+        total.saturating_add(revision.text.len())
+    });
+    if needed > grant.max_text_bytes {
+        return Err(EgressError::OverBudget {
+            needed,
+            limit: grant.max_text_bytes,
+        });
+    }
+    Ok(HostedModelContext {
+        provider: grant.provider.clone(),
+        reader_id: current_reader.reader_id.clone(),
+        policy_epoch: current_reader.policy_epoch,
+        generation: current_generation.to_owned(),
+        entries: opened
+            .into_iter()
+            .map(|revision| HostedModelEntry {
+                source: revision.source,
+                provenance_id: revision.provenance_id,
+                text: revision.text,
+            })
+            .collect(),
+    })
+}
+
 fn query_terms(query: &str) -> Vec<String> {
     query
         .split_whitespace()
@@ -334,8 +475,9 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        OpenError, ReaderScope, SearchDocument, SearchRequest, SearchStatus, SourceLink,
-        SourceRevision, open_exact_revision, search_local_exact, unavailable_response,
+        EgressError, HostedModelGrant, OpenError, ReaderScope, SearchDocument, SearchRequest,
+        SearchStatus, SourceLink, SourceRevision, hosted_model_context, open_exact_revision,
+        search_local_exact, unavailable_response,
     };
 
     fn source(source_id: &str, revision_id: &str) -> SourceRevision {
@@ -563,5 +705,220 @@ mod tests {
         assert_eq!(opened.source, current);
         assert_eq!(opened.text, "current orchard");
         assert_eq!(opened.provenance_id, "pub-a-2");
+    }
+
+    fn egress_fixture() -> (Vec<SearchDocument>, ReaderScope) {
+        let note = source("note", "r1");
+        let linked = source("linked", "r1");
+        let hidden = source("hidden", "r1");
+        let corpus = vec![
+            document(
+                note.clone(),
+                "orchard plan",
+                true,
+                "prov-note",
+                vec![SourceLink {
+                    edge_id: "edge-note-linked".to_owned(),
+                    target: linked.clone(),
+                    provenance_id: "prov-edge".to_owned(),
+                }],
+            ),
+            document(
+                linked.clone(),
+                "orchard budget",
+                true,
+                "prov-linked",
+                Vec::new(),
+            ),
+            document(
+                hidden.clone(),
+                "orchard secret",
+                true,
+                "prov-hidden",
+                Vec::new(),
+            ),
+        ];
+        let reader = scope(&[note, linked], &["edge-note-linked"], 7);
+        (corpus, reader)
+    }
+
+    fn grant(revisions: &[SourceRevision], max_text_bytes: usize) -> HostedModelGrant {
+        HostedModelGrant {
+            reader_id: "reader-a".to_owned(),
+            policy_epoch: 7,
+            provider: "provider-x".to_owned(),
+            revisions: revisions.iter().cloned().collect(),
+            max_text_bytes,
+        }
+    }
+
+    #[test]
+    fn readable_revision_without_egress_grant_is_refused_whole() {
+        let (corpus, reader) = egress_fixture();
+        let response = search_local_exact(&corpus, &request(reader.clone(), "orchard", 10));
+        assert_eq!(response.hits.len(), 2);
+        let only_note = grant(&[source("note", "r1")], 1024);
+        let refused = hosted_model_context(
+            &response,
+            &response.hits,
+            &reader,
+            "index-4",
+            "provider-x",
+            &only_note,
+            &corpus,
+        );
+        assert_eq!(refused, Err(EgressError::NotGranted));
+    }
+
+    #[test]
+    fn egress_grant_never_widens_reading() {
+        let (corpus, reader) = egress_fixture();
+        let response = search_local_exact(&corpus, &request(reader.clone(), "secret", 10));
+        assert!(response.hits.is_empty());
+        // A forged hit for the hidden revision cannot be sent even when granted.
+        let wide_reader = scope(&[source("hidden", "r1")], &[], 7);
+        let forged = search_local_exact(&corpus, &request(wide_reader, "secret", 10));
+        let hidden_grant = grant(&[source("hidden", "r1")], 1024);
+        let refused = hosted_model_context(
+            &forged,
+            &forged.hits,
+            &reader,
+            "index-4",
+            "provider-x",
+            &hidden_grant,
+            &corpus,
+        );
+        assert_eq!(refused, Err(EgressError::Open(OpenError::NotPermitted)));
+    }
+
+    #[test]
+    fn permitted_edge_does_not_carry_target_text_into_context() {
+        let (corpus, reader) = egress_fixture();
+        let response = search_local_exact(&corpus, &request(reader.clone(), "plan", 10));
+        assert_eq!(response.hits.len(), 1);
+        assert_eq!(response.hits[0].permitted_links.len(), 1);
+        let both = grant(&[source("note", "r1"), source("linked", "r1")], 1024);
+        let context = hosted_model_context(
+            &response,
+            &response.hits,
+            &reader,
+            "index-4",
+            "provider-x",
+            &both,
+            &corpus,
+        )
+        .unwrap();
+        assert_eq!(context.entries.len(), 1);
+        assert_eq!(context.entries[0].source, source("note", "r1"));
+        assert_eq!(context.entries[0].text, "orchard plan");
+        assert!(
+            context.entries.iter().all(|entry| {
+                !entry.text.contains("budget") && entry.provenance_id != "prov-edge"
+            })
+        );
+    }
+
+    #[test]
+    fn grant_for_another_reader_epoch_or_provider_is_refused() {
+        let (corpus, reader) = egress_fixture();
+        let response = search_local_exact(&corpus, &request(reader.clone(), "plan", 10));
+        let base = grant(&[source("note", "r1")], 1024);
+        let call = |grant: &HostedModelGrant, provider: &str| {
+            hosted_model_context(
+                &response,
+                &response.hits,
+                &reader,
+                "index-4",
+                provider,
+                grant,
+                &corpus,
+            )
+        };
+        let mut other_reader = base.clone();
+        other_reader.reader_id = "reader-b".to_owned();
+        assert_eq!(
+            call(&other_reader, "provider-x"),
+            Err(EgressError::WrongReader)
+        );
+        let mut other_epoch = base.clone();
+        other_epoch.policy_epoch = 6;
+        assert_eq!(
+            call(&other_epoch, "provider-x"),
+            Err(EgressError::WrongEpoch)
+        );
+        assert_eq!(call(&base, "provider-y"), Err(EgressError::WrongProvider));
+        assert!(call(&base, "provider-x").is_ok());
+    }
+
+    #[test]
+    fn over_budget_selection_is_refused_not_truncated() {
+        let (corpus, reader) = egress_fixture();
+        let response = search_local_exact(&corpus, &request(reader.clone(), "orchard", 10));
+        let both = grant(&[source("note", "r1"), source("linked", "r1")], 20);
+        let refused = hosted_model_context(
+            &response,
+            &response.hits,
+            &reader,
+            "index-4",
+            "provider-x",
+            &both,
+            &corpus,
+        );
+        assert_eq!(
+            refused,
+            Err(EgressError::OverBudget {
+                needed: 26,
+                limit: 20,
+            })
+        );
+    }
+
+    #[test]
+    fn granted_selection_returns_texts_in_hit_order_with_provenance() {
+        let (corpus, reader) = egress_fixture();
+        let response = search_local_exact(&corpus, &request(reader.clone(), "orchard", 10));
+        let both = grant(&[source("note", "r1"), source("linked", "r1")], 26);
+        let context = hosted_model_context(
+            &response,
+            &response.hits,
+            &reader,
+            "index-4",
+            "provider-x",
+            &both,
+            &corpus,
+        )
+        .unwrap();
+        let got: Vec<(&str, &str, &str)> = context
+            .entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.source.source_id.as_str(),
+                    entry.provenance_id.as_str(),
+                    entry.text.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("linked", "prov-linked", "orchard budget"),
+                ("note", "prov-note", "orchard plan"),
+            ]
+        );
+        assert_eq!(context.provider, "provider-x");
+        assert_eq!(context.policy_epoch, 7);
+        assert_eq!(
+            hosted_model_context(
+                &response,
+                &[],
+                &reader,
+                "index-4",
+                "provider-x",
+                &both,
+                &corpus,
+            ),
+            Err(EgressError::Empty)
+        );
     }
 }
