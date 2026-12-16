@@ -69,6 +69,9 @@ echo "=== SemVer: portable precedence consumer (#26055) ==="
 roc test packages/id-semver/tests/package.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
+
+echo "=== Hidden view: concealed-hand non-interference (#26103) ==="
+roc test packages/id-hidden-view/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
@@ -88,6 +91,8 @@ echo "=== word-search seeded state and adapter contract (#26190) ==="
 roc test apps/word-search/program/main.roc
 echo "=== nonogram-picross deals, unique-solution check and moves (#26126) ==="
 roc test apps/nonogram-picross/game/main.roc
+echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
+roc test apps/slitherlink/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
