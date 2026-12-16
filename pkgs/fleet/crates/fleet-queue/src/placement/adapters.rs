@@ -57,6 +57,15 @@ fn base_eligible(surface: &Value, job: &Job) -> (bool, String) {
             format!("{} is not in this surface's targets", job.repo),
         );
     }
+    if job.laptop_tiers.is_some()
+        && (surf_str(surface, "workflow") != "fleet-command.yml"
+            || surface.get("laptop_tiers_input").and_then(Value::as_bool) != Some(true))
+    {
+        return (
+            false,
+            "this surface does not declare the fleet-command laptop_tiers input".to_string(),
+        );
+    }
     (true, "eligible".to_string())
 }
 
@@ -344,6 +353,16 @@ impl GithubActionsAdapter {
             }
             if let Some(minutes) = job.timeout_minutes {
                 inputs.insert("timeout_minutes".into(), json!(minutes.to_string()));
+            }
+            if let Some(tiers) = &job.laptop_tiers {
+                if self
+                    .surface
+                    .get("laptop_tiers_input")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    inputs.insert("laptop_tiers".into(), json!(tiers));
+                }
             }
             if let Some(id) = dispatch_id {
                 inputs.insert("dispatch_id".into(), json!(id));
@@ -857,17 +876,16 @@ impl Adapter for BlacksmithAdapter {
 
 pub struct CodespaceAdapter {
     surface: Value,
-    scope: RefCell<Option<bool>>,
+    scope: std::cell::Cell<Option<bool>>,
 }
 
 impl CodespaceAdapter {
     fn scope_ok(&self, gh: &dyn Gh) -> bool {
-        let mut slot = self.scope.borrow_mut();
-        if let Some(v) = *slot {
+        if let Some(v) = self.scope.get() {
             return v;
         }
         let ok = gh.codespace_list().is_ok();
-        *slot = Some(ok);
+        self.scope.set(Some(ok));
         ok
     }
 }
@@ -1064,7 +1082,7 @@ pub(super) fn adapter_for(surface: &Value) -> Option<Box<dyn Adapter>> {
         })),
         "codespace" => Some(Box::new(CodespaceAdapter {
             surface: surface.clone(),
-            scope: RefCell::new(None),
+            scope: std::cell::Cell::new(None),
         })),
         "laptop" => Some(Box::new(LaptopAdapter {
             surface: surface.clone(),

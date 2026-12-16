@@ -29,3 +29,5 @@ pub mod id_postcard;
 pub mod id_proxy;
 #[cfg(feature = "id")]
 pub mod id_serve;
+#[cfg(feature = "id")]
+pub mod iroh_identity;
