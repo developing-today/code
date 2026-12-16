@@ -17,7 +17,7 @@ Track C §2.1 recommends compiling multiple user-facing query surfaces onto a si
 
 Across all three families, two classic bugs break security or availability on multi-tenant graphs:
 
-1. **Post-filter existence leaks**: Evaluating an aggregation (`COUNT`, `EXISTS`, `NOT EXISTS`, or `OPTIONAL`) over the unfiltered store and redacting rows only at serialization leaks the existence of unauthorized triples via counts, negation outcomes, or timing. Capability predicates MUST be pushed down into the base triple-scan operator inside `GraphQueryIR` *before* joins, negations, or aggregations execute.
+1. **Post-filter existence leaks**: Evaluating an aggregation (`COUNT`, `EXISTS`, `NOT EXISTS`, or `OPTIONAL`) over the unfiltered store and redacting rows only at serialization leaks the existence of unauthorized triples via counts, negation outcomes, or timing. Capability predicates MUST be pushed down into the base triple-scan operator inside `GraphQueryIR` _before_ joins, negations, or aggregations execute.
 2. **Unbounded recursion & Cartesian blowups**: Unbounded SPARQL property paths (`*`), unrestricted Datalog recursion, or unindexed Cypher/GQL joins can exhaust memory/CPU on a single query unless `GraphQueryIR` enforces mandatory hop bounds (`#21524`), keyset cursor pagination (`#21519`), and fuel/row-scan budgets.
 
 ## 3. Concrete ID Design Annotations (`C6`–`C8`)
