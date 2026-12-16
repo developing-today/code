@@ -1444,6 +1444,8 @@ img.ProseMirror-separator {
   padding: 1em;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  /* Size rows to their cards so overflow creates a scrolling thumbnail grid. */
+  grid-auto-rows: max-content;
   gap: 0.75em;
   min-height: 150px;
 }
