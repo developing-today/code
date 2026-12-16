@@ -157,7 +157,7 @@ fn prepare_hooks_execute_in_ascending_priority_order() {
     let c = ctx("alice");
     let ev_env = signed_event(61, 0, None);
     let env = carrier("alice", &alice, &ev_env);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let shared = SharedEventStore::new(store);
     let items = [BatchAdmissionItem::new(op("op-prio-prep"), &env, &c)];
