@@ -132,6 +132,9 @@ mod writer_set;
 #[cfg(test)]
 mod persistence_tests;
 
+#[cfg(test)]
+mod ingest_model;
+
 pub use author_events::{AuthorEvent, CandidateQuery, Candidates};
 pub use backend::{EventStoreStorage, TenantBackend};
 pub use compaction::CompactionPolicy;

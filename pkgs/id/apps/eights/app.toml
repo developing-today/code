@@ -8,10 +8,6 @@ description = "A two-to-four seat Roc world Crazy Eights shedding game with per-
 kind = "roc-world"
 source = "program/"
 
-[interfaces.web]
-mode = "adapter"
-route = "/eights"
-
 [platforms]
 supported = ["roc-world"]
 default_surface = "text"

@@ -9,6 +9,7 @@ export const routes = [
   ["domino-docks","uuu"+"x".repeat(24),"p3",{p1:42,p2:28,p3:46,p4:33,turns:24}],
   ["ribbon-rush","d".repeat(8)+"s".repeat(6)+"a".repeat(8)+"wwwdddd","won",{p1:781}],
   ["tide-merge","aawwwaaxaw","won",{p1:771,slides:9}],
+  ["pipe-puzzle","dxxsxxxdxxwdssxdxxwwxxdxsxsssxxdxxwx"+"f".repeat(18),"won",{p1:470,filled:18,pours:18}],
   ["rune-caverns","d".repeat(10)+"s".repeat(6)+"a".repeat(10)+"s".repeat(6),"won",{seat:1,p1:474}],
   ["burrow-bell","d".repeat(10)+"s".repeat(8)+"a".repeat(10)+"w".repeat(8),"won",{p1:441}],
   ["volt-vault","ddwdddddxdddwddddd"+"dddwddddxddwdddddd"+"dwddddddxdddwddddd","won",{p1:776}],
