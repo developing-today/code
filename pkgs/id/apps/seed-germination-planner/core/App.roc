@@ -229,9 +229,16 @@ previous_day = |date| {
 }
 
 next_day : Recurrence.Date -> ShiftResult
-next_day = |date| match Recurrence.tomorrow(date) {
-    Ok(value) => { ok: Bool.True, value }
-    Err(_) => { ok: Bool.False, value: date }
+next_day = |date| {
+    if date.day < month_days(date.year, date.month) {
+        { ok: Bool.True, value: { ..date, day: date.day + 1 } }
+    } else if date.month < 12 {
+        { ok: Bool.True, value: { year: date.year, month: date.month + 1, day: 1 } }
+    } else if date.year < 9999 {
+        { ok: Bool.True, value: { year: date.year + 1, month: 1, day: 1 } }
+    } else {
+        { ok: Bool.False, value: date }
+    }
 }
 
 subtract_days : Recurrence.Date, U64 -> ShiftResult
@@ -301,6 +308,8 @@ expect snapshot(restore(snapshot(fixture))) == snapshot(fixture)
 expect lines(restore(snapshot(fixture))) == lines(fixture)
 
 ## Boundary and calendar oracles: zero offsets, leap-day crossing and malformed fields.
+expect format_date(next_day({ year: 2028, month: 2, day: 28 }).value) == "2028-02-29"
+expect !next_day({ year: 9999, month: 12, day: 31 }).ok
 expect lines(update(init(0), 1, "plan 2028-03-01 1 0 0 1 0 0")) == [
     "Last frost: 2028-03-01",
     "Indoor sow date: 2028-02-23 (1 weeks before last frost)",

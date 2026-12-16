@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 
 const paths = process.argv.slice(2);
 const seedOnly = paths[0] === "--seed-germination";
-if ((seedOnly ? paths.length !== 2 : paths.length !== 3) || paths.some(path => !path || path.startsWith("-") && path !== "--seed-germination")) {
+if ((seedOnly ? paths.length !== 2 : paths.length !== 3) || paths.some((path, index) => !path || path.startsWith("-") && !(seedOnly && index === 0 && path === "--seed-germination"))) {
   console.error("Usage: node scripts/test_roc_kit_web.mjs field-notes.html bill-split.html recipe-scaler.html");
   console.error("   or: node scripts/test_roc_kit_web.mjs --seed-germination seed-germination-planner.html");
   process.exit(2);
