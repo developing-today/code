@@ -127,7 +127,10 @@ export function urlExtendsUrl(url: string, base: string): boolean {
   try {
     const u = new URL(url);
     const b = new URL(base);
-    return u.origin === b.origin && (u.pathname === b.pathname || u.pathname.startsWith(b.pathname.endsWith("/") ? b.pathname : `${b.pathname}/`));
+    return (
+      u.origin === b.origin &&
+      (u.pathname === b.pathname || u.pathname.startsWith(b.pathname.endsWith("/") ? b.pathname : `${b.pathname}/`))
+    );
   } catch {
     return false;
   }

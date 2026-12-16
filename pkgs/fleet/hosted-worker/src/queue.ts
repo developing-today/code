@@ -1078,7 +1078,6 @@ async function finishClaim(store: QueueStore, env: QueueEnv, row: TaskRow, opts:
   return (await store.getTask(current.id)) ?? current;
 }
 
-
 /** #20770: claim-path rows without an allTasks() load. Pages the
  *  bounded listTasksPage reader (queue+status in SQL, 100 rows per
  *  D1 response) so no single D1 result can exceed the 50 MB cap,
@@ -1123,7 +1122,11 @@ async function claimPickOnce(
       return null;
     }
     const candidates: TaskRow[] = [];
-    for (const t of await claimScanTasks(store, scope.queue, pickMode === "handoff" ? ["handed_off"] : ["queued", "parked", "handed_off"])) {
+    for (const t of await claimScanTasks(
+      store,
+      scope.queue,
+      pickMode === "handoff" ? ["handed_off"] : ["queued", "parked", "handed_off"],
+    )) {
       if (
         !t.manual_only &&
         payloadNonEmpty(t) &&
@@ -2691,6 +2694,7 @@ async function verbDepRecheck(store: QueueStore, env: QueueEnv, req: Req): Promi
     });
   }
   const limit = intOr(req["limit"], 200);
+  if (limit < 0) fail(2, `dep-recheck: limit must be non-negative, got ${JSON.stringify(req["limit"])}`);
   const now = nowIso(env);
   // Bounded due scan in the store (#17168), never an allTasks load.
   const { rows: due } = await store.listTasksPage({

@@ -1085,7 +1085,11 @@ async fn test_the_methods_outside_the_sync_path_refuse_with_a_reason() {
         "tenant-d1-store-traits-unsupported/v1"
     );
     let operations = contract["operations"].as_array().unwrap();
-    assert_eq!(operations.len(), 5, "matrix covers every unsupported trait method");
+    assert_eq!(
+        operations.len(),
+        5,
+        "matrix covers every unsupported trait method"
+    );
 
     for operation in operations {
         assert_eq!(
@@ -1099,14 +1103,27 @@ async fn test_the_methods_outside_the_sync_path_refuse_with_a_reason() {
         let method = operation["operation"].as_str().unwrap();
         let expected_reason = operation["reason"].as_str().unwrap();
         let result = match method {
-            "prune_entries_tx" => Some(store.prune_entries_tx(&who, &ChainLog, &0).await.map(|_| ())),
-            "associate_tx" => Some(store.associate_tx(&topic, &who, &ChainLog).await.map(|_| ())),
+            "prune_entries_tx" => Some(
+                store
+                    .prune_entries_tx(&who, &ChainLog, &0)
+                    .await
+                    .map(|_| ()),
+            ),
+            "associate_tx" => Some(
+                store
+                    .associate_tx(&topic, &who, &ChainLog)
+                    .await
+                    .map(|_| ()),
+            ),
             "remove_tx" => Some(store.remove_tx(&topic, &who, &ChainLog).await.map(|_| ())),
             "resolve_topics" => Some(store.resolve_topics(&who, &ChainLog).await.map(|_| ())),
             "topics" => Some(store.topics().await.map(|_| ())),
             _ => None,
         };
-        assert!(result.is_some(), "unsupported-operation matrix has unknown native method {method}");
+        assert!(
+            result.is_some(),
+            "unsupported-operation matrix has unknown native method {method}"
+        );
         let result = result.expect("known native method checked above");
         let error = result.expect_err("unsupported trait operation must refuse");
         assert!(

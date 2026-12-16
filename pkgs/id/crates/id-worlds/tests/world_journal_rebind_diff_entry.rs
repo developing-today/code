@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -102,13 +102,40 @@ fn world_journal_refuses_rebind_with_different_entry() {
     let (mut journal, initial) = FileJournal::open(&jpath, "world-rebind").unwrap();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
 
-    let e1 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(1)));
-    let e2 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(2)));
+    let e1 = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(21),
+        TENANT_A,
+        entry_payload(&sample_entry(1)),
+    );
+    let e2 = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(21),
+        TENANT_A,
+        entry_payload(&sample_entry(2)),
+    );
 
-    let first = admission.admit_append(&mut journal, op("wj-rebind-1"), &e1, &ctx("alice", TENANT_A)).unwrap();
-    assert!(matches!(first, WorldJournalAdmissionOutcome::Committed { .. }));
+    let first = admission
+        .admit_append(
+            &mut journal,
+            op("wj-rebind-1"),
+            &e1,
+            &ctx("alice", TENANT_A),
+        )
+        .unwrap();
+    assert!(matches!(
+        first,
+        WorldJournalAdmissionOutcome::Committed { .. }
+    ));
 
-    let second = admission.admit_append(&mut journal, op("wj-rebind-1"), &e2, &ctx("alice", TENANT_A));
+    let second = admission.admit_append(
+        &mut journal,
+        op("wj-rebind-1"),
+        &e2,
+        &ctx("alice", TENANT_A),
+    );
     assert!(second.is_err());
     drop(journal);
     let (_, entries) = FileJournal::open(&jpath, "world-rebind").unwrap();

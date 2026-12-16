@@ -30,18 +30,21 @@ pub mod array_order;
 pub mod array_shorthand;
 pub mod block_list;
 pub mod boundary;
-pub mod cap_area;
 pub mod boundary_surfaces;
 pub mod canonical_cbor;
+pub mod cap_area;
 pub mod connectivity;
 pub mod content_id;
 pub mod custody;
+pub mod deprecation_notice;
 pub mod discovery;
+pub mod discovery_search;
 pub mod durable_write;
 pub mod existence_receipt;
 pub mod frames;
 pub mod freshness;
 pub mod graph;
+pub mod gtfs_schedule;
 pub mod hash_profile;
 pub mod hex;
 pub mod holders;
@@ -59,8 +62,11 @@ pub mod json_unique;
 pub mod key_envelope;
 pub mod layout;
 pub mod lease;
+pub mod lease_bridge;
 pub mod lease_delegation;
+pub mod lease_map;
 pub mod lease_signed;
+pub mod localization;
 pub mod location_ref;
 pub mod login_binding;
 pub mod membership;
@@ -71,6 +77,7 @@ pub mod numeric_value;
 pub mod oidc_login;
 pub mod opaque_login;
 pub mod port;
+pub mod portable_graph;
 pub mod presentation_asset;
 pub mod presentation_fallback;
 pub mod presentation_filter;
@@ -81,6 +88,7 @@ pub mod residency;
 pub mod residency_inventory;
 pub mod sanctions;
 pub mod sanctions_store;
+pub mod schema_lens;
 pub mod seed_phrase;
 pub mod setup_ceremony;
 pub mod setup_statement;
@@ -100,6 +108,7 @@ mod unicode;
 pub use unicode::is_format_char;
 pub mod vfs_location;
 pub mod waiting;
+pub mod wearable_checklist;
 pub mod world_definition;
 pub mod world_key_status;
 
@@ -114,7 +123,7 @@ pub mod screen_codec;
 #[cfg(feature = "world-state")]
 pub mod world_presentation;
 
-#[cfg(feature = "web")]
+#[cfg(feature = "qr")]
 pub mod qr;
 
 /// A request the directory refuses, carried in the error so transports can

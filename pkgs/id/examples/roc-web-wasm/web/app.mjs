@@ -1,3 +1,4 @@
+import { midway, gameKey } from "./midway.mjs";
 import {
   encodeKeyEvent,
   parseTickIntervals,
@@ -20,7 +21,7 @@ const CATEGORIES = [
 ];
 
 const APP_CATALOG = [
-  // Games (15)
+  // Games
   {
     id: "chess",
     name: "Chess",
@@ -59,8 +60,15 @@ const APP_CATALOG = [
     controls: "Click any square or press digits 0–8.",
     caps: ["layout.self"],
   },
+  ...Array.from(midway, ([id,g]) => ({
+    id, name:g.name, category:"games", wasm:"./apps/"+id+"-web.wasm",
+    subtitle:g.hint, controls:g.keys.map(([k,v])=>k.toUpperCase()+" "+v).join(" · "),
+    seats:g.seats, caps:["layout.self",...g.caps],
+  })),
   { id: "asteroids", name: "Asteroids", category: "games", wasm: "./apps/asteroids-web.wasm", subtitle: "Vector space shooter with wrap-around physics.", controls: "Left/Right rotate, Up thrust, Space fire.", caps: ["layout.self", "time.tick"] },
+  { id: "aurora-reach", exampleLine: "rescue 0", name: "Aurora Reach", category: "games", wasm: "./apps/aurora-reach-web.wasm", subtitle: "Rescue a crew or sail a shared ocean.", controls: "rescue 0 starts a mission. Lowercase wasd steers, uppercase jumps. Enter ocean for Free Sail.", caps: [] },
   { id: "burrow", name: "Burrow", category: "games", wasm: "./apps/burrow-web.wasm", subtitle: "Grid digging puzzle with falling boulders.", controls: "Arrow keys / WASD move and dig.", caps: ["layout.self"] },
+  { id: "cloud-cobbler", exampleLine: "stitch", name: "Cloud Cobbler", category: "games", wasm: "./apps/cloud-cobbler-web.wasm", subtitle: "Stitch a temporary bridge across a disappearing gap.", controls: "Enter stitch, east, wait, or reset in the command field; the line control also works on touch screens.", caps: ["layout.self"] },
   { id: "cells", name: "Cells", category: "games", wasm: "./apps/cells-web.wasm", subtitle: "Cellular automata playground.", controls: "Space steps generation; arrows move cursor.", caps: ["layout.self", "time.tick"] },
   { id: "chip8", name: "CHIP-8", category: "games", wasm: "./apps/chip8-web.wasm", subtitle: "Pure Roc CHIP-8 virtual machine.", controls: "Hex keypad 0-9 / A-F; Space steps.", caps: ["layout.self", "time.tick"] },
   { id: "colony", name: "Colony", category: "games", wasm: "./apps/colony-web.wasm", subtitle: "Resource and settlement simulation.", controls: "Use semantic actions or command keys.", caps: ["layout.self", "time.tick"] },
@@ -68,12 +76,13 @@ const APP_CATALOG = [
   { id: "pacifism", name: "Pacifism", category: "games", wasm: "./apps/pacifism-web.wasm", subtitle: "Arena gate-trigger survival game.", controls: "Arrow keys / WASD steer through gates.", caps: ["layout.self", "time.tick"] },
   { id: "territory", name: "Territory", category: "games", wasm: "./apps/territory-web.wasm", subtitle: "Turn-based territory capture board game.", controls: "Arrows select cell; Enter claims.", caps: ["layout.self", "players"] },
   { id: "battleship", name: "Battleship", category: "games", wasm: "./apps/battleship-web.wasm", subtitle: "Two-player Battleship with per-viewer views and placements committed before play.", controls: "Switch viewer, place or auto-place ships, ready, fire, reveal.", caps: ["layout.self"] },
-  { id: "liars-dice", name: "Liar's Dice", category: "games", wasm: "./apps/liars-dice-web.wasm", subtitle: "Liar's Dice for 2 to 6 seats with hidden dice committed before bidding.", controls: "Switch viewer, roll with a salt, bid, call liar.", caps: ["layout.self"] },
   { id: "hearts", name: "Hearts", category: "games", wasm: "./apps/hearts-web.wasm", subtitle: "Four-seat Hearts where each seat sees only its own hand, with a committed shuffle revealed after every hand.", controls: "Pick a seat, pass three cards, play a card on your turn.", caps: ["layout.self"] },
+  { id: "spades", name: "Spades", category: "games", wasm: "./apps/spades-web.wasm", subtitle: "Partnership Spades where each seat sees only its own hand, with bids, nil, bags and a committed shuffle.", controls: "Pick a seat, bid 1 to 13 or nil, play a card on your turn.", caps: ["layout.self"] },
+  { id: "liars-dice", name: "Liar's Dice", category: "games", wasm: "./apps/liars-dice-web.wasm", subtitle: "Liar's Dice for 2 to 6 seats with hidden dice committed before bidding.", controls: "Switch viewer, roll with a salt, bid, call liar.", caps: ["layout.self"] },
 
   // Social (6)
-  { id: "irc", name: "IRC Chat", category: "social", wasm: "./apps/irc-web.wasm", subtitle: "Channel chat with /join, /say, /reply, /quote, /hist.", controls: "Type IRC slash commands or click actions.", caps: ["layout.self", "chat.say", "chat.history"] },
-  { id: "phpbb", name: "phpBB Forums", category: "social", wasm: "./apps/phpbb-web.wasm", subtitle: "Threaded boards, replies, quotes, and moderation audit log.", controls: "Navigate boards and topics via semantic links.", caps: ["layout.self"] },
+  { id: "irc", name: "Chat", category: "social", wasm: "./apps/irc-web.wasm", subtitle: "Channel chat with /join, /say, /reply, /quote, /hist.", controls: "Type a slash command or choose an action.", caps: ["layout.self", "chat.say", "chat.history"] },
+  { id: "phpbb", name: "Forums", category: "social", wasm: "./apps/phpbb-web.wasm", subtitle: "Threaded boards, replies, quotes, and moderation audit log.", controls: "Navigate boards and topics via semantic links.", caps: ["layout.self"] },
   { id: "twitter", name: "Microblog / ATProto", category: "social", wasm: "./apps/twitter-web.wasm", subtitle: "Deterministic timeline, petnames, hashtags, and CAR verification.", controls: "Compose posts or filter hashtags.", caps: ["layout.self"] },
   { id: "instagram", name: "Photo & Media Feed", category: "social", wasm: "./apps/instagram-web.wasm", subtitle: "Content-addressed albums and captions.", controls: "Browse albums or add captions.", caps: ["layout.self"] },
   { id: "sticky-didit", name: "Sticky Notes & Did-It", category: "social", wasm: "./apps/sticky-didit-web.wasm", subtitle: "Revision heads and WriterSet trust evaluation.", controls: "Create notes, supersede heads, evaluate expectations.", caps: ["layout.self"] },
@@ -81,7 +90,7 @@ const APP_CATALOG = [
 
   // Knowledge (6)
   { id: "notion", name: "Notion Workspace", category: "knowledge", wasm: "./apps/notion-web.wasm", subtitle: "Pages, databases, filters, rollups, and read-authority rules.", controls: "Browse pages and query tables.", caps: ["layout.self"] },
-  { id: "obsidian", name: "Obsidian Vault", category: "knowledge", wasm: "./apps/obsidian-web.wasm", subtitle: "Wikilinks, verbatim YAML frontmatter, and ACL-safe backlinks.", controls: "Edit notes and inspect wikilink backlinks.", caps: ["layout.self"] },
+  { id: "obsidian", name: "Vault", category: "knowledge", wasm: "./apps/obsidian-web.wasm", subtitle: "Wikilinks, verbatim YAML frontmatter, and ACL-safe backlinks.", controls: "Edit notes and inspect wikilink backlinks.", caps: ["layout.self"] },
   { id: "jira", name: "Jira Tracker", category: "knowledge", wasm: "./apps/jira-web.wasm", subtitle: "Kanban workflow transitions and hard-blocks DAG.", controls: "Create issues, transition statuses, and add links.", caps: ["layout.self"] },
   { id: "core-graph", name: "Core Graph", category: "knowledge", wasm: "./apps/core-graph-web.wasm", subtitle: "id:// URIs with live vs snapshot transclusion.", controls: "Inspect transcluded objects and delegated grants.", caps: ["layout.self"] },
   { id: "mind-map", name: "Mind Map", category: "knowledge", wasm: "./apps/mind-map-web.wasm", subtitle: "Stable-ID tree nodes with cross-links and reparenting.", controls: "Add cross-links, reparent, or rename nodes.", caps: ["layout.self"] },
@@ -99,9 +108,24 @@ const APP_CATALOG = [
   { id: "qr", name: "QR & D1 URI", category: "viewers", wasm: "./apps/qr-web.wasm", subtitle: "Canonical D1 uppercase alphanumeric QR encode/decode.", controls: "Encode or verify D1 URIs.", caps: ["layout.self"] },
   { id: "cal-personal", name: "Personal Calendar", category: "viewers", wasm: "./apps/cal-personal-web.wasm", subtitle: "Month and agenda views with RFC 5545 .ics import, export, and recurrence.", controls: "Add events, repeat them, page months, import or export .ics.", caps: ["layout.self"] },
   { id: "cal-shared", name: "Shared Calendar", category: "viewers", wasm: "./apps/cal-shared-web.wasm", subtitle: "Multi-writer calendar that keeps concurrent edits visible and shares free/busy per viewer.", controls: "Switch writers, add or move events, grant levels, sync, show free/busy.", caps: ["layout.self"] },
+  { id: "sale-price", exampleLine: "sale 80 25 5.5", name: "Sale Price", category: "viewers", wasm: "./apps/sale-price-web.wasm", subtitle: "Estimate the total at checkout.", controls: "Enter price, discount percent and tax percent.", caps: [] },
+  { id: "floor-pack", exampleLine: "floor 15 12 20 36.50 10", name: "Floor Pack", category: "viewers", wasm: "./apps/floor-pack-web.wasm", subtitle: "Price whole boxes for a room.", controls: "Enter length, width, box coverage, price and waste percentage.", caps: [] },
+  { id: "drive-time", exampleLine: "drive 22:15 180 60 30", name: "Drive Time", category: "viewers", wasm: "./apps/drive-time-web.wasm", subtitle: "Include stops in an arrival estimate.", controls: "Enter departure, miles, average speed and minutes stopped.", caps: [] },
+  { id: "power-cost", exampleLine: "power 1500 4 30 16.5", name: "Power Cost", category: "viewers", wasm: "./apps/power-cost-web.wasm", subtitle: "Estimate appliance energy and cost.", controls: "Enter watts, hours per day, days and cents per kWh.", caps: [] },
+  { id: "focus-blocks", exampleLine: "focus 09:00 25 5 4", name: "Focus Blocks", category: "viewers", wasm: "./apps/focus-blocks-web.wasm", subtitle: "Schedule focused work and breaks.", controls: "Enter start time, work minutes, break minutes and number of blocks.", caps: [] },
+  { id: "reading-pace", exampleLine: "read 320 72 14 30", name: "Reading Pace", category: "viewers", wasm: "./apps/reading-pace-web.wasm", subtitle: "Spread remaining pages over your reading days.", controls: "Enter total pages, pages finished, days left and pages per hour.", caps: [] },
+  { id: "print-fit", exampleLine: "print 3600 2400 10 8", name: "Print Fit", category: "viewers", wasm: "./apps/print-fit-web.wasm", subtitle: "Compare fitting a full photo with filling the paper.", controls: "Enter pixel width and height, then paper width and height in inches.", caps: [] },
+  { id: "trip-cost", exampleLine: "trip 300 30 3.5 2", name: "Trip Cost", category: "viewers", wasm: "./apps/trip-cost-web.wasm", subtitle: "Share fuel costs for a drive.", controls: "Enter miles, miles per gallon, price per gallon and travelers.", caps: [] },
+  { id: "paint-plan", exampleLine: "paint 420 2 350 10", name: "Paint Plan", category: "viewers", wasm: "./apps/paint-plan-web.wasm", subtitle: "Estimate the cans for a project.", controls: "Enter area, coats, coverage per can and extra percent.", caps: [] },
+  { id: "shift-hours", exampleLine: "shift 22:30 06:15 30 4", name: "Shift Hours", category: "viewers", wasm: "./apps/shift-hours-web.wasm", subtitle: "Add up hours worked.", controls: "Enter start and end times, unpaid minutes and shift count.", caps: [] },
+  { id: "unit-price", exampleLine: "compare 3.75 12 6.50 24", name: "Unit Price", category: "viewers", wasm: "./apps/unit-price-web.wasm", subtitle: "Compare two package prices.", controls: "Enter price and quantity for each package in the same unit.", caps: [] },
+  { id: "savings-goal", exampleLine: "plan 500 125 8", name: "Savings Goal", category: "viewers", wasm: "./apps/savings-goal-web.wasm", subtitle: "Plan deposits to hit a target.", controls: "Enter a savings goal, existing savings and weeks left.", caps: [] },
+  { id: "bill-split", exampleLine: "split 42.50 3 18", name: "Bill Split", category: "viewers", wasm: "./apps/bill-split-web.wasm", subtitle: "Share a restaurant bill down to the last cent.", controls: "Try split 42.50 3 18 for three people with an 18% tip.", caps: [] },
+  { id: "recipe-scaler", exampleLine: "scale 4 6 1.5 cups flour", name: "Recipe Scaler", category: "viewers", wasm: "./apps/recipe-scaler-web.wasm", subtitle: "Resize your ingredients for a different number of servings.", controls: "Try scale 4 6 1.5 cups flour, then servings 4 8.", caps: [] },
   { id: "checklist", name: "Checklist", category: "viewers", wasm: "./apps/checklist-web.wasm", subtitle: "Offline shared checklists that merge in any order and flag concurrent edits.", controls: "Switch writers, add, tick, reorder or clear items, sync.", caps: ["layout.self"] },
   { id: "timers", name: "Timers", category: "viewers", wasm: "./apps/timers-web.wasm", subtitle: "Countdown timers and a Pomodoro cycle that ring even while the app is closed.", controls: "Start, pause, resume or cancel named timers; run or skip Pomodoro phases.", caps: ["layout.self"] },
   { id: "poll", name: "Poll", category: "viewers", wasm: "./apps/poll-web.wasm", subtitle: "Plurality, approval, or ranked-choice voting with one ballot each.", controls: "Ask, add options, vote by number, close.", caps: ["layout.self"] },
+  { id: "bookmarks", name: "Bookmarks", category: "viewers", wasm: "./apps/bookmarks-web.wasm", subtitle: "Save links, clip page text so it outlives the page, search it all.", controls: "Add a URL, tag, clip, find, import or export a bookmark file.", caps: ["layout.self"] },
   { id: "qotd", name: "QOTD", category: "viewers", wasm: "./apps/qotd-web.wasm", subtitle: "Deterministic daily quote with curated fallback.", controls: "Inspect daily quote and submit additions.", caps: ["layout.self"] },
   { id: "recommendations", name: "Recommendations", category: "viewers", wasm: "./apps/recommendations-web.wasm", subtitle: "Versioned provenance envelopes with read-authority filtering.", controls: "Browse merged Recent, Recommendations, and Activity.", caps: ["layout.self"] },
 
@@ -175,12 +199,14 @@ let activeAppMeta = APP_CATALOG[0];
 let activeSessionId = null;
 let activeParticipant = 1;
 const joinedSeatsBySession = new Map();
+let clockSignature = "";
 let tickTimers = [];
 let ticksPaused = false;
 let tickSpeed = 1;
 let tickIntervalMs = 1000;
 
 function clearTimers() {
+  clockSignature = "";
   for (const id of tickTimers) clearInterval(id);
   tickTimers = [];
 }
@@ -295,6 +321,7 @@ function syncTickTimers() {
   clearTimers();
   if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
   const intervals = parseTickIntervals(sessionPool.getWants(activeSessionId));
+  clockSignature = intervals.join(",");
   if (intervals.length === 0) {
     tickControlsEl.hidden = true;
     return;
@@ -362,6 +389,11 @@ function render() {
 
   const wants = sessionPool.getWants(activeSessionId);
   wantsEl.textContent = JSON.stringify(wants, null, 2);
+  // Some games subscribe only once the player presses start. Never
+  // restart the clock on every steering input.
+  if (midway.has(activeAppMeta.id) && parseTickIntervals(wants).join(",") !== clockSignature) {
+    syncTickTimers();
+  }
   renderSessionPoolBar();
   renderSecondarySlots();
 }
@@ -415,7 +447,32 @@ function renderCategoryTabs() {
   }
 }
 
+// Line-oriented guests consume a complete command, never a keystroke.
+const lineControls = document.getElementById("line-controls");
+const appLine = document.getElementById("app-line");
+lineControls.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!lineControls.hidden && activeSessionId === sessionIdFor(activeAppMeta)) {
+    dispatchInput(appLine.value);
+    appLine.select();
+  }
+});
+
+const originalKeys = Array.from(keypadEl.childNodes);
 async function selectApp(appMeta) {
+  const game = midway.get(appMeta.id);
+  // The development host is single-step. The public player schedules CPU turns.
+  const pad = game?.playhouse && game.mode!=="Solo" ? [...game.keys,["c","CPU move"]] : game?.keys;
+  keypadEl.replaceChildren(...(game ? pad.map(([key,label])=>{
+    const btn = document.createElement("button");
+    btn.className = "btn btn-sm";
+    btn.type = "button";
+    btn.dataset.key = key;
+    btn.textContent = label;
+    return btn;
+  }) : originalKeys));
+  lineControls.hidden = true;
+  keypadEl.hidden = Boolean(appMeta.exampleLine);
   clearTimers();
   const prevSid = activeSessionId;
   if (prevSid && prevSid !== sessionIdFor(appMeta) && sessionPool.has(prevSid)) {
@@ -447,6 +504,10 @@ async function selectApp(appMeta) {
       allowedCaps: appMeta.caps ?? ["layout.self"],
     });
     activeSessionId = sid;
+    if (appMeta.exampleLine && appMeta === activeAppMeta) {
+      lineControls.hidden = false;
+      appLine.value = appMeta.exampleLine;
+    }
 
     const wants = sessionPool.getWants(sid);
     const hasPlayers = wantsPlayers(wants);
@@ -508,7 +569,8 @@ btnBackground.addEventListener("click", () => {
 });
 
 screenHost.addEventListener("keydown", (event) => {
-  const encoded = encodeKeyEvent(event);
+  if (activeAppMeta.exampleLine) return;
+  const encoded = midway.has(activeAppMeta.id) ? gameKey(event.key) : encodeKeyEvent(event);
   if (encoded === null) return;
   event.preventDefault();
   dispatchInput(encoded);

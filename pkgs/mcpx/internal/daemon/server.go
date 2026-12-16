@@ -621,7 +621,15 @@ func (s *Server) publish() error {
 	daemonKey := ""
 	if cfg := s.currentConfig(); cfg != nil {
 		cfgPath = cfg.Path
-		daemonKey = FingerprintConfig(cfg.Sources)
+		// No sources means no key: FingerprintConfig hashes an empty
+		// list to the non-empty SHA-256 prefix e3b0c44298fc, which
+		// would advertise a daemon key that names neither the unkeyed
+		// socket nor the unkeyed info file (Paths.ForConfig("")), so
+		// clients would look for a keyed daemon that does not exist.
+		// Keyed configs keep the fingerprint (#23259).
+		if len(cfg.Sources) > 0 {
+			daemonKey = FingerprintConfig(cfg.Sources)
+		}
 	}
 	return s.paths.WriteInfo(Info{
 		PID:        os.Getpid(),
@@ -951,15 +959,22 @@ func (s *Server) stopServing() { s.stopServingForRestart(false) }
 // what is left of the drain window, so the whole stop is bounded by
 // pool.ExecDrainTimeout, the same window a reload gives a replaced pool. The
 // HTTP grace is capped to that window too, so a long http.shutdownGrace cannot
-// stretch the stop past it.
+// stretch the stop past it. The drain is then followed by a second wait for
+// the HTTP server to go quiescent: the drain cuts the calls that outlived the
+// window with the reason they were cut, and their handlers are still writing
+// those errors when the drain returns -- the first Shutdown already gave up
+// waiting (its grace expired while the calls were still inside the window),
+// so without this wait the process exits under the handlers and their
+// callers see a bare EOF instead of the reason. Shutdown waits for
+// connections to go idle, which is exactly the response being written.
 func (s *Server) stopServingForRestart(restart bool) {
 	window := pool.ExecDrainTimeout
 	start := time.Now()
+	grace := defaults.HTTPShutdownGrace
+	if s.set != nil {
+		grace = s.set.Duration("http.shutdownGrace")
+	}
 	if s.httpSrv != nil {
-		grace := defaults.HTTPShutdownGrace
-		if s.set != nil {
-			grace = s.set.Duration("http.shutdownGrace")
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), min(grace, window))
 		_ = s.httpSrv.Shutdown(ctx)
 		cancel()
@@ -967,9 +982,18 @@ func (s *Server) stopServingForRestart(restart bool) {
 	if s.reg != nil {
 		if restart {
 			s.reg.CloseWithinForRestart(window - time.Since(start))
-			return
+		} else {
+			s.reg.CloseWithin(window - time.Since(start))
 		}
-		s.reg.CloseWithin(window - time.Since(start))
+	}
+	// Let the handlers the drain just cut answer before the process exits.
+	// Bounded so the whole stop stays within window+grace.
+	if s.httpSrv != nil {
+		if remain := window + grace - time.Since(start); remain > 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), min(grace, remain))
+			_ = s.httpSrv.Shutdown(ctx)
+			cancel()
+		}
 	}
 }
 
@@ -1462,7 +1486,15 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := withRun(withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), s.callSettings(r)), r.Header.Get("X-Mcpx-Run"))
+	callSet := s.callSettings(r)
+	callPolicy := defaultConsumerPolicy()
+	if callSet != nil {
+		callPolicy = consumerPolicyFrom(callSet)
+	}
+	ctx := withRun(withPolicy(
+		withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), callSet),
+		callPolicy,
+	), r.Header.Get("X-Mcpx-Run"))
 	reply := writeJSON
 	if req.Relay != nil {
 		rw := &relayWriter{w: w}
@@ -1506,7 +1538,44 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		s.logger.Printf("call %s.%s failed in %s: %v", req.Server, req.Tool, dur, err)
-		reply(w, failureStatus(err), failureBody(err))
+		body := failureBody(err)
+		if callBody, ok := body.(CallErrorBody); ok && failedCallRepairEligible(req) {
+			policy := s.policyFor(ctx)
+			var proposal *CallRepairProposal
+			if settings.AutonomyAtLeast(policy.RepairAutonomy, "run") && repairFailureSideEffectFree(err) {
+				repairedSource, repairErr := s.buildFailedCallRepairSource(ctx, req.Server, req.Tool, args, err, cc.SessionID)
+				if repairErr == nil {
+					retryStart := time.Now()
+					retryResult, retryArgs, retried, retryErr := s.retryCallFromSource(ctx, req.Server, req.Tool, cc, repairedSource)
+					if retried {
+						s.reportCallFrame(ctx, req.Server, req.Tool, cc.SessionID, retryArgs, retryStart, retryResult, retryErr)
+						callBody.RepairRetried = true
+						if retryErr != nil {
+							callBody.RepairRetryError = retryErr.Error()
+						}
+					}
+					if retried && retryErr == nil {
+						reply(w, http.StatusOK, map[string]any{
+							"result": retryResult, "durationMs": time.Since(start).Milliseconds(),
+							"traceId": cc.CallID, "repairRetried": true,
+						})
+						return
+					}
+					proposal = s.storeCallRepairProposal(repairedSource, r.Header.Get("X-Mcpx-Run"), cc.SessionID)
+				}
+			} else {
+				consented := false
+				if policy.RepairAutonomy == "ask" && repairFailureSideEffectFree(err) {
+					consented = s.askRepairConsent(ctx, req.Server, req.Tool, cc.SessionID, err)
+				}
+				proposal = s.proposeFailedCallRepair(
+					ctx, req.Server, req.Tool, args, err, cc.SessionID, r.Header.Get("X-Mcpx-Run"), consented,
+				)
+			}
+			callBody.RepairProposal = proposal
+			body = callBody
+		}
+		reply(w, failureStatus(err), body)
 		return
 	}
 	reply(w, 200, map[string]any{"result": res, "durationMs": dur.Milliseconds(), "traceId": cc.CallID})

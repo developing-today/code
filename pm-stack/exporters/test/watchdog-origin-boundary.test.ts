@@ -52,7 +52,9 @@ describe("urlExtendsUrl (#10630 rung-3 tab recognition)", () => {
   });
   test("rejects sibling paths and lookalike origins", () => {
     expect(urlExtendsUrl("https://fixture.invalid/loginevil", "https://fixture.invalid/login")).toBe(false);
-    expect(urlExtendsUrl("https://fixture.invalid.attacker.invalid/login", "https://fixture.invalid/login")).toBe(false);
+    expect(urlExtendsUrl("https://fixture.invalid.attacker.invalid/login", "https://fixture.invalid/login")).toBe(
+      false,
+    );
   });
 });
 

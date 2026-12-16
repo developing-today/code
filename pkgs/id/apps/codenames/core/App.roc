@@ -203,10 +203,10 @@ next_team = |m, why| {
 }
 
 view : Model -> Str
-view = |m| Line.format_lines(List.concat(
-    ["CODENAMES team=${m.team} phase=${m.phase} clue=${m.clue} ${U64.to_str(m.clue_count)} commit=${short(m.commitment)}"],
-    projection(m),
-))
+view = |m| Line.format_lines(List.concat([header(m)], projection(m)))
+
+header : Model -> Str
+header = |m| "CODENAMES team=${m.team} phase=${m.phase} clue=${m.clue} ${U64.to_str(m.clue_count)} commit=${short(m.commitment)}"
 
 projection : Model -> List(Str)
 projection = |m| List.map(seq(25), |i| {
@@ -222,7 +222,23 @@ stdio_view : Model -> Str
 stdio_view = |m| Line.format_lines(List.concat(projection(m), [m.last_msg]))
 
 layout : Model, U64, U64 -> Str
-layout = |m, _w, _h| view(m)
+layout = |m, _w, _h| Line.format_lines(List.concat(
+    [header(m), layout_action(m)],
+    projection(m),
+))
+
+layout_action : Model -> Str
+layout_action = |m| if m.phase == "over" {
+    "ACTION: reveal"
+} else if m.viewer == "spectator" {
+    "READ ONLY: follow the clue and revealed words"
+} else if is_spymaster(m.viewer, m.team) and m.phase == "clue" {
+    "ACTION: clue <word> <count>"
+} else if is_agent(m.viewer, m.team) and m.phase == "guess" {
+    "ACTION: guess <1..25> or end"
+} else {
+    "WAIT: ${m.team} ${m.phase}"
+}
 
 records : Model -> Str
 records = |m| json(RocJson.Object([
@@ -387,6 +403,20 @@ expect {
 expect {
     spectator = { ..init(12), viewer: "spectator" }
     !Str.contains(view(spectator), "assassin")
+}
+# Oracle: browser users can see the action available to their role without
+# exposing the hidden key to operatives or spectators.
+expect {
+    spymaster = { ..init(12), viewer: "red-spymaster" }
+    operative = { ..init(12), viewer: "red-agent", phase: "guess", clue: "PLANET", clue_count: 2 }
+    spectator = { ..init(12), viewer: "spectator" }
+    ended = { ..init(12), viewer: "spectator", phase: "over" }
+    Str.contains(layout(spymaster, 800, 600), "ACTION: clue <word> <count>")
+    and Str.contains(layout(operative, 800, 600), "ACTION: guess <1..25> or end")
+    and Str.contains(layout(spectator, 800, 600), "READ ONLY")
+    and Str.contains(layout(ended, 800, 600), "ACTION: reveal")
+    and !Str.contains(layout(operative, 800, 600), "assassin")
+    and !Str.contains(layout(spectator, 800, 600), "assassin")
 }
 expect {
     spectator = { ..init(12), viewer: "spectator", phase: "guess" }

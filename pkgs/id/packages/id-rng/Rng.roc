@@ -1,0 +1,23 @@
+## Preserve the portable xorshift64 stream shared by Craps, Farkle and Yacht.
+Rng := {}.{
+    ## Normalise only a fresh game seed. Resumed games use their saved state.
+    initialize : U64 -> U64
+    initialize = |seed| if seed == 0 { 2685821657736338717 } else { seed }
+
+    ## Raw state transition. Zero state has a distinct legacy recovery constant.
+    step : U64 -> U64
+    step = |state| {
+        s = if state == 0 { 88172645463325252 } else { state }
+        a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
+        b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
+        U64.bitwise_xor(b, U64.shl_wrap(b, 17))
+    }
+
+    ## Advance once and project that state to a die face. Retain modulo
+    ## projection for replay compatibility rather than resampling.
+    roll_six : U64 -> { state : U64, face : U64 }
+    roll_six = |state| {
+        next = step(state)
+        { state: next, face: 1 + next % 6 }
+    }
+}

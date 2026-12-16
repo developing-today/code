@@ -29,6 +29,8 @@ export class QueueError extends Error {
     readonly httpStatus?: number,
     /** The request may have committed even though its response was lost. */
     readonly outcomeUnknown = false,
+    /** HTTP status received from the broker, distinct from its payload/error status. */
+    readonly upstreamStatus?: number,
   ) {
     super(message);
   }
@@ -136,11 +138,18 @@ export class QueueClient {
         throw new QueueError(
           `queue broker ${path} returned a non-JSON body (HTTP ${res.status}): ${text.slice(0, 300)}`,
           res.status,
+          false,
+          res.status,
         );
       }
     }
     if (!res.ok) {
-      throw new QueueError(`queue broker ${path} failed (HTTP ${res.status}): ${text.slice(0, 300)}`, res.status);
+      throw new QueueError(
+        `queue broker ${path} failed (HTTP ${res.status}): ${text.slice(0, 300)}`,
+        res.status,
+        false,
+        res.status,
+      );
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
       throw new QueueError(`queue broker ${path} returned an unexpected shape: expected an envelope object`);
@@ -295,12 +304,10 @@ export class QueueClient {
   async findTaskBySessionId(sessionId: string): Promise<TaskRow | null> {
     const env = await this.call("/list", { session_id: sessionId, rich: true, limit: 100 });
     const rows = this.envelopeRows(env, "/list");
-    const live = (row: TaskRow) =>
-      (row.progress as Record<string, unknown> | undefined)?.session_id === sessionId;
+    const live = (row: TaskRow) => (row.progress as Record<string, unknown> | undefined)?.session_id === sessionId;
     const cleared = (row: TaskRow) =>
-      ((row.progress as Record<string, unknown> | undefined)?.session_cleared as
-        | Record<string, unknown>
-        | undefined)?.session_id === sessionId;
+      ((row.progress as Record<string, unknown> | undefined)?.session_cleared as Record<string, unknown> | undefined)
+        ?.session_id === sessionId;
     if (rows.some((row) => !live(row) && !cleared(row))) {
       throw new QueueError("broker ignored the session_id list filter (#21696)");
     }

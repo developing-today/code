@@ -383,12 +383,15 @@ describe("github-ci scheduled retention (#6581)", () => {
     expect(calls).toEqual([
       {
         db: "fleet-platform",
-        sql: "DELETE FROM ci_events WHERE received_at < datetime('now', '-90 days')",
+        sql: "DELETE FROM ci_events WHERE datetime(received_at) < datetime('now', '-90 days')",
       },
     ]);
 
     calls.length = 0;
-    await worker.scheduled!({ cron: "*/5 * * * *", scheduledTime: Date.UTC(2026, 11, 10) } as ScheduledEvent, workerEnv);
+    await worker.scheduled!(
+      { cron: "*/5 * * * *", scheduledTime: Date.UTC(2026, 11, 10) } as ScheduledEvent,
+      workerEnv,
+    );
     expect(calls.some(({ db }) => db === "fleet-queue")).toBe(true);
     expect(calls.some(({ sql }) => sql.startsWith("DELETE FROM ci_events"))).toBe(false);
 

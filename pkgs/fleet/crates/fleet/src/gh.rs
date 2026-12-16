@@ -2131,59 +2131,15 @@ fn tiers_all_from_lists(entries: &[(GhApp, Vec<String>)]) -> Vec<TokenSource> {
 /// through the rotation. Only a LEADING `--raw` is ours: later
 /// positions belong to `gh` (its own `--raw-field` family lives
 /// further along the command line, never first).
-fn raw_args(args: &[String], raw_env: bool) -> Option<Vec<String>> {
-    if args.first().is_some_and(|a| a == "--raw") {
-        return Some(args[1..].to_vec());
-    }
-    if raw_env {
-        return Some(args.to_vec());
-    }
-    None
-}
-
-/// Raw mode: exec the real `gh` with the caller's ambient
-/// environment untouched — no token resolved, none injected, no
-/// failover. Stdio is inherited (not captured) so interactive
-/// `gh` behaves exactly as it does unwrapped; the exit code is
-/// the child's own. The one deliberate exception to "untouched"
-/// is the shim recursion guard (SHIM_GUARD_ENV): without it a
-/// PATH `gh` that is the gh-fleet shim re-enters fleet instead
-/// of reaching the pristine gh raw mode promises (#14650).
-fn run_raw(gh_bin: &str, args: &[String]) -> i32 {
-    match Command::new(gh_bin)
-        .args(args)
-        .env(SHIM_GUARD_ENV, "1")
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-    {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("fleet gh --raw: {}", spawn_failure_message(gh_bin, &e));
-            EXIT_UNRESOLVED
-        }
-    }
-}
-
-fn closure_binding(
-    initialize: impl FnOnce() -> Result<Option<String>, String>,
-) -> gh_closure::Binding {
-    let resolved_session_id = match initialize() {
-        Ok(id) => id,
-        Err(error) => {
-            eprintln!("fleet gh: {error}; closure record will omit the session id");
-            return gh_closure::Binding::from_failed_session_resolution();
-        }
-    };
-    gh_closure::Binding::from_resolved_session_id(resolved_session_id)
-}
-
 // ---------------------------------------------------------------------------
 // `fleet git-credential` — the git credential helper (code#16577), in
 // the `git_credential` submodule (split for the production-line guard,
 // #16255 slice 14). Re-exported so existing paths are unchanged.
 // ---------------------------------------------------------------------------
+mod closures;
+use closures::closure_binding;
+mod raw;
+use raw::{raw_args, run_raw};
 
 mod git_credential;
 
@@ -2255,7 +2211,7 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
         };
     }
     if args.first().is_some_and(|a| a == "closures") {
-        return run_closures(&args[1..]);
+        return closures::run_closures(&args[1..]);
     }
     // Sync verbs (#10973, step 2.2 of #9016): strictly-parsed typed
     // verbs that rewrite to the canonical gh call. The rewrite is
@@ -2492,34 +2448,6 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
         }
     }
     code
-}
-
-/// `fleet gh closures [<item>]`: print closure records, one JSON
-/// object per line, optionally only those for one item number.
-fn run_closures(tail: &[String]) -> i32 {
-    if tail.len() == 1 && matches!(tail[0].as_str(), "--help" | "-h") {
-        println!("{CLOSURES_USAGE}");
-        return EXIT_OK;
-    }
-    if tail.len() > 1 {
-        return usage_error(&format!(
-            "unexpected argument '{}' for 'fleet gh closures'",
-            tail[1]
-        ));
-    }
-    let log = match std::fs::read_to_string(gh_closure::log_path()) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            eprintln!("fleet gh closures: cannot read the closure log: {e}");
-            return EXIT_UNRESOLVED;
-        }
-    };
-    let item = tail.first().map(|s| s.trim_start_matches('#'));
-    for r in gh_closure::query(&log, item) {
-        println!("{r}");
-    }
-    EXIT_OK
 }
 
 // ---------------------------------------------------------------------------

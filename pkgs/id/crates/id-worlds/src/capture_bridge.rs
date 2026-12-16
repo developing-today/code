@@ -114,7 +114,8 @@ pub enum CaptureError {
     /// Sealing was requested with no pending frames.
     #[error("no pending frames to seal")]
     EmptySegment,
-    /// The sealed segment would exceed the blob size limit.
+    /// The sealed segment would exceed the blob size limit, or its
+    /// uncompressed body would exceed replay's body limit (#25095).
     #[error("sealed segment exceeds the blob size limit")]
     SegmentTooLarge,
     /// The sequence counter would overflow.
@@ -666,8 +667,24 @@ impl CaptureRing {
     /// The ring is reset only after both signatures succeed, so a failed
     /// seal leaves every pending frame in place.
     pub fn seal(&mut self, sealer: &mut SegmentSealer) -> Result<SealedSegment, CaptureError> {
+        self.seal_with_body_limit(sealer, MAX_SEGMENT_BODY_BYTES)
+    }
+
+    /// Seal with an explicit uncompressed-body limit (#25095): replay
+    /// refuses to inflate a body past [`MAX_SEGMENT_BODY_BYTES`], so a
+    /// body that would cross the limit is refused here, before anything
+    /// is compressed, signed or committed, and the pending frames stay
+    /// in place for a retry or explicit handling.
+    fn seal_with_body_limit(
+        &mut self,
+        sealer: &mut SegmentSealer,
+        replay_body_limit: u64,
+    ) -> Result<SealedSegment, CaptureError> {
         if self.pending.is_empty() {
             return Err(CaptureError::EmptySegment);
+        }
+        if uncompressed_body_bytes(self.pending.iter().map(Vec::len))? > replay_body_limit {
+            return Err(CaptureError::SegmentTooLarge);
         }
         let frame_count =
             u32::try_from(self.pending.len()).map_err(|_e| CaptureError::SegmentFull)?;
@@ -791,6 +808,27 @@ fn segment_logical_id(journal_id: &JournalId, first_seq: u64) -> LogicalBlobId {
     LogicalBlobId::new(*hasher.finalize().as_bytes())
 }
 
+/// Uncompressed length of the segment body for frames of the given
+/// lengths: the [`BODY_HEADER_LEN`] header plus a 4-byte length prefix
+/// and the payload of every frame (#25095). This is the length replay's
+/// inflation bound ([`MAX_SEGMENT_BODY_BYTES`]) is measured against.
+fn uncompressed_body_bytes(
+    frame_lengths: impl IntoIterator<Item = usize>,
+) -> Result<u64, CaptureError> {
+    let mut bytes = BODY_HEADER_LEN as u64;
+    for frame_len in frame_lengths {
+        if frame_len > MAX_FRAME_BYTES {
+            return Err(CaptureError::FrameTooLarge { len: frame_len });
+        }
+        let frame_len = u64::try_from(frame_len).map_err(|_error| CaptureError::SegmentTooLarge)?;
+        bytes = bytes
+            .checked_add(4)
+            .and_then(|total| total.checked_add(frame_len))
+            .ok_or(CaptureError::SegmentTooLarge)?;
+    }
+    Ok(bytes)
+}
+
 fn compress_body(
     first_seq: u64,
     frame_count: u32,
@@ -808,63 +846,81 @@ fn compress_body(
     Ok(encoder.finish()?)
 }
 
-fn decompress_body(bytes: &[u8], commit: &SegmentCommit) -> Result<Vec<Vec<u8>>, CaptureError> {
+struct DecodedSegmentBody {
+    frames: Vec<Vec<u8>>,
+    state: [u8; 32],
+}
+
+fn decompress_body(
+    bytes: &[u8],
+    commit: &SegmentCommit,
+    retain_frames: bool,
+) -> Result<DecodedSegmentBody, CaptureError> {
     let limit = (BODY_HEADER_LEN as u64)
         .saturating_add(u64::from(commit.frame_count) * (4 + MAX_FRAME_BYTES as u64))
         .min(MAX_SEGMENT_BODY_BYTES);
-    let mut body = Vec::new();
-    ZlibDecoder::new(bytes)
-        .take(limit + 1)
-        .read_to_end(&mut body)
-        .map_err(|_e| CaptureError::Mismatch("segment body does not decompress"))?;
-    if body.len() as u64 > limit {
-        return Err(CaptureError::Mismatch(
-            "segment body exceeds its declared bound",
-        ));
-    }
-    let mut pos = 0;
-    let first_seq = u64::from_le_bytes(
-        take_slice(&body, &mut pos, 8)?
-            .try_into()
-            .map_err(|_e| CaptureError::Mismatch("segment body is truncated"))?,
-    );
-    let count = u32::from_le_bytes(
-        take_slice(&body, &mut pos, 4)?
-            .try_into()
-            .map_err(|_e| CaptureError::Mismatch("segment body is truncated"))?,
-    );
+    let mut body = ZlibDecoder::new(bytes).take(limit + 1);
+    let mut first = [0u8; 8];
+    let mut count = [0u8; 4];
+    read_segment_bytes(&mut body, &mut first)?;
+    read_segment_bytes(&mut body, &mut count)?;
+    let first_seq = u64::from_le_bytes(first);
+    let count = u32::from_le_bytes(count);
     if first_seq != commit.first_seq || count != commit.frame_count {
         return Err(CaptureError::Mismatch(
             "segment body range differs from commit",
         ));
     }
-    let mut frames = Vec::with_capacity(count as usize);
-    for _ in 0..count {
-        let len = u32::from_le_bytes(
-            take_slice(&body, &mut pos, 4)?
-                .try_into()
-                .map_err(|_e| CaptureError::Mismatch("segment body is truncated"))?,
-        ) as usize;
+
+    let mut frames = Vec::with_capacity(if retain_frames { count as usize } else { 0 });
+    let mut frame = Vec::new();
+    let mut state = commit.prev_state;
+    for offset in 0..u64::from(count) {
+        let mut encoded_len = [0u8; 4];
+        read_segment_bytes(&mut body, &mut encoded_len)?;
+        let len = u32::from_le_bytes(encoded_len) as usize;
         if len > MAX_FRAME_BYTES {
             return Err(CaptureError::Mismatch(
                 "segment frame exceeds the frame limit",
             ));
         }
-        frames.push(take_slice(&body, &mut pos, len)?.to_vec());
+        // Reserve the final byte for an EOF check. Read the payload directly
+        // into its returned buffer instead of retaining a second full body.
+        if len as u64 >= body.limit() {
+            return Err(CaptureError::Mismatch(
+                "segment body exceeds its declared bound",
+            ));
+        }
+        frame.resize(len, 0);
+        read_segment_bytes(&mut body, &mut frame)?;
+        state = advance_state(&state, first_seq + offset, &frame);
+        if retain_frames {
+            frames.push(std::mem::take(&mut frame));
+        }
     }
-    if pos != body.len() {
-        return Err(CaptureError::Mismatch("segment body has trailing bytes"));
+
+    let mut trailing = [0u8; 1];
+    loop {
+        match body.read(&mut trailing) {
+            Ok(0) => return Ok(DecodedSegmentBody { frames, state }),
+            Ok(_) if body.limit() == 0 => {
+                return Err(CaptureError::Mismatch("segment body exceeds its declared bound"));
+            }
+            Ok(_) => return Err(CaptureError::Mismatch("segment body has trailing bytes")),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(CaptureError::Mismatch("segment body does not decompress")),
+        }
     }
-    Ok(frames)
 }
 
-fn take_slice<'a>(body: &'a [u8], pos: &mut usize, n: usize) -> Result<&'a [u8], CaptureError> {
-    let slice = pos
-        .checked_add(n)
-        .and_then(|end| body.get(*pos..end))
-        .ok_or(CaptureError::Mismatch("segment body is truncated"))?;
-    *pos += n;
-    Ok(slice)
+fn read_segment_bytes(reader: &mut impl Read, bytes: &mut [u8]) -> Result<(), CaptureError> {
+    reader.read_exact(bytes).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            CaptureError::Mismatch("segment body is truncated")
+        } else {
+            CaptureError::Mismatch("segment body does not decompress")
+        }
+    })
 }
 
 /// A replayed segment: its commitment and the exact frames it sealed.
@@ -874,6 +930,40 @@ pub struct ReplayedSegment {
     pub commit: SegmentCommit,
     /// Frames in sequence order, starting at `commit.first_seq`.
     pub frames: Vec<Vec<u8>>,
+}
+
+/// Maximum segments accepted by a single all-or-nothing verification call.
+pub const MAX_VERIFY_BATCH_SEGMENTS: usize = 8;
+
+/// Borrowed inputs for one segment of a verified replay batch.
+#[derive(Clone, Copy)]
+pub struct ReplaySegmentRef<'a> {
+    /// The journal entry already opened by the caller.
+    pub entry: &'a OpenedJournalEntry,
+    /// The blob object described by that entry.
+    pub blob: &'a OpenedBlobObject,
+    /// The compressed bytes to verify.
+    pub bytes: &'a [u8],
+}
+
+/// An all-or-nothing replay batch could not be verified.
+#[derive(Debug, Error)]
+pub enum ReplayBatchError {
+    /// More segments were supplied than the batch accepts.
+    #[error("replay batch exceeds the segment count limit")]
+    TooManySegments,
+    /// The supplied compressed bytes exceed the caller's budget.
+    #[error("replay batch exceeds its compressed byte budget")]
+    ByteBudget,
+    /// An individual segment was refused.
+    #[error("replay batch segment {index}: {error}")]
+    Segment {
+        /// Zero-based index in the supplied batch.
+        index: usize,
+        /// The same verification error as for an individual segment.
+        #[source]
+        error: CaptureError,
+    },
 }
 
 /// Replays sealed segments in journal order, checking continuity.
@@ -922,6 +1012,61 @@ impl ReplayCursor {
         blob: &OpenedBlobObject,
         bytes: &[u8],
     ) -> Result<ReplayedSegment, CaptureError> {
+        self.apply_inner(entry, blob, bytes, true)
+    }
+
+    /// Verify one segment and advance without storing decoded frames.
+    ///
+    /// The caller still verifies the entry's place in the journal, as with
+    /// [Self::apply]. Verification reuses one bounded frame buffer.
+    ///
+    /// # Errors
+    /// Refuses the same blob, commitment, and continuity errors as replay.
+    pub fn verify(
+        &mut self,
+        entry: &OpenedJournalEntry,
+        blob: &OpenedBlobObject,
+        bytes: &[u8],
+    ) -> Result<SegmentCommit, CaptureError> {
+        self.apply_inner(entry, blob, bytes, false).map(|segment| segment.commit)
+    }
+
+    /// Verify a bounded batch without retaining frames. Commit cursor state
+    /// only if every segment is valid, in order, and within the byte budget.
+    /// The caller still verifies the entries' place in the journal fold.
+    ///
+    /// # Errors
+    /// Refuses excessive count or input bytes before decoding, and reports
+    /// the first refused segment and its zero-based input index.
+    pub fn verify_batch(
+        &mut self,
+        segments: &[ReplaySegmentRef<'_>],
+        compressed_byte_budget: usize,
+    ) -> Result<Vec<SegmentCommit>, ReplayBatchError> {
+        if segments.len() > MAX_VERIFY_BATCH_SEGMENTS {
+            return Err(ReplayBatchError::TooManySegments);
+        }
+        let mut remaining = compressed_byte_budget;
+        for segment in segments {
+            remaining = remaining.checked_sub(segment.bytes.len()).ok_or(ReplayBatchError::ByteBudget)?;
+        }
+        let mut candidate = *self;
+        let mut commits = Vec::with_capacity(segments.len());
+        for (index, segment) in segments.iter().enumerate() {
+            commits.push(candidate.verify(segment.entry, segment.blob, segment.bytes)
+                .map_err(|error| ReplayBatchError::Segment { index, error })?);
+        }
+        *self = candidate;
+        Ok(commits)
+    }
+
+    fn apply_inner(
+        &mut self,
+        entry: &OpenedJournalEntry,
+        blob: &OpenedBlobObject,
+        bytes: &[u8],
+        retain_frames: bool,
+    ) -> Result<ReplayedSegment, CaptureError> {
         let commit = SegmentCommit::from_entry(&entry.entry)?;
         if commit.blob_id != blob.id {
             return Err(CaptureError::Mismatch("entry commits a different blob"));
@@ -941,16 +1086,122 @@ impl ReplayCursor {
                 "segment starts from a different state",
             ));
         }
-        let frames = decompress_body(bytes, &commit)?;
-        let mut state = commit.prev_state;
-        for (offset, frame) in (0u64..).zip(&frames) {
-            state = advance_state(&state, commit.first_seq + offset, frame);
-        }
+        let DecodedSegmentBody { frames, state } = decompress_body(bytes, &commit, retain_frames)?;
         if state != commit.state {
             return Err(CaptureError::Mismatch("replayed state differs from commit"));
         }
         self.next_seq = commit.first_seq + u64::from(commit.frame_count);
         self.state = state;
         Ok(ReplayedSegment { commit, frames })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use id_core::graph::journal::{JournalCheckpointPolicy, JournalGenesis, JournalScope};
+
+    const MAC_KEY: [u8; 32] = [7; 32];
+
+    fn graph() -> LogicalGraphId {
+        LogicalGraphId::new([9; 32])
+    }
+
+    fn writer() -> SigningKey {
+        SigningKey::from_bytes(&[41; 32])
+    }
+
+    fn writer_set() -> WriterSetSpec {
+        WriterSetSpec {
+            epoch: 0,
+            writers: std::iter::once(writer().verifying_key().to_bytes()).collect(),
+        }
+    }
+
+    fn genesis() -> id_core::graph::journal::OpenedJournalGenesis {
+        JournalGenesis {
+            scope: JournalScope::Session {
+                session_id: "capture-limit".to_owned(),
+            },
+            mode: JournalMode::StrictChain,
+            app_module_hash: raw_content_id(b"capture-limit"),
+            initial_writer_set: writer_set(),
+            checkpoint_policy: JournalCheckpointPolicy {
+                max_entries: 8,
+                quorum_m: 1,
+                witness_keys: std::iter::once(writer().verifying_key().to_bytes()).collect(),
+            },
+        }
+        .sign(graph(), "ctx", "writer", &writer())
+        .unwrap()
+    }
+
+    #[test]
+    fn replay_body_length_counts_header_and_each_frame_prefix_at_the_real_limit() {
+        // Oracle: the body is a 12-byte header plus a 4-byte prefix and payload
+        // for every frame. 4095 max frames plus this final payload is exactly
+        // 256 MiB; one more payload byte crosses the replay limit.
+        let full_frames = std::iter::repeat_n(MAX_FRAME_BYTES, 4095);
+        let exact = full_frames.clone().chain(std::iter::once(49_140));
+        assert_eq!(
+            uncompressed_body_bytes(exact).unwrap(),
+            MAX_SEGMENT_BODY_BYTES
+        );
+
+        let over = std::iter::repeat_n(MAX_FRAME_BYTES, 4095).chain(std::iter::once(49_141));
+        assert_eq!(
+            uncompressed_body_bytes(over).unwrap(),
+            MAX_SEGMENT_BODY_BYTES + 1
+        );
+        let all_full = std::iter::repeat_n(MAX_FRAME_BYTES, 4096);
+        assert!(uncompressed_body_bytes(all_full).unwrap() > MAX_SEGMENT_BODY_BYTES);
+    }
+
+    #[test]
+    fn over_limit_seal_refuses_before_commit_and_keeps_frames_for_boundary_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let genesis = genesis();
+        let mut journal = SegmentSealer::new(
+            graph(),
+            genesis.id,
+            JournalMode::StrictChain,
+            writer_set(),
+            writer(),
+        );
+        let frames = vec![b"first".to_vec(), b"second".to_vec()];
+        let body_bytes = uncompressed_body_bytes(frames.iter().map(Vec::len)).unwrap();
+        let mut ring = CaptureRing::create(
+            dir.path().join("ring"),
+            MAC_KEY,
+            CaptureConfig::DEFAULT,
+            1,
+            genesis_state(&genesis.id),
+        )
+        .unwrap();
+        for (index, frame) in frames.iter().enumerate() {
+            assert_eq!(
+                ring.append(frame, index as u64 + 1).unwrap(),
+                index as u64 + 1
+            );
+        }
+
+        let refused = ring.seal_with_body_limit(&mut journal, body_bytes - 1);
+        assert!(
+            matches!(refused, Err(CaptureError::SegmentTooLarge)),
+            "one byte over the configured body limit must refuse before sealing"
+        );
+        assert_eq!(ring.pending(), frames.as_slice());
+        assert_eq!(ring.next_seq(), 3);
+        assert_eq!(journal.next_entry_seq(), 1);
+        assert_eq!(journal.head(), genesis.id);
+
+        let sealed = ring.seal_with_body_limit(&mut journal, body_bytes).unwrap();
+        let mut replay = ReplayCursor::new(&genesis.id);
+        let verified = replay
+            .apply(&sealed.entry, &sealed.blob, &sealed.bytes)
+            .unwrap();
+        assert_eq!(verified.frames, frames);
+        assert_eq!(replay.next_seq(), 3);
     }
 }

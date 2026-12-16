@@ -7,9 +7,16 @@
 // new. Live wiring (server tick, real unit runner, state file) is the
 // next slice on #21729; nothing here enables live remediation.
 import {
-  decideRemediation, deserializeState, emptyState, recordAttempt,
-  serializeState, setInFlight,
-  type ActionId, type FacetId, type RemediationDecision, type RemediationState,
+  decideRemediation,
+  deserializeState,
+  emptyState,
+  recordAttempt,
+  serializeState,
+  setInFlight,
+  type ActionId,
+  type FacetId,
+  type RemediationDecision,
+  type RemediationState,
 } from "./remediation.ts";
 
 export interface RemediationStore {
@@ -34,7 +41,11 @@ export async function runRemediation(
   // "nothing attempted" to the next tick.
   await deps.store.write(serializeState(setInFlight(state, req.facet, req.action, req.now)));
   let verified = false;
-  try { verified = (await deps.runner(req.facet, req.action)).verified; } catch { verified = false; }
+  try {
+    verified = (await deps.runner(req.facet, req.action)).verified;
+  } catch {
+    verified = false;
+  }
   const next = recordAttempt(state, req.facet, req.action, req.incidentId, req.now, { verified });
   await deps.store.write(serializeState(next));
   return { decision, state: next, executed: true };
