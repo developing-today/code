@@ -81,6 +81,8 @@ note = "../not-a-dependency/package.roc"
         self.assertEqual(by_name["id-qr"]["modules"], ["Qr"])
         self.assertEqual(by_name["id-qr"]["import_policy"], "zero-dependency")
         self.assertIn("packages/id-qr/tests/package.roc", by_name["id-qr"]["consumer_manifests"])
+        self.assertIn("packages/id-starter-witness/package.roc",
+                      by_name["id-calculator"]["consumer_manifests"])
         self.assertEqual(by_name["id-feed-reader"]["manifest"], "packages/id-feed-reader/main.roc")
         self.assertEqual(by_name["id-feed-reader"]["import_policy"], "unclassified")
         self.assertTrue(by_name["id-feed-reader"]["import_observations"])
