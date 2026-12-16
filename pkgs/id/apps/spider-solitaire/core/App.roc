@@ -867,7 +867,7 @@ expect {
     first = list_at(m.piles, 0)
     hidden = at(first, 0)
     swapped = { ..m, piles: put_at(m.piles, 0, put_at(first, 0, at(m.stock, 0))), stock: put_at(m.stock, 0, hidden) }
-    reordered = { ..m, stock: List.reverse(m.stock) }
+    reordered = { ..m, stock: List.concat(List.drop_first(m.stock, 1), List.take_first(m.stock, 1)) }
     records(swapped) == records(m)
     and records(reordered) == records(m)
     and view(swapped) == view(m)
