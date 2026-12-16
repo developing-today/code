@@ -28,6 +28,13 @@ class FakeEventSource implements PhaserSceneEventSource {
     for (const listener of [...(this.listeners.get(event) ?? [])]) listener(...args);
   }
 
+  queued(event: string, ...args: unknown[]): () => void {
+    const listeners = [...(this.listeners.get(event) ?? [])];
+    return () => {
+      for (const listener of listeners) listener(...args);
+    };
+  }
+
   listenerCount(event: string): number {
     return this.listeners.get(event)?.size ?? 0;
   }
@@ -53,6 +60,13 @@ class FakeWorldHost implements IdWorldSessionBinding<string, { type: string; x: 
 
   get activeRegistrations(): number {
     return this.subscribers.size;
+  }
+
+  queued(frame: string): () => void {
+    const subscribers = [...this.subscribers];
+    return () => {
+      for (const listener of subscribers) listener(frame);
+    };
   }
 
   emit(frame: string): void {
@@ -103,6 +117,89 @@ describe("Phaser ID world scene adapter", () => {
     scene.events.emit("start");
     expect(scene.input.listenerCount("pointerdown")).toBe(0);
     expect(host.activeRegistrations).toBe(0);
+  });
+
+  it("ignores old queued input and frames after restart without affecting a sibling scene", () => {
+    const scene = fakeScene();
+    const sibling = fakeScene();
+    const host = new FakeWorldHost();
+    const frames: string[] = [];
+    const siblingFrames: string[] = [];
+    const pointerToIntent = ({ x, y }: PhaserPointerLike) => ({ type: "pointer_down", x, y });
+    const adapter = bindPhaserSceneToWorld({
+      scene,
+      session: host,
+      pointerToIntent,
+      onFrame: (frame) => frames.push(frame),
+    });
+    const other = bindPhaserSceneToWorld({
+      scene: sibling,
+      session: host,
+      pointerToIntent,
+      onFrame: (frame) => siblingFrames.push(frame),
+    });
+
+    const oldInput = scene.input.queued("pointerdown", { x: 1, y: 2, button: 0 });
+    const oldFrame = host.queued("queued before restart");
+    scene.events.emit("shutdown");
+    expect(host.activeRegistrations).toBe(1);
+    scene.events.emit("start");
+    oldInput();
+    oldFrame();
+    host.emit("after restart");
+    scene.input.emit("pointerdown", { x: 14, y: 27, button: 0 });
+
+    expect(frames).toEqual(["after restart"]);
+    expect(siblingFrames).toEqual(["queued before restart", "after restart"]);
+    expect(host.intents).toEqual([{ type: "pointer_down", x: 14, y: 27 }]);
+    adapter.destroy();
+    expect(host.activeRegistrations).toBe(1);
+    other.destroy();
+    expect(host.activeRegistrations).toBe(0);
+  });
+
+  it("releases a subscription when the initial frame shuts down the scene synchronously", () => {
+    const scene = fakeScene();
+    const host = new FakeWorldHost();
+    const adapter = bindPhaserSceneToWorld({
+      scene,
+      session: {
+        sendIntent: (intent: { type: string; x: number; y: number }) => host.sendIntent(intent),
+        subscribe: (listener: (frame: string) => void) => {
+          const release = host.subscribe(listener);
+          listener("initial");
+          return release;
+        },
+      },
+      pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
+      onFrame: () => scene.events.emit("shutdown"),
+    });
+
+    expect(host.activeRegistrations).toBe(0);
+    expect(host.registrations).toEqual(["subscribe", "unsubscribe"]);
+    expect(scene.input.listenerCount("pointerdown")).toBe(0);
+    adapter.destroy();
+  });
+
+  it("removes scene listeners when initial subscription fails", () => {
+    const scene = fakeScene();
+    expect(() =>
+      bindPhaserSceneToWorld({
+        scene,
+        session: {
+          sendIntent: () => {},
+          subscribe: () => {
+            throw new Error("subscription unavailable");
+          },
+        },
+        pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
+      })
+    ).toThrow("subscription unavailable");
+
+    for (const event of ["start", "shutdown", "destroy"]) {
+      expect(scene.events.listenerCount(event)).toBe(0);
+    }
+    expect(scene.input.listenerCount("pointerdown")).toBe(0);
   });
 
   it("forwards frames only while the scene is active", () => {
