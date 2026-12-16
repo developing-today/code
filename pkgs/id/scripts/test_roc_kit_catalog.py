@@ -5,6 +5,8 @@ import subprocess
 import sys
 import unittest
 
+from roc_kit_catalog import fixture_package_aliases
+
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts/roc-kit.py"
 
@@ -53,6 +55,19 @@ class Catalog(unittest.TestCase):
         for row in rows:
             self.assertTrue((ROOT / row["path"]).is_file(), row)
         self.assertIn("source only", self.search("--all", "Qr.to_svg").stdout)
+
+    def test_consumer_alias_discovery_ignores_comments_and_body_strings(self):
+        fixture = '''# historical: "../unused/package.roc"
+package [Consumer] {
+    # commented: "../old/package.roc",
+    public_api: "../package.roc",
+    sibling: "../../../packages/other/package.roc", # alias used by the fixture
+}
+note = "../not-a-dependency/package.roc"
+'''
+        self.assertEqual(fixture_package_aliases(fixture),
+                         ["../package.roc", "../../../packages/other/package.roc"])
+        self.assertEqual(fixture_package_aliases('note = "../unrelated/package.roc"'), [])
 
     def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
         result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],
