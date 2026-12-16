@@ -149,7 +149,7 @@ fn prepare_hooks_execute_in_ascending_priority_order() {
     let admission = EventsAdmission::new(pipeline);
     let alice = key(11);
     let c = ctx("alice");
-    let ev_env = signed_event(61, 0, None);
+    let ev_env = signed_event(11, 0, None);
     let env = carrier("alice", &alice, &ev_env);
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
