@@ -3905,6 +3905,69 @@ mod tests {
     }
 
     #[test]
+    fn suite_manifest_file_references_stay_under_the_manifest_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let contract = id_worlds::shell_contract::ShellContract::embedded().unwrap();
+        let digest = blake3::hash(id_worlds::shell_contract::SHELL_CONTRACT_JSON.as_bytes())
+            .to_hex()
+            .to_string();
+        let evidence = r#"{"schema":"id-shell-workflow-evidence","version":1,"oracle":"fixture","cases":[{"id":"join","expected":["accepted"],"evidence":["test"]}]}"#;
+        let session = "{\"from\":\"server\",\"frame\":{\"type\":\"snapshot\",\"snapshot\":{}}}\n";
+        std::fs::write(dir.path().join("workflow-evidence.json"), evidence).unwrap();
+        std::fs::write(dir.path().join("session.jsonl"), session).unwrap();
+        std::fs::write(outside.path().join("workflow-evidence.json"), evidence).unwrap();
+        std::fs::write(outside.path().join("session.jsonl"), session).unwrap();
+
+        let manifest = dir.path().join("suite.json");
+        let make_manifest = |workflow_evidence: &str, session: &str| {
+            serde_json::json!({
+                "suite": "id-shell-conformance-suite",
+                "version": 1,
+                "contract": {
+                    "version": contract.version,
+                    "revision": contract.revision,
+                    "digest": format!("blake3:{digest}"),
+                },
+                "workflow_evidence": workflow_evidence,
+                "shells": [{
+                    "name": "external",
+                    "artifact": {
+                        "name": "external-shell",
+                        "version": "0.1.0",
+                        "digest": format!("blake3:{}", "b".repeat(64)),
+                    },
+                    "target": "x86_64-unknown-linux-gnu",
+                    "statement": {
+                        "sends": ["join"],
+                        "presents": ["snapshot"],
+                        "providers": [],
+                        "workflow": ["join"],
+                    },
+                    "exclusions": ["rendering"],
+                    "session": session,
+                }]
+            })
+        };
+        let run = |workflow_evidence: &str, session: &str| {
+            std::fs::write(&manifest, make_manifest(workflow_evidence, session).to_string())
+                .unwrap();
+            check_suite_file(&manifest, true)
+        };
+
+        // Oracle: any file read by a manifest must canonicalize beneath its own directory.
+        assert!(run("workflow-evidence.json", "session.jsonl").is_ok());
+        assert!(run(
+            outside.path().join("workflow-evidence.json").to_str().unwrap(),
+            "session.jsonl",
+        )
+        .is_err());
+        assert!(run("../workflow-evidence.json", "session.jsonl").is_err());
+        assert!(run("workflow-evidence.json", outside.path().join("session.jsonl").to_str().unwrap()).is_err());
+        assert!(run("workflow-evidence.json", "../session.jsonl").is_err());
+    }
+
+    #[test]
     fn the_public_shell_external_fixture_and_negative_cases_match_the_oracle() {
         let fixture_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../contract/examples/public-shell");
