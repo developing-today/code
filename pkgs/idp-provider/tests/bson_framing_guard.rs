@@ -1,6 +1,6 @@
 use idp_provider::bson_framing_guard::{
-    decode_temporal, is_temporal_type, parse_bson_string, BsonError, BsonTemporal, TYPE_DATETIME,
-    TYPE_STRING, TYPE_TIMESTAMP,
+    BsonError, BsonTemporal, TYPE_DATETIME, TYPE_STRING, TYPE_TIMESTAMP, decode_temporal,
+    is_temporal_type, parse_bson_string,
 };
 
 fn frame(s: &str) -> Vec<u8> {
@@ -42,8 +42,11 @@ fn missing_terminator_and_interior_nul_rejected() {
     let mut no_term = frame("abc");
     let n = no_term.len();
     no_term[n - 1] = b'!';
-    assert_eq!(parse_bson_string(&no_term), Err(BsonError::MissingTerminator));
-    let mut interior = ((4i32)).to_le_bytes().to_vec();
+    assert_eq!(
+        parse_bson_string(&no_term),
+        Err(BsonError::MissingTerminator)
+    );
+    let mut interior = (4i32).to_le_bytes().to_vec();
     interior.extend_from_slice(b"a\0b\0");
     assert_eq!(parse_bson_string(&interior), Err(BsonError::InteriorNul));
 }
@@ -69,7 +72,10 @@ fn timestamp_decodes_as_seconds_plus_increment() {
     let raw: u64 = ((1_700_000_000u64) << 32) | 42;
     assert_eq!(
         decode_temporal(TYPE_TIMESTAMP, &raw.to_le_bytes()),
-        Ok(BsonTemporal::Timestamp { seconds: 1_700_000_000, increment: 42 })
+        Ok(BsonTemporal::Timestamp {
+            seconds: 1_700_000_000,
+            increment: 42
+        })
     );
 }
 
@@ -79,7 +85,10 @@ fn same_bytes_are_not_interchangeable_between_date_and_timestamp() {
     let as_date = decode_temporal(TYPE_DATETIME, &raw.to_le_bytes()).unwrap();
     let as_ts = decode_temporal(TYPE_TIMESTAMP, &raw.to_le_bytes()).unwrap();
     assert_ne!(as_date, as_ts);
-    assert_eq!(decode_temporal(TYPE_STRING, &raw.to_le_bytes()), Err(BsonError::UnknownTemporalType));
+    assert_eq!(
+        decode_temporal(TYPE_STRING, &raw.to_le_bytes()),
+        Err(BsonError::UnknownTemporalType)
+    );
     assert!(is_temporal_type(TYPE_DATETIME) && is_temporal_type(TYPE_TIMESTAMP));
     assert!(!is_temporal_type(TYPE_STRING));
 }

@@ -672,7 +672,16 @@ test("terminal passage becomes one reader-scoped card through a fresh browser an
     await expect(page.getByRole("status")).toContainText("Reader B session active");
     const cancelled = create();
     await open(cancelled);
-    await page.getByRole("button", { name: "Cancel preview" }).click();
+    const reviewTitle = page.getByRole("heading", { name: "Review before saving" });
+    const cancel = page.getByRole("button", { name: "Cancel preview" });
+    await expect(reviewTitle).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(reviewTitle).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(save).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(message).toContainText("Preview cancelled");
     expect(terminal("reader b\nconfirm " + cancelled)).toContain("Card or source unavailable");
     const revoked = create();

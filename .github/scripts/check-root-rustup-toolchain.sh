@@ -76,7 +76,16 @@ print(value.strip())
 PY
 )" || fail "cannot read channel from pkgs/id/rust-toolchain.toml: $expected_channel"
 
-active_line="$(cd "$ID_DIR" && rustup show active-toolchain 2>&1)" || fail "rustup show active-toolchain failed: $active_line"
+active_raw="$(cd "$ID_DIR" && rustup show active-toolchain 2>&1)" || fail "rustup show active-toolchain failed: $active_raw"
+# rustup may precede the answer with `info:` notice lines (a channel
+# sync on first use in the directory lands in the same capture); the
+# answer is the line carrying the selection reason in parentheses.
+# Taking the first token of the whole capture instead parses `info:`
+# as the toolchain name and fails a correct environment (#25915).
+active_line="$(printf '%s\n' "$active_raw" | grep -E '^[^ ]+ \((overridden by|directory override for|default)' | head -n 1 || true)"
+if [ -z "$active_line" ]; then
+  fail "no active toolchain line in rustup show active-toolchain output: $active_raw"
+fi
 case "$active_line" in
 *"(directory override for "*)
   fail "a rustup directory override is active: $active_line"

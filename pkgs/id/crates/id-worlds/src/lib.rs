@@ -135,6 +135,8 @@ mod session_host;
 pub mod shell_contract;
 pub mod shell_listing;
 pub mod world;
+pub mod runtime_memo;
+pub mod world_blob_authorization;
 pub mod world_cache;
 pub mod world_caller_context;
 pub mod world_compile;

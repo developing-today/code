@@ -29,6 +29,21 @@ public final class LaunchGraphTest {
         return false;
     }
 
+    @Test public void graphNodeAnnouncementsCountOnlyLoadedConnections() {
+        Node target = new Node("target", "Public room", "Target");
+        Edge edge = new Edge("Browse", target);
+        assertEquals("Browse, Public room, Target, 0 loaded connections",
+                edge.accessibilityLabel(target.title));
+
+        target.link("First", new Node("first", "Directory", "First"));
+        assertEquals("Browse, Public room, Target, 1 loaded connection",
+                edge.accessibilityLabel(target.title));
+
+        target.link("Second", new Node("second", "Directory", "Second"));
+        assertEquals("Browse, Public room, Visible excerpt, 2 loaded connections",
+                edge.accessibilityLabel("Visible excerpt"));
+    }
+
     @Test public void graphLaunchUsesTheCatalogReviewBoundary() throws Exception {
         // Oracle: only destinations which the catalog can launch directly
         // receive an in-app launch action in the graph.

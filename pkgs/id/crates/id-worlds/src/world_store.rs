@@ -49,10 +49,12 @@ use crate::world::{
 };
 use crate::world_session::{WorldService, module_hash};
 
-mod file_journal;
-pub use file_journal::{FileJournal, world_bound_to_partition};
-
+mod journal_io;
 mod template;
+
+pub use journal_io::{FileJournal, JOURNAL_ACK_BATCH_SIZE, world_bound_to_partition};
+#[cfg(test)]
+use journal_io::{nearest_existing_ancestor, sync_created_journal_dirs};
 
 pub use template::{TEMPLATE_GAPS_FILE, TemplateResume, TemplateWorld, template_source_from_dir};
 #[cfg(feature = "sandbox-exec")]
@@ -107,7 +109,7 @@ pub fn read_world_tombstone(dir: &Path) -> Result<Option<WorldTombstoneRecord>> 
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => {
             Err(error).with_context(|| format!("reading world tombstone {}", path.display()))
-        }
+        },
     }
 }
 
@@ -137,12 +139,14 @@ pub fn record_world_tombstone(
         "world journal for {world_id:?} is not a regular file"
     );
     let opened = match jurisdiction {
-        Some(jurisdiction) => FileJournal::open_in_partition(
-            &journal_path,
-            world_id,
-            jurisdiction,
-            JournalAckMode::Sync,
-        ),
+        Some(jurisdiction) => {
+            FileJournal::open_in_partition(
+                &journal_path,
+                world_id,
+                jurisdiction,
+                JournalAckMode::Sync,
+            )
+        }
         None => FileJournal::open(&journal_path, world_id),
     };
     let (_journal, entries) =
@@ -171,17 +175,6 @@ pub fn record_world_tombstone(
         .with_context(|| format!("durably recording deletion of world {world_id:?}"))?;
     Ok(record)
 }
-
-/// Appends per sync in [`JournalAckMode::Batched`]: the journal issues
-/// one `sync_data` per this many appends (counted across `append` and
-/// `append_batch` entries), so at most `JOURNAL_ACK_BATCH_SIZE - 1`
-/// acknowledged appends are ever waiting on their batch's sync. The
-/// bound is the mode's whole loss window — an OS crash can drop the
-/// unsynced tail, never more than one partial batch — so it is a
-/// durability choice, not a tuning knob: 64 inputs is ~3 s of one
-/// world's F12.12 input rate (20 ev/s), small enough to lose, large
-/// enough to cut syncs per input by ~64x where sync latency binds.
-pub const JOURNAL_ACK_BATCH_SIZE: u64 = 64;
 
 /// Content-addressed module files for one world.
 #[derive(Clone, Debug)]
@@ -1673,7 +1666,6 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::file_journal::{nearest_existing_ancestor, sync_created_journal_dirs};
     #[cfg(feature = "sandbox-exec")]
     use super::template::{
         remove_template_gaps, remove_template_gaps_with_dir_sync, write_template_gaps,
@@ -3182,10 +3174,7 @@ mod tests {
         std::fs::write(&sibling, abandoned).unwrap();
 
         let (mut journal, replayed) = FileJournal::open(&path, "w").unwrap();
-        assert_eq!(
-            replayed.iter().flat_map(journal_line).collect::<Vec<_>>(),
-            durable
-        );
+        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), durable);
         assert_eq!(std::fs::read(&path).unwrap(), durable);
 
         let compacted = [
@@ -3202,17 +3191,11 @@ mod tests {
         journal.append(&tail).unwrap();
         drop(journal);
 
-        let expected = compacted
-            .iter()
-            .chain(std::iter::once(&tail))
-            .flat_map(journal_line)
-            .collect::<Vec<_>>();
+        let expected = compacted.iter().chain(std::iter::once(&tail))
+            .flat_map(journal_line).collect::<Vec<_>>();
         assert_eq!(std::fs::read(&path).unwrap(), expected);
         let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
-        assert_eq!(
-            replayed.iter().flat_map(journal_line).collect::<Vec<_>>(),
-            expected
-        );
+        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), expected);
     }
 
     #[test]
@@ -3249,10 +3232,7 @@ mod tests {
         assert!(!sibling.exists());
         drop(journal);
         let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
-        assert_eq!(
-            replayed.iter().flat_map(journal_line).collect::<Vec<_>>(),
-            expected
-        );
+        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), expected);
         assert_eq!(std::fs::read(&path).unwrap(), expected);
     }
 

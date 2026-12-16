@@ -219,6 +219,13 @@
         bunDeps = bun2nixPkg.fetchBunDeps {
           bunNix = ./web/bun.nix;
         };
+        # The pinned hook copies the cache out of the Nix store but keeps
+        # read-only directory modes. Bun needs to rename extracted entries
+        # inside scope directories (for example @shikijs) during installation.
+        # Change only copied directories, not the store or package files.
+        postBunSetInstallCacheDirPhase = ''
+          find "$BUN_INSTALL_CACHE_DIR" -type d -exec chmod u+w {} +
+        '';
         e2eBunDeps = bun2nixPkg.fetchBunDeps {
           bunNix = ./e2e/bun.nix;
         };
@@ -1393,7 +1400,7 @@
                   rocCompiler
                 ];
                 buildArgs = {
-                  inherit bunDeps;
+                  inherit bunDeps postBunSetInstallCacheDirPhase;
                   bunRoot = "web";
                   bunInstallFlags = [ "--linker=hoisted" ];
                   dontUseBunBuild = true;
@@ -1442,7 +1449,7 @@
                 ];
 
                 # bun2nix: offline web dependency installation
-                inherit bunDeps;
+                inherit bunDeps postBunSetInstallCacheDirPhase;
                 bunRoot = "web";
                 bunInstallFlags = [ "--linker=hoisted" ];
                 dontUseBunBuild = true;
