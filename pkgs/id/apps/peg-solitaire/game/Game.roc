@@ -117,11 +117,11 @@ jumps_from : Model, U64 -> List(Jump)
 jumps_from = |model, from| {
     r = from / side
     c = from % side
-    targets = List.concat(
+    landings = List.concat(
         List.concat(if r >= 2 { [from - 2 * side] } else { [] }, if r + 2 < side { [from + 2 * side] } else { [] }),
         List.concat(if c >= 2 { [from - 2] } else { [] }, if c + 2 < side { [from + 2] } else { [] }),
     )
-    List.fold(targets, [], |acc, to| match jump_between(from, to) {
+    List.fold(landings, [], |acc, to| match jump_between(from, to) {
         Ok(j) => if legal(model, j) { List.append(acc, j) } else { acc }
         Err(_) => acc
     })
@@ -266,12 +266,12 @@ pointer_at = |model, button, i| {
 ## jump into `+`.
 cell_char : Model, U64 -> Str
 cell_char = |model, i| {
-    targets = if model.selected == none { [] } else { List.map(jumps_from(model, model.selected), |j| j.to) }
+    landings = if model.selected == none { [] } else { List.map(jumps_from(model, model.selected), |j| j.to) }
     if !(on_board(i)) {
         " "
     } else if i == model.selected {
         "@"
-    } else if List.contains(targets, i) {
+    } else if List.contains(landings, i) {
         "+"
     } else if peg_at(model, i) {
         "o"
@@ -459,7 +459,7 @@ expect {
     and Str.contains(view(done), "GAME OVER: perfect")
 }
 
-## Pointer: select a peg that can jump, see its targets, jump by clicking a
+## Pointer: select a peg that can jump, see its landings, jump by clicking a
 ## target, deselect, and undo with a secondary click.
 expect {
     g = init(0)
