@@ -2228,8 +2228,8 @@ mod tests {
     const COUNTER_WASM: &[u8] =
         include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
 
-    #[test]
-    fn narrow_open_explorer_keeps_a_visible_row_and_a_real_workspace() {
+    #[tokio::test]
+    async fn narrow_open_explorer_keeps_a_visible_row_and_a_real_workspace() {
         let area = Rect::new(4, 5, 30, 10);
         let (catalogue, work) = explorer_regions(area, true);
         assert_eq!(catalogue, Some(Rect::new(4, 5, 30, 3)));
