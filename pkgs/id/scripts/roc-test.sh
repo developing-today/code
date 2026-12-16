@@ -76,7 +76,7 @@ python3 scripts/roc_package_import_policy.py
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
-for app in bill-split drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
+for app in bill-split bookmarks drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
     reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"

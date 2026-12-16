@@ -76,6 +76,32 @@ test('round-trip: agent-supplied fields read back byte-identical', () => {
   assert.equal(entry.pwd, '/nonexistent-dir');
 });
 
+test('record/replay preserve exact numeric lexemes without JavaScript number coercion', () => {
+  const target = tmpTarget();
+  const raw = '{"kind":"numeric-fidelity","large":9007199254740993,"overflow":1e400,"ordinary":1.5}';
+  const result = spawnSync(process.execPath, [recordCli, raw], {
+    env: { ...process.env, AI_RECORDINGS_FILE: target },
+    encoding: 'utf8'
+  });
+  assert.equal(result.status, 0, result.stderr);
+
+  // Oracle: the input's exact numeric tokens must be present in the replayable
+  // JSONL record. JSON.parse/stringify changes the first two tokens.
+  const line = readLines(target)[0];
+  const tokens = Object.fromEntries(
+    ['large', 'overflow', 'ordinary'].map((key) => {
+      const found = line.match(new RegExp(`\\"${key}\\":([^,}]+)`));
+      assert.ok(found, `stored line contains ${key}`);
+      return [key, found[1]];
+    })
+  );
+  assert.deepEqual(tokens, {
+    large: '9007199254740993',
+    overflow: '1e400',
+    ordinary: '1.5'
+  });
+});
+
 test('stamps never overwrite agent-supplied fields', () => {
   const { entry } = normaliseInput(
     JSON.stringify({ ts: 'agent-ts', pwd: '/agent', sentiment: 'good' }),

@@ -322,6 +322,9 @@ jobs:
       - name: Patience tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/patience/program/main.roc
 
+      - name: Crazy Eights tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/eights/program/main.roc
+
       - name: Basalt Borough game tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/basalt-borough/game/main.roc
 
@@ -390,6 +393,9 @@ jobs:
 
       - name: Build Patience to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/patience/program/build.sh
+
+      - name: Build Crazy Eights to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/eights/program/build.sh
 
       - name: Record the modules in the job summary
         run: |
