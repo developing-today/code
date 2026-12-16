@@ -21,12 +21,12 @@ seed so every level is reachable.
 
 Rows and columns are numbered from 1 in text commands.
 
-| Surface     | Action                                                                                         |
-| ----------- | ---------------------------------------------------------------------------------------------- |
-| stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`   |
-| stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate  |
-| stdio, text | `reset` repeats the deal; `new <seed> [easy\|medium\|hard]` deals again                        |
-| web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.            |
+| Surface     | Action                                                                                        |
+| ----------- | --------------------------------------------------------------------------------------------- |
+| stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`  |
+| stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate |
+| stdio, text | `reset` repeats the deal; `new <seed> [easy\|medium\|hard]` deals again                       |
+| web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.           |
 
 `clear` removes a digit, or the candidates when the cell has no digit. A
 placement that repeats a digit in the same row, column or box counts as a
