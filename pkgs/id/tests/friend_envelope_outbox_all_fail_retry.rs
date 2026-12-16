@@ -1,7 +1,13 @@
 //! 3-hook simultaneous outbox failure and retry oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -16,7 +22,9 @@ use id::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id_core::id_shape::HashProfile;
-use id_core::signed_envelope::{Body, Envelope as SignedEnvelope, EnvelopeId, PayloadId, SUITE_ED25519};
+use id_core::signed_envelope::{
+    Body, Envelope as SignedEnvelope, EnvelopeId, PayloadId, SUITE_ED25519,
+};
 use id_sync::envelope::{
     Envelope as FriendEnvelope, EnvelopeKind, FRIEND_ENVELOPE_DOMAIN, FriendEnvelopeAdmission,
     FriendEnvelopeAdmissionOutcome,
@@ -93,8 +101,16 @@ fn gate_multi() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct ToggleOutbox {
@@ -103,7 +119,9 @@ struct ToggleOutbox {
     delivered: Arc<AtomicUsize>,
 }
 impl OutboxHook for ToggleOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail.load(Ordering::SeqCst) {
             Err("transient-err".to_string())
@@ -138,10 +156,19 @@ fn three_outbox_hooks_all_fail_then_drain_in_single_retry() {
     let admission = FriendEnvelopeAdmission::new(pipeline);
     let alice = key(11);
     let bob = key(22);
-    let env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 40)).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 40)).unwrap(),
+    );
 
     let FriendEnvelopeAdmissionOutcome::Committed { pending_outbox, .. } = admission
-        .admit(OperationId::new("fe-allfail-1").unwrap(), &env, &ctx("alice"), |_| Ok(()))
+        .admit(
+            OperationId::new("fe-allfail-1").unwrap(),
+            &env,
+            &ctx("alice"),
+            |_| Ok(()),
+        )
         .unwrap()
     else {
         panic!("expected Committed");
