@@ -47,6 +47,7 @@ mod metrics;
 pub mod native_handoff;
 pub mod overload;
 mod provider_broker;
+mod release_change;
 mod replica;
 mod replication;
 mod replication_receiver;
@@ -130,6 +131,10 @@ pub use overload::{
     OverloadSignal,
 };
 pub(crate) use provider_broker::{BeginRequest, ProviderBroker};
+pub use release_change::{
+    ActivationRecord, DowngradePlan, DowngradeRefusal, ReleaseChange, ReleaseId,
+    classify_release_change, plan_downgrade,
+};
 pub use replica::{
     ReplicaCursor, ReplicaFreshness, ReplicaRestore, parse_replica_journal,
     restore_replica_entries, restore_replica_entries_with_runtime, restore_replica_journal,

@@ -26,6 +26,10 @@ for path in sorted(manifests, key=lambda p: p.parent.name):
     if any(row["id"] == key for row in rows):
         raise ValueError(f"duplicate app ID {key}")
     service = manifest["program"]["kind"] == "local-service"
+    if not service and "web" not in manifest.get("interfaces", {}):
+        # ID apps without a web interface remain valid world/program apps,
+        # but are not browser catalogue entries or Launchpad assets.
+        continue
     target = (
         root / "services" / key / "index.html"
         if service
@@ -33,7 +37,11 @@ for path in sorted(manifests, key=lambda p: p.parent.name):
     )
     if not target.is_file():
         p = manifest.get("platforms", {})
-        if service or "web" in manifest.get("interfaces", {}) or "roc-web-wasm" in p.get("supported", []):
+        if (
+            service
+            or "web" in manifest.get("interfaces", {})
+            or "roc-web-wasm" in p.get("supported", [])
+        ):
             raise ValueError(
                 f"missing browser target for {key}: it declares a browser route or roc-web-wasm, "
                 f"so add {target.relative_to(root.parent)} or drop that declaration"

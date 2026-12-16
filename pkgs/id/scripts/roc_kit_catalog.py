@@ -24,18 +24,42 @@ def manifests(root, include_all):
                     break
 
 
-def package_alias(folder):
-    # The sprite guide uses "sprites". Its isolated test's "kit" alias is
-    # already taken by id-app-kit in a combined application.
+def package_alias(manifest):
+    folder = manifest.parent
+    # Keep the published documentation alias, which is distinct from app-kit.
     if folder.name == "id-sprites":
         return "sprites"
-    # Prefer an alias already exercised by the package's public consumer.
     consumer = folder / "tests/package.roc"
     if consumer.is_file():
-        match = re.search(r'\b([a-z][a-z0-9_]*)\s*:\s*"\.\./package\.roc"', consumer.read_text(encoding="utf-8"))
-        if match:
-            return match[1]
+        for alias, relative in fixture_alias_bindings(consumer.read_text(encoding="utf-8")):
+            if relative == f"../{manifest.name}":
+                return alias
     return folder.name[3:].replace("-", "_")
+
+
+def uncomment_manifest(source):
+    return re.sub(r'"(?:\\.|[^"\\\n])*"|#[^\n]*',
+                  lambda match: "" if match[0].startswith("#") else match[0], source)
+
+
+def manifest_exports(source, path):
+    exports = re.search(r"^package\s*\[([^\]]+)\]", uncomment_manifest(source), re.M)
+    if not exports:
+        raise ValueError(f"missing package exports in {path}")
+    modules = []
+    seen = set()
+    for module in map(str.strip, exports[1].split(",")):
+        if not module:
+            continue
+        if not re.fullmatch(r"[A-Z][A-Za-z0-9_]*", module):
+            raise ValueError(f"invalid module name {module!r} in {path}")
+        if module in seen:
+            raise ValueError(f"duplicate package export {module!r} in {path}")
+        seen.add(module)
+        modules.append(module)
+    if not modules:
+        raise ValueError(f"missing package exports in {path}")
+    return modules
 
 
 def catalog(root, include_all=False):
@@ -43,15 +67,8 @@ def catalog(root, include_all=False):
     for path, bundled in manifests(root, include_all):
         folder = path.parent
         manifest = path.read_text(encoding="utf-8")
-        exports = re.search(r"^package\s*\[([^\]]+)\]", manifest, re.M)
-        if not exports:
-            raise ValueError(f"missing package exports in {path}")
-        alias = package_alias(folder)
-        for module in map(str.strip, exports[1].split(",")):
-            if not module:
-                continue
-            if not re.fullmatch(r"[A-Z][A-Za-z0-9_]*", module):
-                raise ValueError(f"invalid module name {module!r} in {path}")
+        alias = package_alias(path)
+        for module in manifest_exports(manifest, path):
             module_path = folder / f"{module}.roc"
             generator = GENERATED.get((folder.name, module))
             if generator and not module_path.exists() and (root / generator).is_file():
@@ -76,14 +93,18 @@ def catalog(root, include_all=False):
                        signatures=members, bundled=bundled)
 
 
-def fixture_package_aliases(source):
-    """Read explicit path aliases, not comments or module body strings."""
-    code = re.sub(r'"(?:\\.|[^"\\\n])*"|#[^\n]*',
-                  lambda match: "" if match[0].startswith("#") else match[0], source)
+def fixture_alias_bindings(source):
+    """Read explicit (alias, path) bindings from the package header only."""
+    code = uncomment_manifest(source)
     header = re.match(r'\s*package\s*\[[^\]]*\]\s*\{((?:[^"}]|"(?:\\.|[^"\\\n])*")*)\}', code)
     if not header:
         return []
-    return re.findall(r'(?:^|,)\s*[a-z][a-z0-9_]*\s*:\s*"(\.\.?/[^"\\\n]+\.roc)"\s*(?=,|$)', header[1])
+    return re.findall(r'(?:^|,)\s*([a-z][a-z0-9_]*)\s*:\s*"(\.\.?/[^"\\\n]+\.roc)"\s*(?=,|$)', header[1])
+
+
+def fixture_package_aliases(source):
+    """Read fixture paths for inventory without treating other strings as imports."""
+    return [path for _, path in fixture_alias_bindings(source)]
 
 
 def package_inventory(root):
