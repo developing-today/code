@@ -453,6 +453,14 @@ impl CursorPager {
             }
             rows.push(row.clone());
         }
+        if !cancelled && !truncated && cancel.is_some_and(CancelFlag::is_cancelled) {
+            // The scan ended without any row reaching the in-loop check
+            // (no row matched the query/cursor filters, or the snapshot
+            // was empty): a cancelled flag is still the terminal state,
+            // never a completed page.
+            cancelled = true;
+            truncated = true;
+        }
         let terminal = if cancelled {
             Some(TerminalReason::Cancelled)
         } else if truncated {
