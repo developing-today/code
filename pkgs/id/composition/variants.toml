@@ -21,12 +21,12 @@
 
 [variant.web]
 description = "Primary product: flake default package `id-web`, `just build`, `just release`, `./scripts/build.sh web`. Web UI on top of execution and ssh."
-features = ["web", "sandbox", "ssh", "world"]
+features = ["web", "sandbox-exec", "ssh", "world-state"]
 
 [variant.lib]
 description = "Library/plain build: flake `id-lib`, `just build-lib`, `just release-lib`, `./scripts/build.sh lib`. Equals the root default build — no web, no ssh."
-features = ["sandbox", "world"]
+features = ["sandbox-exec", "world-state"]
 
 [root]
 # Must equal the root Cargo.toml `[features] default`.
-default = ["sandbox", "world"]
+default = ["sandbox-exec", "world-state"]
