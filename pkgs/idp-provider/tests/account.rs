@@ -44,6 +44,7 @@ const RP_REDIRECT: &str = "http://127.0.0.1:8912/callback";
 const GOOGLE_SUB: &str = "drew-google-sub";
 const PENDING_SUB: &str = "pending-google-sub";
 const REJECT_SUB: &str = "reject-google-sub";
+const LINK_SUB: &str = "link-google-sub";
 const OWNER_CREDENTIAL: &str = "test-owner-credential";
 const ROLES: [&str; 4] = ["owner", "orchestrator", "agent", "read-only"];
 
@@ -221,6 +222,7 @@ async fn harness() -> Harness {
             format!("google:{GOOGLE_SUB}"),
             format!("google:{PENDING_SUB}"),
             format!("google:{REJECT_SUB}"),
+            format!("google:{LINK_SUB}"),
         ],
         clients: vec![Client {
             client_id: CLIENT_ID.to_string(),
@@ -472,6 +474,57 @@ fn register_claim(h: &Harness, provider: &str, subject: &str, account: &str) {
 }
 
 // ---------------- tests ----------------
+
+#[tokio::test]
+async fn account_door_link_flow_binds_new_identity_to_authenticated_account() {
+    let h = harness().await;
+    let cookie = local_session(&h).await;
+    set_mock_subject(&h, LINK_SUB);
+
+    let start = h
+        .client
+        .get(format!("{}/account/doors/google/start", h.issuer))
+        .header(header::COOKIE, &cookie)
+        .send()
+        .await
+        .expect("account door link start");
+    assert_eq!(start.status(), StatusCode::FOUND);
+
+    let upstream = h
+        .client
+        .get(location(&start))
+        .send()
+        .await
+        .expect("upstream authorize");
+    assert_eq!(upstream.status(), StatusCode::FOUND);
+
+    let callback = h
+        .client
+        .get(location(&upstream))
+        .send()
+        .await
+        .expect("door callback");
+    assert_eq!(callback.status(), StatusCode::FOUND);
+    assert_eq!(
+        h.identities
+            .account_id_for("google", LINK_SUB)
+            .unwrap()
+            .as_deref(),
+        Some("drew"),
+        "the verified door identity links to the account that initiated the flow"
+    );
+    assert_eq!(
+        h.identities.status("google", LINK_SUB).unwrap().as_deref(),
+        Some("active")
+    );
+    assert!(audit_has(
+        &h,
+        "account/link",
+        "allowed",
+        "link",
+        &format!("google:{LINK_SUB}")
+    ));
+}
 
 #[tokio::test]
 async fn local_login_establishes_session_that_lists_pending_claims() {
