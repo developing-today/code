@@ -1,6 +1,12 @@
 //! Reauthorization denial commit-skip oracle for `EventsAdmission` (P-WR-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -128,12 +134,12 @@ fn reauthorization_denial_prevents_commit_side_effects() {
     let admission = EventsAdmission::new(pipeline);
     let alice = key(11);
     let body_bytes: &[u8] = b"committed-body-1";
-    let ev_env = signed_event(41, 0, None, Some(body_bytes));
+    let ev_env = signed_event(11, 0, None, Some(body_bytes));
     let env = carrier("alice", &alice, &ev_env);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let err = admission.admit_with_body(&mut store, op("op-reauth-deny"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
     assert_eq!(err.class(), "policy");
-    assert!(store.event_by_id(&ev_env.id).is_none());
+    assert!(store.event_by_id(&ev_env.id).unwrap().is_none());
 }
