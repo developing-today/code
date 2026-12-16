@@ -3820,7 +3820,8 @@ area = "worlds-and-runtime"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "open-issue"
+# #1355 delivered bounded fixed-rate recurrence and reciprocal-consent cross-world delivery in id-worlds; #22328 closed.
+status = "landed"
 sources = ["doc/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules.md", "pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "Scheduled events; cross-world access; scheduled events v1, world runtime"
 unblocks = "Automation inside worlds; always-on worlds, agent wake schedules"
