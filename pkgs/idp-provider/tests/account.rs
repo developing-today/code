@@ -476,6 +476,19 @@ fn register_claim(h: &Harness, provider: &str, subject: &str, account: &str) {
 // ---------------- tests ----------------
 
 #[tokio::test]
+async fn account_door_link_start_requires_an_established_session() {
+    let h = harness().await;
+    let response = h
+        .client
+        .post(format!("{}/account/doors/google/start", h.issuer))
+        .send()
+        .await
+        .expect("unauthenticated account door link start");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(audit_has(&h, "account", "denied", "no_session", ""));
+}
+
+#[tokio::test]
 async fn account_door_link_flow_binds_new_identity_to_authenticated_account() {
     let h = harness().await;
     let cookie = local_session(&h).await;
@@ -483,7 +496,7 @@ async fn account_door_link_flow_binds_new_identity_to_authenticated_account() {
 
     let start = h
         .client
-        .get(format!("{}/account/doors/google/start", h.issuer))
+        .post(format!("{}/account/doors/google/start", h.issuer))
         .header(header::COOKIE, &cookie)
         .send()
         .await
@@ -504,7 +517,13 @@ async fn account_door_link_flow_binds_new_identity_to_authenticated_account() {
         .send()
         .await
         .expect("door callback");
-    assert_eq!(callback.status(), StatusCode::FOUND);
+    assert!(callback.status().is_redirection());
+    let callback_location = location(&callback);
+    assert!(callback_location.contains("/account"));
+    assert!(
+        !callback_location.contains("code="),
+        "link flow cannot issue an RP code"
+    );
     assert_eq!(
         h.identities
             .account_id_for("google", LINK_SUB)
