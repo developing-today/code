@@ -10,8 +10,11 @@
 #     exactly once; any full success resets the counter.
 #   - An Access login redirect (3xx) or an edge error (5xx) through the
 #     public hostname is a failure; only a 2xx passes.
-#   - With no curl config file the end-to-end check is skipped and the
-#     watchdog keeps the #6992 /ready-only behaviour.
+#   - A configured end-to-end check with no curl config fails closed;
+#     three consecutive failures restart pm-tunnel with the edge-config
+#     failure named, even while /ready returns 200.
+#   - An empty edge URL is the only way to intentionally disable the
+#     end-to-end check.
 #
 # curl and systemctl are stubs; the watchdog under test is this repo's
 # script with its placeholders substituted by the stubs, exactly as the
@@ -181,19 +184,26 @@ run_watchdog
 check "third mixed failure restarts once" "1" "$(restarts)"
 check "third mixed failure resets counter" "0" "$(counter)"
 
-# 6. No curl config: end-to-end check skipped, /ready-only behaviour.
+# 6. Configured edge probe with a missing curl config is an edge-check
+#    failure, not a healthy /ready-only run. After three 2-minute runs it
+#    restarts the tunnel and names the unavailable probe configuration.
 reset_state
 rm -f "$curlrc"
+render "https://queue-broker.security.cab/healthz"
 echo ok >"$READY_MODE_FILE"
-echo 502 >"$EDGE_MODE_FILE"
+echo 200 >"$EDGE_MODE_FILE"
 run_watchdog
-check "missing curl config skips the end-to-end probe" "0" "$(edge_calls)"
-check "missing curl config with /ready 200 passes" "0" "$(counter)"
-grep -q "end-to-end check skipped" "$work/stderr"
-check "skip is logged" "0" "$?"
-echo httpfail >"$READY_MODE_FILE"
+check "missing edge curl config counts as a failure" "1" "$(counter)"
+check "first missing-config failure does not restart" "0" "$(restarts)"
+grep -q "end-to-end.*configuration.*unavailable" "$work/stderr"
+check "missing edge configuration is named" "0" "$?"
 run_watchdog
-check "missing curl config still counts /ready failures" "1" "$(counter)"
+check "second missing-config failure increments count" "2" "$(counter)"
+run_watchdog
+check "third missing-config failure resets count" "0" "$(counter)"
+check "third missing-config failure restarts tunnel once" "1" "$(restarts)"
+check "restart still targets pm-tunnel.service" \
+  "--user restart pm-tunnel.service" "$(cat "$RESTART_LOG")"
 
 # 7. Empty edge URL disables the end-to-end check entirely.
 reset_state
