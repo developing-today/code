@@ -1,0 +1,23 @@
+import hidden.HiddenView
+
+Consumer := {}.{}
+
+## Unique synthetic values, intentionally all distinct across seats.
+hands : List(List(U64))
+hands = [[11, 12], [21], [31, 32, 33]]
+
+expect HiddenView.own_only(1, hands) == [Redacted(2), Visible([21]), Redacted(3)]
+expect HiddenView.others_only(1, hands) == [Visible([11, 12]), Redacted(1), Visible([31, 32, 33])]
+expect HiddenView.concealed(hands) == [Redacted(2), Redacted(1), Redacted(3)]
+
+## Replacing every value in concealed hands cannot affect the observable view.
+expect HiddenView.own_only(1, hands) == HiddenView.own_only(1, [[91, 92], [21], [81, 82, 83]])
+expect HiddenView.others_only(1, hands) == HiddenView.others_only(1, [[11, 12], [99], [31, 32, 33]])
+expect HiddenView.concealed(hands) == HiddenView.concealed([[0, 0], [0], [0, 0, 0]])
+
+## Invalid seats cannot become a special role that reveals every hand.
+expect HiddenView.own_only(3, hands) == HiddenView.concealed(hands)
+expect HiddenView.others_only(18446744073709551615.U64, hands) == HiddenView.concealed(hands)
+expect HiddenView.others_only(0, [[1.U64]]) == [Redacted(1)]
+expect HiddenView.own_only(0, [[], [1.U64]]) == [Visible([]), Redacted(1)]
+expect HiddenView.others_only(0, List.take_first(hands, 0)) == []
