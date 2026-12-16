@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `acf2b3b972ca4c3b4cb576300a12f2392c56e76d1562339e507c7ccfd1e45d08` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `c27394d9f2d5c82052fcd65132b49888e74d54b19918507dfdb7b8ece7386c47` (sorted paths and manifest contents).
 
-Tracked app manifests: **196**.
+Tracked app manifests: **198**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -115,6 +115,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `mancala` | `program/` | roc-world, roc-web-wasm |
 | `media-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `meeting-planner` | `planner.py` | none declared |
+| `mexican-train` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `mind-map` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `minesweeper` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `mini-crossword` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -183,6 +184,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `summit-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `switchback` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `telnet-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `tents-and-trees` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `territory` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `tic-tac-toe` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `tidal-abbey` | `program/` | roc-world, roc-web-wasm, roc-stdio |
