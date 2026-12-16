@@ -1,6 +1,7 @@
 package mcpclient_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,16 +19,24 @@ import (
 type reinitUpstream struct {
 	version string
 
-	mu           sync.Mutex
-	seq          int
-	live         map[string]bool
-	stateless    bool // never issue a session id
-	call404      bool // answer every tools/call 404, session or not
-	rejectStatus int  // reject one tools/call with this status before accepting it
-	rejected     bool
-	inits        int
-	initSids     []string // session header each initialize carried
-	callSids     []string // session header each tools/call carried
+	mu            sync.Mutex
+	seq           int
+	live          map[string]bool
+	stateless     bool // never issue a session id
+	call404       bool // answer every tools/call 404, session or not
+	rejectStatus  int  // reject one tools/call with this status before accepting it
+	rejected      bool
+	inits         int
+	blockRecovery bool
+	recoveryStart chan struct{}
+	recoveryGo    chan struct{}
+	recoveryOnce  sync.Once
+	blockFirst404 bool
+	heldFirst404  bool
+	call404Start  chan struct{}
+	call404Go     chan struct{}
+	initSids      []string // session header each initialize carried
+	callSids      []string // session header each tools/call carried
 }
 
 func (u *reinitUpstream) dropSessions() {
@@ -65,6 +74,7 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch s.method {
 	case "initialize":
 		u.inits++
+		block := u.blockRecovery && u.inits > 1
 		u.initSids = append(u.initSids, sid)
 		if !u.stateless {
 			u.seq++
@@ -76,21 +86,34 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Mcp-Session-Id", newSid)
 		}
 		u.mu.Unlock()
+		if block {
+			u.recoveryOnce.Do(func() { close(u.recoveryStart) })
+			<-u.recoveryGo
+		}
 		writeJSON(w, result(s.id, initResult(u.version, map[string]any{"tools": map[string]any{}})))
 	case "tools/call":
 		u.callSids = append(u.callSids, sid)
+		hold404 := false
 		rejectStatus := 0
 		if u.rejectStatus != 0 && !u.rejected {
 			u.rejected = true
 			rejectStatus = u.rejectStatus
 		}
 		dead := u.call404 || (!u.stateless && !u.live[sid])
+		if dead && u.blockFirst404 && !u.heldFirst404 {
+			u.heldFirst404 = true
+			hold404 = true
+		}
 		u.mu.Unlock()
 		if rejectStatus != 0 {
 			w.WriteHeader(rejectStatus)
 			return
 		}
 		if dead {
+			if hold404 {
+				close(u.call404Start)
+				<-u.call404Go
+			}
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -237,6 +260,93 @@ func TestLegacySession404Recovery(t *testing.T) {
 		}
 		if inits, _, _ := u.counts(); inits != 2 {
 			t.Fatalf("initializes = %d, want exactly 2 for %d concurrent 404s", inits, n)
+		}
+	})
+
+	t.Run("late-404-retries-only-after-its-session-was-replaced", func(t *testing.T) {
+		u := &reinitUpstream{
+			version:       "2025-11-25",
+			blockFirst404: true,
+			call404Start:  make(chan struct{}),
+			call404Go:     make(chan struct{}),
+		}
+		srv := httptest.NewServer(u)
+		t.Cleanup(srv.Close)
+		c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+		u.dropSessions()
+
+		late := make(chan error, 1)
+		go func() { _, err := c.CallTool(ctx5(), "x", nil); late <- err }()
+		<-u.call404Start // this attempt used sess-1; its 404 response is delayed
+		if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+			t.Fatalf("recovery call: %v", err)
+		}
+		close(u.call404Go)
+		if err := <-late; err != nil {
+			t.Fatalf("late request should retry against sess-2: %v", err)
+		}
+		if inits, _, calls := u.counts(); inits != 2 || len(calls) != 4 || calls[0] != "sess-1" || calls[1] != "sess-1" || calls[2] != "sess-2" || calls[3] != "sess-2" {
+			t.Fatalf("initializes/call sessions = %d/%v, want 2/[sess-1 sess-1 sess-2 sess-2]", inits, calls)
+		}
+	})
+
+	t.Run("ordinary-request-waits-for-recovery-and-cancellation-is-local", func(t *testing.T) {
+		u := &reinitUpstream{
+			version:       "2025-11-25",
+			blockRecovery: true,
+			recoveryStart: make(chan struct{}),
+			recoveryGo:    make(chan struct{}),
+		}
+		srv := httptest.NewServer(u)
+		t.Cleanup(srv.Close)
+		c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+		u.dropSessions()
+		first := make(chan error, 1)
+		go func() { _, err := c.CallTool(ctx5(), "x", nil); first <- err }()
+		<-u.recoveryStart
+
+		ctx, cancel := context.WithCancel(context.Background())
+		waitStarted := make(chan struct{})
+		waitResult := make(chan error, 1)
+		go func() {
+			close(waitStarted)
+			_, err := c.CallTool(ctx, "x", nil)
+			waitResult <- err
+		}()
+		<-waitStarted
+		cancel()
+		err := <-waitResult
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("waiting call err = %v, want context.Canceled", err)
+		}
+		if _, _, calls := u.counts(); len(calls) != 1 {
+			t.Fatalf("tools/call session ids while recovery pending = %v, want only the failed old-session request", calls)
+		}
+
+		close(u.recoveryGo)
+		if err := <-first; err != nil {
+			t.Fatalf("recovery caller: %v", err)
+		}
+		if inits, _, calls := u.counts(); inits != 2 || len(calls) != 2 || calls[1] != "sess-2" {
+			t.Fatalf("initializes/call sessions = %d/%v, want 2/[sess-1 sess-2]", inits, calls)
+		}
+	})
+
+	t.Run("a-later-restart-gets-its-own-recovery", func(t *testing.T) {
+		u := &reinitUpstream{version: "2025-11-25"}
+		srv := httptest.NewServer(u)
+		t.Cleanup(srv.Close)
+		c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+		u.dropSessions()
+		if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+			t.Fatalf("call after first restart: %v", err)
+		}
+		u.dropSessions()
+		if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+			t.Fatalf("call after later restart: %v", err)
+		}
+		if inits, _, calls := u.counts(); inits != 3 || len(calls) != 4 || calls[1] != "sess-2" || calls[2] != "sess-2" || calls[3] != "sess-3" {
+			t.Fatalf("initializes/call sessions = %d/%v, want 3/[sess-1 sess-2 sess-2 sess-3]", inits, calls)
 		}
 	})
 
