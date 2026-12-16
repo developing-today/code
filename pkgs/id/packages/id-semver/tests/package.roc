@@ -1,1 +1,1 @@
-package [Consumer] { semver: "../package.roc" }
+package [Consumer, RangeConsumer] { semver: "../package.roc" }
