@@ -38,7 +38,11 @@ pub struct CtxScope {
 impl Drop for CtxScope {
     fn drop(&mut self) {
         let previous = self.previous.take();
-        CURRENT.with(|current| *current.borrow_mut() = previous);
+        // `try_with`, not `with` (#25090): a scope dropped during or
+        // after this thread's TLS teardown (e.g. from another TLS
+        // value's destructor) must not panic on the destroyed key —
+        // there is no live context left to restore into anyway.
+        let _ = CURRENT.try_with(|current| *current.borrow_mut() = previous);
     }
 }
 
