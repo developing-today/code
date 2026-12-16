@@ -82,19 +82,42 @@ def build(compiler, pin, entry, bundle, memory=None):
         raise
 
 
-def check(compiler, pin, bundle):
+def unique_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError("duplicate field in Roc provenance receipt")
+        fields[key] = value
+    return fields
+
+
+def read_receipt(bundle):
     receipt = bundle / RECEIPT
     if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size > 4096:
         raise ValueError("expected a small, regular provenance.json")
-    data = json.loads(receipt.read_text(encoding="utf-8"))
+    data = json.loads(receipt.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
         raise ValueError("unsupported Roc provenance schema")
+    if set(data) != {"schema", "compiler", "artifact"}:
+        raise ValueError("unexpected fields in Roc provenance receipt")
     for field, extra, hash_field in [("compiler", "version", "entrypoint_sha256"),
                                      ("artifact", "name", "sha256")]:
         piece = data.get(field)
         if (not isinstance(piece, dict) or set(piece) != {hash_field, extra}
                 or not isinstance(piece[hash_field], str) or not HEX256.fullmatch(piece[hash_field])):
             raise ValueError(f"invalid {field} receipt")
+    version = data["compiler"]["version"]
+    if not isinstance(version, str) or not version.strip() or version.strip() != version:
+        raise ValueError("invalid compiler version in Roc provenance receipt")
+    if data["artifact"]["name"] != ARTIFACT:
+        raise ValueError("invalid Wasm artifact name in Roc provenance receipt")
+    return data
+
+
+def check(compiler, pin, bundle):
+    data = read_receipt(bundle)
+    if data["compiler"]["version"] != pin:
+        raise ValueError("Roc compiler version in receipt differs from pin")
     if data["compiler"] != compiler_identity(compiler, pin):
         raise ValueError("Roc compiler version or entrypoint SHA-256 differs from receipt")
     if data["artifact"] != artifact_identity(bundle / ARTIFACT):
