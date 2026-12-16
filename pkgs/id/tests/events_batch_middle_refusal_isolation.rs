@@ -109,9 +109,9 @@ fn middle_item_gate_refusal_does_not_block_valid_siblings() {
     let admission = EventsAdmission::new(pipeline);
     let alice = key(11);
     let c = ctx("alice");
-    let ev1 = signed_event(81, 0, None);
-    let ev2 = signed_event(82, 0, None);
-    let ev3 = signed_event(83, 0, None);
+    let ev1 = signed_event(11, 0, None);
+    let ev2 = signed_event(11, 0, None);
+    let ev3 = signed_event(11, 0, None);
     let e1 = carrier("alice", &alice, &ev1);
     let mut e2 = carrier("alice", &alice, &ev2);
     e2.signature[0] ^= 0xff;
