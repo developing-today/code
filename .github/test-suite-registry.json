@@ -633,6 +633,7 @@
         "pkgs/id/scripts/test_roc_kit_catalog.py",
         "pkgs/id/scripts/test_roc_kit.py",
         "pkgs/id/scripts/roc-test.sh",
+        "pkgs/id/scripts/roc-fixtures/portions/**",
         "pkgs/id/scripts/roc_abi_check.py",
         "pkgs/id/scripts/test_roc_abi_check.py",
         "pkgs/id/scripts/roc-abi-deltas.json",
