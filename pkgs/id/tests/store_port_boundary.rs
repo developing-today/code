@@ -276,6 +276,60 @@ fn message_stream_keeps_its_ordering_authority_separate() {
 }
 
 #[test]
+fn mixed_port_capabilities_are_refused_without_a_partial_grant() {
+    use id_core::port::{
+        CapabilityId, NegotiatedProfile, OperationRequest, PORT_CONTRACT_VERSION, PortError,
+        PortKind,
+    };
+
+    let redb = id_store::port_adapter::redb_profile();
+    let turso = id_store::port_adapter::turso_profile();
+    let stream = id_transport_nats::NatsStream::new(
+        id_transport_nats::StreamConfig::new("orders", "orders.>"),
+        "tenant:test",
+    );
+    let cases: [(&dyn Port, PortKind, CapabilityId, CapabilityId); 3] = [
+        (&redb, PortKind::RecordStore, CapabilityId::SCAN, CapabilityId::ORDERED_STREAM),
+        (&turso, PortKind::RecordStore, CapabilityId::SCAN, CapabilityId::ORDERED_STREAM),
+        (&stream, PortKind::MessageStream, CapabilityId::ORDERED_STREAM, CapabilityId::SCAN),
+    ];
+    for (adapter, kind, own, foreign) in cases {
+        assert_eq!(adapter.descriptor().kind, kind);
+        for required_capabilities in [vec![own, foreign], vec![foreign, own]] {
+            assert_eq!(
+                adapter.negotiate(&OperationRequest {
+                    required_capabilities,
+                    protocol_version: PORT_CONTRACT_VERSION,
+                }),
+                Err(PortError::UnsupportedCapability { capability: foreign, port: kind }),
+            );
+        }
+
+        // The supported portion of the rejected request never becomes a
+        // grant. A separate compatible request works and grants only itself.
+        assert_eq!(
+            adapter.negotiate(&OperationRequest {
+                required_capabilities: vec![own],
+                protocol_version: PORT_CONTRACT_VERSION,
+            }),
+            Ok(NegotiatedProfile {
+                kind,
+                contract_version: PORT_CONTRACT_VERSION,
+                granted: vec![own],
+            }),
+        );
+        let requested = PORT_CONTRACT_VERSION - 1;
+        assert_eq!(
+            adapter.negotiate(&OperationRequest {
+                required_capabilities: vec![own],
+                protocol_version: requested,
+            }),
+            Err(PortError::VersionMismatch { declared: PORT_CONTRACT_VERSION, requested }),
+        );
+    }
+}
+
+#[test]
 fn fixture_rejects_flattening_all_stores_into_one() {
     // The flattening fixture: one generic "store" kind claiming every
     // port, the failure mode the port contract forbids ("store
