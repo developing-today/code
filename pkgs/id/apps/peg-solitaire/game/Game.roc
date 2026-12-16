@@ -226,7 +226,7 @@ spot = |i| "${(i / side + 1).to_str()},${(i % side + 1).to_str()}"
 
 ## A primary click on a peg that can jump selects it, and a click on one of
 ## its target holes makes the jump; clicking the selected peg again
-## deselects it. A secondary click undoes the last jump. x is the column
+## deselects it. A secondary click anywhere undoes the last jump. x is the column
 ## and y the row, both 0-based.
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
@@ -235,7 +235,11 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
         valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
         x = number_field(event, "x")
         y = number_field(event, "y")
-        if !valid or x >= side or y >= side or !(on_board(y * side + x)) {
+        if !valid {
+            model
+        } else if button == "secondary" {
+            undo(model)
+        } else if x >= side or y >= side or !(on_board(y * side + x)) {
             model
         } else {
             i = y * side + x
