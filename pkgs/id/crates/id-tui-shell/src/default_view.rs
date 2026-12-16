@@ -791,7 +791,7 @@ fn narrow_navigation(cols: u16) -> String {
     // Keep complete shortcuts in priority order and reserve one cell for ….
     let mut line = String::new();
     for label in LABELS {
-        let separator = usize::from(!line.is_empty());
+        let separator = if line.is_empty() { 0 } else { 1 };
         if line.len() + separator + label.len() >= width {
             break;
         }
