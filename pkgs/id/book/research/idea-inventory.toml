@@ -1887,7 +1887,9 @@ area = "identity"
 kind = "todo"
 size = "L"
 tier = 3
-status = "open-issue"
+# Delivered: CustodyProfile variants, recovery codes, guardian recovery (#2382), keyset log (#2380), issuer_rotation
+# and graph cross_signing (#10240); #22196 closed.
+status = "landed"
 sources = ["pkgs/id/book/design/identity-directory-groups.md"]
 depends_on = "keysets, seed-phrase recovery, key envelope"
 unblocks = "hosted account recovery, mainstream onboarding; IDEA-0638"
