@@ -234,4 +234,10 @@ expect {
     first.rng != second.rng or first.obstacle_x != second.obstacle_x or first.obstacle_height != second.obstacle_height
 }
 
+expect {
+    result = records(replay(42))
+    valid_json = match RocJson.decode(result) { Ok(_) => Bool.True Err(_) => Bool.False }
+    Str.contains(result, "\"app_id\":\"cart-runner\"") and valid_json
+}
+
 expect restore("invalid snapshot").phase == "playing"
