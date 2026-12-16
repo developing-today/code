@@ -90,7 +90,7 @@ echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
 for app in bill-split bookmarks drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
-    reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price compound-growth ups-runtime lumber-boardfoot; do
+    reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price compound-growth ups-runtime lumber-boardfoot gear-pulley-ratio; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
@@ -108,6 +108,8 @@ echo "=== peg-solitaire jumps, undo, finish tiers and restore (#26141) ==="
 roc test apps/peg-solitaire/game/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
+echo "=== cube-drills bank, scoring and moves (#26258) ==="
+roc test apps/cube-drills/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
