@@ -412,14 +412,34 @@ async function fetchQuotaPayloads(client, teamId) {
   return bodies;
 }
 
+/** Pick the billing iframe whose team is proven to match the team the
+ * quota read used. The team marker is the same `team_id` query
+ * parameter the console page URL carries (#23257): a billing iframe
+ * proves its team only by carrying that parameter with the same value.
+ * Returns null when no iframe proves the match, or when two or more do
+ * (ambiguous — either could be the other team's frame). Null means the
+ * PAYG balance is absent, never another team's balance. */
+export function selectPaygFrame(targets, teamId) {
+  if (!Array.isArray(targets) || typeof teamId !== "string" || teamId === "") return null;
+  const matching = targets.filter((t) => {
+    if (t?.type !== "iframe" || typeof t.url !== "string" || !t.url.includes("billing.dev.meta.ai")) return false;
+    let param = null;
+    try {
+      param = new URL(t.url).searchParams.get("team_id");
+    } catch {
+      return false;
+    }
+    return param !== null && param === teamId;
+  });
+  return matching.length === 1 ? matching[0] : null;
+}
+
 /** Best-effort PAYG balance from the billing iframe's DOM text.
  * Absence is reported as null, never invented. */
-async function fetchPaygBalance(cdpBase) {
+async function fetchPaygBalance(cdpBase, teamId) {
   try {
     const targets = await listTargets(cdpBase);
-    const frame = targets.find(
-      (t) => t.type === "iframe" && typeof t.url === "string" && t.url.includes("billing.dev.meta.ai"),
-    );
+    const frame = selectPaygFrame(targets, teamId);
     if (!frame?.webSocketDebuggerUrl) return null;
     const client = await connectWs(frame.webSocketDebuggerUrl);
     try {
@@ -684,6 +704,11 @@ export async function run({ cdpPort = 19222, outDir, teamId = DEFAULT_TEAM_ID, p
     }
     const client = await connectWs(page.webSocketDebuggerUrl);
     let bodies;
+    // The team the quota read actually used: the console page's team_id
+    // when it carries one, else the configured team. The PAYG read must
+    // be bound to this same team (#23257), never to whichever billing
+    // iframe happens to be first.
+    let effectiveTeam = teamId;
     try {
       let teamUrl = page.url;
       if (createdTargetId) {
@@ -695,7 +720,8 @@ export async function run({ cdpPort = 19222, outDir, teamId = DEFAULT_TEAM_ID, p
       } catch {
         teamParam = null;
       }
-      bodies = await fetchQuotaPayloads(client, teamParam ?? teamId);
+      effectiveTeam = teamParam ?? teamId;
+      bodies = await fetchQuotaPayloads(client, effectiveTeam);
     } finally {
       client.close();
     }
@@ -704,7 +730,7 @@ export async function run({ cdpPort = 19222, outDir, teamId = DEFAULT_TEAM_ID, p
     }
     const parsed = parseSubscriptionQuota(bodies.quota);
     const freeCreditsUsd = parseBillingBanner(bodies.banner);
-    const paygBalanceUsd = await fetchPaygBalance(cdpBase);
+    const paygBalanceUsd = await fetchPaygBalance(cdpBase, effectiveTeam);
     return successDocument({
       measuredAt: new Date().toISOString(),
       parsed,
