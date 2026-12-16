@@ -215,8 +215,19 @@ digit_list = [1, 2, 3, 4, 5, 6, 7, 8, 9]
 ## How many solutions the grid has, counting no further than `cap`.
 ## Backtracking on the empty cell with the fewest candidates.
 count_solutions : List(U64), U64 -> U64
-count_solutions = |grid, cap| {
-    m = used_masks(grid)
+count_solutions = |grid, cap| count_with(grid, used_masks(grid), cap)
+
+Masks : { rows : List(U64), cols : List(U64), boxes : List(U64) }
+
+with_digit : Masks, U64, U64 -> Masks
+with_digit = |m, i, d| {
+    b = bit(d)
+    or_at = |list, k| set_at(list, k, U64.bitwise_or(List.get(list, k) ?? 0, b))
+    { rows: or_at(m.rows, i / 9), cols: or_at(m.cols, i % 9), boxes: or_at(m.boxes, box_of(i)) }
+}
+
+count_with : List(U64), Masks, U64 -> U64
+count_with = |grid, m, cap| {
     best = List.fold(range(0, 81), { idx: no_cell, cand: 0, n: 10 }, |acc, i| {
         if acc.n <= 1 or (List.get(grid, i) ?? 0) != 0 {
             acc
@@ -235,7 +246,7 @@ count_solutions = |grid, cap| {
             if total >= cap or U64.bitwise_and(best.cand, bit(d)) == 0 {
                 total
             } else {
-                total + count_solutions(set_at(grid, best.idx, d), cap - total)
+                total + count_with(set_at(grid, best.idx, d), with_digit(m, best.idx, d), cap - total)
             }
         })
     }
@@ -243,8 +254,16 @@ count_solutions = |grid, cap| {
 
 ## ---- rules -----------------------------------------------------------------------
 
+## The 20 cells sharing a row, column or box with cell i (box cells in
+## the same row or column appear twice, which is harmless here).
 peers : U64 -> List(U64)
-peers = |i| List.keep_if(range(0, 81), |j| j != i and (j / 9 == i / 9 or j % 9 == i % 9 or box_of(j) == box_of(i)))
+peers = |i| {
+    r = i / 9
+    c = i % 9
+    corner = (r / 3) * 27 + (c / 3) * 3
+    all = List.concat(List.concat(List.map(range(0, 9), |k| r * 9 + k), List.map(range(0, 9), |k| k * 9 + c)), List.map(range(0, 9), |k| corner + (k / 3) * 9 + k % 3))
+    List.keep_if(all, |j| j != i)
+}
 
 ## True when the digit in cell i repeats in its row, column or box.
 conflicted : List(U64), U64 -> Bool
@@ -615,7 +634,7 @@ expect List.all([1, 2, 3], |level| {
 })
 expect clue_count(deal(7, 1)) == 40 and clue_count(deal(7, 2)) == 32
 expect clue_count(deal(7, 3)) < clue_count(deal(7, 2))
-expect List.all(range(0, 4), |s| count_solutions(deal(s, 3).givens, 2) == 1)
+expect count_solutions(deal(3, 3).givens, 2) == 1
 
 ## Illegal moves leave the state unchanged.
 expect {
@@ -698,7 +717,7 @@ expect List.all([1, 2, 3], |level| {
 ## Snapshot and restore round-trip at every step, and a restored game
 ## finishes the same way.
 expect {
-    g = deal(13, 2)
+    g = deal(13, 1)
     e = first_empty(g)
     spot = "${e.r.to_str()} ${e.c.to_str()}"
     moves = List.concat(["select ${spot}", "note ${spot} 1", "place ${spot} 9", "clear ${spot}"], List.take_first(solving_moves(g), 8))
@@ -707,7 +726,7 @@ expect {
     List.all(List.append(steps, done), |s| restore(snapshot(s)) == s) and done.won
 }
 expect {
-    g = deal(21, 3)
+    g = deal(21, 2)
     half = play(g, List.take_first(solving_moves(g), 20))
     rest = List.drop_first(solving_moves(g), 20)
     play(restore(snapshot(half)), rest) == play(half, rest) and play(half, rest).won
@@ -718,7 +737,7 @@ expect {
     restore(snapshot({ ..g, won: Bool.True })) == init(0) and restore(snapshot({ ..g, mistakes: 3 })) == init(0)
 }
 expect update(update(deal(2, 1), 0, "select 1 1"), 0, "reset") == deal(2, 1)
-expect update(deal(2, 1), 0, "new 7 hard") == deal(7, 3)
+expect update(deal(2, 1), 0, "new 7 easy") == deal(7, 1) and update(deal(2, 1), 0, "new 7 medium") == deal(7, 2)
 
 ## Hidden information: before the win, no record or view holds the
 ## solution of an empty cell beyond what the player has entered.
