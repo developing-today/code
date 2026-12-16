@@ -9,8 +9,8 @@
 
 Track H §1.1 calculates that re-evaluating a live graph query per subscriber at $U = 1{,}000$ subscribers and $E = 100$ events/s creates $100{,}000$ deliveries/s — saturating 10 CPU cores on a single hot world if uncoalesced.
 
-- **Differential Dataflow** ([`TimelyDataflow/differential-dataflow`](https://github.com/TimelyDataflow/differential-dataflow)) and **[Materialize Views](https://materialize.com/docs/concepts/views/)** formalize incremental view maintenance (IVM): instead of re-scanning base relations on each mutation, a maintained query tracks collection *differences* `(record, time, diff)` and propagates only incremental deltas in $O(|\Delta|)$ work independent of total dataset size.
-- **Implication for ID**: Coalescing subscribers into capability equivalence cohorts `(query_ast_hash, capability_cohort_hash)` turns $O(U 	imes E)$ into $O(C 	imes E)$ ($C \ll U$), and maintaining incremental index deltas per cohort keeps Shapes 1–2 (in-process) and Shape 4 (brokered change-feed) on the exact same `ChangeFeedPort` abstraction.
+- **Differential Dataflow** ([`TimelyDataflow/differential-dataflow`](https://github.com/TimelyDataflow/differential-dataflow)) and **[Materialize Views](https://materialize.com/docs/concepts/views/)** formalize incremental view maintenance (IVM): instead of re-scanning base relations on each mutation, a maintained query tracks collection _differences_ `(record, time, diff)` and propagates only incremental deltas in $O(|\Delta|)$ work independent of total dataset size.
+- **Implication for ID**: Coalescing subscribers into capability equivalence cohorts `(query_ast_hash, capability_cohort_hash)` turns $O(U imes E)$ into $O(C imes E)$ ($C \ll U$), and maintaining incremental index deltas per cohort keeps Shapes 1–2 (in-process) and Shape 4 (brokered change-feed) on the exact same `ChangeFeedPort` abstraction.
 
 ## 2. Single-Writer WAL Contention & Group-Commit Ceilings
 

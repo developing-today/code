@@ -1,6 +1,6 @@
 # Research Supplement: Accessibility, i18n/BiDi & Streaming Audio Blobs (Track I §5 & §6)
 
-- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md` (§5 *Accessibility & Internationalization (i18n / RTL)* & §6 *Audio, Music Translatability & Streaming Media Blobs*)
+- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md` (§5 _Accessibility & Internationalization (i18n / RTL)_ & §6 _Audio, Music Translatability & Streaming Media Blobs_)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Cells covered**: `I10` (WCAG 2.2 & WAI-ARIA 1.2 semantic lowering for `id-render`), `I11` (Unicode UAX #9 BiDi/RTL & Project Fluent community translation overlays), `I12` (Opus RFC 6716, W3C WebVTT captions & IETF Media over QUIC live audio)
 - **Audit date**: `2026-12-11` (all external primary URLs verified live HTTP 200)
@@ -28,10 +28,10 @@ Combining [Unicode Standard Annex #9 (UAX #9 — Bidirectional Algorithm)](https
 
 Mapping Track I §6.3's two media classes onto primary standards:
 
-| Media Class | Codec / Framing Standard | Caption & Metadata Layer | Transport Alignment in `id` |
-|---|---|---|---|
-| Recorded / VOD Blobs (`media.manifest/1`) | [Opus (`RFC 6716`)](https://datatracker.ietf.org/doc/html/rfc6716) inside fragmented CMAF/WebM chunks verified via Bao/BLAKE3 | [W3C WebVTT](https://www.w3.org/TR/webvtt1/) time-aligned captions & chapter cues stored as companion blobs | Content-addressed Track B range requests; fully offline-cacheable and seekable |
-| Live Interactive Voice (`< 150 ms`) | [Opus (`RFC 6716`)](https://datatracker.ietf.org/doc/html/rfc6716) 20 ms frames with in-band FEC and DTX | Optional real-time WebVTT / transcript event stream | [IETF Media over QUIC (MoQ)](https://datatracker.ietf.org/wg/moq/about/) publish/subscribe over QUIC streams & datagrams, aligning directly with `id`'s Iroh/QUIC stack |
+| Media Class                               | Codec / Framing Standard                                                                                                      | Caption & Metadata Layer                                                                                    | Transport Alignment in `id`                                                                                                                                             |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Recorded / VOD Blobs (`media.manifest/1`) | [Opus (`RFC 6716`)](https://datatracker.ietf.org/doc/html/rfc6716) inside fragmented CMAF/WebM chunks verified via Bao/BLAKE3 | [W3C WebVTT](https://www.w3.org/TR/webvtt1/) time-aligned captions & chapter cues stored as companion blobs | Content-addressed Track B range requests; fully offline-cacheable and seekable                                                                                          |
+| Live Interactive Voice (`< 150 ms`)       | [Opus (`RFC 6716`)](https://datatracker.ietf.org/doc/html/rfc6716) 20 ms frames with in-band FEC and DTX                      | Optional real-time WebVTT / transcript event stream                                                         | [IETF Media over QUIC (MoQ)](https://datatracker.ietf.org/wg/moq/about/) publish/subscribe over QUIC streams & datagrams, aligning directly with `id`'s Iroh/QUIC stack |
 
 ## 5. Primary Sources (Verified Live 2026-12-11)
 
