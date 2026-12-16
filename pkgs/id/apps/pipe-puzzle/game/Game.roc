@@ -235,7 +235,7 @@ act = |m, key| {
     if target != 99 {
         { ..m, cursor: target, path: "${m.path}${key}" }
     } else if key == "x" and tile != cross and !filled_at(m, m.cursor) {
-        tiles = List.set(m.tiles, m.cursor, turn(tile))
+        tiles = List.set(m.tiles, m.cursor, turn(tile)) ?? m.tiles
         { ..m, tiles, path: "${m.path}x" }
     } else if key == "f" {
         poured = { ..m, pours: m.pours + 1, path: "${m.path}f" }
