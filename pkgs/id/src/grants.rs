@@ -548,6 +548,24 @@ mod tests {
     }
 
     #[test]
+    fn empty_fingerprint_set_rejects_without_mutating_registry() {
+        let mut reg = KeyRegistry::new();
+        let existing_set = family_fingerprints(&["steam"], STEAM_KEY);
+        let existing = reg
+            .register("steam", &existing_set, "grant-1", "id-alice", 100)
+            .expect("first registration succeeds");
+        let unknown = fingerprint("steam", "ZZZZZ99999YYYYY");
+        let rows_before = reg.len();
+
+        let result = reg.register("steam", &[], "grant-empty", "id-bob", 200);
+
+        assert!(result.is_err(), "empty fingerprint set must be rejected");
+        assert_eq!(reg.len(), rows_before, "rejection must not append a row");
+        assert_eq!(reg.lookup(&existing_set[0]), Some(&existing));
+        assert!(reg.lookup(&unknown).is_none(), "rejection must not index a row");
+    }
+
+    #[test]
     fn family_uniqueness_uses_namespace_derived_fingerprints() {
         // Regression test for the family rule (§2.1): the same raw key
         // hashes DIFFERENTLY under each namespace of a family, and the
