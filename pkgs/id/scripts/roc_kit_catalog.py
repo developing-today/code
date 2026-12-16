@@ -76,6 +76,16 @@ def catalog(root, include_all=False):
                        signatures=members, bundled=bundled)
 
 
+def fixture_package_aliases(source):
+    """Read explicit path aliases, not comments or module body strings."""
+    code = re.sub(r'"(?:\\.|[^"\\\n])*"|#[^\n]*',
+                  lambda match: "" if match[0].startswith("#") else match[0], source)
+    header = re.match(r'\s*package\s*\[[^\]]*\]\s*\{((?:[^"}]|"(?:\\.|[^"\\\n])*")*)\}', code)
+    if not header:
+        return []
+    return re.findall(r'(?:^|,)\s*[a-z][a-z0-9_]*\s*:\s*"(\.\.?/[^"\\\n]+\.roc)"\s*(?=,|$)', header[1])
+
+
 def package_inventory(root):
     """Report package manifests and observed fixture paths, not test verdicts."""
     from roc_package_import_policy import inspect_packages
@@ -108,7 +118,7 @@ def package_inventory(root):
     for fixture in fixtures:
         source = fixture.read_text(encoding="utf-8")
         relative = fixture.relative_to(root).as_posix()
-        for alias in re.findall(r'"(\.\.?/[^"\n]+\.roc)"', source):
+        for alias in fixture_package_aliases(source):
             row = by_manifest.get((fixture.parent / alias).resolve())
             if row is not None and relative not in row["consumer_manifests"]:
                 row["consumer_manifests"].append(relative)
