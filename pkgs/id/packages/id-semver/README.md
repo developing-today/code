@@ -24,6 +24,16 @@ The consumer pins exact ordering and malformed cases.
   no qualifying candidate is `Ok(NoMatch)`. Equal precedence keeps the earlier
   input, including versions differing only in build metadata.
 
+## Alternatives
+
+Use `VersionRange.satisfies_any` or `highest_any` for one to eight single
+expressions separated by the literal ` || `, up to 4096 UTF-8 bytes in
+total. For example, `highest_any("^1.2.3 || ~3.1.0", ["1.9.9", "3.1.7", "3.2.0"])`
+selects 3.1.7. Every branch must validate even when the first would match.
+Each branch admits prereleases independently under the same single-range
+rules. Comparator conjunctions and loose spacing remain unsupported.
+The original single-range methods are unchanged.
+
 ```sh
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```
