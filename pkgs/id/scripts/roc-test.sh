@@ -55,6 +55,8 @@ echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) 
 roc test packages/id-currency-quote/tests/package.roc
 echo "=== Portions: external fixed-point package consumer (#26133) ==="
 roc test scripts/roc-fixtures/portions/package.roc
+echo "=== Starter witness: cross-package consumer behaviors (#26133) ==="
+roc test packages/id-starter-witness/package.roc
 echo "=== id-journal: immutable typed append descriptor model (#21986) ==="
 roc test packages/id-journal/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
