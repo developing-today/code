@@ -31,7 +31,7 @@ func (failedRecoveryTransport) Close() error          { return nil }
 func (failedRecoveryTransport) Info() string          { return "failed-recovery-test" }
 func (failedRecoveryTransport) forgetSession() bool   { return true }
 
-func TestFailedLegacyRecoveryKeepsServerRequestAdmissionClosed(t *testing.T) {
+func TestLegacySession404RecoveryFailureKeepsServerRequestAdmissionClosed(t *testing.T) {
 	var oldCancelled bool
 	old := &askedReq{
 		generation: 0,
