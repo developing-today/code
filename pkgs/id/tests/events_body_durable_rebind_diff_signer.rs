@@ -1,6 +1,12 @@
 //! Durable cross-signer OperationId rebind refusal oracle for `EventsAdmission` (P-WR-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -118,11 +124,11 @@ fn durable_operation_id_rebind_by_different_signer_is_refused_after_restart() {
     let alice = key(11);
     let bob = key(22);
     let body_bytes: &[u8] = b"committed-body-1";
-    let ev_env_a = signed_event(41, 0, None, Some(body_bytes));
+    let ev_env_a = signed_event(11, 0, None, Some(body_bytes));
     let env_a = carrier("alice", &alice, &ev_env_a);
-    let ev_env_b = signed_event(42, 0, None, Some(body_bytes));
+    let ev_env_b = signed_event(22, 0, None, Some(body_bytes));
     let env_b = carrier("bob", &bob, &ev_env_b);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     {
         let admission = EventsAdmission::durable(
