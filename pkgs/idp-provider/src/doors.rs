@@ -165,9 +165,8 @@ pub async fn door_start(
 /// `POST /account/doors/{name}/start` (#13415): an authenticated
 /// account begins linking a federated door. No relying-party
 /// authorize request is validated and no code will be minted —
-/// the continuation only carries the account the session acts for,
-/// verified here and bound in the parked state (the callback cannot
-/// re-read the session cookie, which is scoped to `/account`).
+/// the continuation carries the account the session acts for, and
+/// the callback revalidates that same account session before linking.
 pub async fn door_link_start(
     State(st): State<crate::AppState>,
     Path(name): Path<String>,
@@ -398,6 +397,7 @@ pub async fn door_callback(
     State(st): State<crate::AppState>,
     Path(name): Path<String>,
     Query(cb): Query<CallbackParams>,
+    headers: HeaderMap,
 ) -> Response {
     let flow = match &st.flow {
         Some(f) => f,
@@ -636,6 +636,38 @@ pub async fn door_callback(
         actor_identity_key,
     } = &pending.continuation
     {
+        let live_session = match crate::account::require_session(flow, &headers) {
+            Ok(s) => s,
+            Err(resp) => return resp,
+        };
+        let started_account = match flow.identities.resolve_account_id(account_id) {
+            Ok(id) => id,
+            Err(_) => {
+                return err_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "identity store unavailable",
+                );
+            }
+        };
+        if flow
+            .identities
+            .resolve_account_id(&live_session.account_id)
+            .ok()
+            .as_deref()
+            != Some(started_account.as_str())
+        {
+            return denied(
+                flow,
+                "account/link",
+                "session_mismatch",
+                actor_identity_key,
+                &identity_key,
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "the link flow must finish in the account session that started it",
+            );
+        }
         if !flow.registry.is_allowlisted(&identity_key) {
             return denied(
                 flow,
@@ -648,20 +680,10 @@ pub async fn door_callback(
                 "identity is not on the allowlist",
             );
         }
-        let canonical_account = match flow.identities.resolve_account_id(account_id) {
-            Ok(id) => id,
-            Err(_) => {
-                return err_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "server_error",
-                    "identity store unavailable",
-                );
-            }
-        };
         let outcome = match flow.identities.link_from_session(
             &name,
             &subject,
-            &canonical_account,
+            &started_account,
             "established-session",
         ) {
             Ok(o) => o,

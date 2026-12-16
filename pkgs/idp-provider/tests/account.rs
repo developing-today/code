@@ -45,6 +45,7 @@ const GOOGLE_SUB: &str = "drew-google-sub";
 const PENDING_SUB: &str = "pending-google-sub";
 const REJECT_SUB: &str = "reject-google-sub";
 const LINK_SUB: &str = "link-google-sub";
+const MISMATCH_SUB: &str = "mismatch-google-sub";
 const OWNER_CREDENTIAL: &str = "test-owner-credential";
 const ROLES: [&str; 4] = ["owner", "orchestrator", "agent", "read-only"];
 
@@ -223,6 +224,7 @@ async fn harness() -> Harness {
             format!("google:{PENDING_SUB}"),
             format!("google:{REJECT_SUB}"),
             format!("google:{LINK_SUB}"),
+            format!("google:{MISMATCH_SUB}"),
         ],
         clients: vec![Client {
             client_id: CLIENT_ID.to_string(),
@@ -514,6 +516,7 @@ async fn account_door_link_flow_binds_new_identity_to_authenticated_account() {
     let callback = h
         .client
         .get(location(&upstream))
+        .header(header::COOKIE, &cookie)
         .send()
         .await
         .expect("door callback");
@@ -543,6 +546,58 @@ async fn account_door_link_flow_binds_new_identity_to_authenticated_account() {
         "link",
         &format!("google:{LINK_SUB}")
     ));
+}
+
+#[tokio::test]
+async fn account_door_link_callback_rejects_a_different_account_session() {
+    let h = harness().await;
+    let drew_cookie = local_session(&h).await;
+
+    // Another account's door login enrolls MISMATCH_SUB into a
+    // fresh read-only account and yields that account's session.
+    set_mock_subject(&h, MISMATCH_SUB);
+    let other_login = drive_door(&h).await;
+    assert_eq!(other_login.status(), StatusCode::FOUND);
+    let other_cookie = session_cookie(&other_login).expect("other account session");
+
+    set_mock_subject(&h, MISMATCH_SUB);
+    let start = h
+        .client
+        .post(format!("{}/account/doors/google/start", h.issuer))
+        .header(header::COOKIE, &drew_cookie)
+        .send()
+        .await
+        .expect("account door link start");
+    assert_eq!(start.status(), StatusCode::FOUND);
+    let upstream = h
+        .client
+        .get(location(&start))
+        .send()
+        .await
+        .expect("upstream authorize");
+    let callback = h
+        .client
+        .get(location(&upstream))
+        .header(header::COOKIE, &other_cookie)
+        .send()
+        .await
+        .expect("mismatched door callback");
+    assert_eq!(callback.status(), StatusCode::FORBIDDEN);
+    assert!(audit_has(
+        &h,
+        "account/link",
+        "denied",
+        "session_mismatch",
+        &format!("google:{MISMATCH_SUB}")
+    ));
+    assert_ne!(
+        h.identities
+            .account_id_for("google", MISMATCH_SUB)
+            .unwrap()
+            .as_deref(),
+        Some("drew"),
+        "a different account session cannot bind the identity to Drew"
+    );
 }
 
 #[tokio::test]
