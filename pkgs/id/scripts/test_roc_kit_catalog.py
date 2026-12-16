@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from roc_kit_catalog import fixture_package_aliases
+from roc_kit_catalog import fixture_package_aliases, manifest_exports
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts/roc-kit.py"
@@ -68,6 +68,25 @@ note = "../not-a-dependency/package.roc"
         self.assertEqual(fixture_package_aliases(fixture),
                          ["../package.roc", "../../../packages/other/package.roc"])
         self.assertEqual(fixture_package_aliases('note = "../unrelated/package.roc"'), [])
+
+    def test_manifest_exports_ignore_comments_and_preserve_order(self):
+        fixture = """# package [Wrong]
+package [
+    Alpha, # ] is not the end
+    # Fiction, Gamma,
+    Beta, # package [NotAHeader]
+] {}
+"""
+        self.assertEqual(manifest_exports(fixture, "fixture/package.roc"), ["Alpha", "Beta"])
+
+    def test_manifest_exports_reject_duplicates_or_missing_exports(self):
+        path = "fixture/package.roc"
+        with self.assertRaisesRegex(ValueError, "duplicate package export 'Alpha'.*fixture/package.roc"):
+            manifest_exports("package [Alpha, Alpha] {}", path)
+        with self.assertRaisesRegex(ValueError, "missing package exports"):
+            manifest_exports("package [# Alpha\n] {}", path)
+        with self.assertRaisesRegex(ValueError, "invalid module name"):
+            manifest_exports("package [alpha] {}", path)
 
     def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
         result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],
