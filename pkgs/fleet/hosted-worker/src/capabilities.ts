@@ -187,7 +187,12 @@ export const HOSTED_DOORS: HostedDoor[] = [
     id: "decisions",
     routes: [
       "POST /v1/decisions/sets",
+      "POST /v1/decisions/import",
+      "GET /v1/decisions/sets",
       "GET /v1/decisions/sets/:setId",
+      "GET /v1/decisions/sets/:setId/draft",
+      "PUT /v1/decisions/sets/:setId/draft",
+      "GET /v1/decisions/drafts",
       "GET /v1/decisions/feed",
       "POST /v1/decisions/sets/:setId/retire",
       "GET /decisions/:setId",
