@@ -110,3 +110,20 @@ the WebSocket executor, and is off the staged list.
 - Withdrawing one kind's connect grant closes that kind's sockets only.
 - An idle raw socket closes after the WebSocket default of 60 s; the
   contract has no per-socket idle setting yet.
+
+## 2026-12-16T22-00-00Z Progress: slice 4, the end-to-end proof
+
+No protocol viewer route dials a remote socket today: the gopher and
+gemini routes in `id-web` only parse text a client already has. So
+there is no proxy to move, and slice 4 proves the path in the world
+actor instead (`id-worlds/src/world/actor/execution/socket_tests.rs`):
+
+- A world whose operator lists `127.0.0.1:<port>` sends a Gopher
+  selector with `net.send` and reads the whole menu back as `net` data
+  events, then one `closed` event when the server hangs up.
+- A world without the `net.connect` grant is refused before any dial.
+- Withdrawing `net.connect` closes the raw sockets at their next report
+  and leaves an open WebSocket alone.
+
+A Roc protocol viewer that uses `net.connect` directly is the natural
+next step, as an app of its own.
