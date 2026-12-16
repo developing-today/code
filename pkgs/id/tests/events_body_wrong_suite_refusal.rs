@@ -116,7 +116,7 @@ fn unsupported_signature_suite_is_refused_at_gate() {
     let env = carrier("alice", &alice, &ev_env);
     let mut env = env;
     env.body.suite = "rsa-2048-pkcs1".to_owned();
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let err = admission.admit_with_body(&mut store, op("op-suite"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap_err();
     assert_eq!(err.stage(), "gate");
