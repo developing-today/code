@@ -1,0 +1,21 @@
+[app]
+id = "gilded-draw"
+name = "Gilded Draw"
+version = "0.1.0"
+description = "Five hands of draw poker with optional holds and a Jacks or Better pay table."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/gilded-draw"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/gilded-draw-web.wasm"
+purity = "pure"
+permissions = []
