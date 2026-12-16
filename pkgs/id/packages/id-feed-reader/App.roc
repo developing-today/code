@@ -47,7 +47,7 @@ collect_entries = |xml, kind, acc| {
                 body = slice(xml, body_start, end - body_start)
                 rest_start = end + List.len(close)
                 rest = slice(xml, rest_start, List.len(bytes) - rest_start)
-                collect_entries(rest, kind, List.append(acc, [parse_entry(body, kind == "entry")]))
+                collect_entries(rest, kind, List.append(acc, parse_entry(body, kind == "entry")))
             }
         }
     }
