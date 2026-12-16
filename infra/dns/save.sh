@@ -60,7 +60,11 @@ echo "Encrypting with sops: terraform.tfstate -> terraform.tfstate.enc (dir=$dir
 # the only encrypted copy empty or partial (#6536). A failed run here
 # leaves the previous terraform.tfstate.enc byte-identical; the EXIT
 # trap removes the temp file and the lock, exactly as before.
-tmp_enc="$(mktemp "$dir/.terraform.tfstate.enc.tmp.XXXXXX")"
+tmp_enc="$(mktemp "$dir/.terraform.tfstate.enc.tmp.XXXXXX")" || tmp_enc=""
+if [ -z "$tmp_enc" ]; then
+  echo "Error: mktemp failed to create temporary encrypted state file in $dir; leaving terraform.tfstate.enc untouched" >&2
+  exit 1
+fi
 sops -e "$dir/terraform.tfstate" >"$tmp_enc"
 if [ ! -s "$tmp_enc" ]; then
   echo "Error: sops encryption produced an empty file; leaving terraform.tfstate.enc untouched" >&2

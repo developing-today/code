@@ -12,9 +12,9 @@
 // Modes:
 //   node agy-lane-fire.mjs --slot <n> [--prompt-file prompt.txt]
 //       Claim the slot if free and launch the lane conversation.
-//   node agy-lane-fire.mjs --release <slot>
-//       Called by the lane itself as its final step: marks the slot's
-//       claim complete so the next tick can launch a fresh lane.
+//   node agy-lane-fire.mjs --release <slot> --claim-id <uuid>
+//       Called by the lane itself as its final step: marks its matching
+//       live slot claim complete so the next tick can launch a fresh lane.
 //   node agy-lane-fire.mjs --status
 //       Print all slot claims.
 // Arguments are parsed strictly before reading state or launching a lane (#3352).
@@ -22,14 +22,15 @@
 // Slot state: ~/.local/state/fleet/agy-lanes/slot-<n>.json
 // Fire log:   ~/.local/state/fleet/agy-lane-fire.log
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 
-const USAGE = "Usage: node agy-lane-fire.mjs --status | --release <slot 0..63> | --slot <slot 0..63> [--prompt-file <path>]";
-const VALUE_OPTIONS = new Set(["--release", "--slot", "--prompt-file"]);
+const USAGE = "Usage: node agy-lane-fire.mjs --status | --release <slot 0..63> --claim-id <uuid> | --slot <slot 0..63> [--prompt-file <path>]";
+const VALUE_OPTIONS = new Set(["--release", "--claim-id", "--slot", "--prompt-file"]);
 
 function parseArgs(argv, env = process.env) {
   const values = {};
@@ -58,6 +59,7 @@ function parseArgs(argv, env = process.env) {
   }
 
   const hasRelease = seen.has("--release");
+  const hasClaimId = seen.has("--claim-id");
   const hasSlot = seen.has("--slot");
   const hasPromptFile = seen.has("--prompt-file");
   if (status) {
@@ -65,9 +67,15 @@ function parseArgs(argv, env = process.env) {
     return { mode: "status" };
   }
   if (hasRelease) {
+    if (!hasClaimId) throw new Error("--release requires --claim-id");
     if (hasSlot || hasPromptFile) throw new Error("--release cannot be combined with --slot or --prompt-file");
-    return { mode: "release", slot: parseSlot(values["--release"], "--release") };
+    const claimId = values["--claim-id"];
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claimId)) {
+      throw new Error("--claim-id must be a UUID v4");
+    }
+    return { mode: "release", slot: parseSlot(values["--release"], "--release"), claimId };
   }
+  if (hasClaimId) throw new Error("--claim-id requires --release");
   const rawSlot = hasSlot ? values["--slot"] : env.AGY_LANE_SLOT;
   if (rawSlot === undefined || rawSlot === "") throw new Error("--slot is required unless AGY_LANE_SLOT is set");
   return {
@@ -78,7 +86,7 @@ function parseArgs(argv, env = process.env) {
 }
 
 function parseSlot(value, option) {
-  if (!/^\d+$/.test(value)) throw new Error(`${option} must be an integer from 0 through 63`);
+  if (!/^(0|[1-9]\d*)$/.test(value)) throw new Error(`${option} must be a canonical integer from 0 through 63`);
   const slot = Number(value);
   if (!Number.isSafeInteger(slot) || slot > 63) throw new Error(`${option} must be an integer from 0 through 63`);
   return slot;
@@ -132,6 +140,11 @@ function writeClaim(slot, obj) {
   mkdirSync(STATE_DIR, { recursive: true });
   writeFileSync(slotFile(slot), JSON.stringify(obj, null, 2));
 }
+function isLiveClaim(claim, now = Date.now()) {
+  if (!claim || claim.endedAt) return false;
+  const claimedAt = Date.parse(claim.claimedAt);
+  return Number.isFinite(claimedAt) && now >= claimedAt && now - claimedAt < SLOT_MAX_AGE_MS;
+}
 
 // A slot is busy when its own claim is live, or when a direct-ACP lane
 // (agy-lane-launch.mjs) currently holds the slot — the two mechanisms
@@ -139,10 +152,8 @@ function writeClaim(slot, obj) {
 function slotBusy(slot) {
   const now = Date.now();
   const claim = readClaim(slot);
-  if (claim && !claim.endedAt) {
-    if (now - Date.parse(claim.claimedAt) < SLOT_MAX_AGE_MS) {
-      return `automation claim ${claim.key} since ${claim.claimedAt}`;
-    }
+  if (isLiveClaim(claim, now)) {
+    return `automation claim ${claim.key} since ${claim.claimedAt}`;
   }
   try {
     for (const f of readdirSync(STATE_DIR)) {
@@ -171,7 +182,12 @@ async function main() {
 
   if (OPTIONS.mode === "release") {
     const slot = OPTIONS.slot;
-    const claim = readClaim(slot) || { slot, claimedAt: new Date().toISOString() };
+    const claim = readClaim(slot);
+    if (!isLiveClaim(claim) || claim.claimId !== OPTIONS.claimId) {
+      console.error(`[agy-lane-fire] refusing release: slot ${slot} has no matching live claim`);
+      process.exitCode = 1;
+      return;
+    }
     claim.endedAt = new Date().toISOString();
     claim.releasedByLane = true;
     writeClaim(slot, claim);
@@ -191,9 +207,10 @@ async function main() {
 
   const letter = String.fromCharCode(65 + (slot % 26));
   const key = `${cstHHMM()}-${letter}`;
-  prompt = prompt.replaceAll("{{KEY}}", key);
+  const claimId = randomUUID();
+  prompt = prompt.replaceAll("{{KEY}}", key).replaceAll("{{CLAIM_ID}}", claimId);
   const claim = {
-    slot, key, mechanism: "antigravity-automation",
+    slot, key, claimId, mechanism: "antigravity-automation",
     claimedAt: new Date().toISOString(), endedAt: null,
   };
   writeClaim(slot, claim);
