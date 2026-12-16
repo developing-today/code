@@ -65,7 +65,13 @@ import {
 import type { IngestOutcome } from "./bridge-store.ts";
 import { custodyReport } from "./custody.ts";
 import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict, type SyncWatermark } from "./sync-coord.ts";
-import { ExportProductionError, exportSetsToWire, produceTwoSourceExport } from "./export.ts";
+import {
+  ExportProductionError,
+  type ExportStatePayload,
+  exportSetsToWire,
+  HOSTED_STATE_FORMAT_V1,
+  produceTwoSourceExport,
+} from "./export.ts";
 import {
   FENCE_RETRY_AFTER_SECONDS,
   HDR_MIGRATION,
@@ -102,7 +108,6 @@ import {
   HDR_STORAGE_WATERMARK,
   REFUSAL_HTTP_STATUS,
   RETENTION_FLOOR_DAYS,
-  admit,
   admitTwoPlane,
   checkPlacementGeneration,
   checkReadAtWatermark,
@@ -111,6 +116,7 @@ import {
   isLadderStep,
   ladderStep,
   parseWatermark,
+  twoPlaneStep,
   unavailable,
   validateManifest,
   type BackendId,
@@ -118,8 +124,10 @@ import {
   type DeclaredLimits,
   type LadderStep,
   type OpClass,
+  type Plane,
   type StorageRefusal,
   type StoreHead,
+  type TwoPlaneUsage,
 } from "./storage-contract.ts";
 
 export const SCHEMA_VERSION = 3;
@@ -555,36 +563,85 @@ export class UserDO {
     return { step, used, ceiling };
   }
 
-  /** Admit a write through the #5868 budget ladder over the storage
-   * ceiling (storage-contract.ts `admit`, #15483). A write that would
-   * pass the ceiling is refused whatever its class, journal appends
-   * included (413 ceiling_exceeded, as PR #10132 answered it). Below
-   * the ceiling the ladder decides: at `refused` (≥ 90 % by default)
-   * non-journal growth is refused (413 budget_refused) and the rest
-   * of the budget is reserved for journal appends. A write that does
-   * not grow storage is `reclaim` and always passes. Reads, export
-   * and deletes never call this: at cap the object is read-only +
-   * exportable, and deletes are how a user recovers headroom. */
-  private admitWrite(op: OpClass, deltaBytes: number) {
+  /** Usage for both metered planes; D1 is unconfigured until the
+   * event log is switched there after a verified rehome. */
+  private async planeUsage(): Promise<TwoPlaneUsage> {
+    const log = this.eventLog();
+    const store = this.meta("binding_id") ?? "";
+    let d1Used = 0;
+    let d1Ceiling: number | null = null;
+    if (log.residency === "d1") {
+      try {
+        d1Used = await log.store.storedBytes();
+      } catch {
+        throw tenantDbUnavailable();
+      }
+      d1Ceiling = this.d1CeilingBytes();
+    }
+    const d1Previous = this.meta("d1_budget_step");
+    return {
+      do: {
+        used: this.usage().storage_bytes,
+        ceiling: this.ceilingBytes(),
+        previous: this.persistedStep(),
+        store,
+        backend: STORE_BACKEND,
+      },
+      d1: {
+        used: d1Used,
+        ceiling: d1Ceiling,
+        previous: isLadderStep(d1Previous) ? d1Previous : "normal",
+        store,
+        backend: "d1",
+      },
+    };
+  }
+
+  private persistPlaneSteps(steps: Record<Plane, LadderStep>) {
+    this.persistStep(steps.do);
+    if (
+      this.eventLogResidency() === "d1" &&
+      this.sourceFence() === null &&
+      this.meta("d1_budget_step") !== steps.d1
+    ) {
+      this.setMeta("d1_budget_step", steps.d1);
+    }
+  }
+
+  /** The tenant's current state is the worse of the DO and D1 planes. */
+  private async tenantBudget() {
+    const planes = await this.planeUsage();
+    const decision = twoPlaneStep(planes);
+    this.persistPlaneSteps(decision.planes);
+    return {
+      step: decision.step,
+      planes: {
+        do: { used: planes.do.used, ceiling: planes.do.ceiling, step: decision.planes.do },
+        d1: { used: planes.d1.used, ceiling: planes.d1.ceiling, step: decision.planes.d1 },
+      },
+    };
+  }
+
+  /** Admit a write against the tenant-wide ladder. Only the target
+   * plane can hit its hard ceiling, while either plane can shed work
+   * at its threshold. Reclaim and journal append stay available until
+   * their target reaches its hard ceiling; reads and export bypass it. */
+  private async admitTenantWrite(op: OpClass, deltaBytes: number, target: Plane) {
     this.assertNotFenced();
-    const ceiling = this.ceilingBytes();
-    const used = this.usage().storage_bytes;
-    const decision = admit({
+    const planes = await this.planeUsage();
+    const previous = twoPlaneStep(planes);
+    const decision = admitTwoPlane({
       op: deltaBytes > 0 ? op : "reclaim",
       delta: deltaBytes,
-      used,
-      ceiling,
-      previous: this.persistedStep(),
-      store: this.meta("binding_id") ?? "",
-      backend: STORE_BACKEND,
+      target,
+      planes,
     });
-    if (decision.ok) {
-      this.persistStep(decision.value.step);
-      return;
-    }
-    const refusal = decision.refusal;
-    if (refusal.kind === "limit") this.persistStep(refusal.step);
-    throw admissionRefusal(refusal);
+    this.persistPlaneSteps(previous.planes);
+    if (!decision.ok) throw admissionRefusal(decision.refusal);
+  }
+
+  private async admitWrite(op: OpClass, deltaBytes: number) {
+    return this.admitTenantWrite(op, deltaBytes, "do");
   }
 
   /** The D1 plane's ceiling (#15538): TENANT_D1_CEILING_BYTES, or
@@ -611,43 +668,7 @@ export class UserDO {
    * metered and persisted (`admitTwoPlane`, #19239). */
   private async admitEventLogWrite(deltaBytes: number): Promise<void> {
     const log = this.eventLog();
-    if (log.residency === "do") return this.admitWrite("journal_append", deltaBytes);
-    this.assertNotFenced();
-    const store = this.meta("binding_id") ?? "";
-    let d1Used: number;
-    try {
-      d1Used = await log.store.storedBytes();
-    } catch {
-      throw tenantDbUnavailable();
-    }
-    const previousD1 = this.meta("d1_budget_step");
-    const decision = admitTwoPlane({
-      op: deltaBytes > 0 ? "journal_append" : "reclaim",
-      delta: deltaBytes,
-      target: "d1",
-      planes: {
-        do: {
-          used: this.usage().storage_bytes,
-          ceiling: this.ceilingBytes(),
-          previous: this.persistedStep(),
-          store,
-          backend: STORE_BACKEND,
-        },
-        d1: {
-          used: d1Used,
-          ceiling: this.d1CeilingBytes(),
-          previous: isLadderStep(previousD1) ? previousD1 : "normal",
-          store,
-          backend: "d1",
-        },
-      },
-    });
-    if (decision.ok) {
-      this.persistStep(decision.value.planes.do);
-      if (previousD1 !== decision.value.planes.d1) this.setMeta("d1_budget_step", decision.value.planes.d1);
-      return;
-    }
-    throw admissionRefusal(decision.refusal);
+    return this.admitTenantWrite("journal_append", deltaBytes, log.residency);
   }
 
   /** A hard-ceiling refusal raised before a write's size is known: a
@@ -1694,7 +1715,7 @@ export class UserDO {
       if (isUsage) {
         const usage = this.usage();
         const ceiling = this.ceilingBytes();
-        const budgetStep = this.budget().step;
+        const budget = await this.tenantBudget();
         const now = Date.now();
         const current = requestCap === null ? null : this.requestWindow(requestCap.windowMs, now);
         return json({
@@ -1710,7 +1731,8 @@ export class UserDO {
           window_resets_at_ms:
             requestCap === null || current === null || current.count === 0 ? null : current.start + requestCap.windowMs,
           at_request_cap: requestCap !== null && current !== null && current.count >= requestCap.ceiling,
-          budget_step: budgetStep,
+          budget_step: budget.step,
+          budget_planes: budget.planes,
           watermark: this.head().watermark,
         });
       }
@@ -1944,9 +1966,26 @@ export class UserDO {
           // log lives — this DO until a rehome flips it to D1 — and
           // the bundle stamps the event watermark beside the DO's
           // state watermark, so an import knows both halves replayed.
+          //
+          // The state half (#15538 state-payload design §7): every kv
+          // row and the DO head, read together in this synchronous
+          // turn before anything is awaited, so no write can land
+          // between them — the rows are exactly the ones the head
+          // counts. No meta row travels: those are this object's own
+          // operational state. SQLite's default BINARY collation
+          // orders keys by bytes, the order the verifier checks.
+          const stateKv = this.state.storage.sql
+            .exec("SELECT key, value FROM kv ORDER BY key")
+            .toArray()
+            .map((r) => ({ key: String(r.key), value: String(r.value) }));
+          const state: ExportStatePayload = {
+            format: HOSTED_STATE_FORMAT_V1,
+            watermark: this.head().watermark,
+            kv: stateKv,
+          };
           const { watermarks, ...sets } = await produceTwoSourceExport(
             { residency: log.residency, appliedEvents: () => log.store.appliedEvents() },
-            this.head().watermark,
+            state.watermark,
             blobRows,
             async (hash) => {
               const obj = await bucket.get(blobObjectKey(bindingId, hash, clientSideEncryption));
@@ -1954,7 +1993,7 @@ export class UserDO {
               return new Uint8Array(await new Response(obj.body).arrayBuffer());
             },
           );
-          return json({ ...exportSetsToWire(sets), watermarks });
+          return json({ ...exportSetsToWire(sets), watermarks, state });
         } catch (e) {
           if (e instanceof ExportProductionError) {
             throw new FailClosed(502, "export_production_failed", e.message);
@@ -2008,7 +2047,7 @@ export class UserDO {
         // once per binding. Either way the reference row below is
         // what grants THIS user access.
         const priorRef = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
-        this.admitWrite("write", priorRef.length === 0 ? bytes.byteLength : 0);
+        await this.admitWrite("write", priorRef.length === 0 ? bytes.byteLength : 0);
         const key = blobObjectKey(bindingId, hash, clientSideEncryption);
         const existing = await bucket.head(key);
         if (!existing) await bucket.put(key, bytes);
@@ -2111,7 +2150,7 @@ export class UserDO {
           value = await readTextUpTo(req, headroom);
           if (value === null) throw this.headroomRefusal(headroom, headroom + 1);
         }
-        this.admitWrite("write", new TextEncoder().encode(value).byteLength - priorBytes);
+        await this.admitWrite("write", new TextEncoder().encode(value).byteLength - priorBytes);
         this.commitPoint();
         this.state.storage.sql.exec(
           "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",

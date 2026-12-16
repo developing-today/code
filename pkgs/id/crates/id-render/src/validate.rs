@@ -411,7 +411,7 @@ fn check_child_rules(el: &Element, parent: Option<&str>, errors: &mut Vec<BuildE
         "settings" => Some(&["preference"]),
         "toolbar" => Some(&["button", "menu"]),
         "form" => Some(&["field", "alert", "text", "button"]),
-        "text" => Some(&["strong", "emphasis", "link"]),
+        "text" => Some(&["strong", "emphasis", "link", "code"]),
         "table" => Some(&["row"]),
         "master-detail" => Some(&["list", "detail"]),
         _ => None,

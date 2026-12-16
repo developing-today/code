@@ -980,15 +980,33 @@ impl BrokerCoordGh {
         let v = self.get_json(&format!(
             "/repos/{repo}/actions/runs?status={status}&per_page=100"
         ))?;
+        let total = v
+            .get("total_count")
+            .and_then(|n| n.as_i64())
+            .ok_or_else(|| format!("{repo} ({status}): run list without total_count"))?;
         let runs = v
             .get("workflow_runs")
             .and_then(|r| r.as_array())
-            .cloned()
-            .unwrap_or_default();
-        Ok(runs
-            .iter()
-            .filter_map(|r| r.get("id").and_then(|i| i.as_i64()))
-            .collect())
+            .ok_or_else(|| format!("{repo} ({status}): run list without workflow_runs"))?;
+        // This request deliberately reads one page. If GitHub says more
+        // rows exist than it returned, treat the owner live set as partial;
+        // the coordinator must not infer completion from an omitted ID.
+        if total < 0 || total as usize != runs.len() {
+            return Err(format!(
+                "{repo} ({status}): incomplete run list ({}/{total})",
+                runs.len()
+            ));
+        }
+        let mut ids = Vec::with_capacity(runs.len());
+        for run in runs {
+            let id = run
+                .get("id")
+                .and_then(|i| i.as_i64())
+                .filter(|id| *id > 0)
+                .ok_or_else(|| format!("{repo} ({status}): run list contains an invalid id"))?;
+            ids.push(id);
+        }
+        Ok(ids)
     }
 }
 
@@ -1006,6 +1024,29 @@ impl crate::turso_queue::CoordGh for BrokerCoordGh {
         ids.sort_unstable();
         ids.dedup();
         Ok(ids)
+    }
+
+    fn run_state(
+        &self,
+        repo: &str,
+        run_id: i64,
+    ) -> Result<crate::turso_queue::CoordRunState, String> {
+        use crate::turso_queue::CoordRunState;
+        let v = self.get_json(&format!("/repos/{repo}/actions/runs/{run_id}"))?;
+        if v.get("id").and_then(|id| id.as_i64()) != Some(run_id) {
+            return Ok(CoordRunState::Unknown);
+        }
+        match v.get("status").and_then(|s| s.as_str()) {
+            Some("queued" | "in_progress" | "waiting" | "pending" | "requested") => {
+                Ok(CoordRunState::Live)
+            }
+            Some("completed") => match v.get("conclusion").and_then(|s| s.as_str()) {
+                Some("success") => Ok(CoordRunState::Succeeded),
+                Some(_) => Ok(CoordRunState::OtherTerminal),
+                None => Ok(CoordRunState::Unknown),
+            },
+            _ => Ok(CoordRunState::Unknown),
+        }
     }
 
     fn run_actual_minutes(&self, repo: &str, run_id: i64) -> Result<Option<f64>, String> {
@@ -2190,6 +2231,92 @@ pub fn run() -> i32 {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn coordinator_sweep_run_detail_parser_requires_correlated_success() {
+        use crate::turso_queue::{CoordGh, CoordRunState};
+        // Oracle: cached GitHub response fixtures exercise the production
+        // adapter without credentials or a network. Only the requested ID
+        // with completed/success proves a successful terminal run.
+        for (body, expected) in [
+            (
+                json!({"id": 7, "status": "completed", "conclusion": "success"}),
+                CoordRunState::Succeeded,
+            ),
+            (
+                json!({"id": 8, "status": "completed", "conclusion": "success"}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"status": "completed", "conclusion": "success"}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"id": 7, "status": "in_progress"}),
+                CoordRunState::Live,
+            ),
+            (json!({"id": 7, "status": "queued"}), CoordRunState::Live),
+            (
+                json!({"id": 7, "status": "completed", "conclusion": "failure"}),
+                CoordRunState::OtherTerminal,
+            ),
+            (
+                json!({"id": 7, "status": "completed", "conclusion": null}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"id": 7, "status": "unexpected"}),
+                CoordRunState::Unknown,
+            ),
+        ] {
+            let gh = BrokerCoordGh {
+                secrets_url: String::new(),
+                secrets_token: String::new(),
+                agent: ureq::agent(),
+                token: Mutex::new(None),
+                pass: Mutex::new(std::collections::HashMap::from([(
+                    "/repos/test/runner/actions/runs/7".to_string(),
+                    body.clone(),
+                )])),
+            };
+            assert_eq!(gh.run_state("test/runner", 7), Ok(expected), "{body}");
+        }
+    }
+
+    #[test]
+    fn coordinator_sweep_live_list_parser_rejects_partial_or_malformed_evidence() {
+        // Oracle: each count and every positive ID must match the complete
+        // page; missing/truncated/malformed data is not an empty live set.
+        for (body, expected) in [
+            (json!({"total_count": 0, "workflow_runs": []}), Some(vec![])),
+            (
+                json!({"total_count": 1, "workflow_runs": [{"id": 7}]}),
+                Some(vec![7]),
+            ),
+            (
+                json!({"total_count": 101, "workflow_runs": [{"id": 7}]}),
+                None,
+            ),
+            (json!({"workflow_runs": []}), None),
+            (json!({"total_count": 0}), None),
+            (
+                json!({"total_count": 1, "workflow_runs": [{"id": 0}]}),
+                None,
+            ),
+        ] {
+            let gh = BrokerCoordGh {
+                secrets_url: String::new(),
+                secrets_token: String::new(),
+                agent: ureq::agent(),
+                token: Mutex::new(None),
+                pass: Mutex::new(std::collections::HashMap::from([(
+                    "/repos/test/runner/actions/runs?status=queued&per_page=100".to_string(),
+                    body.clone(),
+                )])),
+            };
+            assert_eq!(gh.ids_for("test/runner", "queued").ok(), expected, "{body}");
+        }
+    }
 
     fn test_state() -> State {
         let agent: ureq::Agent = ureq::Agent::config_builder()
