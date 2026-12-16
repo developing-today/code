@@ -125,7 +125,7 @@ cut = |n, path, seed| {
         } else {
             next = xorshift(acc.rng)
             want = 3 + next % (2 * n - 3)
-            take = if left < 6 or List.len(acc.segs) + 1 >= max_pairs { left } else if left - want < 3 { left - 3 } else { want }
+            take = if left < 6 or List.len(acc.segs) + 1 >= max_pairs { left } else if left < want + 3 { left - 3 } else { want }
             { rest: List.drop_first(acc.rest, take), segs: List.append(acc.segs, List.take_first(acc.rest, take)), rng: next }
         }
     })
