@@ -96,6 +96,8 @@ for app in bill-split bookmarks drive-time floor-pack focus-blocks paint-plan po
 done
 echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
+echo "=== HTTP Status & Header Reference (#26079) ==="
+roc test apps/http-status-ref/core/main.roc
 echo "=== word-search seeded state and adapter contract (#26190) ==="
 roc test apps/word-search/program/main.roc
 echo "=== nonogram-picross deals, unique-solution check and moves (#26126) ==="
