@@ -293,8 +293,12 @@ func callErrorBody(err error) CallErrorBody {
 	case errors.As(err, &writeDenied):
 		body.Code = "write_policy_denied"
 	}
-	if code, _, ok := clientFault(err); ok {
-		body.ClientFaultCode = code
+	// An upstream CodedError also exposes RPCCode; only classify the code as
+	// local when no server answer was received.
+	if _, _, upstream := upstreamFault(err); !upstream {
+		if code, _, ok := clientFault(err); ok {
+			body.ClientFaultCode = code
+		}
 	}
 	if code, msg, ok := upstreamFault(err); ok {
 		body.Upstream = &UpstreamError{Code: code, Message: msg, Data: upstreamData(err)}

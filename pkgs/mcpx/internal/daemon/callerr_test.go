@@ -252,6 +252,17 @@ func TestCallErrorBodyPreservesLocalInvalidParamsCode(t *testing.T) {
 	}
 }
 
+func TestCallErrorBodyDoesNotMisclassifyUpstreamInvalidParams(t *testing.T) {
+	upstream := &mcpclient.CodedError{Code: diagnose.InvalidParams, Message: "upstream rejected the call"}
+	body := callErrorBody(fmt.Errorf("demo.create_issue: %w", upstream))
+	if body.ClientFaultCode != 0 {
+		t.Fatalf("upstream -32602 was mislabeled as local: %+v", body)
+	}
+	if body.Upstream == nil || body.Upstream.Code != diagnose.InvalidParams || body.Upstream.Message != upstream.Message {
+		t.Fatalf("upstream fault was not preserved: %+v", body.Upstream)
+	}
+}
+
 func TestAFailedCallsBodyCarriesTheServersError(t *testing.T) {
 	s := newScripted(-32021, "MissingRequiredClientCapabilityError")
 	s.data = json.RawMessage(`{"requiredCapabilities":{"sampling":{}}}`)
