@@ -4,7 +4,7 @@ PreviewModel := {}.{}
 
 ## This calendar table supplies civil dates and weekday anchors without
 ## calling the production day-index, matching, or next-occurrence helpers.
-Day : { date : Recurrence.Date, weekday : Recurrence.Weekday, last_day : U64 }
+Day : { date : Recurrence.Date, weekday : U64, last_day : U64 }
 
 week : List(Recurrence.Weekday)
 week = [
@@ -18,7 +18,7 @@ calendar_month = |year, month, first, count| {
     List.map_with_index(List.repeat(0.U64, count), |_unused, i| {
         date : Recurrence.Date
         date = { year, month, day: i + 1 }
-        weekday = List.get(week, (first + i) % 7) ?? Recurrence.Weekday.Monday
+        weekday = (first + i) % 7
         { date, weekday, last_day: count }
     })
 }
@@ -71,14 +71,11 @@ check_weekdays = |calendar, year| {
     after = { year, month: 2, day: 1 }
     through : Recurrence.Date
     through = { year, month: 3, day: 31 }
-    weekday_rules = [
-        [Recurrence.Weekday.Monday],
-        [Recurrence.Weekday.Thursday, Recurrence.Weekday.Friday],
-        [Recurrence.Weekday.Friday, Recurrence.Weekday.Saturday, Recurrence.Weekday.Friday],
-        week,
-    ]
+    weekday_rules : List(List(U64))
+    weekday_rules = [[0], [3, 4], [4, 5, 4], [0, 1, 2, 3, 4, 5, 6]]
     List.all(weekday_rules, |days| List.all(limits, |limit| {
-        rule = Recurrence.Rule.Weekly(days)
+        actual_days = List.map(days, |i| List.get(week, i) ?? Recurrence.Weekday.Monday)
+        rule = Recurrence.Rule.Weekly(actual_days)
         check(calendar, after, through, rule, |d| List.any(days, |wanted| wanted == d.weekday), limit)
     }))
 }
@@ -93,6 +90,6 @@ expect {
     after = { year: 2024, month: 2, day: 1 }
     through = { ..after, day: 2 }
     friday = Recurrence.Weekday.Friday
-    check(leap_days, after, through, Recurrence.Rule.Weekly([friday]), |d| d.weekday == friday, 1) and
-        check(leap_days, through, through, Recurrence.Rule.Weekly([friday]), |d| d.weekday == friday, 1)
+    check(leap_days, after, through, Recurrence.Rule.Weekly([friday]), |d| d.weekday == 4, 1) and
+        check(leap_days, through, through, Recurrence.Rule.Weekly([friday]), |d| d.weekday == 4, 1)
 }
