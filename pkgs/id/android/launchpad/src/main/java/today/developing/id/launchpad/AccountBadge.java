@@ -17,6 +17,7 @@ final class AccountBadge {
     private boolean resumed;
     private int generation;
     private String pending;
+    private String lastSettledDescription;
 
     AccountBadge(Activity host, Button button, View google) {
         this.host = host;
@@ -65,8 +66,17 @@ final class AccountBadge {
         });
     }
 
+    static int announcementMode(AppSession session, String previousSettledDescription) {
+        return session != AppSession.CHECKING && !session.description.equals(previousSettledDescription)
+                ? View.ACCESSIBILITY_LIVE_REGION_POLITE : View.ACCESSIBILITY_LIVE_REGION_NONE;
+    }
+
     private void show(AppSession session) {
         current = session;
+        // A cookie recheck can show Checking before reporting the same account.
+        // Only a changed, settled description should speak automatically.
+        button.setAccessibilityLiveRegion(announcementMode(session, lastSettledDescription));
+        if (session != AppSession.CHECKING) lastSettledDescription = session.description;
         button.setText(session.label);
         button.setContentDescription(session.description + " Open app account");
         if (google != null) google.setVisibility(session.signedIn || session == AppSession.CHECKING
