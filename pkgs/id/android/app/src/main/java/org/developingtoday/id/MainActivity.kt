@@ -39,13 +39,6 @@ private sealed interface NdefReadOutcome {
 
 /** Native shell for an explicit, foreground-only remote-drive session. */
 class MainActivity : Activity() {
-    private companion object {
-        const val STATE_ADDRESS = "remoteDraftAddress"
-        const val STATE_WORLD = "remoteDraftWorld"
-        const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"
-        const val CAPABILITY_HINT = "Join capability"
-    }
-
     private lateinit var addressInput: EditText
     private lateinit var worldInput: EditText
     private lateinit var capabilityInput: EditText
@@ -466,5 +459,9 @@ class MainActivity : Activity() {
 
     private companion object {
         const val LOG_TAG = "IdRemote"
+        const val STATE_ADDRESS = "remoteDraftAddress"
+        const val STATE_WORLD = "remoteDraftWorld"
+        const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"
+        const val CAPABILITY_HINT = "Join capability"
     }
 }
