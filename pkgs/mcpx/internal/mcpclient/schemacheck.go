@@ -116,6 +116,14 @@ func (c *Client) checkToolSchemas(tools []Tool) []Tool {
 	return kept
 }
 
+// SeedToolSchemas installs the catalogue's schemas on a client that will
+// execute tools without having listed the catalogue on its own connection.
+// It shares the same compilation, replacement and exclusion behavior as
+// ListTools, while keeping the invocation client as the validation choke point.
+func (c *Client) SeedToolSchemas(tools []Tool) {
+	c.checkToolSchemas(tools)
+}
+
 // validatorsFor returns the tool's compiled validators. Validation
 // applies only once a list has happened on this connection: the pool
 // lists a server's tools before it ever calls them, so the choke

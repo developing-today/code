@@ -80,6 +80,24 @@ impl IdentityGuarantee {
     }
 }
 
+/// The CSV path behind a CSV-row entry's path (`<csv>#row<n>`, built in
+/// `export.rs`). The row suffix is the final `#` segment and must parse
+/// as `row<digits>`; the CSV path itself may legally contain `#`, in a
+/// basename or an ancestor directory (#22489), so the path is recovered
+/// by stripping that suffix, never by splitting at the first `#`.
+fn csv_path_of(rel_path: &str) -> &str {
+    match rel_path.rsplit_once('#') {
+        Some((path, suffix))
+            if suffix
+                .strip_prefix("row")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            path
+        }
+        _ => rel_path,
+    }
+}
+
 fn dashed_uuid(hex: &str) -> String {
     format!(
         "{}-{}-{}-{}-{}",
@@ -111,10 +129,7 @@ fn title_spans(title: &str) -> Value {
 /// The bytes that stand for an entry's content.
 fn entry_bytes(archive: &ExportArchive, entry: &ExportEntry) -> Result<Vec<u8>> {
     if let Some(row) = entry.csv_row {
-        let csv_path = entry
-            .rel_path
-            .split_once('#')
-            .map_or(entry.rel_path.as_str(), |(path, _)| path);
+        let csv_path = csv_path_of(&entry.rel_path);
         let rows = archive.csv(csv_path)?;
         let fields = rows.get(row).cloned().unwrap_or_default();
         return Ok(serde_json::to_vec(&fields)?);
@@ -185,10 +200,8 @@ pub fn export_only_manifest(workspace_id: String, archive: &ExportArchive) -> Re
     for entry in archive.entries() {
         let (id, key) = ids[&entry.rel_path].clone();
         let parent_id = match entry.csv_row {
-            Some(_) => entry
-                .rel_path
-                .split_once('#')
-                .and_then(|(csv, _)| ids.get(csv))
+            Some(_) => ids
+                .get(csv_path_of(&entry.rel_path))
                 .map(|(id, _)| id.clone()),
             None => parent_dir(entry).and_then(|dir| by_child_dir.get(dir).cloned()),
         };

@@ -1,7 +1,13 @@
 //! 6-op durable restart mixed replay/new/rebind oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -101,7 +107,13 @@ fn durable_multi_op_survives_restart_with_mixed_replay_new_and_rebind() {
     let alice = key(11);
     let bob = key(22);
     let envs: Vec<SignedEnvelope> = (0u64..6)
-        .map(|i| carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 100 + i)).unwrap()))
+        .map(|i| {
+            carrier(
+                "alice",
+                &alice,
+                serde_json::to_vec(&signed_friend(&alice, &bob, 100 + i)).unwrap(),
+            )
+        })
         .collect();
     let commits = AtomicUsize::new(0);
 
@@ -109,12 +121,20 @@ fn durable_multi_op_survives_restart_with_mixed_replay_new_and_rebind() {
         let admission = FriendEnvelopeAdmission::durable(dir.path(), gate(), Arc::new(AllowReauth));
         for (i, env) in envs.iter().take(4).enumerate() {
             let out = admission
-                .admit(OperationId::new(format!("fe-mop-{i}")).unwrap(), env, &ctx(), |_| {
-                    commits.fetch_add(1, Ordering::SeqCst);
-                    Ok(())
-                })
+                .admit(
+                    OperationId::new(format!("fe-mop-{i}")).unwrap(),
+                    env,
+                    &ctx(),
+                    |_| {
+                        commits.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    },
+                )
                 .unwrap();
-            assert!(matches!(out, FriendEnvelopeAdmissionOutcome::Committed { .. }));
+            assert!(matches!(
+                out,
+                FriendEnvelopeAdmissionOutcome::Committed { .. }
+            ));
         }
     }
     assert_eq!(commits.load(Ordering::SeqCst), 4);
@@ -124,26 +144,47 @@ fn durable_multi_op_survives_restart_with_mixed_replay_new_and_rebind() {
         // Replay ops 0..4 -> AlreadyCommitted
         for (i, env) in envs.iter().take(4).enumerate() {
             let out = restarted
-                .admit(OperationId::new(format!("fe-mop-{i}")).unwrap(), env, &ctx(), |_| {
-                    commits.fetch_add(1, Ordering::SeqCst);
-                    Ok(())
-                })
+                .admit(
+                    OperationId::new(format!("fe-mop-{i}")).unwrap(),
+                    env,
+                    &ctx(),
+                    |_| {
+                        commits.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    },
+                )
                 .unwrap();
-            assert!(matches!(out, FriendEnvelopeAdmissionOutcome::AlreadyCommitted { .. }));
+            assert!(matches!(
+                out,
+                FriendEnvelopeAdmissionOutcome::AlreadyCommitted { .. }
+            ));
         }
         // New ops 4..6 -> Committed
         for (i, env) in envs.iter().enumerate().skip(4) {
             let out = restarted
-                .admit(OperationId::new(format!("fe-mop-{i}")).unwrap(), env, &ctx(), |_| {
-                    commits.fetch_add(1, Ordering::SeqCst);
-                    Ok(())
-                })
+                .admit(
+                    OperationId::new(format!("fe-mop-{i}")).unwrap(),
+                    env,
+                    &ctx(),
+                    |_| {
+                        commits.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    },
+                )
                 .unwrap();
-            assert!(matches!(out, FriendEnvelopeAdmissionOutcome::Committed { .. }));
+            assert!(matches!(
+                out,
+                FriendEnvelopeAdmissionOutcome::Committed { .. }
+            ));
         }
         // Rebind op 0 with env 5 -> replay error
         let err = restarted
-            .admit(OperationId::new("fe-mop-0").unwrap(), &envs[5], &ctx(), |_| Ok(()))
+            .admit(
+                OperationId::new("fe-mop-0").unwrap(),
+                &envs[5],
+                &ctx(),
+                |_| Ok(()),
+            )
             .unwrap_err();
         assert_eq!(err.class(), "replay");
     }

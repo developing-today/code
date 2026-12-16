@@ -217,6 +217,8 @@ impl GroupWarningWatcher {
     pub(super) fn baseline(&mut self, projection: &Projection) {
         self.authorized.clear();
         self.seen_devices.clear();
+        // Counts from the previous log do not belong to the new baseline.
+        self.readds.clear();
         for (group, view) in projection.groups() {
             let current = projection.group_active_devices(group);
             self.seen_devices.insert(*group, current.clone());
