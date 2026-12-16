@@ -57,3 +57,8 @@
 
 **Learning:** `applyScreenPatchV2` ran `isValidScreenSurfaceV2` on the previous surface, then applied the patch (validating every incoming cell), then ran `isValidScreenSurfaceV2` again on the result. The second pass rescanned all cells even though the result cannot be invalid: unchanged cells were validated as input, replaced cells were validated individually, and dimensions/version are untouched. That is one full O(width*height) cell-validation pass per patch — ~117 µs → ~59 µs for a 3-cell patch on a 120x50 frame in a Bun microbenchmark, i.e. roughly half the validation cost of every frame update.
 **Action:** For a pure transform over an already-validated input plus individually validated replacements, prove the result valid by construction and return it directly; reserve a full re-validation for inputs that are not already validated in the same call.
+
+## 2026-12-16 - [Avoid per-cell schema arrays in binary screen decoding]
+
+**Learning:** `decodeCell` and its tagged v2 counterpart run once per decoded screen cell. Building `Object.keys`, a new allowed-key array, and a sliced required-key array for every cell added measurable overhead on a realistic 6,000-cell frame: 3.091 ms median before the change versus 2.292 ms after it on the same local Bun run.
+**Action:** In hot record decoders, keep strict unknown-key checks but iterate own enumerable keys without per-record arrays; verify both the golden wire values and rejection of unknown fields, and profile a full-sized frame rather than a single cell.
