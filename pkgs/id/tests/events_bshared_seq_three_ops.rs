@@ -127,7 +127,7 @@ fn three_item_batch_commits_all_events_in_causal_order() {
         BatchAdmissionItem::new(op("op-2"), &e2, &c),
         BatchAdmissionItem::new(op("op-3"), &e3, &c),
     ];
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let shared = SharedEventStore::new(store);
     let outcomes = admission.admit_batch_shared(&shared, &items, 1_000);
