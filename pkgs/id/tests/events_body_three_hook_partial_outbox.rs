@@ -152,7 +152,7 @@ fn partial_outbox_failure_only_retries_failed_hook() {
     let body_bytes: &[u8] = b"committed-body-1";
     let ev_env = signed_event(41, 0, None, Some(body_bytes));
     let env = carrier("alice", &alice, &ev_env);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let outcome = admission.admit_with_body(&mut store, op("op-part-out"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap();
     let EventsAdmissionOutcome::Committed { pending_outbox, .. } = outcome else {
@@ -163,7 +163,7 @@ fn partial_outbox_failure_only_retries_failed_hook() {
     assert_eq!(c2.load(Ordering::SeqCst), 1);
     assert_eq!(c3.load(Ordering::SeqCst), 1);
 
-    let remaining = admission.pipeline().retry_pending_outbox(&op("op-part-out"));
+    let remaining = admission.pipeline().retry_outbox().unwrap();
     assert!(remaining.is_empty());
     assert_eq!(c1.load(Ordering::SeqCst), 1);
     assert_eq!(c2.load(Ordering::SeqCst), 2);
