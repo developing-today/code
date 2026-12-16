@@ -369,6 +369,84 @@ class TestFleetBootstrap(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_symlinked_wrappers_exec_real_bootstrap_not_decoy(self):
+        # #24010: dirname anchoring exec'd bootstrap.sh beside a
+        # symlink. Decoy must never run; real help must print.
+        decoy = self.tmp / "decoy"
+        decoy.mkdir()
+        (decoy / "bootstrap.sh").write_text(
+            "#!/usr/bin/env bash\necho DECOY-BOOTSTRAP-RAN\nexit 99\n"
+        )
+        for wrapper in (BOOTSTRAP_LINUX, BOOTSTRAP_CODESPACE, BOOTSTRAP_LAPTOP):
+            with self.subTest(wrapper=wrapper.name):
+                link = decoy / wrapper.name
+                link.symlink_to(wrapper)
+                res = self.run_script(link, ["--help"])
+                self.assertEqual(res.returncode, 0, (res.stdout, res.stderr))
+                self.assertIn("fleet agent next", res.stdout)
+                self.assertNotIn("DECOY-BOOTSTRAP-RAN", res.stdout + res.stderr)
+        # bootstrap.sh itself: --seat muse must delegate to the real
+        # scripts/muse/bootstrap.sh, not a decoy ../muse/bootstrap.sh.
+        fleet_dir = self.tmp / "decoy-tree" / "fleet"
+        muse_dir = self.tmp / "decoy-tree" / "muse"
+        fleet_dir.mkdir(parents=True)
+        muse_dir.mkdir(parents=True)
+        (muse_dir / "bootstrap.sh").write_text(
+            "#!/usr/bin/env bash\necho DECOY-MUSE-BOOTSTRAP-RAN\nexit 99\n"
+        )
+        link = fleet_dir / "bootstrap.sh"
+        link.symlink_to(BOOTSTRAP)
+        res = self.run_script(link, ["--seat", "muse", "--help"])
+        self.assertEqual(res.returncode, 0, (res.stdout, res.stderr))
+        self.assertIn("Phases", res.stdout)
+        self.assertNotIn("DECOY-MUSE-BOOTSTRAP-RAN", res.stdout + res.stderr)
+
+    def test_empty_mktemp_fails_closed_before_download(self):
+        # #24216: mktemp exiting 0 with empty output must die naming
+        # mktemp, before any download or binary install.
+        shim = self.tmp / "emptybin"
+        shim.mkdir()
+        mktemp = shim / "mktemp"
+        mktemp.write_text("#!/bin/sh\nexit 0\n")
+        mktemp.chmod(0o755)
+        server, handler, url = serve_bytes(self.payload)
+        try:
+            res = self.run_script(
+                BOOTSTRAP_LINUX,
+                [
+                    "--bin-dir",
+                    str(self.bin_dir),
+                    "--fleet-url",
+                    url,
+                    "--fleet-sha256",
+                    self.sha256,
+                ],
+                extra_env={"PATH": f"{shim}:{os.environ['PATH']}"},
+            )
+            self.assertEqual(res.returncode, 1, (res.stdout, res.stderr))
+            self.assertIn("mktemp failed to create download temp file", res.stderr)
+            self.assertFalse((self.bin_dir / "fleet").exists())
+            self.assertEqual(handler.requests_count, 0)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_muse_bootstrap_mktemp_sites_fail_closed(self):
+        # #24216: every muse bootstrap mktemp site guards empty output
+        # with a named die before the derived path is used.
+        text = MUSE_BOOTSTRAP.read_text()
+        for guard in (
+            'tmp=$(mktemp) || tmp=""',
+            'die "mktemp failed to create download temp file for $url"',
+            'temporary=$(mktemp) || temporary=""',
+            'die "tools: mktemp failed to create pinned-binaries table temp file"',
+            'rlog=$(mktemp) || rlog=""',
+            'die "restore: mktemp failed to create restic log temp file"',
+            'keyfile=$(mktemp) || keyfile=""',
+            'die "tailnet: mktemp failed to create auth-key temp file"',
+        ):
+            self.assertIn(guard, text)
+
     def test_muse_seat_delegates_to_muse_bootstrap_help(self):
         self.assertTrue(MUSE_BOOTSTRAP.is_file())
         res = self.run_script(BOOTSTRAP, ["--seat", "muse", "--help"])
