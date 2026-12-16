@@ -166,8 +166,14 @@ type Client struct {
 	relays map[*Relay]*relayState
 	// asked are the server's requests to us still being answered, by id
 	// (compact JSON), so an inbound notifications/cancelled can stop one.
-	asked    map[string]*askedReq
-	relaySeq atomic.Int64
+	asked map[string]*askedReq
+	// serverRequestMu serializes a server-request reply with the beginning
+	// of legacy-session recovery. Recovery holds it only while retiring the
+	// old requests, not while waiting for the replacement handshake.
+	serverRequestMu         sync.Mutex
+	serverRequestGeneration uint64
+	serverRequestRecovering bool
+	relaySeq                atomic.Int64
 	// reinitMu singleflights legacy session recovery: N concurrent calls
 	// 404ing from one upstream restart produce exactly one initialize.
 	// reinitGen counts completed recoveries, so a call whose session
@@ -820,49 +826,69 @@ func (c *Client) handleServerRequest(origin context.Context, id json.RawMessage,
 	}
 	key := idKey(id)
 	ctx, cancel := context.WithTimeout(base, defaults.ElicitHandlerTimeout)
-	q := &askedReq{cancel: cancel}
+	c.serverRequestMu.Lock()
+	if c.serverRequestRecovering {
+		// A request arriving during replacement cannot be attributed safely
+		// to either the old or the new legacy session.
+		c.serverRequestMu.Unlock()
+		cancel()
+		return
+	}
+	q := &askedReq{cancel: cancel, generation: c.serverRequestGeneration}
 	c.mu.Lock()
 	if c.asked == nil {
 		c.asked = map[string]*askedReq{}
 	}
 	c.asked[key] = q
 	c.mu.Unlock()
+	c.serverRequestMu.Unlock()
 	go func() {
 		defer cancel()
 
 		result, rpcErr := c.answer(ctx, method, params)
-
-		c.mu.Lock()
-		if c.asked[key] == q {
-			delete(c.asked, key)
-		}
-		cancelled := q.cancelled
-		c.mu.Unlock()
-		if cancelled {
-			// The server withdrew the question: it expects no answer.
-			return
-		}
-
-		reply := map[string]any{"jsonrpc": "2.0", "id": id}
-		if rpcErr != nil {
-			reply["error"] = rpcErr
-		} else {
-			reply["result"] = result
-		}
-		b, err := json.Marshal(reply)
-		if err != nil {
-			return
-		}
-		sctx, scancel := context.WithTimeout(context.Background(), defaults.UpstreamElicitReplyTimeout)
-		defer scancel()
-		_ = c.t.Send(sctx, b)
+		c.finishServerRequest(key, id, q, result, rpcErr)
 	}()
+}
+
+// finishServerRequest sends an answer only while the request still belongs
+// to the current legacy session. The generation lock stays held through Send
+// so recovery cannot install a replacement session between the check and the
+// transport selecting its session id.
+func (c *Client) finishServerRequest(key string, id json.RawMessage, q *askedReq, result any, rpcErr *rpcError) {
+	c.serverRequestMu.Lock()
+	defer c.serverRequestMu.Unlock()
+
+	c.mu.Lock()
+	current := c.asked[key] == q && q.generation == c.serverRequestGeneration && !c.serverRequestRecovering && !q.cancelled
+	if c.asked[key] == q {
+		delete(c.asked, key)
+	}
+	c.mu.Unlock()
+	if !current {
+		// Cancelled, superseded by a reused id, or retired by recovery.
+		return
+	}
+
+	reply := map[string]any{"jsonrpc": "2.0", "id": id}
+	if rpcErr != nil {
+		reply["error"] = rpcErr
+	} else {
+		reply["result"] = result
+	}
+	b, err := json.Marshal(reply)
+	if err != nil {
+		return
+	}
+	sctx, scancel := context.WithTimeout(context.Background(), defaults.UpstreamElicitReplyTimeout)
+	defer scancel()
+	_ = c.t.Send(sctx, b)
 }
 
 // askedReq is one server request being answered.
 type askedReq struct {
-	cancel    context.CancelFunc
-	cancelled bool
+	cancel     context.CancelFunc
+	cancelled  bool
+	generation uint64
 }
 
 // idKey is a JSON-RPC id in a form two spellings of the same id share.
@@ -1348,6 +1374,29 @@ func (c *Client) sessionRejected(err error) bool {
 	return errors.As(err, &he) && (he.Status == http.StatusUnauthorized || he.Status == http.StatusForbidden)
 }
 
+// retireAskedRequestsLocked removes and cancels every outstanding server
+// request. The caller holds serverRequestMu so a retired handler cannot race
+// the session transition with its reply send.
+func (c *Client) retireAskedRequestsLocked() {
+	c.mu.Lock()
+	retired := make([]*askedReq, 0, len(c.asked))
+	for key, q := range c.asked {
+		q.cancelled = true
+		delete(c.asked, key)
+		retired = append(retired, q)
+	}
+	c.mu.Unlock()
+	for _, q := range retired {
+		q.cancel()
+	}
+}
+
+func (c *Client) finishServerRequestRecovery() {
+	c.serverRequestMu.Lock()
+	c.serverRequestRecovering = false
+	c.serverRequestMu.Unlock()
+}
+
 // reinitializeLegacy replaces a forgotten legacy session, singleflight
 // across concurrent calls. gen is the recovery generation the failed call
 // set out with: if it has already moved, another call replaced the
@@ -1368,15 +1417,28 @@ func (c *Client) reinitializeLegacy(ctx context.Context, gen uint64, resumedFirs
 			return false
 		}
 	}
+	// Serialize the session forget with replies, then retire requests from
+	// that session before the replacement handshake can adopt a new id. Do
+	// not hold this lock during initializeLegacy: its receive loop may need
+	// to dispatch server requests while the handshake is in flight.
+	c.serverRequestMu.Lock()
 	if !ft.forgetSession() {
+		c.serverRequestMu.Unlock()
 		return false
 	}
+	c.serverRequestRecovering = true
+	c.serverRequestGeneration++
+	c.retireAskedRequestsLocked()
+	c.serverRequestMu.Unlock()
+
 	if err := c.initializeLegacy(ctx, c.clientName, c.clientVersion); err != nil {
+		c.finishServerRequestRecovery()
 		return false
 	}
 	c.reinitGen.Add(1)
 	c.resumedSession.Store(false)
 	c.resumedFirstRequest.Store(false)
+	c.finishServerRequestRecovery()
 	// The recovery has settled: the new session's id and protocol state
 	// are both installed, so a persistence consumer reading the session
 	// now gets the pair that belongs together.
