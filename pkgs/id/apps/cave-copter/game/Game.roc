@@ -284,8 +284,8 @@ expect {
 }
 expect play(init(0), "x${dots(12)}").phase == "lost" and play(init(0), "x${dots(12)}").dist == 7
 expect {
-    crash = play(init(0), "xx${dots(20)}")
-    crash.phase == "lost" and crash.dist == 6 and crash.y == 37 and Str.contains(view(crash), "..#*......##############")
+    wreck = play(init(0), "xx${dots(20)}")
+    wreck.phase == "lost" and wreck.dist == 6 and wreck.y == 37 and Str.contains(view(wreck), "..#*......##############")
 }
 expect {
     harder = play(init(0), "v")
