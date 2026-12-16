@@ -17,7 +17,9 @@ use super::{
 use crate::cap_class;
 use crate::http_request::MAX_HTTP_REQUEST_RESPONSE_BYTES;
 use crate::portal::MAX_PORTAL_MESSAGE_BYTES;
-use crate::ws_connect::{MAX_OUTBOUND_SOCKETS_PER_WORLD, MAX_WS_CLIENT_MESSAGE_BYTES};
+use crate::ws_connect::{
+    MAX_NET_SEND_BYTES, MAX_OUTBOUND_SOCKETS_PER_WORLD, MAX_WS_CLIENT_MESSAGE_BYTES,
+};
 
 /// Existing catalog entries as full manifests. The macro generates the
 /// compatibility [`CATALOG`] view from this one source of truth.
@@ -423,14 +425,14 @@ const WS_SEND_BOUNDS: &[ProviderBound] = &[
     ProviderBound::ArgsBytes(2 * MAX_WS_CLIENT_MESSAGE_BYTES as usize),
     ProviderBound::ResponseBytes(MAX_WS_CLIENT_MESSAGE_BYTES as usize),
 ];
-/// Argument schema for `ws.close`: the socket.
-const WS_CLOSE_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
+/// Argument schema for `ws.close` and `net.close`: the socket.
+const SOCKET_CLOSE_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
     name: "socket",
     value_type: ArgumentType::UnsignedInteger,
     required: true,
 }];
-/// Bounds for `ws.close`: argument bytes only.
-const COMMON_ARGS_ONLY_BOUNDS_WS: &[ProviderBound] = &[ProviderBound::ArgsBytes(MAX_ARGS_BYTES)];
+/// Bounds for `ws.close` and `net.close`: argument bytes only.
+const SOCKET_CLOSE_BOUNDS: &[ProviderBound] = &[ProviderBound::ArgsBytes(MAX_ARGS_BYTES)];
 /// Argument schema for `net.connect`: host, port, and optional protocol.
 const NET_CONNECT_ARGUMENTS: &[ProviderArgument] = &[
     ProviderArgument {
@@ -448,6 +450,26 @@ const NET_CONNECT_ARGUMENTS: &[ProviderArgument] = &[
         value_type: ArgumentType::String,
         required: false,
     },
+];
+/// Argument schema for `net.send`: the socket and base64 bytes. The
+/// full contract is [`crate::ws_connect::validate_net_send`].
+const NET_SEND_ARGUMENTS: &[ProviderArgument] = &[
+    ProviderArgument {
+        name: "socket",
+        value_type: ArgumentType::UnsignedInteger,
+        required: true,
+    },
+    ProviderArgument {
+        name: "data",
+        value_type: ArgumentType::String,
+        required: true,
+    },
+];
+/// Bounds for `net.send`: argument bytes (room for a largest write in
+/// base64 plus its JSON) and the per-write cap.
+const NET_SEND_BOUNDS: &[ProviderBound] = &[
+    ProviderBound::ArgsBytes(2 * MAX_NET_SEND_BYTES),
+    ProviderBound::ResponseBytes(MAX_NET_SEND_BYTES),
 ];
 /// Argument schema for `exec.python`: Python source string plus optional JSON input.
 const EXEC_PYTHON_ARGUMENTS: &[ProviderArgument] = &[
@@ -1003,6 +1025,27 @@ define_provider_registry! {
         default_ceiling: DefaultCeiling::Excluded,
         class: cap_class::CLASS_NET_OUT,
     },
+    // `net.send` (#21547): write base64 bytes to a socket that
+    // `net.connect` opened.
+    "net.send" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(NET_SEND_ARGUMENTS),
+        bounds: NET_SEND_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_NET_OUT,
+    },
+    // `net.close` (#21547): close a socket that `net.connect` opened.
+    "net.close" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(SOCKET_CLOSE_ARGUMENTS),
+        bounds: SOCKET_CLOSE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_NET_OUT,
+    },
     // `http.request` (v2, #21545): methods, safe headers and a body
     // against the `http.fetch` allowlist. Off by default like
     // `http.fetch`; staged with no executor until the async one lands.
@@ -1042,8 +1085,8 @@ define_provider_registry! {
     "ws.close" => {
         version: 1,
         kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(WS_CLOSE_ARGUMENTS),
-        bounds: COMMON_ARGS_ONLY_BOUNDS_WS,
+        argument_schema: ArgumentSchema::JsonObject(SOCKET_CLOSE_ARGUMENTS),
+        bounds: SOCKET_CLOSE_BOUNDS,
         required_scope: RequiredScope::Join,
         default_ceiling: DefaultCeiling::Excluded,
         class: cap_class::CLASS_NET_OUT,

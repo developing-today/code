@@ -1000,8 +1000,8 @@ impl WorldActor {
                         .await;
                     continue;
                 }
-                if request.cap == "ws.connect" {
-                    let outcome = self.execute_ws_connect(&request).await;
+                if request.cap == "ws.connect" || request.cap == "net.connect" {
+                    let outcome = self.execute_socket_connect(&request).await;
                     self.deliver_result(crate::world_caps::result_event(&request.id, outcome))
                         .await;
                     continue;
@@ -1404,6 +1404,9 @@ impl WorldActor {
             "ws.connect" => Err(CapError::failed_with("ws_connect_async")),
             "ws.send" => self.ws_clients.send(&request.args),
             "ws.close" => self.ws_clients.close(&request.args),
+            "net.connect" => Err(CapError::failed_with("net_connect_async")),
+            "net.send" => self.ws_clients.send_net(&request.args),
+            "net.close" => self.ws_clients.close_net(&request.args),
             "notify" => self.execute_notify(&request.args),
             "schedule.at" => self.execute_schedule_at(&request.args),
             "schedule.cancel" => self.execute_schedule_cancel(&request.args),
@@ -1461,21 +1464,36 @@ impl WorldActor {
         )
     }
 
-    async fn execute_ws_connect(
+    /// Run a `ws.connect` or `net.connect`: both dial out on the
+    /// actor's runtime, against the `http.fetch` allowlist.
+    async fn execute_socket_connect(
         &mut self,
         request: &Request,
     ) -> Result<serde_json::Value, CapError> {
         self.authorize_provider(request)?;
         let allowed_hosts = self.core.limits.http_fetch_hosts.clone();
-        self.ws_clients.connect(&request.args, &allowed_hosts).await
+        if request.cap == "net.connect" {
+            self.ws_clients
+                .connect_net(&request.args, &allowed_hosts)
+                .await
+        } else {
+            self.ws_clients.connect(&request.args, &allowed_hosts).await
+        }
     }
 
-    /// Deliver one inbound WebSocket report as an event. A socket whose
-    /// `ws.connect` grant has since been withdrawn is closed, with every
-    /// other, and nothing more is delivered from it.
+    /// Deliver one inbound socket report as an event. When the connect
+    /// grant behind a socket's kind has since been withdrawn, every
+    /// socket of that kind is closed and nothing more is delivered from
+    /// them; a read-only world closes them all.
     pub(crate) async fn deliver_ws_notice(&mut self, notice: super::super::ws_client::WsNotice) {
-        if self.read_only || !self.core.ledger.is_granted("ws.connect") {
+        if self.read_only {
             self.ws_clients.close_all();
+            return;
+        }
+        if let Some(kind) = self.ws_clients.kind_of(notice.socket)
+            && !self.core.ledger.is_granted(kind.connect_cap())
+        {
+            self.ws_clients.close_kind(kind);
             return;
         }
         if let Some(event) = self.ws_clients.event_for(notice) {
