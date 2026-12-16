@@ -1273,6 +1273,25 @@ func (c *Client) notify(ctx context.Context, method string, params json.RawMessa
 	if err != nil {
 		return err
 	}
+	if !c.modern.Load() {
+		if err := c.reinitGate.acquireRead(ctx); err != nil {
+			return err
+		}
+		held := true
+		release := func(legacySessionIdentity) {
+			if held {
+				held = false
+				c.reinitGate.releaseRead()
+			}
+		}
+		defer release(legacySessionIdentity{})
+		if admitted, ok := c.t.(interface {
+			sendAdmitted(context.Context, []byte, func(legacySessionIdentity)) error
+		}); ok {
+			return admitted.sendAdmitted(ctx, b, release)
+		}
+		release(legacySessionIdentity{})
+	}
 	return c.t.Send(ctx, b)
 }
 
