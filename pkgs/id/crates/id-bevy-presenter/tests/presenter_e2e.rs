@@ -348,13 +348,32 @@ fn compacted_host_journal_replays_the_same_state_and_reopens() {
         "snapshot-and-truncate should reduce the journal file"
     );
 
-    full.close().unwrap();
     compacted.close().unwrap();
     let reopened = EmbeddedHost::open(&compacted_path, settings(0)).unwrap();
     assert_eq!(
         replay(&schema, &reopened.journal(), None).unwrap(),
         expected_state
     );
+    let after_restart = Intent {
+        intent_id: 20_000,
+        based_on: full.head(),
+        proposal: Proposal::Upsert {
+            id: "avatar".to_owned(),
+            values: vec![("position".to_owned(), serde_json::json!([2.0, 0.0]))],
+        },
+    }
+    .to_input_frame();
+    let full_after_restart = full.submit(&after_restart);
+    assert!(matches!(
+        full_after_restart.clone(),
+        GateVerdict::Accepted { .. }
+    ));
+    assert_eq!(reopened.submit(&after_restart), full_after_restart);
+    assert_eq!(
+        replay(&schema, &reopened.journal(), None).unwrap(),
+        replay(&schema, &full.journal(), None).unwrap()
+    );
+    full.close().unwrap();
     reopened.close().unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
