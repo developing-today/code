@@ -109,6 +109,8 @@ echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
 roc test apps/sokoban/game/main.roc
 echo "=== peg-solitaire jumps, undo, finish tiers and restore (#26141) ==="
 roc test apps/peg-solitaire/game/main.roc
+echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
+roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
