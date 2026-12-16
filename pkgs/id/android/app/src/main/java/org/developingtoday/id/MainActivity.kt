@@ -39,6 +39,17 @@ private sealed interface NdefReadOutcome {
 
 /** Native shell for an explicit, foreground-only remote-drive session. */
 class MainActivity : Activity() {
+    private companion object {
+        const val STATE_ADDRESS = "remoteDraftAddress"
+        const val STATE_WORLD = "remoteDraftWorld"
+        const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"
+        const val CAPABILITY_HINT = "Join capability"
+    }
+
+    private lateinit var addressInput: EditText
+    private lateinit var worldInput: EditText
+    private lateinit var capabilityInput: EditText
+    private var capabilityNeedsReentry = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var bridge: NativeBridge? = null
     private var activeSession: Long? = null
@@ -52,6 +63,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        capabilityNeedsReentry = savedInstanceState?.getBoolean(STATE_CAPABILITY_REQUIRED) == true
 
         val status = TextView(this).apply {
             text = "Not connected"
@@ -168,25 +180,29 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
             contentDescription = "World host address"
-        }
+            setText(savedInstanceState?.getString(STATE_ADDRESS).orEmpty())
+        }.also { addressInput = it }
         val world = EditText(this).apply {
             hint = "World name (optional)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
             contentDescription = "World name"
-        }
+            setText(savedInstanceState?.getString(STATE_WORLD).orEmpty())
+        }.also { worldInput = it }
         val capability = EditText(this).apply {
-            hint = "Join capability"
+            hint = if (capabilityNeedsReentry) "Re-enter join capability" else CAPABILITY_HINT
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             isSaveEnabled = false
             contentDescription = "World join capability"
-        }
+        }.also { capabilityInput = it }
         val connect = Button(this).apply {
             text = "Connect"
             setOnClickListener {
                 startConnection(address.text.toString(), world.text.toString(), capability.text.toString(), status, surface)
                 capability.text.clear()
+                capabilityNeedsReentry = false
+                capability.hint = CAPABILITY_HINT
             }
         }
         val disconnect = Button(this).apply {
@@ -228,6 +244,14 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleNdefIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_ADDRESS, addressInput.text.toString())
+        outState.putString(STATE_WORLD, worldInput.text.toString())
+        // Preserve only the re-entry hint, never the raw capability or a fake token.
+        outState.putBoolean(STATE_CAPABILITY_REQUIRED, capabilityNeedsReentry || capabilityInput.text.isNotBlank())
     }
 
     override fun onResume() {
