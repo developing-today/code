@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `ca7b1babdcc3326d771ca0857be17c315f66d169310ced16faf5b382e7c5cd0b` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `2809c65ae05ba7966cef73c501d60735b0a6a7b446342e70628f2dfda0cc78e7` (sorted paths and manifest contents).
 
-Tracked app manifests: **198**.
+Tracked app manifests: **199**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -113,6 +113,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `lounge` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `lumber-boardfoot` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `mancala` | `program/` | roc-world, roc-web-wasm |
+| `maze-race` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `media-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `meeting-planner` | `planner.py` | none declared |
 | `mexican-train` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
