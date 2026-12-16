@@ -2,7 +2,10 @@ name: fleet-git-rehost automatic deploy
 
 # Worker code is released from main through the shared staged versions
 # workflow. The separate backup publisher continues to refresh R2 packs.
+# Release mechanism: the shared workflow runs wrangler upload, stages the
+# version at 0%, gates on /version, then promotes.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:

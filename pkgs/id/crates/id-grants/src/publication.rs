@@ -348,6 +348,8 @@ impl Publications {
     /// Resolves a share identifier for anyone: the manifest while the
     /// share is live, else `None`, the same for an unpublished,
     /// revoked or expired identifier as for one that never existed.
+    /// Resolution returns metadata only. A consumed `snapshot_once` share
+    /// may still resolve and, if listed, appear in [`Self::listing`].
     #[must_use]
     pub fn resolve(&self, share: &ShareId, grants: &GrantSet, now: u64) -> Option<ShareManifest> {
         let record = self.live_record(share, grants, now)?;
@@ -367,9 +369,9 @@ impl Publications {
         })
     }
 
-    /// The live record for `share`, re-checked against its grant at
-    /// `now`: `None` once the grant is revoked, expired or spent, even
-    /// if the record has not been retired yet.
+    /// Return the current publication while its grant lineage is live.
+    /// A consumed one-shot grant can still describe a published share.
+    /// [`GrantSet::authorize`] checks consumption when authorizing access.
     fn live_record(
         &self,
         share: &ShareId,
