@@ -2141,6 +2141,35 @@ fn check_contract(text: &str) -> Result<String> {
 ///
 /// Fails on an unreadable or invalid manifest, or with the full
 /// report as the error when any shell fails the suite.
+fn confined_suite_path(base: &std::path::Path, relative: &str) -> Result<std::path::PathBuf> {
+    use std::path::Component;
+
+    let relative = std::path::Path::new(relative);
+    anyhow::ensure!(
+        !relative.as_os_str().is_empty() && !relative.is_absolute(),
+        "suite path must be non-empty and relative"
+    );
+    anyhow::ensure!(
+        relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir)),
+        "suite path must not contain root, prefix, or parent components"
+    );
+
+    let canonical_base = base
+        .canonicalize()
+        .with_context(|| format!("canonicalize suite directory {}", base.display()))?;
+    let canonical_target = canonical_base
+        .join(relative)
+        .canonicalize()
+        .with_context(|| format!("canonicalize suite path {}", relative.display()))?;
+    anyhow::ensure!(
+        canonical_target.strip_prefix(&canonical_base).is_ok(),
+        "suite path escapes its manifest directory"
+    );
+    Ok(canonical_target)
+}
+
 fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String> {
     use id_worlds::shell_contract::{
         PublicShellSuite, SessionSource, ShellSuite, SuiteEntry, check_suite,
@@ -2163,12 +2192,16 @@ fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String>
             "legacy",
         )
     };
-    let base = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let base = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
     let workflow_evidence_report = if profile == "strict-public/v1" {
         let relative = manifest_value["workflow_evidence"]
             .as_str()
             .context("strict public suite has no workflow_evidence path")?;
-        let evidence_bytes = std::fs::read(base.join(relative))
+        let evidence_path = confined_suite_path(base, relative)?;
+        let evidence_bytes = std::fs::read(evidence_path)
             .with_context(|| format!("read workflow evidence {relative}"))?;
         let evidence_text = std::str::from_utf8(&evidence_bytes)
             .with_context(|| format!("workflow evidence {relative} is not UTF-8"))?;
@@ -2192,7 +2225,8 @@ fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String>
         .iter()
         .map(|shell| {
             shell.session.as_ref().map(|relative| {
-                let full = base.join(relative);
+                let full =
+                    confined_suite_path(base, relative).map_err(|error| error.to_string())?;
                 std::fs::read(&full).map_err(|error| format!("read {}: {error}", full.display()))
             })
         })
@@ -3759,6 +3793,20 @@ mod tests {
         let error = check_suite_file(&manifest, false).unwrap_err().to_string();
         assert!(error.contains("silent: FAIL"), "{error}");
         assert!(error.contains("no capability statement"), "{error}");
+    }
+
+    #[test]
+    fn suite_paths_reject_absolute_and_traversal_and_accept_relative_files() {
+        // Oracle: only an existing canonical target beneath the manifest directory resolves.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("session.jsonl"), "recorded session").unwrap();
+        let absolute = dir.path().join("session.jsonl");
+        assert!(super::confined_suite_path(dir.path(), absolute.to_str().unwrap()).is_err());
+        assert!(super::confined_suite_path(dir.path(), "../outside.jsonl").is_err());
+        assert_eq!(
+            super::confined_suite_path(dir.path(), "session.jsonl").unwrap(),
+            dir.path().canonicalize().unwrap().join("session.jsonl")
+        );
     }
 
     #[test]
