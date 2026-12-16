@@ -55,9 +55,9 @@ assert.equal(lines()[0], "Passphrase: " + phrase.join(" "));
 
 // A checked password is kept only as its shape.
 app.update(1, "check Tr0ub4dor&3");
-assert.equal(lines()[1], "17 characters from a pool of 94 (lowercase, uppercase, digits, symbols)");
+assert.equal(lines()[1], "11 characters from a pool of 94 (lowercase, uppercase, digits, symbols)");
 assert.ok(!JSON.stringify(app.records()).includes("Tr0ub"));
-assert.equal(app.snapshot(), "shape 17 luds");
+assert.equal(app.snapshot(), "shape 11 luds");
 const before = app.records();
 app.update(1, "random 1 1");
 assert.equal(app.records().ok, false);
