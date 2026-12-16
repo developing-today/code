@@ -45,7 +45,7 @@ def compiler_identity(compiler, expected):
                          f"{(result.stdout + result.stderr).strip()}")
     if digest(compiler) != prior:
         raise ValueError("Roc compiler changed while reading its version")
-    return {"version": expected, "sha256": prior}
+    return {"version": expected, "entrypoint_sha256": prior}
 
 
 def artifact_identity(path):
@@ -70,7 +70,7 @@ def build(compiler, pin, entry, bundle, memory=None):
         if memory is not None:
             args.append(f"--wasm-memory={memory}")
         subprocess.run(args, cwd=entry.parent, timeout=240, check=True)
-        if digest(compiler) != identity["sha256"]:
+        if digest(compiler) != identity["entrypoint_sha256"]:
             raise ValueError("Roc compiler changed during build")
         data = {"schema": 1, "compiler": identity, "artifact": artifact_identity(artifact)}
         with (bundle / RECEIPT).open("x", encoding="utf-8") as stream:
@@ -89,13 +89,14 @@ def check(compiler, pin, bundle):
     data = json.loads(receipt.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
         raise ValueError("unsupported Roc provenance schema")
-    for field, extra in [("compiler", "version"), ("artifact", "name")]:
+    for field, extra, hash_field in [("compiler", "version", "entrypoint_sha256"),
+                                     ("artifact", "name", "sha256")]:
         piece = data.get(field)
-        if (not isinstance(piece, dict) or set(piece) != {"sha256", extra}
-                or not isinstance(piece["sha256"], str) or not HEX256.fullmatch(piece["sha256"])):
+        if (not isinstance(piece, dict) or set(piece) != {hash_field, extra}
+                or not isinstance(piece[hash_field], str) or not HEX256.fullmatch(piece[hash_field])):
             raise ValueError(f"invalid {field} receipt")
     if data["compiler"] != compiler_identity(compiler, pin):
-        raise ValueError("Roc compiler version or SHA-256 differs from receipt")
+        raise ValueError("Roc compiler version or entrypoint SHA-256 differs from receipt")
     if data["artifact"] != artifact_identity(bundle / ARTIFACT):
         raise ValueError("Wasm artifact SHA-256 or name differs from receipt")
 
@@ -126,7 +127,7 @@ def main():
             print(f"Built {args.bundle / ARTIFACT} with Roc {record['compiler']['version']}")
         else:
             check(roc, pin, args.bundle)
-            print("Roc compiler and Wasm artifact match the receipt.")
+            print("Roc version, entrypoint and Wasm artifact match the receipt.")
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(error, file=sys.stderr)

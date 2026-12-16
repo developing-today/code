@@ -38,7 +38,7 @@ class Provenance(unittest.TestCase):
     def test_build_and_check_require_matching_hashes(self):
         with self.mock():
             data = tool.build(self.compiler, PIN, self.source, self.bundle)
-            self.assertEqual(data["compiler"], {"version": PIN, "sha256": tool.digest(self.compiler)})
+            self.assertEqual(data["compiler"], {"version": PIN, "entrypoint_sha256": tool.digest(self.compiler)})
             self.assertEqual(data["artifact"]["sha256"], tool.digest(self.bundle / tool.ARTIFACT))
             tool.check(self.compiler, PIN, self.bundle)
 
@@ -46,7 +46,7 @@ class Provenance(unittest.TestCase):
         with self.mock():
             tool.build(self.compiler, PIN, self.source, self.bundle)
             self.compiler.write_bytes(b"compiler-two")
-            with self.assertRaisesRegex(ValueError, "compiler version or SHA-256"):
+            with self.assertRaisesRegex(ValueError, "compiler version or entrypoint SHA-256"):
                 tool.check(self.compiler, PIN, self.bundle)
 
     def test_wasm_changed_does_not_pass_receipt(self):
@@ -62,7 +62,7 @@ class Provenance(unittest.TestCase):
             run.reset_mock()
             path = self.bundle / tool.RECEIPT
             data = json.loads(path.read_text())
-            data["compiler"]["sha256"] = "not-a-hash"
+            data["compiler"]["entrypoint_sha256"] = "not-a-hash"
             path.write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, "invalid compiler"):
                 tool.check(self.compiler, PIN, self.bundle)
