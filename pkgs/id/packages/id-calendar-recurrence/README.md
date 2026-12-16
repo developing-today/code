@@ -6,6 +6,8 @@ Pure civil-date calculation and local event data. No timezone conversion, alarms
 | --- | --- |
 | `Recurrence` | Validate civil dates and preview weekly or monthly occurrences. |
 | `Daily` | Preview bounded daily intervals, COUNT/UNTIL, and exclusions. See [Daily](DAILY.md) for inclusive window semantics. |
+| `Weekly` | Preview selected weekdays in Monday-based interval weeks. See [Weekly and monthly intervals](INTERVALS.md). |
+| `Monthly` | Preview intervals anchored to the start day, with explicit short-month handling. See [Weekly and monthly intervals](INTERVALS.md). |
 | `Yearly` | Preview civil yearly intervals with explicit leap-day handling. See [Yearly](YEARLY.md). |
 | `Journal` | Replay typed edits into event state. |
 | `Agenda` | Derive dated entries from journal state over a caller-specified window. |
