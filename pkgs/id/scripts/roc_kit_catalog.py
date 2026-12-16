@@ -76,6 +76,58 @@ def catalog(root, include_all=False):
                        signatures=members, bundled=bundled)
 
 
+def package_inventory(root):
+    """Report package manifests and observed fixture paths, not test verdicts."""
+    from roc_package_import_policy import inspect_packages
+
+    inspected, violations = inspect_packages(root / "packages")
+    if violations:
+        raise ValueError("Roc package inventory found policy or manifest issues:\n" + "\n".join(violations))
+    observations = {name: (policy, imports) for name, policy, imports in inspected}
+    inventory = {}
+    for module in catalog(root, include_all=True):
+        name = module["package"]
+        policy, imports = observations[name]
+        row = inventory.setdefault(name, {
+            "package": name,
+            "manifest": module["path"],
+            "modules": [],
+            "bundled": module["bundled"],
+            "import_policy": policy,
+            "import_observations": imports,
+            "consumer_manifests": [],
+        })
+        row["modules"].append(module["module"])
+
+    if set(inventory) != set(observations):
+        raise ValueError("Roc package inventory differs from the manifest index")
+
+    by_manifest = {(root / row["manifest"]).resolve(): row for row in inventory.values()}
+    fixtures = sorted((*root.glob("packages/*/tests/package.roc"),
+                       *root.glob("scripts/roc-fixtures/*/package.roc")))
+    for fixture in fixtures:
+        source = fixture.read_text(encoding="utf-8")
+        relative = fixture.relative_to(root).as_posix()
+        for alias in re.findall(r'"(\.\.?/[^"\n]+\.roc)"', source):
+            row = by_manifest.get((fixture.parent / alias).resolve())
+            if row is not None and relative not in row["consumer_manifests"]:
+                row["consumer_manifests"].append(relative)
+    return [inventory[name] for name in sorted(inventory)]
+
+
+def show_packages(root, args):
+    rows = package_inventory(root)
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    else:
+        for row in rows:
+            fixtures = row["consumer_manifests"]
+            witness = ", ".join(fixtures) if fixtures else "no consumer manifest found"
+            print(f"{row['package']}: {', '.join(row['modules'])} ({row['import_policy']})")
+            print(f"    {row['manifest']} | {witness}")
+    return 0
+
+
 def matching_members(row, terms):
     """Keep all signatures for a module match and narrow text for member queries."""
     module = row["module"]
