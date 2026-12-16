@@ -10,6 +10,16 @@
     "surface": "screen"
   },
   {
+    "id": "atc-sequencing",
+    "title": "Tower Control",
+    "version": "0.1.0",
+    "description": "Sequence safe landings in a deterministic fuel-and-separation puzzle.",
+    "service": false,
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "screen"
+  },
+  {
     "id": "atlas-notes",
     "title": "Atlas Notes",
     "version": "0.1.0",
@@ -510,6 +520,16 @@
     "surface": "screen"
   },
   {
+    "id": "color-contrast-palette",
+    "title": "Color Contrast & Palette Checker",
+    "version": "0.1.0",
+    "description": "Check WCAG contrast for a text and background pair, convert hex, RGB and HSL, and build a palette from one colour.",
+    "service": false,
+    "permissions": [],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "semantic"
+  },
+  {
     "id": "comet-rally",
     "title": "Comet Rally",
     "version": "0.1.0",
@@ -528,6 +548,16 @@
     "permissions": [],
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
+  },
+  {
+    "id": "compound-growth",
+    "title": "Compound Growth",
+    "version": "0.1.0",
+    "description": "Project compound growth with yearly contributions, a year-by-year table and doubling time.",
+    "service": false,
+    "permissions": [],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "semantic"
   },
   {
     "id": "connect-four",
@@ -810,6 +840,16 @@
     "surface": "semantic"
   },
   {
+    "id": "fillomino",
+    "title": "Fillomino",
+    "version": "0.1.0",
+    "description": "Region-growing logic puzzle: fill a 5x5 to 7x7 grid with numbers so every region of equal numbers has exactly that many cells. Seeded deals from a bank of puzzles, each checked for a unique solution.",
+    "service": false,
+    "permissions": [],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "text"
+  },
+  {
     "id": "fleet-five",
     "title": "Fleet Five",
     "version": "0.1.0",
@@ -860,6 +900,16 @@
     "surface": "semantic"
   },
   {
+    "id": "galley-rush",
+    "title": "Galley Rush",
+    "version": "0.1.0",
+    "description": "A two-cook hotseat game about coordinating one shared oven.",
+    "service": false,
+    "permissions": [],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "text"
+  },
+  {
     "id": "gemini-viewer",
     "title": "Gemini Viewer",
     "version": "0.1.0",
@@ -888,6 +938,26 @@
     "permissions": [],
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
+  },
+  {
+    "id": "gin-rummy",
+    "title": "Gin Rummy",
+    "version": "0.1.0",
+    "description": "Two-player Gin Rummy to 100 with per-viewer hands, the upcard offer, automatic meld arrangement, knock, gin, layoffs, undercuts and washes, dealt from a seeded deck.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
   },
   {
     "id": "glass-orchard",
@@ -960,6 +1030,26 @@
     "surface": "semantic"
   },
   {
+    "id": "hanabi",
+    "title": "Hanabi",
+    "version": "0.1.0",
+    "description": "Cooperative Hanabi for 2 to 5 seats where each seat sees every hand but its own, hints mark what a seat knows about its cards, and records never carry a hand.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "harbor-auction",
     "title": "Harbor Auction",
     "version": "0.1.0",
@@ -974,6 +1064,26 @@
     "title": "Hearts",
     "version": "0.1.0",
     "description": "Four-seat Hearts with per-viewer hands, the left, right, across and hold passing cycle, a SHA-256 commitment to every shuffled deck and a post-hand reveal journal that checks it.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
+    "id": "holdem",
+    "title": "Texas Hold'em",
+    "version": "0.1.0",
+    "description": "Texas Hold'em for 2 to 6 seats with play chips, per-viewer hole cards, side pots, and a SHA-256 commitment to every shuffled deck checked by a post-hand reveal journal.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -1180,6 +1290,26 @@
     "surface": "semantic"
   },
   {
+    "id": "liars-dice",
+    "title": "Liar's Dice",
+    "version": "0.1.0",
+    "description": "Liar's Dice for 2 to 6 seats where each viewer sees only its own dice, every roll is committed with SHA-256 before bidding, and each call reveals and checks every commitment.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "light-trails",
     "title": "Light Trails",
     "version": "0.1.0",
@@ -1306,6 +1436,16 @@
     "description": "Carry five people to high ground across moving currents. Time each landing and leave room for the return journey.",
     "service": false,
     "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "text"
+  },
+  {
+    "id": "nonogram-picross",
+    "title": "Nonogram Picross",
+    "version": "0.1.0",
+    "description": "Picture-logic grid puzzle: fill 5x5 to 15x15 grids from row and column run-length clues to reveal a hidden picture. Seeded deals from a puzzle bank, each checked for a unique solution.",
+    "service": false,
+    "permissions": [],
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
@@ -1490,6 +1630,26 @@
     "surface": "text"
   },
   {
+    "id": "pastebin",
+    "title": "Pastebin",
+    "version": "0.1.0",
+    "description": "Content-addressed pastebin: each paste is named by the SHA-256 of its text, with multi-line entry, short-prefix lookup, search, re-hash verification, and author-only retitle and delete.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "patience",
     "title": "Patience",
     "version": "0.1.0",
@@ -1546,6 +1706,16 @@
     "description": "Tilt a seaside pin table and keep twin marbles out of the drain.",
     "service": false,
     "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "text"
+  },
+  {
+    "id": "poker-dice",
+    "title": "Poker Dice",
+    "version": "0.1.0",
+    "description": "Five dice and two re-rolls per hand. Stand on the best poker hand over eight rounds against a seeded table or in hotseat.",
+    "service": false,
+    "permissions": [],
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },
@@ -1910,6 +2080,26 @@
     "surface": "screen"
   },
   {
+    "id": "slitherlink",
+    "title": "Slitherlink",
+    "version": "0.1.0",
+    "description": "Loop-drawing logic puzzle: draw one closed loop on the edges of a 5x5 to 10x10 grid so each numbered cell has that many loop sides. Seeded deals from a puzzle bank, each checked for a unique solution.",
+    "service": false,
+    "permissions": [],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "text"
+  },
+  {
+    "id": "sokoban",
+    "title": "Sokoban Episodes",
+    "version": "0.1.0",
+    "description": "Warehouse box-pushing puzzle: push every crate onto a goal across seven episodes, with undo, move and push counters, a corner deadlock warning and per-episode best scores.",
+    "service": false,
+    "permissions": [],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "text"
+  },
+  {
     "id": "space-invaders",
     "title": "Space Invaders",
     "version": "0.1.0",
@@ -2230,6 +2420,26 @@
     "surface": "semantic"
   },
   {
+    "id": "ups-runtime",
+    "title": "UPS Runtime",
+    "version": "0.1.0",
+    "description": "Estimate UPS and battery runtime from capacity, load, inverter efficiency and depth of discharge.",
+    "service": false,
+    "permissions": [],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "semantic"
+  },
+  {
+    "id": "uuid-ulid-inspect",
+    "title": "UUID & ULID Inspector",
+    "version": "0.1.0",
+    "description": "Decode UUID versions, variants and timestamps and ULID times, convert between them, and compare or sort identifiers.",
+    "service": false,
+    "permissions": [],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "semantic"
+  },
+  {
     "id": "vault-dice",
     "title": "Vault Dice",
     "version": "0.1.0",
@@ -2256,6 +2466,36 @@
     "description": "Leap over gaps, outwit patrolling sentries and escape the towers.",
     "service": false,
     "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "text"
+  },
+  {
+    "id": "whiteboard",
+    "title": "Whiteboard",
+    "version": "0.1.0",
+    "description": "A shared board of sticky notes, frames and labelled links, with element locks, dot voting and live cursors, built from a Lamport-ordered operation log that replicas exchange and replay to the same board in any order.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
+    "id": "word-search",
+    "title": "Word Search",
+    "version": "0.1.0",
+    "description": "A deterministic seeded word-search puzzle playable across web, stdio, and roc-world.",
+    "service": false,
+    "permissions": [],
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text"
   },

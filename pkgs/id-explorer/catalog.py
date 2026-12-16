@@ -25,12 +25,18 @@ for path in sorted(manifests, key=lambda p: p.parent.name):
     if any(row["id"] == key for row in rows):
         raise ValueError(f"duplicate app ID {key}")
     service = manifest["program"]["kind"] == "local-service"
+    surface = manifest.get("platforms", {}).get("default_surface", "html")
     target = (
         root / "services" / key / "index.html"
         if service
         else path.parent / "web/build.sh"
     )
     if not target.is_file():
+        # Screen and text apps are available through their native Roc
+        # interfaces and are not entries in the browser catalog. Keep the
+        # target check strict for apps that advertise HTML as their default.
+        if surface in {"screen", "text"}:
+            continue
         raise ValueError(f"missing browser target for {key}")
     p = manifest.get("platforms", {})
     rows.append(
@@ -42,7 +48,7 @@ for path in sorted(manifests, key=lambda p: p.parent.name):
             service=service,
             permissions=p.get("permissions", []),
             platforms=["Web", *p.get("supported", [])],
-            surface=p.get("default_surface", "html"),
+            surface=surface,
         )
     )
 if not rows:
