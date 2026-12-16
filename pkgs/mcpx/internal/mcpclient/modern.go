@@ -152,11 +152,12 @@ func (c *Client) elicitModeDeclared(mode string) bool {
 	c.mu.Lock()
 	h := c.onElicit
 	c.mu.Unlock()
+	metadata := c.Metadata()
 	switch mode {
 	case "", "form":
 		return true
 	case "url":
-		return h != nil && (c.modernEra() == EraModern || spec.AtOrAfter("2025-11-25")(c.negotiatedVersion()))
+		return h != nil && (metadata.Era == EraModern || spec.AtOrAfter("2025-11-25")(metadata.Negotiated))
 	}
 	return false
 }
@@ -383,7 +384,8 @@ func (c *Client) answer(ctx context.Context, method string, params json.RawMessa
 	// modern and negotiated are the atomic mirrors rather than Era and
 	// Negotiated: a concurrent recovery's finishLegacy writes both, and
 	// this runs on the server's goroutine.
-	ctx = WithSamplingEra(ctx, SamplingEra{Negotiated: c.negotiatedVersion(), Era: c.modernEra()})
+	metadata := c.Metadata()
+	ctx = WithSamplingEra(ctx, SamplingEra{Negotiated: metadata.Negotiated, Era: metadata.Era})
 	c.mu.Lock()
 	h := c.onElicit
 	roots := append([]Root(nil), c.roots...)
@@ -645,7 +647,7 @@ func (c *Client) cancelled(method string, id int64, cause error) {
 	if method == "initialize" {
 		return
 	}
-	if _, isHTTP := c.bareTransport().(*HTTPTransport); isHTTP && c.metaVersion != "" {
+	if _, isHTTP := c.bareTransport().(*HTTPTransport); isHTTP && c.Metadata().MetaVersion != "" {
 		return
 	}
 	cp, _ := json.Marshal(map[string]any{"requestId": id, "reason": cancelReason(cause)})
@@ -658,12 +660,11 @@ func (c *Client) cancelled(method string, id int64, cause error) {
 // parameters: modern, over HTTP. stdio clients MAY ignore the annotations,
 // and a legacy revision never defined them.
 //
-// The atomic modern mirror, not c.Era: CallTool reaches this on the
-// caller's goroutine while a concurrent call's recovery (finishLegacy)
-// may be writing Era. That pair is the data race #2842 reproduced.
+// The handshake snapshot keeps this decision safe while a concurrent
+// recovery replaces the protocol state.
 func (c *Client) mirrorsHeaders() bool {
 	_, isHTTP := c.bareTransport().(*HTTPTransport)
-	return isHTTP && c.modern.Load()
+	return isHTTP && c.Metadata().Era == EraModern
 }
 
 // Warning is something mcpx noticed about a server that is not an error.

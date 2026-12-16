@@ -463,7 +463,7 @@ func (p *Pool) attachSession(a *Adopted) {
 // already closed the client and dropped the cached schemas.
 func (p *Pool) guardAdopted(in *Instance) bool {
 	cl := in.Client
-	if cl.ServerInfo.Name != ownServerName {
+	if cl.Metadata().ServerInfo.Name != ownServerName {
 		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), resumeProbeTimeout)
