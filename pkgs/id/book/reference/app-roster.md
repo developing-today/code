@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `e36cf81ab575b11a7bcd4c9605ab676fb632cd19ab72328701ca0659d791d5de` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `6ae7dc29d71df3981beef9f97198b94962deefcd2158d687d4f589e90129d884` (sorted paths and manifest contents).
 
-Tracked app manifests: **198**.
+Tracked app manifests: **199**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -103,6 +103,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `instagram` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `irc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `jira` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `kenken` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lantern-boxes` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lantern-karts` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lantern-lanes` | `program/` | roc-world, roc-web-wasm, roc-stdio |
