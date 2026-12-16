@@ -109,13 +109,13 @@ Implements the fleet architecture spec v0.3
 - `fleet cert publish plan|verify` — read-only publication planning and mirror
   verification. `publish apply --bundle <dir> --staging-dir <dir>` writes only
   public artifacts to an explicit local staging mirror. The local staging path
-  remains the default. Live publication requires explicit `publish apply
---bundle <dir> --to git|r2|both`; `both` commits/pushes the synthetic tree to
-  the configured Pages artifacts repo first, then mirrors it to R2. If the R2
-  step fails, the command reports that the Pages source is already current and
-  can be retried. `publish verify --bundle <dir> --live` checks both public
-  hosts for direct HTTP 200, the spec content type, and manifest-matching bytes
-  (redirects fail). R2 access is read from `FLEET_PKI_R2_ENDPOINT`,
+  remains the default. Live publication uses the explicit command
+  `publish apply --bundle <dir> --to git|r2|both`; `both` commits/pushes the
+  synthetic tree to the configured Pages artifacts repo first, then mirrors it
+  to R2. If the R2 step fails, the command reports that the Pages source is
+  already current and can be retried. `publish verify --bundle <dir> --live`
+  checks both public hosts for direct HTTP 200, the spec content type, and
+  manifest-matching bytes (redirects fail). R2 access is read from `FLEET_PKI_R2_ENDPOINT`,
   `FLEET_PKI_R2_ACCESS_KEY_ID`, and `FLEET_PKI_R2_SECRET_ACCESS_KEY`,
   injected from Fleet secrets `cloudflare.r2-endpoint`,
   `cloudflare.r2-access-key-id`, and `cloudflare.r2-secret-access-key`, never
