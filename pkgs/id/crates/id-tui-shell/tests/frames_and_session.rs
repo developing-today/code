@@ -270,3 +270,23 @@ fn reconnect_with_a_gap_discards_state_and_never_merges() {
     session.apply(&snapshot(9)).unwrap();
     assert!(!session.diverged(), "a fresh snapshot re-establishes state");
 }
+
+/// Oracle: no stale view or event can restore a gapped session, even
+/// when the next replayed sequence happens to be contiguous.
+#[test]
+fn a_gap_quarantines_following_frames_until_snapshot() {
+    let mut session = Session::new();
+    session.apply(&snapshot(1)).unwrap();
+    session.begin_reconnect();
+    let gap = json!({"type": "event", "event": system_event(3, "joined", "bo")});
+    session.apply(&gap).unwrap();
+    assert!(session.apply(&view(3, Some("old"))).is_err());
+    let next = json!({"type": "event", "event": system_event(4, "joined", "bo")});
+    assert!(session.apply(&next).is_err());
+    assert!(session.view().is_none());
+    assert!(session.events().is_empty());
+    assert_eq!(session.last_sequence(), 3);
+    session.apply(&snapshot(10)).unwrap();
+    session.apply(&view(10, Some("new"))).unwrap();
+    assert_eq!(session.resume_token(), Some("new"));
+}

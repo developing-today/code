@@ -11,9 +11,11 @@ use super::*;
 /// instead of delivering it; view-only frames (`resize`,
 /// `screen_subscribe`, reads) pass through.
 const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
+    "add_tag",
     "attenuate",
     "cancel_schedule",
     "chat",
+    "clear_world_lock",
     "compile",
     "create_world",
     "delegate_to_friend",
@@ -26,6 +28,7 @@ const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
     "invite",
     "paste",
     "pointer",
+    "remove_tag",
     "set_caps_ceiling",
     "set_cross_world_write",
     "set_execution_profile",
@@ -33,6 +36,7 @@ const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
     "set_isolation",
     "set_presentation_policy",
     "set_schedule",
+    "set_world_lock",
     "update_caps",
 ];
 
@@ -83,6 +87,10 @@ impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
         self.inner.send(frame)
     }
 
+    fn send_shared(&mut self, frame: &str) -> impl std::future::Future<Output = bool> + Send {
+        self.inner.send_shared(frame)
+    }
+
     fn supports_bytes(&self) -> bool {
         self.inner.supports_bytes()
     }
@@ -97,6 +105,10 @@ impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
 
     fn authenticated_caller_account(&self) -> Option<&str> {
         self.inner.authenticated_caller_account()
+    }
+
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        self.inner.authenticated_caller_jurisdiction()
     }
 
     fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {

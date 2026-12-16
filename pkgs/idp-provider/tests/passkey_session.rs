@@ -291,7 +291,7 @@ mod surface {
             .sessions
             .create("drew", &format!("google:{GOOGLE_SUB}"))
             .expect("session");
-        let cookie = format!("idp_account_session={session_token}");
+        let cookie = format!("__Host-idp_account_session={session_token}");
         let begin = h
             .client
             .post(format!("{}/account/passkeys/register/begin", h.base))
@@ -374,7 +374,7 @@ mod surface {
             .to_str()
             .expect("cookie text")
             .to_string();
-        assert!(set_cookie.starts_with("idp_account_session="));
+        assert!(set_cookie.starts_with("__Host-idp_account_session="));
         let token = set_cookie
             .split(';')
             .next()
