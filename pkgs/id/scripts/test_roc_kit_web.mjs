@@ -245,6 +245,7 @@ async function exerciseSeed(browser, url) {
     const visible = await stage.innerText();
     assert.ok(visible.includes("Indoor sow date: 2026-02-18"), visible);
     assert.ok(visible.includes("Expected germination: 2026-02-25"), visible);
+    assert.ok(visible.includes("Approximate maturity: 2026-06-19"), visible);
     assert.ok(visible.includes("Expected seedlings: 43 of 50"), visible);
     await page.reload();
     await stage.locator("h1").first().waitFor();

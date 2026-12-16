@@ -5909,7 +5909,7 @@
       },
       "status": "mapped",
       "related_issues": [26137],
-      "notes": "Builds the exact app manifest and Roc web adapter, then opens the standalone page in offline Chromium at 360px and asserts the 2026-02-18 sow date, 2026-02-25 germination and 43 of 50 expected seedlings."
+      "notes": "Builds the exact app manifest and Roc web adapter, then opens the standalone page in offline Chromium at 360px and asserts the 2026-02-18 sow date, 2026-02-25 germination, 2026-06-19 maturity and 43 of 50 expected seedlings."
     },
     {
       "id": "id.peer-explorer.view",
