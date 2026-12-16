@@ -72,6 +72,53 @@ BitBoard := { mask : U64 }.{
         union(step(board, Direction.South), step(board, Direction.West)),
     )
 
+    ## Every passable cell within the supplied number of cardinal moves
+    ## from a passable seed (including the seeds at distance zero).
+    ## The search stops when no new cell is found, so even U64.max cannot
+    ## cause more than 64 board expansions. Blocked seeds are ignored.
+    reachable_within : BitBoard, BitBoard, U64 -> BitBoard
+    reachable_within = |seeds, passable, moves| {
+        start = intersect(seeds, passable)
+        expand(start, start, passable, moves)
+    }
+
+    ## First cardinal distance from any passable seed to any passable target.
+    ## A seed overlapping a passable target has distance zero. No wrap.
+    shortest_steps : BitBoard, BitBoard, BitBoard -> Try(U64, [Unreachable])
+    shortest_steps = |seeds, destinations, passable| {
+        start = intersect(seeds, passable)
+        goal = intersect(destinations, passable)
+        if goal.mask == 0 { Err(Unreachable) }
+        else { first_hit(start, start, goal, passable, 0) }
+    }
+
+    first_hit : BitBoard, BitBoard, BitBoard, BitBoard, U64 -> Try(U64, [Unreachable])
+    first_hit = |seen, frontier, goal, passable, steps| {
+        hits = intersect(frontier, goal)
+        if frontier.mask == 0 {
+            Err(Unreachable)
+        } else if hits.mask != 0 {
+            Ok(steps)
+        } else {
+            next = unseen_neighbors(frontier, passable, seen)
+            first_hit(union(seen, next), next, goal, passable, steps + 1)
+        }
+    }
+
+    unseen_neighbors : BitBoard, BitBoard, BitBoard -> BitBoard
+    unseen_neighbors = |frontier, passable, seen|
+        difference(intersect(neighbors(frontier), passable), seen)
+
+    expand : BitBoard, BitBoard, BitBoard, U64 -> BitBoard
+    expand = |seen, frontier, passable, remaining| {
+        if remaining == 0 or frontier.mask == 0 {
+            seen
+        } else {
+            next = unseen_neighbors(frontier, passable, seen)
+            expand(union(seen, next), next, passable, remaining - 1)
+        }
+    }
+
     bit_at : U64 -> Try(U64, [Outside])
     bit_at = |at| {
         # A wrapping integer shift alone would alias slot 64 to slot 0.

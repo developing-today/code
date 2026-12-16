@@ -6,6 +6,7 @@
 //! The set of frame types these builders produce is exactly the
 //! statement's `sends` list (pinned by `tests/capability_statement.rs`).
 
+use base64::Engine as _;
 use id::shell_contract::{Phase, ShellContract};
 use serde_json::{Map, Value, json};
 
@@ -23,6 +24,10 @@ pub const MAX_PRESENTATION_TOKEN_BYTES: usize = 32;
 pub const MAX_FORM_ID_BYTES: usize = 64;
 /// Largest form action id, in bytes.
 pub const MAX_ACTION_BYTES: usize = 64;
+/// Largest world blob payload accepted by `blob.put`.
+pub const MAX_BLOB_PUT_BYTES: usize = 4096;
+/// Largest lowercase Iroh hash, in hex bytes.
+pub const MAX_BLOB_HASH_BYTES: usize = 64;
 
 /// Why a client frame could not be built.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,6 +221,35 @@ pub fn input(bytes: &[u8], screen_revision: Option<u64>) -> Result<Value, FrameE
             "data_hex": hex(bytes),
             "screen_revision": screen_revision,
         }),
+        Phase::Joined,
+    )
+}
+
+/// Build a joined-session blob upload frame. The host verifies that `hash`
+/// is the Iroh content address of `bytes` before storing anything.
+///
+/// # Errors
+///
+/// [`FrameError::OutOfContract`] for a malformed hash, oversize payload, or
+/// any other contract refusal.
+pub fn blob_put(hash: &str, bytes: &[u8]) -> Result<Value, FrameError> {
+    if hash.len() != MAX_BLOB_HASH_BYTES
+        || !hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(FrameError::OutOfContract(
+            "blob hash must be 64 lowercase hexadecimal bytes".to_owned(),
+        ));
+    }
+    if bytes.len() > MAX_BLOB_PUT_BYTES {
+        return Err(FrameError::OutOfContract(format!(
+            "blob payload exceeds {MAX_BLOB_PUT_BYTES} bytes"
+        )));
+    }
+    let data_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    checked(
+        json!({"type": "blob_put", "hash": hash, "data_base64": data_base64}),
         Phase::Joined,
     )
 }

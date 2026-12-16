@@ -1,0 +1,174 @@
+"""Generate exact-head Roc conformance evidence from dedicated public fixtures."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from roc_kit_catalog import package_inventory
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = re.compile(r"Roc compiler version\s+([^\s]+)")
+PASS = re.compile(r"^All \(([1-9][0-9]*)\) tests passed in .+$", re.MULTILINE)
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+STATUSES = {"suite-passed", "failed", "not-run", "no-dedicated-fixture"}
+DEDICATED_EXTERNAL = {"id-portions": "scripts/roc-fixtures/portions/package.roc"}
+
+
+def invoke(root, args, *, timeout=20):
+    return subprocess.run(args, cwd=root, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, timeout=timeout,
+                          text=True, errors="replace", check=False)
+
+
+def required(result, label):
+    if result.returncode:
+        raise ValueError(f"{label} failed: {result.stdout.strip()}")
+    return result.stdout.strip()
+
+
+def identity(root):
+    head = required(invoke(root, ["git", "rev-parse", "HEAD"]), "verify Git HEAD")
+    if not re.fullmatch(r"[a-f0-9]{40,64}", head):
+        raise ValueError("expected a full Git HEAD")
+    dirty = required(invoke(root, ["git", "status", "--porcelain=v1",
+                                  "--untracked-files=all"]), "check source tree")
+    if dirty:
+        raise ValueError("source tree is dirty; use a clean checkout and store records outside it")
+    pin = (root / "nix/roc-version").read_text(encoding="utf-8").strip()
+    line = required(invoke(root, ["roc", "--version"]), "read Roc version")
+    version = VERSION.fullmatch(line)
+    if not pin or not version or version[1] != pin:
+        raise ValueError(f"Roc compiler differs from the pin {pin!r}: {line!r}")
+    return {"revision": head, "roc": pin}
+
+
+def base_rows(root):
+    for item in package_inventory(root):
+        own = (Path(item["manifest"]).parent / "tests/package.roc").as_posix()
+        candidates = (own, DEDICATED_EXTERNAL.get(item["package"]))
+        fixture = next((path for path in candidates if path and
+                        path in item["consumer_manifests"]), None)
+        yield {
+            "package": item["package"],
+            "modules": item["modules"],
+            "import_policy": item["import_policy"],
+            "fixture": fixture,
+        }
+
+
+def verdict(result):
+    if result.returncode:
+        return ("failed", None)
+    totals = PASS.findall(ANSI.sub("", result.stdout))
+    if len(totals) != 1:
+        return ("failed", None)
+    return ("suite-passed", int(totals[0]))
+
+
+def generate(root, selected, *, run=invoke):
+    source = identity(root)
+    rows = list(base_rows(root))
+    unknown = set(selected) - {row["package"] for row in rows}
+    if unknown:
+        raise ValueError("unknown package(s): " + ", ".join(sorted(unknown)))
+    for row in rows:
+        row["aggregate_tests"] = None
+        if not row["fixture"]:
+            row["status"] = "no-dedicated-fixture"
+        elif row["package"] not in selected:
+            row["status"] = "not-run"
+        else:
+            try:
+                result = run(root, ["roc", "test", row["fixture"]], timeout=120)
+                row["status"], row["aggregate_tests"] = verdict(result)
+                if row["status"] == "failed":
+                    print(f"{row['package']}: {result.stdout[-4000:]}", file=sys.stderr)
+            except subprocess.TimeoutExpired:
+                row["status"] = "failed"
+                print(f"{row['package']}: consumer timed out", file=sys.stderr)
+    if identity(root) != source:
+        raise ValueError("source or compiler changed during verification")
+    return {"schema": 1, **source, "packages": rows}
+
+
+def check(root, data):
+    if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
+        raise ValueError("unknown conformance record schema")
+    source = identity(root)
+    if any(data.get(key) != value for key, value in source.items()):
+        raise ValueError("stale record: Git revision or compiler differs")
+    expected = list(base_rows(root))
+    actual = data.get("packages")
+    if not isinstance(actual, list) or len(actual) != len(expected):
+        raise ValueError("stale record: package inventory differs")
+    for row, facts in zip(actual, expected):
+        if not isinstance(row, dict) or any(row.get(key) != value for key, value in facts.items()):
+            raise ValueError("stale record: recorded package surface differs")
+        status, tests = row.get("status"), row.get("aggregate_tests")
+        if not isinstance(status, str) or status not in STATUSES:
+            raise ValueError("invalid witness status")
+        if (status == "no-dedicated-fixture") != (facts["fixture"] is None):
+            raise ValueError("invalid dedicated fixture status")
+        if status == "suite-passed":
+            if type(tests) is not int or tests <= 0:
+                raise ValueError("a passing suite needs a positive aggregate test count")
+        elif tests is not None:
+            raise ValueError("only passing suites have aggregate test counts")
+
+
+def markdown(record):
+    rows = ["# Roc package conformance", "",
+            f"Git revision: `{record['revision']}`; Roc: `{record['roc']}`.", "",
+            "Roc counts all assertions in each suite invocation, including dependencies. Direct fixture execution is not separately counted.",
+            "", "| Package | Exports | Import policy | Dedicated fixture | Witness |",
+            "| --- | --- | --- | --- | --- |"]
+    for row in record["packages"]:
+        info = f"{row['status']} ({row['aggregate_tests']})" if row["aggregate_tests"] else row["status"]
+        exports = ", ".join(row["modules"])
+        fixture = row["fixture"] or "none"
+        rows.append(f"| {row['package']} | {exports} | {row['import_policy']} | {fixture} | {info} |")
+    return "\n".join(rows)
+
+
+def render_checked(root, record):
+    """Render fresh recorded evidence without invoking consumer tests."""
+    check(root, record)
+    return markdown(record)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    write = sub.add_parser("record")
+    write.add_argument("--package", action="append", required=True,
+                       help="Run a named package's dedicated fixture; repeat to verify more packages")
+    write.add_argument("--format", choices=("json", "markdown"), default="markdown")
+    verify = sub.add_parser("check")
+    verify.add_argument("record", type=Path, help="JSON evidence generated by record --format json")
+    render = sub.add_parser("render")
+    render.add_argument("record", type=Path, help="Render fresh JSON evidence without rerunning suites")
+    args = parser.parse_args()
+    try:
+        if args.action == "record":
+            record = generate(ROOT, set(args.package))
+            print(json.dumps(record, indent=2) if args.format == "json" else markdown(record))
+            bad = {"failed", "no-dedicated-fixture"}
+            return int(any(row["package"] in args.package and row["status"] in bad
+                           for row in record["packages"]))
+        evidence = json.loads(args.record.read_text(encoding="utf-8"))
+        if args.action == "render":
+            print(render_checked(ROOT, evidence))
+            return 0
+        check(ROOT, evidence)
+        print("Roc conformance evidence matches this revision and compiler.")
+        return 0
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        print(error, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

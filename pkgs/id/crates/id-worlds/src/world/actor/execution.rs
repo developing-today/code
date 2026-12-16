@@ -1000,6 +1000,12 @@ impl WorldActor {
                         .await;
                     continue;
                 }
+                if request.cap == "ws.connect" || request.cap == "net.connect" {
+                    let outcome = self.execute_socket_connect(&request).await;
+                    self.deliver_result(crate::world_caps::result_event(&request.id, outcome))
+                        .await;
+                    continue;
+                }
                 let outcome = self.execute(&request);
                 self.deliver_result(crate::world_caps::result_event(&request.id, outcome))
                     .await;
@@ -1395,6 +1401,12 @@ impl WorldActor {
             "blob.delete" => self.execute_blob_delete(&request.args),
             "http.fetch" => self.execute_http_fetch(&request.args),
             "http.request" => Err(CapError::failed_with("http_request_async")),
+            "ws.connect" => Err(CapError::failed_with("ws_connect_async")),
+            "ws.send" => self.ws_clients.send(&request.args),
+            "ws.close" => self.ws_clients.close(&request.args),
+            "net.connect" => Err(CapError::failed_with("net_connect_async")),
+            "net.send" => self.ws_clients.send_net(&request.args),
+            "net.close" => self.ws_clients.close_net(&request.args),
             "notify" => self.execute_notify(&request.args),
             "schedule.at" => self.execute_schedule_at(&request.args),
             "schedule.cancel" => self.execute_schedule_cancel(&request.args),
@@ -1450,6 +1462,43 @@ impl WorldActor {
             &super::super::blob_encode(&outcome.body),
             outcome.body.len(),
         )
+    }
+
+    /// Run a `ws.connect` or `net.connect`: both dial out on the
+    /// actor's runtime, against the `http.fetch` allowlist.
+    async fn execute_socket_connect(
+        &mut self,
+        request: &Request,
+    ) -> Result<serde_json::Value, CapError> {
+        self.authorize_provider(request)?;
+        let allowed_hosts = self.core.limits.http_fetch_hosts.clone();
+        if request.cap == "net.connect" {
+            self.ws_clients
+                .connect_net(&request.args, &allowed_hosts)
+                .await
+        } else {
+            self.ws_clients.connect(&request.args, &allowed_hosts).await
+        }
+    }
+
+    /// Deliver one inbound socket report as an event. When the connect
+    /// grant behind a socket's kind has since been withdrawn, every
+    /// socket of that kind is closed and nothing more is delivered from
+    /// them; a read-only world closes them all.
+    pub(crate) async fn deliver_ws_notice(&mut self, notice: super::super::ws_client::WsNotice) {
+        if self.read_only {
+            self.ws_clients.close_all();
+            return;
+        }
+        if let Some(kind) = self.ws_clients.kind_of(notice.socket)
+            && !self.core.ledger.is_granted(kind.connect_cap())
+        {
+            self.ws_clients.close_kind(kind);
+            return;
+        }
+        if let Some(event) = self.ws_clients.event_for(notice) {
+            self.deliver_result(event).await;
+        }
     }
 
     /// Opening a form opens the deferred result channel. Apply normal grant,
@@ -2074,6 +2123,59 @@ impl WorldActor {
             self.core.blobs.insert(hash.clone(), bytes);
         }
         Ok(serde_json::json!({"hash": hash, "size": size}))
+    }
+
+    /// Shell-session adapter for the existing `blob.put` world capability.
+    /// The join capability is resolved and the content address checked before
+    /// the same grant/scope/boundary/journal implementation runs.
+    pub(crate) fn blob_put_from_session(
+        &mut self,
+        token: JoinCapability,
+        hash: String,
+        data_base64: String,
+        session_id: SessionId,
+        caller_account: Option<String>,
+    ) -> Result<(String, usize)> {
+        self.check_writable()?;
+        let participant = self.core.authorize(&token, WorldScopes::JOIN)?;
+        self.check_admission(participant)?;
+        crate::world_caps::validate_blob_hash(&hash)?;
+        let bytes = super::super::blob_decode(&data_base64)
+            .ok_or_else(|| anyhow::anyhow!("blob content is not valid base64"))?;
+        ensure!(bytes.len() <= 4096, "blob content exceeds 4096 bytes");
+        ensure!(
+            super::super::blob_id(&bytes) == hash,
+            "blob hash does not match content"
+        );
+
+        let previous_acting = std::mem::replace(&mut self.acting, Some(participant));
+        let previous_session = std::mem::replace(&mut self.acting_session, Some(session_id));
+        let previous_account = std::mem::replace(&mut self.acting_account, caller_account);
+        let previous_device = self.acting_device_input.take();
+        let request = Request {
+            id: "shell-blob-put".to_owned(),
+            cap: "blob.put".to_owned(),
+            args: serde_json::json!({"data": data_base64}),
+        };
+        let outcome = self
+            .execute(&request)
+            .map_err(|error| anyhow::anyhow!("{error:?}"))
+            .and_then(|value| {
+                let stored_hash = value["hash"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("blob.put returned no hash"))?;
+                let size = value["size"]
+                    .as_u64()
+                    .ok_or_else(|| anyhow::anyhow!("blob.put returned no size"))?;
+                let size = usize::try_from(size)
+                    .map_err(|_| anyhow::anyhow!("blob.put size does not fit usize"))?;
+                Ok((stored_hash.to_owned(), size))
+            });
+        self.acting = previous_acting;
+        self.acting_session = previous_session;
+        self.acting_account = previous_account;
+        self.acting_device_input = previous_device;
+        outcome
     }
 
     /// `blob.get` (#1062): the content stored under the address, or

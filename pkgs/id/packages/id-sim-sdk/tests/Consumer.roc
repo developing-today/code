@@ -50,3 +50,48 @@ expect BitBoard.to_mask(BitBoard.step(BitBoard.from_mask(0x0100000000000001), Bi
 
 expect BitBoard.to_mask(BitBoard.neighbors(BitBoard.from_mask(1))) == 0x0102 and
     BitBoard.to_mask(BitBoard.neighbors(BitBoard.from_mask(3))) == 0x0307
+
+board_from_slots : List(U64) -> BitBoard
+board_from_slots = |cells| List.fold(cells, BitBoard.empty, |board, index| BitBoard.insert(board, index) ?? board)
+
+near : U64, U64 -> Bool
+near = |left, right| {
+    lx = left % 8
+    ly = left / 8
+    rx = right % 8
+    ry = right / 8
+    dx = if lx < rx { rx - lx } else { lx - rx }
+    dy = if ly < ry { ry - ly } else { ly - ry }
+    dx + dy == 1
+}
+
+model : List(U64), List(U64), U64 -> List(U64)
+model = |seeds, open, moves| {
+    initial = List.keep_if(seeds, |seed| List.any(open, |at| at == seed))
+    List.fold(List.repeat(0.U8, moves), initial, |seen, _|
+        List.keep_if(open, |cell| List.any(seen, |existing| existing == cell or near(existing, cell)))
+    )
+}
+
+matches_model : List(U64), List(U64), U64 -> Bool
+matches_model = |seeds, open, moves| {
+    got = BitBoard.reachable_within(board_from_slots(seeds), board_from_slots(open), moves)
+    expected = board_from_slots(model(seeds, open, moves))
+    BitBoard.to_mask(got) == BitBoard.to_mask(expected)
+}
+
+expect {
+    open = [0, 7, 8, 9, 10, 15, 16, 17, 18, 19, 23, 27, 31, 35, 39, 47, 55, 63]
+    List.all([0, 1, 2, 5, 14], |depth| matches_model([0, 7, 62], open, depth))
+}
+
+expect {
+    all = List.map_with_index(List.repeat(0.U8, 64), |_, i| i)
+    List.all([0, 1, 2, 3, 7, 14], |depth| matches_model([7, 56], all, depth))
+}
+
+expect BitBoard.count(BitBoard.reachable_within(board_from_slots([0]), BitBoard.from_mask(18446744073709551615), 18446744073709551615)) == 64
+
+expect BitBoard.to_mask(BitBoard.reachable_within(board_from_slots([7]), board_from_slots([7, 8]), 5)) == 128
+
+expect BitBoard.to_mask(BitBoard.reachable_within(board_from_slots([7]), board_from_slots([8]), 5)) == 0

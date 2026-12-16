@@ -1,0 +1,134 @@
+"""Conformance evidence must not turn a skipped or stale test into a pass."""
+
+from copy import deepcopy
+from pathlib import Path
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from roc_package_conformance import base_rows, check, generate, markdown, render_checked, verdict
+
+ROOT = Path(".")
+SOURCE = {"revision": "a" * 40, "roc": "pinned"}
+ROWS = [
+    {"package": "id-alpha", "modules": ["Alpha"], "import_policy": "zero-dependency",
+     "fixture": "packages/id-alpha/tests/package.roc"},
+    {"package": "id-beta", "modules": ["Beta"], "import_policy": "unclassified", "fixture": None},
+    {"package": "id-gamma", "modules": ["Gamma"], "import_policy": "unclassified",
+     "fixture": "packages/id-gamma/tests/package.roc"},
+]
+
+
+def completed(code=0, stdout="All (4) tests passed in 0.3 ms.\n"):
+    return subprocess.CompletedProcess(["roc"], code, stdout)
+
+
+class Conformance(unittest.TestCase):
+    def test_dedicated_external_must_be_listed_and_is_not_a_shared_guess(self):
+        external = "scripts/roc-fixtures/portions/package.roc"
+        own = "packages/id-portions/tests/package.roc"
+        shared = "packages/id-starter-witness/package.roc"
+        item = {"package": "id-portions", "manifest": "packages/id-portions/package.roc",
+                "modules": ["Portions"], "import_policy": "zero-dependency"}
+        for observed, expected in [([external, shared], external),
+                                   ([own, external], own), ([shared], None), ([], None)]:
+            with self.subTest(observed=observed), patch("roc_package_conformance.package_inventory",
+                    return_value=[dict(item, consumer_manifests=observed)]):
+                self.assertEqual(next(base_rows(ROOT))["fixture"], expected)
+        unrelated = dict(item, package="id-other", manifest="packages/id-other/package.roc",
+                         consumer_manifests=[external])
+        with patch("roc_package_conformance.package_inventory", return_value=[unrelated]):
+            self.assertIsNone(next(base_rows(ROOT))["fixture"])
+
+    def test_only_one_positive_total_and_success_qualify(self):
+        self.assertEqual(verdict(completed()), ("suite-passed", 4))
+        self.assertEqual(verdict(completed(stdout="\x1b[32mAll (1) tests passed in 2 ms.\x1b[0m\n")),
+                         ("suite-passed", 1))
+        for code, text in [(0, ""), (0, "All (0) tests passed in 0 ms."),
+                           (1, completed().stdout), (0, completed().stdout * 2)]:
+            with self.subTest(code=code, text=text):
+                self.assertEqual(verdict(completed(code, text)), ("failed", None))
+
+    def record(self, selected={"id-alpha"}, simulated=None):
+        calls = []
+
+        def run(root, args, *, timeout):
+            calls.append((root, args, timeout))
+            return completed() if simulated is None else simulated()
+
+        with patch("roc_package_conformance.identity", return_value=SOURCE), \
+             patch("roc_package_conformance.base_rows", side_effect=lambda _: iter(deepcopy(ROWS))):
+            return generate(ROOT, selected, run=run), calls
+
+    def test_render_requires_fresh_evidence_without_running_fixtures(self):
+        data, _ = self.record()
+        with patch("roc_package_conformance.identity", return_value=SOURCE), \
+             patch("roc_package_conformance.base_rows", return_value=iter(ROWS)), \
+             patch("roc_package_conformance.generate") as generate_mock:
+            self.assertIn("suite-passed (4)", render_checked(ROOT, data))
+            generate_mock.assert_not_called()
+        data["revision"] = "z" * 40
+        with patch("roc_package_conformance.identity", return_value=SOURCE):
+            with self.assertRaisesRegex(ValueError, "stale record"):
+                render_checked(ROOT, data)
+
+    def verify(self, data, source=SOURCE, rows=ROWS):
+        with patch("roc_package_conformance.identity", return_value=source), \
+             patch("roc_package_conformance.base_rows", return_value=iter(rows)):
+            return check(ROOT, data)
+
+    def test_found_fixture_is_not_automatically_verified(self):
+        data, calls = self.record()
+        self.assertEqual(calls, [(ROOT, ["roc", "test", ROWS[0]["fixture"]], 120)])
+        self.assertEqual([row["status"] for row in data["packages"]],
+                         ["suite-passed", "no-dedicated-fixture", "not-run"])
+        self.assertIn("suite-passed (4)", markdown(data))
+        self.assertIn("no-dedicated-fixture", markdown(data))
+        self.verify(data)
+
+    def test_unavailable_fixture_and_unknown_package_never_execute(self):
+        data, calls = self.record({"id-beta"})
+        self.assertEqual(calls, [])
+        self.assertEqual(data["packages"][1]["status"], "no-dedicated-fixture")
+        with self.assertRaisesRegex(ValueError, "unknown package"):
+            self.record({"nonexistent"})
+
+    def test_timeout_is_a_failure_not_zero_test_pass(self):
+        def timeout():
+            raise subprocess.TimeoutExpired(["roc"], 120)
+
+        data, _ = self.record(simulated=timeout)
+        self.assertEqual(data["packages"][0]["status"], "failed")
+        self.assertIsNone(data["packages"][0]["aggregate_tests"])
+
+    def test_changed_revision_and_compiler_are_stale(self):
+        data, _ = self.record()
+        for override in [{"revision": "b" * 40}, {"roc": "another-compiler"}]:
+            with self.subTest(override=override):
+                with self.assertRaisesRegex(ValueError, "stale record"):
+                    self.verify(data, source=SOURCE | override)
+
+    def test_changed_export_or_missing_package_is_stale(self):
+        data, _ = self.record()
+        updated = deepcopy(ROWS)
+        updated[0]["modules"] = ["Renamed"]
+        with self.assertRaisesRegex(ValueError, "surface differs"):
+            self.verify(data, rows=updated)
+        with self.assertRaisesRegex(ValueError, "inventory differs"):
+            self.verify(data, rows=ROWS[:-1])
+
+    def test_a_pass_cannot_lack_positive_counts_or_a_fixture(self):
+        data, _ = self.record()
+        for value in (None, 0, True, "4"):
+            data["packages"][0]["aggregate_tests"] = value
+            with self.assertRaisesRegex(ValueError, "positive aggregate test count"):
+                self.verify(data)
+        data, _ = self.record()
+        data["packages"][1]["status"] = "suite-passed"
+        data["packages"][1]["aggregate_tests"] = 9
+        with self.assertRaisesRegex(ValueError, "dedicated fixture"):
+            self.verify(data)
+
+
+if __name__ == "__main__":
+    unittest.main()

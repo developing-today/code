@@ -676,6 +676,30 @@
       "notes": "Inline Roc expects name the simultaneous-input oracle, straight drafting, turn boost overtake, finish tie/reset, replay and bounded snapshot behavior. The game job also builds program, web and stdio hosts."
     },
     {
+      "id": "id.roc.atc-sequencing",
+      "paths": [
+        "pkgs/id/apps/atc-sequencing/app.toml",
+        "pkgs/id/apps/atc-sequencing/game/Game.roc",
+        "pkgs/id/apps/atc-sequencing/game/main.roc",
+        "pkgs/id/apps/atc-sequencing/program/main.roc",
+        "pkgs/id/apps/atc-sequencing/program/build.sh",
+        "pkgs/id/apps/atc-sequencing/web/main.roc",
+        "pkgs/id/apps/atc-sequencing/web/build.sh",
+        "pkgs/id/apps/atc-sequencing/stdio/main.roc",
+        "pkgs/id/apps/atc-sequencing/stdio/build.sh"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "game / Tower Control game tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25998],
+      "notes": "Inline Roc expects cover seeded fuel deadlines, arrivals, runway separation, deterministic replay, and snapshot restore with identical continuation. The game job also builds program, web and stdio hosts."
+    },
+    {
       "id": "id.roc.examples",
       "paths": [
         "pkgs/id/examples/lounge/**",
@@ -905,6 +929,7 @@
       "id": "id.hosted-worker.routing",
       "paths": [
         "pkgs/id/hosted-worker/test/routing.test.ts",
+        "pkgs/id/hosted-worker/test/world-blob-store.test.ts",
         "pkgs/id/hosted-worker/test/persistent-account-directory.test.ts",
         "pkgs/id/hosted-worker/test/hosted-directory-allowlist.test.ts",
         "pkgs/id/hosted-worker/test/admission-gate.test.ts",
@@ -958,7 +983,7 @@
         "pkgs/id/hosted-worker/test/publish-index.test.ts",
         "pkgs/id/hosted-worker/test/tenancy-services-entry.test.ts"
       ],
-      "invocation": "cd pkgs/id/hosted-worker && npm test (node --experimental-transform-types --test test/routing.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/currency.test.ts test/front-door.test.ts test/front-door-auth.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/d1-serve.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenancy-rebind.test.ts test/tenancy-rebind-route.test.ts test/tenancy-initial-binding-route.test.ts test/tenant-ops.test.ts test/tenant-worker-binding.test.ts test/tenancy-entry.test.ts test/tenancy-services-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/publish-index.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/attachment-availability.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/publication-entry.test.ts test/gc-revocation-conformance.test.ts)",
+      "invocation": "cd pkgs/id/hosted-worker && npm test (node --experimental-transform-types --test test/routing.test.ts test/world-blob-store.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/currency.test.ts test/front-door.test.ts test/front-door-auth.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/d1-serve.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenancy-rebind.test.ts test/tenancy-rebind-route.test.ts test/tenancy-initial-binding-route.test.ts test/tenant-ops.test.ts test/tenant-worker-binding.test.ts test/tenancy-entry.test.ts test/tenancy-services-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/publish-index.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/attachment-availability.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/publication-entry.test.ts test/gc-revocation-conformance.test.ts)",
       "venue": {
         "workflow": ".github/workflows/id-hosted-worker-tests.yml",
         "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
@@ -3540,6 +3565,7 @@
       "id": "nixos.home.shell-checks",
       "paths": [
         "nixos/home/atlas-backup.test.sh",
+        "nixos/home/codex-remote-control-watchdog.test.sh",
         "nixos/home/laptop-autocommit-deletion-guard.test.sh",
         "nixos/home/laptop-autocommit-in-progress.test.sh",
         "nixos/home/laptop-autocommit-marker-guard.test.sh",
@@ -4142,6 +4168,8 @@
     {
       "id": "id.rust.id-core.integration",
       "paths": [
+        "pkgs/id/crates/id-core/src/graph/deletion.rs",
+        "pkgs/id/crates/id-core/src/graph/federated_delete.rs",
         "pkgs/id/crates/id-core/tests/admission_gate.rs",
         "pkgs/id/crates/id-core/tests/array_address.rs",
         "pkgs/id/crates/id-core/tests/array_order_prop.rs",
@@ -4152,6 +4180,12 @@
         "pkgs/id/crates/id-core/tests/content_id_vectors.rs",
         "pkgs/id/crates/id-core/tests/cross_signing_challenge.rs",
         "pkgs/id/crates/id-core/tests/delegation_model.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_already_deleted_irreversible.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_apply_batch_atomic_and_replay.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_gc_sweep_defer_and_collect.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_hide_and_clear_hide_restore.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_reasoned_request_and_decline.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_request_queue_grant_lifecycle.rs",
         "pkgs/id/crates/id-core/tests/graph_live_query_feed.rs",
         "pkgs/id/crates/id-core/tests/graph_non_interference.rs",
         "pkgs/id/crates/id-core/tests/graph_query_reference.rs",
@@ -4211,7 +4245,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Existing nightly full-flake check runs test-sandbox over default workspace members; this crate's integration targets are distinct from the five explicit PR targets added by #10329."
+      "notes": "Existing nightly full-flake check runs test-sandbox over default workspace members; this crate's integration targets are distinct from the five explicit PR targets added by #10329. The graph-deletion suite covers request delivery attestations, authenticated grant/decline, idempotent retry, and irreversible local deletion."
     },
     {
       "id": "id.rust.id-directory.atlas-reader-grant",

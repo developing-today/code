@@ -1,6 +1,6 @@
 //! First, isolated slice of ID network simulation (#22018).
 //! Logic-only integer ticks with directed loss windows, per-link latency and
-//! seeded jitter. The separate journal model simulates atomic append recovery.
+//! seeded jitter and explicit duplicate delivery. The separate journal model simulates atomic append recovery.
 //! Neither model opens sockets, touches disk nor runs a real ID peer.
 
 pub mod journal;
@@ -117,24 +117,63 @@ impl Plan {
     }
 
     pub fn send(&mut self, at: u64, direction: Direction, message_id: u64) -> Result<(), PlanError> {
-        if self.pending.len() == MAX_EVENTS {
+        self.schedule(at, direction, message_id, None)
+    }
+
+    /// Schedule a duplicate observation of the same synthetic message.
+    /// Both copies share one jitter sample; the duplicate arrives `delay`
+    /// ticks later (or at the same tick in insertion order). Both consume
+    /// event slots and independently encounter arrival-time partitions.
+    pub fn send_with_duplicate(
+        &mut self,
+        at: u64,
+        direction: Direction,
+        message_id: u64,
+        delay: u64,
+    ) -> Result<(), PlanError> {
+        self.schedule(at, direction, message_id, Some(delay))
+    }
+
+    fn schedule(
+        &mut self,
+        at: u64,
+        direction: Direction,
+        message_id: u64,
+        duplicate_delay: Option<u64>,
+    ) -> Result<(), PlanError> {
+        let required = if duplicate_delay.is_some() { 2 } else { 1 };
+        if required > MAX_EVENTS - self.pending.len() {
             return Err(PlanError::TooManyEvents);
         }
         let (latency, jitter) = self.links.iter()
             .find(|link| link.direction == direction)
             .map_or((self.latency, self.jitter), |link| (link.latency, link.jitter));
         let base = at.checked_add(latency).ok_or(PlanError::DeadlineOverflow)?;
-        base.checked_add(jitter).ok_or(PlanError::DeadlineOverflow)?;
+        base.checked_add(jitter)
+            .and_then(|latest| latest.checked_add(duplicate_delay.unwrap_or(0)))
+            .ok_or(PlanError::DeadlineOverflow)?;
         // SplitMix64 keeps replay independent of platform RNGs or hashing seeds.
         self.rng = self.rng.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut value = self.rng;
         value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         let randomized_delay = (value ^ (value >> 31)) % (jitter + 1);
-        self.pending.push(Observation {
-            arrival: base + randomized_delay, sequence: self.pending.len(),
-            direction, message_id, outcome: Outcome::Delivered,
-        });
+        let arrival = base + randomized_delay;
+        let first = Observation {
+            arrival,
+            sequence: self.pending.len(),
+            direction,
+            message_id,
+            outcome: Outcome::Delivered,
+        };
+        self.pending.push(first);
+        if let Some(delay) = duplicate_delay {
+            self.pending.push(Observation {
+                arrival: arrival + delay,
+                sequence: self.pending.len(),
+                ..first
+            });
+        }
         Ok(())
     }
 
@@ -158,6 +197,49 @@ mod tests {
 
     const A_TO_B: Direction = Direction { from: 1, to: 2 };
     const B_TO_A: Direction = Direction { from: 2, to: 1 };
+
+    #[test]
+    fn duplicate_can_arrive_after_original_partition_boundary() {
+        let mut plan = Plan::new(0, 2, 0).unwrap();
+        plan.partition(A_TO_B, 6, 9).unwrap();
+        plan.send_with_duplicate(4, A_TO_B, 1, 3).unwrap();
+        plan.send(4, B_TO_A, 2).unwrap();
+        assert_eq!(
+            plan.trace().into_iter().map(|event| (event.arrival, event.message_id, event.outcome)).collect::<Vec<_>>(),
+            vec![(6, 1, Outcome::Partitioned), (6, 2, Outcome::Delivered), (9, 1, Outcome::Delivered)],
+        );
+    }
+
+    #[test]
+    fn tied_duplicate_keeps_order_and_does_not_consume_second_jitter_sample() {
+        let mut repeated = Plan::new(42, 0, 31).unwrap();
+        repeated.send_with_duplicate(0, A_TO_B, 1, 0).unwrap();
+        repeated.send(50, A_TO_B, 2).unwrap();
+        let mut ordinary = Plan::new(42, 0, 31).unwrap();
+        ordinary.send(0, A_TO_B, 1).unwrap();
+        ordinary.send(50, A_TO_B, 2).unwrap();
+        let got = repeated.trace();
+        let ordinary = ordinary.trace();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0], ordinary[0]);
+        assert_eq!(got[1], Observation { sequence: 1, ..got[0] });
+        assert_eq!(got[2], Observation { sequence: 2, ..ordinary[1] });
+    }
+
+    #[test]
+    fn refused_duplicate_does_not_change_rng_or_use_the_last_slot() {
+        let mut actual = Plan::new(17, 1, 3).unwrap();
+        let mut expected = Plan::new(17, 1, 3).unwrap();
+        assert_eq!(actual.send_with_duplicate(u64::MAX - 4, A_TO_B, 99, 1), Err(PlanError::DeadlineOverflow));
+        for id in 0..(MAX_EVENTS - 1) {
+            actual.send(1, A_TO_B, id as u64).unwrap();
+            expected.send(1, A_TO_B, id as u64).unwrap();
+        }
+        assert_eq!(actual.send_with_duplicate(1, A_TO_B, 4, 0), Err(PlanError::TooManyEvents));
+        actual.send(1, A_TO_B, 5).unwrap();
+        expected.send(1, A_TO_B, 5).unwrap();
+        assert_eq!(actual.trace(), expected.trace());
+    }
 
     #[test]
     fn partition_is_directional_and_heals_at_its_end() {

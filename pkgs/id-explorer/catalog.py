@@ -14,6 +14,7 @@ mode.add_argument("--check", action="store_true")
 args = parser.parse_args()
 
 rows = []
+skipped = []
 manifests = list((root.parent / "id/apps").glob("*/app.toml"))
 manifests.append(root.parent / "id/examples/tutorials/notes-wall/app.toml")
 for path in sorted(manifests, key=lambda p: p.parent.name):
@@ -35,7 +36,16 @@ for path in sorted(manifests, key=lambda p: p.parent.name):
         else path.parent / "web/build.sh"
     )
     if not target.is_file():
-        raise ValueError(f"missing browser target for {key}")
+        p = manifest.get("platforms", {})
+        if service or "web" in manifest.get("interfaces", {}) or "roc-web-wasm" in p.get("supported", []):
+            raise ValueError(
+                f"missing browser target for {key}: it declares a browser route or roc-web-wasm, "
+                f"so add {target.relative_to(root.parent)} or drop that declaration"
+            )
+        # A Roc world app with no web adapter and no browser route has no
+        # page to list; it still ships on its own surfaces.
+        skipped.append(key)
+        continue
     p = manifest.get("platforms", {})
     rows.append(
         dict(
@@ -58,3 +68,5 @@ if args.write:
 elif result != out.read_text():
     raise SystemExit("Regenerate packaged.json with python3 catalog.py --write")
 print(f"Found {len(rows)} ID apps ({sum(not r['service'] for r in rows)} Roc modules)")
+if skipped:
+    print(f"Skipped {len(skipped)} apps with no browser surface: {', '.join(skipped)}")

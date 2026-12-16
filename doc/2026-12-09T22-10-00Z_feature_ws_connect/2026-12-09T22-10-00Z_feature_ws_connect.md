@@ -57,3 +57,56 @@ purity `ExternalIo`, source `External`. Its argument schema is `url`
 declarations render as `list`. Its bounds carry the per-message cap
 and the per-world socket limit. It is staged with no executor until
 slice 3.
+
+## 2026-12-16T19-30-00Z Progress: slice 3, the WebSocket executor
+
+`ws.connect` now runs. `ws.send` and `ws.close` join it in the catalog,
+with the same scope, ceiling, class, purity and source.
+
+- **ws.connect:** checks the contract, the per-world limit of 8 sockets
+  (`too_many_sockets`) and the allowlist (`host_not_allowed`) before any
+  dial. It then connects over TCP, adds TLS with the ring provider and
+  WebPKI roots for `wss`, and runs the opening handshake with the
+  message cap as tungstenite's message and frame limit. The handshake
+  follows no redirects. The result is `{socket, protocol}`, with the
+  chosen subprotocol checked against the offer. Failures are
+  `connect_timeout` (10 s for the whole open), `connect_failed`,
+  `tls_failed`, `handshake_failed` and `protocol_not_offered`.
+- **ws.send:** takes `socket` and exactly one of `text` or base64 `data`
+  (`one_of_text_or_data`). It checks the socket's own cap
+  (`message_too_large`) and queues the message, refusing with
+  `send_queue_full` past 32 waiting messages, `unknown_socket` or
+  `socket_closed`.
+- **ws.close:** takes `socket`. The slot frees at once, and no event
+  follows.
+- **Inbound:** each socket has a pump task. Server messages arrive as
+  `{"cap":"ws","socket":n,"type":"text","text":...}` or
+  `"type":"binary"` with base64 `data`. Every close the program did
+  not ask for arrives once as `"type":"closed"` with a reason:
+  `remote_closed`, `idle_timeout`, `message_too_large`,
+  `connection_failed` or `send_failed`. A message whose event would pass
+  the 64 KiB event cap closes its socket with `message_too_large`.
+  Inbound messages wait while capability results are queued behind
+  the fuel limit. Withdrawing the `ws.connect` grant closes every socket.
+
+Sockets live in memory only, so a reopened world starts with none.
+`net.connect` stays staged for slice 3b.
+
+## 2026-12-16T21-00-00Z Progress: slice 3b, the raw socket executor
+
+`net.connect` now runs in `id-worlds/src/world/ws_client.rs`, beside
+the WebSocket executor, and is off the staged list.
+
+- `net.connect` takes `host`, `port` and an optional `protocol`
+  (`tls`, the default, or `tcp`). The allowlist entry must name the
+  port. TLS is checked against the WebPKI roots, as for `wss://`.
+- `net.send` takes `{socket, data}` with base64 bytes, at most 64 KiB
+  decoded. `net.close` takes `{socket}`.
+- Bytes read arrive as `{"cap":"net","socket","type":"data","data"}`
+  events, at most 16 KiB each, and a close the program did not ask for
+  as a `closed` event with a reason, as for WebSockets.
+- Both kinds share socket ids and the eight-socket limit. A `ws.*`
+  call cannot name a raw socket, nor a `net.*` call a WebSocket.
+- Withdrawing one kind's connect grant closes that kind's sockets only.
+- An idle raw socket closes after the WebSocket default of 60 s; the
+  contract has no per-socket idle setting yet.
