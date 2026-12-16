@@ -31,6 +31,7 @@
 //! store grows one.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -40,7 +41,8 @@ use iroh::{Endpoint, EndpointAddr};
 use iroh_base::EndpointId;
 use tokio::sync::Mutex;
 
-use crate::event_store::sync::{ALPN, Outcome};
+use crate::event_store::range::Params;
+use crate::event_store::sync::{ALPN, Outcome, sync_over_shared_with_commit_cut};
 use crate::local_events::LocalEvents;
 use crate::pull_policy::{PullGate, PullPolicy};
 use crate::residency_sync::SyncResidency;
@@ -107,6 +109,8 @@ pub struct EventSyncProtocol {
     /// Residency gate (#5529 step 3): when present, a session is
     /// refused before the range flight unless the gate admits it.
     residency: Option<Arc<SyncResidency>>,
+    /// One-shot fault injection for deterministic client-journal tests.
+    test_cut_after_commit: Option<Arc<AtomicBool>>,
 }
 
 impl std::fmt::Debug for EventSyncProtocol {
@@ -125,6 +129,7 @@ impl EventSyncProtocol {
             events,
             gate: open_gate(),
             residency: None,
+            test_cut_after_commit: None,
         }
     }
 
@@ -136,6 +141,7 @@ impl EventSyncProtocol {
             events,
             gate,
             residency: None,
+            test_cut_after_commit: None,
         }
     }
 
@@ -155,7 +161,19 @@ impl EventSyncProtocol {
             events,
             gate,
             residency: Some(residency),
+            test_cut_after_commit: None,
         }
+    }
+
+    /// Test support: commit one received event, then cut the first session
+    /// before the client can receive clean completion. A later reconnect is
+    /// served normally. The destination must also have an event to send so
+    /// the cut has a deterministic point after the commit.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_test_cut_after_commit(mut self) -> Self {
+        self.test_cut_after_commit = Some(Arc::new(AtomicBool::new(true)));
+        self
     }
 }
 
@@ -181,11 +199,28 @@ impl ProtocolHandler for EventSyncProtocol {
         // The lock is held for the whole session: the store takes `&mut`, and the web
         // layer's saves queue behind a session the way they queue behind each other.
         // Sessions are bounded by SESSION_DEADLINE, so the wait is bounded too.
+        let cut_after_commit = self
+            .test_cut_after_commit
+            .as_ref()
+            .is_some_and(|cut| cut.swap(false, Ordering::SeqCst));
         let mut events = self.events.lock().await;
-        let completed = match events
-            .sync_session(&conn, false, SESSION_DEADLINE, &self.gate)
+        let outcome = if cut_after_commit {
+            let mut store = events.shared_store();
+            sync_over_shared_with_commit_cut(
+                &mut store,
+                &conn,
+                Params::default(),
+                now_ms(),
+                SESSION_DEADLINE,
+                &self.gate,
+            )
             .await
-        {
+        } else {
+            events
+                .sync_session(&conn, false, SESSION_DEADLINE, &self.gate)
+                .await
+        };
+        let completed = match outcome {
             Ok(outcome) => {
                 tracing::debug!(
                     "event sync: session with {peer}: sent {} received {} accepted {} duplicates {} waiting {} refused {}",
@@ -215,6 +250,14 @@ impl ProtocolHandler for EventSyncProtocol {
         }
         Ok(())
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
 }
 
 /// Dials `peer` and runs one range-sync session over the shared store, as initiator.
@@ -337,6 +380,89 @@ mod tests {
         // constant the distinctness rule is about.
         assert_ne!(ALPN, b"/id-sync/1");
         assert_eq!(ALPN, b"/id-range-sync/1");
+    }
+
+    /// Oracle: the signed message, image link and cross-target quote are
+    /// identical at both ends of two production Iroh range-sync sessions.
+    /// Only the initial group is shared before the first connection.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_discussion_iroh_round_trip() {
+        use crate::local_events::DiscussionDraft;
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let (a, b, group) = LocalEvents::discussion_pair(dir_a.path(), dir_b.path());
+        let a = Arc::new(Mutex::new(a));
+        let b = Arc::new(Mutex::new(b));
+        let server = endpoint().await;
+        let router = Router::builder(server.clone())
+            .accept(ALPN, EventSyncProtocol::new(a.clone()))
+            .spawn();
+        let client = endpoint().await;
+        let draft = DiscussionDraft {
+            target: "https://example.org/field-book#heron".into(),
+            text: "Photo from the north bank".into(),
+            category: Some("field-notes".into()),
+            image: Some(format!("content/raw-blake3-256.{}", "ab".repeat(32))),
+            reply_to: None,
+            quote: None,
+        };
+        let first = a.lock().await.send_discussion(group, draft).unwrap();
+        assert!(b.lock().await.discussions(group).unwrap().is_empty());
+        sync_with_peer(&client, loopback(&server), &b, &open_gate())
+            .await
+            .unwrap();
+        let received = b.lock().await.discussions(group).unwrap();
+        assert_eq!(received.as_slice(), std::slice::from_ref(&first));
+
+        let quote = DiscussionDraft {
+            target: "id:app/forum".into(),
+            text: "Add this sighting to the trip report".into(),
+            category: None,
+            image: None,
+            reply_to: None,
+            quote: Some(first.id),
+        };
+        let second = b.lock().await.send_discussion(group, quote).unwrap();
+        sync_with_peer(&client, loopback(&server), &b, &open_gate())
+            .await
+            .unwrap();
+        // The accepting side applies asynchronously after the dialler returns.
+        let expected = [first, second];
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while a.lock().await.discussions(group).unwrap() != expected {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("accepting peer did not receive the signed quote");
+        assert_eq!(b.lock().await.discussions(group).unwrap(), expected);
+        // Oracle: two Iroh replicas independently derive the same portable
+        // topic and pack. Filtering never pulls in the quoted source's text.
+        let area = crate::local_events::DiscussionPost::graph_area(
+            group,
+            Some("id:app/forum"),
+            None,
+            None,
+        )
+        .unwrap();
+        let mut packs = Vec::new();
+        for peer in [&a, &b] {
+            let (objects, before) = peer
+                .lock()
+                .await
+                .discussion_graph(group, &area, None, 20, true)
+                .unwrap();
+            assert_eq!(before, None);
+            let json = serde_json::to_string(&objects).unwrap();
+            assert!(json.contains(&expected[1].draft.text));
+            assert!(!json.contains(&expected[0].draft.text));
+            packs.push(id_core::portable_graph::reference_pack(&objects).unwrap());
+        }
+        assert_eq!(packs[0], packs[1]);
+        router.shutdown().await.unwrap();
+        client.close().await;
+        server.close().await;
     }
 
     /// The #792 acceptance test: a document revision published (saved) on node A is

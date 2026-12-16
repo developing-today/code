@@ -28,7 +28,13 @@ AI client
 ```
 
 `workers_dev` is off; `commander.security.cab` (a Worker route) is
-the only public door.
+the only public door. The Worker admits requests only when the URL origin
+is exactly the HTTPS OAuth issuer (`https://commander.security.cab`);
+other hosts, schemes and ports receive a non-redirecting 421 before route,
+KV or upstream handling. Forwarded and Host headers do not select the door.
+This is an origin admission guard, not a replacement for disabling
+account-side `workers.dev` exposure. See [the origin admission design](origin-admission-design.md)
+for the scope and route model.
 
 ## OAuth front door (src/oauth.ts)
 

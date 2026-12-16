@@ -22,6 +22,27 @@ Two consequences follow from that gate:
 
 Deployment stays gated on issues #2285 and #3403 until both close.
 
+## Verify the storage boundaries without a Cloudflare account
+
+Use the repository's Fleet GitHub Actions runner against the exact checkout.
+These checks use synthetic fixtures and need Node 24, not credentials.
+
+    cd pkgs/id/hosted-worker
+    node --experimental-transform-types --test test/d1-bridge-ingest-parity.test.ts test/object-plane-r2.test.ts test/storage-contract.test.ts
+
+| Check | What it establishes | What it does not establish |
+| --- | --- | --- |
+| D1 journal | The D1 and Durable Object adapters agree on signed ingest decisions and canonical records when fed the same batches through SQLite-backed test bindings. | Cloudflare D1 replication, multi-region routing, or native-to-hosted synchronization. |
+| R2 object plane | A memory-backed R2 binding exercises the shared adapter contract, partition isolation, publish retry and delete audit events. | Account-level jurisdiction, live R2 availability, or the cost of transferring a real corpus. |
+| Storage contract | The shared DO/D1/Turso declarations and their pure limit, watermark and placement rules are tested together. | A live Turso connection or verification that any hosted route can select it today. |
+
+D1 journal rows and R2 blob bytes serve different roles, not interchangeable
+storage options. Do not move payloads or change placement on the strength
+of this run. Cross-host peer equivalence still needs a native peer and the
+hosted bridge to exchange the same signed objects and agree on their heads,
+released events and fork outcomes. An account-level jurisdiction canary is
+separate, and the deployment gates above still apply.
+
 ## What it would host, and for whom
 
 The hosted data plane for bound hosted-edition users. There is one `UserDO` Durable Object per `binding_id`, holding that user's:
@@ -39,7 +60,7 @@ Request handling, in order:
 1. **Migration-operator branch.** A path under `/v1/internal/migrations/` is handled by the migration-operator handler and is exempt from caller authentication: it carries its own dedicated credential (`MIGRATION_OPERATOR_TOKEN`, below). The branch fails closed when the operator credential is unset (`503 migration_operator_disabled`) or the directory is not configured (`503 directory_unavailable`).
 2. **Caller authentication (#15479).** The bearer credential is resolved through the caller directory to the caller's binding and jurisdiction (and, when the record carries them, its Iroh ID key and client-side-encryption choice). An absent caller directory admits no callers: every non-operator request fails closed.
 3. **Central registry check.** The resolved binding must exist and be active in the central tenancy registry (`TENANCY_DB`, below), and its account must be active: a missing record, an inactive binding, or an inactive account is refused `403` (`registry_binding_missing`, `registry_binding_inactive`, `registry_account_inactive`).
-4. **Directory projection.** When `HOSTED_DIRECTORY` (below) is configured, the legacy directory is consulted as a migration-routing projection only — it cannot grant access without the central row from step 3. A legacy-inventory conflict fails closed (`503 invalid_directory_record`); an account in the `switched` phase is answered `503 migration_switching` with a retry-after; a jurisdiction mismatch or a legacy binding with no central account record is refused `403`; an unreadable projection fails closed (`503 directory_unavailable`). Unset, this step is skipped.
+4. **Routing authority and migration gate.** The central `TENANCY_DB` binding/account rows decide identity and active state; `tenant_db.jurisdiction`, when present, decides the active route and must agree with the authenticated caller record. Before a tenant row exists, the authenticated caller's configured jurisdiction is the route. `HOSTED_DIRECTORY` cannot select or authorize an account: the front door reads only its migration phase and checks legacy inventory by the already validated binding ID. The projection retains migration phase/epoch and legacy inventory because `tenant_db` does not yet represent an in-progress jurisdiction switch or an unknown-residency legacy account. A central/projection jurisdiction disagreement, legacy binding, or switched phase fails closed; an unreadable projection fails closed (`503 directory_unavailable`). When unset, identity and route validation still run against the central registry, while only the optional migration gate is absent.
 5. **Body limit.** For non-GET/HEAD requests, a declared body larger than the front-door limit (see `USER_CEILING_BYTES` below; the cap is 100 MiB) is refused before anything reads it. Bodies are streamed, never buffered at the door.
 6. **Tenancy branch.** `/v1/tenant` and `/v1/tenant/*` are routed to the caller's own `TenantOpsDO` (see TenantOpsDO routes below), with the owner actor minted from the authenticated binding; client-supplied actor headers are stripped, and operator/platform roles are never minted here. An unconfigured `TENANT_OPS` namespace fails closed (`503 tenant_ops_unavailable`).
 7. **Publication branch.** `/v1/publications` and `/v1/publications/*` are routed to the jurisdiction's `PublicPlaneDO`, with the publisher minted from the authenticated binding; the sweep header is never set here. An unconfigured `PUBLIC_PLANE` namespace fails closed (`503 publication_unavailable`).
@@ -74,7 +95,7 @@ From `wrangler.toml`: Worker name `id-hosted-worker`, `compatibility_date` `2025
 | `BRIDGE_WAITING_MAX_AGE_MS`               | String var, optional                                                               | Bridge waiting-pool bound, maximum age in milliseconds. Same default and failure rule.                                                                                                                                                                                                                                                                                |
 | `TENANT_DELETION_COOLING_OFF_MS`          | String var, optional                                                               | Deployment override for the tenant-deletion cooling-off window (§4 step 10); the default is `DEFAULT_COOLING_OFF_MS` (24h) in `tenant-ops.ts`. A value that is not a non-negative integer fails deletion closed (`cooling_off_misconfigured`).                                                                                                                        |
 | `TENANT_DB_PROVIDER`                      | Optional structural seam                                                           | The `TenantOpsDO`'s tenant-database provider seam in `tenant-ops.ts`. Not a wrangler-provisioned binding: like `HOSTED_DIRECTORY` below, it is an interface the object is constructed over, named here so the chapter's list of read names is complete.                                                                                                               |
-| `HOSTED_DIRECTORY`                        | Optional structural adapter                                                        | The legacy hosted-account directory, consulted only as a migration-routing projection after the central registry check (see step 4 above); it cannot grant access on its own. Not a raw D1 binding: D1's `.all()` returns `{ results }` and needs an adapting statement. No production binding is provisioned.                                                        |
+| `HOSTED_DIRECTORY`                        | Optional structural adapter                                                        | Transitional migration metadata and unknown-residency legacy inventory, read only after central account/binding validation. The front door does not consume its copied subject or binding identities; it uses the central tenant jurisdiction when available and a binding-keyed migration gate. Not a raw D1 binding: D1's `.all()` returns `{ results }` and needs an adapting statement. No production binding is provisioned.                                                        |
 
 Test harness: `wrangler.test.toml` defines a separate Worker, name `id-hosted-worker-test`, main `src/test-harness.ts`, with binding `TEST_USERS` → `UserDO`, bucket `id-hosted-blobs-test`, and `USER_CEILING_BYTES = "1073741824"`. It is test-only and is never an application entry point.
 

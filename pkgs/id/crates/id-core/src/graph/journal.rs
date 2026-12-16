@@ -23,7 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, Signer as _, SigningKey};
 use thiserror::Error;
 
 use crate::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
@@ -31,6 +31,14 @@ use crate::hash_profile::ProfileDispatch;
 use crate::id_shape::{ContentId, DIGEST_BYTES, HashProfile};
 use crate::signed_envelope::{
     Body, Envelope, EnvelopeError, EnvelopeId, LogicalGraphId, PayloadId, SUITE_ED25519,
+};
+
+pub use super::journal_batch::{
+    BatchVerifyFailure, BatchVerifyFailureKind, DEFAULT_ED25519_BATCH_SIZE, Ed25519BatchItem,
+    MAX_ED25519_BATCH_SIZE, MIN_ED25519_BATCH_SIZE, open_checkpoints_batch,
+    open_checkpoints_batch_with_chunk_size, open_entries_batch, open_entries_batch_with_chunk_size,
+    validate_ed25519_public_key, verify_checkpoint_attestations_batch, verify_ed25519_batch,
+    verify_ed25519_batch_with_chunk_size,
 };
 
 /// Canonical CBOR schema string for [`JournalGenesis`].
@@ -140,15 +148,24 @@ impl JournalScope {
                     Value::Text("world_id".to_owned()),
                     Value::Text(world_id.clone()),
                 ),
-                (Value::Text("run_id".to_owned()), Value::Text(run_id.clone())),
+                (
+                    Value::Text("run_id".to_owned()),
+                    Value::Text(run_id.clone()),
+                ),
             ]),
             Self::User { account_id, app_id } => Value::Map(vec![
-                (Value::Text("kind".to_owned()), Value::Text("user".to_owned())),
+                (
+                    Value::Text("kind".to_owned()),
+                    Value::Text("user".to_owned()),
+                ),
                 (
                     Value::Text("account_id".to_owned()),
                     Value::Text(account_id.clone()),
                 ),
-                (Value::Text("app_id".to_owned()), Value::Text(app_id.clone())),
+                (
+                    Value::Text("app_id".to_owned()),
+                    Value::Text(app_id.clone()),
+                ),
             ]),
             Self::Session { session_id } => Value::Map(vec![
                 (
@@ -210,11 +227,7 @@ impl JournalScope {
                 }
             }
             "composite" => {
-                check_allowed_keys(
-                    map,
-                    &["kind", "world_id", "user_id", "session_id"],
-                    "scope",
-                )?;
+                check_allowed_keys(map, &["kind", "world_id", "user_id", "session_id"], "scope")?;
                 Self::Composite {
                     world_id: get_req_text(map, "world_id")?.to_owned(),
                     user_id: get_req_text(map, "user_id")?.to_owned(),
@@ -296,10 +309,7 @@ impl WriterSetSpec {
             });
         }
         for key in &self.writers {
-            VerifyingKey::from_bytes(key).map_err(|_err| JournalError::InvalidField {
-                field: "writer_set.writers",
-                detail: "contains invalid Ed25519 public key".to_owned(),
-            })?;
+            validate_ed25519_public_key(key, "writer_set.writers")?;
         }
         Ok(())
     }
@@ -384,10 +394,7 @@ impl JournalCheckpointPolicy {
             });
         }
         for key in &self.witness_keys {
-            VerifyingKey::from_bytes(key).map_err(|_err| JournalError::InvalidField {
-                field: "checkpoint_policy.witness_keys",
-                detail: "contains invalid Ed25519 witness key".to_owned(),
-            })?;
+            validate_ed25519_public_key(key, "checkpoint_policy.witness_keys")?;
         }
         Ok(())
     }
@@ -683,6 +690,7 @@ pub fn open_genesis(
     if envelope.body.domain != JOURNAL_GENESIS_DOMAIN {
         return Err(JournalError::WrongDomain(envelope.body.domain));
     }
+    validate_ed25519_public_key(&envelope.body.key, "body.key")?;
     envelope.verify(dispatch)?;
     let genesis = JournalGenesis::from_payload(&envelope.payload)?;
     let id = envelope.id(HashProfile::RawBlake3_256)?;
@@ -989,6 +997,7 @@ pub fn open_entry(
     if envelope.body.domain != JOURNAL_ENTRY_DOMAIN {
         return Err(JournalError::WrongDomain(envelope.body.domain));
     }
+    validate_ed25519_public_key(&envelope.body.key, "body.key")?;
     envelope.verify(dispatch)?;
     let entry = JournalEntry::from_payload(&envelope.payload)?;
     if envelope.body.subject != Some(*entry.journal_id.content_id()) {
@@ -1028,7 +1037,13 @@ impl WitnessAttestation {
 
     /// Strictly verify this attestation against `checkpoint_digest`.
     pub fn verify(&self, checkpoint_digest: &[u8; DIGEST_BYTES]) -> Result<(), JournalError> {
-        let vk = VerifyingKey::from_bytes(&self.key).map_err(|_err| JournalError::BadWitnessKey)?;
+        let vk =
+            validate_ed25519_public_key(&self.key, "witness_attestation.key").map_err(|err| {
+                match err {
+                    JournalError::WeakKey { field } => JournalError::WeakKey { field },
+                    _ => JournalError::BadWitnessKey,
+                }
+            })?;
         let preimage = witness_preimage(checkpoint_digest);
         vk.verify_strict(&preimage, &Signature::from_bytes(&self.signature))
             .map_err(|_err| JournalError::BadWitnessSignature)
@@ -1036,7 +1051,10 @@ impl WitnessAttestation {
 
     fn to_cbor(self) -> Value {
         Value::Map(vec![
-            (Value::Text("key".to_owned()), Value::Bytes(self.key.to_vec())),
+            (
+                Value::Text("key".to_owned()),
+                Value::Bytes(self.key.to_vec()),
+            ),
             (
                 Value::Text("signature".to_owned()),
                 Value::Bytes(self.signature.to_vec()),
@@ -1054,11 +1072,12 @@ impl WitnessAttestation {
                 detail: "expected 64-byte signature".to_owned(),
             });
         };
-        let signature =
-            <[u8; 64]>::try_from(sig_bytes.as_slice()).map_err(|_err| JournalError::InvalidField {
+        let signature = <[u8; 64]>::try_from(sig_bytes.as_slice()).map_err(|_err| {
+            JournalError::InvalidField {
                 field: "witness_attestation.signature",
                 detail: format!("expected 64 bytes, got {}", sig_bytes.len()),
-            })?;
+            }
+        })?;
         Ok(Self { key, signature })
     }
 }
@@ -1157,6 +1176,7 @@ impl JournalCheckpoint {
         }
         let mut seen_witnesses = BTreeSet::new();
         for att in &self.witness_sigs {
+            validate_ed25519_public_key(&att.key, "witness_sigs.key")?;
             if !seen_witnesses.insert(att.key) {
                 return Err(JournalError::DuplicateWitness);
             }
@@ -1325,6 +1345,7 @@ pub fn open_checkpoint(
     if envelope.body.domain != JOURNAL_CHECKPOINT_DOMAIN {
         return Err(JournalError::WrongDomain(envelope.body.domain));
     }
+    validate_ed25519_public_key(&envelope.body.key, "body.key")?;
     envelope.verify(dispatch)?;
     let checkpoint = JournalCheckpoint::from_payload(&envelope.payload)?;
     if envelope.body.subject != Some(*checkpoint.journal_id.content_id()) {
@@ -1421,7 +1442,11 @@ impl JournalHighWater {
     pub fn from_cbor_bytes(bytes: &[u8]) -> Result<Self, JournalError> {
         let val = decode_canonical(bytes)?;
         let map = expect_map(&val, "journal_high_water")?;
-        check_allowed_keys(map, &["seq", "entry_id", "chain_acc_hash"], "journal_high_water")?;
+        check_allowed_keys(
+            map,
+            &["seq", "entry_id", "chain_acc_hash"],
+            "journal_high_water",
+        )?;
         Ok(Self {
             seq: get_req_u64(map, "seq")?,
             entry_id: EnvelopeId::from_content_id(ContentId::new(
@@ -1581,12 +1606,27 @@ pub enum JournalError {
     /// Requested `latest_id` was not reached by any authorized entry.
     #[error("requested latest_id {0:?} not found in authorized journal")]
     LatestIdNotFound(EnvelopeId),
+    /// Ed25519 public key is a weak (small-order / torsion) curve point (`IDEA-0558`).
+    #[error("weak Ed25519 public key in `{field}`")]
+    WeakKey {
+        /// Field or record position carrying the weak key.
+        field: &'static str,
+    },
+    /// Batch verification failed at a deterministically pinpointed item index (`IDEA-0558`).
+    #[error("batch verification failed at index {index}: {source}")]
+    BatchItemFailed {
+        /// Zero-based index of the first failing item in the input batch.
+        index: usize,
+        /// Exact per-item failure reason from strict fallback verification.
+        #[source]
+        source: Box<Self>,
+    },
 }
 
 impl JournalError {
     /// Stable machine-readable error class.
     #[must_use]
-    pub const fn class(&self) -> &'static str {
+    pub fn class(&self) -> &'static str {
         match self {
             Self::Cbor(_) | Self::InvalidField { .. } | Self::WrongDomain(_) => "malformed",
             Self::Envelope(err) => err.class(),
@@ -1603,6 +1643,8 @@ impl JournalError {
             Self::BrokenCheckpointChain(_) => "broken_checkpoint_chain",
             Self::RollbackDetected { .. } => "rollback_detected",
             Self::LatestIdNotFound(_) => "not_found",
+            Self::WeakKey { .. } => "weak_key",
+            Self::BatchItemFailed { source, .. } => source.class(),
         }
     }
 }
@@ -1622,7 +1664,10 @@ pub fn genesis_chain_acc(starting_id: &JournalId) -> [u8; DIGEST_BYTES] {
 
 /// Advance the running domain-separated chain accumulator hash by one entry.
 #[must_use]
-pub fn advance_chain_acc(prev_acc: &[u8; DIGEST_BYTES], entry_id: &EnvelopeId) -> [u8; DIGEST_BYTES] {
+pub fn advance_chain_acc(
+    prev_acc: &[u8; DIGEST_BYTES],
+    entry_id: &EnvelopeId,
+) -> [u8; DIGEST_BYTES] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(CHAIN_ACC_DOMAIN);
     hasher.update(prev_acc);
@@ -1663,56 +1708,22 @@ pub fn verify_checkpoint_attestations(
     checkpoint: &OpenedJournalCheckpoint,
     genesis: &OpenedJournalGenesis,
 ) -> Result<(), JournalError> {
-    if checkpoint.checkpoint.journal_id != genesis.id {
-        return Err(JournalError::JournalMismatch {
-            expected: genesis.id,
-            found: checkpoint.checkpoint.journal_id,
-        });
-    }
-    checkpoint.checkpoint.validate()?;
-
-    let policy = &genesis.genesis.checkpoint_policy;
-    if policy.quorum_m == 0 {
-        return Err(JournalError::InsufficientQuorum {
-            required: 1,
-            verified: 0,
-        });
-    }
-    let digest = checkpoint.checkpoint.attestation_digest();
-    let mut verified_keys = BTreeSet::new();
-
-    for att in &checkpoint.checkpoint.witness_sigs {
-        if !policy.witness_keys.contains(&att.key) {
-            return Err(JournalError::BadWitnessKey);
-        }
-        att.verify(&digest)?;
-        if !verified_keys.insert(att.key) {
-            return Err(JournalError::DuplicateWitness);
-        }
-    }
-
-    if verified_keys.len() < usize::from(policy.quorum_m) {
-        return Err(JournalError::InsufficientQuorum {
-            required: policy.quorum_m,
-            verified: verified_keys.len(),
-        });
-    }
-    Ok(())
+    verify_checkpoint_attestations_batch(std::slice::from_ref(checkpoint), genesis)
 }
 
 /// Verify an ordered checkpoint chain (oldest to newest) for `genesis`.
 ///
 /// Ensures every checkpoint binds to `genesis.id`, has strictly increasing
 /// `checkpoint_seq`, links `prev_checkpoint_id` cleanly, and satisfies witness
-/// quorum.
+/// quorum (batch-verified across the chain via [`verify_checkpoint_attestations_batch`]).
 pub fn verify_checkpoint_chain(
     checkpoints: &[OpenedJournalCheckpoint],
     genesis: &OpenedJournalGenesis,
 ) -> Result<(), JournalError> {
+    verify_checkpoint_attestations_batch(checkpoints, genesis)?;
     let mut prev_id: Option<EnvelopeId> = None;
     let mut prev_seq: u64 = 0;
     for cp in checkpoints {
-        verify_checkpoint_attestations(cp, genesis)?;
         if cp.checkpoint.prev_checkpoint_id != prev_id {
             return Err(JournalError::BrokenCheckpointChain(format!(
                 "checkpoint at seq {} has unexpected prev_checkpoint_id",
@@ -1767,7 +1778,11 @@ pub fn fold_strict_chain(
             ignored_unauthorized += 1;
             continue;
         }
-        if opened.entry.validate_for_mode(JournalMode::StrictChain).is_err() {
+        if opened
+            .entry
+            .validate_for_mode(JournalMode::StrictChain)
+            .is_err()
+        {
             continue;
         }
         if !seen_ids.insert(*opened.id.content_id().digest()) {
@@ -1887,7 +1902,10 @@ pub fn fold_strict_chain(
         if cur_seq < hw.seq {
             return Err(JournalError::RollbackDetected {
                 pinned_seq: hw.seq,
-                detail: format!("observed head seq {cur_seq} is behind pinned seq {}", hw.seq),
+                detail: format!(
+                    "observed head seq {cur_seq} is behind pinned seq {}",
+                    hw.seq
+                ),
             });
         }
         // Whenever auditing from genesis or resuming from a checkpoint at or behind
@@ -1957,7 +1975,11 @@ pub fn fold_causal_dag(
             ignored_unauthorized += 1;
             continue;
         }
-        if opened.entry.validate_for_mode(JournalMode::CausalDag).is_err() {
+        if opened
+            .entry
+            .validate_for_mode(JournalMode::CausalDag)
+            .is_err()
+        {
             continue;
         }
         let digest = *opened.id.content_id().digest();
@@ -1974,13 +1996,8 @@ pub fn fold_causal_dag(
         if group.len() > 1 {
             let mut sorted = group.clone();
             sorted.sort_by_key(|e| *e.id.content_id().digest());
-            let proof = JournalForkProof::canonical(
-                genesis.id,
-                *signer,
-                *seq,
-                sorted[0].id,
-                sorted[1].id,
-            );
+            let proof =
+                JournalForkProof::canonical(genesis.id, *signer, *seq, sorted[0].id, sorted[1].id);
             let fork_point = sorted[0].entry.prev[0];
             return Ok(JournalReplayResult {
                 journal_id: genesis.id,
@@ -2098,7 +2115,10 @@ pub fn fold_causal_dag(
                     detail: "pinned high-water entry not found in admitted causal DAG".to_owned(),
                 });
             };
-            if authorized.get(hw_digest).is_none_or(|e| e.id != hw.entry_id) {
+            if authorized
+                .get(hw_digest)
+                .is_none_or(|e| e.id != hw.entry_id)
+            {
                 return Err(JournalError::RollbackDetected {
                     pinned_seq: hw.seq,
                     detail: "pinned high-water entry ID disagrees with admitted DAG entry"
@@ -2150,7 +2170,7 @@ pub fn fold_causal_dag(
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-fn witness_preimage(checkpoint_digest: &[u8; DIGEST_BYTES]) -> Vec<u8> {
+pub(crate) fn witness_preimage(checkpoint_digest: &[u8; DIGEST_BYTES]) -> Vec<u8> {
     let mut out = Vec::with_capacity(WITNESS_ATTESTATION_DOMAIN.len() + DIGEST_BYTES);
     out.extend_from_slice(WITNESS_ATTESTATION_DOMAIN);
     out.extend_from_slice(checkpoint_digest);
@@ -2261,14 +2281,12 @@ fn expect_u64(value: &Value, field: &'static str) -> Result<u64, JournalError> {
 
 fn expect_bytes_32(value: &Value, field: &'static str) -> Result<[u8; DIGEST_BYTES], JournalError> {
     match value {
-        Value::Bytes(bytes) => {
-            <[u8; DIGEST_BYTES]>::try_from(bytes.as_slice()).map_err(|_err| {
-                JournalError::InvalidField {
-                    field,
-                    detail: format!("expected {DIGEST_BYTES} bytes, got {}", bytes.len()),
-                }
-            })
-        }
+        Value::Bytes(bytes) => <[u8; DIGEST_BYTES]>::try_from(bytes.as_slice()).map_err(|_err| {
+            JournalError::InvalidField {
+                field,
+                detail: format!("expected {DIGEST_BYTES} bytes, got {}", bytes.len()),
+            }
+        }),
         _ => Err(JournalError::InvalidField {
             field,
             detail: "expected byte string".to_owned(),
@@ -2494,7 +2512,10 @@ mod tests {
         .sign(graph, "ctx", "a", &writer_a)
         .unwrap();
         let forked = fold_causal_dag(&genesis, &[ea, ea_evil, eb], None, None).unwrap();
-        assert!(matches!(forked.status, JournalStatus::Forked { fork_seq: 1, .. }));
+        assert!(matches!(
+            forked.status,
+            JournalStatus::Forked { fork_seq: 1, .. }
+        ));
     }
 
     #[test]
@@ -2527,7 +2548,10 @@ mod tests {
         };
         assert!(matches!(
             bad_skip.sign(graph, "ctx", "w", &writer),
-            Err(JournalError::InvalidSkipLink { seq: 5, skip_seq: 2 })
+            Err(JournalError::InvalidSkipLink {
+                seq: 5,
+                skip_seq: 2
+            })
         ));
     }
 
@@ -2633,10 +2657,8 @@ mod tests {
                 witness_sigs: vec![],
             };
             let digest = cp.attestation_digest();
-            cp.witness_sigs
-                .push(WitnessAttestation::sign(&w1, &digest));
-            cp.witness_sigs
-                .push(WitnessAttestation::sign(&w2, &digest));
+            cp.witness_sigs.push(WitnessAttestation::sign(&w1, &digest));
+            cp.witness_sigs.push(WitnessAttestation::sign(&w2, &digest));
             cp.sign(graph, "ctx", "w", &writer).unwrap()
         };
 
@@ -2818,8 +2840,7 @@ mod tests {
         .sign(graph, "ctx", "a", &writer_a)
         .unwrap();
 
-        let res_a =
-            fold_causal_dag(&genesis, std::slice::from_ref(&ea), None, None).unwrap();
+        let res_a = fold_causal_dag(&genesis, std::slice::from_ref(&ea), None, None).unwrap();
         let JournalStatus::Clean {
             chain_acc_hash: acc_a,
             ..
@@ -2881,8 +2902,8 @@ mod tests {
         ));
 
         // Valid concurrent growth [ea, eb] succeeds with 2 heads
-        let res_both = fold_causal_dag(&genesis, &[ea.clone(), eb.clone()], None, Some(&hw_a))
-            .unwrap();
+        let res_both =
+            fold_causal_dag(&genesis, &[ea.clone(), eb.clone()], None, Some(&hw_a)).unwrap();
         let JournalStatus::Clean {
             head_seq: both_seq,
             heads: both_heads,
@@ -2921,8 +2942,10 @@ mod tests {
         let graph = LogicalGraphId::new([13u8; 32]);
         let jid = EnvelopeId::from_content_id(raw_content_id(b"j-prof"));
         let eid = EnvelopeId::from_content_id(raw_content_id(b"e-prof"));
-        let bad_env =
-            EnvelopeId::from_content_id(ContentId::new(HashProfile::AtlasChunkSha256Utf8, [0x42; 32]));
+        let bad_env = EnvelopeId::from_content_id(ContentId::new(
+            HashProfile::AtlasChunkSha256Utf8,
+            [0x42; 32],
+        ));
 
         let bad_prev = JournalCheckpoint {
             journal_id: jid,
