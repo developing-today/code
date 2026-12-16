@@ -24,8 +24,9 @@ executes. To bind the underlying compiler bytes, use that binary directly
 as `--roc` for **both** operations. For this repository's current Nix pin,
 it is `.roc-wrapped` beside the resolved `roc` entrypoint. Give the actual
 binary the same build environment and tools needed by the wrapper.
-The checker runs `roc version` and reads the bytes; it does not execute
-or validate the Wasm beyond checking its header and digest. Use a private
+The checker rejects duplicate or unknown receipt fields, a mismatched pin,
+and an unexpected artifact label before asking the compiler for its version.
+It does not execute or validate the Wasm beyond checking its header and digest. Use a private
 parent directory you control for the output bundle.
 
 A receipt records this invocation and checks for drift; it is **not**
