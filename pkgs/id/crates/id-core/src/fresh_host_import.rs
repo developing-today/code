@@ -261,6 +261,8 @@ fn host_matches(host: &str, forbidden: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
     use super::*;
 
     fn digest(bytes: &[u8]) -> String {
