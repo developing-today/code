@@ -37,6 +37,10 @@ use super::contracts::{
     is_canonical_decimal, is_digest_string,
 };
 
+/// HYD-03 (#9460): immutable generations and atomic publication of
+/// the current pointer, over the §6 storage contract.
+pub mod publication;
+
 /// Wire schema identifier of the hydration manifest.
 pub const CONTEXT_MANIFEST_SCHEMA_VERSION: &str = "fleet.context-manifest/v1";
 

@@ -94,11 +94,11 @@
 #   The units covered are the live D1 -> D1 leg
 #   (fleet-queue-backup-export-d1; the Turso leg retired with
 #   CF-3, code#14943).
-#   With watchdog.meshEnable (code#13463), it also reads the backup
-#   mesh's restore-verification records: one per leg x store pair
-#   under ~/backups/mesh/restore-verification, each successful and no
-#   older than watchdog.meshMaxAgeHours (a quarter), so a stalled
-#   rotation is named by leg and store.
+#   With watchdog.meshClassBEnable, it reads the latest daily class-B
+#   cohort run record and names failed/retrying databases. With
+#   watchdog.meshEnable (code#13463), it also reads restore-verification
+#   records: one per leg x store pair under ~/backups/mesh/restore-verification,
+#   each successful and no older than watchdog.meshMaxAgeHours (a quarter).
 #
 # Pruning discipline: each job prunes only the dated directories it
 # created itself. The sandbox's backup job writes into its own tree under
@@ -143,6 +143,7 @@ let
     ++ (lib.optional cfg.opencodeDb.enable "opencode-db")
     ++ (lib.optional cfg.coldStoreNightly.enable "cold-store")
     ++ (lib.optional cfg.fleetQueueBackup.enable "fleet-queue")
+    ++ (lib.optional cfg.watchdog.meshClassBEnable "mesh-class-b")
     ++ (lib.optional cfg.watchdog.meshEnable "mesh")
   );
   watchdogWanted = cfg.watchdog.enable && watchdogJobs != "";
@@ -311,17 +312,22 @@ in
       maxAgeHours = lib.mkOption {
         type = lib.types.ints.positive;
         default = 26;
-        description = "Maximum age (hours) of pm-dashboard-backup's last complete run record and of both backup timers' last triggers before the watchdog fails naming the job.";
+        description = "Maximum age (hours) of pm-dashboard-backup's last complete run record and of the enabled backup timers' last triggers (pm-dashboard-backup is the sole dashboard backup since #21059) before the watchdog fails naming the job.";
       };
       onCalendar = lib.mkOption {
         type = lib.types.str;
         default = "*-*-* 06,12,18:30:00";
         description = "Times of day the watchdog runs (systemd calendar).";
       };
+      meshClassBEnable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Check the daily class-B mesh runner's service result and latest per-database run record without enabling the separate quarterly restore-verification matrix.";
+      };
       meshEnable = lib.mkOption {
         type = lib.types.bool;
         default = false;
-        description = "Also report the backup mesh's restore-verification rotation records (code#13463): every leg x store pair under ~/backups/mesh/restore-verification must have a successful record no older than a quarter. Off until the rotation runners exist; enabling it before then fails naming every unverified pair, which is the intended reading.";
+        description = "Also report the backup mesh's quarterly restore-verification matrix (code#13463): every leg x store pair under ~/backups/mesh/restore-verification must have a successful record no older than a quarter. The daily class-B run/failure check is controlled separately by meshClassBEnable.";
       };
       meshLegs = lib.mkOption {
         type = lib.types.addCheck (lib.types.listOf (

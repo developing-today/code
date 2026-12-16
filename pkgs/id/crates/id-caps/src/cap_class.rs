@@ -472,6 +472,7 @@ mod tests {
             ("speech.transcribe", CLASS_DEVICE_MICROPHONE),
             ("speech.capture", CLASS_DEVICE_MICROPHONE_CAPTURE),
             ("speech.synthesize", CLASS_DEVICE_SPEAKER),
+            ("AudioOut", CLASS_DEVICE_SPEAKER),
             ("client.file.read", CLASS_FS_READ_SELECTED),
             ("client.notify", CLASS_DEVICE_NOTIFY),
             // Multi-platform, layout introspection & composition assignments (table version 3).
@@ -487,6 +488,8 @@ mod tests {
             ("layout.inspect.pages", CLASS_LAYOUT_PAGES),
             ("layout.inspect.background", CLASS_LAYOUT_BACKGROUND),
             ("net.connect", CLASS_NET_OUT),
+            ("http.request", CLASS_NET_OUT),
+            ("ws.connect", CLASS_NET_OUT),
             ("exec.python", CLASS_EXEC_PYTHON),
             ("ipc.call", CLASS_APP_IPC),
             ("ipc.subscribe", CLASS_APP_IPC),
@@ -519,13 +522,16 @@ mod tests {
             .map(|entry| entry.name)
             .collect();
         assert_eq!(fs_sandbox, ["fs.sandbox.read", "fs.sandbox.write"]);
-        // net.out holds http.fetch and net.connect.
+        // net.out holds http.fetch, net.connect, http.request and ws.connect.
         let net_out: Vec<&str> = CATALOG_ENTRIES
             .iter()
             .filter(|entry| entry.class == CLASS_NET_OUT)
             .map(|entry| entry.name)
             .collect();
-        assert_eq!(net_out, ["http.fetch", "net.connect"]);
+        assert_eq!(
+            net_out,
+            ["http.fetch", "net.connect", "http.request", "ws.connect"]
+        );
     }
 
     #[test]
