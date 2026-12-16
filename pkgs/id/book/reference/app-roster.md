@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `a745b7135758770e5b73a098f5857637291afc7710f5a51ab659736dc769226c` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `4c48b240925f9954050b0a6df32b85602f85a97af91edc60b3bab577a01f6110` (sorted paths and manifest contents).
 
-Tracked app manifests: **171**.
+Tracked app manifests: **173**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -79,6 +79,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `go` | `program/` | roc-world, roc-web-wasm |
 | `gopher-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `graph-explorer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `hanabi` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `harbor-auction` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `harbor-hex` | `program/` | roc-world |
 | `hearts` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -104,6 +105,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `media-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `meeting-planner` | `planner.py` | none declared |
 | `mind-map` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `mini-crossword` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `moon-wheel` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `morris-mill` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `night-ferryman` | `program/` | roc-world, roc-web-wasm, roc-stdio |
