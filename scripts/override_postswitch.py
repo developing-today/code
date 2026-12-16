@@ -35,11 +35,19 @@ The probe results are described by a manifest JSON document:
                 "probe": {"kind": "version", "target": "...",
                           "expected": "..."},
                 "outcome": "pass" | "fail",
-                "observed": "..."}]}
+                "observed": "...",
+                "rectification": "absorbed" | "reapplied"}]}
 
 `observed` is the value the probe actually saw; it is required on a
 pass (a pass with no observed value is not evidence) and optional on
-a fail.
+a fail. `rectification` is optional for compatibility, but only an explicit
+`"absorbed"` value proves that the flake now expresses the fix. `"reapplied"`
+or missing provenance keeps the entry open and advances its cycle count.
+Passing `version` and `file-hash` results must match `expected` exactly,
+without normalization; contradictory passes invalidate the entire manifest
+before any ledger write. `behaviour` probes retain producer-defined pass/fail
+semantics: their observation is evidence, not a literal expected value
+comparison.
 
 Fail-closed contract: a malformed ledger (via slice 1's loader) or a
 malformed manifest raises `ProbeError` and the CLI exits 1 — no entry
@@ -142,8 +150,23 @@ def validate_manifest(manifest: object) -> dict:
         where = f"manifest results[{index}]"
         if not isinstance(result, dict):
             raise ProbeError(f"{where}: result must be a JSON object")
-        if set(result) - {"changed", "path", "probe", "outcome", "observed"}:
+        if set(result) - {
+            "changed",
+            "path",
+            "probe",
+            "outcome",
+            "observed",
+            "rectification",
+        }:
             raise ProbeError(f"{where}: result has unknown fields")
+        rectification = result.get("rectification")
+        if rectification is not None and rectification not in (
+            "absorbed",
+            "reapplied",
+        ):
+            raise ProbeError(
+                f"{where}: rectification must be 'absorbed' or 'reapplied' when present"
+            )
         key = _change_key(result, where)
         if key in seen:
             raise ProbeError(f"{where}: duplicate probe result for {key}")
@@ -161,6 +184,16 @@ def validate_manifest(manifest: object) -> dict:
             raise ProbeError(f"{where}: a passing probe must record what it observed")
         if observed is not None and not isinstance(observed, str):
             raise ProbeError(f"{where}: observed must be a string when present")
+        probe = result["probe"]
+        if (
+            outcome == "pass"
+            and probe["kind"] in ("version", "file-hash")
+            and observed != probe["expected"]
+        ):
+            raise ProbeError(
+                f"{where}: passing {probe['kind']} probe observed {observed!r} "
+                f"but expected {probe['expected']!r}"
+            )
     return manifest
 
 
@@ -206,6 +239,7 @@ def decide(records: list[dict], manifest: dict) -> dict:
             result is not None
             and result["outcome"] == "pass"
             and result["probe"] == record["probe"]
+            and result.get("rectification") == "absorbed"
         ):
             entry["decision"] = "close"
             entry["reason"] = (
@@ -220,6 +254,17 @@ def decide(records: list[dict], manifest: dict) -> dict:
         else:
             if result is None:
                 why = "no probe result was recorded for this entry in the switch"
+            elif (
+                result["outcome"] == "pass"
+                and result["probe"] == record["probe"]
+                and result.get("rectification") != "absorbed"
+            ):
+                provenance = result.get("rectification")
+                why = (
+                    "no rectification provenance was recorded"
+                    if provenance is None
+                    else "the override was reapplied rather than absorbed by the flake"
+                )
             elif result["outcome"] == "pass":
                 why = (
                     "the recorded probe differs from the ledger probe "

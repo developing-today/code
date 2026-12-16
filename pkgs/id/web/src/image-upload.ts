@@ -55,23 +55,42 @@ export function mimeToExtension(mime: string): string {
 }
 
 /**
- * The image files from a paste/drop that will actually be uploaded:
- * allowed type and within MAX_IMAGE_SIZE. Oversized files are skipped
- * with a warning. Handlers must run this BEFORE claiming the event:
- * when it returns empty, the paste/drop is not ours to claim, and
- * default handling (including any other clipboard content) must
- * still run (#1321).
+ * The image files from a paste/drop that will actually be uploaded and
+ * the allowed image files skipped for size. Handlers must run this
+ * BEFORE claiming the event: when accepted is empty, the paste/drop is
+ * not ours to claim, and default handling (including any other
+ * clipboard content) must still run (#1321).
  */
-function uploadableImages(files: FileList): File[] {
+function uploadableImages(files: FileList): { accepted: File[]; oversized: File[] } {
   const accepted: File[] = [];
+  const oversized: File[] = [];
   for (const file of Array.from(files).filter(isImageFile)) {
     if (file.size > MAX_IMAGE_SIZE) {
       console.warn(`[image-upload] File too large: ${file.name} (${file.size} bytes, max ${MAX_IMAGE_SIZE})`);
+      oversized.push(file);
       continue;
     }
     accepted.push(file);
   }
-  return accepted;
+  return { accepted, oversized };
+}
+
+const oversizedNotices = new WeakMap<EditorView, HTMLElement>();
+
+/** Show a visible, politely announced notice for size-filtered siblings. */
+function showOversizedNotice(view: EditorView, files: File[]): void {
+  let notice = oversizedNotices.get(view);
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.className = "image-upload-notice";
+    notice.setAttribute("role", "status");
+    notice.setAttribute("aria-live", "polite");
+    view.dom.insertAdjacentElement("afterend", notice);
+    oversizedNotices.set(view, notice);
+  }
+
+  const names = files.map((file) => file.name).join(", ");
+  notice.textContent = `Skipped oversized image${files.length === 1 ? "" : "s"} over the 10 MiB limit: ${names}.`;
 }
 
 /** Generate a filename for a pasted image (no original name). */
@@ -177,6 +196,8 @@ export function createImageUploadPlugin(schema: Schema): Plugin | null {
       return {
         destroy() {
           lifetime.active = false;
+          oversizedNotices.get(view)?.remove();
+          oversizedNotices.delete(view);
         },
       };
     },
@@ -218,8 +239,10 @@ export function createImageUploadPlugin(schema: Schema): Plugin | null {
         const files = event.clipboardData?.files;
         if (!files || files.length === 0) return false;
 
-        const accepted = uploadableImages(files);
+        const { accepted, oversized } = uploadableImages(files);
         if (accepted.length === 0) return false;
+
+        if (oversized.length > 0) showOversizedNotice(view, oversized);
 
         event.preventDefault();
 
@@ -232,8 +255,10 @@ export function createImageUploadPlugin(schema: Schema): Plugin | null {
         const files = event.dataTransfer?.files;
         if (!files || files.length === 0) return false;
 
-        const accepted = uploadableImages(files);
+        const { accepted, oversized } = uploadableImages(files);
         if (accepted.length === 0) return false;
+
+        if (oversized.length > 0) showOversizedNotice(view, oversized);
 
         event.preventDefault();
 

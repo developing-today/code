@@ -65,7 +65,7 @@ REQUIRED_TEXT_FIELDS = (
 PR_RE = re.compile(r"(?:pull/|#)(\d+)")
 SHA_RE = re.compile(r"\b[0-9a-f]{40}\b")
 MARKDOWN_HEADING_RE = re.compile(
-    r"^## (?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)"
+    r"^## (?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z)"
     r" — (?P<kind>change|no-change) — (?P<summary>.*)$"
 )
 MARKDOWN_FIELD_RE = re.compile(
@@ -165,8 +165,8 @@ def _event_defects(line_no, event):
                 "object (quota snapshot before the change)",
             }
         )
-    refs = extract_refs(event.get("change"))
-    if event.get("match_requires_ref", True) and not refs:
+    prs, shas = extract_refs(event.get("change"))
+    if event.get("match_requires_ref", True) and not (prs or shas):
         defects.append(
             {
                 "line": line_no,
@@ -231,7 +231,9 @@ def _markdown_events(lines):
                 match.group(0) for match in ref_pattern.finditer(reference_text)
             ]
             change = "; ".join(references) if references else "none"
-            match_requires_ref = bool(references)
+            # A config-change entry without a reference is still a change
+            # event and must fail validation; only no-change entries skip it.
+            match_requires_ref = True
         rationale = fields.get("Rationale", fields.get("Balance judgment", "")).strip()
         expected = fields.get("Expected effect", "").strip()
         review_by = fields.get("Review-by", "").strip()
@@ -401,11 +403,48 @@ def check(ledger_path, changes_path):
 
     by_pr = {}
     by_sha = {}
+    malformed_changes = []
+    malformed_change_indices = set()
     for idx, entry in enumerate(changes):
-        if entry.get("pr") is not None:
-            by_pr.setdefault(entry["pr"], idx)
-        if entry.get("sha"):
-            by_sha.setdefault(entry["sha"], idx)
+        if not isinstance(entry, dict):
+            malformed_change_indices.add(idx)
+            malformed_changes.append(
+                {
+                    "entry": idx + 1,
+                    "kind": "malformed_change",
+                    "detail": "changes entry must be an object",
+                }
+            )
+            continue
+        pr = entry.get("pr")
+        if pr is not None:
+            if isinstance(pr, int) and not isinstance(pr, bool):
+                by_pr.setdefault(pr, idx)
+            else:
+                malformed_change_indices.add(idx)
+                malformed_changes.append(
+                    {
+                        "entry": idx + 1,
+                        "kind": "malformed_change",
+                        "field": "pr",
+                        "detail": "change PR reference must be an integer or null",
+                    }
+                )
+        sha = entry.get("sha")
+        if sha is not None:
+            if isinstance(sha, str):
+                if sha:
+                    by_sha.setdefault(sha, idx)
+            else:
+                malformed_change_indices.add(idx)
+                malformed_changes.append(
+                    {
+                        "entry": idx + 1,
+                        "kind": "malformed_change",
+                        "field": "sha",
+                        "detail": "change SHA reference must be a string or null",
+                    }
+                )
 
     report = {
         "config": config,
@@ -415,7 +454,7 @@ def check(ledger_path, changes_path):
         "matched": 0,
         "matches": [],
         "unmatched": [],
-        "defects": [],
+        "defects": malformed_changes,
         "outside_window_events": [],
     }
 
@@ -424,7 +463,11 @@ def check(ledger_path, changes_path):
             ledger_text = fh.read()
     except FileNotFoundError:
         report["ledger"]["missing"] = True
-        report["unmatched"] = list(changes)
+        report["unmatched"] = [
+            change
+            for index, change in enumerate(changes)
+            if isinstance(change, dict) and index not in malformed_change_indices
+        ]
         report["exit_code"] = 1 if changes else 0
         return report
 
@@ -498,7 +541,13 @@ def check(ledger_path, changes_path):
         {"change": changes[index], "ledger_events": matches_by_change[index]}
         for index in sorted(matches_by_change)
     ]
-    report["unmatched"] = [c for i, c in enumerate(changes) if i not in matched_keys]
+    report["unmatched"] = [
+        c
+        for i, c in enumerate(changes)
+        if isinstance(c, dict)
+        and i not in matched_keys
+        and i not in malformed_change_indices
+    ]
     report["exit_code"] = (
         0 if (not report["unmatched"] and not report["defects"]) else 1
     )
