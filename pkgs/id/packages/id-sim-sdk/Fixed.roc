@@ -44,6 +44,36 @@ Fixed := { raw : I32 }.{
         }
     }
 
+    ## Square root rounded down to the nearest representable Q16.16 value.
+    ## The nonnegative I32 raw input times scale is below 2^47. The trial
+    ## interval uses an exclusive 2^24 upper bound; its squares fit in I64.
+    sqrt : Fixed -> Try(Fixed, [NegativeInput, Overflow])
+    sqrt = |value| {
+        if value.raw < 0 {
+            Err(NegativeInput)
+        } else {
+            root = floor_root(wide(value) * scale, 0, 16777216)
+            match checked(root) {
+                Ok(result) => Ok(result)
+                Err(Overflow) => Err(Overflow)
+            }
+        }
+    }
+
+    floor_root : I64, I64, I64 -> I64
+    floor_root = |target, lower, upper| {
+        if upper - lower <= 1 {
+            lower
+        } else {
+            middle = lower + I64.div_trunc_by(upper - lower, 2)
+            if middle * middle <= target {
+                floor_root(target, middle, upper)
+            } else {
+                floor_root(target, lower, middle)
+            }
+        }
+    }
+
     wide : Fixed -> I64
     wide = |value| I32.to_i64(value.raw)
 
