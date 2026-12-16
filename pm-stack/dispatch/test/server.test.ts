@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { createSign, generateKeyPairSync } from "node:crypto";
 import { OpenCodeClient } from "../src/opencode.ts";
+import { QueueError } from "../src/queue.ts";
 
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = publicKey.export({ format: "jwk" }) as unknown as Record<string, unknown>;
@@ -410,6 +411,22 @@ describe("launch-path request logging (#6992)", () => {
       expect(line).toContain("enqueue=");
       expect(line).toContain("task=42");
       expect(line).toContain("session=ses_abc");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("LaunchLog reports the broker HTTP status separately from the dispatch status", () => {
+    const spy = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const log = new LaunchLog();
+      log.leg("enqueue");
+      log.fail(new QueueError('queue broker /enqueue failed (HTTP 404): {"error":"not found"}', 404, false, 404));
+      log.done("POST", "/v1/sessions", 502);
+      const line = String(spy.mock.calls[0]?.[0] ?? "");
+      expect(line).toContain("status=502");
+      expect(line).toContain("upstream_status=404");
+      expect(line).toContain('error="queue broker /enqueue failed (HTTP 404): {"error":"not found"}"');
     } finally {
       spy.mockRestore();
     }
