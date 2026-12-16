@@ -229,6 +229,17 @@ pub enum PortError {
         /// What the operation requested.
         requested: u64,
     },
+    /// The adapter cannot enforce the write policy registered for
+    /// the namespace a write targets (IDEA-0009, #22060). Returned
+    /// *before* any side effect: a process must not accept a write
+    /// through a local adapter that cannot enforce the policy the
+    /// record registers.
+    UnenforceableWritePolicy {
+        /// The registered write policy the adapter cannot enforce.
+        policy: String,
+        /// The port kind that refused the write.
+        port: PortKind,
+    },
     /// The operation's protocol version does not match the port's
     /// contract version. Downgrades that would drop a required
     /// capability are refused here, never silently accepted.
@@ -263,6 +274,12 @@ impl fmt::Display for PortError {
                 write!(
                     f,
                     "limit {limit} exceeded: declared {declared}, requested {requested}"
+                )
+            }
+            Self::UnenforceableWritePolicy { policy, port } => {
+                write!(
+                    f,
+                    "port {port:?} cannot enforce registered write policy {policy}"
                 )
             }
             Self::VersionMismatch {
