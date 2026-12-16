@@ -777,9 +777,10 @@ expect {
 # movement, gate scoring and chaser damage while softening only the posts.
 ## The app's replay action is not a host capability. Accept the old tag
 ## only when no explicit new action is present.
-start_action = |event| {
-    action = string_field(event, "action")
-    action == "pacifism.start" or (action == "" and string_field(event, "cap") == "pacifism.start")
+start_action = |event| match RocJson.get(event, "action") {
+    Ok(RocJson.String(action)) => action == "pacifism.start"
+    Ok(_) => Bool.False
+    Err(_) => string_field(event, "cap") == "pacifism.start"
 }
 
 expect {
@@ -796,6 +797,8 @@ expect {
     and restore(snapshot(scored)) == scored
     and update(scored, 1, "restart") == safe
     and update(p_gate, 1, rule) == safe
+    and update(base, 1, "{\"action\":null,\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
+    and update(base, 1, "{\"action\":\"\",\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
     and update(base, 0, rule) == base
     and update(base, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == safe
     and update(base, 1, "{\"action\":\"unknown\",\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
