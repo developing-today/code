@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [One fleet surface for OpenCode, OpenChamber, ID and mcpx — consolidated decision record (#10389)](2026-12-16T15-40-00Z_decision_one-fleet-surface/2026-12-16T15-40-00Z_decision_one-fleet-surface.md) — cross-pass rules and live ownership map; records the decision without claiming the open pass-4, pass-6 or supplement work complete.
 - [Cargo tree duplicate-version gate in workspace CI (#25036)](20261213144957_guidelines_cargo-tree-duplicate-version-gate/README.md) — baseline-ratchet gate over `cargo tree -d -e normal,build`: pkgs/id baseline at main 668e3980 is 1166 packages / 114 duplicated names (17 cross-major); CI fails only on new duplicates vs the committed baseline.
 - [PostgreSQL RLS multi-tenant audit](20261213070222_audit_postgresql-rls-multi-tenant/README.md) — #24669 audit: 66 tables, FORCE on none, zero policies, service_role-only access; gaps #24834/#24835/#24838.
 - [Weak<T> / Arc::make_mut retention audit (#24828)](20261213131000_audit_weak-arc-make-mut-retention/README.md) — the only long-lived Weak registry (id-worlds session metrics) sweeps dead entries on register and snapshot and is capped at 1024; remaining Weak uses are task-scoped; make_mut is test-only; no fix owed.
@@ -25,6 +26,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [Talk commitment representation and persistence primitive (#25672)](2026-12-14T13-04-50Z_reference_talk_commitment_slice/2026-12-14T13-04-50Z_reference_talk_commitment_slice.md) — versioned salted commitments with legacy verification and a separate body-material row seam; event admission and summary snapshot integration remain open; lane code-g.
 - [World-blob R2 binding resolver — first slice of #9935](2026-12-13T22-35-45Z_feature_world_blob_r2_binding/2026-12-13T22-35-45Z_feature_world_blob_r2_binding.md) — initial fail-closed binding selector from the immutable world jurisdiction; route wiring and world-scoped authorization remain open; lane oc-code-04.
 - [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 
