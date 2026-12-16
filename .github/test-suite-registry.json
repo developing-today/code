@@ -620,6 +620,7 @@
         "pkgs/id/packages/id-runtime/**",
         "pkgs/id/packages/id-scene/**",
         "pkgs/id/packages/id-sync/**",
+        "pkgs/id/apps/yarn-yardage-scaler/**",
         "pkgs/id/packages/id-app-kit/**",
         "pkgs/id/packages/id-live/**",
         "pkgs/id/examples/roc-kit-live/**",

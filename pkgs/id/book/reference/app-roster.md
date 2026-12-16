@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `f71c21b31a08fb3a48656676e39d8b4628a74f3e4db113f585c91f580a1e12fd` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `7132d1115d99ed9f563e28ef5e521ba420ffff59ba82916a781cce7ea6ea067d` (sorted paths and manifest contents).
 
-Tracked app manifests: **157**.
+Tracked app manifests: **158**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -165,3 +165,4 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `volt-vault` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `word-search` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `yacht` | `program/` | roc-world, roc-web-wasm |
+| `yarn-yardage-scaler` | `program/` | roc-world, roc-web-wasm, roc-stdio |
