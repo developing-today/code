@@ -21,8 +21,8 @@ all = BitBoard.from_mask(18446744073709551615.U64)
 
 ## Every corner-to-target distance is independently the sum of its axes.
 expect {
-    targets = List.map_with_index(List.repeat(0.U8, 64), |_, idx| idx)
-    List.all(targets, |idx| distance(bits([0]), bits([idx]), all, idx / 8 + idx % 8))
+    cells = List.map_with_index(List.repeat(0.U8, 64), |_, idx| idx)
+    List.all(cells, |idx| distance(bits([0]), bits([idx]), all, idx / 8 + idx % 8))
 }
 
 expect {
