@@ -121,14 +121,11 @@ impl PrepareHook for StepPrepare {
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.ran.lock().unwrap().push(self.id.as_str().to_owned());
         if self.veto {
-            PrepareDecision::Reject {
+            PrepareDecision::Veto {
                 reason: "vetoed at step 2".to_owned(),
             }
         } else {
-            PrepareDecision::Proceed {
-                annotations: Vec::new(),
-                follow_ups: Vec::new(),
-            }
+            PrepareDecision::Proceed
         }
     }
 }
@@ -165,7 +162,7 @@ fn prepare_veto_short_circuits_downstream_hooks_and_commit() {
     let body_bytes: &[u8] = b"committed-body-1";
     let ev_env = signed_event(41, 0, None, Some(body_bytes));
     let env = carrier("alice", &alice, &ev_env);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let err = admission.admit_with_body(&mut store, op("op-veto-sc"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap_err();
     assert_eq!(err.stage(), "prepare");
