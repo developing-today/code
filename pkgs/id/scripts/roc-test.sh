@@ -63,6 +63,8 @@ echo "=== RSS/Atom feed reader: portable parser consumer (#26127) ==="
 roc test packages/id-feed-reader/tests/package.roc
 echo "=== SemVer: portable precedence consumer (#26055) ==="
 roc test packages/id-semver/tests/package.roc
+echo "=== SemVer calculator: range and saved-query workflow (#26055) ==="
+roc test apps/semver-range/core/main.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
