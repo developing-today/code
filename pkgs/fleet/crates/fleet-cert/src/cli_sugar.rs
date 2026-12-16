@@ -863,20 +863,16 @@ fn upload_escrow_to_drive_with(
 fn publish_now_flow(bundle_dir: &Path, hosts: &[String]) -> Result<(String, Value, bool)> {
     let cfg = crate::publish_live::LiveConfig::from_env();
     let mut text = String::new();
-    let r2 = crate::publish_live::publish_r2(bundle_dir, &cfg)?;
-    text.push_str(&format!(
-        "Publish live apply [r2]: {} uploaded, {} unchanged ({})\n",
-        r2.uploaded.len(),
-        r2.unchanged.len(),
-        r2.detail
-    ));
-    let git = crate::publish_live::publish_git(bundle_dir, &cfg)?;
-    text.push_str(&format!(
-        "Publish live apply [git]: {} uploaded, {} unchanged ({})\n",
-        git.uploaded.len(),
-        git.unchanged.len(),
-        git.detail
-    ));
+    let apply = crate::publish_live::publish_both(bundle_dir, &cfg)?;
+    for report in &apply {
+        text.push_str(&format!(
+            "Publish live apply [{}]: {} uploaded, {} unchanged ({})\n",
+            report.target,
+            report.uploaded.len(),
+            report.unchanged.len(),
+            report.detail
+        ));
+    }
     let report = crate::publish_live::verify_live(bundle_dir, hosts)?;
     text.push_str(&format!(
         "Publish live verify: {} against {}\n",
@@ -900,7 +896,7 @@ fn publish_now_flow(bundle_dir: &Path, hosts: &[String]) -> Result<(String, Valu
         }
     ));
     let value = json!({
-        "apply": [r2, git],
+        "apply": apply,
         "verify": report,
     });
     Ok((text, value, report.valid))
