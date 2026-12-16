@@ -4757,6 +4757,11 @@
       },
       "scout": {
         "name": "Scout - routine work: cheapest, fastest, smart enough",
+        // D1 effort tiers (code#20066, D1-S4): medium is this pool's
+        // target list itself; low/high are inherited-medium overlays
+        // (composite pool — the runtime supports inherited tiers only
+        // here), so each seat keeps its own rung at every tier.
+        "effort": { "default": "medium", "tiers": { "low": {}, "high": {} } },
         // #18542: OpenCode 2 ignores agent-level temperature/maxTokens;
         // sampling lives on model variants, selected per agent with the
         // agent "variant" field. "classifier" mirrors the classifier
@@ -5184,6 +5189,11 @@
       // Composition (route-pool decision #14432, 2026-11-26): beam-plan, workhorse-ordered, workhorse-weighted, workhorse-last-resort, specialist.
       "workhorse": {
         "name": "Workhorse - standard work: ordered stages with a weighted relief pool, last-resort stage if all else is down",
+        // D1 effort tiers (code#20066, D1-S4): medium is this pool's
+        // target list itself; low/high are inherited-medium overlays
+        // (composite pool — the runtime supports inherited tiers only
+        // here), so each seat keeps its own rung at every tier.
+        "effort": { "default": "medium", "tiers": { "low": {}, "high": {} } },
         // #18542: OpenCode 2 model variants carrying the V1 agent
         // sampling values (see the scout route): classifier-complex
         // (temperature 0, maxTokens 512) and coder (temperature 0.2).
@@ -5488,6 +5498,11 @@
       // Composition (2026-11-16): fable-plan#low head, then haiku-plan#high, argon-plan#high, spark-plan#medium, sol-plan#medium.
       "specialist": {
         "name": "Specialist - hard work: quality first, strongest head seat, ordered fallbacks across providers",
+        // D1 effort tiers (code#20066, D1-S4): medium is this pool's
+        // target list itself; low/high are inherited-medium overlays
+        // (composite pool — the runtime supports inherited tiers only
+        // here), so each seat keeps its own rung at every tier.
+        "effort": { "default": "medium", "tiers": { "low": {}, "high": {} } },
         // #18542: OpenCode 2 model variant carrying the reasoner agent's
         // V1 sampling value (temperature 0). See the scout route.
         "variants": {
@@ -5610,6 +5625,11 @@
       // Composition (route-pool decision #14432, 2026-11-26): DeepSeek Flash #high, Gemini Hydrogen #high, Haiku #high, then the two-door workhorse-last-resort pair and specialist sink; the quality floor is Haiku #high.
       "speed": {
         "name": "Speed - fastest seats above the quality floor, for latency-bound work",
+        // D1 effort tiers (code#20066, D1-S4): medium is this pool's
+        // target list itself; low/high are inherited-medium overlays
+        // (composite pool — the runtime supports inherited tiers only
+        // here), so each seat keeps its own rung at every tier.
+        "effort": { "default": "medium", "tiers": { "low": {}, "high": {} } },
         // Class fallback (Drew 2026-11-13): on exhaustion this class
         // escalates to the route(s) appended at the END of its targets.
         // Per-call visited-set semantics: the route expander prunes

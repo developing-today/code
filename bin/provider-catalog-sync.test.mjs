@@ -101,6 +101,33 @@ test('runSync preserves the valid proxy snapshot report', async () => {
   assert.equal(entry.vanishings_basis, 'live');
 });
 
+test('runSync enumerates the configured proxy base URL and nondefault port', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-catalog-sync-proxy-url-'));
+  const configPath = path.join(dir, 'config.jsonc');
+  fs.writeFileSync(configPath, JSON.stringify({
+    provider: {
+      'fixture-proxy': {
+        options: { baseURL: 'http://127.0.0.1:18801/v1' },
+        models: { 'model-a': {} },
+      },
+    },
+  }));
+  const previousFetch = globalThis.fetch;
+  let requestedUrl;
+  globalThis.fetch = async (url) => {
+    requestedUrl = String(url);
+    return new Response(JSON.stringify({ data: [{ id: 'model-a' }] }), { status: 200 });
+  };
+  try {
+    const { report } = await runSync({ configPath, modelsDevSpec: null });
+    assert.equal(requestedUrl, 'http://127.0.0.1:18801/v1/models');
+    assert.equal(report.providers['fixture-proxy'].live_count, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('parseJsonc strips comments and trailing commas', () => {
   const cfg = parseJsonc(FIXTURE);
   assert.deepEqual(Object.keys(cfg.provider), ['proxy-a', 'name-only-b']);
@@ -207,6 +234,23 @@ test('makeEntry: variant block clones the nearest sibling and prefers models.dev
   assert.equal(e.name, 'GPT 1 Terra (codex)');
   assert.deepEqual(e.limit, { context: 2000, output: 200 });
   assert.deepEqual(e.variants, { low: { options: { reasoning_effort: 'low' } } });
+});
+
+test('makeEntry: effort-expanded IDs do not inherit the base model variant ladder', () => {
+  const siblings = {
+    'gpt-6.1-terra': {
+      name: 'GPT-6.1 Terra (codex)',
+      limit: { context: 1000, output: 100 },
+      variants: { low: { options: { reasoning_effort: 'low' } } },
+    },
+  };
+  const e = makeEntry('openai-plan', 'gpt-6.1-terra-low', siblings, null);
+  assert.deepEqual(e, {
+    name: 'GPT 6.1 Terra Low (codex)',
+    limit: { context: 1000, output: 100 },
+  });
+  assert.notStrictEqual(e.limit, siblings['gpt-6.1-terra'].limit);
+  assert.equal(e.variants, undefined);
 });
 
 test('makeEntry: a sibling with variants:null is not a clone source - name-only entry, no throw (#6907)', () => {
@@ -419,6 +463,45 @@ test('CLI control: dry run exits 3 without writing; --apply exits 0 and writes',
   const applied = runCli([...base, '--apply']);
   assert.equal(applied.status, 0, `apply: ${applied.stdout} ${applied.stderr}`);
   assert.ok(fs.readFileSync(configPath, 'utf8').includes('acme-2'));
+});
+
+test('--apply --open-pr refuses pre-staged unrelated files before writing or committing', () => {
+  const fixture = controlFixture();
+  const repo = path.dirname(fixture.configPath);
+  const configPath = path.join(repo, '.opencode', 'opencode.jsonc');
+  fs.mkdirSync(path.dirname(configPath));
+  fs.renameSync(fixture.configPath, configPath);
+  const { configText, sourceDir, modelsDev } = fixture;
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, `${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  git('init', '-b', 'main');
+  git('config', 'user.name', 'catalog-sync-test');
+  git('config', 'user.email', 'catalog-sync-test@example.invalid');
+  git('add', '.opencode/opencode.jsonc');
+  git('commit', '-m', 'initial catalog');
+  const headBefore = git('rev-parse', 'HEAD');
+  const unrelated = path.join(repo, 'private-staged.txt');
+  fs.writeFileSync(unrelated, 'must not enter catalog PR\n');
+  git('add', 'private-staged.txt');
+  const stagedBefore = git('diff', '--cached', '--name-only');
+
+  const result = runCli([
+    '--config', configPath,
+    '--models-dev', modelsDev,
+    '--source-dir', sourceDir,
+    '--repo', repo,
+    '--apply',
+    '--open-pr',
+  ]);
+
+  assert.notEqual(result.status, 0, `${result.stdout} ${result.stderr}`);
+  assert.equal(fs.readFileSync(configPath, 'utf8'), configText);
+  assert.equal(git('rev-parse', 'HEAD'), headBefore);
+  assert.equal(git('diff', '--cached', '--name-only'), stagedBefore);
+  assert.match(result.stderr, /staged/i);
 });
 
 // ---------------------------------------------------------------------------

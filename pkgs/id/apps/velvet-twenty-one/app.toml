@@ -1,0 +1,21 @@
+[app]
+id = "velvet-twenty-one"
+name = "Velvet Twenty-One"
+version = "0.1.0"
+description = "Five hands of blackjack with soft aces, naturals and a double-down option."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/velvet-twenty-one"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/velvet-twenty-one-web.wasm"
+purity = "pure"
+permissions = []
