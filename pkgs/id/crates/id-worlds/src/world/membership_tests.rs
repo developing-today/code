@@ -272,5 +272,5 @@ fn membership_entries_need_the_membership_journal_version() {
             JOURNAL_VERSION_MEMBERSHIP
         );
     }
-    assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+    assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
 }
