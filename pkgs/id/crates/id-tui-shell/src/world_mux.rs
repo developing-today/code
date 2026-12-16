@@ -68,7 +68,8 @@ const DEFAULT_WASM_SEED: u64 = 7;
 /// At narrow widths, keep one catalogue row above the workspace if both can be
 /// legible. Very short panes retain the full workspace.
 fn explorer_regions(inner: Rect, open: bool) -> (Option<Rect>, Rect) {
-    if !open || inner.width < 3 {
+    // Two borders plus the six-cell selection/purity prefix and one name cell.
+    if !open || inner.width < 9 {
         return (None, inner);
     }
     if inner.width >= MIN_SIDEBAR_WORKSPACE_WIDTH {
@@ -2248,8 +2249,12 @@ mod tests {
         ));
         let short = Rect::new(4, 5, 35, 6);
         assert_eq!(explorer_regions(short, true), (None, short));
-        let sliver = Rect::new(4, 5, 2, 8);
+        let sliver = Rect::new(4, 5, 8, 8);
         assert_eq!(explorer_regions(sliver, true), (None, sliver));
+        let first_legible = Rect::new(4, 5, 9, 7);
+        assert_eq!(explorer_regions(first_legible, true), (
+            Some(Rect::new(4, 5, 9, 3)), Rect::new(4, 8, 9, 4),
+        ));
     }
 
     #[tokio::test]
