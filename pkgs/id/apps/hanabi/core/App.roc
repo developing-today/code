@@ -782,7 +782,9 @@ expect {
     List.len(m.hands) == 4 and List.all(m.hands, |h| List.len(h) == 4) and List.len(m.deck) == 34 and m.last_msg == "SEATS 4"
 }
 expect run(start, ["seats 6"]).last_msg == "ERROR: seats_must_be_2_to_5"
-expect run(start, ["discard 1", "seats 3"]).last_msg == "ERROR: clue_tokens_full"
+expect run(start, ["discard 1"]).last_msg == "ERROR: clue_tokens_full"
+# A refused move starts nothing, so the seats can still change.
+expect run(start, ["discard 1", "seats 3"]).last_msg == "SEATS 3"
 expect run(start, ["hint p2 ${U64.to_str(card_number(card_in(start, 1, 0)))}", "seats 3"]).last_msg == "ERROR: seats_fixed_once_play_starts"
 expect run(start, ["as p3"]).last_msg == "ERROR: invalid_viewer"
 
