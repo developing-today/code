@@ -11,7 +11,7 @@ The fixtures reproduce the production read shape the issue measured
     100ms per page                       -> ~14s sequential
   - active-id set: 1s
   - broker /list: 3s per read x 8 reads  -> ~24s sequential
-  - ledger SELECT (stub turso-exec): 5s
+  - lane-ledger SELECT (stub D1 gateway Hrana response): 5s
 
 Sequential total ~44s; a poll that overlaps the independent reads
 lands near max(session list, broker) + ledger ~19s. Delays are
@@ -89,6 +89,34 @@ class FixtureHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/db/fleet-queue/v2/pipeline":
+            time.sleep(LEDGER_DELAY_S)
+            self._json(
+                {
+                    "results": [
+                        {
+                            "type": "ok",
+                            "response": {
+                                "result": {
+                                    "cols": [
+                                        {"name": name}
+                                        for name in (
+                                            "task_id",
+                                            "session_id",
+                                            "assigned_lane",
+                                            "executed_lane",
+                                            "updated_at",
+                                        )
+                                    ],
+                                    "rows": [],
+                                }
+                            },
+                        },
+                        {"type": "ok", "response": {}},
+                    ]
+                }
+            )
+            return
         if parsed.path != "/list":
             self.send_response(404)
             self.end_headers()
@@ -132,13 +160,6 @@ def main():
             auth = home / ".local" / "state" / "opencode" / "service-prod.json"
             auth.parent.mkdir(parents=True)
             auth.write_text(json.dumps({"password": "bench"}))
-            tools = home / "tools"
-            tools.mkdir()
-            (tools / "turso-exec.py").write_text(
-                "import time\n"
-                f"time.sleep({LEDGER_DELAY_S})\n"
-                'print("[0] ok affected=0 rowid=None rows=[]")\n'
-            )
             token = home / "token"
             token.write_text("bench-token\n")
             env = dict(
@@ -148,6 +169,8 @@ def main():
                 OPENCODE_AUTH_FILE=str(auth),
                 REPO_QUEUE_BROKER_URL=f"http://127.0.0.1:{port}",
                 REPO_QUEUE_TOKEN_FILE=str(token),
+                FLEET_QUEUE_D1_TOKEN="bench-token",
+                FLEET_QUEUE_D1_URL=f"http://127.0.0.1:{port}/db/fleet-queue",
             )
             times = []
             for i in range(RUNS):

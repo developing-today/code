@@ -10,7 +10,9 @@
 #
 # See: https://rust-lang.github.io/rust-clippy/master/index.html
 
-# Use the Rust edition from Cargo.toml
+# MSRV alignment (audit #25105): this msrv must equal the
+# rust-version in pkgs/id/Cargo.toml and every workspace member
+# (all 1.96 at audit time); bump them together or not at all.
 msrv = "1.96"
 
 # Cognitive complexity threshold for functions
