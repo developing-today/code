@@ -119,6 +119,7 @@ run_watchdog_jobs() { # $1 jobs list
 run_watchdog_mesh() { # mesh records are independently fixture-controlled
   HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
     LAPTOP_BACKUPS_MESH_RECORDS="$MESH_RECORDS" \
+    LAPTOP_BACKUPS_MESH_CLASS_B_RECORD="$MESH_CLASS_B_RECORD" \
     PATH="$BIN:$PATH" bash "$SCRIPT" 26 mesh >"$TMP_ROOT/out.log" 2>&1
   RC=$?
 }
@@ -456,7 +457,23 @@ expect_ok fq-not-in-default-jobs
 # cover all combinations; the record format is the rotation's durable
 # evidence, not a status file synthesized by the watchdog.
 MESH_RECORDS="$TMP_ROOT/mesh"
+MESH_CLASS_B_RECORD="$MESH_RECORDS/class-b-last-run.json"
 mkdir -p "$MESH_RECORDS"
+set_class_b_result() { printf '%s\n' "$1" >"$TRIG/turso-mesh-restic-class-b.service"; }
+write_class_b_record() { # $1 result, $2 failing database or empty
+  python3 - "$1" "$2" "$(iso_ago '1 hour ago')" "$MESH_CLASS_B_RECORD" <<'PYEOF'
+import json, sys
+result, failed_db, generated_at, path = sys.argv[1:]
+outcomes = {"class-b-good-db": "ok"}
+if failed_db:
+    outcomes[failed_db] = "failed: exporter exited 7"
+record = {"date": generated_at[:10], "cohort": 3, "generated_at": generated_at,
+          "class": "B", "databases": list(outcomes), "excluded_class_a": [],
+          "ok": result == "ok", "outcomes": outcomes}
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(record, handle)
+PYEOF
+}
 write_mesh_record() { # $1 leg, $2 store, $3 result, $4 verification time
   python3 - "$1" "$2" "$3" "$(iso_ago "$4")" "$MESH_RECORDS" <<'PYEOF'
 import json, os, sys
@@ -471,8 +488,22 @@ for leg in class-a class-b replicate class-d class-e embeds; do
     write_mesh_record "$leg" "$store" ok "10 days ago"
   done
 done
+set_class_b_result success
+write_class_b_record ok ""
 run_watchdog_mesh
 expect_ok mesh-rotation-fresh
+
+# A failed due-cohort database is preserved in the daily run record and
+# must be named by the existing mesh watchdog, even before restore rotation.
+set_class_b_result exit-code
+write_class_b_record failed "missing-class-b-db"
+run_watchdog_mesh
+expect_named_failure mesh-class-b-failed-cohort 'turso-mesh-restic-class-b'
+if grep -q 'database=missing-class-b-db' "$TMP_ROOT/out.log"; then
+  echo "ok: mesh-class-b-failed-cohort: output names database=missing-class-b-db"
+else fail "mesh-class-b-failed-cohort: output does not name failed DB: $(cat "$TMP_ROOT/out.log")"; fi
+set_class_b_result success
+write_class_b_record ok ""
 
 # Deliberately stalled leg: one leg/store record is older than the
 # quarterly rotation bound and must be named rather than hidden by other

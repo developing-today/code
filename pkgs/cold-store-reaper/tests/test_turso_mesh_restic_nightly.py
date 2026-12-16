@@ -120,6 +120,8 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                         "args = parser.parse_args()\n"
                         "if args.mesh_class != 'b':\n"
                         "    raise SystemExit(3)\n"
+                        "if args.db == os.environ.get('FAIL_EXPORT_DB'):\n"
+                        "    raise SystemExit(7)\n"
                         "with open(os.environ['EXPORT_LOG'], 'a', encoding='utf-8') as log:\n"
                         "    log.write(args.db + '\\n')\n"
                         "Path(args.dump).write_text('fixture dump for ' + args.db + '\\n', encoding='utf-8')\n"
@@ -188,6 +190,22 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                 for line in self.turso_log.read_text().splitlines()
             )
         )
+
+    def test_failed_database_run_record_is_persisted_for_watchdog(self):
+        failed_db = self.due[0]
+        record_path = self.root / "watchdog" / "class-b-last-run.json"
+        self.env["FAIL_EXPORT_DB"] = failed_db
+        self.env["TURSO_MESH_RESTIC_RUN_RECORD"] = str(record_path)
+
+        result = self.run_script("--date", DAY)
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(result.stdout), record)
+        self.assertFalse(record["ok"])
+        self.assertIn(failed_db, record["outcomes"])
+        self.assertIn("failed:", record["outcomes"][failed_db])
+        self.assertTrue(all(record["outcomes"][db] == "ok" for db in self.due[1:]))
 
     def test_unknown_argument_is_rejected_before_runtime_inventory(self):
         result = self.run_script("--date", DAY, "--unrecognized")
