@@ -1,6 +1,12 @@
 //! Multi-annotation PrepareHook ordering oracle for `EventsAdmission` (P-WR-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -118,12 +124,9 @@ impl PrepareHook for MultiAnnPrepare {
         let annotations = self
             .keys
             .iter()
-            .map(|k| Annotation::new(self.ns, *k, "v").unwrap())
+            .map(|k| Annotation::new(self.ns, *k, b"v".to_vec()).unwrap())
             .collect();
-        PrepareDecision::Proceed {
-            annotations,
-            follow_ups: Vec::new(),
-        }
+        PrepareDecision::Annotate(annotations)
     }
 }
 
@@ -148,9 +151,9 @@ fn multi_annotation_prepare_hooks_preserve_hook_and_intra_hook_order() {
     let admission = EventsAdmission::new(pipeline);
     let alice = key(11);
     let body_bytes: &[u8] = b"committed-body-1";
-    let ev_env = signed_event(41, 0, None, Some(body_bytes));
+    let ev_env = signed_event(11, 0, None, Some(body_bytes));
     let env = carrier("alice", &alice, &ev_env);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let outcome = admission.admit_with_body(&mut store, op("op-multi-ann"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap();
     let EventsAdmissionOutcome::Committed { annotations, .. } = outcome else {
@@ -158,7 +161,7 @@ fn multi_annotation_prepare_hooks_preserve_hook_and_intra_hook_order() {
     };
     let pairs: Vec<(&str, &str)> = annotations
         .iter()
-        .map(|a| (a.namespace.as_str(), a.key.as_str()))
+        .map(|a| (a.namespace(), a.key()))
         .collect();
     assert_eq!(
         pairs,
