@@ -140,7 +140,7 @@ fn a_newer_adoption_replaces_a_waiting_one_it_overtakes() {
 fn waiting_adoptions_are_bounded() {
     let mut core = core();
     adopt_first(&mut core);
-    for step in 0..charter::MAX_PENDING_CHARTERS as u64 {
+    for step in 0..crate::world::core::charter::MAX_PENDING_CHARTERS as u64 {
         core.restore_charter_adopted(amended(3), 2 + step, T0 + (10 + step) * DAY_MS)
             .unwrap();
     }
