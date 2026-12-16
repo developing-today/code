@@ -13,6 +13,9 @@
 //! discovered-used (whole import closure) ⊆ world requested set
 //! ```
 //!
+//! The discovered-used set is authoritative only when its analysis is
+//! certified; an uncertified/unknown result refuses even when the set is empty.
+//!
 //! A failure is a compile-time refusal of the import — never a degraded
 //! library, a stubbed capability, or a warning. Every refusal carries
 //! the §5 diagnostic: the code `import_requirement_unmet`, one subreason
@@ -49,6 +52,9 @@ pub enum GateSubreason {
     /// The closure uses a capability no closure manifest declares
     /// (discovered-used ⊄ declared).
     DeclarationMismatch,
+    /// The discovered-used set is absent or non-authoritative because its
+    /// analysis was not certified; an empty set is not proof of no use.
+    UncertifiedUsedSet,
     /// A URL import's bytes are not yet fetched/verified against the
     /// pin, and the importing world requires checked requirements.
     UnverifiedProvenance,
@@ -64,6 +70,7 @@ impl GateSubreason {
             Self::UnknownRequirement => "unknown_requirement",
             Self::VersionMismatch => "version_mismatch",
             Self::DeclarationMismatch => "declaration_mismatch",
+            Self::UncertifiedUsedSet => "uncertified_used_set",
             Self::UnverifiedProvenance => "unverified_provenance",
         }
     }
@@ -94,7 +101,7 @@ pub struct GateFailure {
 /// The gate's decision on one resolved import.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GateOutcome {
-    /// All three §3 checks hold; the import may compile.
+    /// All §3 checks hold and the discovered-used analysis is certified.
     Accepted,
     /// Resolution itself refused (cycle, unknown manifest, pin
     /// conflict); the gate does not re-decide it.
@@ -187,6 +194,10 @@ pub struct GateInputs {
     /// (the `#5958` manifest invariant, consumed unchanged): what the
     /// code actually reaches for, as opposed to what manifests declare.
     pub discovered_used: BTreeSet<String>,
+    /// Whether the analysis proves `discovered_used` is complete. False
+    /// means the authoritative set is unknown, even if the diagnostic
+    /// partial result is empty.
+    pub discovered_used_certified: bool,
     /// The importing world's policy on declared-only imports: when
     /// true, a URL import whose bytes are not yet fetched and verified
     /// against the pin is refused as [`GateSubreason::UnverifiedProvenance`]
@@ -215,6 +226,13 @@ pub fn check_import(
     let platform = record.checked_surface.as_ref().map(|s| s.platform.clone());
     let platform_label = platform.as_deref().unwrap_or("<unspecified platform>");
     let mut failures: Vec<GateFailure> = Vec::new();
+    if !inputs.discovered_used_certified {
+        failures.push(GateFailure {
+            subreason: GateSubreason::UncertifiedUsedSet,
+            excess: Vec::new(),
+            remedy: "complete a certified analysis of the full import closure; an empty or partial used set is not evidence of no capability use".to_string(),
+        });
+    }
 
     // Partition the transitive requirements: names the catalog does not
     // carry, and pins the compiling catalog disagrees with, are their
@@ -437,6 +455,7 @@ mod tests {
             platform_surface: platform.iter().map(|s| (*s).to_string()).collect(),
             world_requested: requested.iter().map(|s| (*s).to_string()).collect(),
             discovered_used: discovered.iter().map(|s| (*s).to_string()).collect(),
+            discovered_used_certified: true,
             require_checked: false,
         }
     }
@@ -493,6 +512,42 @@ mod tests {
         let verdict = check_import(&rec, &PROVIDER_REGISTRY, &inputs(&[], &[], &[]));
         assert_eq!(verdict.outcome, GateOutcome::Accepted);
         assert!(verdict.diagnostic.is_none());
+    }
+
+    #[test]
+    fn uncertified_empty_used_set_is_refused() {
+        // Oracle: the certification policy says uncertified/unknown is not
+        // certified empty; absence of known names cannot establish safety.
+        let rec = record(Vec::new());
+        let mut gate = inputs(&[], &[], &[]);
+        gate.discovered_used_certified = false;
+        let verdict = check_import(&rec, &PROVIDER_REGISTRY, &gate);
+        assert_eq!(
+            failure(&verdict, GateSubreason::UncertifiedUsedSet).excess,
+            Vec::new()
+        );
+    }
+
+    proptest::proptest! {
+        // Oracle: certification policy §2 plus the existing subset checks.
+        // Unknown analysis never passes; certified covered sets still pass.
+        #[test]
+        fn uncertified_used_sets_always_fail_closed(mask in 0_u8..8) {
+            let names = ["records.read", "time.now", "chat.say"];
+            let used: Vec<&str> = names.iter().enumerate()
+                .filter(|(bit, _)| mask & (1 << bit) != 0)
+                .map(|(_, name)| *name)
+                .collect();
+            let rec = record(used.iter().map(|name| req(name, None)).collect());
+            let mut gate = inputs(&used, &used, &used);
+            let certified = check_import(&rec, &PROVIDER_REGISTRY, &gate);
+            proptest::prop_assert_eq!(certified.outcome, GateOutcome::Accepted);
+            gate.discovered_used_certified = false;
+            let verdict = check_import(&rec, &PROVIDER_REGISTRY, &gate);
+            proptest::prop_assert_eq!(
+                failure(&verdict, GateSubreason::UncertifiedUsedSet).excess.len(), 0
+            );
+        }
     }
 
     #[test]

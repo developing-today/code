@@ -64,6 +64,17 @@ pub fn validate_world_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether a server-authenticated caller belongs to the hub's configured
+/// partition. An unpartitioned hub keeps legacy behavior; a partitioned hub
+/// admits only an exact caller match.
+#[must_use]
+pub(crate) fn caller_partition_matches(
+    partition: Option<&str>,
+    caller_jurisdiction: Option<&str>,
+) -> bool {
+    partition.is_none_or(|partition| caller_jurisdiction == Some(partition))
+}
+
 /// A boxed future, so [`WorldOpener`] stays object-safe.
 pub type OpenFuture<'a> = Pin<Box<dyn Future<Output = Result<Option<WorldService>>> + Send + 'a>>;
 
@@ -277,12 +288,11 @@ struct HubInner {
     /// lock, never before it, so the two locks cannot deadlock.
     account_worlds: StdMutex<AccountWorldQuota>,
     /// Storage bytes charged to accounts for the per-account
-    /// storage quota (#1067, F12.10). Contract half only: the hub
-    /// owns this ledger and the explicit charge/release API below,
-    /// and a later write-path slice measures world bytes into it.
-    /// `0` max means unbounded, so an unconfigured hub behaves
-    /// exactly as before.
-    account_storage: StdMutex<AccountStorageQuota>,
+    /// storage quota (#1067, F12.10, #8546). Shared with leased
+    /// [`WorldService`] instances so apply-time update checks share the
+    /// hub's single ledger. `0` max means unbounded, so an unconfigured
+    /// hub behaves exactly as before.
+    account_storage: Arc<StdMutex<AccountStorageQuota>>,
     /// One sustained pressure controller for this host's shared capacity.
     overload: StdMutex<OverloadController>,
     /// When a guest frame last fed the controller a sample (#20616):
@@ -555,9 +565,9 @@ impl WorldHub {
                 account_worlds: StdMutex::new(AccountWorldQuota::new(
                     limits.max_worlds_per_account,
                 )),
-                account_storage: StdMutex::new(AccountStorageQuota::new(
+                account_storage: Arc::new(StdMutex::new(AccountStorageQuota::new(
                     limits.max_storage_bytes_per_account,
-                )),
+                ))),
                 overload: StdMutex::new(OverloadController::default()),
                 overload_sampled_at: StdMutex::new(None),
             }),
@@ -593,6 +603,25 @@ impl WorldHub {
     #[must_use]
     pub fn default_world(&self) -> &str {
         self.pin.as_deref().unwrap_or(&self.inner.default_world)
+    }
+
+    /// The server-configured storage partition, if this hub is partitioned.
+    /// This value comes from the opener configuration, never from a world
+    /// name, journal, or caller-supplied hint.
+    #[must_use]
+    pub fn partition(&self) -> Option<&str> {
+        self.inner
+            .opener
+            .as_ref()
+            .and_then(|opener| opener.partition())
+    }
+
+    /// Whether the authenticated caller belongs to this hub's configured
+    /// partition. Caller jurisdiction must be resolved by a trusted server
+    /// transport.
+    #[must_use]
+    pub fn admits_caller_jurisdiction(&self, caller_jurisdiction: Option<&str>) -> bool {
+        caller_partition_matches(self.partition(), caller_jurisdiction)
     }
 
     /// Whether `token` is the process-wide admin token.
@@ -843,6 +872,9 @@ impl WorldHub {
                 service
                     .world()
                     .install_portal_delivery(self.portal_delivery());
+                if self.storage_limit_per_account() > 0 {
+                    service.install_storage_quota(self.storage_quota());
+                }
                 guard.armed = false;
                 Ok(WorldLease {
                     service: service.clone(),
@@ -1099,6 +1131,11 @@ impl WorldHub {
             .account_storage
             .lock()
             .map_or(0, |storage| storage.max_bytes())
+    }
+
+    /// The hub's shared per-account storage quota ledger (#1067, #8546).
+    pub(crate) fn storage_quota(&self) -> Arc<StdMutex<AccountStorageQuota>> {
+        Arc::clone(&self.inner.account_storage)
     }
 
     /// Worlds in storage plus any open ones, sorted by name. A
