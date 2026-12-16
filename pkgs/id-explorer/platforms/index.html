@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>ID platforms</title>
+    <link rel="stylesheet" href="./platform.css" />
+    <script type="module" src="./platform.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <small id="target">Launchpad</small>
+      <h1 id="title">Opening platform…</h1>
+      <p id="instructions"></p>
+      <section id="stage" aria-label="Interactive example">
+        <canvas
+          id="canvas"
+          hidden
+          width="160"
+          height="160"
+          aria-label="WASM-4 drawing surface"
+        ></canvas>
+        <output id="screen" aria-live="polite"></output>
+        <div id="actions"></div>
+      </section>
+      <p id="error" role="alert"></p>
+      <details id="records">
+        <summary>Guest records</summary>
+        <pre></pre>
+      </details>
+      <section id="native" hidden>
+        <h2>Native launch</h2>
+        <p>
+          From a repository checkout with the desktop or terminal binary already
+          built, run
+        </p>
+        <pre></pre>
+      </section>
+      <a id="source" target="_blank" rel="noopener noreferrer" hidden
+        >View source on GitHub ↗</a
+      >
+    </main>
+  </body>
+</html>
