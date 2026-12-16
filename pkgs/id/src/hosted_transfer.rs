@@ -204,7 +204,9 @@ impl TransferPlan {
             if sha256_hex(&blob.bytes) != blob.hash {
                 return Err(TransferError::Export(ExportError::BlobHashMismatch));
             }
-            carried.insert(blob.hash.clone());
+            if !carried.insert(blob.hash.clone()) {
+                return Err(TransferError::Export(ExportError::DuplicateBlob));
+            }
         }
         for cited in &reachable {
             if !carried.contains(cited) {
@@ -647,6 +649,7 @@ impl TransferCoordinator {
             binding: export.binding.clone(),
             rebind_records: export.rebind_records.clone(),
             service_public_key: export.service_public_key.clone(),
+            state: export.state.clone(),
         };
         verify_import(&rebuilt, confirm_untrusted)?;
         for entry in &mut self.journal.plan.entries {

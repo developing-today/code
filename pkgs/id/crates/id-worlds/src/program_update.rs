@@ -25,17 +25,23 @@
 //! verified manifest, so a candidate fetched from a registry and the same
 //! bundle read from a local file get the same answer.
 //!
-//! The apply act is `WorldService::update_bundle`: it decides on the
-//! verified candidate, then installs it carrying the running program's
-//! state, which is where the migration probe runs (the world refuses the
-//! act, and keeps the running program, when the state does not carry).
-//! The per-install update history is read from the journal
-//! ([`crate::world_store::bundle_install_history`]). Still open: the
-//! apply-time quota re-check. Bundles carry no signed changelog yet, so
-//! every summary shows that none was provided. The capabilities compared are the declared
-//! `http.fetch` sources ([`http_fetch_capabilities`]).
+//! The apply act is `WorldService::update_bundle` (and
+//! `WorldService::update_bundle_as` for account-attributed sessions): it
+//! decides on the verified candidate, re-checks the account's F12.10
+//! storage quota at apply time (releasing the charge if install or state
+//! migration fails), then installs it carrying the running program's state,
+//! which is where the migration probe runs (the world refuses the act, and
+//! keeps the running program, when the state does not carry). Signed author
+//! changelogs carried on [`BundleManifest::changelog`] surface verbatim in
+//! [`UpdateSummary::changelog`], falling back to [`NO_CHANGELOG`] when
+//! absent. The per-install update history is read from the journal
+//! ([`crate::world_store::bundle_install_history`]). The capabilities
+//! compared are the declared `http.fetch` sources
+//! ([`http_fetch_capabilities`]).
 
 use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
 
 use crate::program_bundle::{
     AbiDescriptor, BundleError, BundleManifest, BundleRecord, ProgramBundle, ProgramIdentity,
@@ -77,9 +83,11 @@ pub enum UpdateRefusal {
 
 /// One way a candidate falls outside the update envelope (design D4, v2 §5
 /// step 2). Each names the envelope term it breaches.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "term", content = "detail")]
 pub enum EnvelopeBreach {
     /// The candidate targets a different guest ABI.
+    #[serde(rename = "abi_change")]
     AbiChanged {
         /// The installed ABI.
         from: AbiDescriptor,
@@ -87,11 +95,13 @@ pub enum EnvelopeBreach {
         to: AbiDescriptor,
     },
     /// The candidate requires capabilities the installed version does not.
+    #[serde(rename = "capability_widening")]
     CapabilitiesWidened {
         /// The capabilities added, in name order.
         added: BTreeSet<String>,
     },
     /// The state migration probe failed, so applying would roll back.
+    #[serde(rename = "migration_failure")]
     MigrationFailed {
         /// The probe's failure, as reported.
         reason: String,
@@ -131,7 +141,7 @@ pub struct RequiredCapabilities<'a> {
 }
 
 /// The one fixed summary an update is decided on (v2 §5 step 3).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateSummary {
     /// The installed identity.
     pub from: ProgramIdentity,
@@ -228,10 +238,16 @@ pub fn decide_update(
             reason: reason.clone(),
         });
     }
+    let changelog = candidate
+        .changelog
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or(NO_CHANGELOG)
+        .to_owned();
     let summary = UpdateSummary {
         from: installed.program.clone(),
         to: candidate.identity(),
-        changelog: NO_CHANGELOG.to_owned(),
+        changelog,
         policy: installed.policy,
         breaches,
     };
@@ -323,6 +339,10 @@ pub enum BundleUpdateError {
     /// candidate. The summary names the `migration_failure` breach.
     #[error("update_rolled_back: the running state did not carry into the update")]
     RolledBack(UpdateSummary),
+    /// `update_quota_exceeded`: applying the update would exceed the
+    /// account's F12.10 storage quota (#1067, #8546). Nothing changed.
+    #[error("update_quota_exceeded (storage): {0}")]
+    QuotaExceeded(crate::account_charge::AccountStorageRefusal),
     /// The world refused the verified candidate exactly as it would refuse
     /// the same signed install.
     #[error("the verified update was not installed: {0:?}")]
@@ -610,5 +630,101 @@ mod tests {
         let registry_decision =
             decide_update(&install, &from_registry, caps, &MigrationProbe::Passed).unwrap();
         assert_eq!(file_decision, registry_decision);
+    }
+
+    #[test]
+    fn signed_changelog_surfaces_verbatim_and_falls_back_to_no_changelog() {
+        use crate::program_bundle::export_with_changelog;
+
+        let install = installed(InstallPolicy::Tracking);
+        let notes = "Add en passant support; no state schema changes.";
+        let with_notes = export_with_changelog(
+            b"v4 payload".to_vec(),
+            ProgramSpec {
+                name: "chess",
+                version: 4,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            Some(notes),
+            &alice(),
+        )
+        .unwrap();
+        let decision = decide(
+            &install,
+            &with_notes,
+            (&none(), &none()),
+            &MigrationProbe::Passed,
+        )
+        .unwrap();
+        assert_eq!(decision.summary().changelog, notes);
+
+        let without_notes = release("chess", 4, &alice());
+        let fallback = decide(
+            &install,
+            &without_notes,
+            (&none(), &none()),
+            &MigrationProbe::Passed,
+        )
+        .unwrap();
+        assert_eq!(fallback.summary().changelog, NO_CHANGELOG);
+    }
+
+    #[test]
+    fn update_summary_and_envelope_breach_serialize_with_canonical_terms() {
+        let from = release("chess", 1, &alice()).identity();
+        let to = release("chess", 2, &alice()).identity();
+        let summary = UpdateSummary {
+            from,
+            to,
+            changelog: "Release v2 notes".to_owned(),
+            policy: InstallPolicy::Tracking,
+            breaches: vec![
+                EnvelopeBreach::AbiChanged {
+                    from: AbiDescriptor::plaza_v1(),
+                    to: AbiDescriptor {
+                        family: "plaza".to_owned(),
+                        version: 2,
+                    },
+                },
+                EnvelopeBreach::CapabilitiesWidened {
+                    added: BTreeSet::from(["http.fetch:example.com".to_owned()]),
+                },
+                EnvelopeBreach::MigrationFailed {
+                    reason: "state did not round-trip".to_owned(),
+                },
+            ],
+        };
+        let value = serde_json::to_value(&summary).unwrap();
+        assert_eq!(value["changelog"], "Release v2 notes");
+        assert_eq!(value["policy"], "tracking");
+        let breaches = value["breaches"].as_array().unwrap();
+        assert_eq!(breaches.len(), 3);
+        assert_eq!(breaches[0]["term"], "abi_change");
+        assert_eq!(breaches[1]["term"], "capability_widening");
+        assert_eq!(
+            breaches[1]["detail"]["added"],
+            serde_json::json!(["http.fetch:example.com"])
+        );
+        assert_eq!(breaches[2]["term"], "migration_failure");
+        assert_eq!(breaches[2]["detail"]["reason"], "state did not round-trip");
+
+        let round_trip: UpdateSummary = serde_json::from_value(value).unwrap();
+        assert_eq!(round_trip, summary);
+
+        let pinned_summary = UpdateSummary {
+            policy: InstallPolicy::Pinned,
+            breaches: Vec::new(),
+            ..summary
+        };
+        let pinned_json = serde_json::to_value(&pinned_summary).unwrap();
+        assert_eq!(pinned_json["policy"], "pinned");
+        assert_eq!(
+            serde_json::from_value::<UpdateSummary>(pinned_json).unwrap(),
+            pinned_summary
+        );
     }
 }
