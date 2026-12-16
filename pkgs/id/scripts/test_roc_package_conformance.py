@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from roc_package_conformance import check, generate, markdown, verdict
+from roc_package_conformance import check, generate, markdown, render_checked, verdict
 
 ROOT = Path(".")
 SOURCE = {"revision": "a" * 40, "roc": "pinned"}
@@ -43,6 +43,18 @@ class Conformance(unittest.TestCase):
         with patch("roc_package_conformance.identity", return_value=SOURCE), \
              patch("roc_package_conformance.base_rows", side_effect=lambda _: iter(deepcopy(ROWS))):
             return generate(ROOT, selected, run=run), calls
+
+    def test_render_requires_fresh_evidence_without_running_fixtures(self):
+        data, _ = self.record()
+        with patch("roc_package_conformance.identity", return_value=SOURCE), \
+             patch("roc_package_conformance.base_rows", return_value=iter(ROWS)), \
+             patch("roc_package_conformance.generate") as generate_mock:
+            self.assertIn("suite-passed (4)", render_checked(ROOT, data))
+            generate_mock.assert_not_called()
+        data["revision"] = "z" * 40
+        with patch("roc_package_conformance.identity", return_value=SOURCE):
+            with self.assertRaisesRegex(ValueError, "stale record"):
+                render_checked(ROOT, data)
 
     def verify(self, data, source=SOURCE, rows=ROWS):
         with patch("roc_package_conformance.identity", return_value=source), \
