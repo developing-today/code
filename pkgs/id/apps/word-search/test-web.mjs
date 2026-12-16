@@ -30,9 +30,14 @@ const click = cell => JSON.stringify({
   type: "pointer", event: "release", button: "primary", is_click: true,
   x: cell % 10, y: Math.floor(cell / 10),
 });
-for (const placement of initial.placements) {
+for (const [index, placement] of initial.placements.entries()) {
   const end = placement.cells.at(-1);
   game.update(1, click(placement.start));
+  if (index === 0) {
+    game.update(1, click(placement.start)); // one-cell selection is rejected and cleared
+    assert.equal(game.records().anchor, 100);
+    game.update(1, click(placement.start)); // a new selection can start immediately
+  }
   game.update(1, click(end));
   assert.ok(game.records().found.includes(placement.word), `${placement.word} should be found at its recorded path`);
   const saved = game.snapshot();

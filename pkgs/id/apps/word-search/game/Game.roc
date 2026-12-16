@@ -94,7 +94,12 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
             if model.anchor >= 100 {
                 { ..model, anchor: cell, selected: [cell], history: List.append(model.history, "anchor ${cell.to_str()}") }
             } else {
-                select_path(model, model.anchor, cell)
+                next = select_path(model, model.anchor, cell)
+                if List.len(next.found) > List.len(model.found) {
+                    next
+                } else {
+                    { ..model, anchor: 100, selected: [] }
+                }
             }
         }
     }
@@ -372,9 +377,13 @@ expect update(fixture, 0, "{\"type\":\"pointer\",\"event\":\"release\",\"button\
 expect {
     target = List.first(fixture.placements) ?? { word: "", start: 100, direction: 0, cells: [] }
     finish = List.last(target.cells) ?? 100
-    first = update(fixture, 0, "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":${(target.start % 10).to_str()},\"y\":${(target.start / 10).to_str()}}")
-    second = update(first, 0, "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":${(finish % 10).to_str()},\"y\":${(finish / 10).to_str()}}")
-    first.anchor == target.start and restore(snapshot(first)) == first and second.found == [target.word]
+    tap_start = "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":${(target.start % 10).to_str()},\"y\":${(target.start / 10).to_str()}}"
+    tap_end = "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":${(finish % 10).to_str()},\"y\":${(finish / 10).to_str()}}"
+    first = update(fixture, 0, tap_start)
+    rejected = update(first, 0, tap_start)
+    restarted = update(rejected, 0, tap_start)
+    second = update(restarted, 0, tap_end)
+    first.anchor == target.start and restore(snapshot(first)) == first and rejected.anchor == 100 and second.found == [target.word]
 }
 expect deal(1, ["", "123", "TOO-LONG-WORD", "OK"]).words == ["OK"]
 expect deal(0, []).words == [] and deal(0, []).won
