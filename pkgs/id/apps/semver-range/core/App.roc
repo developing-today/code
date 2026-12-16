@@ -86,9 +86,14 @@ load_index = |text| match text {
 }
 
 has_disallowed_control : Str -> Bool
-has_disallowed_control = |text| List.any(Str.to_utf8(text), |byte| {
-    (byte < 32 and byte != 9 and byte != 10 and byte != 13) or byte == 127
-})
+has_disallowed_control = |text| {
+    seen = List.fold(Str.to_utf8(text), { c2: Bool.False, found: Bool.False }, |state, byte| {
+        c0_or_del = (byte < 32 and byte != 9 and byte != 10 and byte != 13) or byte == 127
+        c1 = state.c2 and byte >= 128 and byte <= 159
+        { c2: byte == 194, found: state.found or c0_or_del or c1 }
+    })
+    seen.found
+}
 
 check_text : Model, Str -> Model
 check_text = |model, text| if has_disallowed_control(text) {
@@ -230,6 +235,15 @@ expect {
 expect {
     valid = update(init(0), 1, "example")
     contaminated = Str.concat("check 1.x -- 1.2.", Str.concat(Str.from_utf8_lossy([0]), "3"))
+    rejected = update(valid, 1, contaminated)
+    !rejected.ok and snapshot(rejected) == snapshot(valid)
+        and rejected.message == "Remove invisible control characters and retry."
+}
+
+expect {
+    valid = update(init(0), 1, "example")
+    c1 = Str.from_utf8_lossy([194, 133])
+    contaminated = Str.concat("check 1.x -- 1.2.", Str.concat(c1, "3"))
     rejected = update(valid, 1, contaminated)
     !rejected.ok and snapshot(rejected) == snapshot(valid)
         and rejected.message == "Remove invisible control characters and retry."
