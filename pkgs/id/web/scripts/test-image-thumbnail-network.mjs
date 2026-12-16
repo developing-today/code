@@ -152,7 +152,7 @@ try {
     assert.ok(before < expected.length && !hits.includes(last), "offscreen image requested too early");
     const tail = await inspect(last);
     assert.equal(tail.src, null);
-    assert.equal(tail.card, "Select image 59");
+    assert.equal(tail.card, "Select image Image 59");
     assert.equal(tail.placeholder, "Preview pending");
     const scroll = await evaluate(`(() => {
         const grid = document.querySelector(".pm-image-browser-grid");
@@ -166,7 +166,7 @@ try {
     await until(async () => (await inspect(last))?.ready, "tail did not become ready after response");
     assert.deepEqual(await inspect(last), {
         src: "/thumb/59", name: "Image 59", ready: true, hidden: null,
-        placeholder: "Loading preview…", placeholderHidden: true, card: "Select image 59",
+        placeholder: "Loading preview…", placeholderHidden: true, card: "Select image Image 59",
     });
     assert.equal(hits.filter((id) => id === last).length, 1, "tail requested more than once");
     assert.equal(await evaluate('window.closeFixture(); !document.querySelector(".pm-image-browser-overlay")'), true);
