@@ -446,7 +446,7 @@ pub fn validate_ws_close(args: &serde_json::Value) -> Result<u64, CapError> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use serde_json::json;
 
