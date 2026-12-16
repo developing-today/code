@@ -1,6 +1,12 @@
 //! Mixed priority and lexical tie-break OutboxHook oracle for `EventsAdmission` (P-WR-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -139,9 +145,9 @@ fn outbox_hooks_break_priority_ties_lexically_by_hook_id() {
     let admission = EventsAdmission::new(pipeline);
     let alice = key(11);
     let body_bytes: &[u8] = b"committed-body-1";
-    let ev_env = signed_event(41, 0, None, Some(body_bytes));
+    let ev_env = signed_event(11, 0, None, Some(body_bytes));
     let env = carrier("alice", &alice, &ev_env);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let outcome = admission.admit_with_body(&mut store, op("op-tie-out"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap();
     assert!(matches!(outcome, EventsAdmissionOutcome::Committed { .. }));
