@@ -17,6 +17,34 @@ The [Operating one graph across intermittent peers and hosted backstops](researc
 | [#5814](https://github.com/developing-today/code/issues/5814), adapter certification | [The partial decision](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/2026-11-08T23-22-53Z_design_id_adapter-conformance/2026-11-08T23-22-53Z_design_id_adapter-conformance.md) fixes architecture, acceptance and matrix axes. Its §7 premise that none of six sibling decisions is recorded is stale. All six sibling records below exist at the source SHA.                                                                                                                                                                            | Review newest claims and compatible parent decisions, then amend §7 with the evidence and fixtures below. The scope is a design amendment. Every unimplemented matrix cell keeps its blocked/unrun status.                                                                                                                                                                             |
 | [#10698](https://github.com/developing-today/code/issues/10698), hosted/world parity | Existing P6 requires identical journal replay, ceilings, authority, name resolution, and module addresses, plus a measured wake full-resync baseline. Depends on P1 [#10693](https://github.com/developing-today/code/issues/10693) and P2 for lifecycle verdicts.                                                                                                                                                                                                                                                                                                                    | Reuse its fixtures and dependencies for world behavior. Use the independent bridge/hosted-export fixtures for signed-object portability. Report measurements only for executed runs.                                                                                                                                                                                                   |
 
+## What exists for multi-holder blob retrieval
+
+[The original investigation](https://github.com/developing-today/code/issues/2050)
+predates the current prototype. The [holder table](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-core/src/holders.rs)
+tracks world-scoped sightings and the announcement path is for public worlds,
+not a public inventory of private blobs. The [serve-side gate](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/commands/serve.rs)
+uses a reference index. Neither a table entry nor a correct blob hash grants
+permission to receive the contents.
+
+The [range scheduler and fetch driver](https://github.com/developing-today/code/pull/20333)
+have controlled multi-holder fixtures. The two-holder test supplies known
+holders, checks that both served ranges and compares the reassembled bytes.
+The [partial-holder fixture](https://github.com/developing-today/code/pull/20344)
+separately checks re-serving an already verified range. Neither invokes the
+ordinary [get command](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/commands/get.rs):
+its remote content path still fetches over one connection.
+
+The next product-level check for [#22258](https://github.com/developing-today/code/issues/22258)
+should start from a shareable attachment link on a clean client and derive the
+authorized holder set before retrieving bytes. Separately exercise an
+unavailable initial holder, an unauthorized reader who learns no holdings,
+and an offline return with verified partial data. The signed reference, read
+policy and verified ranges are different evidence; do not approve automatic
+discovery, partial re-serving in general, or retention based only on the
+scheduler fixture. [Shared knowledge read policy](https://github.com/developing-today/code/issues/22254)
+and [partial-holder retention](https://github.com/developing-today/code/issues/2262)
+remain separate work.
+
 ## Three different things called a relay
 
 An **Iroh relay** forwards encrypted packets between endpoints and allows a direct path when reachable. The endpoint public key authenticates the connection. Application policy decides whether a peer may connect, fetch a namespace, relay a group event or modify a world. An **ID member relay** validates a chained message before forwarding. The current gate checks the signed origin, message ID, group authority and hop history, then appends the relay’s own hop. An **offline application backstop** can retain authorized data according to an explicit retention profile. A transport hop alone commits to neither application retention nor delivery. [Iroh endpoint/relay reference](https://docs.rs/iroh/latest/iroh/) · [ID relay gate](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-sync/src/relay_gate.rs) · [ID relay/proxy decision](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/2026-11-08T11-08-53Z_design_id5813_relay_proxy_protocol/2026-11-08T11-08-53Z_design_id5813_relay_proxy_protocol.md)

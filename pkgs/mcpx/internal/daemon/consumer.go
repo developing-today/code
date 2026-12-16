@@ -60,6 +60,7 @@ type ConsumerPolicy struct {
 	ModelDefault        string
 	PromptModel         string
 	RepairModel         string
+	RepairAutonomy      string
 	ModelBudget         int
 	ModelTimeout        time.Duration
 
@@ -147,6 +148,7 @@ func defaultConsumerPolicy() ConsumerPolicy {
 		PromptSampleTimeout: defaults.PromptSampleTimeout,
 		PromptMaxTokens:     defaults.PromptMaxTokens,
 		RunTimeout:          defaults.RunTimeout,
+		RepairAutonomy:      defaults.RepairAutonomy,
 	}
 }
 
@@ -175,6 +177,7 @@ func consumerPolicyFrom(set *settings.Set) ConsumerPolicy {
 	p.ModelDefault = set.String("model.default")
 	p.PromptModel = set.String("prompt.model")
 	p.RepairModel = set.String("repair.model")
+	p.RepairAutonomy = set.String("repair.autonomy")
 	p.ModelBudget = set.Int("model.budget")
 	p.ModelTimeout = set.Duration("model.timeout")
 	p.SamplingAnswerLocally = set.Bool("sampling.answerLocally")

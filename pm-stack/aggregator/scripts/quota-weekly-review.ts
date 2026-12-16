@@ -24,12 +24,16 @@
 // never edits quota config in place: its only writes are its own
 // outputs, proposal PRs (S6's mechanism), and the epic comment.
 //
+// Snapshot records come from the store PM_AGG_STORE_BACKEND selects,
+// as in the aggregator: under turso, Turso fleet-platform, and
+// --store-dir is not read (src/snapshot-store-backend.ts).
+//
 // A --route-config inside --repo-root is read as committed at
 // origin/<base>, the tree the proposal PRs branch from, never from the
 // checkout's working copy (src/route-config-source.ts, #13591).
 //
 // The store is read through SnapshotStore.readAll — read-only; this
-// script never writes to the store dir. --as-of defaults to the
+// script never writes to the store, files or Turso. --as-of defaults to the
 // store's last reading, never the wall clock, so a run over a fixed
 // store copy is reproducible.
 //
@@ -50,7 +54,7 @@ import { nodeRunner, openProposalPr, type ProposalPrDisposition } from "../src/q
 import type { ShadowPlacementRecord } from "../src/quota-shadow-placement.ts";
 import { buildWeeklyReview, renderWeeklyReview } from "../src/quota-weekly-review.ts";
 import { describeRouteConfigSource, readRouteConfig } from "../src/route-config-source.ts";
-import { SnapshotStore } from "../src/snapshots.ts";
+import { selectSnapshotStore } from "../src/snapshot-store-backend.ts";
 
 const EPIC_REPO = "developing-today/code";
 const EPIC_ISSUE = "12694";
@@ -291,9 +295,13 @@ async function main(): Promise<void> {
   const ghPath = values["--gh"] ?? "/usr/bin/gh";
   const base = values["--base"] ?? "main";
 
-  const records = await new SnapshotStore(storeDir).readAll();
+  // The store follows PM_AGG_STORE_BACKEND like the aggregator: under
+  // turso the directory is a frozen cache and Turso holds the history.
+  const snapshots = selectSnapshotStore(storeDir);
+  console.error(`quota-weekly-review: ${snapshots.describe}`);
+  const records = await snapshots.store.readAll();
   if (!records.length) {
-    console.error(`quota-weekly-review: no snapshot records in ${storeDir} — nothing to review`);
+    console.error(`quota-weekly-review: no snapshot records (${snapshots.describe}) — nothing to review`);
     process.exit(1);
   }
   const stamps = records.map((r) => Date.parse(r.ts)).filter(Number.isFinite);

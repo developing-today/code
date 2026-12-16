@@ -4,27 +4,33 @@
 
 Keep the live queue and its backup copy distinct:
 
-- **Live queue database:** `fleet-queue`. Current live source: Turso
-  `fleet-queue` (`fleet-queue-dezren39`, the broker's coordination
-  store). After CF-2: live source is D1 `fleet-queue`, once its
-  cutover is verified.
-- **Backup D1 database:** `fleet-queue-backup`. Backup target remains
-  D1 `fleet-queue-backup` after CF-2; this is a copy, not the live
-  queue plane.
+- **Live queue database:** D1 `fleet-queue`
+  (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), the queue's current
+  source of truth. The former live Turso `fleet-queue` database is
+  retained only for the rollback window; it is not the active source
+  or backup input.
+- **Backup D1 database:** D1 `fleet-queue-backup`, a separate copy,
+  never the live queue plane.
 
-Today the laptop timer exports the Turso live `fleet-queue` source to
-the D1 backup `fleet-queue-backup`, daily at 02:15 (plus up to 30 min
-randomized delay). CF-3 retargets that export to read from the live D1
-`fleet-queue` after CF-2; until then, the current Turso source stays
-in place.
+The laptop's `fleet-queue-backup-export-d1.timer` exports the live D1
+`fleet-queue` source into D1 `fleet-queue-backup` daily at 02:15 (plus
+up to 30 minutes randomized delay). The former Turso-to-D1 timer is
+retired and must remain disabled unless the queue is deliberately
+rolled back to Turso. On 2026-12-11 the D1 timer was enabled; its
+service completed successfully with 40 tables / 883,923 rows and
+read-back counts matching at 2026-12-11T08:17:13Z. The subsequent D1
+scratch restore drill passed on 2026-12-11 (39 tables / 912,498 rows
+from the prior export record). See the current export record and
+service journal for later runs; do not treat the earlier record as
+current forever.
 
 Freshness target: the D1 copy's `_fleet_queue_backup_meta` row
-(key `export`) is never more than 24 hours old. The unified
+(key `export`) should be no more than 24 hours old. The unified
 five-copy freshness readout that files an issue automatically when
 a copy misses its target is still outstanding on #8584; until it
-lands, a stale copy is spotted by the export service's own failure
-state (`systemctl --user status fleet-queue-backup-export.service`)
-and by reading the meta row:
+lands, check the active export service and timer journal
+(`systemctl --user status fleet-queue-backup-export-d1.service`) and
+read the meta row:
 
 ```sql
 SELECT value FROM _fleet_queue_backup_meta WHERE key = 'export';
@@ -36,19 +42,19 @@ From a checkout on the laptop (credentials are fetched by name at
 runtime; nothing else to configure):
 
 ```bash
-systemctl --user start fleet-queue-backup-export.service
+systemctl --user start fleet-queue-backup-export-d1.service
 ```
 
-or, without systemd, `systemd/run-export.sh`. A successful run ends
-with `read-back counts match`; anything else is a failed export and
-the previous D1 copy is left as it was (the import replaces table
-contents only as a whole verified dump — see below for what a
-partial failure means).
+or, without systemd, `systemd/run-export-d1.sh`. This is the live
+D1-to-D1 export; a successful run ends with `read-back counts match`.
+Anything else is a failed export and the previous D1 backup copy is
+left as it was (the import replaces table contents only as a whole
+verified dump — see below for what a partial failure means).
 
-Provisioning the D1 database the first time is an explicit act:
-`bin/export_to_d1.py --create` (with the three credential variables
-exported — see the module header). The scheduled wrapper never
-passes `--create`.
+Provisioning the backup D1 database the first time is an explicit act:
+`bin/export_d1_to_d1.py --create` (with the Cloudflare credentials
+exported — see the module header). The scheduled wrapper never passes
+`--create`.
 
 ## Restore: D1 copy back into a live Turso store
 
@@ -116,31 +122,31 @@ because a silently wrong coordination store double-claims work.
 
 ## CF-3: the D1 plane as the backup source (#14943)
 
-After CF-2's cutover is verified, the live queue plane is D1
-`fleet-queue` and the daily export's source changes to it. The code
-for that leg is in this directory now (`bin/export_d1_to_d1.py`,
-wrapper `systemd/run-export-d1.sh`, units
-`fleet-queue-backup-export-d1.service/.timer`); the Turso leg stays
-the scheduled one until activation, because before the cutover the
-D1 database holds shadow data, not the live queue — exporting it
-over the backup would replace a backup of the live store with a
-copy of the shadow.
+The live queue plane is D1 `fleet-queue`; the daily export reads that
+source and writes the separate D1 backup `fleet-queue-backup`. The
+code is `bin/export_d1_to_d1.py`, wrapper
+`systemd/run-export-d1.sh`, and units
+`fleet-queue-backup-export-d1.service/.timer`. The former
+Turso-to-D1 timer is retired. Do not export the stale Turso queue into
+the backup: it would replace the current backup with an older task
+snapshot and a divergent events stream.
 
-**Activation (the one remaining step, run on the laptop in the same
-pass as CF-2's verified flip):**
+The cutover is active on the laptop: the D1 timer is enabled, the
+Turso timer is disabled, and the 2026-12-11 scheduled export completed
+with read-back counts matching (40 tables / 883,923 rows, exported at
+2026-12-11T08:17:13Z). A scratch restore drill also passed on
+2026-12-11 against the prior backup record (39 tables / 912,498 rows).
+Check the latest wrapper record and meta row before relying on freshness;
+these dated counts are evidence of those runs, not a promise about later
+runs.
 
-```bash
-systemd/install-units.sh   # installs the D1 units (not enabled by the installer)
-systemctl --user disable --now fleet-queue-backup-export.timer
-systemctl --user enable --now fleet-queue-backup-export-d1.timer
-systemctl --user start fleet-queue-backup-export-d1.service   # first run by hand
-```
-
-The first run must end with `read-back counts match`; post its
-summary line on #14943. Rollback is the mirror image: disable the
-D1 timer, re-enable the Turso timer — the backup copy's format is
-identical either way (same dump builder, same meta table), so no
-data migration rides on the flip.
+Rollback is conditional on the queue itself being deliberately returned
+to the former live Turso store: disable the D1 export timer, then
+re-enable the Turso export timer only after confirming Turso is current
+and authoritative. The backup format is identical either way (same dump
+builder and meta table), so no data migration rides on the timer flip.
+Update `doc/fleet-schedule-registry.md` in the same pass as any timer
+change.
 
 **Restore drill against the D1 plane** (the CF-3 acceptance drill;
 also the disaster path if the live D1 plane is lost — restore into
