@@ -89,6 +89,10 @@ const sectionPhase = (heading: string): Phase | null => {
 /** The section a phase asked for lives in: work in progress sits under Now. */
 const homeOf = (to: Phase): Phase => (to === "doing" ? "now" : to);
 
+/** Status is the round-trip discriminator parseRoadmap uses for doing. */
+const statusFor = (phase: Phase): string =>
+  phase === "doing" ? "in-progress" : phase === "built" ? "shipped" : "planned";
+
 const SECTION_WORD: Record<Phase, string> = {
   doing: "Now",
   now: "Now",
@@ -176,6 +180,21 @@ const setCell = (row: RowAt, table: TableAt, name: string, value: string) => {
   row.values[at] = value;
 };
 
+/** Change one table cell without reformatting the rest of its row. */
+function replaceCell(line: string, table: TableAt, name: string, value: string): string {
+  const column = table.columns.indexOf(name);
+  if (column < 0) throw new OpError(400, `the roadmap table has no ${name} column`);
+  const separators = [...line.matchAll(/(?<!\\)\|/g)];
+  const left = separators[column]?.index;
+  const right = separators[column + 1]?.index;
+  if (left === undefined || right === undefined) throw new OpError(400, `the roadmap row has no ${name} cell`);
+  const start = left + 1;
+  const cell = line.slice(start, right);
+  const leading = /^\s*/.exec(cell)?.[0] ?? "";
+  const trailing = /\s*$/.exec(cell)?.[0] ?? "";
+  return `${line.slice(0, start)}${leading}${cellOut(value)}${trailing}${line.slice(right)}`;
+}
+
 /** Where a new row goes in a table: after its last row, or after the
  * header's separator when the table is still empty. */
 const insertAt = (lines: string[], table: TableAt): number => {
@@ -195,15 +214,14 @@ export function applyRoadmapChange(markdown: string, change: RoadmapChange): str
   const sections = scan(lines);
   switch (change.action) {
     case "add": {
-      const to = homeOf(change.to ?? "next");
-      const table = tableFor(sections, to);
+      const phase = change.to ?? "next";
+      const section = homeOf(phase);
+      const table = tableFor(sections, section);
       const values = table.columns.map((c) =>
         c === "title"
           ? (change.title as string)
           : c === "status"
-            ? to === "built"
-              ? "shipped"
-              : "planned"
+            ? statusFor(phase)
             : c === "intent"
               ? (change.intent ?? "")
               : c === "links"
@@ -216,10 +234,11 @@ export function applyRoadmapChange(markdown: string, change: RoadmapChange): str
       break;
     }
     case "move": {
-      const { row } = oneRow(sections, change.row as string);
-      const text = lines[row.line];
+      const phase = change.to as Phase;
+      const { row, table: sourceTable } = oneRow(sections, change.row as string);
+      const text = replaceCell(lines[row.line], sourceTable, "status", statusFor(phase));
       lines.splice(row.line, 1);
-      const table = tableFor(scan(lines), homeOf(change.to as Phase));
+      const table = tableFor(scan(lines), homeOf(phase));
       lines.splice(insertAt(lines, table), 0, text);
       break;
     }
