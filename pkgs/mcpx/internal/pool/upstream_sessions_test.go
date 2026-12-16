@@ -431,7 +431,7 @@ type reinitUpstream struct {
 	live          map[string]bool
 	issued        int
 	version       string
-	subscriptions []string
+	subscriptions []struct{ session, uri string }
 }
 
 func newReinitUpstream(t *testing.T) *reinitUpstream {
@@ -465,6 +465,9 @@ func (u *reinitUpstream) serve(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
+			Params struct {
+				URI string `json:"uri"`
+			} `json:"params"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		switch {
@@ -483,7 +486,7 @@ func (u *reinitUpstream) serve(w http.ResponseWriter, r *http.Request) {
 		case req.Method == "server/discover":
 			rpcError(w, req.ID, -32601, "method not found")
 		case req.Method == "resources/subscribe":
-			u.subscriptions = append(u.subscriptions, sid)
+			u.subscriptions = append(u.subscriptions, struct{ session, uri string }{sid, req.Params.URI})
 			rpcReply(w, req.ID, map[string]any{})
 		case !u.live[sid]:
 			w.WriteHeader(http.StatusNotFound)
@@ -516,13 +519,21 @@ func TestWatchResubscribesAfterLegacySessionRecovery(t *testing.T) {
 
 	up.mu.Lock()
 	defer up.mu.Unlock()
-	want := []string{"sess-1", "sess-1", "sess-2", "sess-2"}
-	if len(up.subscriptions) != len(want) {
-		t.Fatalf("resources/subscribe reached sessions %v, want initial and recovered subscriptions %v", up.subscriptions, want)
+	if len(up.subscriptions) != 4 {
+		t.Fatalf("resources/subscribe calls = %v, want both URIs on the initial and recovered sessions", up.subscriptions)
 	}
-	for i, sid := range want {
-		if got := up.subscriptions[i]; got != sid {
-			t.Fatalf("resources/subscribe %d reached session %q, want %q; all subscriptions: %v", i, got, sid, up.subscriptions)
+	seen := map[string]map[string]bool{}
+	for _, sub := range up.subscriptions {
+		if seen[sub.session] == nil {
+			seen[sub.session] = map[string]bool{}
+		}
+		seen[sub.session][sub.uri] = true
+	}
+	for _, session := range []string{"sess-1", "sess-2"} {
+		for _, uri := range []string{"resource://first", "resource://second"} {
+			if !seen[session][uri] {
+				t.Errorf("session %s did not receive resources/subscribe for %s; all calls: %v", session, uri, up.subscriptions)
+			}
 		}
 	}
 }
