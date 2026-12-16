@@ -33,10 +33,14 @@ if ! command -v roc >/dev/null 2>&1; then
   exit 1
 fi
 echo "roc-test: $(roc version)"
+echo "=== Calendar: external recurrence model and consumers (#26120) ==="
+roc test packages/id-calendar-recurrence/tests/package.roc
 for module in RocJson Screen Key Term RocCap Viewer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done
+echo "=== Layout: external split geometry consumer (#26133) ==="
+roc test packages/id-layout/tests/package.roc
 echo "=== viewer identity: exported package consumer and model-based identity matrix (#21985) ==="
 roc test examples/roc-world/viewer-tests/package.roc
 echo "=== key-parity: kitty-disambiguate-v1 corpus vs the actual Roc decoder (#787 Slice D) ==="
@@ -52,11 +56,19 @@ roc test packages/id-journal/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
+echo "=== Roc package inventory and documented zero-dependency guard ==="
+python3 scripts/test_roc_package_import_policy.py
+python3 scripts/roc_package_import_policy.py
+echo "=== Generated Roc host ABI drift gate ==="
+python3 scripts/test_roc_abi_check.py
+python3 scripts/roc_abi_check.py
 for app in bill-split drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
     reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
+echo "=== word-search seeded state and adapter contract (#26190) ==="
+roc test apps/word-search/program/main.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
 if command -v cargo >/dev/null 2>&1; then
   bash examples/roc-import-policy/roc-import-policy-test.sh
