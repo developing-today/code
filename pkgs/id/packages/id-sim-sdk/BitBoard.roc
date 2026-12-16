@@ -82,12 +82,38 @@ BitBoard := { mask : U64 }.{
         expand(start, start, passable, moves)
     }
 
+    ## First cardinal distance from any passable seed to any passable target.
+    ## A seed overlapping a passable target has distance zero. No wrap.
+    shortest_steps : BitBoard, BitBoard, BitBoard -> Try(U64, [Unreachable])
+    shortest_steps = |seeds, targets, passable| {
+        start = intersect(seeds, passable)
+        goal = intersect(targets, passable)
+        if goal.mask == 0 { Err(Unreachable) }
+        else { first_hit(start, start, goal, passable, 0) }
+    }
+
+    first_hit : BitBoard, BitBoard, BitBoard, BitBoard, U64 -> Try(U64, [Unreachable])
+    first_hit = |seen, frontier, goal, passable, steps| {
+        if frontier.mask == 0 {
+            Err(Unreachable)
+        } else if intersect(frontier, goal).mask != 0 {
+            Ok(steps)
+        } else {
+            next = unseen_neighbors(frontier, passable, seen)
+            first_hit(union(seen, next), next, goal, passable, steps + 1)
+        }
+    }
+
+    unseen_neighbors : BitBoard, BitBoard, BitBoard -> BitBoard
+    unseen_neighbors = |frontier, passable, seen|
+        difference(intersect(neighbors(frontier), passable), seen)
+
     expand : BitBoard, BitBoard, BitBoard, U64 -> BitBoard
     expand = |seen, frontier, passable, remaining| {
         if remaining == 0 or frontier.mask == 0 {
             seen
         } else {
-            next = difference(intersect(neighbors(frontier), passable), seen)
+            next = unseen_neighbors(frontier, passable, seen)
             expand(union(seen, next), next, passable, remaining - 1)
         }
     }
