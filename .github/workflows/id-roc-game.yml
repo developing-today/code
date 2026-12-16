@@ -280,6 +280,9 @@ jobs:
       - name: Mancala tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/mancala/program/main.roc
 
+      - name: Mirror Lasers deterministic model tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-lasers/program/main.roc
+
       - name: Go tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/go/program/main.roc
 
@@ -348,6 +351,15 @@ jobs:
 
       - name: Build Mancala to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/mancala/program/build.sh
+
+      - name: Build Mirror Lasers world to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/program/build.sh
+
+      - name: Build Mirror Lasers web adapter to wasm
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/web/build.sh
+
+      - name: Build Mirror Lasers stdio adapter
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/stdio/build.sh
 
       - name: Build Go to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/go/program/build.sh
