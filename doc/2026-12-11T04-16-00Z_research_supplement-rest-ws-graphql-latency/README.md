@@ -1,6 +1,6 @@
 # Research Supplement: REST, WebSocket, GraphQL & Quantitative Latency Budgets (Track E §1 & §3)
 
-- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md` (§1 *Evidence-Backed Audit of ID's Current Protocol Support on `main`* & §3 *Quantitative Latency Honesty & Budgets*, `IDEA-0454`)
+- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md` (§1 _Evidence-Backed Audit of ID's Current Protocol Support on `main`_ & §3 _Quantitative Latency Honesty & Budgets_, `IDEA-0454`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Cells covered**: `E7` (HTTP/REST semantics & conditional caching), `E8` (WebSocket framing, backpressure & HTTP/3 QUIC trade-offs), `E9` (Capability-safe GraphQL subset & quantitative latency/tick budgets)
 - **Audit date**: `2026-12-11` (all external primary URLs verified live HTTP 200)
@@ -21,11 +21,11 @@ Under [IETF RFC 9110 — HTTP Semantics](https://datatracker.ietf.org/doc/html/r
 
 Comparing [IETF RFC 6455 — The WebSocket Protocol](https://datatracker.ietf.org/doc/html/rfc6455) against [IETF RFC 9114 — HTTP/3](https://datatracker.ietf.org/doc/html/rfc9114):
 
-| Dimension | WebSocket (`RFC 6455` over TCP/TLS) | HTTP/3 (`RFC 9114` over QUIC) | Implication for `id` `ID-ENV/1` |
-|---|---|---|---|
-| Framing | Binary/text message frames with 2–14 byte header overhead and client-to-server masking (§5.2–5.3) | Independent multiplexed QUIC streams; no cross-stream head-of-line blocking (§4) | Use binary WebSocket frames (`opcode 0x2`) for `Postcard` envelopes; map independent world subscriptions to distinct QUIC streams when on Iroh/H3 |
-| Liveness & Half-Open Detection | Control frames `Ping` (`0x9`) / `Pong` (`0xA`) (§5.5.2–5.5.3) | QUIC idle timeout + transport-level keepalives | Enforce bounded `Ping`/`Pong` deadlines on browser WS gateways to evict stalled spectators and bound per-connection send buffers |
-| Head-of-Line Blocking | Single TCP stream stalls all multiplexed world channels on packet loss | Packet loss stalls only the affected QUIC stream | Real-time 20–60 Hz action worlds SHOULD prefer Iroh/QUIC datagrams or WebTransport; WebSocket over TCP MUST bound outbound queue depth and drop stale cosmetic frames |
+| Dimension                      | WebSocket (`RFC 6455` over TCP/TLS)                                                               | HTTP/3 (`RFC 9114` over QUIC)                                                    | Implication for `id` `ID-ENV/1`                                                                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Framing                        | Binary/text message frames with 2–14 byte header overhead and client-to-server masking (§5.2–5.3) | Independent multiplexed QUIC streams; no cross-stream head-of-line blocking (§4) | Use binary WebSocket frames (`opcode 0x2`) for `Postcard` envelopes; map independent world subscriptions to distinct QUIC streams when on Iroh/H3                     |
+| Liveness & Half-Open Detection | Control frames `Ping` (`0x9`) / `Pong` (`0xA`) (§5.5.2–5.5.3)                                     | QUIC idle timeout + transport-level keepalives                                   | Enforce bounded `Ping`/`Pong` deadlines on browser WS gateways to evict stalled spectators and bound per-connection send buffers                                      |
+| Head-of-Line Blocking          | Single TCP stream stalls all multiplexed world channels on packet loss                            | Packet loss stalls only the affected QUIC stream                                 | Real-time 20–60 Hz action worlds SHOULD prefer Iroh/QUIC datagrams or WebTransport; WebSocket over TCP MUST bound outbound queue depth and drop stale cosmetic frames |
 
 ## 4. Capability-Safe GraphQL & Quantitative Latency Budgets (`E9`)
 

@@ -1,6 +1,6 @@
 # Research Supplement: Time-Travel Debugging & Deterministic Simulation Testing (Track I §1)
 
-- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md` (§1 *Conformance, App Test Harnesses, Time-Travel Debugging (`IDEA-0456`) & Multiplayer Simulation Testing*)
+- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md` (§1 _Conformance, App Test Harnesses, Time-Travel Debugging (`IDEA-0456`) & Multiplayer Simulation Testing_)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Cells covered**: `I7` (Deterministic simulation testing — FoundationDB & TigerBeetle VOPR lineage), `I8` (Rust async network simulation — Tokio Turmoil), `I9` (Record-and-replay time-travel debugging — `rr` & Track B journal replay boundaries)
 - **Audit date**: `2026-12-11` (all external primary URLs verified live HTTP 200)

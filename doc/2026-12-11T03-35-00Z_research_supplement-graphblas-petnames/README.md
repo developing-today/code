@@ -10,15 +10,15 @@
 Track B §2 defines a strict 3-tier boundary separating OLTP triple updates (`redb`) from sparse-matrix analytics over `SuiteSparse:GraphBLAS`:
 
 - **[GraphBLAS Forum](https://graphblas.org/)** and **[SuiteSparse:GraphBLAS](https://github.com/DrTimothyAldenDavis/GraphBLAS)**: Express graph traversals as sparse matrix-matrix (`MxM`) and matrix-vector (`MxV`) products over algebraic **semirings** (e.g., `(ANY, PAIR)` Boolean BFS, `(MIN, PLUS)` shortest paths, `(PLUS, TIMES)` PageRank/influence) with native **structural masking** (`GrB_mxv(..., Mask, ...)`).
-- **Capability-Masking Alignment**: GraphBLAS structural masks naturally enforce caller visibility boundaries *during* traversal if the mask vector/matrix is materialized strictly from the caller's authorized capability frontier before invoking the kernel—ensuring unauthorized edges are neither traversed nor reflected in degree/centrality outputs.
+- **Capability-Masking Alignment**: GraphBLAS structural masks naturally enforce caller visibility boundaries _during_ traversal if the mask vector/matrix is materialized strictly from the caller's authorized capability frontier before invoking the kernel—ensuring unauthorized edges are neither traversed nor reflected in degree/centrality outputs.
 - **Boundary Discipline**: Because SuiteSparse:GraphBLAS operates over dense/compressed sparse row (`CSR`/`CSC`) integer-indexed snapshots rather than arbitrary string triples, it belongs strictly in batch/derived analytics planes (`Tier 3`) fed by cold/watermarked snapshots rather than inline inside OLTP `WriteTransaction`s.
 
 ## 2. Petname Systems & Zooko's Triangle (`IDEA-0009`, `IDEA-0019`)
 
 Track B §7 resolves human-friendly world entry (`"enter the chess world"`) without a global ICANN chokepoint by combining self-certifying cryptographic keys, user-local petnames, and optional signed curator edge names:
 
-- **Marc Stiegler, [*An Introduction to Petname Systems*](http://www.skyhunter.com/marcs/petnames/IntroPetNames.html)**: Splits naming into three distinct roles that must never be conflated in UI: (1) **Keys** (globally unique, secure, not human-meaningful), (2) **Nicknames / Edge Names** (self-asserted or curator-suggested, human-meaningful, not globally unique), and (3) **Petnames** (bidirectional 1:1 local bindings chosen by the user—both human-meaningful and locally secure).
-- **Spritely Institute, [*Petnames: A Humane Approach to Secure, Decentralized Naming*](https://spritely.institute/static/papers/petnames.html)**: Extends Stiegler's model to social/federated graphs via **edge names** (names proposed by trusted contacts or curators, visually distinct from the user's own confirmed petnames) so newcomers can discover `"chess"` through a trusted upstream opinion while immediately pinning their own local petname on first visit—preventing silent upstream target flips!
+- **Marc Stiegler, [_An Introduction to Petname Systems_](http://www.skyhunter.com/marcs/petnames/IntroPetNames.html)**: Splits naming into three distinct roles that must never be conflated in UI: (1) **Keys** (globally unique, secure, not human-meaningful), (2) **Nicknames / Edge Names** (self-asserted or curator-suggested, human-meaningful, not globally unique), and (3) **Petnames** (bidirectional 1:1 local bindings chosen by the user—both human-meaningful and locally secure).
+- **Spritely Institute, [_Petnames: A Humane Approach to Secure, Decentralized Naming_](https://spritely.institute/static/papers/petnames.html)**: Extends Stiegler's model to social/federated graphs via **edge names** (names proposed by trusted contacts or curators, visually distinct from the user's own confirmed petnames) so newcomers can discover `"chess"` through a trusted upstream opinion while immediately pinning their own local petname on first visit—preventing silent upstream target flips!
 
 ## 3. Concrete ID Design Annotations (`B4`–`B6`)
 
@@ -30,5 +30,5 @@ Track B §7 resolves human-friendly world entry (`"enter the chess world"`) with
 
 - GraphBLAS Forum & Specification: <https://graphblas.org/>
 - SuiteSparse:GraphBLAS (`DrTimothyAldenDavis/GraphBLAS`): <https://github.com/DrTimothyAldenDavis/GraphBLAS>
-- Marc Stiegler, *An Introduction to Petname Systems*: <http://www.skyhunter.com/marcs/petnames/IntroPetNames.html>
-- Spritely Institute, *Petnames*: <https://spritely.institute/static/papers/petnames.html>
+- Marc Stiegler, _An Introduction to Petname Systems_: <http://www.skyhunter.com/marcs/petnames/IntroPetNames.html>
+- Spritely Institute, _Petnames_: <https://spritely.institute/static/papers/petnames.html>
