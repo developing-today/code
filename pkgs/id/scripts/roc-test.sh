@@ -81,6 +81,8 @@ for app in bill-split drive-time floor-pack focus-blocks paint-plan power-cost p
 done
 echo "=== word-search seeded state and adapter contract (#26190) ==="
 roc test apps/word-search/program/main.roc
+echo "=== Mirror Lasers deterministic optics core and replay (#26000) ==="
+roc test apps/mirror-lasers/program/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
