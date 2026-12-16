@@ -524,6 +524,45 @@ pub fn render_file_list_content(page: &FileListPage) -> String {
     html
 }
 
+/// Whether the download menu may offer the ProseMirror JSON action.
+///
+/// Plain-text and raw documents have no ProseMirror document to serialise,
+/// so the action is absent rather than producing an unrelated payload.
+#[must_use]
+pub const fn render_editor_offers_json(mode: ContentMode) -> bool {
+    matches!(mode, ContentMode::Rich | ContentMode::Markdown)
+}
+
+/// The download menu items, in menu order.
+///
+/// The three downloads are distinct by construction: the saved copy is a
+/// blob link carrying the saved hash and no API format, the current buffer
+/// is the `raw` API format with no link, and the ProseMirror JSON action is
+/// the `json` API format offered only where a ProseMirror document exists.
+#[must_use]
+fn download_menu_items(hash_escaped: &str, name_escaped: &str, include_json: bool) -> String {
+    const ITEM: &str = "px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap";
+    let mut html = String::with_capacity(512);
+
+    if !hash_escaped.is_empty() {
+        let _ = writeln!(
+            html,
+            "                    <a class=\"{ITEM} block\" data-dl-action=\"saved\" href=\"/blob/{hash_escaped}\" download=\"{name_escaped}\">saved ({hash_escaped})</a>"
+        );
+    }
+    let _ = writeln!(
+        html,
+        "                    <button class=\"{ITEM}\" data-dl-format=\"raw\">current</button>"
+    );
+    if include_json {
+        let _ = writeln!(
+            html,
+            "                    <button class=\"{ITEM}\" data-dl-format=\"json\">pm json</button>"
+        );
+    }
+    html
+}
+
 /// Render the editor view for a document.
 ///
 /// # Arguments
@@ -546,7 +585,7 @@ pub fn render_editor_mode(
     name: &str,
     content: &str,
     hash: &str,
-    _mode: ContentMode,
+    mode: ContentMode,
 ) -> String {
     let doc_id_escaped = html_escape(doc_id);
     let hash_escaped = html_escape(hash);
@@ -575,15 +614,11 @@ pub fn render_editor_mode(
     html.push_str("            <span class=\"relative\" id=\"download-dropdown\">\n");
     html.push_str("                <button class=\"btn btn-ghost btn-xs font-mono\" id=\"download-btn\" title=\"Download\" aria-label=\"Download\" aria-haspopup=\"true\" aria-expanded=\"false\" aria-controls=\"download-menu\">dl</button>\n");
     html.push_str("                <span class=\"dropdown-menu\" id=\"download-menu\">\n");
-    html.push_str(
-        "                    <button class=\"px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap\" data-dl-format=\"raw\">raw</button>\n",
-    );
-    html.push_str("                    <button class=\"px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap\" data-dl-format=\"json\">pm json</button>\n");
-    let _ = write!(
-        html,
-        "                    <a class=\"px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap block\" href=\"/blob/{}\" download=\"{}\">original</a>\n",
-        hash_escaped, name_escaped
-    );
+    html.push_str(&download_menu_items(
+        &hash_escaped,
+        &name_escaped,
+        render_editor_offers_json(mode),
+    ));
     html.push_str("                </span>\n");
     html.push_str("            </span>\n");
     // Rename button
@@ -664,8 +699,20 @@ pub fn render_editor_page(
     hash: &str,
     assets: &AssetUrls,
 ) -> String {
+    render_editor_page_mode(doc_id, name, content, hash, ContentMode::Rich, assets)
+}
+
+/// Render a complete editor page with the document's content mode.
+pub fn render_editor_page_mode(
+    doc_id: &str,
+    name: &str,
+    content: &str,
+    hash: &str,
+    mode: ContentMode,
+    assets: &AssetUrls,
+) -> String {
     let name_escaped = html_escape(name);
-    let editor_content = render_editor(doc_id, name, content, hash);
+    let editor_content = render_editor_mode(doc_id, name, content, hash, mode);
 
     let mut html = String::with_capacity(4096);
 
@@ -1964,7 +2011,7 @@ mod tests {
             "saved action should be distinct"
         );
         assert!(
-            html.contains("saved (testhash)"),
+            html.contains("saved (testhash123)"),
             "saved action should name the saved hash"
         );
         assert!(
