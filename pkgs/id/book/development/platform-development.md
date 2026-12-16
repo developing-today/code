@@ -44,6 +44,31 @@ For richer app requirements, [`id-caps::cap_expr`](../../crates/id-caps/src/cap_
 
 These remain pure library functions, not yet CLI commands or wired `id serve` admission endpoints: a caller must gather the records and invoke them, and runtime host enforcement plus client pre-flight endpoints remain follow-up work. Pre-flight is not an authorization grant or a transport negotiation; the host remains the authority that enforces the world's manifest and capability policy at runtime.
 
+### Compound file + HTTP advisory
+
+Both pre-flight report types expose `disclosures`, separate from blocking
+compatibility failures. `CompoundDisclosure::ScopedFsPlusHttp` has stable code
+`compound.exfiltration.scoped_fs_plus_http` and explicit `message()` text:
+scoped file contents can leave through allowed HTTP requests, even GET query
+parameters. The flat report checks prospective `(declared ∪ scanned) ∩ offered`
+capabilities; the expression report checks only actual satisfied grants, not
+unchosen alternatives or dropped optional requirements. Offers alone do not
+trigger it. Notices never change `passes()` or grant authority.
+
+A consumer can display the existing report's advisory before asking for consent:
+
+```rust,ignore
+for disclosure in &report.disclosures {
+    println!("{}: {}", disclosure.code(), disclosure.message());
+}
+```
+
+This is an observable library reporting seam, **not rendered consent or runtime
+exfiltration enforcement**. No production `fs.scoped` provider is registered by
+this change. Per-user/cross-world scope escalation and host-specific elevated
+UX remain follow-up work under #21498 (IDEA-0582). See the
+[decision and verification contract](../../../../doc/2026-12-11T15-25-00Z_design_id-compound-fs-http-disclosure/2026-12-11T15-25-00Z_design_id-compound-fs-http-disclosure.md).
+
 ## Surface kinds shared with the web shell
 
 `WorldSurface` is the shared presentation vocabulary in `id-core`; its `kind` tags are the source contract. A platform declaration's `components` list is the platform's offer, not another copy of the wire schema. The web shell currently renders screen grids and trusted forms directly. It presents the deterministic text projection for other surface kinds, so that fallback does not mean the shell has a native presenter for them. The component names below are this example's platform labels; V1 pre-flight compares names and does not enforce a global kind-to-component registry.
