@@ -4,14 +4,14 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK,
-    MAX_ANNOTATIONS_PER_HOOK, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    PipelineOutcome, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK, MAX_ANNOTATIONS_PER_HOOK,
+    MemoryOperationLedger, MemoryOutboxJournal, OperationId, PipelineOutcome, PrepareDecision,
+    PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -53,7 +53,9 @@ impl PrepareHook for EmitHook {
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         let anns = (0..self.count)
-            .map(|i| Annotation::new(&self.ns, format!("k{i}"), vec![b'x'; self.value_len]).unwrap())
+            .map(|i| {
+                Annotation::new(&self.ns, format!("k{i}"), vec![b'x'; self.value_len]).unwrap()
+            })
             .collect();
         PrepareDecision::Annotate(anns)
     }
@@ -110,7 +112,12 @@ fn per_hook_count_and_byte_limits_are_enforced_at_exact_boundaries() {
         value_len: 1,
     }));
     let out = p_ok
-        .run(OperationId::new("op-ok").unwrap(), &carrier(b"a"), &ctx(), |_| Ok(()))
+        .run(
+            OperationId::new("op-ok").unwrap(),
+            &carrier(b"a"),
+            &ctx(),
+            |_| Ok(()),
+        )
         .unwrap();
     let PipelineOutcome::Committed { annotations, .. } = out else {
         panic!("expected Committed");
@@ -132,10 +139,15 @@ fn per_hook_count_and_byte_limits_are_enforced_at_exact_boundaries() {
     }));
     let commits = AtomicUsize::new(0);
     let err = p_over
-        .run(OperationId::new("op-over").unwrap(), &carrier(b"a"), &ctx(), |_| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
+        .run(
+            OperationId::new("op-over").unwrap(),
+            &carrier(b"a"),
+            &ctx(),
+            |_| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
@@ -154,7 +166,12 @@ fn per_hook_count_and_byte_limits_are_enforced_at_exact_boundaries() {
         value_len: MAX_ANNOTATION_BYTES_PER_HOOK + 1,
     }));
     let err_b = p_bytes
-        .run(OperationId::new("op-bytes").unwrap(), &carrier(b"a"), &ctx(), |_| Ok(()))
+        .run(
+            OperationId::new("op-bytes").unwrap(),
+            &carrier(b"a"),
+            &ctx(),
+            |_| Ok(()),
+        )
         .unwrap_err();
     assert_eq!(err_b.stage(), "prepare");
 }

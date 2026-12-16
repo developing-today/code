@@ -61,6 +61,9 @@ pub type EndpointId = [u8; 32];
 /// The local node's identity, same representation as [`EndpointId`].
 pub type NodeId = [u8; 32];
 
+/// Keep operator-visible abuse counters for the most recent day.
+pub const ABUSE_COUNTER_RETENTION_MS: u64 = 24 * 60 * 60 * 1_000;
+
 /// A connection opened through the evaluator. Ids are unique per
 /// evaluator and never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1081,6 +1084,7 @@ impl AbuseEvaluator {
             return Err(Refusal::request_too_large());
         }
         if let Some(retry) = frame_retry {
+            let retry = byte_retry.map_or(retry, |byte_retry| retry.max(byte_retry));
             return Err(Refusal::new(RefusalReason::RateLimited, retry));
         }
         if let Some(retry) = byte_retry {
@@ -1382,6 +1386,7 @@ impl AbuseEvaluator {
         }
 
         if let Some(retry) = frame_retry {
+            let retry = byte_retry.map_or(retry, |byte_retry| retry.max(byte_retry));
             return Err(Refusal::new(RefusalReason::RateLimited, retry));
         }
         if let Some(retry) = byte_retry {
@@ -1764,6 +1769,76 @@ mod tests {
         assert_eq!(refused.retry_after_ms, None);
     }
 
+    fn assert_combined_retry_contract(
+        mut check: impl FnMut(&mut AbuseEvaluator, EndpointId, u64, u64) -> Result<(), Refusal>,
+    ) {
+        let limits = BucketLimits {
+            frames_per_sec: 1,
+            frame_burst: 1,
+            bytes_per_sec: 1,
+            byte_burst: 10,
+        };
+        let policy = AbusePolicy {
+            authorized: limits,
+            pre_authorization: limits,
+            max_connections_per_peer: 4,
+        };
+
+        let mut both_exhausted = AbuseEvaluator::new(policy, [1; 32]);
+        let both_endpoint = endpoint(25);
+        both_exhausted
+            .check_frame(both_endpoint, true, 0)
+            .expect("drain frame bucket");
+        both_exhausted
+            .check_bytes(both_endpoint, true, 10, 0)
+            .expect("drain byte bucket");
+        let refused = check(&mut both_exhausted, both_endpoint, 10, 0)
+            .expect_err("both exhausted buckets refuse");
+        assert_eq!(refused.reason, RefusalReason::RateLimited);
+        assert_eq!(refused.retry_after_ms, Some(10_000));
+
+        let mut frames_exhausted = AbuseEvaluator::new(policy, [1; 32]);
+        let frame_endpoint = endpoint(26);
+        frames_exhausted
+            .check_frame(frame_endpoint, true, 0)
+            .expect("drain frame bucket");
+        let refused =
+            check(&mut frames_exhausted, frame_endpoint, 1, 0).expect_err("frame bucket refuses");
+        assert_eq!(refused.reason, RefusalReason::RateLimited);
+        assert_eq!(refused.retry_after_ms, Some(1_000));
+
+        let mut bytes_exhausted = AbuseEvaluator::new(policy, [1; 32]);
+        let byte_endpoint = endpoint(27);
+        bytes_exhausted
+            .check_bytes(byte_endpoint, true, 10, 0)
+            .expect("drain byte bucket");
+        let refused =
+            check(&mut bytes_exhausted, byte_endpoint, 10, 0).expect_err("byte bucket refuses");
+        assert_eq!(refused.reason, RefusalReason::BudgetExhausted);
+        assert_eq!(refused.retry_after_ms, Some(10_000));
+    }
+
+    #[test]
+    fn combined_check_returns_sufficient_retry_without_changing_single_bucket_refusals() {
+        assert_combined_retry_contract(|eval, endpoint, bytes, now_ms| {
+            eval.check_frame_and_bytes(endpoint, true, bytes, now_ms)
+        });
+    }
+
+    #[test]
+    fn budgeted_combined_check_returns_sufficient_retry_without_changing_single_bucket_refusals() {
+        assert_combined_retry_contract(|eval, endpoint, bytes, now_ms| {
+            eval.check_frame_and_bytes_budgeted(
+                endpoint,
+                true,
+                bytes,
+                Direction::Inbound,
+                None,
+                now_ms,
+            )
+        });
+    }
+
     #[test]
     fn request_too_large_refusal_never_carries_a_retry() {
         // #3927 oracle: the permanent shape holds through the
@@ -2015,7 +2090,10 @@ mod budget_tests {
             .expect_err("world cap is shared across peers");
         assert_eq!(refusal.reason, RefusalReason::BudgetExhausted);
 
-        eval.check_range_budget(second_peer, &[world_b.clone()], 1_000, 0)
+        // World B's own 800-byte cap is untouched by world A's usage;
+        // 800 more bytes also keeps the second peer within its
+        // 1_000-byte peer cap (100 + 800).
+        eval.check_range_budget(second_peer, &[world_b.clone()], 800, 0)
             .expect("another world has an independent cap");
         let usage = eval.budget_usage(0);
         let world_a_usage = usage
@@ -2027,7 +2105,7 @@ mod budget_tests {
             .iter()
             .find(|(scope, _, _)| scope == &BudgetScope::Peer(second_peer))
             .expect("peer usage is visible");
-        assert_eq!(second_peer_usage.2.bytes, 1_100);
+        assert_eq!(second_peer_usage.2.bytes, 900);
     }
 
     #[test]
