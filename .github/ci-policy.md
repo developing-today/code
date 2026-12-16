@@ -66,8 +66,15 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 - Automatic CI runs on a nightly `schedule`, not on push (2026-11-16 ruling
   above). The only push triggers left are deploys, and any push trigger is
   still restricted to exactly `branches: [main]`.
-- No `pull_request`, `pull_request_target`, PR review/comment, or `merge_group`
-  triggers. PR-only venues become manual-only, not new deployments on main.
+- `pull_request`, `pull_request_target`, PR review/comment, and `merge_group`
+  triggers are forbidden except for the named app-roster guard below. PR-only
+  venues otherwise become manual-only, not new deployments on main.
+- **Narrow exception — `id-docs.yml` app-roster freshness (#22627, 2026-12-12).**
+  Its `pull_request` trigger is path-limited to app manifests, the generated
+  roster, its generator/tests, and the workflow itself. It runs the existing
+  docs and roster freshness checks before merge; it does not deploy. The
+  agreement checker and workflow tests enforce this exception's file and path
+  boundary. All other PR-derived triggers remain forbidden.
 - Tag-push triggers are disabled, including `goreleaser` and `mcpx-release`.
   Their manual snapshot runs remain; automatic tag publication no longer runs.
 - Existing schedules, workflow_dispatch inputs, release-published collectors,

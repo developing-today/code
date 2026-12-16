@@ -19,6 +19,7 @@
     "typecheck": "bunx tsc --noEmit",
     "build:css": "tailwindcss -i src/ui.css -o src/assets/app.css",
     "proposals:quota-reweight": "bun run scripts/quota-reweight-proposals.ts",
+    "verify:actions-exec-apply": "bun run scripts/verify-actions-exec-apply.mjs",
     "review:quota-weekly": "bun run scripts/quota-weekly-review.ts"
   },
   "devDependencies": {

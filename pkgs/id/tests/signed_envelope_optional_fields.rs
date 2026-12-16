@@ -57,13 +57,22 @@ fn optional_body_fields_roundtrip_and_are_covered_by_signature() {
     // Mutating any optional field invalidates the signature.
     let mut bad_subj = full.clone();
     bad_subj.body.subject = Some(ContentId::of_bytes(RAW, b"doc:99").unwrap());
-    assert_eq!(bad_subj.verify(&dispatch).unwrap_err().class(), "bad_signature");
+    assert_eq!(
+        bad_subj.verify(&dispatch).unwrap_err().class(),
+        "bad_signature"
+    );
 
     let mut bad_graph = full.clone();
     bad_graph.body.graph = None;
-    assert_eq!(bad_graph.verify(&dispatch).unwrap_err().class(), "bad_signature");
+    assert_eq!(
+        bad_graph.verify(&dispatch).unwrap_err().class(),
+        "bad_signature"
+    );
 
     let mut bad_pred = full;
     bad_pred.body.predecessor = None;
-    assert_eq!(bad_pred.verify(&dispatch).unwrap_err().class(), "bad_signature");
+    assert_eq!(
+        bad_pred.verify(&dispatch).unwrap_err().class(),
+        "bad_signature"
+    );
 }

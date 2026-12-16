@@ -114,6 +114,23 @@ func KeyCredentialFrom(ctx context.Context) (string, bool) {
 	return credential, ok
 }
 
+// keyOwner names the per-user daemon key behind a request, or "" when the
+// caller is the daemon owner: the legacy shared token, the owner's unix
+// socket, or a daemon with auth off. Only a per-user key carries a
+// credential, so the legacy token's virtual identity never reads as one.
+// Session control and the session inventory are limited to this key's own
+// sessions (#21056).
+func keyOwner(ctx context.Context) string {
+	if _, ok := KeyCredentialFrom(ctx); !ok {
+		return ""
+	}
+	id, ok := KeyIdentityFrom(ctx)
+	if !ok {
+		return ""
+	}
+	return id.KeyID
+}
+
 // legacyIdentity is the virtual key transport.bearerToken resolves to:
 // the daemon owner with the full ceiling, labelled so audit can tell a
 // legacy caller from a keyed one until the final migration slice drops
