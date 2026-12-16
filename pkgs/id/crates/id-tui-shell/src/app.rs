@@ -169,9 +169,11 @@ impl App {
 
     /// React to one input.
     pub fn handle(&mut self, input: Input) -> Option<Step> {
+        self.sync_form_field_count();
         match input {
             Input::Host(frame) => match self.session.apply(&frame) {
                 Ok(update) => {
+                    self.sync_form_field_count();
                     if matches!(update, Update::Records | Update::Snapshot) {
                         self.room_offset = 0;
                     }
@@ -210,9 +212,7 @@ impl App {
             {
                 self.browse_rooms(&key)
             }
-            Input::Key(key @ (Key::Up | Key::Down))
-                if self.keys.prompt.focus == Focus::Chat =>
-            {
+            Input::Key(key @ (Key::Up | Key::Down)) if self.keys.prompt.focus == Focus::Chat => {
                 self.chat_offset = if key == Key::Up {
                     self.chat_offset.saturating_add(1)
                 } else {
@@ -300,6 +300,12 @@ impl App {
             _ => {}
         }
         None
+    }
+
+    /// Keep keyboard field traversal aligned with the currently accepted form.
+    fn sync_form_field_count(&mut self) {
+        let count = form::active(&self.session).map_or(0, |active| active.fields.len());
+        self.keys.set_form_field_count(count);
     }
 
     /// Whether Enter answers the form in force: the chat line has

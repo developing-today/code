@@ -42,13 +42,15 @@ pub const INPUT_TITLE: &str = " Say ";
 /// Prompt drawn before the user's input.
 pub const PROMPT: &str = "> ";
 
-/// Which panel has keyboard focus.
+/// Which panel or interactive form field has keyboard focus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Focus {
     /// The room/object selector.
     Selector,
     /// The room/document.
     Document,
+    /// One field in the currently presented multi-field form.
+    FormField(usize),
     /// The chatroom and its input line.
     #[default]
     Chat,
@@ -59,7 +61,7 @@ pub enum Focus {
 pub struct Prompt {
     /// The text typed so far.
     pub text: String,
-    /// The focused panel; drawn with a bold border.
+    /// The focused panel or form field, drawn with a visible focus marker.
     pub focus: Focus,
     /// A one-line status shown in the input line's title, such as a
     /// refused session or a reconnect in progress.
@@ -113,6 +115,30 @@ fn text(lines: &[String]) -> Text<'_> {
     )
 }
 
+/// Render the active form field with a terminal-visible focus marker.
+fn document_text<'a>(lines: &'a [String], focus: Focus, field_count: usize) -> Text<'a> {
+    let focused_line = match focus {
+        Focus::FormField(index) if index < field_count => Some(index + 1),
+        _ => None,
+    };
+    Text::from(
+        lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                if focused_line == Some(index) {
+                    Line::styled(
+                        line.as_str(),
+                        Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED),
+                    )
+                } else {
+                    Line::raw(line.as_str())
+                }
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
 /// Keep the end of a long draft visible without splitting grapheme
 /// clusters, including wide characters and combining marks.
 fn draft_suffix(value: &str, cells: u16) -> &str {
@@ -138,7 +164,7 @@ fn focused_areas(area: Rect, focus: Focus) -> Areas {
         panels.chat = Rect::default();
         match focus {
             Focus::Selector => panels.selector = body,
-            Focus::Document => panels.document = body,
+            Focus::Document | Focus::FormField(_) => panels.document = body,
             Focus::Chat => panels.chat = body,
         }
     }
@@ -152,6 +178,7 @@ fn help(focus: Focus, width: u16) -> &'static str {
         (Focus::Selector, 29..=49) => " ↑↓ Move · Enter Next · Tab ",
         (Focus::Selector, _) => " ↑↓ Move · Enter Next · Ctrl-R First · Tab · Esc ",
         (Focus::Document, _) => " Keys to world · Tab · Esc ",
+        (Focus::FormField(_), _) => " Tab Next · Shift-Tab Previous · Tab to answer ",
         (Focus::Chat, 29..=49) => " ↑↓ History · Enter Send · Tab ",
         (Focus::Chat, _) => " ↑↓ Chat history · Enter Send · Tab · Esc ",
     }
@@ -189,9 +216,16 @@ pub(crate) fn draw_with_chat_offset(
         areas.selector,
     );
     frame.render_widget(
-        Paragraph::new(text(&panels.document))
-            .wrap(Wrap { trim: false })
-            .block(block(DOCUMENT_TITLE, prompt.focus == Focus::Document)),
+        Paragraph::new(document_text(
+            &panels.document,
+            prompt.focus,
+            panels.form_field_count,
+        ))
+        .wrap(Wrap { trim: false })
+        .block(block(
+            DOCUMENT_TITLE,
+            matches!(prompt.focus, Focus::Document | Focus::FormField(_)),
+        )),
         areas.document,
     );
     let chat_rows = usize::from(areas.chat.height.saturating_sub(2));

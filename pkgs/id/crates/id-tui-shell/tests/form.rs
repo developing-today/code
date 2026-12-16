@@ -9,7 +9,7 @@ use id_tui_shell::form::{self, ANSWER_HINT};
 use id_tui_shell::frames;
 use id_tui_shell::keys::Key;
 use id_tui_shell::present;
-use id_tui_shell::render;
+use id_tui_shell::render::{self, Focus};
 use id_tui_shell::session::Session;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -248,7 +248,7 @@ fn focused_form_fields(app: &App) -> Vec<String> {
                 .document
                 .iter()
                 .enumerate()
-                .find(|(_, line)| line.contains(label))?;
+                .find(|(_, line)| line.contains(*label))?;
             let y = document.y + 1 + u16::try_from(line_index).unwrap();
             buffer
                 .cell((document.x + 1, y))
@@ -285,4 +285,13 @@ fn tab_focuses_multi_field_form_in_visual_order_with_one_visible_field() {
         vec!["1. When (choice: now, later)"],
         "Shift-Tab should return to the previous form field"
     );
+
+    app.handle(Input::Key(Key::Tab));
+    app.handle(Input::Key(Key::Tab));
+    assert_eq!(
+        app.keys().prompt.focus,
+        Focus::Chat,
+        "Tab after the final field returns to the JSON answer line"
+    );
+    assert!(focused_form_fields(&app).is_empty());
 }
