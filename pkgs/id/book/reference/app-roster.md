@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `19ff1a802ee4fc64c5de79d8d37255ad98c10df364f7888e7ac65ca7fadc75bc` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `5fda7c5461d8fd76b0199e284be0be8e807b11e955e4442469557f5dabe05634` (sorted paths and manifest contents).
 
-Tracked app manifests: **181**.
+Tracked app manifests: **182**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -74,6 +74,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `floor-pack` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `focus-blocks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `galley-rush` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `gear-pulley-ratio` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `gemini-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `gilded-draw` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `gin-rummy` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
