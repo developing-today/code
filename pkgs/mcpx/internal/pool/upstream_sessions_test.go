@@ -1,6 +1,7 @@
 package pool_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -426,10 +427,11 @@ func TestAnAdoptedSessionIsPersistedByTheAdoptingPool(t *testing.T) {
 // which protocol state a save paired with the replacement session id.
 type reinitUpstream struct {
 	*httptest.Server
-	mu      sync.Mutex
-	live    map[string]bool
-	issued  int
-	version string
+	mu            sync.Mutex
+	live          map[string]bool
+	issued        int
+	version       string
+	subscriptions []string
 }
 
 func newReinitUpstream(t *testing.T) *reinitUpstream {
@@ -473,13 +475,16 @@ func (u *reinitUpstream) serve(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Mcp-Session-Id", sid)
 			rpcReply(w, req.ID, map[string]any{
 				"protocolVersion": u.version,
-				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"capabilities":    map[string]any{"tools": map[string]any{}, "resources": map[string]any{"subscribe": true}},
 				"serverInfo":      map[string]any{"name": "upstream", "version": "1"},
 			})
 		case req.Method == "notifications/initialized":
 			w.WriteHeader(http.StatusAccepted)
 		case req.Method == "server/discover":
 			rpcError(w, req.ID, -32601, "method not found")
+		case req.Method == "resources/subscribe":
+			u.subscriptions = append(u.subscriptions, sid)
+			rpcReply(w, req.ID, map[string]any{})
 		case !u.live[sid]:
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -487,6 +492,38 @@ func (u *reinitUpstream) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func TestWatchResubscribesAfterLegacySessionRecovery(t *testing.T) {
+	up := newReinitUpstream(t)
+	p := sessionPool(t, httpServerCfg(up.URL), nil)
+
+	ctx := context.Background()
+	first, err := p.Watch(ctx, config.ResolvedScope{Key: "k"}, "resource://first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first()
+	second, err := p.Watch(ctx, config.ResolvedScope{Key: "k"}, "resource://second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second()
+
+	up.expireAll("2025-06-18")
+	pingThrough(t, p, "k") // recovers the expired session before retrying ping
+
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	want := []string{"sess-1", "sess-1", "sess-2", "sess-2"}
+	if len(up.subscriptions) != len(want) {
+		t.Fatalf("resources/subscribe reached sessions %v, want initial and recovered subscriptions %v", up.subscriptions, want)
+	}
+	for i, sid := range want {
+		if got := up.subscriptions[i]; got != sid {
+			t.Fatalf("resources/subscribe %d reached session %q, want %q; all subscriptions: %v", i, got, sid, up.subscriptions)
+		}
 	}
 }
 

@@ -947,7 +947,7 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 	// session this start established, and keep saving whenever the
 	// transport adopts a new session id mid-flight. Installed on the
 	// final transport, after every redial path above has settled.
-	p.installSessionPersistence(eff, rs.Key, legacy, ref, cl, tr)
+	p.installSessionPersistence(eff, rs.Key, legacy, ref, in, cl, tr)
 	if resumedSession {
 		// Startup-only probes and configuration notifications are complete;
 		// the next request is the first one exposed to the caller.

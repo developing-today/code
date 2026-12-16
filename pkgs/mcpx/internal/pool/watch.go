@@ -141,6 +141,18 @@ func (p *Pool) resubscribe(ctx context.Context, in *Instance) {
 	}
 }
 
+// sessionRecovered invalidates subscriptions sent to the expired HTTP
+// session, then replays every URI that still has a watcher on the new one.
+func (p *Pool) sessionRecovered(in *Instance) {
+	in.subMu.Lock()
+	in.subscribed = make(map[string]bool)
+	in.subMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), p.cfg.CallTimeout)
+	defer cancel()
+	p.resubscribe(ctx, in)
+}
+
 // monitor replaces a subscribed instance when it ends while its
 // subscriptions are still wanted.
 func (p *Pool) monitor(in *Instance) {
