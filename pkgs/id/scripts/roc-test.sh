@@ -109,6 +109,8 @@ echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
 roc test apps/sokoban/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== mexican-train deal, trains, markers, doubles, scoring and restore (#26255) ==="
+roc test apps/mexican-train/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
