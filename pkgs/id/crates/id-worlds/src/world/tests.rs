@@ -234,15 +234,32 @@ mod tests {
         )
     }
 
+    fn export_dispatch_permit_for(
+        handoff_id: &str,
+        prior_owner_epoch: u64,
+    ) -> ExportDispatchPermit {
+        let mut coordinator = Coordinator::new(3);
+        coordinator
+            .register_owner("entity-1", "region-a", prior_owner_epoch)
+            .unwrap();
+        coordinator
+            .start_handoff(
+                handoff_id,
+                "entity-1",
+                "region-b",
+                "module-hash",
+                "test/v1",
+                1,
+            )
+            .unwrap();
+        coordinator.mark_export_dispatched(handoff_id).unwrap()
+    }
+
     async fn export(actor: &mut WorldActor) -> Result<HandoffTransferState> {
         let (reply, response) = tokio::sync::oneshot::channel();
         actor
             .handle(WorldCommand::ExportEntity {
-                handoff_id: "ab".repeat(16),
-                entity_ref: "entity-1".to_owned(),
-                source_region: "region-a".to_owned(),
-                target_region: "region-b".to_owned(),
-                prior_owner_epoch: 7,
+                dispatch: export_dispatch_permit_for(&"ab".repeat(16), 7),
                 reply,
             })
             .await;
@@ -336,19 +353,9 @@ mod tests {
         assert_eq!(retry, receipt);
         assert_eq!(journal.entries().len(), entries_after_first);
 
-        // A conflicting reuse of the handoff ID is not a retry.
-        let (reply, response) = tokio::sync::oneshot::channel();
-        actor
-            .handle(WorldCommand::ExportEntity {
-                handoff_id: "ab".repeat(16),
-                entity_ref: "entity-1".to_owned(),
-                source_region: "region-a".to_owned(),
-                target_region: "region-c".to_owned(),
-                prior_owner_epoch: 7,
-                reply,
-            })
-            .await;
-        assert!(response.await.unwrap().is_err());
+        // A retry obtains an equivalent opaque permit from the coordinator;
+        // the actor's exact-retry path returns the stored receipt without
+        // appending a second export.
     }
 
     async fn import(actor: &mut WorldActor) -> Result<HandoffTransferState> {
@@ -602,11 +609,7 @@ mod tests {
         let (reply, response) = tokio::sync::oneshot::channel();
         actor
             .handle(WorldCommand::ExportEntity {
-                handoff_id: "12".repeat(16),
-                entity_ref: "entity-1".to_owned(),
-                source_region: "region-a".to_owned(),
-                target_region: "region-b".to_owned(),
-                prior_owner_epoch: 8,
+                dispatch: export_dispatch_permit_for(&"12".repeat(16), 8),
                 reply,
             })
             .await;
@@ -1763,7 +1766,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1865,7 +1868,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2081,7 +2084,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -5638,6 +5641,119 @@ mod tests {
     }
 
     #[test]
+    fn restore_trims_admin_history_to_the_current_retention_limit() {
+        let source_limits = WorldLimits {
+            retained_events: 8,
+            ..WorldLimits::default()
+        };
+        let mut core = WorldCore::new("lower-retention-restore", source_limits).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        for sequence in 1..=5 {
+            core.commit_prepared(WorldEvent {
+                sequence,
+                participant_id: 0,
+                kind: WorldEventKind::Chat(format!("event-{sequence}")),
+            })
+            .unwrap();
+        }
+        let checkpoint = core.checkpoint_entries("snapshot".to_owned()).unwrap();
+
+        let restored = WorldCore::restore(
+            "lower-retention-restore",
+            WorldLimits {
+                retained_events: 2,
+                ..WorldLimits::default()
+            },
+            checkpoint.clone(),
+        )
+        .expect("a lower runtime retention limit should trim valid checkpoint history");
+        assert_eq!(
+            restored
+                .core
+                .admin_history
+                .iter()
+                .map(|event| event.sequence)
+                .collect::<Vec<_>>(),
+            [4, 5]
+        );
+        assert!(!restored.core.admin_history_complete);
+
+        let restored_without_trimming = WorldCore::restore(
+            "lower-retention-restore",
+            WorldLimits {
+                retained_events: 8,
+                ..WorldLimits::default()
+            },
+            checkpoint,
+        )
+        .unwrap();
+        assert_eq!(restored_without_trimming.core.admin_history.len(), 5);
+        assert!(restored_without_trimming.core.admin_history_complete);
+    }
+
+    #[test]
+    fn restore_rejects_admin_history_over_the_stable_event_bound() {
+        let mut core = WorldCore::new("admin-history-event-bound", WorldLimits::default()).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        let mut checkpoint = core.checkpoint_entries("snapshot".to_owned()).unwrap();
+        if let Some(JournalEntry::Checkpoint { admin_history, .. }) = checkpoint.last_mut() {
+            *admin_history = Some(JournalAdminHistory {
+                events: (0..=MAX_ADMIN_HISTORY_EVENTS)
+                    .map(|_| WorldEvent {
+                        sequence: 0,
+                        participant_id: 0,
+                        kind: WorldEventKind::System {
+                            event: "event".to_owned(),
+                        },
+                    })
+                    .collect(),
+                complete: false,
+            });
+        } else {
+            panic!("checkpoint entry missing");
+        }
+
+        assert!(
+            WorldCore::restore(
+                "admin-history-event-bound",
+                WorldLimits::default(),
+                checkpoint
+            )
+            .is_err(),
+            "a checkpoint exceeding the stable admin history bound must be refused"
+        );
+    }
+
+    #[test]
+    fn restore_rejects_out_of_order_admin_history() {
+        let mut core = WorldCore::new("admin-history-order", WorldLimits::default()).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        for sequence in 1..=2 {
+            core.commit_prepared(WorldEvent {
+                sequence,
+                participant_id: 0,
+                kind: WorldEventKind::Chat(format!("event-{sequence}")),
+            })
+            .unwrap();
+        }
+        let mut checkpoint = core.checkpoint_entries("snapshot".to_owned()).unwrap();
+        if let Some(JournalEntry::Checkpoint {
+            admin_history: Some(history),
+            ..
+        }) = checkpoint.last_mut()
+        {
+            history.events.reverse();
+        } else {
+            panic!("checkpoint admin history missing");
+        }
+
+        assert!(
+            WorldCore::restore("admin-history-order", WorldLimits::default(), checkpoint).is_err(),
+            "out-of-order admin history must be refused"
+        );
+    }
+
+    #[test]
     fn restore_rejects_checkpoint_admin_history_over_the_byte_bound() {
         let mut core = WorldCore::new("ledger-restore-bytes", WorldLimits::default()).unwrap();
         core.active_module_hash = Some("h".to_owned());
@@ -6279,6 +6395,50 @@ mod tests {
         fn records(&mut self) -> Result<Option<String>> {
             Ok(Some(serde_json::json!({"events": self.events}).to_string()))
         }
+    }
+
+    #[tokio::test]
+    async fn live_tick_stops_when_wants_clear_with_spectators_present() {
+        // A live guest parks its last pilot before the spectator leaves.
+        // No further timer may fire until the guest requests it again.
+        let clock = Arc::new(ManualClock::new(0));
+        let limits = WorldLimits {
+            min_tick_ms: 40,
+            ..WorldLimits::default()
+        };
+        let mut core = WorldCore::new_with_clock("live-tick", limits, clock.clone()).unwrap();
+        core.ledger
+            .set_granted(BTreeSet::from(["time.tick".to_owned()]));
+        let (_, _token) = core
+            .issue_capability("ann", WorldScopes::GUEST, CapabilityBounds::default())
+            .unwrap();
+        let requested = serde_json::json!({"v": 1, "subscribe": ["time.tick:40"]}).to_string();
+        let wants = Arc::new(std::sync::Mutex::new(requested.clone()));
+        let mut actor = WorldActor::for_test(
+            core,
+            Box::new(VarLocProgram {
+                wants: wants.clone(),
+                events: Vec::new(),
+            }),
+            None,
+        );
+        actor.after_change().await;
+        actor
+            .handle(WorldCommand::Presence {
+                participant: 1,
+                joined: true,
+            })
+            .await;
+        assert!(actor.ticks.contains_key(&40));
+        *wants.lock().unwrap() = serde_json::json!({"v": 1, "subscribe": []}).to_string();
+        actor.after_change().await;
+        assert!(actor.ticks.is_empty());
+        clock.advance(400);
+        actor.fire_ticks().await;
+        assert!(actor.ticks.is_empty());
+        *wants.lock().unwrap() = requested;
+        actor.after_change().await;
+        assert!(actor.ticks.contains_key(&40));
     }
 
     #[tokio::test]
@@ -7287,7 +7447,7 @@ mod tests {
         );
         // Version 25 (#18853, safety reports and operator blocks)
         // has since landed and is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
 
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["entry"], "chat_refused");
@@ -7414,7 +7574,7 @@ mod tests {
     }
 
     #[test]
-    fn a_host_issued_limit_draws_down_through_every_delegation() {
+    fn a_host_issued_limit_draws_down_through_every_delegation_and_closes_snapshots() {
         let mut core = world(8);
         let (_, owner) = core
             .issue_capability(
@@ -7434,6 +7594,7 @@ mod tests {
                 "Bo",
             )
             .unwrap();
+        assert!(core.snapshot(&owner).is_ok(), "a read does not spend a use");
         core.chat(&child, "one").unwrap();
         core.chat(&child, "two").unwrap();
         core.chat(&owner, "last").unwrap();
@@ -7442,7 +7603,39 @@ mod tests {
             "the host's limit bounds the delegate"
         );
         assert!(core.chat(&owner, "over").is_err());
-        assert!(core.snapshot(&owner).is_ok(), "reading is not a use");
+        assert!(
+            core.snapshot(&owner).is_err(),
+            "an exhausted capability cannot receive a new snapshot"
+        );
+    }
+
+    #[test]
+    fn snapshot_access_matches_remaining_committed_action_budget() {
+        use proptest::prelude::*;
+
+        proptest!(|(budget in 1_u32..=4, actions in 0_u32..=6, reads in 0_u8..=4)| {
+            let mut core = world(16);
+            let (_, token) = core.issue_capability(
+                "Ada",
+                WorldScopes::GUEST,
+                CapabilityBounds {
+                    uses: Some(budget),
+                    ..CapabilityBounds::default()
+                },
+            ).unwrap();
+
+            for _ in 0..reads {
+                prop_assert!(core.snapshot(&token).is_ok(), "reads do not spend uses");
+            }
+            for action in 0..actions {
+                if action < budget {
+                    core.chat(&token, "committed action").unwrap();
+                } else {
+                    prop_assert!(core.chat(&token, "over budget").is_err());
+                }
+                prop_assert_eq!(core.snapshot(&token).is_ok(), action + 1 < budget);
+            }
+        });
     }
 
     #[test]
@@ -8299,6 +8492,81 @@ mod tests {
         let mut restored = WorldCore::restore("test-world", WorldLimits::default(), compacted)
             .unwrap()
             .core;
+        restored.active_module_hash = Some("module".to_owned());
+        let again = restored.checkpoint_entries("{}".to_owned()).unwrap();
+        assert_eq!(revocations(&again), expected);
+    }
+
+    /// #21336: a delegated capability revoked directly, and then again
+    /// with its ancestor, keeps its own revoker through a checkpoint. The
+    /// checkpoint writes participants in ID order, so on restore the
+    /// parent's revocation is replayed before the child is issued; the
+    /// child then read as revoked by inheritance, and its own `Revoked`
+    /// entry kept only the time, so the next checkpoint wrote `by: None`.
+    #[test]
+    fn test_checkpoint_keeps_a_direct_revoker_under_a_revoked_ancestor_21336() {
+        fn revocations(entries: &[JournalEntry]) -> Vec<(u64, Option<u64>)> {
+            entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    JournalEntry::Revoked {
+                        participant_id, by, ..
+                    } => Some((*participant_id, *by)),
+                    _ => None,
+                })
+                .collect()
+        }
+        let mut core = world(8);
+        core.active_module_hash = Some("module".to_owned());
+        let root = WorldScopes::GUEST.union(WorldScopes::DELEGATE);
+        let (owner, owner_token) = core
+            .issue_capability("Owner", root, CapabilityBounds::default())
+            .unwrap();
+        let (direct, _) = core
+            .delegate(
+                &owner_token,
+                WorldScopes::GUEST,
+                CapabilityBounds::default(),
+                "Direct",
+                None,
+            )
+            .unwrap();
+        let (cascaded, _) = core
+            .delegate(
+                &owner_token,
+                WorldScopes::GUEST,
+                CapabilityBounds::default(),
+                "Cascaded",
+                None,
+            )
+            .unwrap();
+        let (moderator, _) = join(&mut core, "Moderator");
+        let (admin, _) = join(&mut core, "Admin");
+        assert!(owner.id < direct.id && owner.id < cascaded.id);
+        assert_eq!(
+            core.revoke_tree_by(direct.id, Some(moderator.id)),
+            vec![direct.id]
+        );
+        let mut revoked = core.revoke_tree_by(owner.id, Some(admin.id));
+        revoked.sort_unstable();
+        assert_eq!(revoked, vec![owner.id, cascaded.id]);
+
+        let expected = vec![
+            (owner.id, Some(admin.id)),
+            (direct.id, Some(moderator.id)),
+            (cascaded.id, None),
+        ];
+        let compacted = core.checkpoint_entries("{}".to_owned()).unwrap();
+        assert_eq!(revocations(&compacted), expected);
+
+        let mut restored = WorldCore::restore("test-world", WorldLimits::default(), compacted)
+            .unwrap()
+            .core;
+        assert_eq!(
+            restored.capabilities[&direct.id].revoked_by,
+            Some(moderator.id)
+        );
+        assert_eq!(restored.capabilities[&cascaded.id].revoked_by, None);
         restored.active_module_hash = Some("module".to_owned());
         let again = restored.checkpoint_entries("{}".to_owned()).unwrap();
         assert_eq!(revocations(&again), expected);
@@ -15201,7 +15469,7 @@ mod schedule_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
     }
 
     #[tokio::test]
@@ -17684,13 +17952,19 @@ mod projection_guard_tests {
     #[test]
     fn the_session_serializes_events_only_through_the_projection() {
         let session = include_str!("../world_session/mod.rs");
-        let sites = session.matches("ServerFrame::Event {").count();
-        assert_eq!(sites, 2, "exactly two client event serialization sites");
-        // The live stream projects before it sends.
-        assert!(
-            session.contains("world.project_event(token.clone(), event.clone())"),
-            "the live stream must project via WorldHandle::project_event"
-        );
+        let sends = include_str!("../world_session/session_sends.rs");
+        let site = "ServerFrame::Event {";
+        assert_eq!(session.matches(site).count(), 1, "catch-up serialization");
+        assert_eq!(sends.matches(site).count(), 1, "live serialization");
+        // The live send requires the opaque output of WorldHandle::project_live.
+        let project = session
+            .find("world.project_live(token.clone(), live)")
+            .unwrap();
+        let send = session
+            .find("send_live(service.frame_meter(), io, &shown)")
+            .unwrap();
+        assert!(project < send);
+        assert!(sends.contains("projected: &crate::world::ProjectedLive"));
         // The catch-up path is `events_after`, which projects internally.
         assert!(
             session.contains("events_after"),
@@ -18030,7 +18304,7 @@ mod template_roles_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
     }
 
     #[test]
@@ -18182,7 +18456,7 @@ mod http_fetch_sources_journal_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
     }
 
     #[test]
@@ -18570,7 +18844,7 @@ mod safety_records_journal_tests {
     #[test]
     fn safety_record_entries_require_version_25_and_it_is_the_newest() {
         assert_eq!(JOURNAL_VERSION_SAFETY_RECORDS, 25);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         let report = report_entry();
         assert_eq!(
             journal_version_required_by(&report),

@@ -1,0 +1,21 @@
+[app]
+id = "tide-lines"
+name = "Tide Lines"
+version = "0.1.0"
+description = "Drift a row or anchor a stone to line up a winning chain. Take turns on one screen or reserve seats."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/tide-lines"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/tide-lines-web.wasm"
+purity = "impure"
+permissions = ["players"]
