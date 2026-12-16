@@ -7,7 +7,7 @@ The app is pure: it reads no clock and no random source.
 ## How the board works
 
 - Each participant places notes and frames, links two of them, and moves, edits, recolours or deletes them. The host's participant id is the author.
-- A participant can lock an element. While it is locked, only they can change it, and only they can unlock it.
+- A participant can lock an element. While it is locked, only they can change it, and only they can unlock it. Anyone can still put a dot on it.
 - Each participant has five dots to vote with, one per element. Voting again on the same element takes the dot back. The view names the element with the most dots.
 - Deleting a note or frame also deletes the links that end at it and the dots on it.
 - Cursors are presence only. They are shared live but never enter the log.
@@ -16,7 +16,7 @@ The app is pure: it reads no clock and no random source.
 
 Every change is an operation stamped with a Lamport clock and its author's id, and an element's id is that stamp, such as `4.2`. The board is the operation log replayed in clock-then-author order.
 
-A replica takes another's operations with `ingest <clock> <author> <operation>`, in any order and any number of times. A repeated operation is skipped, so every replica that has the same operations shows the same board. An operation that an earlier-ordered one makes invalid, such as an edit of a note that was deleted first, stays in the log and is skipped on every replica alike.
+A replica takes another's operations with `ingest <clock> <author> <operation>`, in any order and any number of times. Only the ten board operations, at most 200 bytes each, are taken. A repeated operation is skipped, so every replica that has the same operations shows the same board. An operation that an earlier-ordered one makes invalid, such as an edit of a note that was deleted first, stays in the log and is skipped on every replica alike.
 
 Records carry the whole log, so a peer can ingest it. A restore replays the log from the snapshot, drops malformed and repeated entries, and keeps at most 500 operations.
 

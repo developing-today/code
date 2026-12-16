@@ -207,7 +207,7 @@ handle_ingest = |model, ws| {
     pid = parse_u64_or(arg(ws, 2), 0)
     line = rest_text(ws, 3)
     op = { clock: clock, pid: pid, line: line }
-    if clock == 0 or clock >= max_id or pid == 0 or pid >= max_id or line == "" {
+    if !op_ok(clock, pid, line) {
         { ..model, last_msg: "ERROR: invalid_ingest use ingest <clock> <author> <operation>" }
     } else if List.any(model.ops, |o| o.clock == clock and o.pid == pid) {
         { ..model, last_msg: "SKIP already_have ${op_key(op)}" }
@@ -226,6 +226,15 @@ handle_ingest = |model, ws| {
             last_msg: "INGEST ${op_key(op)} ${verdict}",
         }
     }
+}
+
+## The operations a log may hold: a known command, at most 200 bytes.
+op_names : List(Str)
+op_names = ["note", "frame", "link", "move", "edit", "color", "delete", "lock", "unlock", "vote"]
+
+op_ok : U64, U64, Str -> Bool
+op_ok = |clock, pid, line| {
+    clock > 0 and clock < max_id and pid > 0 and pid < max_id and List.len(Str.to_utf8(line)) <= 200 and holds_str(op_names, arg(words(line), 0))
 }
 
 earlier_than : Op, Op -> Bool
@@ -580,8 +589,7 @@ parse_op = |text| {
     clock = parse_u64_or(arg(ws, 0), 0)
     pid = parse_u64_or(arg(ws, 1), 0)
     line = rest_text(ws, 2)
-    ok = clock > 0 and clock < max_id and pid > 0 and pid < max_id and line != ""
-    { ok: ok, op: { clock: clock, pid: pid, line: line } }
+    { ok: op_ok(clock, pid, line), op: { clock: clock, pid: pid, line: line } }
 }
 
 ## A restore replays the operation log, so the board is always one that the
@@ -827,6 +835,16 @@ expect {
     and same_board(forward, twice)
     and twice.last_msg == "SKIP already_have 3.2"
     and List.len(forward.ops) == 5
+}
+
+# Only known operations of a sane size are ingested.
+expect {
+    m = init(0)
+    update(m, 1, "ingest 3 2 cursor 1 1").last_msg == "ERROR: invalid_ingest use ingest <clock> <author> <operation>"
+    and update(m, 1, "ingest 3 2 ingest 4 4 note 0 0 blue x").last_msg == "ERROR: invalid_ingest use ingest <clock> <author> <operation>"
+    and update(m, 1, "ingest 0 2 note 0 0 blue x").last_msg == "ERROR: invalid_ingest use ingest <clock> <author> <operation>"
+    and update(m, 1, "ingest 3 2 note 0 0 blue x").last_msg == "INGEST 3.2 applied"
+    and List.is_empty(restore("{\"v\":\"WHITEBOARD1\",\"ops\":[\"1 1 help\"]}").ops)
 }
 
 # Cursors are presence only and never enter the log.
