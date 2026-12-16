@@ -40,6 +40,8 @@ jobs:
         env:
           PM_CONSOLE_SITE: http://10.0.2.2:4897
         run: bash pm-stack/console/android/build.sh
+      - name: Test site-settings shortcut capacity fallback
+        run: pm-stack/console/android/gradle-dist/gradle-8.11.1/bin/gradle -p pm-stack/console/android --no-daemon --console=plain :app:testDebugUnitTest
       # The build above is unsigned (the signing key is not in CI, by
       # design) and Android will not install an unsigned APK, so sign
       # it with a throwaway key made on the runner and give it the
