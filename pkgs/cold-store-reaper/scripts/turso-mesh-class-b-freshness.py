@@ -163,6 +163,10 @@ def main(argv=None, stdin=None, out=sys.stdout, err=sys.stderr):
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
 
     try:
+        if not args.run_record or not args.inventory or not args.state:
+            raise FreshnessError(
+                "run-record, inventory, and state paths must be non-empty"
+            )
         state_path = Path(args.state).resolve()
         input_paths = {Path(args.run_record).resolve()}
         if args.inventory != "-":
