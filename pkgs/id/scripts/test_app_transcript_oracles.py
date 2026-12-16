@@ -292,6 +292,97 @@ class TranscriptOracleTests(unittest.TestCase):
                     "pending": pending, "score": score, "phase": phase,
                 })
 
+    def test_colony_replays_capacity_and_exactly_two_deliveries(self):
+        case = next(case for case in self.vectors["scenarios"] if case["id"] == "colony/two-deliveries")
+        initial, setup = case["initial"], case["setup"]
+        width, height = setup["board"]
+        stockpile = tuple(setup["stockpile"])
+        worker = tuple(initial["worker"])
+        ores = {tuple(cell) for cell in initial["ore_cells"]}
+        pack, stored, phase = initial["pack_ore"], initial["stored_ore"], initial["phase"]
+        directions = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
+
+        for step in case["steps"]:
+            with self.subTest(step=step["n"]):
+                action = step["input"]
+                self.assertEqual(phase, "working")
+                if action["kind"] == "Deposit":
+                    self.assertEqual(worker, stockpile)
+                    self.assertGreater(pack, 0)
+                    stored, pack = stored + pack, 0
+                    if stored >= setup["delivery_goal"]:
+                        phase, outcome = "supplied", "supply-goal-met"
+                    else:
+                        outcome = "stored"
+                else:
+                    dx, dy = directions[action["direction"]]
+                    destination = (worker[0] + dx, worker[1] + dy)
+                    self.assertTrue(0 <= destination[0] < width and 0 <= destination[1] < height)
+                    if action["kind"] == "Walk":
+                        worker, outcome = destination, "moved"
+                    else:
+                        self.assertEqual(action["kind"], "Mine")
+                        self.assertIn(destination, ores)
+                        if pack >= setup["pack_capacity"]:
+                            outcome = "pack-full"
+                        else:
+                            ores.remove(destination)
+                            pack += 1
+                            outcome = "extracted"
+                self.assertEqual(step["outcome"], outcome)
+                self.assertEqual(step["after"], {
+                    "worker": list(worker),
+                    "ore_cells": [list(cell) for cell in sorted(ores, key=lambda cell: (cell[1], cell[0]))],
+                    "pack_ore": pack,
+                    "stored_ore": stored,
+                    "phase": phase,
+                })
+        self.assertEqual((stored, pack, phase), (setup["delivery_goal"], 0, "supplied"))
+
+    def test_mind_map_preserves_identity_and_refuses_a_sequential_cycle(self):
+        case = next(case for case in self.vectors["scenarios"] if case["id"] == "mind-map/same-label-distinct-nodes")
+        initial = case["initial"]
+        root = initial["root"]
+        nodes = {node["id"]: dict(node) for node in initial["nodes"]}
+        links = {(edge["from"], edge["to"]) for edge in initial["cross_links"]}
+        self.assertEqual(len(nodes), len(initial["nodes"]))
+        self.assertEqual(nodes["U"]["name"], nodes["V"]["name"])
+        for step in case["steps"]:
+            with self.subTest(step=step["n"]):
+                event = step["input"]
+                match event["kind"]:
+                    case "AddCrossLink":
+                        source, target = event["source"], event["target"]
+                        self.assertIn(source, nodes)
+                        self.assertIn(target, nodes)
+                        self.assertNotEqual(source, target)
+                        links.add((source, target))
+                        outcome = "linked"
+                    case "Rename":
+                        nodes[event["id"]]["name"] = event["name"]
+                        outcome = "renamed"
+                    case "Reparent":
+                        identifier, cursor = event["id"], event["new_parent"]
+                        traversed = set()
+                        while cursor is not None and cursor != identifier:
+                            self.assertNotIn(cursor, traversed, "initial parent chain must be acyclic")
+                            traversed.add(cursor)
+                            cursor = nodes[cursor]["parent"]
+                        if cursor == identifier:
+                            outcome = "refused-cycle"
+                        else:
+                            nodes[identifier]["parent"] = event["new_parent"]
+                            outcome = "moved"
+                    case other:
+                        self.fail(f"unexpected Mind Map input: {other}")
+                self.assertIsNone(nodes[root]["parent"])
+                self.assertEqual(step["outcome"], outcome)
+                self.assertEqual(step["after"], {
+                    "root": root,
+                    "nodes": [nodes[key] for key in sorted(nodes)],
+                    "cross_links": [{"from": source, "to": target} for source, target in sorted(links)],
+                })
+
     def test_replay_and_reopen_point_to_earlier_commits(self):
         for case in self.vectors["scenarios"]:
             seen = set()

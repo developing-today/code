@@ -30,6 +30,16 @@
 //!   operation's stable ID. Callers must not claim rollback, must not
 //!   blindly replay, and must reauthorize before a retry.
 //!
+//! A profile also declares the registered write policies its
+//! adapter can enforce ([`StoreProfile::check_write_policy`],
+//! IDEA-0009, #22060): a write through a *local* adapter is refused
+//! before any side effect when the adapter has not declared that it
+//! can enforce the write policy the namespace's record registers.
+//! The committed profiles declare none — enforcement is a deployment
+//! property, stated explicitly through
+//! [`StoreProfile::with_enforced_write_policies`], never assumed
+//! from the backend's identity.
+//!
 //! The crate exports these profiles as `id_store::port_adapter`.
 //! The store and journal rebuild conformance targets use that same
 //! public surface rather than compiling a separate copy of the module.
@@ -114,6 +124,7 @@ pub enum RetryRule {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreProfile {
     descriptor: PortDescriptor,
+    enforced_write_policies: Vec<String>,
     atomic_scope: AtomicScope,
     conditional_atomic_scope: Option<(AtomicScope, &'static str)>,
     commit_ambiguity: CommitAmbiguity,
@@ -125,6 +136,71 @@ impl StoreProfile {
     /// default write path.
     pub fn atomic_scope(&self) -> AtomicScope {
         self.atomic_scope
+    }
+
+    /// Whether this adapter is a local adapter: its descriptor
+    /// scope is `local` (the embedded backend). The registered
+    /// write-policy rule binds local adapters — the process's own
+    /// write path — because a process that cannot enforce a
+    /// namespace's registered write policy must not accept writes
+    /// to that namespace through it.
+    pub fn is_local(&self) -> bool {
+        self.descriptor.scope == "local"
+    }
+
+    /// The registered write policies this adapter declares it can
+    /// enforce, as policy tokens (`NamespaceDefinition::write_policy`).
+    pub fn enforced_write_policies(&self) -> &[String] {
+        &self.enforced_write_policies
+    }
+
+    /// Declare the registered write policies this adapter can
+    /// enforce. Enforcement is never inferred from the backend:
+    /// a policy that is not named here is a policy this adapter
+    /// does not enforce, and a local write under it is refused by
+    /// [`StoreProfile::check_write_policy`].
+    #[must_use]
+    pub fn with_enforced_write_policies(
+        mut self,
+        policies: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        for policy in policies {
+            let policy = policy.into();
+            if !self.enforced_write_policies.contains(&policy) {
+                self.enforced_write_policies.push(policy);
+            }
+        }
+        self
+    }
+
+    /// Whether this adapter declares it can enforce `write_policy`.
+    pub fn enforces_write_policy(&self, write_policy: &str) -> bool {
+        self.enforced_write_policies
+            .iter()
+            .any(|policy| policy == write_policy)
+    }
+
+    /// Refuse a write whose registered write policy this local
+    /// adapter cannot enforce, before any side effect — the
+    /// write-policy counterpart of [`StoreProfile::check_commit`].
+    /// The caller passes the write policy registered for the
+    /// namespace being written (the definition on record, or the
+    /// one a create would register). A non-local (hosted) adapter
+    /// is outside this rule: its enforcement is the hosted
+    /// service's own contract, not the local process's write path.
+    ///
+    /// # Errors
+    ///
+    /// [`PortError::UnenforceableWritePolicy`] when this adapter
+    /// is local and has not declared enforcement of `write_policy`.
+    pub fn check_write_policy(&self, write_policy: &str) -> Result<(), PortError> {
+        if !self.is_local() || self.enforces_write_policy(write_policy) {
+            return Ok(());
+        }
+        Err(PortError::UnenforceableWritePolicy {
+            policy: write_policy.to_string(),
+            port: self.descriptor.kind,
+        })
     }
 
     /// A broader scope available only under the stated condition,
@@ -218,6 +294,7 @@ impl RecordStorePort for StoreProfile {}
 /// commit outcomes.
 pub fn redb_profile() -> StoreProfile {
     StoreProfile {
+        enforced_write_policies: Vec::new(),
         descriptor: PortDescriptor {
             kind: PortKind::RecordStore,
             contract_version: PORT_CONTRACT_VERSION,
@@ -251,6 +328,7 @@ pub fn redb_profile() -> StoreProfile {
 /// stable-ID readback.
 pub fn turso_profile() -> StoreProfile {
     StoreProfile {
+        enforced_write_policies: Vec::new(),
         descriptor: PortDescriptor {
             kind: PortKind::RecordStore,
             contract_version: PORT_CONTRACT_VERSION,

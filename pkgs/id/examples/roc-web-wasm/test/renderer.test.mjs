@@ -3041,3 +3041,21 @@ test("<roc-wasm-app>: supports data-app, data-slot, data-mode, wasm-url, and dat
   el3.destroy();
 });
 
+
+
+test("semantic/2: extreme finite meter and sparkline ranges remain usable", () => {
+  const { container } = makeContainer();
+  renderSemantic(container, {
+    root: { kind: "page", children: [
+      { kind: "meter", attrs: { label: "Change", min: -1e308, value: 0, max: 1e308 } },
+      { kind: "sparkline", attrs: { title: "Extreme", points: "-1e308,0,1e308" } },
+    ] },
+  });
+  const meter = container.querySelector("meter");
+  assert.equal(meter.getAttribute("min"), "-1e308");
+  assert.equal(meter.getAttribute("max"), "1e308");
+  assert.equal(container.querySelector(".sem-meter-value").textContent, "0/1e308 (50%)");
+  const spark = container.querySelector(".sem-sparkline-glyphs");
+  assert.equal(spark.textContent, "▁▅█");
+  assert.equal(spark.getAttribute("aria-label"), "Extreme: min -1e308, max 1e308, last 1e308");
+});

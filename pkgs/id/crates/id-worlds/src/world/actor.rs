@@ -196,7 +196,7 @@ pub(crate) struct WorldActor {
     /// world, so this counter is the only place the failure is recorded.
     pub(crate) view_failures: u64,
     pub(crate) compaction_off: bool,
-    pub(crate) event_sender: broadcast::Sender<WorldEvent>,
+    pub(super) event_sender: fanout::EventFanout,
     pub(crate) revocation_sender: broadcast::Sender<u64>,
     pub(crate) records_sender: watch::Sender<(u64, Arc<Records>)>,
     pub(crate) replication_sender: broadcast::Sender<ReplicationUpdate>,
@@ -413,11 +413,12 @@ impl WorldActor {
                 }
                 }
             };
-            if matches!(command, WorldCommand::Shutdown { .. }) {
-                if let WorldCommand::Shutdown { reply } = command {
-                    let _ = reply.send(());
-                }
-                break;
+            if let WorldCommand::Shutdown { reply } = command {
+                // A caller can reopen this journal as soon as it wakes on
+                // another worker. Release the actor's file lock first.
+                drop(self);
+                let _ = reply.send(());
+                return;
             }
             self.metrics.record_queue_depth(receiver.len() as u64);
             // Group commit (#8239): an unsigned Input at the head of the
@@ -845,10 +846,17 @@ impl WorldActor {
                 session_id,
                 caller_account,
                 result,
+                attempt,
                 reply,
             } => {
                 let outcome = self
-                    .submit_form_result(token, session_id, caller_account, result)
+                    .submit_form_result_with_attempt(
+                        token,
+                        session_id,
+                        caller_account,
+                        result,
+                        attempt,
+                    )
                     .await;
                 let _ = reply.send(outcome);
             }
@@ -1094,21 +1102,8 @@ impl WorldActor {
                 }
                 let _ = reply.send(result);
             }
-            WorldCommand::ExportEntity {
-                handoff_id,
-                entity_ref,
-                source_region,
-                target_region,
-                prior_owner_epoch,
-                reply,
-            } => {
-                let result = self.export_entity(
-                    handoff_id,
-                    entity_ref,
-                    source_region,
-                    target_region,
-                    prior_owner_epoch,
-                );
+            WorldCommand::ExportEntity { dispatch, reply } => {
+                let result = self.export_entity(dispatch);
                 let _ = reply.send(result);
             }
             WorldCommand::HandoffWriteLease {
@@ -1230,12 +1225,8 @@ impl WorldActor {
             } => {
                 let _ = reply.send(self.core.events_after(&token, sequence));
             }
-            WorldCommand::ProjectEvent {
-                token,
-                event,
-                reply,
-            } => {
-                let _ = reply.send(self.core.project_for(&token, &event));
+            WorldCommand::ProjectEvent { token, reply } => {
+                let _ = reply.send(self.core.projection_scopes(&token));
             }
             WorldCommand::View {
                 token,
@@ -2427,7 +2418,7 @@ impl WorldActor {
             return;
         };
         let update = journal
-            .replication_snapshot()
+            .replication_snapshot_source()
             .map(ReplicationUpdate::Reset)
             .unwrap_or_else(|error| {
                 tracing::error!(
@@ -2455,7 +2446,6 @@ fn oversized_journal_compaction_error(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod replication_feed_tests {
     use super::*;
-    use std::io::Cursor;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2502,12 +2492,10 @@ mod replication_feed_tests {
 
         fn replication_snapshot_source(&mut self) -> Result<JournalSnapshotSource> {
             self.source_captures.fetch_add(1, Ordering::SeqCst);
-            let bytes: Vec<u8> = self.entries.iter().flat_map(journal_entry_line).collect();
-            Ok(JournalSnapshotSource::from_reader(
-                self.version,
-                bytes.len() as u64,
-                Cursor::new(bytes),
-            ))
+            Ok(JournalSnapshotSource::from_bytes(JournalSnapshot {
+                header_version: self.version,
+                bytes: self.entries.iter().flat_map(journal_entry_line).collect(),
+            }))
         }
 
         fn replication_header_version(&self) -> Option<u32> {
@@ -2982,7 +2970,10 @@ mod replication_feed_tests {
                 .find(|(_, line)| line.len() > super::super::replication::MAX_REPLICATION_PAYLOAD_BYTES)
                 .map(|(ordinal, line)| (ordinal, line.len()));
             let bytes: Vec<u8> = lines.into_iter().flatten().collect();
-            let source = JournalSnapshotSource::from_reader(1, bytes.len() as u64, Cursor::new(bytes));
+            let source = JournalSnapshotSource::from_bytes(JournalSnapshot {
+                header_version: 1,
+                bytes,
+            });
             let scanned = source.first_oversized_entry().unwrap();
             prop_assert_eq!(scanned, oracle);
         });
@@ -3149,9 +3140,10 @@ mod replication_feed_tests {
             })
             .unwrap();
 
-        let ReplicationUpdate::Reset(snapshot) = updates.try_recv().unwrap() else {
+        let ReplicationUpdate::Reset(source) = updates.try_recv().unwrap() else {
             panic!("header bump must publish a reset snapshot");
         };
+        let snapshot = source.read().unwrap();
         assert_eq!(snapshot.header_version, 2);
         let header = snapshot
             .bytes
@@ -3165,6 +3157,148 @@ mod replication_feed_tests {
                 version: 2,
             }
         );
+    }
+
+    /// A journal whose header version bumps on append (like
+    /// [`BumpingJournal`]) but which captures resets only through the
+    /// deferred source: its full-snapshot path counts calls and fails, so a
+    /// version reset that materialized the journal in the actor would
+    /// surface as `ResetFailed` and a nonzero count (#24004).
+    struct SourceResetJournal {
+        version: u32,
+        entries: Vec<JournalEntry>,
+        snapshot_calls: Arc<AtomicUsize>,
+        fail_source: bool,
+    }
+
+    impl WorldJournal for SourceResetJournal {
+        fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+            self.version = 2;
+            if let Some(JournalEntry::Created { version, .. }) = self.entries.first_mut() {
+                *version = self.version;
+            }
+            self.entries.push(entry.clone());
+            Ok(())
+        }
+
+        fn replication_snapshot(&mut self) -> Result<JournalSnapshot> {
+            self.snapshot_calls.fetch_add(1, Ordering::SeqCst);
+            anyhow::bail!("full snapshot must not be taken on the reset path")
+        }
+
+        fn replication_snapshot_source(&mut self) -> Result<JournalSnapshotSource> {
+            if self.fail_source {
+                anyhow::bail!("simulated snapshot source failure");
+            }
+            Ok(JournalSnapshotSource::from_bytes(JournalSnapshot {
+                header_version: self.version,
+                bytes: self.entries.iter().flat_map(journal_entry_line).collect(),
+            }))
+        }
+
+        fn replication_header_version(&self) -> Option<u32> {
+            Some(self.version)
+        }
+    }
+
+    fn source_reset_actor(snapshot_calls: &Arc<AtomicUsize>, fail_source: bool) -> WorldActor {
+        let core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        let journal = SourceResetJournal {
+            version: 1,
+            entries: vec![JournalEntry::Created {
+                world_id: "lobby".to_owned(),
+                version: 1,
+            }],
+            snapshot_calls: Arc::clone(snapshot_calls),
+            fail_source,
+        };
+        WorldActor::for_test(core, Box::new(SnapshotProgram), Some(Box::new(journal)))
+    }
+
+    #[test]
+    fn header_bump_reset_uses_the_deferred_source_not_a_full_snapshot() {
+        let snapshot_calls = Arc::new(AtomicUsize::new(0));
+        let mut actor = source_reset_actor(&snapshot_calls, false);
+        let mut updates = actor.replication_sender.subscribe();
+
+        actor
+            .persist(JournalEntry::Isolation {
+                isolation: Isolation::Unisolated,
+            })
+            .unwrap();
+
+        let ReplicationUpdate::Reset(source) = updates.try_recv().unwrap() else {
+            panic!("header bump must publish a reset");
+        };
+        assert_eq!(
+            snapshot_calls.load(Ordering::SeqCst),
+            0,
+            "the actor must not materialize the full journal for a version reset"
+        );
+        // Every broadcast clone materializes the same captured image
+        // independently, off the actor.
+        let snapshot = source.clone().read().unwrap();
+        assert_eq!(snapshot.header_version, 2);
+        assert_eq!(source.read().unwrap(), snapshot);
+        let lines: Vec<JournalEntry> = snapshot
+            .bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| serde_json::from_slice(line).unwrap())
+            .collect();
+        assert!(matches!(
+            lines.first(),
+            Some(JournalEntry::Created { version: 2, .. })
+        ));
+        assert!(matches!(
+            lines.last(),
+            Some(JournalEntry::Isolation {
+                isolation: Isolation::Unisolated
+            })
+        ));
+    }
+
+    #[test]
+    fn batch_header_bump_reset_uses_the_deferred_source_not_a_full_snapshot() {
+        let snapshot_calls = Arc::new(AtomicUsize::new(0));
+        let mut actor = source_reset_actor(&snapshot_calls, false);
+        let mut updates = actor.replication_sender.subscribe();
+
+        actor
+            .persist_batch(&[JournalEntry::Isolation {
+                isolation: Isolation::Unisolated,
+            }])
+            .unwrap();
+
+        let ReplicationUpdate::Reset(source) = updates.try_recv().unwrap() else {
+            panic!("batch header bump must publish a reset");
+        };
+        assert_eq!(
+            snapshot_calls.load(Ordering::SeqCst),
+            0,
+            "the actor must not materialize the full journal for a batch version reset"
+        );
+        let snapshot = source.read().unwrap();
+        assert_eq!(snapshot.header_version, 2);
+        assert!(snapshot.bytes.ends_with(b"\n"));
+    }
+
+    #[test]
+    fn header_bump_with_a_failing_source_publishes_reset_failed() {
+        let snapshot_calls = Arc::new(AtomicUsize::new(0));
+        let mut actor = source_reset_actor(&snapshot_calls, true);
+        let mut updates = actor.replication_sender.subscribe();
+
+        actor
+            .persist(JournalEntry::Isolation {
+                isolation: Isolation::Unisolated,
+            })
+            .unwrap();
+
+        assert!(matches!(
+            updates.try_recv().unwrap(),
+            ReplicationUpdate::ResetFailed
+        ));
     }
 
     #[tokio::test]
@@ -3257,9 +3391,10 @@ mod replication_feed_tests {
 
         actor.compact_if_due().await;
 
-        let ReplicationUpdate::Reset(snapshot) = updates.recv().await.unwrap() else {
+        let ReplicationUpdate::Reset(source) = updates.recv().await.unwrap() else {
             panic!("compaction must publish a reset snapshot");
         };
+        let snapshot = source.read().unwrap();
         assert_eq!(snapshot.bytes, std::fs::read(path).unwrap());
         assert!(snapshot.bytes.ends_with(b"\n"));
     }
@@ -3337,7 +3472,7 @@ mod replication_feed_tests {
         };
 
         let snapshot = snapshot_source.read().unwrap();
-        assert_eq!(reset.bytes, snapshot.bytes);
+        assert_eq!(reset.read().unwrap().bytes, snapshot.bytes);
         let chunks = split_entry_payload(&snapshot.bytes).unwrap();
         assert_ne!(chunks, [] as [Vec<u8>; 0]);
         assert!(
@@ -4687,7 +4822,7 @@ impl WorldActor {
         mut program: Box<dyn WorldProgram>,
         #[allow(unused_mut)] mut journal: Option<Box<dyn WorldJournal>>,
     ) -> Self {
-        let (events, _) = broadcast::channel(256);
+        let events = fanout::EventFanout::new();
         let (revocations, _) = broadcast::channel(256);
         let (replication_sender, _) = broadcast::channel(256);
         let (view_changed, _) = watch::channel(core.sequence);

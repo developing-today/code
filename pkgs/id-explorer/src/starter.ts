@@ -1,3 +1,11 @@
+import { relayHosts } from "../player/club/iroh-relays.mjs";
+
+import { hasOverride, withTarget } from "../community/target.mjs";
+import { appPath } from "../community/recents.mjs";
+import { bundled } from "./bundled.mjs";
+
+const launches = new Set(bundled.map((app) => app.launch));
+
 // This route runs only after the Worker's Access checks. Send no
 // assertion, cookies, or query string to the static asset binding.
 export async function starterResponse(request: Request, assets: Fetcher): Promise<Response> {
@@ -6,14 +14,61 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   }
   const url = new URL(request.url);
 
-  if (["/try", "/try/flight", "/try/peers", "/try/store", "/try/graph", "/try/player", "/try/platforms"].includes(url.pathname)) {
+  if (
+    [
+      "/try",
+      "/try/live",
+      "/try/sprites",
+      "/try/reach",
+      "/try/haven",
+      "/try/crew",
+      "/try/signal",
+      "/try/flight",
+      "/try/peers",
+      "/try/store",
+      "/try/pages",
+      "/try/community",
+      "/try/graph",
+      "/try/player",
+      "/try/tables",
+      "/try/realms",
+      "/try/platforms",
+    ].includes(url.pathname)
+  ) {
     url.pathname += "/";
     return Response.redirect(url, 308);
   }
+  const app = appPath(url);
+  const recordable = app && (!/^\/try\/(player|services|platforms)\//.test(app) || launches.has(app));
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
-  const embedded = ["/try/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/"].includes(url.pathname) ||
-    url.pathname.startsWith("/try/services/") || url.pathname.startsWith("/try/platforms/");
+  const embedded =
+    [
+      "/try/",
+      "/try/live/",
+      "/try/sprites/",
+      "/try/reach/",
+      "/try/haven/",
+      "/try/crew/",
+      "/try/signal/",
+      "/try/peers/",
+      "/try/flight/",
+      "/try/graph/",
+      "/try/pages/",
+      "/try/community/",
+      "/try/player/",
+      "/try/tables/",
+      "/try/realms/",
+    ].includes(url.pathname) ||
+    [
+      "/try/flight/recordings/",
+      "/try/realms/expedition",
+      "/try/realms/expedition.html",
+      "/try/realms/hollow",
+      "/try/realms/hollow.html",
+    ].includes(url.pathname) ||
+    url.pathname.startsWith("/try/services/") ||
+    url.pathname.startsWith("/try/platforms/");
   const result = await assets.fetch(new Request(url, { method: request.method }));
   const headers = new Headers(result.headers);
   headers.set("Cache-Control", "private, no-store");
@@ -25,8 +80,30 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "default-src 'none'",
       "script-src 'self' 'wasm-unsafe-eval'",
       "style-src 'self'",
-      "connect-src 'self'",
-      store ? "img-src 'self' https:" : "img-src 'self'",
+      // Keep all game pages same-origin. Only an explicitly launched
+      // multiplayer worker needs n0's HTTPS latency checks and relay sockets.
+      ...(["/try/player/", "/try/realms/", "/try/reach/", "/try/live/", "/try/sprites/", "/try/flight/"].includes(
+        url.pathname,
+      )
+        ? ["worker-src 'self'"]
+        : []),
+      ["/try/player/club/iroh-worker.mjs", "/try/reach/iroh.mjs"].includes(url.pathname)
+        ? "connect-src 'self' " +
+          relayHosts.map((name: string) => "https://" + name + "/ping wss://" + name + "/relay").join(" ")
+        : url.pathname === "/try/live/"
+          ? "connect-src 'self' " + (url.protocol === "https:" ? "wss://" : "ws://") + url.host + "/try/live/ws"
+          : // Only the user-initiated import worker can read external HTTPS
+            // bytes. The editor, game, API clients and graph remain same-origin.
+            url.pathname === "/try/sprites/url-reader.mjs"
+            ? "connect-src https:"
+            : url.pathname === "/try/reach/"
+              ? "connect-src 'self' " + (url.protocol === "https:" ? "wss://" : "ws://") + url.host + "/try/reach/ws"
+              : "connect-src 'self'",
+      store
+        ? "img-src 'self' https:"
+        : url.pathname.startsWith("/try/pages/")
+          ? "img-src 'self' data:"
+          : "img-src 'self'",
       "form-action 'none'",
       "base-uri 'none'",
       store ? "frame-src 'self'" : "frame-src 'none'",
@@ -34,13 +111,41 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     ].join("; "),
   );
   // Static host MIME tables differ on .mjs across releases.
-  if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type","application/wasm");
+  if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type", "application/wasm");
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
-  if (result.ok && url.pathname === "/try/everyday.download") {
-    headers.set("Content-Disposition", 'attachment; filename="ID-Everyday.html"');
+  const downloads: Record<string, string> = {
+    "/try/flight.download": "Flight",
+    "/try/driftline.download": "Driftline",
+    "/try/hollow.download": "Bell-Hollow",
+    "/try/everyday.download": "Everyday",
+    "/try/midway.download": "Midway",
+    "/try/tables.download": "Tables",
+    "/try/haven.download": "Sky-Courier",
+    "/try/signal.download": "Signal-Loom",
+    "/try/crew.download": "Crew-Calls",
+  };
+  const name = downloads[url.pathname];
+  if (result.ok && name) {
+    headers.set("Content-Disposition", `attachment; filename="ID-${name}.html"`);
     headers.set("Content-Type", "application/octet-stream");
   }
-  return new Response(result.body, { status: result.status, headers });
+  const response = new Response(result.body, { status: result.status, headers });
+  if (
+    recordable &&
+    typeof HTMLRewriter !== "undefined" &&
+    request.method === "GET" &&
+    result.status === 200 &&
+    headers.get("content-type")?.startsWith("text/html")
+  ) {
+    return new HTMLRewriter()
+      .on("body", {
+        element(el) {
+          el.append('<script type="module" src="/try/community/visit.mjs"></script>', { html: true });
+        },
+      })
+      .transform(response);
+  }
+  return response;
 }
 
 // Keep every original deep link and the normal home page. Inject links
@@ -53,11 +158,17 @@ export function linkStarter(request: Request, response: Response): Response {
     !response.headers.get("content-type")?.startsWith("text/html")
   )
     return response;
+  const url = new URL(request.url);
   const rewriter = new HTMLRewriter();
   for (const id of ["apps-launcher", "mobile-page-nav", "zero-js-nav"]) {
     rewriter.on("nav#" + id, {
       element(nav) {
-        nav.prepend('<a href="/try/store/">App store</a><a href="/try/">Try ID apps</a>', { html: true });
+        const link = (href: string, text: string) => {
+          const target = withTarget(href, url).replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+          return '<a href="' + target + '">' + text + "</a>";
+        };
+        const activity = hasOverride(url.searchParams) ? "" : link("/try/store/#activity", "Activity");
+        nav.prepend(link("/try/store/", "App store") + activity + link("/try/", "Try ID apps"), { html: true });
       },
     });
   }

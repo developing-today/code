@@ -168,7 +168,8 @@ sys.exit(0 if any(x["name"] == "bridge" and x["available"] for x in d.get("domai
 fetch() { # fetch URL SHA256 DEST
   local url=$1 sum=$2 dest=$3 tmp
   case "$sum" in @*@ | "") die "no pinned sha256 for $url (unpublished build?)" ;; esac
-  tmp=$(mktemp)
+  tmp=$(mktemp) || tmp=""
+  [ -n "$tmp" ] || die "mktemp failed to create download temp file for $url"
   curl -fsSL --retry 4 --retry-delay 2 -o "$tmp" "$url" 2>/dev/null || {
     rm -f "$tmp"
     [ -n "${FETCH_SOFT:-}" ] && return 1
@@ -186,7 +187,8 @@ fetch() { # fetch URL SHA256 DEST
 load_tool_pins() {
   local table="$(dirname "$SELF")/pinned-binaries.tsv" temporary="" pins
   if [ ! -e "$table" ]; then
-    temporary=$(mktemp)
+    temporary=$(mktemp) || temporary=""
+    [ -n "$temporary" ] || die "tools: mktemp failed to create pinned-binaries table temp file"
     table=$temporary
     if ! curl -fsSL --retry 4 --retry-delay 2 -o "$table" \
       https://raw.githubusercontent.com/developing-today/code/main/scripts/muse/pinned-binaries.tsv; then
@@ -416,7 +418,8 @@ if want restore; then
   # A box that runs as root in a restricted namespace cannot set the
   # snapshot's file ownership or some sandbox xattrs: restic reports each
   # as an error but restores the contents. Only those are tolerated.
-  rlog=$(mktemp)
+  rlog=$(mktemp) || rlog=""
+  [ -n "$rlog" ] || die "restore: mktemp failed to create restic log temp file"
   if ! restic restore latest --no-lock --target "$ROOT" --path "$SANDBOX_HOME/.config" >/dev/null 2>"$rlog"; then
     other=$(grep -v -e '^[[:space:]]*$' -e 'operation not permitted' -e 'xattr' -E -e '^Fatal: There were [0-9]+ errors' "$rlog" | head -5 || true)
     if [ -n "$other" ] || ! grep -q 'operation not permitted' "$rlog"; then
@@ -587,7 +590,8 @@ elif want tailnet; then
       sleep 1
     done
     if [ "$state" != Running ]; then
-      keyfile=$(mktemp)
+      keyfile=$(mktemp) || keyfile=""
+      [ -n "$keyfile" ] || die "tailnet: mktemp failed to create auth-key temp file"
       (
         umask 077
         secret tailscale.auth-key >"$keyfile"

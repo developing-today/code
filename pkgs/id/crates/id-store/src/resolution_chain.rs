@@ -8,7 +8,7 @@
 //! k distinct upstreams agree on it. Lens projection and network graph
 //! walks remain separate steps.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::name_candidates::{NameCandidate, NameCandidateError, NameCandidateStore, NamePath};
 
@@ -20,6 +20,37 @@ pub struct UpstreamCandidates<'a> {
     pub store: &'a NameCandidateStore,
     /// Signers whose assertions are authorized by this authority.
     pub authorized_signers: &'a BTreeSet<[u8; 32]>,
+}
+
+/// One policy-ready candidate. Callers validate authorization/liveness and
+/// sort each upstream's candidates by `order_key` before selection.
+#[derive(Clone, Debug)]
+pub(crate) struct PreparedResolutionCandidate<T> {
+    pub(crate) target: Vec<u8>,
+    pub(crate) order_key: Vec<u8>,
+    pub(crate) value: T,
+}
+
+/// One upstream's already filtered, deterministically ordered candidate set.
+#[derive(Clone, Debug)]
+pub(crate) struct PreparedResolutionUpstream<T> {
+    pub(crate) authority: String,
+    pub(crate) candidates: Vec<PreparedResolutionCandidate<T>>,
+}
+
+/// Generic first-match selection result shared by namespace record types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PrioritySelection<T> {
+    pub(crate) authority: String,
+    pub(crate) candidates: Vec<T>,
+}
+
+/// Generic k-of-n selection result shared by namespace record types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct QuorumSelection<T> {
+    pub(crate) target: Vec<u8>,
+    pub(crate) agreeing_authorities: Vec<String>,
+    pub(crate) candidates: Vec<T>,
 }
 
 /// All matching candidates from the first matching upstream in chain order.
@@ -46,16 +77,11 @@ pub fn resolve_priority(
     query: &NamePath,
     upstreams: &[UpstreamCandidates<'_>],
 ) -> Result<Option<PriorityMatch>, NameCandidateError> {
-    for upstream in upstreams {
-        let candidates = upstream.store.query(query, upstream.authorized_signers)?;
-        if !candidates.is_empty() {
-            return Ok(Some(PriorityMatch {
-                authority: upstream.authority.to_owned(),
-                candidates,
-            }));
-        }
-    }
-    Ok(None)
+    let prepared = prepare_name_upstreams(query, upstreams)?;
+    Ok(select_priority(&prepared).map(|selected| PriorityMatch {
+        authority: selected.authority,
+        candidates: selected.candidates,
+    }))
 }
 
 /// An explicit k-of-n quorum policy for namespace resolution.
@@ -107,6 +133,101 @@ pub struct QuorumMatch {
     pub candidates: Vec<NameCandidate>,
 }
 
+/// Select the first non-empty upstream from pre-filtered candidates. Candidate
+/// order keys define a deterministic order within each upstream; collisions
+/// are deliberately retained.
+pub(crate) fn select_priority<T: Clone>(
+    upstreams: &[PreparedResolutionUpstream<T>],
+) -> Option<PrioritySelection<T>> {
+    let upstream = upstreams
+        .iter()
+        .find(|upstream| !upstream.candidates.is_empty())?;
+    let mut candidates = upstream.candidates.iter().collect::<Vec<_>>();
+    candidates.sort_by(|left, right| left.order_key.cmp(&right.order_key));
+    Some(PrioritySelection {
+        authority: upstream.authority.clone(),
+        candidates: candidates
+            .into_iter()
+            .map(|candidate| candidate.value.clone())
+            .collect(),
+    })
+}
+
+/// Select a k-of-n target from pre-filtered candidates. Agreement is counted
+/// once per upstream, while every matching candidate from agreeing upstreams
+/// is retained in deterministic order.
+pub(crate) fn select_quorum<T: Clone>(
+    upstreams: &[PreparedResolutionUpstream<T>],
+    required: usize,
+) -> Option<QuorumSelection<T>> {
+    let mut groups: BTreeMap<Vec<u8>, BTreeMap<usize, Vec<&PreparedResolutionCandidate<T>>>> =
+        BTreeMap::new();
+    for (index, upstream) in upstreams.iter().enumerate() {
+        for candidate in &upstream.candidates {
+            groups
+                .entry(candidate.target.clone())
+                .or_default()
+                .entry(index)
+                .or_default()
+                .push(candidate);
+        }
+    }
+    let winner = groups
+        .into_iter()
+        .filter(|(_, by_upstream)| by_upstream.len() >= required)
+        .min_by(|(left_target, left), (right_target, right)| {
+            left.keys()
+                .next()
+                .cmp(&right.keys().next())
+                .then_with(|| left_target.cmp(right_target))
+        })?;
+    let (target, by_upstream) = winner;
+    let mut agreeing_authorities = Vec::with_capacity(by_upstream.len());
+    let mut candidates = Vec::new();
+    for (index, mut upstream_candidates) in by_upstream {
+        agreeing_authorities.push(upstreams[index].authority.clone());
+        upstream_candidates.sort_by(|left, right| left.order_key.cmp(&right.order_key));
+        candidates.extend(
+            upstream_candidates
+                .into_iter()
+                .map(|candidate| candidate.value.clone()),
+        );
+    }
+    Some(QuorumSelection {
+        target,
+        agreeing_authorities,
+        candidates,
+    })
+}
+
+/// Prepare the existing name-candidate API for the shared selectors.
+fn prepare_name_upstreams(
+    query: &NamePath,
+    upstreams: &[UpstreamCandidates<'_>],
+) -> Result<Vec<PreparedResolutionUpstream<NameCandidate>>, NameCandidateError> {
+    upstreams
+        .iter()
+        .map(|upstream| {
+            let candidates = upstream
+                .store
+                .query(query, upstream.authorized_signers)?
+                .into_iter()
+                .map(|value| {
+                    Ok(PreparedResolutionCandidate {
+                        target: value.target().to_vec(),
+                        order_key: value.candidate_id()?.digest().to_vec(),
+                        value,
+                    })
+                })
+                .collect::<Result<Vec<_>, NameCandidateError>>()?;
+            Ok(PreparedResolutionUpstream {
+                authority: upstream.authority.to_owned(),
+                candidates,
+            })
+        })
+        .collect()
+}
+
 /// Resolve `query` against a k-of-n quorum chain.
 ///
 /// Every configured upstream is consulted. A target reaches quorum when at
@@ -132,43 +253,14 @@ pub fn resolve_quorum(
             "quorum requires more upstreams than are configured",
         ));
     }
-    // target -> upstream index -> (authority, that upstream's candidates for the target)
-    let mut groups: std::collections::BTreeMap<
-        Vec<u8>,
-        std::collections::BTreeMap<usize, (String, Vec<NameCandidate>)>,
-    > = std::collections::BTreeMap::new();
-    for (index, upstream) in upstreams.iter().enumerate() {
-        for candidate in upstream.store.query(query, upstream.authorized_signers)? {
-            let by_upstream = groups.entry(candidate.target().to_vec()).or_default();
-            let (_, candidates) = by_upstream
-                .entry(index)
-                .or_insert_with(|| (upstream.authority.to_owned(), Vec::new()));
-            candidates.push(candidate);
-        }
-    }
-    let winner = groups
-        .into_iter()
-        .filter(|(_, by_upstream)| by_upstream.len() >= policy.required())
-        .min_by(|(left_target, left), (right_target, right)| {
-            let left_first = left.keys().next().copied().unwrap_or(usize::MAX);
-            let right_first = right.keys().next().copied().unwrap_or(usize::MAX);
-            left_first
-                .cmp(&right_first)
-                .then_with(|| left_target.cmp(right_target))
-        });
-    Ok(winner.map(|(target, by_upstream)| {
-        let mut agreeing_authorities = Vec::with_capacity(by_upstream.len());
-        let mut candidates = Vec::new();
-        for (_, (authority, mut upstream_candidates)) in by_upstream {
-            agreeing_authorities.push(authority);
-            candidates.append(&mut upstream_candidates);
-        }
-        QuorumMatch {
-            target,
-            agreeing_authorities,
-            candidates,
-        }
-    }))
+    let prepared = prepare_name_upstreams(query, upstreams)?;
+    Ok(
+        select_quorum(&prepared, policy.required()).map(|selected| QuorumMatch {
+            target: selected.target,
+            agreeing_authorities: selected.agreeing_authorities,
+            candidates: selected.candidates,
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -283,7 +375,9 @@ mod tests {
     fn store_with(entries: &[(&str, &[u8], &str, u8)]) -> NameCandidateStore {
         let mut store = NameCandidateStore::default();
         for (name, target, source, seed) in entries {
-            store.insert(candidate(name, target, source, *seed)).unwrap();
+            store
+                .insert(candidate(name, target, source, *seed))
+                .unwrap();
         }
         store
     }

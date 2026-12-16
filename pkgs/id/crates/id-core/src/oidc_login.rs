@@ -15,8 +15,8 @@
 
 use std::fmt;
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngExt as _;
 use ring::signature::{self, RsaPublicKeyComponents, UnparsedPublicKey};
 use serde_json::Value as Json;
@@ -462,7 +462,7 @@ fn percent_encode(text: &str, out: &mut String) {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use ring::rand::SystemRandom;
-    use ring::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_FIXED_SIGNING};
+    use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
 
     use super::*;
 
@@ -721,7 +721,9 @@ mod tests {
             &pkce,
         );
         let url = request.url();
-        assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?response_type=code&"));
+        assert!(
+            url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?response_type=code&")
+        );
         assert!(url.contains("redirect_uri=https%3A%2F%2Fid.example%2Fcb%3Fx%3D1"));
         assert!(url.contains("code_challenge_method=S256"));
         assert!(url.contains(&format!("nonce={}", request.nonce)));

@@ -226,6 +226,31 @@ pub fn render_file_list(page: &FileListPage) -> String {
     );
     html.push_str("</div>");
 
+    // Keep the form and its live status outside the volatile list. Search,
+    // pagination and tag notifications replace only the rows below.
+    html.push_str(
+        r#"<div id="bulk-action-bar" role="group" aria-label="Selected file actions" hidden>
+          <div class="bulk-heading">
+            <strong id="bulk-count">0 selected</strong>
+            <button type="button" class="btn btn-ghost btn-sm" aria-label="Clear file selection" onclick="window.idApp?.bulkClearSelection?.()">Clear</button>
+          </div>
+          <div class="bulk-fields">
+            <input type="text" id="bulk-tag-key" aria-label="Bulk tag key" class="input input-sm bg-base-100" placeholder="Tag key" />
+            <input type="text" id="bulk-tag-value" aria-label="Bulk tag value" class="input input-sm bg-base-100" placeholder="Value (optional)" />
+            <button type="button" class="btn btn-sm btn-outline" aria-label="Add bulk tag" onclick="window.idApp?.bulkAddTag?.()">Add tag</button>
+          </div>
+          <div class="bulk-fields">
+            <input type="text" id="bulk-send-dest" aria-label="Destination server node ID" class="input input-sm bg-base-100" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Destination node ID" />
+            <button type="button" class="btn btn-sm btn-outline" aria-label="Send selected files to server" onclick="window.idApp?.bulkSendToServer?.()">Send to server</button>
+          </div>
+        </div>
+        <div id="bulk-feedback">
+          <p id="bulk-status" role="status" aria-atomic="true"></p>
+          <button type="button" id="bulk-stop" class="btn btn-sm btn-outline" hidden>Stop after current file</button>
+          <details id="bulk-receipts" hidden><summary>File results</summary><ol></ol></details>
+        </div>"#,
+    );
+
     // Inner content (list + pagination) — replaceable via SPA navigation
     html.push_str("<div id=\"file-list-content\">");
     html.push_str(&render_file_list_content(page));
@@ -251,19 +276,6 @@ pub fn render_file_list_content(page: &FileListPage) -> String {
             html.push_str("<p class=\"text-muted p-4\">No files stored yet.</p>");
         }
     } else {
-        // Bulk action bar (hidden by default, shown when files are selected)
-        html.push_str(
-            "<div class=\"flex items-center gap-2 px-3 py-2 border-b border-base-300 text-xs\" id=\"bulk-action-bar\" style=\"display:none;\">",
-        );
-        html.push_str("<span class=\"font-bold\" id=\"bulk-count\">0 selected</span>");
-        html.push_str("<input type=\"text\" id=\"bulk-tag-key\" aria-label=\"Bulk tag key\" class=\"input input-bordered input-xs w-24 bg-base-100\" placeholder=\"key\" />");
-        html.push_str("<input type=\"text\" id=\"bulk-tag-value\" aria-label=\"Bulk tag value\" class=\"input input-bordered input-xs w-24 bg-base-100\" placeholder=\"value (optional)\" />");
-        html.push_str("<button class=\"btn btn-ghost btn-xs font-mono\" aria-label=\"Add bulk tag\" onclick=\"window.idApp?.bulkAddTag?.()\">+ add tag</button>");
-        html.push_str("<input type=\"text\" id=\"bulk-send-dest\" aria-label=\"Destination server node ID\" class=\"input input-bordered input-xs w-32 bg-base-100\" placeholder=\"destination node ID\" />");
-        html.push_str("<button class=\"btn btn-ghost btn-xs font-mono\" aria-label=\"Send selected files to server\" onclick=\"window.idApp?.bulkSendToServer?.()\">Send to server\u{2026}</button>");
-        html.push_str("<button class=\"btn btn-ghost btn-xs font-mono text-base-content/50\" aria-label=\"Clear file selection\" onclick=\"window.idApp?.bulkClearSelection?.()\">clear</button>");
-        html.push_str("</div>");
-
         html.push_str("<ul class=\"list-none m-0 p-0\">");
         for file in files {
             let name_escaped = html_escape(&file.name);
@@ -960,9 +972,10 @@ pub fn render_world_page(assets: &AssetUrls, world_socket: Option<&str>) -> Stri
           </label>
           <label class="form-control w-40">
             <span class="label-text">Maximum bytes</span>
-            <input data-world-working-set-max-bytes class="input input-bordered input-sm" type="number" min="0" step="1" value="1048576" aria-label="Maximum offline working-set bytes">
+            <input data-world-working-set-max-bytes class="input input-bordered input-sm" type="number" min="0" max="786432" step="1" value="786432" aria-label="Maximum offline working-set bytes">
           </label>
           <button data-world-working-set-plan class="btn btn-secondary btn-sm self-end" type="button" disabled>Check readiness</button>
+          <button data-world-working-set-forget class="btn btn-ghost btn-sm self-end" type="button">Forget saved working set</button>
         </div>
         <output data-world-working-set-status role="status" aria-live="polite" class="text-sm opacity-70">Join to check current authorization and local availability.</output>
         <ol data-world-working-set-results class="space-y-1 text-sm" aria-live="polite"></ol>

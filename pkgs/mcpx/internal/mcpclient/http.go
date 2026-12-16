@@ -44,8 +44,11 @@ type HTTPTransport struct {
 	// negotiated is the legacy version initialize settled on; it is what
 	// MCP-Protocol-Version carries on every later legacy request.
 	negotiated string
-	// getStream is set once the standalone GET stream has been started.
-	getStream bool
+	// getStream prevents duplicate listeners within one session, including
+	// when the upstream refuses standalone streams with HTTP 405.
+	// getStreamCancel retires the listener when session recovery replaces it.
+	getStream       bool
+	getStreamCancel context.CancelFunc
 
 	incoming chan inbound
 	errCh    chan error
@@ -578,18 +581,23 @@ var streamClient = &http.Client{CheckRedirect: refuseCrossOriginRedirect}
 //
 // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#listening-for-messages-from-the-server
 func (t *HTTPTransport) listen() {
+	ctx, cancel := context.WithCancel(context.Background())
 	t.sessionMu.Lock()
 	if t.getStream {
 		t.sessionMu.Unlock()
+		cancel()
 		return
 	}
 	t.getStream = true
+	t.getStreamCancel = cancel
 	t.sessionMu.Unlock()
 
-	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		<-t.closed
-		cancel()
+		select {
+		case <-t.closed:
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 	t.wg.Add(1)
 	go func() {
@@ -872,11 +880,20 @@ func (t *HTTPTransport) Resume(h HTTPHandoff) {
 // errors, not a forgotten session.
 func (t *HTTPTransport) forgetSession() bool {
 	t.sessionMu.Lock()
-	defer t.sessionMu.Unlock()
 	if t.sessionID == "" {
+		t.sessionMu.Unlock()
 		return false
 	}
 	t.sessionID = ""
+	cancel := t.getStreamCancel
+	t.getStreamCancel = nil
+	t.getStream = false
+	t.sessionMu.Unlock()
+	// A standalone GET belongs to the session being retired. Stop it before
+	// initialize finishes and listen() opens the replacement session's stream.
+	if cancel != nil {
+		cancel()
+	}
 	return true
 }
 

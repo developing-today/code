@@ -1,0 +1,105 @@
+"""Exercise discovery through the same CLI that app developers use."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+from roc_kit_catalog import fixture_package_aliases
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT / "scripts/roc-kit.py"
+
+
+class Catalog(unittest.TestCase):
+    def search(self, *args, status=0):
+        result = subprocess.run([sys.executable, str(TOOL), "list", *args],
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, status, result.stderr)
+        return result
+
+    def test_qualified_members(self):
+        # Oracle: each spelling reaches the same package and only the requested method.
+        for query in ("History.undo", "runtime.History.undo", "id-runtime.History.undo", "Runtime UNDO"):
+            output = self.search(query).stdout
+            self.assertIn("import runtime.History", output)
+            self.assertIn("undo : ", output)
+            self.assertNotIn("redo : ", output)
+        rows = json.loads(self.search("--json", "kit.Panel.records").stdout)
+        self.assertEqual([row["package"] for row in rows], ["id-app-kit"])
+        self.assertTrue(rows[0]["bundled"])
+        self.assertIn("text : Data -> Str", rows[0]["signatures"])
+
+    def test_repository_scope(self):
+        # Oracle: a legacy module is discoverable only by explicit opt-in.
+        self.search("Qr.to_svg", status=1)
+        rows = json.loads(self.search("--all", "--json").stdout)
+        by_key = {(row["package"], row["module"]): row for row in rows}
+        self.assertEqual(len(rows), len(by_key))
+        qr = by_key["id-qr", "Qr"]
+        self.assertFalse(qr["bundled"])
+        self.assertTrue(any(sig.startswith("to_svg :") for sig in qr["signatures"]))
+        self.assertFalse(any(sig.startswith("format_bits :") for sig in qr["signatures"]))
+        self.assertEqual(by_key["id-feed-reader", "App"]["path"], "packages/id-feed-reader/package.roc")
+        self.assertIn(("id-runtime", "Agenda"), by_key)
+        self.assertIn(("id-calendar-recurrence", "Agenda"), by_key)
+        sprites = ROOT / "packages/id-sprites"
+        if (sprites / "package.roc").is_file():
+            self.assertIn(("id-sprites", "Sprites"), by_key)
+            gallery = by_key["id-sprites", "Gallery"]
+            if not (sprites / "Gallery.roc").exists():
+                self.assertIn("ensure-gallery.sh", gallery["summary"])
+                self.assertEqual(gallery["signatures"], [])
+                self.assertIn("ensure-gallery.sh", self.search("--all", "sprites.Gallery").stdout)
+                self.assertFalse((sprites / "Gallery.roc").exists())
+        for row in rows:
+            self.assertTrue((ROOT / row["path"]).is_file(), row)
+        self.assertIn("source only", self.search("--all", "Qr.to_svg").stdout)
+
+    def test_consumer_alias_discovery_ignores_comments_and_body_strings(self):
+        fixture = '''# historical: "../unused/package.roc"
+package [Consumer] {
+    # commented: "../old/package.roc",
+    public_api: "../package.roc",
+    sibling: "../../../packages/other/package.roc", # alias used by the fixture
+}
+note = "../not-a-dependency/package.roc"
+'''
+        self.assertEqual(fixture_package_aliases(fixture),
+                         ["../package.roc", "../../../packages/other/package.roc"])
+        self.assertEqual(fixture_package_aliases('note = "../unrelated/package.roc"'), [])
+
+    def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
+        result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        inventory = json.loads(result.stdout)
+        by_name = {row["package"]: row for row in inventory}
+        self.assertEqual(list(by_name), sorted(by_name))
+        self.assertEqual(set(by_name), {p.name for p in (ROOT / "packages").glob("id-*")
+                                       if (p / "package.roc").is_file() or (p / "main.roc").is_file()})
+        self.assertEqual(by_name["id-qr"]["modules"], ["Qr"])
+        self.assertEqual(by_name["id-qr"]["import_policy"], "zero-dependency")
+        self.assertIn("packages/id-qr/tests/package.roc", by_name["id-qr"]["consumer_manifests"])
+        self.assertIn("packages/id-starter-witness/package.roc",
+                      by_name["id-calculator"]["consumer_manifests"])
+        feed = by_name["id-feed-reader"]
+        self.assertEqual(feed["manifest"], "packages/id-feed-reader/package.roc")
+        self.assertEqual(feed["modules"], ["App"])
+        self.assertEqual(feed["import_policy"], "zero-dependency")
+        self.assertEqual(feed["import_observations"], [])
+        self.assertIn("packages/id-feed-reader/tests/package.roc", feed["consumer_manifests"])
+        for row in inventory:
+            for consumer in row["consumer_manifests"]:
+                self.assertTrue((ROOT / consumer).is_file(), consumer)
+
+    def test_typo_hint_keeps_stdout_machine_readable(self):
+        # Oracle: stderr carries human hints independently of the JSON protocol.
+        result = self.search("--json", "Histroy", status=1)
+        self.assertEqual(json.loads(result.stdout), [])
+        self.assertIn("History", result.stderr)
+        self.assertIn("--all", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

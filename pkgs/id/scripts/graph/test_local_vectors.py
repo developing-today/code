@@ -123,9 +123,64 @@ print(json.dumps({'model': 'MODEL_NAME', 'query_sha256': sha(data['query']),
         self.collection.pack(after, True)
         self.assertEqual(before.read_bytes(), after.read_bytes())
 
+    def test_malformed_db_or_query_refused_before_table_or_helper(self):
+        # Oracle: ValueError, never AttributeError; no graph_vectors table
+        # is created and the helper is never invoked.
+        with patch("local_vectors._invoke") as run:
+            for bad_db in [None, "db", 123, object()]:
+                with self.assertRaises(ValueError):
+                    local_vectors.generate(bad_db, [], {}, "car")
+            for bad_query in ["", " ", "z" * 4097, None, 123, "q\ud800"]:
+                with self.assertRaises(ValueError):
+                    local_vectors.generate(self.db, [], {}, bad_query)
+            run.assert_not_called()
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM sqlite_master WHERE name='graph_vectors'"
+        ).fetchone(), (0,))
+
     def test_malformed_helper_command_is_refused_before_subprocess(self):
-        for command in ([], (), None, "/bin/true", [123], [b"helper"], [""], ["helper", None]):
+        for command in ([], (), None, "/bin/true", [123], [b"helper"], [""], ["helper", None],
+                        ["/bin/true\ud800"], ["/bin/true\0x"]):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 local_vectors.generate(self.db, command, {}, "car")
         with self.assertRaises(RuntimeError):
             local_vectors.generate(self.db, ("/nonexistent-atlas-helper",), {}, "car")
+
+    def test_oversized_batch_and_command_refused_before_hashing(self):
+        # Oracle (#23641): count/length caps reject before any text is
+        # hashed, the helper is invoked, or a table is created; the
+        # helper command itself is count/length bounded.
+        big = "a" * (local_vectors.MAX_TEXT_BYTES + 1)
+        with patch("local_vectors._invoke") as run, \
+                patch("local_vectors._sha") as hashed:
+            for texts in ({str(i): str(i)
+                           for i in range(local_vectors.MAX_TEXTS + 1)},
+                          {sha("x"): big},
+                          {sha("x"): "a" * (local_vectors.MAX_TEXT_BYTES // 2 + 1),
+                           sha("y"): "b" * (local_vectors.MAX_TEXT_BYTES // 2 + 1)}):
+                with self.assertRaisesRegex(ValueError, "1024 distinct texts"):
+                    local_vectors.generate(self.db, [], texts, "car")
+            run.assert_not_called()
+            hashed.assert_not_called()
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM sqlite_master WHERE name='graph_vectors'"
+        ).fetchone(), (0,))
+        for command in (["/bin/true"] * (local_vectors.MAX_COMMAND_ARGS + 1),
+                        ["/" + "a" * local_vectors.MAX_COMMAND_ARG]):
+            with self.assertRaises(ValueError):
+                local_vectors._invoke(command, {})
+
+    def test_surrogate_inputs_refused_with_module_value_error(self):
+        # #23562 oracle: exact ValueError (not leaked UnicodeEncodeError,
+        # its subclass) with the module's own message, before table/helper.
+        with patch("local_vectors._invoke") as run:
+            with self.assertRaisesRegex(ValueError, "nonempty query"):
+                local_vectors.generate(self.db, [], {}, "q\ud800")
+            with self.assertRaisesRegex(ValueError, "SHA-256 of their text"):
+                local_vectors.generate(self.db, [], {"x": "t\ud800"}, "car")
+            run.assert_not_called()
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM sqlite_master WHERE name='graph_vectors'"
+        ).fetchone(), (0,))
+        with self.assertRaisesRegex(ValueError, "helper command arguments"):
+            local_vectors._invoke(["/bin/true\ud800"], {})

@@ -286,6 +286,10 @@ usage: repo-queue health [--queue <name>] [--worker <id>]
 
 **Behaviour.** POSTs `/health` through the fallback-switch path: a dead primary switches the work to the GitHub fallback, exit 6 (see [the fallback queue](queue-fallback.md)). Output: first line `project: <netloc> (resolved via <source>)` (source defaults to `bitwarden`), then a table whose columns are whatever keys the broker's health rows carry (per-queue counts by status); `(no queues have tasks)` when empty. This verb is distinct from the broker's unauthenticated `GET /healthz`.
 
+**Broker lease recoveries.** `lease_recovered_24h`, `lease_recovered_7d`, and `lease_recovered_previous_7d` count durable `lease_expired` events, not currently failed task rows. They count each recovery separately, including repeated recoveries of one task and recoveries of tasks that later finish. `lease_expired_at_cap` and unrelated events are excluded. These are **broker lease recoveries**, not monitor label repairs or proof of delivery certification; they do not certify the epic's acceptance criteria.
+
+One clock reading defines the windows `(now - 24h, now]`, `(now - 7d, now]`, and `(now - 14d, now - 7d]`: the lower bound is exclusive (matching the existing terminal-counter convention), the upper bound inclusive, and future events excluded. `--queue` scopes these counts too; queues with tasks but no matching recovery events retain zero in every window. Compare the two seven-day counters for the broker recovery trend without conflating it with the monitor repair trend.
+
 Exit codes: 0 ok · 2 usage · 3 transport · 4 broker store failure · 6 fallback switch on primary-store failure.
 
 ```text

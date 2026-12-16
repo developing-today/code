@@ -145,16 +145,33 @@ impl Inventory {
         self.resources.iter().find(|r| &r.id == id)
     }
 
-    /// Resource classes both present and declared absent contradict the deployment.
+    /// Categories cannot be both present and absent, and a resource ID has one kind.
     fn declaration_conflicts(&self) -> Vec<DenyReason> {
-        ResourceKind::ALL
+        let mut reasons: Vec<_> = ResourceKind::ALL
             .into_iter()
             .filter(|kind| {
                 self.declared_absent.contains(kind)
                     && self.resources.iter().any(|r| r.kind == *kind)
             })
             .map(|kind| DenyReason::OutOfPolicy(kind.plane()))
-            .collect()
+            .collect();
+        let mut by_id = BTreeMap::new();
+        let mut conflicting = BTreeSet::new();
+        for record in &self.resources {
+            if let Some(previous) = by_id.insert(&record.id, record.kind) {
+                if previous != record.kind {
+                    conflicting.insert(previous);
+                    conflicting.insert(record.kind);
+                }
+            }
+        }
+        for kind in conflicting {
+            let reason = DenyReason::OutOfPolicy(kind.plane());
+            if !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+        reasons
     }
 
     /// Resource classes whose placement cannot be established: neither recorded nor
@@ -433,7 +450,9 @@ mod tests {
             ResourceKind::ExecutionHost => "host",
         };
         if !inv.resources.iter().any(|record| record.kind == kind) {
-            inv = inv.add_resource(id, kind).add_evidence(ev(kind.plane(), id));
+            inv = inv
+                .add_resource(id, kind)
+                .add_evidence(ev(kind.plane(), id));
         }
         inv.declared_absent.insert(kind);
         let scope = if unscoped { Scope::Unscoped } else { scoped() };
@@ -445,7 +464,9 @@ mod tests {
         };
         assert_eq!(decision.is_allow(), unscoped);
         if !unscoped {
-            assert!(matches!(decision, Decision::Deny(reasons) if reasons.contains(&DenyReason::OutOfPolicy(kind.plane()))));
+            assert!(
+                matches!(decision, Decision::Deny(reasons) if reasons.contains(&DenyReason::OutOfPolicy(kind.plane())))
+            );
         }
     }
 
@@ -464,6 +485,32 @@ mod tests {
         #[test]
         fn test_declaration_consistency_property(kind_index in 0usize..ResourceKind::ALL.len(), operation in 0usize..4, unscoped in proptest::prelude::any::<bool>()) {
             assert_declaration_model(kind_index, operation, unscoped);
+        }
+    }
+
+    #[test]
+    fn resource_kind_conflicts_deny_scoped_admission_in_either_order() {
+        let scope = scoped();
+        let host = ResourceId("host".into());
+        let valid_duplicate = inventory().add_resource("journal", ResourceKind::Journal);
+        assert_eq!(admit_world_create(&valid_duplicate, &scope, 1, &OK), Decision::Allow);
+        assert_eq!(admit_work_submission(&valid_duplicate, &scope, &host, 1, &OK), Decision::Allow);
+
+        // The same declared storage plane could otherwise mask that one ID
+        // names two incompatible resource roles.
+        let mut conflicting = inventory().add_resource("journal", ResourceKind::BlobStore);
+        for _ in 0..2 {
+            for decision in [
+                admit_world_create(&conflicting, &scope, 1, &OK),
+                admit_world_open(&conflicting, &scope, 1, &OK),
+                admit_world_restore(&conflicting, &scope, 1, &OK),
+                admit_work_submission(&conflicting, &scope, &host, 1, &OK),
+            ] {
+                assert_eq!(decision, Decision::Deny(vec![DenyReason::OutOfPolicy(Plane::Storage)]));
+            }
+            assert_eq!(admit_world_restore(&conflicting, &Scope::Unscoped, 1, &OK), Decision::Allow);
+            assert_eq!(admit_work_submission(&conflicting, &Scope::Unscoped, &host, 1, &OK), Decision::Allow);
+            conflicting.resources.reverse();
         }
     }
 

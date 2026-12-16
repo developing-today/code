@@ -39,5 +39,14 @@ fn envelope_verify_rejects_same_length_tampered_payload() {
     let err = env.verify(&ProfileDispatch::default()).unwrap_err();
     assert_eq!(err, EnvelopeError::Id(IdShapeError::DigestMismatch));
     assert_eq!(err.class(), "digest_mismatch");
-    let _ = (BODY_VERSION, MAX_LABEL_BYTES, SIGNATURE_DOMAIN_PREFIX, Value::Null, EnvelopeId::from_content_id, LogicalGraphId::new, ContentId::of_bytes, signature_preimage);
+    let _ = (
+        BODY_VERSION,
+        MAX_LABEL_BYTES,
+        SIGNATURE_DOMAIN_PREFIX,
+        Value::Null,
+        EnvelopeId::from_content_id,
+        LogicalGraphId::new,
+        ContentId::of_bytes,
+        signature_preimage,
+    );
 }

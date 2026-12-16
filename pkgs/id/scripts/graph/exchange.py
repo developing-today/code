@@ -11,14 +11,21 @@ from urllib.parse import urlsplit
 
 from collection import (
     CHUNK, MAGIC, MAGIC_V2, MAX_HEADER, MAX_PACK, cid, copy_exact, decode, digest, encode, inventory,
-    pack_magic,
+    pack_magic, reference_pack,
 )
 
 
 class _Directory:
     def __init__(self, root):
         self.root = Path(root)
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            # Existing file/FIFO/dangling symlink (FileExistsError) and
+            # file-parent paths (NotADirectoryError) fail closed with the
+            # same ValueError as a symlink-to-directory below, never a
+            # raw OSError leak from mkdir.
+            raise ValueError("expected a private bucket directory") from None
         if self.root.is_symlink() or not self.root.is_dir():
             raise ValueError("expected a private bucket directory")
 
@@ -78,8 +85,24 @@ def open_bucket(location: str, endpoint: str | None = None):
         raise ValueError("expected a private directory or s3://bucket/prefix") from None
     if not isinstance(location, str):
         raise ValueError("expected a private directory or s3://bucket/prefix")
+    # Boundary: surrogate/overlong locations leaked UnicodeEncodeError
+    # or OSError from mkdir, and a surrogate/unbounded endpoint passed
+    # validation through to the S3 client.
+    try:
+        location.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("expected a private directory or s3://bucket/prefix") from None
+    if len(location) > 4096:
+        raise ValueError("expected a private directory or s3://bucket/prefix")
     if endpoint is not None and not isinstance(endpoint, str):
         raise ValueError("expected an HTTPS S3 endpoint")
+    if endpoint is not None:
+        try:
+            endpoint.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("expected an HTTPS S3 endpoint") from None
+        if len(endpoint) > 2048:
+            raise ValueError("expected an HTTPS S3 endpoint")
     if location.startswith("s3://"):
         match = re.fullmatch(
             r"s3://([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])((?:/[a-zA-Z0-9_.-]+)*)/?", location
@@ -107,13 +130,6 @@ def open_bucket(location: str, endpoint: str | None = None):
     return _Directory(location)
 
 
-def _manifest(objects):
-    header = encode({"objects": objects, "full": False})
-    if len(header) > MAX_HEADER:
-        raise ValueError("pack header too large")
-    return pack_magic(objects) + len(header).to_bytes(4, "big") + header
-
-
 def _sizes(objects, full):
     sizes = inventory(objects)
     if full and sum(sizes.values()) > MAX_PACK:
@@ -121,12 +137,32 @@ def _sizes(objects, full):
     return sizes
 
 
+def _require(obj, methods, what):
+    if any(not callable(getattr(obj, method, None)) for method in methods):
+        raise ValueError(f"expected {what}")
+
+
 def publish(collection, bucket, full=False) -> str:
     """Upload one verified copy per hash when requested, then publish the pin."""
     if type(full) is not bool:
         raise ValueError("full must be a boolean")
-    objects = collection.objects()
-    manifest = _manifest(objects)
+    _require(collection, ("objects", "write_content") if full else ("objects",),
+             "a collection")
+    return publish_selected(collection, bucket, collection.objects(), full)
+
+
+def publish_selected(collection, bucket, objects, full=False):
+    """Publish an explicit descriptor scope under its canonical reference pin."""
+    if type(full) is not bool:
+        raise ValueError("full must be a boolean")
+    if full:
+        _require(collection, ("write_content",), "a collection")
+        if not hasattr(collection, "bucket"):
+            raise ValueError("expected a collection")
+    _require(bucket, ("put",), "a bucket with put")
+    if not isinstance(objects, dict):
+        raise ValueError("expected a mapping of collection objects")
+    manifest = reference_pack(objects)
     pin = cid(manifest)
     scope = digest(pin)
     sizes = _sizes(objects, full)
@@ -142,19 +178,25 @@ def publish(collection, bucket, full=False) -> str:
 
 def _fetch_manifest(bucket, pin):
     with bucket.get("pack-" + digest(pin)) as src:
-        magic = src.read(len(MAGIC))
-        if magic not in (MAGIC, MAGIC_V2):
-            raise ValueError("unknown graph pack")
-        encoded_length = src.read(4)
-        length = int.from_bytes(encoded_length, "big")
-        if len(encoded_length) != 4 or not 0 < length <= MAX_HEADER:
-            raise ValueError("bad header size")
-        data = io.BytesIO()
-        copy_exact(src, data, length)
-        if src.read(1):
-            raise ValueError("trailing data in reference pack")
+        return read_reference(src, pin)[1]
+
+
+def read_reference(src, expected=None):
+    """Validate a reference-only pack and compute its pin without importing it."""
+    magic = src.read(len(MAGIC))
+    if magic not in (MAGIC, MAGIC_V2):
+        raise ValueError("unknown graph pack")
+    encoded_length = src.read(4)
+    length = int.from_bytes(encoded_length, "big")
+    if len(encoded_length) != 4 or not 0 < length <= MAX_HEADER:
+        raise ValueError("bad header size")
+    data = io.BytesIO()
+    copy_exact(src, data, length)
+    if src.read(1):
+        raise ValueError("trailing data in reference pack")
     raw = data.getvalue()
-    if cid(magic + encoded_length + raw) != pin:
+    pin = cid(magic + encoded_length + raw)
+    if expected is not None and pin != expected:
         raise ValueError("manifest digest mismatch")
     header = decode(raw)
     if (not isinstance(header, dict) or not isinstance(header.get("objects"), dict)
@@ -164,13 +206,21 @@ def _fetch_manifest(bucket, pin):
     inventory(header["objects"])
     if magic != pack_magic(header["objects"]):
         raise ValueError("wrong manifest version")
-    return header["objects"]
+    return pin, header["objects"]
 
 
 def pull(collection, bucket, pin, full=False) -> int:
     """Merge only the pinned snapshot. Stage all missing bytes before committing."""
     if type(full) is not bool:
         raise ValueError("full must be a boolean")
+    methods = ("check_sizes", "insert", "publish")
+    if full:
+        methods += ("write_content", "stage")
+    _require(collection, methods, "a collection")
+    if not hasattr(collection, "db") or not hasattr(collection, "bucket"):
+        raise ValueError("expected a collection")
+    _require(bucket, ("get",), "a bucket with get")
+    digest(pin)
     objects = _fetch_manifest(bucket, pin)
     sizes = _sizes(objects, full)
     collection.check_sizes(sizes)

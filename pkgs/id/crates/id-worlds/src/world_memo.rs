@@ -856,7 +856,7 @@ mod tests {
         // a certified scan reaching only pure names is eligible with
         // no grants; a scan reaching an impure name is not.
         use id_caps::used_caps::UsedCaps;
-        let pure = UsedCaps::new(
+        let pure = UsedCaps::new_for_test(
             ["Key".to_owned()].into_iter().collect(),
             true,
             ["main".to_owned()].into_iter().collect(),
@@ -865,7 +865,7 @@ mod tests {
         )
         .unwrap();
         assert!(MemoEligibility::from_used_caps(&pure, []).is_eligible());
-        let impure = UsedCaps::new(
+        let impure = UsedCaps::new_for_test(
             ["time.now".to_owned()].into_iter().collect(),
             true,
             ["main".to_owned()].into_iter().collect(),

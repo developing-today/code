@@ -138,24 +138,24 @@
   "contract": {
     "digest": {
       "algorithm": "blake3",
-      "value": "eb830df7be5245a3e9eedd5ee74b0b7351d0fe80e583119f7ff13bfb23a64d4b"
+      "value": "dc9706605be71b33f7809698a87991e2d77b3966cb7d22a8f4eb850879b03a9a"
     },
     "name": "id-shell",
-    "revision": 26,
+    "revision": 27,
     "version": 1
   },
   "kit": {
     "name": "id-world-contract-checker",
     "source_digest": {
       "algorithm": "blake3",
-      "value": "3fd4d7a846e0d77193941a9a9f171a6c1ff7078177938bb12a195913396cf8b5"
+      "value": "66d3a0260d0269a047dbbae7488975a7d24e57e67e64bf534cdb0a85ed3daac1"
     },
     "version": "0.1.0"
   },
   "manifest": {
     "digest": {
       "algorithm": "blake3",
-      "value": "b9edd3da187e03b0af2604b3373483e7a29ccc12c1da5886090abfc8e5cf3259"
+      "value": "d964670cfbf7b792fafe68098b2134dfb031bfb5fdd6f7ef3fea4afbd2943801"
     },
     "path": "suite.json"
   },

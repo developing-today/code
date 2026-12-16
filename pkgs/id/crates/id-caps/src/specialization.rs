@@ -13,6 +13,7 @@
 //! sets, contradiction gating for `default_equivalence = "identical-rules"`,
 //! deterministic canonical SHA-256 digests, and client pre-flight parity cards.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 
@@ -191,6 +192,12 @@ pub struct SpecializationManifest {
 }
 
 impl SpecializationManifest {
+    fn sorted_entries(&self) -> Vec<&SpecializationEntry> {
+        let mut entries: Vec<_> = self.entries.iter().collect();
+        entries.sort_by(|a, b| (&a.id, &a.platform).cmp(&(&b.id, &b.platform)));
+        entries
+    }
+
     /// Deterministic, domain-separated canonical byte encoding for content
     /// addressing and signature coverage.
     #[must_use]
@@ -201,9 +208,7 @@ impl SpecializationManifest {
         write_str(&mut buf, &self.portable_core);
         write_str(&mut buf, self.default_equivalence.wire_name());
         write_len(&mut buf, self.entries.len());
-        let mut sorted_entries: Vec<&SpecializationEntry> = self.entries.iter().collect();
-        sorted_entries.sort_by(|a, b| (&a.id, &a.platform).cmp(&(&b.id, &b.platform)));
-        for entry in sorted_entries {
+        for entry in self.sorted_entries() {
             write_str(&mut buf, &entry.id);
             write_str(&mut buf, &entry.platform);
             write_str(&mut buf, entry.kind.wire_name());
@@ -430,8 +435,8 @@ impl SpecializationPreflight {
         let _ = writeln!(
             out,
             "[{}] world {} — {}",
-            self.client_platform,
-            world_name,
+            parity_line_text(&self.client_platform),
+            parity_line_text(world_name),
             self.highest_divergence.wire_name()
         );
         if self.requires_blocking_interstitial {
@@ -444,15 +449,15 @@ impl SpecializationPreflight {
             let _ = writeln!(
                 out,
                 "  active here: {} ({}): {}",
-                active.id,
+                parity_line_text(&active.id),
                 active.kind.wire_name(),
-                active.summary
+                parity_line_text(&active.summary)
             );
             if !active.missing_capabilities.is_empty() {
-                let missing: Vec<&str> = active
+                let missing: Vec<Cow<'_, str>> = active
                     .missing_capabilities
                     .iter()
-                    .map(String::as_str)
+                    .map(|name| parity_line_text(name))
                     .collect();
                 let _ = writeln!(out, "    missing capabilities: {}", missing.join(", "));
             }
@@ -461,10 +466,26 @@ impl SpecializationPreflight {
             let _ = writeln!(
                 out,
                 "  only on {}: {}. Here: {}",
-                other.platform, other.id, other.other_platform_behavior
+                parity_line_text(&other.platform),
+                parity_line_text(&other.id),
+                parity_line_text(&other.other_platform_behavior)
             );
         }
         out
+    }
+}
+
+// User-visible fields are plain text, never new rows in the parity card.
+fn parity_line_text(value: &str) -> Cow<'_, str> {
+    fn separator(character: char) -> bool {
+        character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')
+    }
+    if value.chars().any(separator) {
+        Cow::Owned(value.chars().map(|character| {
+            if separator(character) { ' ' } else { character }
+        }).collect())
+    } else {
+        Cow::Borrowed(value)
     }
 }
 
@@ -608,7 +629,8 @@ pub fn evaluate_specializations(
     let mut any_rules_divergent = false;
     let mut any_affects_other = false;
 
-    for entry in &manifest.entries {
+    // Display the same canonical manifest in the same order on every client.
+    for entry in manifest.sorted_entries() {
         if entry.divergence > highest_divergence {
             highest_divergence = entry.divergence;
         }
@@ -911,23 +933,60 @@ impl ParityDriftReport {
         matches!(self.highest_severity, ParityDriftSeverity::Blocking)
     }
 
-    /// Render a deterministic human-readable summary of the drift report.
+    /// Render a deterministic, single-line-per-finding operator summary.
+    /// Use the structured report for machine consumption.
     #[must_use]
     pub fn render_summary(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(
             out,
             "[{}] parity drift epoch {} -> {} (severity: {:?}, findings: {})",
-            self.platform,
+            parity_line_text(&self.platform),
             self.baseline_epoch,
             self.candidate_epoch,
             self.highest_severity,
             self.findings.len()
         );
         for finding in &self.findings {
-            let _ = writeln!(out, "  - [{:?}] {finding:?}", finding.severity());
+            let _ = writeln!(out, "  - [{:?}] {}", finding.severity(), drift_finding_text(finding));
         }
         out
+    }
+}
+
+fn drift_finding_text(finding: &ParityDriftFinding) -> String {
+    use ParityDriftFinding as Finding;
+
+    fn names(capabilities: &BTreeSet<String>) -> String {
+        capabilities.iter().map(|capability| parity_line_text(capability)).collect::<Vec<_>>().join(", ")
+    }
+
+    match finding {
+        Finding::PlatformMismatch { baseline_platform, candidate_platform } =>
+            format!("Platform changed from {} to {}.", parity_line_text(baseline_platform), parity_line_text(candidate_platform)),
+        Finding::EpochRegression { baseline_epoch, candidate_epoch } =>
+            format!("Declaration epoch moved backward from {baseline_epoch} to {candidate_epoch}."),
+        Finding::SameEpochDeclarationEquivocation { epoch, baseline_digest, candidate_digest } =>
+            format!("Epoch {epoch} names two declaration digests: {} and {}.", parity_line_text(baseline_digest), parity_line_text(candidate_digest)),
+        Finding::ManifestDigestChanged { baseline_digest, candidate_digest } =>
+            format!("Manifest digest changed from {} to {}.", to_hex(baseline_digest), to_hex(candidate_digest)),
+        Finding::ActiveCapabilityDropped { entry_id, dropped_capabilities, broke_passing_preflight } =>
+            format!("{} now lacks {}.{}", parity_line_text(entry_id), names(dropped_capabilities),
+                if *broke_passing_preflight { " Preflight no longer passes." } else { "" }),
+        Finding::ActiveCapabilityRestored { entry_id, restored_capabilities } =>
+            format!("{} regained {}.", parity_line_text(entry_id), names(restored_capabilities)),
+        Finding::SpecializationRemoved { entry_id, was_active_here, previous_divergence } =>
+            format!("Removed {} ({} here, {}).", parity_line_text(entry_id), if *was_active_here { "active" } else { "inactive" }, previous_divergence.wire_name()),
+        Finding::SpecializationAdded { entry_id, active_here, divergence } =>
+            format!("Added {} ({} here, {}).", parity_line_text(entry_id), if *active_here { "active" } else { "inactive" }, divergence.wire_name()),
+        Finding::DivergenceSeverityEscalated { entry_id, before, after } =>
+            format!("{} divergence increased from {} to {}.", parity_line_text(entry_id), before.wire_name(), after.wire_name()),
+        Finding::DivergenceSeverityReduced { entry_id, before, after } =>
+            format!("{} divergence decreased from {} to {}.", parity_line_text(entry_id), before.wire_name(), after.wire_name()),
+        Finding::OtherPlatformBehaviorChanged { entry_id, platform, before, after } =>
+            format!("{} on {} changed from \"{}\" to \"{}\".", parity_line_text(entry_id), parity_line_text(platform), parity_line_text(before), parity_line_text(after)),
+        Finding::IdenticalCoreRulesLost => "Core rules are no longer declared identical.".to_owned(),
+        Finding::BlockingInterstitialIntroduced => "Joining now requires a blocking confirmation step.".to_owned(),
     }
 }
 
@@ -1279,6 +1338,29 @@ params = { scope = "per-world", max_files = 16, atomic = true, formats = ["md", 
     }
 
     #[test]
+    fn parity_card_keeps_multiline_descriptions_in_their_original_rows() {
+        let mut manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
+        manifest.entries[0].summary = "Résumé\nLocale\tpreview".to_owned();
+        manifest.entries[0].other_platform_behavior = "Read inline\u{2028}after saving".to_owned();
+        validate_specializations(&manifest, None, &PROVIDER_REGISTRY).unwrap();
+        let bytes = manifest.canonical_bytes();
+        let offered = BTreeSet::from(["fs.sandbox.write".to_owned()]);
+        let active = evaluate_specializations(&manifest, "roc-world", &offered);
+        assert!(active.passes());
+        let active_card = active.render_parity_card("Notes\nPreview");
+        assert_eq!(active_card.lines().count(), 2);
+        assert!(active_card.contains("world Notes Preview"));
+        assert!(active_card.contains("Résumé Locale preview"));
+
+        let other = evaluate_specializations(&manifest, "roc-web-wasm", &offered);
+        let other_card = other.render_parity_card("Notes");
+        assert_eq!(other_card.lines().count(), 2);
+        assert!(other_card.contains("Here: Read inline after saving"));
+        assert_eq!(other.manifest_digest, manifest.digest());
+        assert_eq!(manifest.canonical_bytes(), bytes);
+    }
+
+    #[test]
     fn missing_specialization_capability_blocks_only_the_selected_host() {
         let manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
         validate_specializations(&manifest, None, &PROVIDER_REGISTRY).unwrap();
@@ -1300,6 +1382,46 @@ params = { scope = "per-world", max_files = 16, atomic = true, formats = ["md", 
         assert_eq!(portable.other_platforms.len(), 1);
         assert_eq!(portable.other_platforms[0].id, "local-export-folder");
         assert_eq!(portable.manifest_digest, local.manifest_digest);
+    }
+
+    #[test]
+    fn canonical_order_stabilizes_active_and_other_parity_disclosures() {
+        let mut manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
+        let sample = manifest.entries[0].clone();
+        manifest.entries = [
+            ("z-local", "roc-world"),
+            ("y-web", "roc-web-wasm"),
+            ("a-local", "roc-world"),
+            ("b-web", "roc-web-wasm"),
+        ]
+        .into_iter()
+        .map(|(id, platform)| SpecializationEntry {
+            id: id.to_owned(),
+            platform: platform.to_owned(),
+            ..sample.clone()
+        })
+        .collect();
+        validate_specializations(&manifest, None, &PROVIDER_REGISTRY).unwrap();
+        let mut reordered = manifest.clone();
+        reordered.entries.reverse();
+        assert_eq!(manifest.digest(), reordered.digest());
+
+        let offered = BTreeSet::from(["fs.sandbox.write".to_owned()]);
+        let first = evaluate_specializations(&manifest, "roc-world", &offered);
+        let reversed = evaluate_specializations(&reordered, "roc-world", &offered);
+        assert_eq!(first, reversed);
+        assert_eq!(
+            first.active_here.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["a-local", "z-local"],
+        );
+        assert_eq!(
+            first.other_platforms.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["b-web", "y-web"],
+        );
+        assert_eq!(
+            first.render_parity_card("fixture"),
+            reversed.render_parity_card("fixture"),
+        );
     }
 
     #[test]
@@ -1500,5 +1622,45 @@ requires_capabilities = ["fs.sandbox.write"]
                 "id={id:?} platform={platform:?} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn parity_drift_summary_is_ordered_readable_and_keeps_authored_fields_on_one_line() {
+        let report = ParityDriftReport {
+            platform: "term\nprofile".to_owned(),
+            baseline_epoch: 3,
+            candidate_epoch: 4,
+            baseline_manifest_digest: [0; 32],
+            candidate_manifest_digest: [1; 32],
+            highest_severity: ParityDriftSeverity::Blocking,
+            findings: vec![
+                ParityDriftFinding::ActiveCapabilityDropped {
+                    entry_id: "seating".to_owned(),
+                    dropped_capabilities: BTreeSet::from(["Focus".to_owned(), "Input".to_owned()]),
+                    broke_passing_preflight: true,
+                },
+                ParityDriftFinding::OtherPlatformBehaviorChanged {
+                    entry_id: "captions".to_owned(),
+                    platform: "web".to_owned(),
+                    before: "station\nbell".to_owned(),
+                    after: "جرس\u{2028}المحطة".to_owned(),
+                },
+            ],
+        };
+        let summary = report.render_summary();
+        assert_eq!(summary.lines().collect::<Vec<_>>(), [
+            "[term profile] parity drift epoch 3 -> 4 (severity: Blocking, findings: 2)",
+            "  - [Blocking] seating now lacks Focus, Input. Preflight no longer passes.",
+            "  - [Warning] captions on web changed from \"station bell\" to \"جرس المحطة\".",
+        ]);
+    }
+
+    #[test]
+    fn parity_drift_summary_renders_manifest_digests_instead_of_debug_arrays() {
+        let line = drift_finding_text(&ParityDriftFinding::ManifestDigestChanged {
+            baseline_digest: [0xaa; 32],
+            candidate_digest: [0xbb; 32],
+        });
+        assert_eq!(line, format!("Manifest digest changed from {} to {}.", "aa".repeat(32), "bb".repeat(32)));
     }
 }

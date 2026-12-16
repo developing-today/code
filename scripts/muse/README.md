@@ -79,6 +79,22 @@ The installer verifies downloaded archive checksums and preserves its existing
 skip-if-installed behavior; this is not a live-upgrade or service-restart hook.
 Fleet retains its separate release pin and environment overrides below.
 
+The read-only drift report can include the pending candidate from a stage made
+by `pinned-binaries.sh --stage`:
+
+```bash
+scripts/muse/pinned-binaries.sh --report --stage-dir "$STAGE_DIR"
+```
+
+Each line keeps `pin`, `running`, and installed `status`, and adds
+`pending=<reported-version|none>` plus `pending_status`. A `pin-match` means
+the staged executable reports the table's pin; `mismatch`, `missing`, and
+`unreadable` remain visible rather than being presented as a ready candidate.
+Without `--stage-dir`, the report says `pending_status=not-checked`. The report
+only reads the selected stage and invokes its version argument; it does not
+re-download, re-check the archive checksum, publish, or install. The checksum
+and staged-version verification happened when `--stage` created the directory.
+
 ## Publishing a new fleet build for Muse
 
 On a host with Nix and `gh` logged in to this repo:
@@ -163,14 +179,45 @@ non-secret diagnostics back through the fleet bridge.
 
 ## Vendored seat scripts (#14127)
 
-`init.sh` and `init-ensure.sh` in this directory are the canonical,
+`init.sh`, `init-ensure.sh`, and `nix-keeper-check.py` in this directory are the canonical,
 tracked copies of the sandbox seat's installed `~/tools/` scripts,
 vendored from the seat itself (htch-runtime) so a fresh seat can be
 rebuilt from the repo. Run `check-seat-scripts.sh` to verify the
 installed copies match the tracked ones (sha256) and that the
 hard-won fix markers are still present: flock fd closed in spawned
 children, the broker proxy-env leg, the secrets-broker leg, and the
-gh -> fleet-gh shim leg in `init-ensure.sh`.
+gh -> fleet-gh shim leg and the Nix checker leg in `init-ensure.sh`.
+
+### Nix keeper durability (#12752)
+
+Install the tracked `nix-keeper-check.py` alongside `init-ensure.sh` in
+`~/tools/` (run as root, like the existing bootstrap). The ensure invokes
+it before its warm boot-marker return, under a separate flock. A missing
+checker or failed assertion emits a loud `FAILED` token without preventing
+later bootstrap work. This does not install a new timer or schedule.
+
+The checker delegates missing `/nix` and wrapper restoration to the existing
+seat-local `nix-ensure.sh` and `install-nix-wrapper.sh`. It then checks the
+whole nixbld traversal chain in ancestor-first order and the shim's read
+permission, using both Linux ACL xattrs and a child with nixbld credentials.
+Only a missing named-group entry plus confirmed functional denial permits
+an additive repair. Existing ACL entries and effective rights survive;
+the mask only gains the required nixbld bits. If widening would reactivate
+another principal's masked rights, repair is refused. Malformed ACLs, wrong existing permissions, symlinks,
+identity mismatches, and inconclusive probes are refused, not overwritten.
+
+Store checking opens SQLite read-only and compares `ValidPaths` with
+`~/.local/state/fleet/nix-validpaths.max`. A count more than 25% below the
+high-water mark emits `nix-store-collapse-FAILED`; the database is never
+repaired, restored, or pruned. This is a collapse tripwire, not proof that
+every output survives. After an intentional large GC, explicitly remove
+the watermark to re-seed it. Busy databases report a skipped check, not a
+healthy verdict. DB mtime predating boot alone is not rollback evidence.
+
+Focused fixtures: `python3 -I scripts/muse/test_nix_keeper.py`.
+Deployment and a firsthand post-recycle run proving ACL restoration remain
+necessary; these tracked assertions do not explain or fix the platform's
+original snapshot-scope rollback.
 
 The other names from the #14127 audit are not separate files:
 `felix-ensure.sh`, `fleet-routes-ensure.sh` and

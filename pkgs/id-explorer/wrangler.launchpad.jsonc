@@ -1,6 +1,6 @@
 {
   "name": "id-launchpad",
-  "main": "src/public.ts",
+  "main": "src/realms-release.ts",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,

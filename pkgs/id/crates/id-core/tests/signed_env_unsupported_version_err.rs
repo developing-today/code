@@ -45,5 +45,15 @@ fn body_from_value_rejects_unsupported_body_version() {
     let err = Body::from_value(&Value::Map(entries)).unwrap_err();
     assert_eq!(err, EnvelopeError::UnsupportedVersion(BODY_VERSION + 1));
     assert_eq!(err.class(), "unsupported");
-    let _ = (MAX_LABEL_BYTES, SIGNATURE_DOMAIN_PREFIX, IdShapeError::DigestMismatch, EnvelopeId::from_content_id, LogicalGraphId::new, ContentId::of_bytes, ProfileDispatch::default, Envelope::decode, signature_preimage);
+    let _ = (
+        MAX_LABEL_BYTES,
+        SIGNATURE_DOMAIN_PREFIX,
+        IdShapeError::DigestMismatch,
+        EnvelopeId::from_content_id,
+        LogicalGraphId::new,
+        ContentId::of_bytes,
+        ProfileDispatch::default,
+        Envelope::decode,
+        signature_preimage,
+    );
 }

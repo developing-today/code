@@ -7,6 +7,7 @@ publish = false
 description = "Replay a Roc steering policy on three deterministic ID simulation hosts"
 
 [workspace]
+resolver = "2"
 
 [features]
 cpu = ["bevy_ecs/multi_threaded", "dep:bevy_tasks"]
