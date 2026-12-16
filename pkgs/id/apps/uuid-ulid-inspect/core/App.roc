@@ -396,9 +396,12 @@ inspect_lines : Ident -> List(Str)
 inspect_lines = |id| if id.kind == "ulid" { ulid_lines(id.bytes) } else { uuid_lines(id.bytes) }
 
 ## Lexicographic order of equal-length byte lists.
+undecided : U64
+undecided = 0
+
 less : List(U64), List(U64) -> Bool
 less = |a, b| {
-    step = List.fold_until(sixteen, 0, |state, i| {
+    step = List.fold_until(sixteen, undecided, |state, i| {
         x = byte(a, i)
         y = byte(b, i)
         if x < y { Break(1) } else if x > y { Break(2) } else { Continue(state) }
