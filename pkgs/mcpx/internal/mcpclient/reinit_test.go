@@ -25,9 +25,12 @@ type reinitUpstream struct {
 	call404      bool // answer every tools/call 404, session or not
 	rejectStatus int  // reject one tools/call with this status before accepting it
 	rejected     bool
+	logging      bool
 	inits        int
 	initSids     []string // session header each initialize carried
 	callSids     []string // session header each tools/call carried
+	logLevels    []string // session and level from logging/setLevel
+	events       []string // ordered requests that matter to recovery tests
 }
 
 func (u *reinitUpstream) dropSessions() {
@@ -75,10 +78,23 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			u.live[newSid] = true
 			w.Header().Set("Mcp-Session-Id", newSid)
 		}
+		u.events = append(u.events, "initialize:"+sid)
+		caps := map[string]any{"tools": map[string]any{}}
+		if u.logging {
+			caps["logging"] = map[string]any{}
+		}
 		u.mu.Unlock()
-		writeJSON(w, result(s.id, initResult(u.version, map[string]any{"tools": map[string]any{}})))
+		writeJSON(w, result(s.id, initResult(u.version, caps)))
+	case "logging/setLevel":
+		params, _ := s.body["params"].(map[string]any)
+		level, _ := params["level"].(string)
+		u.logLevels = append(u.logLevels, sid+":"+level)
+		u.events = append(u.events, "logging/setLevel:"+sid+":"+level)
+		u.mu.Unlock()
+		writeJSON(w, result(s.id, map[string]any{}))
 	case "tools/call":
 		u.callSids = append(u.callSids, sid)
+		u.events = append(u.events, "tools/call:"+sid)
 		rejectStatus := 0
 		if u.rejectStatus != 0 && !u.rejected {
 			u.rejected = true
@@ -99,6 +115,12 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		u.mu.Unlock()
 		writeJSON(w, result(s.id, map[string]any{"tools": []any{}}))
 	}
+}
+
+func (u *reinitUpstream) loggingState() (levels, events []string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]string(nil), u.logLevels...), append([]string(nil), u.events...)
 }
 
 func resumedClient(t *testing.T, srvURL string) *mcpclient.Client {
@@ -288,4 +310,59 @@ func TestLegacySession404Recovery(t *testing.T) {
 			t.Fatalf("initialize posts = %d, want 0", got)
 		}
 	})
+}
+
+func TestLegacySession404RecoveryReplaysAcceptedLogLevel(t *testing.T) {
+	u := &reinitUpstream{version: "2025-11-25", logging: true}
+	srv := httptest.NewServer(u)
+	t.Cleanup(srv.Close)
+	c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+	if err := c.SetLogLevel(ctx5(), "warning"); err != nil {
+		t.Fatalf("set initial log level: %v", err)
+	}
+	u.dropSessions()
+	if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+		t.Fatalf("call after session drop: %v", err)
+	}
+
+	levels, events := u.loggingState()
+	if want := []string{"sess-1:warning", "sess-2:warning"}; fmt.Sprint(levels) != fmt.Sprint(want) {
+		t.Fatalf("logging/setLevel requests = %v, want %v", levels, want)
+	}
+	if wantBefore, wantAfter := "logging/setLevel:sess-2:warning", "tools/call:sess-2"; eventIndex(events, wantBefore) < 0 || eventIndex(events, wantAfter) < 0 || eventIndex(events, wantBefore) > eventIndex(events, wantAfter) {
+		t.Fatalf("replacement session events %v, want %q before %q", events, wantBefore, wantAfter)
+	}
+}
+
+func TestLegacySession404RecoveryDoesNotReplayLogLevelWithoutCapability(t *testing.T) {
+	u := &reinitUpstream{version: "2025-11-25"}
+	srv := httptest.NewServer(u)
+	t.Cleanup(srv.Close)
+	c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+	if err := c.SetLogLevel(ctx5(), "warning"); err != nil {
+		t.Fatalf("set log level without capability: %v", err)
+	}
+	u.dropSessions()
+	if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+		t.Fatalf("call after session drop: %v", err)
+	}
+
+	levels, events := u.loggingState()
+	if len(levels) != 0 {
+		t.Fatalf("logging/setLevel requests = %v, want none", levels)
+	}
+	for _, event := range events {
+		if strings.HasPrefix(event, "logging/setLevel:") {
+			t.Fatalf("sent logging/setLevel without capability: %v", events)
+		}
+	}
+}
+
+func eventIndex(events []string, event string) int {
+	for i, got := range events {
+		if got == event {
+			return i
+		}
+	}
+	return -1
 }
