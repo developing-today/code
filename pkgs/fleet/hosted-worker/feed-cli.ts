@@ -85,13 +85,52 @@ async function doorToken(): Promise<string> {
   return token;
 }
 
+/** Door transport retry (worker-route fix, 2026-12-11): the
+ * seat's egress to the door — direct to the resolver's fake-IP
+ * range, or through the egress proxy when NODE_USE_ENV_PROXY is
+ * set — drops or stalls individual connection attempts
+ * (connect timeouts and multi-second proxy stalls measured on
+ * the seat), while the door itself stays healthy. One attempt
+ * per call turned every such stall into a consumer-visible
+ * failure. Retry TRANSPORT failures only (fetch rejects before
+ * any HTTP answer: connect, TLS, abort): an HTTP answer of any
+ * status is the door speaking and is never retried. The feed
+ * publish write is idempotent (a projection replaces by
+ * setId/generation), so re-sending after a lost response is
+ * safe. Attempts: 3, backoff 1s / 3s, each attempt with its own
+ * 30s abort. (The decisions-cli.ts fetchDoor idiom.) */
+const DOOR_FETCH_ATTEMPTS = 3;
+const DOOR_FETCH_BACKOFF_MS: readonly number[] = [1_000, 3_000];
+
+async function fetchDoor(url: string, init: RequestInit): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < DOOR_FETCH_ATTEMPTS; attempt++) {
+    try {
+      return await fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
+    } catch (err) {
+      lastError = err;
+      if (attempt < DOOR_FETCH_ATTEMPTS - 1) {
+        await new Promise((resolve) => setTimeout(resolve, DOOR_FETCH_BACKOFF_MS[attempt]));
+      }
+    }
+  }
+  throw lastError;
+}
+
 async function doorFetch(path: string, init?: RequestInit): Promise<unknown> {
   const token = await doorToken();
-  const res = await fetch(`${doorBaseUrl()}${path}`, {
-    ...init,
-    headers: { authorization: `Bearer ${token}`, ...(init?.headers ?? {}) },
-    signal: AbortSignal.timeout(30_000),
-  });
+  let res: Response;
+  try {
+    res = await fetchDoor(`${doorBaseUrl()}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${token}`, ...(init?.headers ?? {}) },
+    });
+  } catch (err) {
+    console.error(
+      `feed-cli: door unreachable at ${doorBaseUrl()} (${err instanceof Error ? err.message : String(err)})`,
+    );
+    process.exit(1);
+  }
   const body: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     console.error(`feed-cli: door answered HTTP ${res.status}: ${JSON.stringify(body)}`);
