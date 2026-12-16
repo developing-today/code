@@ -15,9 +15,9 @@ Track G §4 formalizes ID's purity lattice $\mathcal{L} = (\mathcal{P}_{\text{lv
 
 ## 2. Object-Capability Confinement & Defensive Consistency
 
-Mark S. Miller's [*Robust Composition: Towards a Unified Approach to Access Control and Concurrency Control* (2006)](https://papers.agoric.com/papers/robust-composition/full-text/) formalizes the exact boundary conditions that separate sound `Embed` isolation from covert/legitimate leaks:
+Mark S. Miller's [_Robust Composition: Towards a Unified Approach to Access Control and Concurrency Control_ (2006)](https://papers.agoric.com/papers/robust-composition/full-text/) formalizes the exact boundary conditions that separate sound `Embed` isolation from covert/legitimate leaks:
 
-- **Authority vs. Permission**: Holding a capability confers *permission*, whereas *authority* is the transitive closure of effects a component can cause via any object it can reach. Under `Integrate`, authority composes transitively ($\bigsqcup_{v \in \text{Reach}(u)} \Pi(v)$); under `Embed`, the host breaks the reachability graph by denying $A$ any data path to or from $B$'s `Store`.
+- **Authority vs. Permission**: Holding a capability confers _permission_, whereas _authority_ is the transitive closure of effects a component can cause via any object it can reach. Under `Integrate`, authority composes transitively ($\bigsqcup_{v \in \text{Reach}(u)} \Pi(v)$); under `Embed`, the host breaks the reachability graph by denying $A$ any data path to or from $B$'s `Store`.
 - **Defensive Consistency**: A component is defensively consistent if it continues to uphold its own invariants for well-behaved clients even when other clients sharing the same host behave maliciously. For ID's `layout` meta-app (`L1`) embedding an untrusted `html-viewer` (`L5`), defensive consistency requires **isolated `CapLedger`s, isolated fuel/memory budgets, and host-routed input** so $B$ cannot exhaust $A$'s fuel or probe $A$'s state via resize/timing side channels.
 
 ## 3. Concrete ID Design Annotations (`G4`–`G6`)
@@ -31,4 +31,4 @@ Mark S. Miller's [*Robust Composition: Towards a Unified Approach to Access Cont
 - The Koka Programming Language Book (Effect Types & Masking): <https://koka-lang.github.io/koka/doc/book.html>
 - Unison Language — The Big Idea (Content-Addressed Code & Abilities): <https://www.unison-lang.org/docs/the-big-idea/>
 - Roc Language — Functional Design & Platforms: <https://www.roc-lang.org/functional>
-- Mark S. Miller (2006), *Robust Composition* (Full Text): <https://papers.agoric.com/papers/robust-composition/full-text/>
+- Mark S. Miller (2006), _Robust Composition_ (Full Text): <https://papers.agoric.com/papers/robust-composition/full-text/>

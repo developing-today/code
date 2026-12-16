@@ -26,7 +26,6 @@ The order, the evidence behind it and the progress log are in the [results-first
 
 ## Next
 
-
 ## Later
 
 1. `id` product lines held behind a named trigger — currency, jurisdictions, boards and notes, messaging, the serverless edition, importers. The triggers are in the results-first plan's Later table; nothing is dropped.

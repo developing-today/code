@@ -1,6 +1,6 @@
 # Research Supplement: Phase Capture (`ID-PCAP-v1`) & Content-ID Memoization (Track G §3 & §5)
 
-- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md` (§3 *Phase Capture & Deterministic Replay Format (`ID-PCAP-v1`)* & §5 *Content-ID Memoization & Embed / Reuse / Remix / Transpose*)
+- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md` (§3 _Phase Capture & Deterministic Replay Format (`ID-PCAP-v1`)_ & §5 _Content-ID Memoization & Embed / Reuse / Remix / Transpose_)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Cells covered**: `G7` (Domain-separated BLAKE3 commitments for `PhaseRecord` chains), `G8` (Supply-chain & replay attestations — SLSA v1.0 Provenance), `G9` (Content-ID action caching & hermetic memoization — Bazel Remote Caching & Nix)
 - **Audit date**: `2026-12-11` (all external primary URLs verified live HTTP 200)
@@ -20,17 +20,17 @@ Per the [BLAKE3 Specification](https://github.com/BLAKE3-team/BLAKE3-specs), BLA
 
 The [SLSA v1.0 Specification](https://slsa.dev/spec/v1.0/) models build/execution provenance as signed **in-toto statements** binding a **subject** (output artifact digest) to its `buildType`, external parameters, resolved dependencies (input digests), and builder identity:
 
-- **Mapping to `ID-PCAP-v1` & `IDEA-0016` Receipts**: Treating each `PhaseRecord` receipt as a SLSA-shaped provenance envelope separates *what was requested* (`externalParameters`: world manifest + user inputs) from *what actually resolved* (`resolvedDependencies`: exact `BLAKE3` digests of captured external responses). Verifiers can audit whether a replay matched bit-for-bit without re-contacting external networks.
+- **Mapping to `ID-PCAP-v1` & `IDEA-0016` Receipts**: Treating each `PhaseRecord` receipt as a SLSA-shaped provenance envelope separates _what was requested_ (`externalParameters`: world manifest + user inputs) from _what actually resolved_ (`resolvedDependencies`: exact `BLAKE3` digests of captured external responses). Verifiers can audit whether a replay matched bit-for-bit without re-contacting external networks.
 
 ## 4. Content-ID Memoization: Bazel & Nix Precedents (`G9`)
 
 Both [Bazel Remote Caching](https://bazel.build/remote/caching) and [Nix](https://nixos.org/manual/nix/stable/) prove that sound memoization requires hashing the **complete closure of inputs** (code + toolchain/ABI version + environment + normalized input digests):
 
-| Purity Level (Track G §2) | Cache Key Composition | Safe Sharing Scope |
-|---|---|---|
-| `L1`–`L2` (Pure / Seeded) | `H(world_wasm_digest, plaza_abi_ver, input_digest, seed)` | Globally shareable across peers & hubs (Bazel CAS / Nix binary cache model) |
-| `L3`–`L4` (Captured External) | `H(world_wasm_digest, plaza_abi_ver, phase_capture_digest)` | Shareable only among peers authorized to view the captured phase inputs |
-| `L5`–`L6` (Live / Non-Hermetic) | Uncacheable without explicit `ID-PCAP-v1` freeze | Local/ephemeral only until promoted to a signed capture |
+| Purity Level (Track G §2)       | Cache Key Composition                                       | Safe Sharing Scope                                                          |
+| ------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `L1`–`L2` (Pure / Seeded)       | `H(world_wasm_digest, plaza_abi_ver, input_digest, seed)`   | Globally shareable across peers & hubs (Bazel CAS / Nix binary cache model) |
+| `L3`–`L4` (Captured External)   | `H(world_wasm_digest, plaza_abi_ver, phase_capture_digest)` | Shareable only among peers authorized to view the captured phase inputs     |
+| `L5`–`L6` (Live / Non-Hermetic) | Uncacheable without explicit `ID-PCAP-v1` freeze            | Local/ephemeral only until promoted to a signed capture                     |
 
 ## 5. Primary Sources (Verified Live 2026-12-11)
 

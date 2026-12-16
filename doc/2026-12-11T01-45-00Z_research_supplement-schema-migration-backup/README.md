@@ -18,9 +18,9 @@ This supplement examines Cambria, Automerge/Loro shallow snapshots, and Restic/B
 
 ### 2.1 Project Cambria (Ink & Switch, 2020)
 
-**History and purpose.** Ink & Switch created Cambria (S1, S2) to solve local-first schema evolution where decentralized peers run different app versions concurrently and cannot coordinate a central database migration. Rather than mutating stored documents in place, Cambria translates *edit patches* on the fly through a graph of declarative bidirectional lenses (`rename`, `add`, `remove`, `hoist`, `plunge`, `wrap`/`head`, `convert`) (S1, S2).
+**History and purpose.** Ink & Switch created Cambria (S1, S2) to solve local-first schema evolution where decentralized peers run different app versions concurrently and cannot coordinate a central database migration. Rather than mutating stored documents in place, Cambria translates _edit patches_ on the fly through a graph of declarative bidirectional lenses (`rename`, `add`, `remove`, `hoist`, `plunge`, `wrap`/`head`, `convert`) (S1, S2).
 
-**Key lesson for ID:** Cambria's lens graph composes *adjacent* version hops (`v1 <-> v2 <-> v3`) so an ecosystem of N schema versions needs O(N) lenses instead of O(N²) pairwise converters — and because lenses translate deltas against an explicit `base` document, unknown fields from `v2` survive a round-trip through a `v1` editor intact (S1, S2).
+**Key lesson for ID:** Cambria's lens graph composes _adjacent_ version hops (`v1 <-> v2 <-> v3`) so an ecosystem of N schema versions needs O(N) lenses instead of O(N²) pairwise converters — and because lenses translate deltas against an explicit `base` document, unknown fields from `v2` survive a round-trip through a `v1` editor intact (S1, S2).
 
 ### 2.2 Automerge & Loro Shallow Snapshots (History Compaction)
 
@@ -28,9 +28,9 @@ This supplement examines Cambria, Automerge/Loro shallow snapshots, and Restic/B
 
 **Loro's Shallow Snapshot mechanism (S6):**
 
-- A **shallow snapshot** truncates operation history prior to a chosen **causal frontier** (`Frontiers` / version vector), storing the materialized document state at that frontier while retaining full fine-grained operations *after* the frontier (S6).
-- Peers that have already synced past the shallow frontier continue merging new edits seamlessly; a peer whose last-synced state is *older* than the shallow frontier detects the frontier mismatch cleanly and performs a state-sync / rebase against the shallow snapshot rather than silently diverging (S6).
-- **Direct bridge to `#21513` annotations A4 & C2:** Shallow snapshots provide the exact data-structure primitive missing between Track B §5's append-only journals, Track C §3's Willow prefix-pruning, and Track I §2/§8's long-lived worlds — separating *archival cold history* (kept in cold `IDBUNDLE/2` / S3 Parquet if desired) from *hot active state* (compacted at a signed causal-cut checkpoint!).
+- A **shallow snapshot** truncates operation history prior to a chosen **causal frontier** (`Frontiers` / version vector), storing the materialized document state at that frontier while retaining full fine-grained operations _after_ the frontier (S6).
+- Peers that have already synced past the shallow frontier continue merging new edits seamlessly; a peer whose last-synced state is _older_ than the shallow frontier detects the frontier mismatch cleanly and performs a state-sync / rebase against the shallow snapshot rather than silently diverging (S6).
+- **Direct bridge to `#21513` annotations A4 & C2:** Shallow snapshots provide the exact data-structure primitive missing between Track B §5's append-only journals, Track C §3's Willow prefix-pruning, and Track I §2/§8's long-lived worlds — separating _archival cold history_ (kept in cold `IDBUNDLE/2` / S3 Parquet if desired) from _hot active state_ (compacted at a signed causal-cut checkpoint!).
 
 ### 2.3 Restic & BorgBackup (Content-Defined Chunking & Deduplicated Snapshots)
 
@@ -66,15 +66,15 @@ This supplement examines Cambria, Automerge/Loro shallow snapshots, and Restic/B
 
 ## 6. Sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- S1 — Ink & Switch, *Project Cambria: Translate Your Data with Lenses* (bidirectional schema lens graph, `base` preservation, limits): https://www.inkandswitch.com/cambria/
+- S1 — Ink & Switch, _Project Cambria: Translate Your Data with Lenses_ (bidirectional schema lens graph, `base` preservation, limits): https://www.inkandswitch.com/cambria/
 - S2 — Ink & Switch Cambria repository (`inkandswitch/cambria-project`): https://github.com/inkandswitch/cambria-project
 - S3 — Automerge project site (local-first CRDT history & storage): https://automerge.org/
 - S4 — Automerge repository (`automerge/automerge`): https://github.com/automerge/automerge
 - S5 — Loro CRDT project site: https://loro.dev/
-- S6 — Loro Documentation, *Shallow Snapshot* (causal-frontier history compaction and peer sync semantics): https://loro.dev/docs/advanced/shallow_snapshot
-- S7 — Restic Documentation, *Design & References* (Rabin CDC chunking, encrypted packfiles, append-only snapshots, prune locking): https://restic.readthedocs.io/en/stable/100_references.html
+- S6 — Loro Documentation, _Shallow Snapshot_ (causal-frontier history compaction and peer sync semantics): https://loro.dev/docs/advanced/shallow_snapshot
+- S7 — Restic Documentation, _Design & References_ (Rabin CDC chunking, encrypted packfiles, append-only snapshots, prune locking): https://restic.readthedocs.io/en/stable/100_references.html
 - S8 — Restic repository (`restic/restic`): https://github.com/restic/restic
-- S9 — BorgBackup Documentation, *Data Structures & Internals* (Buzhash CDC, chunk index, deduplicated repository design): https://borgbackup.readthedocs.io/en/stable/internals/data-structures.html
+- S9 — BorgBackup Documentation, _Data Structures & Internals_ (Buzhash CDC, chunk index, deduplicated repository design): https://borgbackup.readthedocs.io/en/stable/internals/data-structures.html
 - S10 — IPLD CARv2 Specification (streaming content-addressed archive header + trailing offset index): https://ipld.io/specs/transport/car/carv2/
-- S11 — IETF RFC 8493, *The BagIt File Packaging Format (V1.0)* (fixity manifests for archival interchange): https://www.rfc-editor.org/rfc/rfc8493.txt
+- S11 — IETF RFC 8493, _The BagIt File Packaging Format (V1.0)_ (fixity manifests for archival interchange): https://www.rfc-editor.org/rfc/rfc8493.txt
 - Internal — Track I record §2 & §8 (annotated text, frozen 2026-12-02): [`../2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md`](../2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md); `#21513` PR `#21534` companion supplements [`../2026-12-09T17-31-00Z_research_supplement-journal-append-only-precedents/README.md`](../2026-12-09T17-31-00Z_research_supplement-journal-append-only-precedents/README.md) (A4) and [`../2026-12-09T17-31-00Z_research_supplement-earthstar-to-willow/README.md`](../2026-12-09T17-31-00Z_research_supplement-earthstar-to-willow/README.md) (C2).

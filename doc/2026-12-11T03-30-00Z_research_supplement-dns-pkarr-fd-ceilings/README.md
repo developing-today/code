@@ -23,7 +23,7 @@ Track H §1.5 shows that `1,000` active durable worlds (`FileJournal` FDs) plus 
 ## 3. Concrete ID Design Annotations (`H4`–`H6`)
 
 - **H4 — Adopt `RFC 8767` stale-while-unreachable + `RFC 2308` fixed-cap negative LRU in the namespace resolver**: Combine deterministic ±20% jittered refresh, hub singleflight coalescing, a hard-capped (`<= 16 MiB`) negative-lookup LRU, and local petname serve-stale with an explicit UI freshness indicator so upstream outages never block `"enter <petname>"`.
-- **H5 — Probe and warn on `RLIMIT_NOFILE` and `vm.max_map_count` at `id serve` startup**: Emit an actionable startup diagnostic whenever `RLIMIT_NOFILE < max_open_worlds + max_sessions + 512` (or when Wasmtime pooling is disabled on Shape 3–4 hosts), and close idle `FileJournal` FDs alongside Wasmtime slot hibernation so open FD count tracks *active* writers rather than *all* historical worlds.
+- **H5 — Probe and warn on `RLIMIT_NOFILE` and `vm.max_map_count` at `id serve` startup**: Emit an actionable startup diagnostic whenever `RLIMIT_NOFILE < max_open_worlds + max_sessions + 512` (or when Wasmtime pooling is disabled on Shape 3–4 hosts), and close idle `FileJournal` FDs alongside Wasmtime slot hibernation so open FD count tracks _active_ writers rather than _all_ historical worlds.
 - **H6 — Keep Pkarr / BEP 44 DHT lookups strictly off the hot per-request path**: Use Pkarr/BEP 44 as an asynchronous background discovery/republish layer behind signed immutable resolution snapshots (`iroh-blobs` / R2+CDN), ensuring a viral 10,000-client spike hits cached static blobs rather than hammering a single DHT K-bucket.
 
 ## 4. Verified Primary Sources
