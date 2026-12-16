@@ -121,7 +121,7 @@ fn three_sequential_operations_commit_independently() {
     let e1 = carrier("alice", &alice, &ev1);
     let e2 = carrier("alice", &alice, &ev2);
     let e3 = carrier("alice", &alice, &ev3);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     assert!(matches!(admission.admit_with_body(&mut store, op("op-1"), &e1, Some(b1), &ctx("alice"), 1_000).unwrap(), EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }));
     assert!(matches!(admission.admit_with_body(&mut store, op("op-2"), &e2, Some(b2), &ctx("alice"), 1_001).unwrap(), EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }));
