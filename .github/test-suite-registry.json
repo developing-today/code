@@ -3990,6 +3990,24 @@
       "status": "mapped"
     },
     {
+      "id": "id.android-launchpad.jvm",
+      "paths": [
+        "pkgs/id/android/launchpad/src/test/java/today/developing/id/launchpad/*Test.java"
+      ],
+      "invocation": "cd pkgs/id/android && gradle -PlaunchpadUnsignedInputs=true :launchpad:testDebugUnitTest :launchpad:testReleaseUnitTest",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "android / Verify release files and build the unsigned signing input",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        26030
+      ],
+      "notes": "The conditional Android release job invokes launchpad/build-release.sh, which runs the full debug and release JVM suites. AccountBadgeTest uses the SDK stubs and requires no emulator or device. Per-PR Fleet verification may run a focused subset; this row does not imply every pull request runs a release."
+    },
+    {
       "id": "id.android-shell.structure",
       "paths": [
         "pkgs/id/android/check-android-shell.sh",
