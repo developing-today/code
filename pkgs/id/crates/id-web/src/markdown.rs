@@ -6978,6 +6978,21 @@ Some text
     }
 
     #[test]
+    fn test_indented_table_example_untouched() {
+        // A delimiter-looking row at four-space indentation is code, not
+        // a table. Saving must preserve its literal code-span pipe.
+        let md = "    | H |\n    | --- |\n    | `a|b` |\n";
+        assert_eq!(escape_table_code_span_pipes(md), md);
+
+        let doc = markdown_to_prosemirror(md);
+        let block = &doc["content"][0];
+        assert_eq!(block["type"], "code_block", "indented code stays code: {doc}");
+        let text = block["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("`a|b`"), "literal pipe stays in the code span: {text}");
+        assert!(!text.contains("\\|"), "no inserted escape in code: {text}");
+    }
+
+    #[test]
     fn test_pm_to_md_table() {
         // Test the PM JSON → markdown direction specifically.
         // This exercises the NodeTable metadata (num_columns, alignments)
