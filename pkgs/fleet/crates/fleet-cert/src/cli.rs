@@ -1929,8 +1929,7 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                         .map(|s| s.to_string())
                         .collect(),
                 };
-                let report =
-                    crate::publish_live::verify_live(&PathBuf::from(&dir), &hosts)?;
+                let report = crate::publish_live::verify_live(&PathBuf::from(&dir), &hosts)?;
                 let mut text = format!(
                     "Publish live verify: {} against {}\n",
                     report.bundle,
@@ -1946,10 +1945,14 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 }
                 text.push_str(&format!(
                     "  result: {}\n",
-                    if report.valid { "IN SYNC" } else { "OUT OF SYNC" }
+                    if report.valid {
+                        "IN SYNC"
+                    } else {
+                        "OUT OF SYNC"
+                    }
                 ));
-                let value = serde_json::to_value(&report)
-                    .map_err(|e| CertError::engine(e.to_string()))?;
+                let value =
+                    serde_json::to_value(&report).map_err(|e| CertError::engine(e.to_string()))?;
                 let code = emit(json_out, text, value);
                 return Ok(if report.valid { code } else { 1 });
             }
@@ -2075,8 +2078,8 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                         text.push_str(&format!("  uploaded: {u}\n"));
                     }
                 }
-                let value = serde_json::to_value(&reports)
-                    .map_err(|e| CertError::engine(e.to_string()))?;
+                let value =
+                    serde_json::to_value(&reports).map_err(|e| CertError::engine(e.to_string()))?;
                 return Ok(emit(json_out, text, value));
             }
             let staging = p.get("staging-dir").map(PathBuf::from).ok_or_else(|| {

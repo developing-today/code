@@ -16,12 +16,12 @@ Track I §3.4 highlights the existential risk of unrecoverable root key loss in 
 
 Track I §4.4 proposes implementing moderation as composable ID apps rather than hardcoded platform censorship:
 
-- **[ATProto Labels Specification](https://atproto.com/specs/label)** and **[Bluesky Ozone](https://github.com/bluesky-social/ozone)**: Decouple *content hosting* from *moderation judgment*. Independent labeling services emit cryptographically signed, time-stamped, revocable assertions (`src`, `uri`, `cid`, `val`, `neg`, `cts`, `sig`) over content-addressed subjects. Users and community hosts subscribe to whichever labelers they trust and map each label value to local actions (`hide`, `warn`, `blur`, `ignore`).
+- **[ATProto Labels Specification](https://atproto.com/specs/label)** and **[Bluesky Ozone](https://github.com/bluesky-social/ozone)**: Decouple _content hosting_ from _moderation judgment_. Independent labeling services emit cryptographically signed, time-stamped, revocable assertions (`src`, `uri`, `cid`, `val`, `neg`, `cts`, `sig`) over content-addressed subjects. Users and community hosts subscribe to whichever labelers they trust and map each label value to local actions (`hide`, `warn`, `blur`, `ignore`).
 - **Fit with ID**: Because ID already represents every object as a signed content-addressed graph node, moderation labelers become ordinary `L4` graph-reading/writing ID apps emitting signed label records—allowing a private friend world to run zero moderation overhead while a public community hub composes one or more moderation labeler packs without modifying app code!
 
 ## 3. Local-First Software Invariants (`Ink & Switch`)
 
-Martin Kleppmann et al.'s [*Local-First Software: You Own Your Data, in spite of the Cloud*](https://www.inkandswitch.com/local-first/) defines seven ideals (fast local reads/writes, multi-device sync, offline work, seamless collaboration, long-term preservation, security/privacy by default, user ownership) that directly anchor Track I §2.3 and `#1240`:
+Martin Kleppmann et al.'s [_Local-First Software: You Own Your Data, in spite of the Cloud_](https://www.inkandswitch.com/local-first/) defines seven ideals (fast local reads/writes, multi-device sync, offline work, seamless collaboration, long-term preservation, security/privacy by default, user ownership) that directly anchor Track I §2.3 and `#1240`:
 
 - **Offline-first writes never block on a hub**: Edits commit immediately to local storage and merge asynchronously on reconnect.
 - **Explicit conflict visibility over silent clobbering**: When two offline peers edit incompatible schema versions or non-commuting fields, the client must surface preserved branches/conflicts rather than silently dropping one peer's work.
@@ -37,4 +37,4 @@ Martin Kleppmann et al.'s [*Local-First Software: You Own Your Data, in spite of
 - SLIP-0039 — Shamir's Secret-Sharing for Mnemonic Codes: <https://github.com/satoshilabs/slips/blob/master/slip-0039.md>
 - ATProto Labels Specification: <https://atproto.com/specs/label>
 - Bluesky Ozone Moderation Tooling: <https://github.com/bluesky-social/ozone>
-- Ink & Switch, *Local-First Software*: <https://www.inkandswitch.com/local-first/>
+- Ink & Switch, _Local-First Software_: <https://www.inkandswitch.com/local-first/>

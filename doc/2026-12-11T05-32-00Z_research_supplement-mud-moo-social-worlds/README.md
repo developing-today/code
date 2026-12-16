@@ -1,6 +1,6 @@
 # Research Supplement: LambdaMOO, Lucasfilm's Habitat & Inform/Glk Semantic I/O (Track A §1.3–1.4 & §5.7)
 
-- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md` (§1.3 *MUDs and MOOs: LambdaMOO*, §1.4 *Lucasfilm's Habitat* & §5.7 *Inform and Twine*)
+- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md` (§1.3 _MUDs and MOOs: LambdaMOO_, §1.4 _Lucasfilm's Habitat_ & §5.7 _Inform and Twine_)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Cells covered**: `A7` (LambdaMOO in-world programmability, quotas & governance), `A8` (Lucasfilm's Habitat client/host authority boundary & emergent social design), `A9` (Inform & Glk portable semantic I/O abstraction)
 - **Audit date**: `2026-12-11` (all external primary URLs verified live HTTP 200)
