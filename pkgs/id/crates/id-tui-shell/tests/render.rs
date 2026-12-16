@@ -6,12 +6,16 @@
 
 use std::path::PathBuf;
 
+use id_tui_shell::frames;
+use id_tui_shell::keys::{Action, Key, Keys};
 use id_tui_shell::present::{self, Panels};
 use id_tui_shell::render::{self, Focus, Prompt};
 use id_tui_shell::session::Session;
+use id_tui_shell::term;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::Event;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
 use serde_json::Value;
@@ -230,4 +234,55 @@ fn test_a_joined_emoji_enters_the_visible_draft_as_one_grapheme() {
     assert_eq!(wider.cell(Position::new(3, 8)).unwrap().symbol(), emoji);
     assert_eq!(wider.cell(Position::new(5, 8)).unwrap().symbol(), "!");
     assert_eq!(wider.cell(cursor).unwrap().symbol(), " ");
+}
+
+#[test]
+fn a_live_resize_preserves_the_draft_and_reflows_the_chat_tail() {
+    let mut keys = Keys::new("tui-capability");
+    let panels = Panels {
+        chat: (1..=30).map(|n| format!("message {n:02}")).collect(),
+        ..Panels::default()
+    };
+    let mut terminal = draw(80, 24, &panels, &keys.prompt);
+    for c in "meet at".chars() {
+        assert_eq!(keys.handle(Key::Char(c)).unwrap(), Action::Redraw);
+    }
+
+    for (width, height, draft, cursor_column) in [
+        (36, 9, "meet at", 10),
+        (80, 24, "meet at 7", 12),
+    ] {
+        terminal.backend_mut().resize(width, height);
+        let event = term::key(&Event::Resize(width, height)).unwrap();
+        assert_eq!(
+            keys.handle(event).unwrap(),
+            Action::Send(frames::resize(width, height).unwrap())
+        );
+        assert_eq!(keys.prompt.text, draft);
+        assert_eq!(keys.prompt.focus, Focus::Chat);
+
+        terminal
+            .draw(|frame| render::draw(frame, &panels, &keys.prompt))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer.area, Rect::new(0, 0, width, height));
+        let input_row = height - 2;
+        assert!(row(buffer, input_row).contains(&format!("> {draft}")));
+        assert!(shows(buffer, "message 30"));
+        assert!(!shows(buffer, "message 01"));
+        assert_eq!(
+            terminal.get_cursor_position().unwrap(),
+            Position::new(cursor_column, input_row)
+        );
+
+        if width == 36 {
+            for c in " 7".chars() {
+                assert_eq!(keys.handle(Key::Char(c)).unwrap(), Action::Redraw);
+            }
+        }
+    }
+    assert_eq!(
+        keys.handle(Key::Enter).unwrap(),
+        Action::Send(frames::chat("meet at 7", None).unwrap())
+    );
 }
