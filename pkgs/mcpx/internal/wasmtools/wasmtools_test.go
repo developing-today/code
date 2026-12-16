@@ -79,15 +79,13 @@ func TestLoadRejectsInvalidRequiredGuestSignatures(t *testing.T) {
 				},
 			},
 			{
-				name: "missing result",
+				name: "wrong result count",
 				mutate: func(sig *testWasmSignature) {
-					sig.results = sig.results[:len(sig.results)-1]
-				},
-			},
-			{
-				name: "wrong result type",
-				mutate: func(sig *testWasmSignature) {
-					sig.results[0] = api.ValueTypeI64
+					if len(sig.results) == 0 {
+						sig.results = []api.ValueType{api.ValueTypeI32}
+					} else {
+						sig.results = sig.results[:len(sig.results)-1]
+					}
 				},
 			},
 		}
@@ -99,6 +97,17 @@ func TestLoadRejectsInvalidRequiredGuestSignatures(t *testing.T) {
 				name: "wrong parameter type",
 				mutate: func(sig *testWasmSignature) {
 					sig.params[0] = api.ValueTypeI64
+				},
+			})
+		}
+		if len(expected.results) > 0 {
+			cases = append(cases, struct {
+				name   string
+				mutate func(*testWasmSignature)
+			}{
+				name: "wrong result type",
+				mutate: func(sig *testWasmSignature) {
+					sig.results[0] = api.ValueTypeI64
 				},
 			})
 		}

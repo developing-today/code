@@ -95,6 +95,18 @@ func (e *GuestSignatureError) Error() string {
 		e.Function, e.Params, e.Results, e.WantParams, e.WantResults)
 }
 
+func sameValueTypes(got, want []api.ValueType) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // maxLogLineSize bounds one log line a guest may hand the host; it is
 // declared with the defaults (wasm.logLineSize), not here.
 var maxLogLineSize = int(defaults.WasmLogLineSize)
@@ -151,13 +163,26 @@ func Load(ctx context.Context, src []byte, grants ...string) (*Source, error) {
 		_ = rt.Close(ctx)
 		return nil, fmt.Errorf("wasmtools: guest does not export memory")
 	}
-	s.mod = mod
-	for _, fn := range []string{inputPtrFn, outputPtrFn, listFn, callFn} {
-		if mod.ExportedFunction(fn) == nil {
+	for _, expected := range requiredGuestFunctionSignatures {
+		fn := mod.ExportedFunction(expected.name)
+		if fn == nil {
 			_ = rt.Close(ctx)
-			return nil, fmt.Errorf("wasmtools: guest does not export %s", fn)
+			return nil, fmt.Errorf("wasmtools: guest does not export %s", expected.name)
+		}
+		definition := fn.Definition()
+		params, results := definition.ParamTypes(), definition.ResultTypes()
+		if !sameValueTypes(params, expected.params) || !sameValueTypes(results, expected.results) {
+			_ = rt.Close(ctx)
+			return nil, &GuestSignatureError{
+				Function:    expected.name,
+				Params:      append([]api.ValueType(nil), params...),
+				Results:     append([]api.ValueType(nil), results...),
+				WantParams:  append([]api.ValueType(nil), expected.params...),
+				WantResults: append([]api.ValueType(nil), expected.results...),
+			}
 		}
 	}
+	s.mod = mod
 	return s, nil
 }
 
