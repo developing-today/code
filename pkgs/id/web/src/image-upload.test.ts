@@ -303,6 +303,9 @@ describe("uploadImageFile", () => {
 // handlePaste / handleDrop size filtering (#1321)
 // ============================================================================
 
+// Oracle: a mixed input is claimed and uploads its accepted image while a
+// polite status region names every skipped oversized file and the 10 MiB cap;
+// oversized-only input stays unclaimed and creates no notice.
 describe("handlePaste/handleDrop oversized filtering", () => {
   const plugin = createImageUploadPlugin(richSchema);
   if (!plugin) throw new Error("rich schema must have an image node");
@@ -318,7 +321,13 @@ describe("handlePaste/handleDrop oversized filtering", () => {
 
   function stubView() {
     const tr = { setMeta: vi.fn().mockReturnThis() };
+    const container = document.createElement("div");
+    const dom = document.createElement("div");
+    container.appendChild(dom);
+    document.body.appendChild(container);
     return {
+      container,
+      dom,
       state: { tr, selection: { from: 0 } },
       dispatch: vi.fn(),
       posAtCoords: vi.fn().mockReturnValue(null),
@@ -340,6 +349,10 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}));
   });
 
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
   it("oversized-only paste is not claimed: returns false, no preventDefault, no dispatch", () => {
     const view = stubView();
     const event = pasteEvent([oversizedFile()]);
@@ -352,6 +365,7 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(result).toBe(false);
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(view.dispatch).not.toHaveBeenCalled();
+    expect(view.container.querySelector("[role='status']")).toBeNull();
   });
 
   it("oversized-only drop is not claimed: returns false, no preventDefault, no dispatch", () => {
@@ -368,11 +382,16 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(view.dispatch).not.toHaveBeenCalled();
     expect(view.posAtCoords).not.toHaveBeenCalled();
+    expect(view.container.querySelector("[role='status']")).toBeNull();
   });
 
-  it("mixed paste uploads only the valid file and still claims the event", () => {
+  it("mixed paste announces every oversized file and uploads only valid files", () => {
     const view = stubView();
-    const event = pasteEvent([oversizedFile(), new File(["ok"], "ok.png", { type: "image/png" })]);
+    const event = pasteEvent([
+      oversizedFile("too-big.png"),
+      new File(["ok"], "ok.png", { type: "image/png" }),
+      oversizedFile("also-too-big.png"),
+    ]);
     const result = handlePaste.call(
       plugin,
       view as unknown as EditorView,
@@ -383,9 +402,14 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(event.preventDefault).toHaveBeenCalledOnce();
     // One synchronous placeholder dispatch, for the one accepted file.
     expect(view.dispatch).toHaveBeenCalledTimes(1);
+    const notice = view.container.querySelector<HTMLElement>("[role='status']");
+    expect(notice?.getAttribute("aria-live")).toBe("polite");
+    expect(notice?.textContent).toContain("too-big.png");
+    expect(notice?.textContent).toContain("also-too-big.png");
+    expect(notice?.textContent).toContain("10 MiB");
   });
 
-  it("mixed drop uploads only the valid file and still claims the event", () => {
+  it("mixed drop announces skipped oversized files and uploads valid files", () => {
     const view = stubView();
     const event = dropEvent([new File(["ok"], "ok.png", { type: "image/png" }), oversizedFile()]);
     const result = handleDrop.call(
@@ -398,6 +422,10 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(result).toBe(true);
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(view.dispatch).toHaveBeenCalledTimes(1);
+    const notice = view.container.querySelector<HTMLElement>("[role='status']");
+    expect(notice?.getAttribute("aria-live")).toBe("polite");
+    expect(notice?.textContent).toContain("big.png");
+    expect(notice?.textContent).toContain("10 MiB");
   });
 });
 
