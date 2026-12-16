@@ -163,6 +163,12 @@ def main(argv=None, stdin=None, out=sys.stdout, err=sys.stderr):
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
 
     try:
+        state_path = Path(args.state).resolve()
+        input_paths = {Path(args.run_record).resolve()}
+        if args.inventory != "-":
+            input_paths.add(Path(args.inventory).resolve())
+        if state_path in input_paths:
+            raise FreshnessError("state path must be distinct from every input path")
         run_record = _read_json(args.run_record, "class-B run record")
         previous = None
         if os.path.exists(args.state):
