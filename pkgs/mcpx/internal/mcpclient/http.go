@@ -301,7 +301,7 @@ func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
 				t.lost(reqID)
 				return
 			}
-			t.resume(ctx, reqID, st)
+			t.resume(req.Context(), reqID, st)
 		}()
 	default:
 		// Read value by value rather than to EOF. A body that carries more
@@ -680,6 +680,11 @@ func answers(payload []byte, id json.RawMessage) bool {
 type inboundGenerationKey struct{}
 
 func (t *HTTPTransport) inboundContext(ctx context.Context) context.Context {
+	// A resumed GET belongs to the POST stream that opened it. Preserve that
+	// origin rather than retagging it with a generation installed meanwhile.
+	if _, tagged := ctx.Value(inboundGenerationKey{}).(uint64); tagged {
+		return ctx
+	}
 	t.sessionMu.RLock()
 	generation := t.sessionGeneration
 	t.sessionMu.RUnlock()

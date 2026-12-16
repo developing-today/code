@@ -31,6 +31,15 @@ func (failedRecoveryTransport) Close() error          { return nil }
 func (failedRecoveryTransport) Info() string          { return "failed-recovery-test" }
 func (failedRecoveryTransport) forgetSession() bool   { return true }
 
+func TestOldServerRequestReplyCannotCrossLegacyRecoveryWithReusedIDPreservesResumeOrigin(t *testing.T) {
+	transport := &HTTPTransport{sessionGeneration: 1}
+	oldOrigin := context.WithValue(context.Background(), inboundGenerationKey{}, uint64(0))
+	resumed := transport.inboundContext(oldOrigin)
+	if got := resumed.Value(inboundGenerationKey{}); got != uint64(0) {
+		t.Fatalf("resumed GET origin generation = %v, want original POST generation 0", got)
+	}
+}
+
 func TestOldServerRequestReplyCannotCrossLegacyRecoveryWithReusedIDRejectsLateAdmission(t *testing.T) {
 	transport := &serverRequestReplyTransport{sent: make(chan []byte, 1)}
 	c := &Client{t: transport, asked: map[string]*askedReq{}}
