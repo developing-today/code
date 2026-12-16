@@ -14,15 +14,26 @@ const initial = game.records();
 assert.deepEqual(initial, sameSeed.records(), "same seed must produce same deal");
 assert.notEqual(initial.board, otherSeed.records().board, "different seeds should vary board");
 assert.equal(initial.won, false);
+assert.ok(initial.words.length > 0, "seeded game must include targets");
+assert.equal(initial.placements.length, initial.words.length);
+for (const placement of initial.placements) {
+  assert.equal(placement.cells.length, placement.word.length);
+  assert.equal(placement.cells.map(cell => initial.board[cell]).join(""), placement.word);
+}
 
 for (const bad of ["select -1 2", "select 0 100", "select 0 99", "nonsense"]) {
   const before = game.snapshot();
-  game.update(1n, bad);
+  game.update(1, bad);
   assert.equal(game.snapshot(), before, `illegal command changed state: ${bad}`);
 }
+const click = cell => JSON.stringify({
+  type: "pointer", event: "release", button: "primary", is_click: true,
+  x: cell % 10, y: Math.floor(cell / 10),
+});
 for (const placement of initial.placements) {
   const end = placement.cells.at(-1);
-  game.update(1n, `select ${placement.start} ${end}`);
+  game.update(1, click(placement.start));
+  game.update(1, click(end));
   assert.ok(game.records().found.includes(placement.word), `${placement.word} should be found at its recorded path`);
   const saved = game.snapshot();
   const resumed = await WebWasmApp.instantiate(bytes, 0n);

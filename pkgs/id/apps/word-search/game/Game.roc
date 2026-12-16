@@ -10,6 +10,7 @@ Model : {
     placements : List(Placement),
     found : List(Str),
     selected : List(U64),
+    anchor : U64,
     history : List(Str),
     won : Bool,
 }
@@ -35,8 +36,6 @@ Game := {}.{
     stdio_program = { init: init, update: |m, line| update(m, 0, line), view: view }
 }
 
-side : U64
-side = 10
 empty_board : Str
 empty_board = Str.join_with(List.repeat("", 100), "")
 
@@ -47,9 +46,12 @@ deal : U64, List(Str) -> Model
 deal = |seed, requested| {
     words = clean_words(requested)
     blank = List.repeat(0, 100)
-    decoys = List.map_with_index(blank, |_v, i| alphabet_at((seed % 26 + i * 17 + i / 10 * 3) % 26))
-    placed = place_words(decoys, words, seed, 0, [])
-    board = bytes_to_str(placed.board, empty_board)
+    target_letters = concat_bytes(List.map(words, |word| Str.to_utf8(word)))
+    distribution = if List.len(target_letters) == 0 { Str.to_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZ") } else { target_letters }
+    placed = place_words(blank, words, seed, 0, [])
+    filled = List.map_with_index(placed.board, |cell, i|
+        if cell == 0 { byte_at(distribution, (seed % List.len(distribution) + i) % List.len(distribution)) } else { cell })
+    board = bytes_to_str(filled, empty_board)
     {
         seed: seed,
         board: board,
@@ -57,6 +59,7 @@ deal = |seed, requested| {
         placements: placed.placements,
         found: [],
         selected: [],
+        anchor: 100,
         history: [],
         won: List.len(placed.placements) == 0,
     }
@@ -73,8 +76,29 @@ update = |model, _player, raw| {
         finish = parse_index(List.get(args, 2) ?? "")
         select_path(model, start, finish)
     } else {
-        model
+        update_pointer(model, raw)
     }
+}
+
+## Two click-classified primary pointer releases select the start and end cell.
+update_pointer : Model, Str -> Model
+update_pointer = |model, raw| match RocJson.decode(raw) {
+    Ok(event) => {
+        valid_release = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and string_field(event, "button") == "primary" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y")
+        x = number_field(event, "x")
+        y = number_field(event, "y")
+        if !valid_release or x >= 10 or y >= 10 {
+            model
+        } else {
+            cell = y * 10 + x
+            if model.anchor >= 100 {
+                { ..model, anchor: cell, selected: [cell], history: List.append(model.history, "anchor ${cell.to_str()}") }
+            } else {
+                select_path(model, model.anchor, cell)
+            }
+        }
+    }
+    Err(_) => model
 }
 
 ## Accept either endpoint order, but only the exact straight path of a target.
@@ -82,13 +106,14 @@ select_path : Model, U64, U64 -> Model
 select_path = |model, start, finish| {
     cells = path_cells(start, finish)
     match List.find_first(model.placements, |placement|
-        placement.cells == cells or placement.cells == List.reverse(cells)) {
+        placement.cells == cells or placement.cells == reverse_cells(cells)) {
         Ok(placement) if !List.contains(model.found, placement.word) and !model.won => {
             found = List.append(model.found, placement.word)
             {
                 ..model,
                 found: found,
                 selected: placement.cells,
+                anchor: 100,
                 history: List.append(model.history, "select ${start.to_str()} ${finish.to_str()}"),
                 won: List.len(found) == List.len(model.words),
             }
@@ -113,7 +138,7 @@ path_cells = |start, finish| {
             []
         } else {
             count = max_u64(abs_diff(sr, er), abs_diff(sc, ec)) + 1
-            List.map(seq(count), |offset| {
+            List.map_with_index(List.repeat(0, count), |_zero, offset| {
                 row = if dr == 1 { sr + offset } else if dr == 2 { sr - offset } else { sr }
                 col = if dc == 1 { sc + offset } else if dc == 2 { sc - offset } else { sc }
                 row * 10 + col
@@ -153,6 +178,7 @@ records = |model| encode(RocJson.Object([
     { key: "found", value: json_strings(model.found) },
     { key: "placements", value: json_placements(model.placements) },
     { key: "selected", value: json_numbers(model.selected) },
+    { key: "anchor", value: RocJson.Number(model.anchor.to_str()) },
     { key: "won", value: RocJson.Bool(model.won) },
     { key: "app_result", value: RocJson.Object([
         { key: "app_id", value: RocJson.String("word-search") },
@@ -171,7 +197,9 @@ snapshot = |model| encode(RocJson.Object([
     { key: "words", value: json_strings(model.words) },
     { key: "found", value: json_strings(model.found) },
     { key: "selected", value: json_numbers(model.selected) },
+    { key: "anchor", value: RocJson.Number(model.anchor.to_str()) },
     { key: "history", value: json_strings(model.history) },
+    { key: "won", value: RocJson.Bool(model.won) },
 ]))
 
 restore : Str -> Model
@@ -181,11 +209,20 @@ restore = |text| match RocJson.decode(text) {
         words = strings_field(doc, "words")
         found = strings_field(doc, "found")
         selected = numbers_field(doc, "selected")
+        anchor = number_field(doc, "anchor")
         history = strings_field(doc, "history")
+        won = bool_field(doc, "won")
         base = deal(seed, words)
-        valid = words == base.words and List.all(found, |w| List.contains(base.words, w))
+        unique_found = List.len(unique_strings(found)) == List.len(found)
+        paths_valid = List.all(found, |w| List.contains(base.words, w))
+        selection_valid = anchor_selection_valid(base, selected, anchor, found)
+        complete = List.len(found) == List.len(base.words)
+        fields_valid = List.all(["version", "seed", "words", "found", "selected", "anchor", "history", "won"], |key| has_field(doc, key))
+        arrays_valid = List.all(["words", "found", "selected", "history"], |key| has_array_field(doc, key))
+        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed") and has_numeric_field(doc, "anchor")
+        valid = fields_valid and arrays_valid and numbers_valid and number_field(doc, "version") == 1 and words == base.words and unique_found and paths_valid and selection_valid and won == complete
         if !valid { init(0) } else {
-            { ..base, found: found, selected: selected, history: history, won: List.len(found) == List.len(base.words) }
+            { ..base, found: found, selected: selected, anchor: anchor, history: history, won: complete }
         }
     }
     Err(_) => init(0)
@@ -209,7 +246,7 @@ place_words = |board, words, seed, offset, placements|
         Ok(word) => {
             result = find_placement(board, word, (seed + offset * 79) % 800, 0)
             if result.ok {
-                place_words(result.board, List.drop_first(words, 1), seed, offset + 1, List.append(placements, [result.placement]))
+                place_words(result.board, List.drop_first(words, 1), seed, offset + 1, List.append(placements, result.placement))
             } else {
                 # A word that cannot fit against earlier overlaps is omitted, never shown as impossible.
                 place_words(board, List.drop_first(words, 1), seed, offset + 1, placements)
@@ -254,7 +291,7 @@ placement_cells = |start, direction, length| {
         else if direction == 7 { row >= span and col + span < 10 }
         else { Bool.False }
     if !fits { [] } else {
-        List.map(seq(length), |offset| {
+        List.map_with_index(List.repeat(0, length), |_zero, offset| {
             r = if direction == 1 or direction == 2 or direction == 3 { row + offset }
                 else if direction == 5 or direction == 6 or direction == 7 { row - offset } else { row }
             c = if direction == 0 or direction == 1 or direction == 7 { col + offset }
@@ -266,8 +303,24 @@ placement_cells = |start, direction, length| {
 
 # --- serialization and small helpers ---------------------------------------
 
+concat_bytes : List(List(U8)) -> List(U8)
+concat_bytes = |chunks| List.fold(chunks, [], |acc, chunk| List.concat(acc, chunk))
+
+unique_strings : List(Str) -> List(Str)
+unique_strings = |items| List.fold(items, [], |acc, item| if List.contains(acc, item) { acc } else { List.append(acc, item) })
+
+anchor_selection_valid : Model, List(U64), U64, List(Str) -> Bool
+anchor_selection_valid = |model, selected, anchor, found|
+    if anchor < 100 { selected == [anchor] }
+    else if anchor != 100 { Bool.False }
+    else if selected == [] { Bool.True }
+    else { List.any(model.placements, |p| p.cells == selected and List.contains(found, p.word)) }
+
+reverse_cells : List(U64) -> List(U64)
+reverse_cells = |cells| List.fold(cells, [], |acc, cell| List.prepend(acc, cell))
+
 json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, RocJson.String))
+json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 json_numbers : List(U64) -> RocJson
 json_numbers = |items| RocJson.Array(List.map(items, |n| RocJson.Number(n.to_str())))
 json_placements : List(Placement) -> RocJson
@@ -279,7 +332,12 @@ json_placements = |items| RocJson.Array(List.map(items, |p| RocJson.Object([
 ])))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
+has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
+string_field = |json, key| string_value(field(json, key))
+bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
+has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
+has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
 number_field = |json, key| number_value(field(json, key))
 strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
@@ -288,7 +346,6 @@ numbers_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, index| List.get(bytes, index) ?? 0
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
-alphabet_at = |index| byte_at(Str.to_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), index)
 upper_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }), "")
 trim = |text| Str.trim(text)
 parse_index = |text| match U64.from_str(text) { Ok(n) => n Err(_) => 100 }
@@ -302,11 +359,19 @@ fixture = deal(7, ["CAT", "DOG"])
 expect deal(7, ["CAT", "DOG"]) == fixture
 expect deal(7, ["CAT", "DOG"]).board == deal(7, ["CAT", "DOG"]).board
 expect List.len(fixture.words) == 2 and List.len(fixture.placements) == 2
+expect List.all(Str.to_utf8(fixture.board), |letter| List.contains(Str.to_utf8("CATDOG"), letter))
 expect List.all(fixture.placements, |p| List.len(p.cells) == List.len(Str.to_utf8(p.word)))
 expect List.all(fixture.placements, |p| List.all(List.map_with_index(p.cells, |cell, i| {cell:cell, i:i}), |pair| byte_at(Str.to_utf8(fixture.board), pair.cell) == byte_at(Str.to_utf8(p.word), pair.i)))
 expect select_path(fixture, (List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).start, List.last((List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).cells) ?? 100).found == ["CAT"]
 expect select_path(fixture, 0, 99) == fixture
 expect select_path(fixture, 100, 101) == fixture
+expect {
+    target = List.first(fixture.placements) ?? { word: "", start: 100, direction: 0, cells: [] }
+    finish = List.last(target.cells) ?? 100
+    first = update(fixture, 0, "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":${(target.start % 10).to_str()},\"y\":${(target.start / 10).to_str()}}")
+    second = update(first, 0, "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":${(finish % 10).to_str()},\"y\":${(finish / 10).to_str()}}")
+    first.anchor == target.start and restore(snapshot(first)) == first and second.found == [target.word]
+}
 expect deal(1, ["", "123", "TOO-LONG-WORD", "OK"]).words == ["OK"]
 expect deal(0, []).words == [] and deal(0, []).won
 expect {

@@ -3,13 +3,15 @@
 A deterministic single-player word-search game for Plaza on `roc-world`,
 `roc-web-wasm`, and line-oriented `roc-stdio`. The seeded deal places each
 validated target forwards, backwards, vertically, or diagonally in a 10×10
-letter grid. Remaining cells use a deterministic A–Z distribution. Words are
+letter grid. Remaining cells use seeded samples from the target-word letter
+distribution (A–Z is the fallback for an empty word list). Words are
 listed below the board; a target is marked found when its exact straight path
 is selected, and the game ends when all displayed words are found.
 
 Coordinates are row-major cell indices from 0 through 99. Use
-`select <start-index> <end-index>` on any surface; the endpoints may be given
-in either order. Invalid, non-straight, non-target, and out-of-range paths are
+`select <start-index> <end-index>` in text/stdio, or tap the start and end cells
+in the web/world board; endpoints may be given in either order. Invalid,
+non-straight, non-target, and out-of-range paths are
 ignored without changing state. The `reset` command repeats the same deal.
 
 `Game.deal(seed, words)` normalizes ASCII letters to uppercase, ignores empty,
