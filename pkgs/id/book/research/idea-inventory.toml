@@ -1647,7 +1647,9 @@ area = "authority-and-trust"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "open-issue"
+# #22172 slice 1 added id-worlds world::release_change: release identity by publisher and content hash, and the
+# post-commit downgrade planner (exact restore, reverse migration, or restore with a visible branch). Wiring remains.
+status = "partially-landed"
 sources = ["pkgs/id/book/research/lifecycle.md"]
 depends_on = "program bundle, upgrade helper"
 unblocks = "app distribution, update channels #8546"
