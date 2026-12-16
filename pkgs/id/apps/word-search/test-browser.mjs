@@ -53,6 +53,7 @@ try {
   assert.match(await page.locator("#surface").innerText(), /WORD SEARCH  seed=73/);
   assert.match(await page.locator("#surface").innerText(), /Found 0\/5/);
 
+  const { cellWidth, lineHeight } = await page.evaluate(() => window.wordSearchCellMetrics());
   // Literal endpoints are the independent fixture oracle for seed 73.
   const paths = [
     ["ROCKET", 73, 78],
@@ -62,8 +63,8 @@ try {
     ["STAR", 93, 90],
   ];
   for (const [word, start, end] of paths) {
-    await page.locator("#surface").click({ position: { x: (start % 10) * 27 + 13, y: Math.floor(start / 10) * 22 + 33 } });
-    await page.locator("#surface").click({ position: { x: (end % 10) * 27 + 13, y: Math.floor(end / 10) * 22 + 33 } });
+    await page.locator("#surface").click({ position: { x: (start % 10) * cellWidth + cellWidth / 2, y: (Math.floor(start / 10) + 1.5) * lineHeight } });
+    await page.locator("#surface").click({ position: { x: (end % 10) * cellWidth + cellWidth / 2, y: (Math.floor(end / 10) + 1.5) * lineHeight } });
     await page.getByText(new RegExp(`✓ ${word}`)).waitFor();
   }
   await page.waitForFunction(() => document.querySelector("#surface").innerText.includes("\nWIN\n"));

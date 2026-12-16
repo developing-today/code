@@ -11,12 +11,19 @@
 
   const surface = document.querySelector("#surface");
   const app = await WebWasmApp.load("/apps/word-search/web/word-search-web.wasm", 73n);
+  const style = getComputedStyle(surface);
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  context.font = style.font;
+  const cellWidth = context.measureText("M").width * 3;
+  const lineHeight = Number.parseFloat(style.lineHeight);
+  window.wordSearchCellMetrics = () => ({ cellWidth, lineHeight });
   const render = () => { surface.textContent = app.view(); };
   render();
   surface.addEventListener("pointerup", event => {
     const bounds = surface.getBoundingClientRect();
-    const x = Math.floor((event.clientX - bounds.left) / 27);
-    const y = Math.floor((event.clientY - bounds.top) / 22) - 1;
+    const x = Math.floor((event.clientX - bounds.left) / cellWidth);
+    const y = Math.floor((event.clientY - bounds.top) / lineHeight) - 1;
     if (x < 0 || x >= 10 || y < 0 || y >= 10) return;
     app.update(1, JSON.stringify({ type: "pointer", event: "release", button: "primary", is_click: true, x, y }));
     render();
