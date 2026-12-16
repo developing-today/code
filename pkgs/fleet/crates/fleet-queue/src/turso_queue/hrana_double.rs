@@ -1123,7 +1123,7 @@ fn claim_reports_race_losses_before_a_win_26841() {
     let d = start("race-loss-26841", Fault::None);
     let id = seed_claimable(
         &d,
-        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:26841a",
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:2684100a",
     );
     lose_claim_races(&d, 1);
     let out = verb_claim(&backend(&d), &claim_req_26841());
@@ -1142,7 +1142,7 @@ fn claim_reports_contention_exhaustion_26841() {
     let d = start("race-exhausted-26841", Fault::None);
     let id = seed_claimable(
         &d,
-        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:26841b",
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:2684100b",
     );
     lose_claim_races(&d, 100);
     let out = verb_claim(&backend(&d), &claim_req_26841());
