@@ -270,6 +270,7 @@ fn a_live_resize_preserves_the_draft_and_reflows_the_chat_tail() {
         assert!(row(buffer, input_row).contains(&format!("> {draft}")));
         assert!(shows(buffer, "message 30"));
         assert!(!shows(buffer, "message 01"));
+        assert_eq!(shows(buffer, "message 26"), width == 80);
         assert_eq!(
             terminal.get_cursor_position().unwrap(),
             Position::new(cursor_column, input_row)
