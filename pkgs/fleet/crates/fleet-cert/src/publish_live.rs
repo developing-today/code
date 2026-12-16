@@ -470,6 +470,14 @@ pub fn publish_git(bundle_dir: &Path, cfg: &LiveConfig) -> Result<LivePublishRep
     result
 }
 
+/// Publish to both live backends. The caller receives reports in the
+/// order in which each backend was applied.
+pub fn publish_both(bundle_dir: &Path, cfg: &LiveConfig) -> Result<Vec<LivePublishReport>> {
+    let r2 = publish_r2(bundle_dir, cfg)?;
+    let git = publish_git(bundle_dir, cfg)?;
+    Ok(vec![r2, git])
+}
+
 /// Verify the bundle against the live hosts. Per artifact and host:
 /// 200 (never a redirect), the §24.7 content type, and a byte-exact
 /// SHA-256 match with the manifest.
