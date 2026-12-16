@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `a94ac033284ded4e469533fb219f7d68438d0696fc83a02bbcbe6abf9d7fc7b5` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `2fe8f60a8b37de86b851a9abbbe576e3a10226ed489ea37feca24dc082d37b90` (sorted paths and manifest contents).
 
-Tracked app manifests: **163**.
+Tracked app manifests: **166**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -43,6 +43,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `colony` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `comet-rally` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `compass-flip` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `compound-growth` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `connect-four` | `program/` | roc-world, roc-web-wasm |
 | `contacts` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `coral-casino` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -71,6 +72,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `galley-rush` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `gemini-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `gilded-draw` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `gin-rummy` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `glass-orchard` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `glimmer-otter` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `go` | `program/` | roc-world, roc-web-wasm |
@@ -93,6 +95,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `launchpad` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html |
 | `layout` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `lending` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `liars-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `light-trails` | `program/` | roc-world, roc-web-wasm |
 | `loomdeep` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lounge` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

@@ -37,6 +37,8 @@ echo "=== Calendar: external recurrence model and consumers (#26120) ==="
 roc test packages/id-calendar-recurrence/tests/package.roc
 echo "=== Personal Calendar: external daily/yearly command oracle (#26120) ==="
 roc test scripts/roc-fixtures/calendar-app/package.roc
+echo "=== Sketch: external checkpoint, undo and attributed redo (#23194) ==="
+roc test scripts/roc-fixtures/sketch-app/package.roc
 for module in RocJson Screen Key Term RocCap Viewer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
@@ -78,7 +80,7 @@ echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
 for app in bill-split bookmarks drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
-    reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price; do
+    reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price compound-growth; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done

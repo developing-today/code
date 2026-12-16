@@ -112,6 +112,8 @@ const CAPABILITY_CLASS_BY_NAME: Readonly<Record<string, string>> = {
   "net.connect": "net.out",
   "http.request": "net.out",
   "ws.connect": "net.out",
+  "ws.send": "net.out",
+  "ws.close": "net.out",
   "exec.python": "exec.python",
   "ipc.call": "app.ipc",
   "ipc.subscribe": "app.ipc",
@@ -185,7 +187,9 @@ const DEFAULT_PLATFORM_BOUND = [
   "time.now",
   "time.tick",
   "world.info",
+  "ws.close",
   "ws.connect",
+  "ws.send",
 ];
 const SENSOR_CAPS = new Set(["speech.transcribe", "speech.capture", "layout.inspect.background"]);
 const KNOWN_CAPABILITY_CLASSES = new Set([...Object.values(CAPABILITY_CLASS_BY_NAME), "unknown"]);

@@ -72,7 +72,9 @@ const TEST_PLATFORM_BOUND = [
   "time.now",
   "time.tick",
   "world.info",
+  "ws.close",
   "ws.connect",
+  "ws.send",
 ];
 const TEST_MESSAGE_SET = [
   "app.ipc",

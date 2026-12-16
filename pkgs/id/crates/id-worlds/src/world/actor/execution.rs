@@ -1000,6 +1000,12 @@ impl WorldActor {
                         .await;
                     continue;
                 }
+                if request.cap == "ws.connect" {
+                    let outcome = self.execute_ws_connect(&request).await;
+                    self.deliver_result(crate::world_caps::result_event(&request.id, outcome))
+                        .await;
+                    continue;
+                }
                 let outcome = self.execute(&request);
                 self.deliver_result(crate::world_caps::result_event(&request.id, outcome))
                     .await;
@@ -1395,6 +1401,9 @@ impl WorldActor {
             "blob.delete" => self.execute_blob_delete(&request.args),
             "http.fetch" => self.execute_http_fetch(&request.args),
             "http.request" => Err(CapError::failed_with("http_request_async")),
+            "ws.connect" => Err(CapError::failed_with("ws_connect_async")),
+            "ws.send" => self.ws_clients.send(&request.args),
+            "ws.close" => self.ws_clients.close(&request.args),
             "notify" => self.execute_notify(&request.args),
             "schedule.at" => self.execute_schedule_at(&request.args),
             "schedule.cancel" => self.execute_schedule_cancel(&request.args),
@@ -1450,6 +1459,28 @@ impl WorldActor {
             &super::super::blob_encode(&outcome.body),
             outcome.body.len(),
         )
+    }
+
+    async fn execute_ws_connect(
+        &mut self,
+        request: &Request,
+    ) -> Result<serde_json::Value, CapError> {
+        self.authorize_provider(request)?;
+        let allowed_hosts = self.core.limits.http_fetch_hosts.clone();
+        self.ws_clients.connect(&request.args, &allowed_hosts).await
+    }
+
+    /// Deliver one inbound WebSocket report as an event. A socket whose
+    /// `ws.connect` grant has since been withdrawn is closed, with every
+    /// other, and nothing more is delivered from it.
+    pub(crate) async fn deliver_ws_notice(&mut self, notice: super::super::ws_client::WsNotice) {
+        if self.read_only || !self.core.ledger.is_granted("ws.connect") {
+            self.ws_clients.close_all();
+            return;
+        }
+        if let Some(event) = self.ws_clients.event_for(notice) {
+            self.deliver_result(event).await;
+        }
     }
 
     /// Opening a form opens the deferred result channel. Apply normal grant,
