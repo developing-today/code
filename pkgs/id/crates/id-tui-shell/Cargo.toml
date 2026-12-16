@@ -27,6 +27,7 @@ world-mux = [
 
 [dependencies]
 anyhow = { version = "1", optional = true }
+base64 = "0.23"
 id = { path = "../..", default-features = false, features = ["world"] }
 id-caps = { path = "../id-caps", default-features = false, optional = true }
 id-core = { path = "../id-core", default-features = false, features = ["world"], optional = true }

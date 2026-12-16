@@ -814,7 +814,11 @@ mod tests {
         }));
         assert_eq!(gesture, "press");
         assert_eq!(reason, InputRefusalReason::MultiTouchDeferred);
-        assert!(translator.handle(TouchInput::Cancel { pointer_id: 8 }).is_empty());
+        assert!(
+            translator
+                .handle(TouchInput::Cancel { pointer_id: 8 })
+                .is_empty()
+        );
         assert!(translator.advance_time(599).is_empty());
 
         let frame = only_frame(translator.advance_time(600));
