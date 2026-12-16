@@ -36,6 +36,7 @@ use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
+use id_core::id_shape::ContentId;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_core::waiting::{AuthorKey, WaitingLimits};
@@ -476,25 +477,50 @@ impl LocalEvents {
     }
 
     fn admit_local_event(&self, event: &Event, body: Option<&[u8]>) -> Result<Hash> {
+        self.admit_local_event_with_talk_body_material(event, body, None)
+    }
+
+    fn admit_local_event_with_talk_body_material(
+        &self,
+        event: &Event,
+        body: Option<&[u8]>,
+        talk_material: Option<(&ContentId, &[u8])>,
+    ) -> Result<Hash> {
+        if body.is_none() && talk_material.is_some() {
+            bail!("talk body material requires an event body");
+        }
         let envelope = self.envelope_for(event)?;
         let operation_id = OperationId::new(format!("local-event-{}", event.id.to_hex()))?;
 
         let mut rejection = None;
         let outcome = match self.store.write(|store| {
-            self.admission
-                .events
-                .admit_with_body(
+            let outcome = match (body, talk_material) {
+                (Some(body), Some((commitment, material))) => {
+                    self.admission.events.admit_with_talk_body_material(
+                        store,
+                        operation_id,
+                        &envelope,
+                        body,
+                        commitment,
+                        material,
+                        &self.admission.context,
+                        now_ms(),
+                    )
+                },
+                (None, Some(_)) => unreachable!("validated before entering the store"),
+                (body, None) => self.admission.events.admit_with_body(
                     store,
                     operation_id,
                     &envelope,
                     body,
                     &self.admission.context,
                     now_ms(),
-                )
-                .map_err(|error| {
-                    rejection = Some(error.to_string());
-                    TraitStoreError::Unsupported("local producer admission refused")
-                })
+                ),
+            };
+            outcome.map_err(|error| {
+                rejection = Some(error.to_string());
+                TraitStoreError::Unsupported("local producer admission refused")
+            })
         }) {
             Ok(outcome) => outcome,
             Err(error) => {

@@ -27,6 +27,7 @@ profile    list | show | validate | scaffold
 algorithms list | describe | benchmark | doctor
 explain    [topic]
 doctor
+new-set | new-intermediate | new-leaf | renew-any | publish-now | completions   (sugar verbs, top-level)
 ```
 
 Use `fleet cert --help` for the usage summary, `fleet cert explain <topic>`
@@ -98,7 +99,7 @@ directory. Consult `fleet cert explain signer-source` for the exact rule.
   `pki.developing.today` and/or as one commit to the artifacts repo
   `developing-today/pki` (served at `pki.developing-today.com`); objects
   whose bytes already match the bundle manifest are left untouched, and a
-  no-change git publish makes no commit. `verify --live` (also accepted by
+  no-change git publish makes no commit. With `--to both` the git publish runs first — the artifacts repo is the authoritative publish source — and the R2 mirror second (#26589); if R2 fails after git succeeds, the error names the partial state and the safe retry (`publish apply --to both`). `verify --live` (also accepted by
   `status`) GETs every artifact from each live host (defaults
   `pki.developing.today`, `pki.developing-today.com`; `--hosts` overrides)
   and checks HTTP 200 (a redirect is a failure), the spec §24.7 content
@@ -120,6 +121,20 @@ directory. Consult `fleet cert explain signer-source` for the exact rule.
 - **`profile`** lists, shows, validates and scaffolds profiles.
 - **`algorithms`** lists, describes, benchmarks and doctor-checks supported
   signature algorithms.
+- **Sugar verbs** (`new-set`, `new-intermediate`, `new-leaf`, `renew-any`,
+  `publish-now`, `completions`; landed 2026-12-15, #26162) are defaults-first
+  top-level shortcuts: every field they set is also a flag on the group verbs
+  above. `new-set` creates a root set plus the Base and Internal Web issuer
+  sets in one run (`--name`, `--domain`, `--base`, `--algorithms`,
+  `--custody`, `--escrow-recipient`, `--publish`). `new-intermediate
+  --set <name-or-dir>` adds an issuer set (default name `Base`; `--purpose`,
+  `--custody`, `--publish`). `new-leaf --issuer <name-or-dir> --name <leaf>`
+  issues a leaf (`--profile`, default `server`; repeat `--dns` for names;
+  `--publish`). `renew-any --bundle <dir>` renews whatever kind of bundle the
+  directory holds and refuses trust bundles; `--rotate` rotates instead.
+  `publish-now --bundle <dir>` runs `publish apply --to both` and then
+  `verify --live`, exiting 1 when live verification fails. `completions
+  <bash|zsh|fish>` prints the shell completion script.
 
 Validity uses RFC 3339 instants and Gregorian calendar arithmetic. The crate
 clamps issuer/leaf validity to the signer's validity window and records the

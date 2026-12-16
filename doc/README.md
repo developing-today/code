@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [One fleet surface for OpenCode, OpenChamber, ID and mcpx — consolidated decision record (#10389)](2026-12-16T15-40-00Z_decision_one-fleet-surface/2026-12-16T15-40-00Z_decision_one-fleet-surface.md) — cross-pass rules and live ownership map; records the decision without claiming the open pass-4, pass-6 or supplement work complete.
 - [Cargo tree duplicate-version gate in workspace CI (#25036)](20261213144957_guidelines_cargo-tree-duplicate-version-gate/README.md) — baseline-ratchet gate over `cargo tree -d -e normal,build`: pkgs/id baseline at main 668e3980 is 1166 packages / 114 duplicated names (17 cross-major); CI fails only on new duplicates vs the committed baseline.
 - [PostgreSQL RLS multi-tenant audit](20261213070222_audit_postgresql-rls-multi-tenant/README.md) — #24669 audit: 66 tables, FORCE on none, zero policies, service_role-only access; gaps #24834/#24835/#24838.
 - [Weak<T> / Arc::make_mut retention audit (#24828)](20261213131000_audit_weak-arc-make-mut-retention/README.md) — the only long-lived Weak registry (id-worlds session metrics) sweeps dead entries on register and snapshot and is capped at 1024; remaining Weak uses are task-scoped; make_mut is test-only; no fix owed.
@@ -15,15 +16,17 @@ This page says where each kind of document lives in this repository and how it c
 - [Loomdeep · Lantern Trail](2026-12-12T22-04-00Z_design_loomdeep_lantern_trail/2026-12-12T22-04-00Z_design_loomdeep_lantern_trail.md) — immediate play, repeatable expeditions and accessible colony management.
 
 - [Loomdeep Realms](2026-12-12T21-08-00Z_design_loomdeep_realms/2026-12-12T21-08-00Z_design_loomdeep_realms.md) — persistent multiplayer expeditions on a sparse map with independent player orders.
-
 - [Loomdeep](2026-12-12T19-54-05Z_design_loomdeep/2026-12-12T19-54-05Z_design_loomdeep.md) — programmable settlements, shared memory and deterministic play on three Roc hosts.
 
 - [World journal format and rollback compatibility (#23876)](2026-12-12T13-14-57Z_design_world_journal_rollback_compatibility/2026-12-12T13-14-57Z_design_world_journal_rollback_compatibility.md) — refuse incompatible headers before entry decoding; rollback across a journal-version boundary requires preserving the journal and restoring a compatible binary or pre-upgrade backup; lane oc-code-06.
 - [Browser ticket-join preflight (#22017)](2026-12-12T07-07-14Z_design_browser_ticket_preflight/2026-12-12T07-07-14Z_design_browser_ticket_preflight.md) — distinguish native Iroh availability, browser transport gap and unmeasured comparative performance; first slice is a pure tested preflight model.
 - [Issue #21492 design spikes](2026-12-11T16-00-16Z_design_id-21492-feature-spikes/2026-12-11T16-00-16Z_design_id-21492-feature-spikes.md) — bounded decisions and verification gates for the five-tier authoring gradient, `IDBUNDLE` delta sync, and Croquet-style input reflection; the Inspector and Glk/Quetzal runtime criteria remain open.
 
+- [Durable writer presence recovery (#24393)](2026-12-12T21-27-22Z_design_writer_presence_recovery/2026-12-12T21-27-22Z_design_writer_presence_recovery.md) — journal process-restart leaves before exposing writer replication; lane oc-code-08.
+
 ## Recent implementation records
 
+- [Talk commitment representation and persistence primitive (#25672)](2026-12-14T13-04-50Z_reference_talk_commitment_slice/2026-12-14T13-04-50Z_reference_talk_commitment_slice.md) — versioned salted commitments with legacy verification and a separate body-material row seam; event admission and summary snapshot integration remain open; lane code-g.
 - [World-blob R2 binding resolver — first slice of #9935](2026-12-13T22-35-45Z_feature_world_blob_r2_binding/2026-12-13T22-35-45Z_feature_world_blob_r2_binding.md) — initial fail-closed binding selector from the immutable world jurisdiction; route wiring and world-scoped authorization remain open; lane oc-code-04.
 - [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 

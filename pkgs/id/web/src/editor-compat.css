@@ -1467,10 +1467,31 @@ img.ProseMirror-separator {
   border-color: oklch(var(--p));
 }
 
-.pm-image-browser-thumb {
+.pm-image-browser-media {
+  position: relative;
   width: 100%;
   aspect-ratio: 1;
+  color: oklch(var(--bc) / 0.65);
+}
+
+.pm-image-browser-thumb-placeholder {
+  position: absolute;
+  inset: 0;
+  align-content: center;
+  padding: 0.5em;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.pm-image-browser-thumb {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
+  opacity: 0;
+}
+
+.pm-image-browser-thumb.is-ready {
+  opacity: 1;
 }
 
 .pm-image-browser-name {

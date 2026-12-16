@@ -38,6 +38,12 @@ python3 scripts/roc-kit.py list --all Qr.to_svg
 python3 scripts/roc-kit.py list --json U64
 ```
 
+To see one row per package, including the exported module names and existing
+external consumer manifests (including the cross-package starter witness), run `python3 scripts/roc-kit.py packages`
+(or add `--json`). The import policy reports documented zero-dependency claims;
+`unclassified` is not a capability or purity verdict. The presence of a
+consumer manifest is a source inventory, not proof of a passing test.
+
 ## Start an app
 
 ```sh

@@ -488,6 +488,10 @@ pub fn build_app_with_saml_metadata(
         .route("/saml/door/{name}/start", get(doors::saml_door_start))
         .route("/door/{name}/start", get(doors::door_start))
         .route("/door/{name}/callback", get(doors::door_callback))
+        .route(
+            "/account/doors/{name}/start",
+            axum::routing::post(doors::door_link_start),
+        )
         .route("/account/pending", get(account::pending_list))
         .route("/account/links", get(account::links_list))
         .route("/account", get(account::account_page))
