@@ -122,9 +122,9 @@ fn durable_operation_id_rebind_by_different_signer_is_refused_after_restart() {
     let bob = key(22);
     let ca = ctx("alice");
     let cb = ctx("bob");
-    let ev_env_a = signed_event(61, 0, None);
+    let ev_env_a = signed_event(11, 0, None);
     let env_a = carrier("alice", &alice, &ev_env_a);
-    let ev_env_b = signed_event(62, 0, None);
+    let ev_env_b = signed_event(22, 0, None);
     let env_b = carrier("bob", &bob, &ev_env_b);
     let storage = MemStorage::default();
     let store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
