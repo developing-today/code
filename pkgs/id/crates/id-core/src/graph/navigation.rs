@@ -1213,7 +1213,19 @@ pub fn path(
     while let Some((current, depth)) = queue.pop_front() {
         if depth == depth_cap {
             // Anything past here would be deeper than the cap allows.
-            if !graph.incident(&current, request.direction).is_empty() {
+            // Only visible, admitted edges leading to an unvisited node
+            // count, so hidden edges never flip `Bound::Depth`.
+            let has_deeper =
+                graph
+                    .incident(&current, request.direction)
+                    .into_iter()
+                    .any(|(edge, other)| {
+                        request.admits(edge.kind)
+                            && can_see(other)
+                            && graph.node(other).is_some()
+                            && !seen.contains(other)
+                    });
+            if has_deeper {
                 truncated.get_or_insert(Truncation {
                     bound: Bound::Depth,
                     limit: depth_cap,
