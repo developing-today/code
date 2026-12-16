@@ -226,6 +226,45 @@ describe("Insert dismissal", () => {
     expect(found).toBe(true);
   });
 
+  it("requires nonblank alt unless the author selects decorative", async () => {
+    const { view } = trackedView();
+    await openAndLoad(view);
+    selectFirstCard();
+    const alt = document.querySelector<HTMLInputElement>(".pm-image-browser-alt input")!;
+    const decorative = document.querySelector<HTMLInputElement>(".pm-image-browser-decorative input")!;
+    const insert = document.querySelector<HTMLButtonElement>(".pm-image-browser-insert")!;
+    expect(alt.value).toBe("cat.png");
+    alt.value = "  ";
+    alt.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(insert.disabled).toBe(true);
+    document.querySelector(".pm-image-browser-card.selected")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(overlay()).not.toBeNull();
+    decorative.checked = true;
+    decorative.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(alt.disabled).toBe(true);
+    insert.click();
+    let insertedAlt: unknown = null;
+    view.state.doc.descendants((node) => {
+      if (node.type.name === "image") insertedAlt = node.attrs.alt;
+    });
+    expect(insertedAlt).toBe("");
+  });
+
+  it("uses the author's edited description when inserting", async () => {
+    const { view } = trackedView();
+    await openAndLoad(view);
+    selectFirstCard();
+    const alt = document.querySelector<HTMLInputElement>(".pm-image-browser-alt input")!;
+    alt.value = " A tabby on the porch ";
+    alt.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector<HTMLButtonElement>(".pm-image-browser-insert")!.click();
+    let insertedAlt: unknown = null;
+    view.state.doc.descendants((node) => {
+      if (node.type.name === "image") insertedAlt = node.attrs.alt;
+    });
+    expect(insertedAlt).toBe("A tabby on the porch");
+  });
+
   it("closes even when the insert dispatch throws (Insert button)", async () => {
     const { view } = trackedView();
     await openAndLoad(view);
