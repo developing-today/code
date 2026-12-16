@@ -115,9 +115,9 @@ fn three_sequential_operations_commit_independently() {
     let b1: &[u8] = b"seq-body-1";
     let b2: &[u8] = b"seq-body-2";
     let b3: &[u8] = b"seq-body-3";
-    let ev1 = signed_event(51, 0, None, Some(b1));
-    let ev2 = signed_event(51, 1, Some(ev1.id), Some(b2));
-    let ev3 = signed_event(51, 2, Some(ev2.id), Some(b3));
+    let ev1 = signed_event(11, 0, None, Some(b1));
+    let ev2 = signed_event(11, 1, Some(ev1.id), Some(b2));
+    let ev3 = signed_event(11, 2, Some(ev2.id), Some(b3));
     let e1 = carrier("alice", &alice, &ev1);
     let e2 = carrier("alice", &alice, &ev2);
     let e3 = carrier("alice", &alice, &ev3);
