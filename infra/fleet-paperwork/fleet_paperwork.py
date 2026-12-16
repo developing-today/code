@@ -158,11 +158,7 @@ def _api_url(path: str) -> str:
     authority. Anything else dies here, before any request is sent;
     `cmd_api` validates with the same rule before a token is minted.
     """
-    if (
-        not path.startswith("/")
-        or path.startswith("//")
-        or "://" in path
-    ):
+    if not path.startswith("/") or path.startswith("//") or "://" in path:
         die(
             f"refusing path {path!r}: only relative REST paths starting "
             f"with '/' against {API} are allowed (absolute URLs would "

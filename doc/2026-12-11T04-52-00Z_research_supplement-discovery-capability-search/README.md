@@ -1,6 +1,6 @@
 # Research Supplement: Discovery & Capability-Preserving Graph Search (Track I §7)
 
-- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md` (§7 *Cross-Namespace Discovery & Capability-Preserving Graph Search*)
+- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md` (§7 _Cross-Namespace Discovery & Capability-Preserving Graph Search_)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Cells covered**: `I13` (Embedded & hub full-text search — SQLite FTS5 & Tantivy), `I14` (Partitioned vector search — HNSW isolation), `I15` (Capability-preserving pre/post-filtering & zero authority leaks — Zanzibar ReBAC lineage)
 - **Audit date**: `2026-12-11` (all external primary URLs verified live HTTP 200)
@@ -11,9 +11,9 @@ Track I §7 proposed a four-layer zero-monopoly discovery fabric and a three-pro
 
 ## 2. Local-First & Hub Full-Text Search Profiles (`I13`)
 
-| Profile | Engine | Deployment Fit in `id` | Capability Boundary Pattern |
-|---|---|---|---|
-| Local-first single-node | [SQLite FTS5](https://www.sqlite.org/fts5.html) | Local desktop/mobile node and 2–8 friend P2P worlds | Per-world or per-viewer SQLite virtual table indexed strictly from already-authorized local Track B projections |
+| Profile                 | Engine                                             | Deployment Fit in `id`                                | Capability Boundary Pattern                                                                                                           |
+| ----------------------- | -------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Local-first single-node | [SQLite FTS5](https://www.sqlite.org/fts5.html)    | Local desktop/mobile node and 2–8 friend P2P worlds   | Per-world or per-viewer SQLite virtual table indexed strictly from already-authorized local Track B projections                       |
 | Heavy-use community hub | [Tantivy](https://github.com/quickwit-oss/tantivy) | Multi-tenant Rust hub serving 1,000+ concurrent users | Segment-partitioned indexes keyed by capability realm / namespace; custom Rust `Collector` enforces capability bitsets before scoring |
 
 - **IDF Side-Channel Mitigation**: Shared global inverted indexes leak the existence of private terms via BM25 inverse document frequency scores. High-confidentiality realms in `id` MUST either maintain isolated per-realm Tantivy index directories or disable cross-realm IDF normalization when combining public and private search results.
