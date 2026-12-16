@@ -6986,10 +6986,72 @@ Some text
 
         let doc = markdown_to_prosemirror(md);
         let block = &doc["content"][0];
-        assert_eq!(block["type"], "code_block", "indented code stays code: {doc}");
+        assert_eq!(
+            block["type"], "code_block",
+            "indented code stays code: {doc}"
+        );
         let text = block["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("`a|b`"), "literal pipe stays in the code span: {text}");
+        assert!(
+            text.contains("`a|b`"),
+            "literal pipe stays in the code span: {text}"
+        );
         assert!(!text.contains("\\|"), "no inserted escape in code: {text}");
+    }
+
+    #[test]
+    fn test_table_preprocessing_stops_before_following_heading() {
+        // A heading interrupts a GFM table even without a blank line.
+        // Its code-span pipe is heading text, not a cell delimiter.
+        let md = "| H |\n| --- |\n| A |\n# `a|b`\n";
+        let doc = markdown_to_prosemirror(md);
+        assert_eq!(doc["content"][0]["type"], "table");
+        assert_eq!(doc["content"][1]["type"], "heading");
+        let saved = prosemirror_to_markdown(&doc).unwrap();
+        assert!(
+            saved.contains("# `a|b`"),
+            "heading code span stays literal: {saved}"
+        );
+        assert!(
+            !saved.contains("# `a\\|b`"),
+            "no table escape leaks into heading: {saved}"
+        );
+    }
+
+    #[test]
+    fn test_backticks_in_link_destinations_do_not_join_table_cells() {
+        // Backticks in link destinations are not code-span delimiters.
+        // The pipe between the two links must remain the column boundary.
+        let md = "| One | Two |\n| --- | --- |\n| [a](https://example.com/`) | [b](https://example.com/`) |\n";
+        let doc = markdown_to_prosemirror(md);
+        let rows = doc["content"][0]["content"].as_array().unwrap();
+        let cells = rows[1]["content"].as_array().unwrap();
+        assert_eq!(cells.len(), 2, "both link cells remain separate: {doc}");
+        assert_eq!(cells[0]["content"][0]["content"][0]["text"], "a");
+        assert_eq!(cells[1]["content"][0]["content"][0]["text"], "b");
+    }
+
+    #[test]
+    fn test_many_unmatched_backtick_runs_are_bounded() {
+        // Regression oracle: no same-length closer exists, so every pipe
+        // remains table syntax. The 8 MB / 4,000-run case used to rescan
+        // each remaining suffix and take about 14 seconds.
+        use std::time::{Duration, Instant};
+
+        let mut row = String::with_capacity(8_020_000);
+        for run_len in 1..=4_000 {
+            row.extend(std::iter::repeat_n('`', run_len));
+            row.push_str("x|");
+        }
+        let markdown = format!("| H |\n| --- |\n| {row} |\n");
+        let started = Instant::now();
+        let escaped = escape_table_code_span_pipes(&markdown);
+        let elapsed = started.elapsed();
+
+        assert_eq!(escaped, markdown, "unmatched runs are literal");
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "8 MB row with 4,000 unmatched runs took {elapsed:?}"
+        );
     }
 
     #[test]
