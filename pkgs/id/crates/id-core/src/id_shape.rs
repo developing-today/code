@@ -169,6 +169,9 @@ pub enum HashProfile {
     /// UTF-8 chunk text; the observed Atlas snapshot profile. Its
     /// producer contract is unverified, so this profile is admitted
     /// for parsing/dispatch, distinct from the raw-byte profile.
+    /// Default admission is deliberate (#21557): verification always
+    /// recomputes this profile's digest, so a producer whose chunk
+    /// text differs fails closed as `DigestMismatch`.
     AtlasChunkSha256Utf8,
 }
 
@@ -283,6 +286,10 @@ impl ParsePolicy {
     }
 }
 
+/// The default admits every known profile ([`ParsePolicy::ALL`]).
+/// Admission is not trust in a producer (#21557): a content ID only
+/// ever verifies by recomputing its own profile's digest. Callers that
+/// must exclude a profile construct [`ParsePolicy::only`].
 impl Default for ParsePolicy {
     fn default() -> Self {
         Self::ALL

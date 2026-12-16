@@ -1378,6 +1378,17 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
     let mut in_indented = false;
     let mut prev_line_blank = true;
     let mut prev_line_indented = false;
+    // Content columns of the list items enclosing the current
+    // line, innermost last (#23682, mirroring #8360 in
+    // collect_link_reference_definitions): indented code is
+    // 4+ columns relative to the innermost item's content
+    // column, so a list paragraph continuation at raw indent 4
+    // (relative indent 2 for a `- ` item) is not code and its
+    // newline destination must still be protected. Blank lines
+    // do not disturb the stack; a new item replaces the levels
+    // at or outside its marker column, and a plain line
+    // dedented past an item's content column leaves that item.
+    let mut list_stack: Vec<usize> = Vec::new();
     let mut protected_any = false;
     while i < bytes.len() {
         // Line-start classification: fences, indented code blocks.
@@ -1407,12 +1418,58 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
                 _ => {}
             }
             fence_line = fence_run.is_some() && (was_in_fence || fence.is_some());
-            // An indented code block starts on a 4+ indented line
-            // after a blank line (or at the start, or continuing an
-            // indented block); a 4+ indented line inside a paragraph
-            // is a lazy continuation, not code.
-            in_indented = indent >= 4 && fence.is_none() && (prev_line_blank || prev_line_indented);
-            prev_line_indented = in_indented || (indent >= 4 && line_blank && prev_line_indented);
+            // Maintain the list-container context (#23682) before
+            // classifying indentation. Lines inside a fence are
+            // literal and neither open nor close items; a
+            // marker-shaped line that is itself indented code
+            // relative to the enclosing item does not open one
+            // either.
+            let line_end = markdown[i..]
+                .find('\n')
+                .map_or(bytes.len(), |pos| i + pos);
+            let line = &markdown[i..line_end];
+            let rel_before = match list_stack.last() {
+                Some(&top) if indent >= top => indent - top,
+                _ => indent,
+            };
+            let mut opened_item = false;
+            if !was_in_fence && !line.trim().is_empty() {
+                if let Some((marker_col, content_col)) = list_item_columns(line) {
+                    if !(rel_before >= 4 && (prev_line_blank || prev_line_indented)) {
+                        while list_stack.last().is_some_and(|&top| top > marker_col) {
+                            list_stack.pop();
+                        }
+                        list_stack.push(content_col);
+                        opened_item = true;
+                    }
+                } else if strip_container_prefixes(line.trim_start_matches(' ')) == line.trim_start_matches(' ') {
+                    while list_stack.last().is_some_and(|&top| top > indent) {
+                        list_stack.pop();
+                    }
+                }
+            }
+            let rel_indent = match list_stack.last() {
+                Some(&top) if indent >= top => indent - top,
+                _ => indent,
+            };
+            // An indented code block starts on a line indented
+            // 4+ columns relative to its container after a blank
+            // line (or at the start, or continuing an indented
+            // block); a 4+ indented line inside a paragraph is a
+            // lazy continuation, not code.
+            // A line that just opened an item is the item's first
+            // content line, not indented code at its marker
+            // column -- unless five-plus padding columns after
+            // the marker make that content itself indented code
+            // (strip_marker_padding keeps four of them).
+            in_indented = fence.is_none()
+                && if opened_item {
+                    strip_container_prefixes(line.trim_start_matches(' ')).starts_with("    ")
+                } else {
+                    rel_indent >= 4 && (prev_line_blank || prev_line_indented)
+                };
+            prev_line_indented =
+                in_indented || (rel_indent >= 4 && line_blank && prev_line_indented);
             prev_line_blank = line_blank;
             // A blank line is a paragraph break: an inline code span
             // cannot cross it, so any span state ends here and an

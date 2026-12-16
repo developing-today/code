@@ -245,6 +245,12 @@ pub(super) struct ThreadsPageDraft {
     pub(super) content: String,
 }
 
+/// Bind the panel to the canonical group returned by the membership check.
+/// Only the rendered hash enters HTML. Message text is handled as DOM text.
+fn linked_discussions(group: &p2panda_core::Hash) -> String {
+    include_str!("linked_discussions.html").replace("__GROUP_HEX__", &group.to_hex())
+}
+
 /// The `/talk/threads` page for `raw`: the group form, the group's thread lines
 /// when one is named, and the step and accept forms. `notice` leads the page with the outcome
 /// of a step the form just sent; an error notice sets the page's status.
@@ -287,16 +293,18 @@ pub(super) async fn threads_page(
     );
     if !raw.is_empty() {
         match read_thread_lines(state, raw).await {
-            Ok((_, lines)) if lines.is_empty() => {
-                content.push_str("<p>No resolutions or proposals in this group yet.</p>");
-            }
-            Ok((_, lines)) => {
-                content.push_str("<pre class=\"thread-lines\">");
-                for line in &lines {
-                    content.push_str(&escape(line));
-                    content.push('\n');
+            Ok((group, lines)) => {
+                content.push_str(&linked_discussions(&group));
+                if lines.is_empty() {
+                    content.push_str("<p>No resolutions or proposals in this group yet.</p>");
+                } else {
+                    content.push_str("<pre class=\"thread-lines\">");
+                    for line in &lines {
+                        content.push_str(&escape(line));
+                        content.push('\n');
+                    }
+                    content.push_str("</pre>");
                 }
-                content.push_str("</pre>");
             }
             Err((code, error)) => {
                 if status == StatusCode::OK {
@@ -381,7 +389,6 @@ pub(super) async fn talk_threads_page_handler(
 pub(super) async fn object_threads_page(state: &AppState, object: &str) -> Response {
     use id_events::local_events::ObjectTalk;
 
-    let escape = super::super::templates::html_escape;
     match find_object_talk(state, object).await {
         Ok((object, ObjectTalk::Canonical { conversation, .. })) => {
             let notice = format!(
@@ -398,21 +405,7 @@ pub(super) async fn object_threads_page(state: &AppState, object: &str) -> Respo
             .await
         }
         Ok((object, ObjectTalk::Disputed { conversations })) => {
-            let mut content = format!(
-                "<h1>Threads</h1>\
-                 <p class=\"error\">The talk-page bindings of object {} conflict, so none \
-                 is opened. The conversations they name that this node can read:</p><ul>",
-                escape(&object.to_hex())
-            );
-            for conversation in &conversations {
-                let hex = conversation.to_hex();
-                content.push_str("<li><a href=\"/talk/threads?group=");
-                content.push_str(&escape(&hex));
-                content.push_str("\">");
-                content.push_str(&escape(&hex));
-                content.push_str("</a></li>");
-            }
-            content.push_str("</ul>");
+            let content = disputed_object_threads_content(&object, &conversations);
             (
                 StatusCode::CONFLICT,
                 Html(render_page("Threads", &content, "", &state.assets)),
@@ -450,6 +443,39 @@ pub(super) async fn object_threads_page(state: &AppState, object: &str) -> Respo
             threads_page(state, "", &ThreadsPageDraft::default(), Some(Err(refused))).await
         }
     }
+}
+
+/// Render a disputed object-talk result without assuming that distinct bindings
+/// belong to distinct conversations. The claimant list is deduplicated by conversation.
+pub(super) fn disputed_object_threads_content(
+    object: &p2panda_core::Hash,
+    conversations: &[p2panda_core::Hash],
+) -> String {
+    let escape = super::super::templates::html_escape;
+    let distinct_conversation_count = conversations.len();
+    let conversation_noun = if distinct_conversation_count == 1 {
+        "conversation"
+    } else {
+        "conversations"
+    };
+    let mut content = format!(
+        "<h1>Threads</h1>\
+         <p class=\"error\">The talk-page bindings of object {} conflict, so none \
+         is opened. This node can read {} distinct {}:</p><ul>",
+        escape(&object.to_hex()),
+        distinct_conversation_count,
+        conversation_noun
+    );
+    for conversation in conversations {
+        let hex = conversation.to_hex();
+        content.push_str("<li><a href=\"/talk/threads?group=");
+        content.push_str(&escape(&hex));
+        content.push_str("\">");
+        content.push_str(&escape(&hex));
+        content.push_str("</a></li>");
+    }
+    content.push_str("</ul>");
+    content
 }
 
 /// `POST /talk/threads` (#7849): the page form of [`talk_thread_step_handler`].
@@ -603,5 +629,22 @@ pub(super) async fn talk_thread_accept_page_handler(
             };
             threads_page(&state, &raw, &draft, Some(Err(refused))).await
         }
+    }
+}
+
+#[cfg(test)]
+mod linked_discussion_tests {
+    use super::linked_discussions;
+    use p2panda_core::Hash;
+
+    #[test]
+    fn discussion_view_binds_to_one_verified_group() {
+        // Oracle: the immutable fetch scope and visible recipient must match.
+        let group = Hash::digest(b"verified group");
+        let html = linked_discussions(&group);
+        assert!(html.contains(&format!("data-group=\"{}\"", group.to_hex())));
+        assert!(html.contains(&format!("<code>{}</code>", group.to_hex())));
+        assert!(!html.contains("__GROUP_HEX__"));
+        assert!(!html.contains("innerHTML"));
     }
 }
