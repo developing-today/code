@@ -135,6 +135,7 @@ final class OfflineBundleStore {
                 }
             }
         }
-        return new Inventory(bytes, directory.getUsableSpace());
+        File volume = directory.exists() ? directory : directory.getParentFile();
+        return new Inventory(bytes, volume == null ? 0L : volume.getUsableSpace());
     }
 }

@@ -37,6 +37,9 @@ public final class OfflineBundleStoreTest {
         assertEquals(Set.of("notebook"), store.installedIds());
         assertArrayEquals(notebook, store.open("notebook").readAllBytes());
         assertFalse(store.isInstalled("chess"));
+        byte[] restored = wasm(7, 8);
+        store.install("chess", new ByteArrayInputStream(restored));
+        assertArrayEquals(restored, store.open("chess").readAllBytes());
     }
 
     @Test public void emptyStoreReportsZeroBundleAndInvalidReplacementPreservesInstalledModule() throws Exception {
