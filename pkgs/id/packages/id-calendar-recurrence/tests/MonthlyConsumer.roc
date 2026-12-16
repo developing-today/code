@@ -1,0 +1,88 @@
+import cal.Monthly
+import cal.Recurrence
+
+MonthlyConsumer := {}.{}
+
+start : Recurrence.Date
+start = { year: 2100, month: 1, day: 31 }
+
+d : U64, U64 -> Recurrence.Date
+d = |month, day| { year: 2100, month, day }
+
+k : Recurrence.Date -> U64
+k = |date| date.year * 10000 + date.month * 100 + date.day
+
+matches : Try(Monthly.Preview, Monthly.Failure), List(U64), Bool -> Bool
+matches = |result, expected, truncated| match result {
+    Ok(out) => List.map(out.dates, k) == expected and out.truncated == truncated
+    Err(_) => Bool.False
+}
+
+## Independent fixed Jan–Aug 2100 civil day table, where February has 28 days.
+## Expand every day and select by calendar membership, not package date helpers.
+oracle : U64, Bool, U64 -> List(U64)
+oracle = |every, clamp, count| {
+    lengths = [31.U64, 28, 31, 30, 31, 30, 31, 31]
+    month_ends = List.map_with_index(lengths, |days, offset| { days, offset })
+    candidates = List.fold(month_ends, [], |acc, m| {
+        days = List.map_with_index(List.repeat(0.U8, m.days), |_, i| i + 1)
+        wanted = List.keep_if(days, |day|
+            m.offset % every == 0 and (day == 31 or (clamp and day == m.days)))
+        List.concat(acc, List.map(wanted, |day| k(d(m.offset + 1, day))))
+    })
+    List.keep_if(List.take_first(candidates, count), |x| x >= 21000301 and x != 21000531)
+}
+
+case_rule : U64, Recurrence.MonthEnd, U64 -> Monthly.Rule
+case_rule = |interval, month_end, count| {
+    start, interval, month_end, ending: Monthly.Ending.Count(count), excluded: [d(5, 31)],
+}
+
+expect List.all([1.U64, 2, 3, 4], |every| List.all([1.U64, 3, 5, 12], |count| {
+    clamp = case_rule(every, Recurrence.MonthEnd.LastDay, count)
+    skip = case_rule(every, Recurrence.MonthEnd.SkipMonth, count)
+    matches(Monthly.preview(clamp, d(3, 1), d(8, 31), 20), oracle(every, Bool.True, count), Bool.False) and
+        matches(Monthly.preview(skip, d(3, 1), d(8, 31), 20), oracle(every, Bool.False, count), Bool.False)
+}))
+
+expect {
+    basic = case_rule(1, Recurrence.MonthEnd.LastDay, 4)
+    matches(Monthly.preview(basic, d(2, 28), d(4, 30), 3), [21000228, 21000331, 21000430], Bool.False) and
+        matches(Monthly.preview(basic, d(2, 28), d(4, 30), 2), [21000228, 21000331], Bool.True)
+}
+
+expect {
+    basic = case_rule(2, Recurrence.MonthEnd.LastDay, 4)
+    until = { ..basic, ending: Monthly.Ending.Until(d(7, 31)) }
+    open = { ..basic, ending: Monthly.Ending.Unlimited }
+    matches(Monthly.preview(until, d(4, 10), d(8, 1), 1), [21000731], Bool.False) and
+        matches(Monthly.preview(open, d(4, 10), d(8, 1), 1), [21000731], Bool.False)
+}
+
+expect {
+    from : Recurrence.Date
+    from = { year: 2023, month: 12, day: 31 }
+    through : Recurrence.Date
+    through = { year: 2024, month: 5, day: 31 }
+    basic = case_rule(2, Recurrence.MonthEnd.LastDay, 15)
+    rule = { ..basic, start: from, ending: Monthly.Ending.Unlimited, excluded: [] }
+    matches(Monthly.preview(rule, from, through, 3), [20231231, 20240229, 20240430], Bool.False)
+}
+
+expect {
+    final : Recurrence.Date
+    final = { year: 9999, month: 12, day: 31 }
+    basic = case_rule(119988, Recurrence.MonthEnd.SkipMonth, 10)
+    rule = { ..basic, start: final, excluded: [] }
+    matches(Monthly.preview(rule, final, final, 1), [99991231], Bool.False)
+}
+
+expect match Monthly.preview(case_rule(0, Recurrence.MonthEnd.SkipMonth, 1), start, start, 1) {
+    Err(Monthly.Failure.InvalidInterval) => Bool.True
+    _ => Bool.False
+}
+
+expect match Monthly.preview(case_rule(1, Recurrence.MonthEnd.SkipMonth, 0), start, start, 1) {
+    Err(Monthly.Failure.InvalidEnding) => Bool.True
+    _ => Bool.False
+}
