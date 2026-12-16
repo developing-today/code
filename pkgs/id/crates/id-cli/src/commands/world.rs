@@ -3918,6 +3918,16 @@ mod tests {
         std::fs::write(dir.path().join("session.jsonl"), session).unwrap();
         std::fs::write(outside.path().join("workflow-evidence.json"), evidence).unwrap();
         std::fs::write(outside.path().join("session.jsonl"), session).unwrap();
+        let relative_outside_evidence = std::path::Path::new("..")
+            .join(outside.path().file_name().unwrap())
+            .join("workflow-evidence.json")
+            .to_string_lossy()
+            .into_owned();
+        let relative_outside_session = std::path::Path::new("..")
+            .join(outside.path().file_name().unwrap())
+            .join("session.jsonl")
+            .to_string_lossy()
+            .into_owned();
 
         let manifest = dir.path().join("suite.json");
         let make_manifest = |workflow_evidence: &str, session: &str| {
@@ -3962,9 +3972,9 @@ mod tests {
             "session.jsonl",
         )
         .is_err());
-        assert!(run("../workflow-evidence.json", "session.jsonl").is_err());
+        assert!(run(&relative_outside_evidence, "session.jsonl").is_err());
         assert!(run("workflow-evidence.json", outside.path().join("session.jsonl").to_str().unwrap()).is_err());
-        assert!(run("workflow-evidence.json", "../session.jsonl").is_err());
+        assert!(run("workflow-evidence.json", &relative_outside_session).is_err());
     }
 
     #[test]
