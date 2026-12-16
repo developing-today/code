@@ -19,7 +19,7 @@ Spot : { ring : U64, sector : U64 }
 
 Model : {
     seed : U64, difficulty : U64, ring : U64, sector : U64, fuel : U64, hull : U64,
-    targets : List(Spot), debris : List(Spot), shot : Spot, life : U64,
+    satellites : List(Spot), debris : List(Spot), shot : Spot, life : U64,
     beats : U64, kills : U64, wrecks : U64, phase : Str, notice : Str, path : Str,
 }
 
@@ -129,7 +129,7 @@ sample = |rng, span| {
     } else { { rng: next_rng, index: raw % span } }
 }
 
-Field : { targets : List(Spot), debris : List(Spot) }
+Field : { satellites : List(Spot), debris : List(Spot) }
 
 ## Six satellites anywhere, then three pieces of debris on the far side of
 ## the sky from the ship's start; the level uses the first one, two or three.
@@ -145,7 +145,7 @@ field_for = |seed| {
         sector = sample(ring.rng, 12)
         { rng: sector.rng, spots: List.append(acc.spots, { ring: ring.index + 1, sector: 6 + sector.index }) }
     })
-    { targets: placed.spots, debris: scattered.spots }
+    { satellites: placed.spots, debris: scattered.spots }
 }
 
 start : U64, U64 -> Model
@@ -154,7 +154,7 @@ start = |seed, difficulty| {
     sky = field_for(s)
     {
         seed: s, difficulty, ring: 2, sector: 0, fuel: full_fuel, hull: full_hull,
-        targets: sky.targets, debris: List.take_first(sky.debris, difficulty), shot: none, life: 0,
+        satellites: sky.satellites, debris: List.take_first(sky.debris, difficulty), shot: none, life: 0,
         beats: 0, kills: 0, wrecks: 0, phase: "in_progress",
         notice: "Destroy the six satellites (o). The clock starts on your first input.", path: "",
     }
@@ -170,7 +170,7 @@ level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal"
 
 settle : Model -> Model
 settle = |m|
-    if List.is_empty(m.targets) { { ..m, phase: "won", notice: "WIN! Every satellite is down." } }
+    if List.is_empty(m.satellites) { { ..m, phase: "won", notice: "WIN! Every satellite is down." } }
     else if m.hull == 0 { { ..m, phase: "lost", notice: "Hull breached. Reset to retry." } }
     else if m.beats >= beat_limit { { ..m, phase: "lost", notice: "Out of time. Reset to retry." } }
     else { m }
@@ -180,12 +180,12 @@ substep : Model, U64 -> Model
 substep = |m, step| {
     ship_before = { ring: m.ring, sector: m.sector }
     ship_after = drift(ship_before, step)
-    targets = List.map(m.targets, |t| drift(t, step))
+    satellites = List.map(m.satellites, |t| drift(t, step))
     moved = if step == 0 { List.map(m.debris, backward) } else { m.debris }
     shot_before = m.shot
     flying = if m.shot.ring == 0 { none } else { forward(m.shot) }
-    struck = if flying.ring == 0 { missing } else { index_where(targets, |t| t == flying) }
-    kept = if struck == missing { targets } else { drop_at(targets, struck) }
+    struck = if flying.ring == 0 { missing } else { index_where(satellites, |t| t == flying) }
+    kept = if struck == missing { satellites } else { drop_at(satellites, struck) }
     after_strike = if struck == missing { flying } else { none }
     wreck = if after_strike.ring == 0 { missing } else { index_where(moved, |d| crosses(shot_before, after_strike, earlier(d, step), d)) }
     remaining = if wreck == missing { moved } else { drop_at(moved, wreck) }
@@ -197,7 +197,7 @@ substep = |m, step| {
     {
         ..m,
         sector: ship_after.sector,
-        targets: kept,
+        satellites: kept,
         debris: List.keep_if(remaining, |d| !meets(d)),
         shot,
         hull,
@@ -240,12 +240,12 @@ fire = |m|
         m
     } else {
         here = { ring: m.ring, sector: m.sector }
-        hit = index_where(m.targets, |t| t == here)
+        hit = index_where(m.satellites, |t| t == here)
         fired = { ..m, path: "${m.path}x" }
         if hit == missing {
             settle({ ..fired, shot: here, life: shot_life, notice: "Shot away on ring ${m.ring.to_str()}." })
         } else {
-            settle({ ..fired, targets: drop_at(m.targets, hit), kills: m.kills + 1, notice: "Satellite down." })
+            settle({ ..fired, satellites: drop_at(m.satellites, hit), kills: m.kills + 1, notice: "Satellite down." })
         }
     }
 
@@ -277,7 +277,7 @@ wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 
 mark : Model, Spot -> Str
 mark = |m, spot|
     if spot.ring == m.ring and spot.sector == m.sector { "A" }
-    else if List.any(m.targets, |t| t == spot) { "o" }
+    else if List.any(m.satellites, |t| t == spot) { "o" }
     else if List.any(m.debris, |d| d == spot) { "*" }
     else if m.shot == spot { "-" }
     else { "." }
@@ -291,7 +291,7 @@ orbit_line = |m, ring| {
 view : Model -> Str
 view = |m| {
     rings = Str.join_with(List.map([3, 2, 1], |r| orbit_line(m, r)), "\n")
-    status = "Satellites ${List.len(m.targets).to_str()}  Hull ${m.hull.to_str()}  Fuel ${m.fuel.to_str()}  Beat ${m.beats.to_str()} of ${beat_limit.to_str()}"
+    status = "Satellites ${List.len(m.satellites).to_str()}  Hull ${m.hull.to_str()}  Fuel ${m.fuel.to_str()}  Beat ${m.beats.to_str()} of ${beat_limit.to_str()}"
     hint = if m.path == "" { "W burn out  S burn in  X fire  V level before play" } else { "W burn out  S burn in  X fire" }
     "GRAVITY GUNNER  ${level(m)}  ${score(m).to_str()} pts\n${rings}\n${status}\n${m.notice}\n${hint}"
 }
@@ -350,7 +350,7 @@ expect {
 }
 expect {
     sky = field_for(0)
-    List.first(sky.targets) == Ok({ ring: 1, sector: 17 }) and List.len(sky.targets) == 6 and sky.debris == [{ ring: 3, sector: 14 }, { ring: 3, sector: 8 }, { ring: 2, sector: 7 }]
+    List.first(sky.satellites) == Ok({ ring: 1, sector: 17 }) and List.len(sky.satellites) == 6 and sky.debris == [{ ring: 3, sector: 14 }, { ring: 3, sector: 8 }, { ring: 2, sector: 7 }]
 }
 expect List.len(init(0).debris) == 2 and List.len(start(0, 1).debris) == 1 and List.len(start(0, 3).debris) == 3
 expect List.all(indices(seed_count), |s| List.all(field_for(s).debris, |d| d.sector >= 6 and d.sector < 18 and d.ring >= 1 and d.ring <= 3))
@@ -369,7 +369,7 @@ expect {
 }
 expect {
     flying = play(init(0), "x.")
-    flying.shot == { ring: 2, sector: 4 } and flying.life == 3 and List.first(flying.targets) == Ok({ ring: 1, sector: 20 })
+    flying.shot == { ring: 2, sector: 4 } and flying.life == 3 and List.first(flying.satellites) == Ok({ ring: 1, sector: 20 })
 }
 expect play(init(0), "x...").shot == { ring: 2, sector: 12 } and play(init(0), "x....").shot == none
 expect play(init(0), "xx").path == "x"
