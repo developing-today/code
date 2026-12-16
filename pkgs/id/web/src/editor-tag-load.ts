@@ -1,5 +1,5 @@
 /** A tag load may update only the panel and document it started for. */
-type TagPanel = { dataset: { filename?: string } };
+type TagPanel = Pick<HTMLElement, "dataset">;
 
 export function createEditorTagLoadGuard(currentPanel: () => TagPanel | null) {
   let revision = 0;
