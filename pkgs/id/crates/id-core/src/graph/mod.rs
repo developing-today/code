@@ -26,6 +26,7 @@ pub mod live_query;
 pub mod live_sub;
 pub mod live_sub_wire;
 pub mod moderation_label;
+pub mod moderation_mute_list;
 pub mod navigation;
 pub mod navigation_wire;
 pub mod namespace_binding;
