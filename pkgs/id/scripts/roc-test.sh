@@ -129,6 +129,8 @@ echo "=== Boids Flock steering, predator, replay and snapshots (#26031) ==="
 roc test apps/boids-flock/game/main.roc
 echo "=== JSON, KDL & TOML formatter parsing, conversion and snapshots (#26043) ==="
 roc test apps/data-schema-format/core/main.roc
+echo "=== Stunt Bike Trials physics, runs, ghost and snapshots (#26115) ==="
+roc test apps/stunt-bike-trials/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
