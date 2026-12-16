@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `f25f4b2fae637a9e44ffe0f2af58a24a465a5b70fe2adc01c44e5ffdb4e6ad6e` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `12f6a907db6dd615d1b045ca5bb37459469e47d1577918ae867a18eff40edda2` (sorted paths and manifest contents).
 
-Tracked app manifests: **194**.
+Tracked app manifests: **195**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -160,6 +160,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `reversi` | `program/` | roc-world, roc-web-wasm |
 | `ribbon-rush` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `river-crossing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `rummy-500` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `rune-caverns` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `sale-price` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `savings-goal` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

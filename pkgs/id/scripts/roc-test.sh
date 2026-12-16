@@ -113,6 +113,8 @@ echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) =
 roc test apps/oh-hell/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
+echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
+roc test apps/rummy-500/core/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
 roc test apps/freecell/core/main.roc
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
