@@ -424,6 +424,8 @@ export const OPS: Record<string, OpSpec> = {
       autonomy: { in: "body" },
       placeholders: { in: "body" },
       session: { in: "body" },
+      provider: { in: "body" },
+      model: { in: "body" },
     },
     response: "json",
   },
@@ -1321,7 +1323,7 @@ export class DaemonOps {
   /**
    * A request in words, a script back. `POST /v1/intent`.
    */
-  intent(args: { prompt: string; autonomy?: "propose" | "run"; placeholders?: Record<string, unknown>; session?: string }, opts: CallOptions = {}): Promise<unknown> {
+  intent(args: { prompt: string; autonomy?: "propose" | "run"; placeholders?: Record<string, unknown>; session?: string; provider?: string; model?: string }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("intent", args, opts) as Promise<unknown>
   }
 

@@ -69,9 +69,32 @@ func TestIntentMCPContractCarriesCallerProviderAndModel(t *testing.T) {
 			t.Errorf("intent %s = %#v, want optional body string", name, param)
 		}
 	}
+	var schema struct {
+		Properties map[string]struct {
+			Type string   `json:"type"`
+			Enum []string `json:"enum"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal(o.InputSchema(), &schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"provider", "model"} {
+		if property, ok := schema.Properties[name]; !ok || property.Type != "string" {
+			t.Errorf("MCP intent schema %s = %#v, want string property", name, property)
+		}
+		for _, required := range schema.Required {
+			if required == name {
+				t.Errorf("MCP intent schema marks optional %s as required", name)
+			}
+		}
+	}
 	autonomy, ok := params["autonomy"]
 	if !ok || strings.Join(autonomy.Enum, ",") != "propose,run" {
 		t.Fatalf("intent autonomy = %#v, want propose/run", autonomy)
+	}
+	if got := strings.Join(schema.Properties["autonomy"].Enum, ","); got != "propose,run" {
+		t.Fatalf("MCP intent autonomy schema = %q, want propose/run", got)
 	}
 	if strings.Contains(strings.ToLower(o.Description), "mcp sampling") {
 		t.Fatalf("intent still documents MCP sampling as the generation source: %s", o.Description)
