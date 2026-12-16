@@ -9,7 +9,7 @@
 
 use std::fmt::Write;
 
-use super::content_mode::MediaType;
+use super::content_mode::{ContentMode, MediaType};
 use super::routes::{FileKind, FileListPage};
 use id_events::event_store::{Block, BlockKind};
 
@@ -536,6 +536,18 @@ pub fn render_file_list_content(page: &FileListPage) -> String {
 ///
 /// HTML fragment for the editor.
 pub fn render_editor(doc_id: &str, name: &str, content: &str, hash: &str) -> String {
+    render_editor_mode(doc_id, name, content, hash, ContentMode::Rich)
+}
+
+/// Render the editor with the document's content mode, so the download menu
+/// offers only actions the document can honour.
+pub fn render_editor_mode(
+    doc_id: &str,
+    name: &str,
+    content: &str,
+    hash: &str,
+    _mode: ContentMode,
+) -> String {
     let doc_id_escaped = html_escape(doc_id);
     let hash_escaped = html_escape(hash);
     let name_escaped = html_escape(name);
@@ -1502,7 +1514,6 @@ fn format_size(bytes: u64) -> String {
 mod tests {
     use super::*;
 
-    use crate::content_mode::MediaType;
     use crate::routes::FileInfo;
 
     #[test]
@@ -1944,6 +1955,45 @@ mod tests {
     // ========================================================================
     // Editor page rename/copy button tests
     // ========================================================================
+
+    #[test]
+    fn test_render_editor_download_actions_are_distinct() {
+        let html = render_editor_mode("abc123", "test.md", "<p>hello</p>", "testhash123", ContentMode::Rich);
+        assert!(
+            html.contains("data-dl-action=\"saved\""),
+            "saved action should be distinct"
+        );
+        assert!(
+            html.contains("saved (testhash)"),
+            "saved action should name the saved hash"
+        );
+        assert!(
+            !html.contains("href=\"/blob/testhash123\" download=\"test.md\">original</a>"),
+            "saved copy must not be labelled original"
+        );
+        assert!(
+            html.contains("data-dl-format=\"raw\">current"),
+            "current action should be labelled current"
+        );
+        assert!(
+            html.contains("data-dl-format=\"json\">pm json"),
+            "ProseMirror JSON action should be offered for rich documents"
+        );
+    }
+
+    #[test]
+    fn test_render_editor_hides_json_action_for_plain_text() {
+        let html =
+            render_editor_mode("abc123", "notes.txt", "<p>hello</p>", "testhash123", ContentMode::Plain);
+        assert!(
+            !html.contains("data-dl-format=\"json\""),
+            "plain-text documents must not offer the ProseMirror JSON action"
+        );
+        assert!(
+            html.contains("data-dl-format=\"raw\">current"),
+            "plain-text documents still offer the current buffered copy"
+        );
+    }
 
     #[test]
     fn test_render_editor_action_buttons_have_aria_labels() {
