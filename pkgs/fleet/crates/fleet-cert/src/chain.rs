@@ -536,7 +536,9 @@ pub fn validate_chain(
         match trust {
             TrustSelection::Pq => {
                 let all_pq = p.iter().all(|c| {
-                    c.subject_algorithm.map(|a| a.is_post_quantum()).unwrap_or(false)
+                    c.subject_algorithm
+                        .map(|a| a.is_post_quantum())
+                        .unwrap_or(false)
                         && c.signature_is_pq
                 });
                 // The anchor's own signature is self-referential; it
