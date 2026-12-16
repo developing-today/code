@@ -96,15 +96,21 @@ impl GraphPolicy {
         let classical = [
             AlgorithmId::Ed25519,
             AlgorithmId::P256,
+            AlgorithmId::P384,
             AlgorithmId::Rsa4096,
             AlgorithmId::Rsa2048,
+            AlgorithmId::Rsa8192,
         ];
         let all_subjects = [
             AlgorithmId::Ed25519,
             AlgorithmId::P256,
+            AlgorithmId::P384,
             AlgorithmId::Rsa4096,
             AlgorithmId::Rsa2048,
+            AlgorithmId::Rsa8192,
             AlgorithmId::MlDsa44,
+            AlgorithmId::MlDsa65,
+            AlgorithmId::MlDsa87,
         ];
         let mut root_edges = BTreeSet::new();
         let mut issuer_edges = BTreeSet::new();
@@ -116,9 +122,13 @@ impl GraphPolicy {
                 }
             }
         }
-        // The ML-DSA signer's only non-self edge would be to a
-        // classical subject — forbidden — so it contributes no edges
-        // at all. (Its self-pair is the primary certificate.)
+        // The ML-DSA signers' only non-self edges would be to
+        // classical subjects — forbidden — so they contribute no
+        // edges at all, at every parameter set (44/65/87). ML-DSA
+        // tiers chain by issuer signing (an 87 root signs a 65
+        // issuer as its primary), never by cross-certificates
+        // between parameter sets. (Self-pairs are the primary
+        // certificates, not edges.)
         GraphPolicy {
             root_edges,
             issuer_edges,
@@ -268,6 +278,65 @@ mod tests {
         // Classical signers may certify the ML-DSA subject.
         assert!(g.root_allows(AlgorithmId::Ed25519, AlgorithmId::MlDsa44));
         assert!(g.issuer_allows(AlgorithmId::Rsa4096, AlgorithmId::MlDsa44));
+    }
+
+    #[test]
+    fn sugar_slice_edges() {
+        let g = GraphPolicy::spec_default();
+        // P-384 is a classical signer: it certifies every subject,
+        // including all three ML-DSA tiers, and is itself a subject
+        // for every classical signer.
+        for subject in [
+            AlgorithmId::MlDsa44,
+            AlgorithmId::MlDsa65,
+            AlgorithmId::MlDsa87,
+            AlgorithmId::Ed25519,
+        ] {
+            assert!(g.root_allows(AlgorithmId::P384, subject));
+            assert!(g.issuer_allows(AlgorithmId::P384, subject));
+        }
+        assert!(g.root_allows(AlgorithmId::Ed25519, AlgorithmId::P384));
+        // No ML-DSA signer — at any parameter set — certifies a
+        // classical subject, and ML-DSA parameter sets do not
+        // cross-certify each other either.
+        for signer in [
+            AlgorithmId::MlDsa44,
+            AlgorithmId::MlDsa65,
+            AlgorithmId::MlDsa87,
+        ] {
+            for subject in [
+                AlgorithmId::Ed25519,
+                AlgorithmId::P384,
+                AlgorithmId::MlDsa44,
+                AlgorithmId::MlDsa65,
+                AlgorithmId::MlDsa87,
+            ] {
+                if signer != subject {
+                    assert!(!g.root_allows(signer, subject));
+                    assert!(!g.issuer_allows(signer, subject));
+                }
+            }
+        }
+        // A pure ML-DSA tier set realizes no cross-certificates:
+        // 3 self-signed roots under any mode.
+        let tiers = [
+            AlgorithmId::MlDsa87,
+            AlgorithmId::MlDsa65,
+            AlgorithmId::MlDsa44,
+        ];
+        assert_eq!(
+            g.expected_root_certificates(&tiers, CrossSigningMode::Both),
+            3
+        );
+        // A classical root cross-certifies both ML-DSA tiers present:
+        // [p384, ml-dsa-87] under roots-only = 2 self + 1 cross.
+        assert_eq!(
+            g.expected_root_certificates(
+                &[AlgorithmId::P384, AlgorithmId::MlDsa87],
+                CrossSigningMode::RootsOnly
+            ),
+            3
+        );
     }
 
     #[test]

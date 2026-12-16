@@ -35,7 +35,10 @@
 //! returns exactly N distinct worlds in name order, and every
 //! attributed row is the sampled world at seq 3 with all three layers
 //! listing it. One `profile namespace_browse` line per size records
-//! both.
+//! both. The served view (`registry_view::query`, behind the registry
+//! endpoint) is timed the same way, as a browse and as a one-name
+//! search, on a `profile namespace_view` line; its oracle is every
+//! world once at seq 3 with no lookalikes (every name is unique).
 //!
 //! Sizes: `ID_BENCH_NS_ENTRIES` (comma-separated namespace sizes,
 //! default `1000,10000,100000`), `ID_BENCH_NS_QUERIES` (lookups per
@@ -51,6 +54,7 @@ use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject
 use id_sync::discovery_resolver::{Layer, Offer, arbitrate, registry_offer, search};
 use id_sync::registry::{Registry, SignedRegistryList};
 use id_sync::registry_query::{Standing, attributed_search};
+use id_sync::registry_view::{self, RegistryFilter};
 
 /// The fixture's logical clock, in Unix seconds.
 const NS_NOW: u64 = 1_763_500_000;
@@ -295,7 +299,52 @@ fn bench_browse(lists: &[SignedRegistryList], entries: u64, quick: bool) -> Resu
             oracle_ok += 1;
         }
     }
-    let wanted = browses + attributed;
+    // The served view (`registry_view::query`, behind the registry
+    // endpoint and `id registry browse`): a browse, and a search for
+    // one name. Every world has a unique name, so no row has a
+    // lookalike.
+    let mut view_browse_times = Vec::with_capacity(browses as usize);
+    for _ in 0..browses {
+        let start = Instant::now();
+        let view = registry_view::query(lists, &RegistryFilter::default(), NS_NOW);
+        view_browse_times.push(start.elapsed());
+        if view.rows.len() as u64 == entries
+            && view.refused.is_empty()
+            && view
+                .rows
+                .iter()
+                .all(|row| row.lookalikes.is_empty() && row.seq == 3)
+        {
+            oracle_ok += 1;
+        }
+    }
+    let mut view_search_times = Vec::with_capacity(attributed as usize);
+    for query in 0..attributed {
+        let index = (query * entries / attributed).min(entries - 1);
+        let name = ns_name(index);
+        let filter = RegistryFilter {
+            q: name.clone(),
+            ..RegistryFilter::default()
+        };
+        let start = Instant::now();
+        let view = registry_view::query(lists, &filter, NS_NOW);
+        view_search_times.push(start.elapsed());
+        if view.rows.len() == 1 && view.rows[0].name == name && view.rows[0].lookalikes.is_empty() {
+            oracle_ok += 1;
+        }
+    }
+    println!(
+        "profile namespace_view entries={} layers={} browses={} view_browse_p50_ms={:.3} view_browse_max_ms={:.3} searches={} view_search_p50_ms={:.3} view_search_p99_ms={:.3}",
+        entries,
+        NS_LAYERS,
+        browses,
+        percentile(&view_browse_times, 0.50),
+        percentile(&view_browse_times, 1.0),
+        attributed,
+        percentile(&view_search_times, 0.50),
+        percentile(&view_search_times, 0.99),
+    );
+    let wanted = 2 * (browses + attributed);
     println!(
         "profile namespace_browse entries={} layers={} browses={} browse_p50_ms={:.3} browse_max_ms={:.3} attributed={} attributed_p50_ms={:.3} attributed_p99_ms={:.3} oracle_ok={} requested={}",
         entries,
