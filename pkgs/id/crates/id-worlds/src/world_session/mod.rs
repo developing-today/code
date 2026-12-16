@@ -53,6 +53,9 @@ pub(crate) use id_core::json_unique::parse_json_without_duplicate_keys;
 
 /// Bound the extra presentation latency while coalescing view-only redraws.
 const VIEW_COALESCE_WINDOW: Duration = Duration::from_millis(5);
+/// Identifies an error response to a paginated records request so clients
+/// can release only that fetch's pending state without disrupting unrelated work.
+const RECORDS_FETCH_FAILED_CODE: &str = "records_fetch_failed";
 
 /// Re-exported so `crate::world_session::MAX_FRAME_BYTES` keeps working: the
 /// limit now lives in [`crate::frames`] so the crate builds without the
@@ -1986,7 +1989,13 @@ async fn handle_client_frame<I: SessionIo>(
             )
             .await
             {
-                return send_error(service.frame_meter(), io, message).await;
+                return send_error_with_code(
+                    service.frame_meter(),
+                    io,
+                    Some(RECORDS_FETCH_FAILED_CODE),
+                    message,
+                )
+                .await;
             }
             return true;
         }

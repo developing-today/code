@@ -1114,9 +1114,9 @@ pub(crate) enum ServerFrame<'a> {
     },
     Error {
         message: &'a str,
-        /// Stable denial code for joined role/capability refusals
-        /// (`actor_denied`, design #835 §5). Omitted for every existing
-        /// error, so their serialized shape is unchanged.
+        /// Stable error code for role/capability refusals (`actor_denied`,
+        /// design #835 §5) and scoped request failures (`records_fetch_failed`).
+        /// Omitted when an error has no code, preserving its wire shape.
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<&'a str>,
         /// Whether the caller may retry this refusal after capacity recovers.
