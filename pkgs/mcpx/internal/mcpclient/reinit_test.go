@@ -28,6 +28,8 @@ type reinitUpstream struct {
 	inits        int
 	initSids     []string // session header each initialize carried
 	callSids     []string // session header each tools/call carried
+	initVersions []string // protocol version header each initialize carried
+	callVersions []string // protocol version header each tools/call carried
 }
 
 func (u *reinitUpstream) dropSessions() {
@@ -36,10 +38,23 @@ func (u *reinitUpstream) dropSessions() {
 	u.live = map[string]bool{}
 }
 
+func (u *reinitUpstream) restart(version string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.version = version
+	u.live = map[string]bool{}
+}
+
 func (u *reinitUpstream) counts() (inits int, initSids, callSids []string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.inits, append([]string(nil), u.initSids...), append([]string(nil), u.callSids...)
+}
+
+func (u *reinitUpstream) protocolVersions() (initVersions, callVersions []string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]string(nil), u.initVersions...), append([]string(nil), u.callVersions...)
 }
 
 func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -61,11 +76,19 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sid := s.header.Get("Mcp-Session-Id")
+	versionHeader := s.header.Get("MCP-Protocol-Version")
 	u.mu.Lock()
 	switch s.method {
 	case "initialize":
 		u.inits++
 		u.initSids = append(u.initSids, sid)
+		u.initVersions = append(u.initVersions, versionHeader)
+		version := u.version
+		if versionHeader != "" && versionHeader != version {
+			u.mu.Unlock()
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		if !u.stateless {
 			u.seq++
 			newSid := fmt.Sprintf("sess-%d", u.seq)
@@ -76,9 +99,10 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Mcp-Session-Id", newSid)
 		}
 		u.mu.Unlock()
-		writeJSON(w, result(s.id, initResult(u.version, map[string]any{"tools": map[string]any{}})))
+		writeJSON(w, result(s.id, initResult(version, map[string]any{"tools": map[string]any{}})))
 	case "tools/call":
 		u.callSids = append(u.callSids, sid)
+		u.callVersions = append(u.callVersions, versionHeader)
 		rejectStatus := 0
 		if u.rejectStatus != 0 && !u.rejected {
 			u.rejected = true
@@ -161,6 +185,29 @@ func TestResumedLegacySessionDoesNotRecoverMidSession404(t *testing.T) {
 	}
 	if inits, _, _ := u.counts(); inits != 1 {
 		t.Fatalf("initializes = %d, want no recovery initialize", inits)
+	}
+}
+
+func TestLegacySession404RecoveryRenegotiatesProtocolVersion(t *testing.T) {
+	u := &reinitUpstream{version: "2025-11-25"}
+	srv := httptest.NewServer(u)
+	t.Cleanup(srv.Close)
+	c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+
+	if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+		t.Fatalf("initial call: %v", err)
+	}
+	u.restart("2025-06-18")
+	if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+		t.Fatalf("call after upstream restart negotiated a different version: %v", err)
+	}
+
+	initVersions, callVersions := u.protocolVersions()
+	if len(initVersions) != 2 || initVersions[0] != "" || initVersions[1] != "" {
+		t.Fatalf("initialize protocol-version headers = %q, want both omitted", initVersions)
+	}
+	if len(callVersions) != 3 || callVersions[0] != "2025-11-25" || callVersions[1] != "2025-11-25" || callVersions[2] != "2025-06-18" {
+		t.Fatalf("tools/call protocol-version headers = %q, want old version before recovery and new version after", callVersions)
 	}
 }
 
