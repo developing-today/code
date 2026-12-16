@@ -1,1 +1,1 @@
-package [Consumer, AcceptConsumer, PreviewModel] { cal: "../package.roc" }
+package [Consumer, AcceptConsumer, PreviewModel, DailyConsumer, YearlyConsumer] { cal: "../package.roc" }

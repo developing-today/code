@@ -1,14 +1,15 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `8561eb61ebf18a18dd9b9738910e4881b39d55c0b39f0ab43e4adbe9246d741a` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `2888eb0ad64d0b3f1c2c035b1fb02056fad084c08334aed237d585e9ca2410c8` (sorted paths and manifest contents).
 
-Tracked app manifests: **157**.
+Tracked app manifests: **159**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
 | App ID | Program source | Declared hosts |
 | --- | --- | --- |
 | `asteroids` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `atc-sequencing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `atlas-notes` | `serve.py` | none declared |
 | `aurora-reach` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `backgammon` | `program/` | roc-world, roc-web-wasm |
@@ -58,6 +59,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `domino-docks` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `drift-salvage` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `drive-time` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `eights` | `program/` | roc-world |
 | `emberhold` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `euchre-table` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `farkle` | `program/` | roc-world, roc-web-wasm |

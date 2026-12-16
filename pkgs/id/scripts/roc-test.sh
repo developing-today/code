@@ -35,6 +35,8 @@ fi
 echo "roc-test: $(roc version)"
 echo "=== Calendar: external recurrence model and consumers (#26120) ==="
 roc test packages/id-calendar-recurrence/tests/package.roc
+echo "=== Personal Calendar: external daily/yearly command oracle (#26120) ==="
+roc test scripts/roc-fixtures/calendar-app/package.roc
 for module in RocJson Screen Key Term RocCap Viewer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
@@ -63,6 +65,8 @@ echo "=== RSS/Atom feed reader: portable parser consumer (#26127) ==="
 roc test packages/id-feed-reader/tests/package.roc
 echo "=== SemVer: portable precedence consumer (#26055) ==="
 roc test packages/id-semver/tests/package.roc
+echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
+roc test packages/id-rng/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
@@ -72,7 +76,7 @@ python3 scripts/roc_package_import_policy.py
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
-for app in bill-split drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
+for app in bill-split bookmarks drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
     reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"

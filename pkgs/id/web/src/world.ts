@@ -94,6 +94,7 @@ type WorldFrame = {
   participant_id?: number;
   display_name?: string;
   message?: string;
+  code?: string;
 };
 
 function element<T extends HTMLElement>(root: HTMLElement, selector: string): T | null {
@@ -1194,6 +1195,18 @@ function initWorld(): void {
           if (workingSetStatus)
             workingSetStatus.textContent = "Selected records request failed. No objects are marked ready.";
           if (workingSetPlanButton) workingSetPlanButton.disabled = !liveRecordsReady;
+        }
+        // #26637: a records-specific failure terminates that pagination
+        // chain. Release coalescing so the next refresh can send a fresh
+        // first page; unrelated errors leave the chain intact.
+        if (frame.code === "records_fetch_failed" && recordsPending) {
+          records = {};
+          recordsAfter = null;
+          recordsPending = false;
+          recordsRefetch = false;
+          liveRecordsReady = false;
+          liveRecordsWorld = null;
+          if (workingSetPlanButton) workingSetPlanButton.disabled = true;
         }
         setStatus(frame.message ?? "World request failed", "error");
         appendLine(log, `error: ${frame.message ?? "world request failed"}`);

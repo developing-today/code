@@ -675,6 +675,30 @@
       "notes": "Inline Roc expects name the simultaneous-input oracle, straight drafting, turn boost overtake, finish tie/reset, replay and bounded snapshot behavior. The game job also builds program, web and stdio hosts."
     },
     {
+      "id": "id.roc.atc-sequencing",
+      "paths": [
+        "pkgs/id/apps/atc-sequencing/app.toml",
+        "pkgs/id/apps/atc-sequencing/game/Game.roc",
+        "pkgs/id/apps/atc-sequencing/game/main.roc",
+        "pkgs/id/apps/atc-sequencing/program/main.roc",
+        "pkgs/id/apps/atc-sequencing/program/build.sh",
+        "pkgs/id/apps/atc-sequencing/web/main.roc",
+        "pkgs/id/apps/atc-sequencing/web/build.sh",
+        "pkgs/id/apps/atc-sequencing/stdio/main.roc",
+        "pkgs/id/apps/atc-sequencing/stdio/build.sh"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "game / Tower Control game tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25998],
+      "notes": "Inline Roc expects cover seeded fuel deadlines, arrivals, runway separation, deterministic replay, and snapshot restore with identical continuation. The game job also builds program, web and stdio hosts."
+    },
+    {
       "id": "id.roc.examples",
       "paths": [
         "pkgs/id/examples/lounge/**",
@@ -4141,6 +4165,8 @@
     {
       "id": "id.rust.id-core.integration",
       "paths": [
+        "pkgs/id/crates/id-core/src/graph/deletion.rs",
+        "pkgs/id/crates/id-core/src/graph/federated_delete.rs",
         "pkgs/id/crates/id-core/tests/admission_gate.rs",
         "pkgs/id/crates/id-core/tests/array_address.rs",
         "pkgs/id/crates/id-core/tests/array_order_prop.rs",
@@ -4151,6 +4177,12 @@
         "pkgs/id/crates/id-core/tests/content_id_vectors.rs",
         "pkgs/id/crates/id-core/tests/cross_signing_challenge.rs",
         "pkgs/id/crates/id-core/tests/delegation_model.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_already_deleted_irreversible.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_apply_batch_atomic_and_replay.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_gc_sweep_defer_and_collect.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_hide_and_clear_hide_restore.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_reasoned_request_and_decline.rs",
+        "pkgs/id/crates/id-core/tests/graph_deletion_request_queue_grant_lifecycle.rs",
         "pkgs/id/crates/id-core/tests/graph_live_query_feed.rs",
         "pkgs/id/crates/id-core/tests/graph_non_interference.rs",
         "pkgs/id/crates/id-core/tests/graph_query_reference.rs",
@@ -4210,7 +4242,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Existing nightly full-flake check runs test-sandbox over default workspace members; this crate's integration targets are distinct from the five explicit PR targets added by #10329."
+      "notes": "Existing nightly full-flake check runs test-sandbox over default workspace members; this crate's integration targets are distinct from the five explicit PR targets added by #10329. The graph-deletion suite covers request delivery attestations, authenticated grant/decline, idempotent retry, and irreversible local deletion."
     },
     {
       "id": "id.rust.id-directory.atlas-reader-grant",

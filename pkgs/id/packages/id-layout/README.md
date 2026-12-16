@@ -1,0 +1,40 @@
+# id-layout
+
+Turn a recursive layout tree and an explicit parent rectangle into slots without touching any platform UI.
+
+- `Layout`: solve splits, grids and presets into rectangles with active flags. Pass the actual parent origin and extent; a zero-sized extent is valid input. The consumer checks that the thirds presets leave neither gaps nor overlaps.
+
+The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
+
+## Consumer example
+
+Use `layout` as the alias in your package manifest (see [test manifest](tests/package.roc)). These excerpts are from the compiled [external consumer](tests/Consumer.roc).
+
+```roc
+import layout.Layout
+```
+
+```roc
+covers_thirds : Bool, U32, U32 -> Bool
+covers_thirds = |vertical, width, height| {
+    origin_x = 17.U32
+    origin_y = 23.U32
+    parent = { x: origin_x, y: origin_y, width, height }
+    tree = if vertical { Layout.preset_thirds_v } else { Layout.preset_thirds_h }
+    slots = Layout.solve(tree, parent)
+    origin = if vertical { origin_y } else { origin_x }
+    end = origin + if vertical { height } else { width }
+    folded = List.fold(slots, { next: origin, valid: Bool.True }, |acc, slot| {
+        start = if vertical { slot.rect.y } else { slot.rect.x }
+        span = if vertical { slot.rect.height } else { slot.rect.width }
+        same_plane = if vertical {
+            slot.rect.x == origin_x and slot.rect.width == width
+        } else {
+            slot.rect.y == origin_y and slot.rect.height == height
+        }
+        valid = acc.valid and slot.active and same_plane and start == acc.next and start + span <= end
+        { next: start + span, valid }
+    })
+    folded.valid and folded.next == end and List.len(slots) == 3
+}
+```
