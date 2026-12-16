@@ -28,10 +28,11 @@
 // - An unwritable target (or quarantine) is a silent no-op.
 // - Every path exits 0: recording must never fail a task.
 //
-// Appends are a single O_APPEND write of the whole line, so concurrent
-// agent sessions cannot interleave partial lines. The target file (and
-// its parent directory) is created on first append. Target override:
-// AI_RECORDINGS_FILE (default ~/git/ai_recordings.jsonl).
+// Appends use O_APPEND and retry any unwritten Buffer suffix. A complete
+// write keeps the normal single-syscall path; a short write never returns
+// success until the record and newline have both been written. The target
+// file (and its parent directory) is created on first append. Target
+// override: AI_RECORDINGS_FILE (default ~/git/ai_recordings.jsonl).
 //
 // Define semantics for externally-spelled keys (#2953). A value keyed by a
 // name a caller, document, feed, file, peer or user can spell is stored with
@@ -173,15 +174,25 @@ const missingStamps = (entry, stamps) => {
   return missing;
 };
 
-// One O_APPEND write of the whole line: concurrent appenders cannot
-// interleave partial lines. Creates the parent directory and the file
-// on first append. Throws on failure; callers decide what that means
-// (record() treats it as a no-op).
-export const appendLine = (file, line) => {
+// Append the entire UTF-8 line, including its terminator. Node reports
+// byte counts for Buffer writes, so offsets remain correct even when a
+// short write splits a multibyte character. A zero/invalid count cannot
+// make progress and is surfaced as an error. The optional writer is an
+// injectable seam for deterministic short-write and failure tests.
+export const appendLine = (file, line, { writeSync = fs.writeSync } = {}) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const fd = fs.openSync(file, 'a');
   try {
-    fs.writeSync(fd, line.endsWith('\n') ? line : `${line}\n`);
+    const bytes = Buffer.from(line.endsWith('\n') ? line : `${line}\n`, 'utf8');
+    let offset = 0;
+    while (offset < bytes.length) {
+      const remaining = bytes.length - offset;
+      const written = writeSync(fd, bytes, offset, remaining, null);
+      if (!Number.isSafeInteger(written) || written <= 0 || written > remaining) {
+        throw new Error('writeSync write made no progress or returned an invalid byte count');
+      }
+      offset += written;
+    }
   } finally {
     fs.closeSync(fd);
   }
@@ -191,18 +202,18 @@ export const appendLine = (file, line) => {
 // (empty input, or any write failure). Never throws.
 export const record = (
   raw,
-  { target, cwd = process.cwd(), env = process.env, now = new Date() } = {}
+  { target, cwd = process.cwd(), env = process.env, now = new Date(), writeSync = fs.writeSync } = {}
 ) => {
   const file = target ?? resolveTarget(env);
   try {
     const stamps = discoverStamps({ cwd, env, now });
     const { entry, quarantine } = normaliseInput(raw, stamps);
     if (entry !== undefined) {
-      appendLine(file, JSON.stringify(entry));
+      appendLine(file, JSON.stringify(entry), { writeSync });
       return 'recorded';
     }
     if (quarantine !== undefined) {
-      appendLine(quarantinePathFor(file), quarantine);
+      appendLine(quarantinePathFor(file), quarantine, { writeSync });
       return 'quarantined';
     }
     return 'noop';
