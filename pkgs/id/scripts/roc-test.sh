@@ -78,12 +78,14 @@ echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
 for app in bill-split bookmarks drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
-    reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price; do
+    reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price compound-growth; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
 echo "=== word-search seeded state and adapter contract (#26190) ==="
 roc test apps/word-search/program/main.roc
+echo "=== nonogram-picross deals, unique-solution check and moves (#26126) ==="
+roc test apps/nonogram-picross/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="

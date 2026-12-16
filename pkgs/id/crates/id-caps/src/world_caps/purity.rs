@@ -322,7 +322,9 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         // surface is also external I/O, with no guest call endpoint.
         b"http.fetch" | b"notify" | b"form.present" | b"form.result" | b"form.cancel"
         | b"speech.synthesize" | b"client.notify" | b"net.connect" | b"http.request"
-        | b"ws.connect" | b"exec.python" | b"AudioOut" => PurityClass::Impure(ImpurityKind::ExternalIo),
+        | b"ws.connect" | b"ws.send" | b"ws.close" | b"exec.python" | b"AudioOut" => {
+            PurityClass::Impure(ImpurityKind::ExternalIo)
+        }
 
         // Direct cross-app or cross-world bridge capabilities.
         b"ipc.call" | b"ipc.subscribe" | b"layout.integrate" | b"portal.send" => {
