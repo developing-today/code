@@ -144,6 +144,26 @@ async fn a_verified_release_binds_the_join_on_the_same_stream() {
     let release = release::verify_module_info(&reply)
         .unwrap()
         .expect("a signed release is active");
+    let ticket = id::commands::world::TicketRelease {
+        module_hash: release.identity.module_hash.clone(),
+        release_identity: release.identity.release_identity.clone().unwrap(),
+        publisher: release.publisher.clone(),
+    };
+    // Oracle: a signed host proof must match all four ticket expectations.
+    assert_eq!(
+        release::verify_ticket(&reply, "lobby", &ticket).as_ref(),
+        Some(&release)
+    );
+    assert!(release::verify_ticket(&reply, "other-world", &ticket).is_none());
+    for field in 0..3 {
+        let mut changed = ticket.clone();
+        match field {
+            0 => changed.module_hash = "00".repeat(32),
+            1 => changed.release_identity = "00".repeat(32),
+            _ => changed.publisher = "00".repeat(32),
+        }
+        assert!(release::verify_ticket(&reply, "lobby", &changed).is_none());
+    }
     let build = &reply["active_module_provenance"]["build"];
     assert_eq!(release.identity.module_hash, module_hash(COUNTER));
     assert_eq!(

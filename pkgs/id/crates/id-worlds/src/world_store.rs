@@ -7,6 +7,8 @@
 //!                                journal's ack mode (fsynced per append
 //!                                in the default mode)
 //! <dir>/modules/<blake3>.wasm    every module the world has installed
+//! <dir>/.world-tombstone.json  durable terminal fence; an open checks it
+//!                                while holding the journal lock
 //! ```
 //!
 //! A world is restored by rebuilding the core from the journal,
@@ -30,6 +32,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+
 use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
 };
@@ -69,6 +73,104 @@ pub use template::{
 /// is back under the cap.
 pub const MAX_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Durable tombstone sidecar in a world's directory. It remains beside the
+/// journal so the name cannot silently recreate the deleted identity.
+pub const WORLD_TOMBSTONE_FILE: &str = ".world-tombstone.json";
+
+/// Durable deletion fact bound to the exact journal head at deletion.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldTombstoneRecord {
+    /// World identity whose writes and reopen are fenced.
+    pub world_id: String,
+    /// UTC Unix seconds when deletion was recorded.
+    pub deleted_at_secs: u64,
+    /// Number of journal entries at the deletion fence.
+    pub journal_entries: u64,
+    /// Lowercase BLAKE3 digest of the exact journal bytes at the fence.
+    pub journal_digest: String,
+}
+
+/// Read the durable deletion fact for `dir`, if one exists.
+///
+/// # Errors
+///
+/// The sidecar cannot be read or is malformed.
+pub fn read_world_tombstone(dir: &Path) -> Result<Option<WorldTombstoneRecord>> {
+    let path = dir.join(WORLD_TOMBSTONE_FILE);
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("reading world tombstone {}", path.display()))
+            .map(Some),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => {
+            Err(error).with_context(|| format!("reading world tombstone {}", path.display()))
+        },
+    }
+}
+
+/// Record an idempotent, durable deletion fence for `world_id`.
+///
+/// The journal's stable lock is held while the tombstone is written, so a
+/// live writer or concurrent opener cannot pass the fence. For a partitioned
+/// world, pass its trusted jurisdiction so the immutable partition binding is
+/// checked under that same lock. Repeating deletion returns the existing
+/// record only when it still binds the same journal head.
+///
+/// # Errors
+///
+/// The journal is live/corrupt, its identity differs, the existing tombstone
+/// conflicts with the current head, or the durable sidecar write fails.
+pub fn record_world_tombstone(
+    dir: &Path,
+    world_id: &str,
+    jurisdiction: Option<&str>,
+    deleted_at_secs: u64,
+) -> Result<WorldTombstoneRecord> {
+    let journal_path = dir.join("journal.jsonl");
+    let metadata = std::fs::symlink_metadata(&journal_path)
+        .with_context(|| format!("checking world journal for deletion of {world_id:?}"))?;
+    ensure!(
+        metadata.file_type().is_file(),
+        "world journal for {world_id:?} is not a regular file"
+    );
+    let opened = match jurisdiction {
+        Some(jurisdiction) => {
+            FileJournal::open_in_partition(
+                &journal_path,
+                world_id,
+                jurisdiction,
+                JournalAckMode::Sync,
+            )
+        }
+        None => FileJournal::open(&journal_path, world_id),
+    };
+    let (_journal, entries) =
+        opened.with_context(|| format!("fencing world {world_id:?} for deletion"))?;
+    let journal_bytes = std::fs::read(&journal_path)
+        .with_context(|| format!("reading journal at deletion for {world_id:?}"))?;
+    let record = WorldTombstoneRecord {
+        world_id: world_id.to_owned(),
+        deleted_at_secs,
+        journal_entries: u64::try_from(entries.len()).unwrap_or(u64::MAX),
+        journal_digest: blake3::hash(&journal_bytes).to_hex().to_string(),
+    };
+    if let Some(existing) = read_world_tombstone(dir)? {
+        ensure!(
+            existing.world_id == record.world_id
+                && existing.journal_entries == record.journal_entries
+                && existing.journal_digest == record.journal_digest,
+            "world {world_id:?} already has a conflicting deletion tombstone"
+        );
+        return Ok(existing);
+    }
+    let path = dir.join(WORLD_TOMBSTONE_FILE);
+    let tmp = dir.join(format!("{WORLD_TOMBSTONE_FILE}.tmp"));
+    let bytes = serde_json::to_vec(&record)?;
+    id_core::durable_write::write_durable(&path, &tmp, &bytes)
+        .with_context(|| format!("durably recording deletion of world {world_id:?}"))?;
+    Ok(record)
+}
+
 /// Appends per sync in [`JournalAckMode::Batched`]: the journal issues
 /// one `sync_data` per this many appends (counted across `append` and
 /// `append_batch` entries), so at most `JOURNAL_ACK_BATCH_SIZE - 1`
@@ -79,6 +181,29 @@ pub const MAX_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
 /// world's F12.12 input rate (20 ev/s), small enough to lose, large
 /// enough to cut syncs per input by ~64x where sync latency binds.
 pub const JOURNAL_ACK_BATCH_SIZE: u64 = 64;
+
+/// One materialization of a pinned journal snapshot source: reads the
+/// pinned inode at an explicit position, so concurrent readers of cloned
+/// sources never share a file offset (#24004).
+struct PinnedSnapshotReader {
+    file: Arc<File>,
+    position: u64,
+}
+
+impl Read for PinnedSnapshotReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        #[cfg(unix)]
+        let read = std::os::unix::fs::FileExt::read_at(&*self.file, buf, self.position)?;
+        #[cfg(not(unix))]
+        let read = {
+            let mut file = self.file.try_clone()?;
+            file.seek(SeekFrom::Start(self.position))?;
+            file.read(buf)?
+        };
+        self.position += read as u64;
+        Ok(read)
+    }
+}
 
 /// Append-only JSON-lines journal, synced per its [`JournalAckMode`]
 /// (fsynced per append in the default mode).
@@ -208,6 +333,12 @@ struct JournalPartition {
     jurisdiction: String,
 }
 
+#[derive(serde::Deserialize)]
+struct JournalHeader {
+    entry: String,
+    version: u32,
+}
+
 /// Nearest ancestor of `parent` that already exists (#16131). Snapshotted
 /// BEFORE `create_dir_all`, so the post-creation sync covers exactly the
 /// directories this open created. `Ok(None)` means nothing up to the
@@ -335,6 +466,7 @@ impl FileJournal {
             MAX_JOURNAL_BYTES,
             JournalAckMode::Sync,
             None,
+            crate::world::MAX_JOURNAL_VERSION,
         )
     }
 
@@ -349,7 +481,14 @@ impl FileJournal {
         world_id: &str,
         max_bytes: u64,
     ) -> Result<(Self, Vec<JournalEntry>)> {
-        Self::open_impl(path, world_id, max_bytes, JournalAckMode::Sync, None)
+        Self::open_impl(
+            path,
+            world_id,
+            max_bytes,
+            JournalAckMode::Sync,
+            None,
+            crate::world::MAX_JOURNAL_VERSION,
+        )
     }
 
     /// Open (or create) a journal running the given acknowledgement
@@ -362,7 +501,14 @@ impl FileJournal {
         world_id: &str,
         ack_mode: JournalAckMode,
     ) -> Result<(Self, Vec<JournalEntry>)> {
-        Self::open_impl(path, world_id, MAX_JOURNAL_BYTES, ack_mode, None)
+        Self::open_impl(
+            path,
+            world_id,
+            MAX_JOURNAL_BYTES,
+            ack_mode,
+            None,
+            crate::world::MAX_JOURNAL_VERSION,
+        )
     }
 
     /// Open a journal with an immutable, explicitly supplied jurisdiction.
@@ -396,6 +542,7 @@ impl FileJournal {
             MAX_JOURNAL_BYTES,
             ack_mode,
             Some(jurisdiction),
+            crate::world::MAX_JOURNAL_VERSION,
         )
     }
 
@@ -405,6 +552,7 @@ impl FileJournal {
         max_bytes: u64,
         ack_mode: JournalAckMode,
         jurisdiction: Option<&str>,
+        max_supported_version: u32,
     ) -> Result<(Self, Vec<JournalEntry>)> {
         let parent = path
             .parent()
@@ -444,6 +592,7 @@ impl FileJournal {
             .open(path)
             .with_context(|| format!("open world journal {}", path.display()))?;
 
+        Self::check_header_version(&mut file, max_supported_version)?;
         let (mut entries, good_len, torn) = {
             let mut reader = BufReader::new(&file);
             Self::scan_entries(&mut reader, path)?
@@ -527,6 +676,38 @@ impl FileJournal {
         self.version = new_version;
         Ok(())
     }
+    /// Check the first non-empty `Created` header before decoding any journal
+    /// entry. Empty lines are tolerated by the scanner, so older binaries must
+    /// skip them here too or a leading blank could bypass the version boundary.
+    fn check_header_version(file: &mut File, max_supported_version: u32) -> Result<()> {
+        file.seek(SeekFrom::Start(0))?;
+        let header = {
+            let mut reader = BufReader::new(&*file);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                if reader.read_until(b'\n', &mut line)? == 0 {
+                    break None;
+                }
+                if line == b"\n" {
+                    continue;
+                }
+                break serde_json::from_slice::<JournalHeader>(&line)
+                    .ok()
+                    .filter(|header| header.entry == "created");
+            }
+        };
+        file.seek(SeekFrom::Start(0))?;
+        if let Some(header) = header {
+            ensure!(
+                (JOURNAL_VERSION..=max_supported_version).contains(&header.version),
+                "unsupported world journal version {}",
+                header.version
+            );
+        }
+        Ok(())
+    }
+
     /// Scan journal entries from `reader` (the recovery half of
     /// [`FileJournal::open`], split out so tests can drive it with
     /// bounded readers). Returns the entries, the byte length of the
@@ -782,16 +963,25 @@ impl WorldJournal for FileJournal {
         // Open a separate descriptor while the actor still owns the journal.
         // It pins the current inode across compaction, and the captured length
         // excludes appends that happen after the actor returns to its loop.
+        // The source is re-openable: every materialization reads the pinned
+        // inode from its own position, so a reset source cloned to several
+        // subscribers is read independently by each of them (#24004).
         let file = File::open(&self.path)
             .with_context(|| format!("open world journal snapshot {}", self.path.display()))?;
         let byte_len = file
             .metadata()
             .with_context(|| format!("stat world journal snapshot {}", self.path.display()))?
             .len();
-        Ok(crate::world::JournalSnapshotSource::from_reader(
+        let file = Arc::new(file);
+        Ok(crate::world::JournalSnapshotSource::from_opener(
             self.version,
             byte_len,
-            file,
+            move || {
+                Ok(Box::new(PinnedSnapshotReader {
+                    file: Arc::clone(&file),
+                    position: 0,
+                }) as Box<dyn Read + Send>)
+            },
         ))
     }
 
@@ -862,15 +1052,19 @@ impl WorldJournal for FileJournal {
                 .open(&tmp)
                 .with_context(|| format!("create {}", tmp.display()))?;
             file.set_len(0)?;
-            let mut encoded = Vec::new();
-            for entry in entries {
-                serde_json::to_writer(&mut encoded, entry).context("encode journal entry")?;
-                encoded.push(b'\n');
+            // Stream the replacement into a fixed-size writer. Flush before
+            // file sync so the rename can never expose unflushed JSON lines.
+            {
+                let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut file);
+                for entry in entries {
+                    serde_json::to_writer(&mut writer, entry).context("encode journal entry")?;
+                    writer.write_all(b"\n").context("write journal newline")?;
+                }
+                writer.flush().context("flush compacted journal")?;
             }
-            file.write_all(&encoded)
-                .context("write compacted journal")?;
+            let compacted_bytes = file.metadata().context("stat compacted journal")?.len();
             file.sync_all().context("sync compacted journal")?;
-            Ok((file, encoded.len() as u64))
+            Ok((file, compacted_bytes))
         })();
         let (file, compacted_bytes) = match built {
             Ok(pair) => pair,
@@ -1403,6 +1597,20 @@ async fn open_world_inner(
     })
     .await
     .context("journal open task")??;
+    if let Some(tombstone) = read_world_tombstone(dir)? {
+        if tombstone.world_id != world_id {
+            bail!(
+                "world directory is tombstoned for identity {:?}, not {:?}",
+                tombstone.world_id,
+                world_id
+            );
+        }
+        bail!(
+            "world {:?} is tombstoned at journal entry {}",
+            tombstone.world_id,
+            tombstone.journal_entries
+        );
+    }
     let journal_entries = entries.len();
     #[cfg(feature = "sandbox-exec")]
     let mut function_tick_runtime = load_function_tick_runtime(dir, runtime.sandbox, &mut journal)?;
@@ -3391,6 +3599,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn older_reader_refuses_new_header_before_decoding_or_mutating_journal() {
+        // Oracle: an older reader's supported-version ceiling rejects the v2
+        // header before decoding either a real ExecutionProfile entry or the
+        // following malformed payload; the file remains byte-for-byte
+        // unchanged. This drives FileJournal's actual open path with the old
+        // reader's v1 ceiling.
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let mut bytes = b"\n".to_vec();
+        bytes.extend(journal_line(&JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version: crate::world::JOURNAL_VERSION_EXECUTION_PROFILE,
+        }));
+        bytes.extend(journal_line(&JournalEntry::ExecutionProfile {
+            profile: crate::world_limits::WorldExecutionProfile {
+                wasm_fuel: Some(7),
+                ..Default::default()
+            },
+        }));
+        bytes.extend_from_slice(
+            b"{\"entry\":\"execution_profile\",\"profile\":\"not-an-object\"}\n",
+        );
+        std::fs::write(&path, &bytes).unwrap();
+
+        let error = FileJournal::open_impl(
+            &path,
+            "w",
+            MAX_JOURNAL_BYTES,
+            JournalAckMode::Sync,
+            None,
+            JOURNAL_VERSION,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("unsupported world journal version 2"),
+            "the header refusal must win over entry decoding: {error:#}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
     // #8239: a batch containing an entry that needs a header version bump
     // falls back to the per-entry path, whose bump semantics are unchanged.
     #[test]
@@ -3831,6 +4080,89 @@ mod tests {
         assert_eq!(replayed.len(), trimmed.len() + 1, "writes resumed");
     }
 
+    #[test]
+    fn journal_reopen_ignores_unfinished_compaction_then_replaces_it() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let sibling = path.with_extension("jsonl.tmp");
+        let (mut journal, entries) = FileJournal::open(&path, "w").unwrap();
+        let old = JournalEntry::CapsGranted {
+            granted: vec!["old-durable-entry".to_owned()],
+        };
+        journal.append(&old).unwrap();
+        let durable = std::fs::read(&path).unwrap();
+        drop(journal);
+
+        // Model a crash before rename without killing a process: the temporary
+        // file has a valid header followed by a large incomplete entry.
+        let mut abandoned = journal_line(&entries[0]);
+        abandoned.extend_from_slice(b"{\"granted\":\"unfinished");
+        abandoned.extend(std::iter::repeat_n(b'x', 4096));
+        std::fs::write(&sibling, abandoned).unwrap();
+
+        let (mut journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), durable);
+        assert_eq!(std::fs::read(&path).unwrap(), durable);
+
+        let compacted = [
+            replayed[0].clone(),
+            JournalEntry::CapsGranted {
+                granted: vec!["compacted-checkpoint".to_owned()],
+            },
+        ];
+        journal.compact(&compacted).unwrap();
+        assert!(!sibling.exists());
+        let tail = JournalEntry::CapsGranted {
+            granted: vec!["after-reopen".to_owned()],
+        };
+        journal.append(&tail).unwrap();
+        drop(journal);
+
+        let expected = compacted.iter().chain(std::iter::once(&tail))
+            .flat_map(journal_line).collect::<Vec<_>>();
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+        let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn journal_failed_compaction_before_replace_keeps_live_log_appendable() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let sibling = path.with_extension("jsonl.tmp");
+        let (mut journal, mut entries) = FileJournal::open(&path, "w").unwrap();
+        let before = JournalEntry::CapsGranted {
+            granted: vec!["before-failure".to_owned()],
+        };
+        journal.append(&before).unwrap();
+        entries.push(before);
+        let prior_bytes = std::fs::read(&path).unwrap();
+
+        // A directory at the replacement path makes temporary-file creation
+        // fail on ordinary local filesystems, including when tests run as root.
+        std::fs::create_dir(&sibling).unwrap();
+        let error = journal.compact(&entries).unwrap_err();
+        assert!(error.to_string().starts_with("create "));
+        assert!(sibling.is_dir());
+        assert_eq!(std::fs::read(&path).unwrap(), prior_bytes);
+
+        let after = JournalEntry::CapsGranted {
+            granted: vec!["after-failure".to_owned()],
+        };
+        journal.append(&after).unwrap();
+        entries.push(after);
+        let expected = entries.iter().flat_map(journal_line).collect::<Vec<_>>();
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+
+        std::fs::remove_dir(&sibling).unwrap();
+        journal.compact(&entries).unwrap();
+        assert!(!sibling.exists());
+        drop(journal);
+        let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), expected);
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+    }
+
     // The production cap leaves ordinary appends untouched, and a capped
     // journal does not disturb a healthy neighbour (the DoS probe shape).
     #[test]
@@ -4023,7 +4355,8 @@ mod tests {
             second_updates.recv().await.unwrap(),
         ] {
             match update {
-                crate::world::ReplicationUpdate::Reset(snapshot) => {
+                crate::world::ReplicationUpdate::Reset(source) => {
+                    let snapshot = source.read().unwrap();
                     assert_eq!(
                         snapshot.header_version,
                         crate::world::JOURNAL_VERSION_APPEND_STAMP
@@ -6777,7 +7110,7 @@ for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}
         assert!(matches!(
             entries[0],
             JournalEntry::Created {
-                version: JOURNAL_VERSION_EXECUTION_PROFILE,
+                version: crate::world::JOURNAL_VERSION_EXECUTION_PROFILE,
                 ..
             }
         ));
@@ -6829,7 +7162,7 @@ for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}
         assert!(matches!(
             committed[0],
             JournalEntry::Created {
-                version: JOURNAL_VERSION_EXECUTION_PROFILE,
+                version: crate::world::JOURNAL_VERSION_EXECUTION_PROFILE,
                 ..
             }
         ));
@@ -7005,6 +7338,65 @@ for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}
         let me = view.accounts.iter().find(|a| a.name == "Ann").unwrap();
         assert_eq!(me.outgoing, Some(vec![bo]));
         assert_eq!(view.deliveries.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn live_journal_lock_refuses_a_tombstone_until_the_writer_drains() {
+        // Oracle: deletion cannot pass a live journal writer; after the
+        // writer drains, the same durable fence can be recorded.
+        let dir = TempDir::new().unwrap();
+        let (svc, _) = open_world(
+            dir.path(),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            service(None),
+        )
+        .await
+        .unwrap();
+        assert!(record_world_tombstone(dir.path(), "w", None, 1_700_000_100).is_err());
+        assert!(read_world_tombstone(dir.path()).unwrap().is_none());
+        svc.world().shutdown().await.unwrap();
+        assert!(record_world_tombstone(dir.path(), "w", None, 1_700_000_100).is_ok());
+    }
+
+    #[tokio::test]
+    async fn durable_tombstone_is_idempotent_and_blocks_reopen() {
+        let dir = TempDir::new().unwrap();
+        let (svc, _) = open_world(
+            dir.path(),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            service(None),
+        )
+        .await
+        .unwrap();
+        svc.world().shutdown().await.unwrap();
+
+        let first = record_world_tombstone(dir.path(), "w", None, 1_700_000_100).unwrap();
+        let repeated = record_world_tombstone(dir.path(), "w", None, 1_700_000_100).unwrap();
+        assert_eq!(first, repeated, "repeating the tombstone is idempotent");
+        assert!(first.journal_entries > 0);
+        assert!(!first.journal_digest.is_empty());
+
+        let reopened = open_world(
+            dir.path(),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            service(None),
+        )
+        .await;
+        let error = match reopened {
+            Ok((service, _)) => {
+                service.world().shutdown().await.unwrap();
+                panic!("tombstoned world reopened")
+            }
+            Err(error) => format!("{error:#}"),
+        };
+        assert!(error.contains("tombstoned"), "{error}");
+        assert_eq!(read_world_tombstone(dir.path()).unwrap(), Some(first));
     }
 }
 
