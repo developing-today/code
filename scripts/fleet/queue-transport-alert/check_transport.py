@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shlex
 import socket
@@ -130,8 +131,40 @@ def load_state(path: Path) -> dict:
         # passes; it can never suppress one.
         return dict(EMPTY_STATE)
     state = dict(EMPTY_STATE)
-    if isinstance(raw, dict):
-        state.update({k: raw[k] for k in EMPTY_STATE if k in raw})
+    if not isinstance(raw, dict):
+        return state
+    # Validate merged fields by type/range (#23852): shape-corrupt
+    # state must degrade to the empty default per field, exactly
+    # like unparseable JSON above. An unvalidated negative
+    # consecutive_failures would make the alert threshold
+    # unreachable; a string count or a non-bool alerted crashes
+    # step()/recovery instead of alerting.
+    failures = raw.get("consecutive_failures")
+    if isinstance(failures, int) and not isinstance(failures, bool) and failures >= 0:
+        state["consecutive_failures"] = failures
+    for key in ("window_start", "last_ok", "last_probe"):
+        value = raw.get(key)
+        if isinstance(value, str):
+            try:
+                parse_ts(value)
+            except ValueError:
+                continue
+            state[key] = value
+    if isinstance(raw.get("last_failure_detail"), str):
+        state["last_failure_detail"] = raw["last_failure_detail"]
+    for key in ("alerted", "incident_filed_by_probe"):
+        if isinstance(raw.get(key), bool):
+            state[key] = raw[key]
+    incident = raw.get("incident")
+    if isinstance(incident, int) and not isinstance(incident, bool) and incident > 0:
+        state["incident"] = incident
+    if state["alerted"] and state["window_start"] is None:
+        # An alerted window with no start cannot announce recovery;
+        # reset it so the next failing window alerts afresh rather
+        # than crashing or staying suppressed.
+        state["alerted"] = False
+        state["incident"] = None
+        state["incident_filed_by_probe"] = False
     return state
 
 
@@ -151,6 +184,8 @@ def clip(text: str) -> str:
 
 
 def probe_command(cmd: list[str], timeout: float) -> tuple[bool, str]:
+    if not cmd:
+        return False, "probe command is empty"
     try:
         proc = subprocess.run(
             cmd,
@@ -357,13 +392,52 @@ def main(argv: list[str] | None = None, github=None) -> int:
     args = ap.parse_args(argv)
     if args.threshold < 1:
         ap.error("--threshold must be at least 1")
+    # Argument contract (#3352/#23852): nan/inf timeouts crash or
+    # hang the probe; empty explicit values must not silently
+    # select the default probe/clock/repo.
+    if not math.isfinite(args.probe_timeout) or args.probe_timeout <= 0:
+        ap.error("--probe-timeout must be a finite number > 0")
+    if str(args.state) in ("", "."):
+        ap.error("--state must name a state file")
+    owner, sep, name = args.repo.partition("/")
+    if (
+        not sep
+        or not owner
+        or not name
+        or "/" in name
+        or any(ch.isspace() for ch in args.repo)
+    ):
+        ap.error(f"--repo must be owner/name, got {args.repo!r}")
+    if args.tcp is not None:
+        host, colon, port = args.tcp.rpartition(":")
+        if (
+            not colon
+            or not host
+            or any(ch.isspace() for ch in args.tcp)
+            or not port.isdigit()
+            or not 1 <= int(port) <= 65535
+        ):
+            ap.error(f"--tcp must be HOST:PORT, got {args.tcp!r}")
+    if args.probe_result is None and args.tcp is None:
+        try:
+            probe_cmd = shlex.split(args.probe_cmd)
+        except ValueError as err:
+            ap.error(f"--probe-cmd is not parseable: {err}")
+        if not probe_cmd:
+            ap.error("--probe-cmd must not be empty")
 
     gh_ops = github or {
         "find": find_open_incident,
         "file": file_incident,
         "comment": comment,
     }
-    now = parse_ts(args.now) if args.now else now_utc()
+    if args.now is not None:
+        try:
+            now = parse_ts(args.now)
+        except ValueError:
+            ap.error(f"--now must be ISO8601, got {args.now!r}")
+    else:
+        now = now_utc()
 
     if args.probe_result is not None:
         try:
@@ -371,11 +445,11 @@ def main(argv: list[str] | None = None, github=None) -> int:
         except ValueError as err:
             ap.error(str(err))
         probe_desc = f"fixed result {args.probe_result}"
-    elif args.tcp:
+    elif args.tcp is not None:
         ok, detail = probe_tcp(args.tcp, args.probe_timeout)
         probe_desc = f"TCP connect to {args.tcp}"
     else:
-        cmd = shlex.split(args.probe_cmd)
+        cmd = probe_cmd
         ok, detail = probe_command(cmd, args.probe_timeout)
         probe_desc = f"`{shlex.join(cmd)}`"
 
@@ -439,7 +513,7 @@ def main(argv: list[str] | None = None, github=None) -> int:
         if message:
             print(message)
     else:
-        print(json.dumps(report, indent=2, sort_keys=True))
+        print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
     return 1 if apply_errors else 0
 
 
