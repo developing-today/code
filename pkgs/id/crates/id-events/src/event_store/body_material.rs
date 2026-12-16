@@ -2,6 +2,7 @@
 //! event payload bodies, which are keyed by event ID.
 
 use id_core::id_shape::ContentId;
+use id_store::event_rows::{RowRead, RowWrite};
 
 use super::{EventStore, EventStoreStorage, StoreError};
 
@@ -14,6 +15,27 @@ fn key(commitment: &ContentId) -> [u8; 33] {
     key[0] = commitment.profile().tag();
     key[1..].copy_from_slice(commitment.digest());
     key
+}
+
+/// Insert talk material into the caller's event-store transaction. Returns
+/// whether a new row was written; conflicting bytes fail the entire caller
+/// transaction.
+pub(super) fn put_rows(
+    rows: &mut dyn RowWrite,
+    commitment: &ContentId,
+    material: &[u8],
+) -> Result<bool, StoreError> {
+    let key = key(commitment);
+    match rows.get(TABLE, &key)? {
+        Some(existing) if existing == material => Ok(false),
+        Some(_) => Err(StoreError::Corrupt(
+            "different talk body material already exists for this commitment".to_owned(),
+        )),
+        None => {
+            rows.put(TABLE, &key, material)?;
+            Ok(true)
+        }
+    }
 }
 
 impl<B: EventStoreStorage> EventStore<B> {
@@ -32,17 +54,8 @@ impl<B: EventStoreStorage> EventStore<B> {
         commitment: &ContentId,
         material: &[u8],
     ) -> Result<(), StoreError> {
-        let key = key(commitment);
-        self.db.with_write(|rows| match rows.get(TABLE, &key)? {
-            Some(existing) if existing == material => Ok(((), false)),
-            Some(_) => Err(StoreError::Corrupt(
-                "different talk body material already exists for this commitment".to_owned(),
-            )),
-            None => {
-                rows.put(TABLE, &key, material)?;
-                Ok(((), true))
-            }
-        })
+        self.db
+            .with_write(|rows| Ok(((), put_rows(rows, commitment, material)?)))
     }
 
     /// Read opaque talk body material by its content commitment, or `None`

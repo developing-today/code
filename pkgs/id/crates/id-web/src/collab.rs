@@ -4644,6 +4644,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_v2_changelog_snapshot_excludes_summary_material_from_chain_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".note-checkpoints.json");
+        let note = Hash::from_bytes([42u8; 32]);
+        let key = note_session_key(&note);
+        let server = ed25519_dalek::SigningKey::from_bytes(&[5u8; 32]);
+        let author: AuthorKey = server.verifying_key().to_bytes();
+        let sign = |draft: EntryDraft| {
+            SignedEntry::sign(draft.with_summary("private session summary"), &server)
+        };
+
+        let live = CollabState::new().with_note_snapshot_path(path);
+        live.get_or_create_for_note(&note, "", None, Some("n.md"))
+            .await;
+        live.publish_note_checkpoint_text(&key, author, "checkpoint")
+            .await
+            .unwrap();
+        live.end_note_session(&key, 10, sign)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let snapshot = live.note_snapshot().await.unwrap();
+        let stored_record = &snapshot.changelogs[0].entries[0];
+        assert!(
+            !stored_record
+                .windows(b"private session summary".len())
+                .any(|window| window == b"private session summary"),
+            "immutable changelog snapshot bytes must not contain summary plaintext"
+        );
+        let decoded = ChangelogEntry::from_canonical_bytes(stored_record).unwrap();
+        assert_eq!(decoded.signed().summary(), None);
+        assert_eq!(decoded.signed().summary_material().unwrap(), None);
+        assert!(verify_chain(note.as_bytes(), None, &[decoded]).is_ok());
+    }
+
+    #[tokio::test]
     async fn test_a_note_changelog_survives_a_restart_and_keeps_chaining() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".note-checkpoints.json");
