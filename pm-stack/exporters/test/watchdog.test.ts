@@ -20,7 +20,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runTick, type WatchdogEffects, type RungOutcome } from "../src/watchdog.ts";
+import { main, runTick, type WatchdogEffects, type RungOutcome } from "../src/watchdog.ts";
 import { loadAdapters, parseAdapter } from "../src/adapters.ts";
 import type { EscalationEffectors } from "../src/watchdog-escalation.ts";
 
@@ -284,5 +284,97 @@ describe("adapter loader", () => {
     expect(adapters.map((a) => a.name)).toEqual(["good"]);
     expect(errors.some((e) => e.includes("bad.json"))).toBe(true);
     await rm(dir, { recursive: true, force: true });
+  });
+});
+
+describe("quota watchdog HOME defaults (#8220)", () => {
+  test("unset and empty HOME fail with a named default-path error before effects run", async () => {
+    await expect(main([], {})).rejects.toThrow(
+      "HOME is unset, so a default watchdog path cannot be derived; set HOME or set QUOTA_WATCHDOG_ADAPTERS_DIR",
+    );
+    await expect(main([], { HOME: "" })).rejects.toThrow(
+      "HOME is empty, so a default watchdog path cannot be derived; set HOME or set QUOTA_WATCHDOG_ADAPTERS_DIR",
+    );
+  });
+
+  test("set HOME keeps the existing adapter, state, and history defaults", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "watchdog-home-defaults-"));
+    try {
+      const home = join(dir, "home");
+      const adaptersDir = join(home, ".config", "quota-watchdog", "adapters");
+      const stateDir = join(home, ".local", "state", "pm-aggregator");
+      await mkdir(adaptersDir, { recursive: true });
+      await mkdir(stateDir, { recursive: true });
+      const heartbeatFile = join(stateDir, "quota-gatherer-heartbeat.json");
+      await writeFile(
+        heartbeatFile,
+        JSON.stringify({ tickAt: new Date().toISOString(), perProvider: { fixture: { state: "ok" } } }),
+      );
+      await writeFile(
+        join(adaptersDir, "fixture.json"),
+        JSON.stringify({ name: "fixture", heartbeatKey: "fixture", issueRepo: "developing-today/code" }),
+      );
+
+      expect(await main([], { HOME: home })).toBe(0);
+      const stateFile = join(home, ".local", "state", "pm-aggregator", "quota-watchdog-state.json");
+      const historyFile = join(home, ".local", "state", "pm-aggregator", "quota-watchdog-history.jsonl");
+      expect(JSON.parse(await readFile(stateFile, "utf8")).sources.fixture.consecutiveFailures).toBe(0);
+      expect((await readFile(historyFile, "utf8")).trim().split("\n")).toHaveLength(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("CLI path overrides and the adapter-directory environment override work without HOME", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "watchdog-home-overrides-"));
+    try {
+      const fixtureDir = join(dir, "fixture");
+      const cliAdaptersDir = join(dir, "cli-adapters");
+      const envAdaptersDir = join(dir, "env-adapters");
+      await mkdir(fixtureDir, { recursive: true });
+      await mkdir(cliAdaptersDir, { recursive: true });
+      await mkdir(envAdaptersDir, { recursive: true });
+      const latestPath = join(fixtureDir, "latest.json");
+      await writeFile(
+        latestPath,
+        JSON.stringify({ service: "fixture", status: "ok", measuredAt: new Date().toISOString() }),
+      );
+      const adapter = JSON.stringify({ name: "fixture", latestPath, issueRepo: "developing-today/code" });
+      await writeFile(join(cliAdaptersDir, "fixture.json"), adapter);
+      await writeFile(join(envAdaptersDir, "fixture.json"), adapter);
+
+      const cliState = join(dir, "cli-state.json");
+      const cliHistory = join(dir, "cli-history.jsonl");
+      expect(
+        await main(
+          [
+            "--adapters-dir",
+            cliAdaptersDir,
+            "--state-file",
+            cliState,
+            "--history-file",
+            cliHistory,
+            "--heartbeat-file",
+            join(dir, "cli-heartbeat.json"),
+          ],
+          {},
+        ),
+      ).toBe(0);
+      expect(JSON.parse(await readFile(cliState, "utf8")).sources.fixture).toBeDefined();
+      expect((await readFile(cliHistory, "utf8")).trim().split("\n")).toHaveLength(1);
+
+      const envState = join(dir, "env-state.json");
+      const envHistory = join(dir, "env-history.jsonl");
+      expect(
+        await main(
+          ["--state-file", envState, "--history-file", envHistory, "--heartbeat-file", join(dir, "env-heartbeat.json")],
+          { QUOTA_WATCHDOG_ADAPTERS_DIR: envAdaptersDir },
+        ),
+      ).toBe(0);
+      expect(JSON.parse(await readFile(envState, "utf8")).sources.fixture).toBeDefined();
+      expect((await readFile(envHistory, "utf8")).trim().split("\n")).toHaveLength(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
