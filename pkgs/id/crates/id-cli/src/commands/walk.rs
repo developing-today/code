@@ -49,7 +49,7 @@ use id_core::hash_profile::ProfileDispatch;
 use id_core::id_uri_parse::{IdUriV1, UriTarget};
 use id_core::signed_envelope::{Envelope as RecordEnvelope, LogicalGraphId};
 use id_sync::federation::exchange_net::EXCHANGE_ALPN;
-use id_sync::federation::record_store::{DiskReplica, FsBlobs, ServingNode};
+use id_sync::federation::record_store::{DiskReplica, FsBlobs, RecordStoreError, ServingNode};
 use id_sync::federation::slices::b07_conflict_report::{
     ConflictStore, IngestOutcome, ReportId, ReportStatus, RetentionPolicy, VersionHeader,
     conflict_key,
@@ -581,7 +581,7 @@ pub struct WalkServer {
     endpoint: Endpoint,
     router: Router,
     serving: ServingNode<FsBlobs>,
-    persist: tokio::task::JoinHandle<anyhow::Result<()>>,
+    persist: tokio::task::JoinHandle<Result<(), RecordStoreError>>,
 }
 
 /// Start serving the node in `dir`.
@@ -600,7 +600,7 @@ pub async fn start_server(dir: &Path) -> anyhow::Result<WalkServer> {
         Ok(serving) => serving.with_context(|| format!("opening walk node {}", dir.display()))?,
         Err(_) => return Err(open_timed_out(dir)),
     };
-    let (protocol, mut admissions) = serving.protocol();
+    let (protocol, writer) = serving.clone().durable_protocol();
     let endpoint = match endpoint(dir).await {
         Ok(endpoint) => endpoint,
         Err(error) => {
@@ -612,13 +612,7 @@ pub async fn start_server(dir: &Path) -> anyhow::Result<WalkServer> {
         .accept(EXCHANGE_ALPN, protocol)
         .spawn();
     let peer = peer_token(&endpoint);
-    let persist_serving = serving.clone();
-    let persist = tokio::spawn(async move {
-        while let Some(session) = admissions.recv().await {
-            persist_serving.persist_session(&session).await?;
-        }
-        Ok(())
-    });
+    let persist = tokio::spawn(writer);
     Ok(WalkServer {
         peer,
         endpoint,
@@ -637,27 +631,36 @@ impl WalkServer {
     /// On a persist failure during the node's life, or a store
     /// shutdown failure.
     pub async fn shutdown(self) -> anyhow::Result<()> {
-        let Self {
-            endpoint,
-            router,
-            serving,
-            persist,
-            ..
-        } = self;
-        router
-            .shutdown()
-            .await
-            .map_err(|error| anyhow::anyhow!("router shutdown failed: {error}"))?;
-        endpoint.close().await;
-        // The router held the protocol, and the protocol held the
-        // admissions sender: with both gone the channel is closed
-        // and the persist loop ends once it has drained.
-        let persisted = persist
-            .await
-            .context("the persist loop panicked")?
-            .context("persisting a session's admissions failed");
-        serving.shutdown().await?;
+        self.serve_until(std::future::ready(Ok(()))).await
+    }
+
+    /// A failed writer must wake the command even without Ctrl-C.
+    /// Finish all cleanup before propagating the first failure.
+    async fn serve_until(
+        mut self,
+        stop: impl Future<Output = anyhow::Result<()>>,
+    ) -> anyhow::Result<()> {
+        let mut completed = None;
+        let stopped = tokio::select! {
+            result = stop => result,
+            result = &mut self.persist => {
+                completed = Some(result);
+                Err(anyhow::anyhow!("session writer stopped unexpectedly"))
+            }
+        };
+        let routed = self.router.shutdown().await;
+        self.endpoint.close().await;
+        let persisted = match completed {
+            Some(result) => result,
+            None => self.persist.await,
+        };
+        let closed = self.serving.shutdown().await;
         persisted
+            .context("the persist loop panicked")?
+            .context("persisting a session's admissions failed")?;
+        closed?;
+        routed.map_err(|error| anyhow::anyhow!("router shutdown failed: {error}"))?;
+        stopped
     }
 }
 
@@ -728,10 +731,9 @@ pub async fn cmd_walk(command: WalkCommand) -> anyhow::Result<()> {
                 config.name,
                 dir.display()
             );
-            tokio::signal::ctrl_c()
+            server
+                .serve_until(async { tokio::signal::ctrl_c().await.context("waiting for Ctrl-C") })
                 .await
-                .context("waiting for Ctrl-C")?;
-            server.shutdown().await
         }
         WalkCommand::Sync { dir, peer } => {
             let exchange = sync_node(&dir, &peer, now_wall()).await?;
@@ -783,6 +785,51 @@ fn print_transfer(label: &str, transfer: &id_sync::federation::slices::b09_anti_
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn failed_index_commit_stops_the_server_and_retry_survives_restart() {
+        // Oracle: the peer cannot report success on a failed index write.
+        // After reopening the last commit it must resend exactly the lost
+        // event, then converge with the restarted responder.
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        init_node(&a, "a").await.unwrap();
+        init_node(&b, "b").await.unwrap();
+        let written = write_record(&a, "alice", "first", &[], 10_000)
+            .await
+            .unwrap();
+        let server = start_server(&b).await.unwrap();
+        let peer = server.peer.clone();
+        std::fs::create_dir(b.join("index.tmp")).unwrap();
+        let serving = tokio::spawn(server.serve_until(std::future::pending()));
+        assert!(sync_node(&a, &peer, 10_001).await.is_err());
+        let error = tokio::time::timeout(std::time::Duration::from_secs(15), serving)
+            .await
+            .expect("writer failure must wake serve without Ctrl-C")
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("persisting a session"),
+            "{error:#}"
+        );
+        std::fs::remove_dir(b.join("index.tmp")).unwrap();
+        assert!(node_reports(&b).await.unwrap().heads.is_empty());
+
+        let server = start_server(&b).await.unwrap();
+        let retry = sync_node(&a, &server.peer, 10_002).await.unwrap();
+        assert_eq!(retry.forward.offer.send, vec![written.event]);
+        server.shutdown().await.unwrap();
+        assert_eq!(node_reports(&b).await.unwrap().heads, vec![written.event]);
+        let server = start_server(&b).await.unwrap();
+        assert!(
+            sync_node(&a, &server.peer, 10_003)
+                .await
+                .unwrap()
+                .is_quiet()
+        );
+        server.shutdown().await.unwrap();
+    }
 
     #[test]
     fn endpoint_key_torn_file_names_file_and_recovery_step() {

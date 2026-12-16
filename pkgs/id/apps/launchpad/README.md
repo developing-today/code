@@ -1,0 +1,66 @@
+# ID Launchpad
+
+A pure Roc catalog selector for ID Explorer at `/try/store/`. The World, HTML,
+browser WebAssembly and terminal adapters all run the same selection logic.
+The HTML and World adapters expose a semantic document with Previous, Next
+and Launch actions. The terminal adapter prints plain text.
+
+## Host contract
+
+Supply the visible catalog in display order. Send one event per line or per
+`WebWasmApp.update(1, event)`. Use literal tabs between fields. Replace tabs
+and newlines in display titles with spaces. An event can be up to 4096 bytes.
+
+| Event | Effect |
+| --- | --- |
+| `clear` | Forget the catalog and any pending selection. |
+| `add<TAB>id<TAB>title` | Append a unique listing. The first row starts selected. |
+| `select<TAB>id` | Move to a visible listing by its opaque identifier. |
+| `prev` or `k`, `next` or `j` | Wrap around the visible list. |
+| `launch` | Request the selected listing on this event. |
+
+Read `snapshot()` for the selected ID or an empty string when no rows exist.
+Restoring the ID before replaying the catalog reselects it when it arrives.
+Read `records().launch` once after a launch event. The next event clears it.
+Hosts must resolve the ID against their current authorized catalog and check
+platform compatibility before opening it. The Roc app has no network, file or
+process permissions. Standalone stdio prints the request for a host to handle.
+
+## Verification
+
+Run on Fleet in the ID build environment from this directory.
+
+```sh
+roc test core/main.roc
+roc test html/main.roc
+bash web/build.sh
+node web/test.mjs
+bash program/build.sh
+bash stdio/build.sh
+printf 'add\tpersonal-1\tSketch\nadd\tgroup-7\tSketch\nnext\nlaunch\n' | stdio/launchpad-stdio
+```
+
+The final line should request `group-7`. The WebAssembly test also checks
+wraparound, name collisions, duplicate IDs, empty selection and restoration.
+
+## Browse your hosted catalog in a terminal
+
+Save the JSON response from `/try/store/api` while signed in as `catalog.json`.
+Keep it private because it includes your account and group memberships.
+After building stdio, feed the listings to the same Roc selector. Type
+`next`, `prev` and `launch` on separate lines, then use Ctrl-D to finish.
+
+```sh
+{
+  node --input-type=module <<'JS'
+import { readFileSync } from "node:fs";
+const { listings } = JSON.parse(readFileSync("catalog.json", "utf8"));
+for (const { id, title, namespace } of listings) {
+  if (!/^[!-~]+$/.test(id)) continue;
+  const label = (namespace + " / " + title).replace(/[\r\n\t]/g, " ");
+  console.log(["add", id, label].join("\t"));
+}
+JS
+  cat
+} | stdio/launchpad-stdio
+```

@@ -38,7 +38,7 @@ available to a world.
 
 The machine-readable contract is
 [`contract/shell-contract.v1.json`](../../contract/shell-contract.v1.json),
-currently version 1, revision 22. Provider frames are ephemeral session
+with its [current revision documented in the shell overview](../concepts/shells.md). Provider frames are ephemeral session
 messages, not journaled events:
 
 1. After joining, the shell may send `provider_offer` with
