@@ -672,8 +672,10 @@ area = "economy"
 kind = "half-design"
 size = "XL"
 tier = 2
-status = "open-issue"
-sources = ["pkgs/id/book/research/tokens.md"]
+# #22100 slice 1 added id-caps fuel_budget: the pure quote/reserve/settle ledger with narrowing child grants,
+# idempotent invocation IDs and reserved-versus-actual receipts. Signing, persistence and the sandbox wiring remain.
+status = "partially-landed"
+sources = ["pkgs/id/book/research/tokens.md", "pkgs/id/crates/id-caps/src/fuel_budget.rs"]
 depends_on = "GuestBurnBudget, grant authority"
 unblocks = "paid execution, per-call resource receipts; IDEA-0639"
 issues = [22100]
@@ -2847,7 +2849,8 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "open-issue"
+# F12.13 (#806) delivered the signed stream, read-only replicas, oversized-checkpoint frames and JournalAckMode; #22268 closed.
+status = "landed"
 sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-11-01_design_id806.md"]
 depends_on = "journal format, region-seam handoff; World journals; receipt contract"
 unblocks = "hosted worlds, spill/read replicas, world mirror at scale; Read scale; hosted read paths"
@@ -3818,7 +3821,8 @@ area = "worlds-and-runtime"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "open-issue"
+# #1355 delivered bounded fixed-rate recurrence and reciprocal-consent cross-world delivery in id-worlds; #22328 closed.
+status = "landed"
 sources = ["doc/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules.md", "pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "Scheduled events; cross-world access; scheduled events v1, world runtime"
 unblocks = "Automation inside worlds; always-on worlds, agent wake schedules"
