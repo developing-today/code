@@ -133,7 +133,7 @@ fn reauthorization_denial_prevents_commit_side_effects() {
     let c = ctx("alice");
     let ev_env = signed_event(61, 0, None);
     let env = carrier("alice", &alice, &ev_env);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let shared = SharedEventStore::new(store);
     let items = [BatchAdmissionItem::new(op("op-reauth-deny"), &env, &c)];
@@ -142,5 +142,5 @@ fn reauthorization_denial_prevents_commit_side_effects() {
     let err = res.unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
     assert_eq!(err.class(), "policy");
-    assert!(shared.read(|s| Ok(s.event_by_id(&ev_env.id))).unwrap().is_none());
+    assert!(shared.read(|s| Ok(s.event_by_id(&ev_env.id))).unwrap().expect("event_by_id lookup").is_none());
 }
