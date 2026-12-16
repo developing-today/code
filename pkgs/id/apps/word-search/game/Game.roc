@@ -407,3 +407,42 @@ expect {
     played = select_path(fixture, (List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).start, List.last((List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).cells) ?? 100)
     restore(snapshot(played)) == played
 }
+
+snapshot_with_found = |found, won| encode(RocJson.Object([
+    { key: "version", value: RocJson.Number("1") },
+    { key: "seed", value: RocJson.Number(fixture.seed.to_str()) },
+    { key: "requested_words", value: json_strings(fixture.requested_words) },
+    { key: "words", value: json_strings(fixture.words) },
+    { key: "found", value: found },
+    { key: "selected", value: json_numbers(fixture.selected) },
+    { key: "anchor", value: RocJson.Number(fixture.anchor.to_str()) },
+    { key: "history", value: json_strings(fixture.history) },
+    { key: "won", value: RocJson.Bool(won) },
+]))
+
+## Non-string found entries reject the corrupt snapshot instead of producing impossible counts.
+expect {
+    malformed = snapshot_with_found(RocJson.Array([
+        RocJson.String("CAT"), RocJson.String("DOG"), RocJson.Number("123"),
+    ]), Bool.False)
+    restored = restore(malformed)
+    restored.found == [] and !restored.won and List.len(restored.found) <= List.len(restored.words)
+}
+
+## Duplicate found targets reject the snapshot even when its raw length implies a win.
+expect {
+    duplicate = snapshot_with_found(RocJson.Array([
+        RocJson.String("CAT"), RocJson.String("CAT"),
+    ]), Bool.True)
+    restored = restore(duplicate)
+    restored.found == [] and !restored.won and List.len(restored.found) <= List.len(restored.words)
+}
+
+## Unknown found targets reject the snapshot rather than trusting the raw completion count.
+expect {
+    unknown = snapshot_with_found(RocJson.Array([
+        RocJson.String("CAT"), RocJson.String("NOT-A-TARGET"),
+    ]), Bool.True)
+    restored = restore(unknown)
+    restored.found == [] and !restored.won and List.len(restored.found) <= List.len(restored.words)
+}
