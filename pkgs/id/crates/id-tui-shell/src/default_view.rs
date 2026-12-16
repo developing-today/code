@@ -778,7 +778,7 @@ pub(crate) fn lines_text(lines: &[String]) -> Text<'_> {
 
 // The compact labels are ASCII, so their byte length equals terminal columns.
 fn narrow_navigation(cols: u16) -> String {
-    const LABELS: [&str; 5] = ["1:Graph", "2:Feed", "3:Find", "4:App", "5:Q"];
+    const LABELS: [&str; 5] = ["1:Graph", "2:Feed", "3:New", "4:App", "5:Q"];
     let width = usize::from(cols);
     let full = LABELS.join(" ");
     if full.len() <= width {
@@ -946,7 +946,7 @@ mod tests {
                 let screen = buffer_text(&term);
                 assert_eq!(
                     screen.lines().next().unwrap().trim_end(),
-                    "1:Graph 2:Feed 3:Find 4:App 5:Q"
+                    "1:Graph 2:Feed 3:New 4:App 5:Q"
                 );
             }
         }
