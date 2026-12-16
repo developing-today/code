@@ -2,8 +2,17 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 )
+
+func TestFinishedAskReturnsLocalToolValidationAsProtocolError(t *testing.T) {
+	out := Outcome{IsError: true, Text: "invalid tool arguments", Err: fmt.Errorf("%w: invalid tool arguments", ErrInvalidParams)}
+	got := finishedAsk(request{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: "tools/call"}, out, Peer{}, false)
+	if got.Error == nil || got.Error.Code != codeInvalidParams || got.Error.Message != out.Text {
+		t.Fatalf("response = %+v, want protocol -32602 for local validation", got)
+	}
+}
 
 // TestCancelledForKeepsIDTypesDistinct pins the provenance Codex
 // flagged on the ask-path cancellation routing: JSON-RPC treats a
