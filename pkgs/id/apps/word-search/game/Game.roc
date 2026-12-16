@@ -6,6 +6,7 @@ Placement : { word : Str, start : U64, direction : U64, cells : List(U64) }
 Model : {
     seed : U64,
     board : Str,
+    requested_words : List(Str),
     words : List(Str),
     placements : List(Placement),
     found : List(Str),
@@ -55,6 +56,7 @@ deal = |seed, requested| {
     {
         seed: seed,
         board: board,
+        requested_words: words,
         words: List.map(placed.placements, |p| p.word),
         placements: placed.placements,
         found: [],
@@ -70,7 +72,7 @@ update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(trim(raw), " "), |part| part != "")
     command = List.get(args, 0) ?? ""
     if command == "reset" {
-        init(model.seed)
+        deal(model.seed, model.requested_words)
     } else if command == "select" and List.len(args) == 3 {
         start = parse_index(List.get(args, 1) ?? "")
         finish = parse_index(List.get(args, 2) ?? "")
@@ -199,6 +201,7 @@ snapshot : Model -> Str
 snapshot = |model| encode(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+    { key: "requested_words", value: json_strings(model.requested_words) },
     { key: "words", value: json_strings(model.words) },
     { key: "found", value: json_strings(model.found) },
     { key: "selected", value: json_numbers(model.selected) },
@@ -211,21 +214,22 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         seed = number_field(doc, "seed")
+        requested_words = strings_field(doc, "requested_words")
         words = strings_field(doc, "words")
         found = strings_field(doc, "found")
         selected = numbers_field(doc, "selected")
         anchor = number_field(doc, "anchor")
         history = strings_field(doc, "history")
         won = bool_field(doc, "won")
-        base = deal(seed, words)
+        base = deal(seed, requested_words)
         unique_found = List.len(unique_strings(found)) == List.len(found)
         paths_valid = List.all(found, |w| List.contains(base.words, w))
         selection_valid = anchor_selection_valid(base, selected, anchor, found)
         complete = List.len(found) == List.len(base.words)
-        fields_valid = List.all(["version", "seed", "words", "found", "selected", "anchor", "history", "won"], |key| has_field(doc, key))
-        arrays_valid = List.all(["words", "found", "selected", "history"], |key| has_array_field(doc, key))
+        fields_valid = List.all(["version", "seed", "requested_words", "words", "found", "selected", "anchor", "history", "won"], |key| has_field(doc, key))
+        arrays_valid = List.all(["requested_words", "words", "found", "selected", "history"], |key| has_array_field(doc, key))
         numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed") and has_numeric_field(doc, "anchor")
-        valid = fields_valid and arrays_valid and numbers_valid and number_field(doc, "version") == 1 and words == base.words and unique_found and paths_valid and selection_valid and won == complete
+        valid = fields_valid and arrays_valid and numbers_valid and number_field(doc, "version") == 1 and requested_words == base.requested_words and words == base.words and unique_found and paths_valid and selection_valid and won == complete
         if !valid { init(0) } else {
             { ..base, found: found, selected: selected, anchor: anchor, history: history, won: complete }
         }
@@ -366,6 +370,12 @@ fixture : Model
 fixture = deal(7, ["CAT", "DOG"])
 expect deal(7, ["CAT", "DOG"]) == fixture
 expect deal(7, ["CAT", "DOG"]).board == deal(7, ["CAT", "DOG"]).board
+expect update(fixture, 0, "reset") == fixture
+expect restore(snapshot(update(fixture, 0, "reset"))) == fixture
+expect {
+    progressed = List.fold(fixture.placements, fixture, |m, p| select_path(m, p.start, List.last(p.cells) ?? 100))
+    update(progressed, 0, "reset") == fixture
+}
 expect List.len(fixture.words) == 2 and List.len(fixture.placements) == 2
 expect List.all(Str.to_utf8(fixture.board), |letter| List.contains(Str.to_utf8("CATDOG"), letter))
 expect List.all(fixture.placements, |p| List.len(p.cells) == List.len(Str.to_utf8(p.word)))
@@ -385,7 +395,7 @@ expect {
     second = update(restarted, 0, tap_end)
     first.anchor == target.start and restore(snapshot(first)) == first and rejected.anchor == 100 and second.found == [target.word]
 }
-expect deal(1, ["", "123", "TOO-LONG-WORD", "OK"]).words == ["OK"]
+expect deal(1, ["", "123", "TOO-LONG-WORD", "OK"]).words == ["OK"] and deal(1, ["", "123", "TOO-LONG-WORD", "OK"]).requested_words == ["OK"]
 expect deal(0, []).words == [] and deal(0, []).won
 expect {
     found = List.fold(fixture.placements, fixture, |m, p| select_path(m, p.start, List.last(p.cells) ?? 100))
