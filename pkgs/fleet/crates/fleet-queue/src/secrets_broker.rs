@@ -3465,6 +3465,8 @@ mod tests {
         let root_dir = tmp.join("roots");
         engine::create_root_set(
             &RootCreateRequest {
+                set_name: None,
+                base_domain: None,
                 organization: "Test Org A LLC".into(),
                 country: "US".into(),
                 algorithms: vec![AlgorithmId::P256],
@@ -3679,6 +3681,8 @@ mod tests {
         let root_dir = tmp.join("roots");
         engine::create_root_set(
             &RootCreateRequest {
+                set_name: None,
+                base_domain: None,
                 organization: "Test Org A LLC".into(),
                 country: "US".into(),
                 algorithms: vec![AlgorithmId::P256],
