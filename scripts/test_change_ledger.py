@@ -694,6 +694,24 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(report["impact"]["stale"], [])
         self.assertEqual(report["exit_code"], 0)
 
+    def test_placeholder_outcome_does_not_satisfy_impact_followup(self):
+        # Oracle: a placeholder is not a measured result and cannot satisfy the
+        # impact follow-up requirement.
+        write(
+            self.changes,
+            json.dumps(changes_doc([change(pr=13838, date="2026-11-18T00:00:00Z")])),
+        )
+        write(self.ledger, json.dumps(event("PR #13838", outcome="TBD")) + "\n")
+        report = self.run_check(require_impact=True, as_of="2026-11-23T00:00:00Z")
+        self.assertEqual(report["impact"]["stale"][0]["entry"], 1)
+        self.assertTrue(
+            any(
+                defect["kind"] == "missing_impact_followup"
+                for defect in report["defects"]
+            )
+        )
+        self.assertEqual(report["exit_code"], 1)
+
     def test_one_measured_multi_ref_event_covers_each_referenced_change(self):
         # Oracle: a measurement attached to one ledger event applies to every
         # config change that event explicitly references, including numeric 0.

@@ -139,6 +139,16 @@ def _parse_timestamp(value):
 
 
 IMPACT_REVIEW_HOURS = 24
+UNMEASURED_OUTCOME_PLACEHOLDERS = {
+    "n/a",
+    "na",
+    "none",
+    "not measured",
+    "not yet measured",
+    "pending",
+    "tbd",
+    "unknown",
+}
 
 
 def _as_of_timestamp(value):
@@ -154,7 +164,8 @@ def _as_of_timestamp(value):
 
 def _has_outcome(value):
     if isinstance(value, str):
-        return bool(value.strip())
+        normalized = value.strip().casefold().rstrip(".!?")
+        return bool(normalized) and normalized not in UNMEASURED_OUTCOME_PLACEHOLDERS
     if isinstance(value, (dict, list, tuple, set)):
         return bool(value)
     return value is not None
