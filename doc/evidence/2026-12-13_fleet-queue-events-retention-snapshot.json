@@ -1,0 +1,51 @@
+{
+  "checked_at": "2026-12-13T09:48:31.058186Z",
+  "common_created_at_comparable": 249520,
+  "common_created_at_mismatches": 1570,
+  "common_created_at_timezone_unknown": 572,
+  "common_ids": 250092,
+  "cutover_merged_at": "2026-11-26T13:29:38Z",
+  "d1_database_id": "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb",
+  "d1_only_by_created_at": {
+    "at_or_after_merge": 268411,
+    "before_route": 0,
+    "timezone_unknown": 0,
+    "transition_window": 0
+  },
+  "d1_only_by_retention_age": {
+    "older_than_nominal_retention": 0,
+    "timezone_unknown": 0,
+    "within_nominal_retention": 268411
+  },
+  "d1_only_ids": 268411,
+  "d1_pages": 52,
+  "d1_rows": 518503,
+  "d1_watermark_captured_at": "2026-12-13T09:46:36.862443Z",
+  "d1_watermark_rows": 518503,
+  "event_retention_default_days": 30,
+  "nominal_retention_cutoff_at": "2026-11-13T09:46:36.455662Z",
+  "read_only": true,
+  "retention_interpretation": "age eligibility only; does not prove a prune ran",
+  "route_started_at": "2026-11-26T13:23:00Z",
+  "selected_columns": ["id", "created_at"],
+  "snapshot_bound": "per-store count and max ID captured together before paging; fail on row-count drift",
+  "snapshot_started_at": "2026-12-13T09:46:36.455662Z",
+  "table": "events",
+  "turso_database": "fleet-queue",
+  "turso_only_by_created_at": {
+    "at_or_after_merge": 3612,
+    "before_route": 177530,
+    "timezone_unknown": 28,
+    "transition_window": 0
+  },
+  "turso_only_by_retention_age": {
+    "older_than_nominal_retention": 177530,
+    "timezone_unknown": 28,
+    "within_nominal_retention": 3612
+  },
+  "turso_only_ids": 181170,
+  "turso_pages": 44,
+  "turso_rows": 431262,
+  "turso_watermark_captured_at": "2026-12-13T09:46:40.933401Z",
+  "turso_watermark_rows": 431262
+}

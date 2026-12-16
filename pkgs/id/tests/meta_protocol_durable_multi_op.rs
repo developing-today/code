@@ -1,7 +1,13 @@
 //! 6-op durable restart mixed replay/new/rebind oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -71,8 +77,16 @@ fn gate_multi() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct ToggleOutbox {
@@ -81,7 +95,9 @@ struct ToggleOutbox {
     delivered: Arc<AtomicUsize>,
 }
 impl OutboxHook for ToggleOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail.load(Ordering::SeqCst) {
             Err("transient-err".to_string())
@@ -101,48 +117,82 @@ fn meta_durable_multi_op_survives_restart_with_mixed_replay_new_and_rebind() {
             carrier(
                 "alice",
                 &alice,
-                postcard::to_allocvec(&MetaRequest::Get { filename: format!("doc-{i}.md") }).unwrap(),
+                postcard::to_allocvec(&MetaRequest::Get {
+                    filename: format!("doc-{i}.md"),
+                })
+                .unwrap(),
             )
         })
         .collect();
     let commits = AtomicUsize::new(0);
 
     {
-        let admission = MetaProtocolAdmission::durable(dir.path(), gate_multi(), Arc::new(AllowReauth));
+        let admission =
+            MetaProtocolAdmission::durable(dir.path(), gate_multi(), Arc::new(AllowReauth));
         for (i, env) in envs.iter().take(4).enumerate() {
             let out = admission
-                .admit_request(OperationId::new(format!("mp-mop-{i}")).unwrap(), env, &ctx("alice"), |_| {
-                    commits.fetch_add(1, Ordering::SeqCst);
-                    Ok(())
-                })
+                .admit_request(
+                    OperationId::new(format!("mp-mop-{i}")).unwrap(),
+                    env,
+                    &ctx("alice"),
+                    |_| {
+                        commits.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    },
+                )
                 .unwrap();
-            assert!(matches!(out, MetaProtocolAdmissionOutcome::Committed { .. }));
+            assert!(matches!(
+                out,
+                MetaProtocolAdmissionOutcome::Committed { .. }
+            ));
         }
     }
     assert_eq!(commits.load(Ordering::SeqCst), 4);
 
     {
-        let restarted = MetaProtocolAdmission::durable(dir.path(), gate_multi(), Arc::new(AllowReauth));
+        let restarted =
+            MetaProtocolAdmission::durable(dir.path(), gate_multi(), Arc::new(AllowReauth));
         for (i, env) in envs.iter().take(4).enumerate() {
             let out = restarted
-                .admit_request(OperationId::new(format!("mp-mop-{i}")).unwrap(), env, &ctx("alice"), |_| {
-                    commits.fetch_add(1, Ordering::SeqCst);
-                    Ok(())
-                })
+                .admit_request(
+                    OperationId::new(format!("mp-mop-{i}")).unwrap(),
+                    env,
+                    &ctx("alice"),
+                    |_| {
+                        commits.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    },
+                )
                 .unwrap();
-            assert!(matches!(out, MetaProtocolAdmissionOutcome::AlreadyCommitted { .. }));
+            assert!(matches!(
+                out,
+                MetaProtocolAdmissionOutcome::AlreadyCommitted { .. }
+            ));
         }
         for (i, env) in envs.iter().enumerate().skip(4) {
             let out = restarted
-                .admit_request(OperationId::new(format!("mp-mop-{i}")).unwrap(), env, &ctx("alice"), |_| {
-                    commits.fetch_add(1, Ordering::SeqCst);
-                    Ok(())
-                })
+                .admit_request(
+                    OperationId::new(format!("mp-mop-{i}")).unwrap(),
+                    env,
+                    &ctx("alice"),
+                    |_| {
+                        commits.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    },
+                )
                 .unwrap();
-            assert!(matches!(out, MetaProtocolAdmissionOutcome::Committed { .. }));
+            assert!(matches!(
+                out,
+                MetaProtocolAdmissionOutcome::Committed { .. }
+            ));
         }
         let err = restarted
-            .admit_request(OperationId::new("mp-mop-0").unwrap(), &envs[5], &ctx("alice"), |_| Ok(()))
+            .admit_request(
+                OperationId::new("mp-mop-0").unwrap(),
+                &envs[5],
+                &ctx("alice"),
+                |_| Ok(()),
+            )
             .unwrap_err();
         assert_eq!(err.class(), "replay");
     }
