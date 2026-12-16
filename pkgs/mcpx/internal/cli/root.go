@@ -446,7 +446,20 @@ func (a *App) CmdDaemon(ctx context.Context, args []string) error {
 			logger.Printf("releasing the previous daemon: %v", err)
 		}
 	} else {
-		if err := srv.Listen(a.Settings().Int("daemon.port")); err != nil {
+		port := a.Settings().Int("daemon.port")
+		// File settings are shared across config-keyed daemons, but a TCP
+		// port cannot be. Background CLI daemons are reached by their Unix
+		// socket, so let the kernel choose their TCP port rather than
+		// competing with a managed daemon's configured listener (#22020).
+		// Resolve this after flag parsing: explicit environment/flag ports
+		// (including custom autostart.args) remain strict. Foreground and
+		// socket-activated daemons keep the configured managed port.
+		_, activatedPID := os.LookupEnv("LISTEN_PID")
+		_, activatedFDs := os.LookupEnv("LISTEN_FDS")
+		if v, ok := a.Settings().Value("daemon.port"); *detached && !activatedPID && !activatedFDs && ok && v.Origin.Layer == settings.LayerFile {
+			port = 0
+		}
+		if err := srv.Listen(port); err != nil {
 			return err
 		}
 		if err := sdnotify.Ready(); err != nil {
