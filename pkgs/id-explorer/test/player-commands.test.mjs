@@ -93,7 +93,7 @@ test("oracle: map and sketch examples produce guest events without rewriting IDs
 
 const padWith = (pressed = [], axes = [0, 0]) => ({
   buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i) })),
-  axes,
+  axes: axes.length === 2 ? [...axes,0,0] : axes,
 });
 
 test("oracle: gamepad D-pad and left stick produce the keyboard arrows' commands", () => {
@@ -109,6 +109,8 @@ test("oracle: gamepad D-pad and left stick produce the keyboard arrows' commands
       assert.deepEqual(gamepadCommands(id, padWith([], stick), { tick: 0 }),
         commands(id, key, { tick: 0 }), id + " stick " + key);
     }
+    assert.deepEqual(gamepadCommands("basalt-borough",padWith([button]),{worker:{depth:0,slot:0},width:2}),
+      commands("basalt-borough",key,{worker:{depth:0,slot:0},width:2}),"borough button " + button);
   }
   // Inside the deadzone the stick is silent, and a missing pad is silent.
   assert.deepEqual(gamepadTokens(padWith([], [0.49, -0.49])), []);
@@ -140,4 +142,47 @@ test("oracle: gamepad edges fire once per press, not per poll", () => {
   assert.deepEqual(released.pressed, []);
   const repressed = gamepadEdges(released.held, padWith([15, 0]));
   assert.deepEqual(repressed.pressed, ["enter", "arrowright"]);
+});
+
+test("oracle: CHIP-8 gamepad controls cover the full keyboard keypad and actions", () => {
+  const keys = [
+    [0,"1"],[1,"2"],[2,"3"],[3,"c"],[12,"4"],[13,"5"],[14,"6"],[15,"d"],
+  ];
+  for (const [button,key] of keys) {
+    assert.deepEqual(gamepadCommands("chip8",padWith([button])),commands("chip8",key),"button "+button);
+  }
+  for (const [axes,key] of [
+    [[0,-1,0,0],"7"],[[0,1,0,0],"8"],[[-1,0,0,0],"9"],[[1,0,0,0],"e"],
+    [[0,0,0,-1],"a"],[[0,0,0,1],"0"],[[0,0,-1,0],"b"],[[0,0,1,0],"f"],
+  ]) {
+    assert.deepEqual(gamepadCommands("chip8",padWith([],axes)),commands("chip8",key),"axes "+axes);
+  }
+  for (const [button,key] of [[4,"step"],[5,"frame"],[6,"sample"],[9,"reset"]]) {
+    assert.deepEqual(gamepadCommands("chip8",padWith([button])),commands("chip8",key),"button "+button);
+  }
+});
+
+test("oracle: game-specific gamepad controls cover clear, wait, borough actions, and Orbit waves", () => {
+  assert.deepEqual(gamepadCommands("cells",padWith([1])),commands("cells","c"));
+  assert.deepEqual(gamepadCommands("cloud-cobbler",padWith([3])),commands("cloud-cobbler","w"));
+  assert.deepEqual(gamepadCommands("orbit",padWith([3])),commands("orbit","n"));
+  for (const [button,key] of [[1,"light"],[3,"harvest"],[4,"stair-01"],[5,"stair-12"],[6,"descend"],[9,"retry"]]) {
+    assert.deepEqual(gamepadCommands("basalt-borough",padWith([button]),{worker:{depth:0,slot:0},width:2}),
+      commands("basalt-borough",key,{worker:{depth:0,slot:0},width:2}),"button "+button);
+  }
+  for (const [button,key] of [[0,"step"],[2," "],[14,"left"],[12,"up"],[13,"down"],[15,"right"]]) {
+    assert.deepEqual(gamepadCommands("basalt-borough",padWith([button]),{worker:{depth:0,slot:0},width:2}),
+      commands("basalt-borough",key,{worker:{depth:0,slot:0},width:2}),"borough button "+button);
+  }
+});
+
+test("oracle: Orbit direction plus fire is one gamepad edge and releases do not add a turn", () => {
+  const first = gamepadEdges(undefined,padWith([0,14]),"orbit");
+  assert.deepEqual(first.pressed,["left-fire"]);
+  assert.deepEqual(gamepadCommands("orbit",padWith([0,14])),commands("orbit","left-fire"));
+  const stillHeld = gamepadEdges(first.held,padWith([14]),"orbit");
+  assert.deepEqual(stillHeld.pressed,[]);
+  const right = gamepadEdges(stillHeld.held,padWith([2,15]),"orbit");
+  assert.deepEqual(right.pressed,["right-fire"]);
+  assert.deepEqual(gamepadCommands("orbit",padWith([2,15])),commands("orbit","right-fire"));
 });
