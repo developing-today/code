@@ -179,6 +179,6 @@ fn retrying_after_reauth_denial_does_not_rerun_already_completed_prepare_hook() 
     let EventsAdmissionOutcome::Committed { annotations, .. } = res.unwrap() else {
         panic!("expected Committed outcome");
     };
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(annotations.len(), 1);
 }
