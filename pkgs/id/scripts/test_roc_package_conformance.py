@@ -93,7 +93,7 @@ class Conformance(unittest.TestCase):
         data, _ = self.record()
         for value in (None, 0, True, "4"):
             data["packages"][0]["aggregate_tests"] = value
-            with self.assertRaisesRegex(ValueError, "positive test count"):
+            with self.assertRaisesRegex(ValueError, "positive aggregate test count"):
                 self.verify(data)
         data, _ = self.record()
         data["packages"][1]["status"] = "suite-passed"
