@@ -489,7 +489,7 @@ mod tests {
     #[test]
     fn test_local_post_event_contains_only_the_commitment_and_reads_from_sidecar() {
         let dir = tempfile::tempdir().unwrap();
-        let mut alice = node(dir.path(), key(711), None);
+        let mut alice = node(dir.path(), key(71), None);
         let object = alice.create_note("text/plain", b"the object").unwrap();
 
         let written = alice
