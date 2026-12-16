@@ -483,3 +483,115 @@ impl Drop for Listener {
         self.stop();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    fn read_request(reader: &mut BufReader<TcpStream>) -> serde_json::Value {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn write_reply(stream: &mut TcpStream, reply: serde_json::Value) {
+        writeln!(stream, "{}", reply).unwrap();
+        stream.flush().unwrap();
+    }
+
+    #[test]
+    fn tcp_link_recovers_after_peer_drop_and_reads_the_fresh_projection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (reconnected_tx, reconnected_rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut first, _) = loop {
+                match listener.accept() {
+                    Ok(peer) => break peer,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("initial accept failed: {error}"),
+                }
+            };
+            first
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut first_reader = BufReader::new(first.try_clone().unwrap());
+            assert_eq!(read_request(&mut first_reader)["op"], "hello");
+            write_reply(
+                &mut first,
+                serde_json::json!({"reply":"welcome","granted":[]}),
+            );
+            assert_eq!(read_request(&mut first_reader)["op"], "read_after");
+            write_reply(
+                &mut first,
+                serde_json::json!({"reply":"batches","batches":[]}),
+            );
+            assert_eq!(read_request(&mut first_reader)["op"], "pending_after");
+            write_reply(&mut first, serde_json::json!({"reply":"pending","pending":0}));
+            drop(first_reader);
+            drop(first);
+
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let second = loop {
+                match listener.accept() {
+                    Ok(peer) => break Some(peer),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break None,
+                }
+            };
+            let Some((mut second, _)) = second else {
+                return;
+            };
+            second
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut second_reader = BufReader::new(second.try_clone().unwrap());
+            assert_eq!(read_request(&mut second_reader)["op"], "hello");
+            write_reply(
+                &mut second,
+                serde_json::json!({"reply":"welcome","granted":[]}),
+            );
+            assert_eq!(read_request(&mut second_reader)["op"], "read_after");
+            reconnected_tx.send(()).unwrap();
+            write_reply(
+                &mut second,
+                serde_json::json!({
+                    "reply":"batches",
+                    "batches":[{"position":1,"deltas":[]}]
+                }),
+            );
+        });
+
+        let remote = connect_tcp(address).unwrap();
+        remote.hello(&crate::device_manifest(640, 480)).unwrap();
+        assert!(remote.read_after(None, 1).is_empty());
+        assert_eq!(remote.pending_after(None), 0);
+
+        // The peer closes after the healthy projection. The first failed
+        // read reports no data and records the stale link; later safe reads
+        // reconnect, re-handshake, and return the new journal projection.
+        assert!(remote.read_after(None, 1).is_empty());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let recovered = loop {
+            let batches = remote.read_after(None, 1);
+            if !batches.is_empty() {
+                break batches;
+            }
+            assert!(Instant::now() < deadline, "remote link did not recover");
+            thread::sleep(Duration::from_millis(10));
+        };
+        reconnected_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(recovered[0].position, 1);
+        assert!(remote.fault().is_none());
+        server.join().unwrap();
+    }
+}
