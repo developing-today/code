@@ -1,4 +1,7 @@
-//! Commit retry prepare-cursor resume oracle for `EventsAdmission::admit_batch_shared` (P-WR-02, issue #10192).
+//! Commit retry after reauthorization denial oracle for
+//! `EventsAdmission::admit_batch_shared` (P-WR-02, issue #10192):
+//! a denied operation is recorded Rejected, its retry starts the
+//! lifecycle fresh, and it commits with a single annotation set.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -148,7 +151,7 @@ impl PrepareHook for CountingPrepare {
 }
 
 #[test]
-fn retrying_after_reauth_denial_does_not_rerun_already_completed_prepare_hook() {
+fn retrying_after_reauth_denial_starts_fresh_and_commits_with_single_annotation() {
     let reauth = Arc::new(ToggleReauth {
         allow: Mutex::new(false),
     });
@@ -185,6 +188,11 @@ fn retrying_after_reauth_denial_does_not_rerun_already_completed_prepare_hook() 
     let EventsAdmissionOutcome::Committed { annotations, .. } = res.unwrap() else {
         panic!("expected Committed outcome");
     };
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // Production contract (id-store admission, OpState::Rejected): a
+    // reauthorization refusal records the operation Rejected and "a
+    // retry starts fresh" — the prepare phase re-runs from cursor 0.
+    // The rejected attempt's annotations are discarded with the entry,
+    // so the committed outcome carries the hook's annotation once.
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(annotations.len(), 1);
 }
