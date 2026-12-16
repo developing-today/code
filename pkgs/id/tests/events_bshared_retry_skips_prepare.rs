@@ -166,7 +166,7 @@ fn retrying_after_reauth_denial_does_not_rerun_already_completed_prepare_hook() 
     let admission = EventsAdmission::new(pipeline);
     let alice = key(11);
     let c = ctx("alice");
-    let ev_env = signed_event(61, 0, None);
+    let ev_env = signed_event(11, 0, None);
     let env = carrier("alice", &alice, &ev_env);
     let storage = MemStorage::default();
     let store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
