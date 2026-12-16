@@ -107,6 +107,28 @@ rejects the same rows the PostgreSQL suites assert. The
 `pm-store-migrate` workflow dispatches the runner: against a stand-in
 store as the CI proof, or against a named store from
 `pm-stack/platform/stores.json` once its token secret is configured.
+
+### Conditional PostgreSQL planner-statistics check
+
+Do not add extended statistics by default. For a representative, read-only
+query whose predicates use correlated columns, inspect
+`EXPLAIN (ANALYZE, BUFFERS)` after the schema change. A material divergence
+between estimated and actual rows at the affected filter/join node is the
+signal to investigate correlation; `EXPLAIN ANALYZE` executes the query, so
+never use a mutating statement for this check.
+
+When that signal is present, choose only the statistic kind the query shape
+needs: `dependencies` for supported equality/constant-`IN` functional
+dependencies, `mcv` for common multi-column value combinations, and
+`ndistinct` for misestimated multi-column group counts. Put the targeted
+`CREATE STATISTICS` in PostgreSQL-only migration DDL: the shared `.up.sql`
+files are translated to SQLite for Turso, and a PostgreSQL-only command must
+not be silently dropped or guessed by that translator. Immediately after
+applying the statistics object on PostgreSQL, run `ANALYZE schema.table` so
+PostgreSQL collects its data, then record the plan evidence and chosen
+columns/kind with the migration. See the [source note](../../doc/20261213T152710Z_research_postgres_extended_statistics/README.md)
+for PostgreSQL 19 documentation and applicability limits.
+
 `migrations/20261105_0001_action_event_store.up.sql`
 creates `agg_actions` and `shared_events` with their constraints, indexes, and
 grants. `migrations/20261116_0001_aggregator_remote_stores.up.sql` (#6815)
