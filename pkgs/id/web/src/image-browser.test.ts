@@ -99,7 +99,7 @@ describe("thumbnail scheduling", () => {
     const unobserve = vi.fn();
     const disconnect = vi.fn();
     let root: Element | Document | null | undefined;
-    let intersect = (_target: Element, _isIntersecting: boolean) => {
+    let intersect: (target: Element, isIntersecting: boolean) => void = () => {
       throw new Error("observer was not constructed");
     };
     vi.stubGlobal("IntersectionObserver", class {
