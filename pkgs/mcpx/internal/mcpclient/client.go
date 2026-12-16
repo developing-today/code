@@ -1277,12 +1277,11 @@ func (c *Client) notify(ctx context.Context, method string, params json.RawMessa
 		if err := c.reinitGate.acquireRead(ctx); err != nil {
 			return err
 		}
-		held := true
+		var releaseOnce sync.Once
 		release := func(legacySessionIdentity) {
-			if held {
-				held = false
+			releaseOnce.Do(func() {
 				c.reinitGate.releaseRead()
-			}
+			})
 		}
 		defer release(legacySessionIdentity{})
 		if admitted, ok := c.t.(interface {
@@ -1549,20 +1548,20 @@ func (c *Client) roundTripOnce(ctx context.Context, method string, params json.R
 func (c *Client) roundTripOnceWithIdentity(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error, legacySessionIdentity) {
 	var usedSession legacySessionIdentity
 	legacyAdmission := method != "initialize" && !c.modern.Load()
-	gateHeld := false
 	if legacyAdmission {
 		if err := c.reinitGate.acquireRead(ctx); err != nil {
 			return nil, err, usedSession
 		}
-		gateHeld = true
 		if provider, ok := c.t.(legacySessionIdentityProvider); ok {
 			usedSession = provider.sessionIdentity()
 		}
 	}
+	var releaseOnce sync.Once
 	releaseGate := func() {
-		if gateHeld {
-			gateHeld = false
-			c.reinitGate.releaseRead()
+		if legacyAdmission {
+			releaseOnce.Do(func() {
+				c.reinitGate.releaseRead()
+			})
 		}
 	}
 	defer releaseGate()

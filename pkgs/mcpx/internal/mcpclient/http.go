@@ -259,7 +259,16 @@ func (t *HTTPTransport) send(ctx context.Context, msg []byte, admit func(legacyS
 	req = req.WithContext(httpDispatchContext(req.Context(), msg))
 	identity := t.setHeadersFor(req, msg)
 	if admit != nil {
-		admit(identity)
+		// Keep the legacy-session read admission through the request write.
+		// Releasing after the header snapshot leaves a gap in which recovery
+		// can begin its initialize handshake before this request reaches the
+		// RoundTripper with the old session header.
+		trace := &httptrace.ClientTrace{
+			WroteRequest: func(httptrace.WroteRequestInfo) {
+				admit(identity)
+			},
+		}
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 	}
 
 	resp, err := t.hc.Do(req)
