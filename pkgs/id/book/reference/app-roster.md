@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `9a7eee22d5cb83707013f509fd588e798e5581bbdca3c14fd8cc10272f9d9618` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `e2d37aebc7be4ed7930e79c6e6a7ec793423bb1dd28fd9d4c7156be7eafb0be0` (sorted paths and manifest contents).
 
-Tracked app manifests: **190**.
+Tracked app manifests: **191**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -114,6 +114,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `media-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `meeting-planner` | `planner.py` | none declared |
 | `mind-map` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `minesweeper` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `mini-crossword` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `moon-wheel` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `morris-mill` | `program/` | roc-world, roc-web-wasm, roc-stdio |
