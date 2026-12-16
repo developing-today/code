@@ -3424,7 +3424,9 @@ unblocks = "journal replication, replay tooling; Session replay; transcript expo
 issues = [22304]
 # #3794 / PR #4627 shipped the combined signed header and segment in session.checkpoint.
 # #25621 verified the pinned vector and documented the difference from the proposed
-# standalone session.start. Independent replay remains separate.
+# standalone session.start. #22304 added session_replay::replay_session, the independent
+# chain-level replay of a session's checkpoints; recomputing a segment's frame root waits on
+# the protocol fixing how that root is built.
 
 [[idea]]
 id = "IDEA-0243"
