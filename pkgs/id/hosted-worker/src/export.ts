@@ -226,6 +226,21 @@ export interface ExportWatermarks {
   state: number;
 }
 
+/** Format tag of the v1 state payload (#15538 state-payload design
+ * §6): the same tag the Rust verifier's `HOSTED_STATE_FORMAT_V1`
+ * reads, its digest domain and its manifest extension. */
+export const HOSTED_STATE_FORMAT_V1 = "hosted-state/v1";
+
+/** The state half of a two-source full snapshot, in the serde shape
+ * of `ExportState` in hosted_export.rs: every UserDO `kv` row, sorted
+ * by key bytes, read at `watermark` (the same DO head as
+ * `watermarks.state`). No `meta` row travels. */
+export interface ExportStatePayload {
+  format: typeof HOSTED_STATE_FORMAT_V1;
+  watermark: number;
+  kv: { key: string; value: string }[];
+}
+
 /** Produce a two-source export: the §6 sets from the event source,
  * the blobs from the DO's reference table and R2, and both
  * watermarks. `stateWatermark` is the DO head the KV/meta half was

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { applyScreenPatch, isEmojiPresentationSeqBase, renderWorldSurface, type ScreenSurface } from "./world-surface";
+import {
+  applyScreenPatch,
+  applyScreenPatchAndRender,
+  isEmojiPresentationSeqBase,
+  renderWorldSurface,
+  type ScreenSurface,
+} from "./world-surface";
 import screenCellParityCorpus from "./test-fixtures/screen-cell-parity.json";
 import emojiPresentationFixture from "./test-fixtures/emoji-presentation-seq-ranges.json";
 
@@ -61,6 +67,23 @@ describe("world screen presenter", () => {
     const root = document.createElement("div");
     expect(applied && renderWorldSurface(root, applied)).toBe(true);
     expect(renderWorldSurface(document.createElement("div"), full)).toBe(true);
+  });
+
+  it("reuses the base surface and DOM for an empty patch", () => {
+    // Oracle: an empty diff has no visual changes, so it preserves both the
+    // immutable surface and the current grid node instead of rebuilding it.
+    const previous = makeScreen([
+      { symbol: "a", fg: 0, bg: 0, bold: false, columns: 1 },
+      { symbol: "b", fg: 0, bg: 0, bold: false, columns: 1 },
+    ]);
+    const patch = { version: 1, width: 2, height: 1, runs: [] };
+    const root = document.createElement("div");
+    expect(renderWorldSurface(root, previous)).toBe(true);
+    const grid = root.firstChild;
+
+    expect(applyScreenPatch(previous, patch)).toBe(previous);
+    expect(applyScreenPatchAndRender(root, previous, patch)).toBe(previous);
+    expect(root.firstChild).toBe(grid);
   });
 
   it("rejects malformed, overlapping, out-of-range, and invalid-cell patches", () => {

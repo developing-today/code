@@ -156,7 +156,7 @@ describe("current release proof", () => {
     await expect(verifyCurrentReleasePayload(proof, moduleBytes)).resolves.toEqual({
       moduleHash: "ab".repeat(32),
       releaseIdentity: TEST_RELEASE_IDENTITY,
-      publisher: "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      publisher: "2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1",
       messageSet: [
         "app.ipc",
         "chat.read",
