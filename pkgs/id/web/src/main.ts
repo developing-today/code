@@ -28,6 +28,7 @@ import { closeImageBrowser } from "./image-browser";
 import { createNavigation } from "./navigation";
 import { resolveSaveFilename } from "./save-filename";
 import { parseTagsResponse, parseTagWsEvent } from "./tags-response";
+import { createEditorTagLoadGuard } from "./editor-tag-load";
 import {
   isCopyFileResponse,
   isNewFileResponse,
@@ -527,6 +528,8 @@ async function init(): Promise<void> {
   // Initialize client identity (register if needed, validate if stored)
   currentIdentity = programSurface ? null : await ensureIdentity();
 
+  const beginEditorTagLoad = createEditorTagLoadGuard(() => document.getElementById("editor-tag-panel"));
+
   // Create app API
   const app: IdApp = {
     collab: null,
@@ -639,14 +642,18 @@ async function init(): Promise<void> {
      * Load tags for a file from the REST API and render them in the editor tag panel.
      */
     async loadFileTags(filename: string): Promise<void> {
+      const isCurrent = beginEditorTagLoad(filename);
+      if (!isCurrent) return;
       try {
         const response = await fetch(`/api/tags?subject=${encodeURIComponent(filename)}`);
+        if (!isCurrent()) return;
         if (!response.ok) {
           console.error(`[id] Failed to load file tags for ${filename}: HTTP ${response.status}`);
           this.renderEditorTagsLoadError();
           return;
         }
         const raw: unknown = await response.json();
+        if (!isCurrent()) return;
         // API may return { tags: [...] } or a flat array. Validate the
         // shape at the fetch boundary (#7841): a wrong-shape 200 fails
         // closed into the explicit load-failure state — never a false
@@ -665,6 +672,7 @@ async function init(): Promise<void> {
         );
         this.renderEditorTags(userTags);
       } catch (err) {
+        if (!isCurrent()) return;
         console.error("[id] Failed to load file tags:", err);
         this.renderEditorTagsLoadError();
       }
