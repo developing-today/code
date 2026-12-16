@@ -113,8 +113,11 @@ def package_inventory(root):
         raise ValueError("Roc package inventory differs from the manifest index")
 
     by_manifest = {(root / row["manifest"]).resolve(): row for row in inventory.values()}
+    # The starter witness is itself a behavioral consumer of sibling libraries,
+    # unlike ordinary production manifests that merely declare dependencies.
     fixtures = sorted((*root.glob("packages/*/tests/package.roc"),
-                       *root.glob("scripts/roc-fixtures/*/package.roc")))
+                       *root.glob("scripts/roc-fixtures/*/package.roc"),
+                       *root.glob("packages/id-starter-witness/package.roc")))
     for fixture in fixtures:
         source = fixture.read_text(encoding="utf-8")
         relative = fixture.relative_to(root).as_posix()
