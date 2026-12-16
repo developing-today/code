@@ -300,7 +300,7 @@ func TestLegacySession404Recovery(t *testing.T) {
 	})
 
 	t.Run("stateless-404-is-an-ordinary-error", func(t *testing.T) {
-		u := &reinitUpstream{version: "2025-11-25", stateless: true, call404: true}
+		u := &reinitUpstream{version: "2025-11-25", stateless: true, call404: true, rpc404: true}
 		srv := httptest.NewServer(u)
 		t.Cleanup(srv.Close)
 		c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
