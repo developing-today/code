@@ -115,6 +115,8 @@ echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) =
 roc test apps/oh-hell/core/main.roc
 echo "=== mexican-train deal, trains, markers, doubles, scoring and restore (#26255) ==="
 roc test apps/mexican-train/core/main.roc
+echo "=== masyu pearls, flips, single loop, hints and restore (#26227) ==="
+roc test apps/masyu/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
 echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="

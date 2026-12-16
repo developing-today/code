@@ -713,12 +713,12 @@ async fn text_mode_emits_zero_esc_or_c1_and_handles_all_line_commands() {
 }
 
 #[test]
-fn app_catalog_discovers_all_195_apps_and_rejects_symlink_escapes_and_oversized_wasm() {
+fn app_catalog_discovers_all_196_apps_and_rejects_symlink_escapes_and_oversized_wasm() {
     let catalog = AppCatalog::discover(repo_apps_root());
-    assert_eq!(catalog.len(), 195, "expected all 195 repo apps");
+    assert_eq!(catalog.len(), 196, "expected all 196 repo apps");
     let pure_count = catalog.entries().iter().filter(|e| e.is_pure).count();
     let impure_count = catalog.entries().iter().filter(|e| !e.is_pure).count();
-    assert_eq!(pure_count, 138);
+    assert_eq!(pure_count, 139);
     assert_eq!(impure_count, 57);
 
     let ttt = catalog.get("tic-tac-toe").unwrap();
