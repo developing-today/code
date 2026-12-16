@@ -460,8 +460,9 @@ MESH_RECORDS="$TMP_ROOT/mesh"
 MESH_CLASS_B_RECORD="$MESH_RECORDS/class-b-last-run.json"
 mkdir -p "$MESH_RECORDS"
 set_class_b_result() { printf '%s\n' "$1" >"$TRIG/turso-mesh-restic-class-b.service"; }
-write_class_b_record() { # $1 result, $2 failing database or empty
-  python3 - "$1" "$2" "$(iso_ago '1 hour ago')" "$MESH_CLASS_B_RECORD" <<'PYEOF'
+write_class_b_record() { # $1 result, $2 failing database or empty, $3 age (optional)
+  local age_spec="${3:-1 hour ago}"
+  python3 - "$1" "$2" "$(iso_ago "$age_spec")" "$MESH_CLASS_B_RECORD" <<'PYEOF'
 import json, sys
 result, failed_db, generated_at, path = sys.argv[1:]
 outcomes = {"class-b-good-db": "ok"}
@@ -488,32 +489,37 @@ for leg in class-a class-b replicate class-d class-e embeds; do
     write_mesh_record "$leg" "$store" ok "10 days ago"
   done
 done
-set_class_b_result success
-write_class_b_record ok ""
+# Enabling the restore matrix does not require a class-B run record.
+rm -f "$MESH_CLASS_B_RECORD" "$TRIG/turso-mesh-restic-class-b.service"
 run_watchdog_mesh
 expect_ok mesh-rotation-fresh
 
-# A failed due-cohort database is preserved in the daily run record and
-# must be named by the existing mesh watchdog, even before restore rotation.
-set_class_b_result exit-code
-write_class_b_record failed "missing-class-b-db"
-run_watchdog_mesh
-expect_named_failure mesh-class-b-failed-cohort 'turso-mesh-restic-class-b'
-if grep -q 'database="missing-class-b-db"' "$TMP_ROOT/out.log"; then
-  echo "ok: mesh-class-b-failed-cohort: output names database=missing-class-b-db"
-else fail "mesh-class-b-failed-cohort: output does not name failed DB: $(cat "$TMP_ROOT/out.log")"; fi
+# The daily class-B failure check is independently enabled and reports a
+# failed due-cohort database without requiring the restore matrix.
 set_class_b_result success
 write_class_b_record ok ""
-
-# The daily class-B failure check can be enabled without turning on the
-# incomplete quarterly restore-verification matrix.
+run_watchdog_jobs mesh-class-b
+expect_ok mesh-class-b-fresh
 set_class_b_result exit-code
 write_class_b_record failed "missing-class-b-db"
 run_watchdog_jobs mesh-class-b
 expect_named_failure mesh-class-b-only 'turso-mesh-restic-class-b'
 if grep -q 'database="missing-class-b-db"' "$TMP_ROOT/out.log"; then
-  echo "ok: mesh-class-b-only: failure is independent of restore matrix"
+  echo "ok: mesh-class-b-only: output names the failed database"
 else fail "mesh-class-b-only: failed DB is not named: $(cat "$TMP_ROOT/out.log")"; fi
+set_class_b_result success
+write_class_b_record ok ""
+run_watchdog_jobs mesh-class-b
+expect_ok mesh-class-b-fresh
+write_class_b_record ok "" "30 hours ago"
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-stale 'turso-mesh-restic-class-b'
+if grep -q 'stale generated_at=' "$TMP_ROOT/out.log"; then
+  echo "ok: mesh-class-b-stale: stale timestamp is named"
+else fail "mesh-class-b-stale: stale timestamp is not named: $(cat "$TMP_ROOT/out.log")"; fi
+rm -f "$MESH_CLASS_B_RECORD"
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-missing 'no run record'
 set_class_b_result success
 write_class_b_record ok ""
 

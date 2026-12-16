@@ -440,7 +440,7 @@ fi
 # Backup-verified is not restore-verified (design §9). The daily class-B
 # result is checked independently from the quarterly leg x store restore
 # receipts below; either failed backups or failed restores name their scope.
-if want_job mesh || want_job mesh-class-b; then
+if want_job mesh-class-b; then
   # The daily class-B backup service persists its complete per-database
   # outcome record before returning, including failed/retrying cohort
   # members. The service result catches failures before a record can be

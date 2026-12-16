@@ -93,7 +93,7 @@ class MeshWatchdogConfigTests(unittest.TestCase):
             r"meshClassBEnable = lib\.mkOption \{\s*type = lib\.types\.bool;\s*default = false;",
         )
         self.assertIn("services.laptop-backups.watchdog.meshClassBEnable = true;", host)
-        self.assertIn("if want_job mesh || want_job mesh-class-b; then", watchdog)
+        self.assertIn("if want_job mesh-class-b; then", watchdog)
         self.assertIn("turso-mesh-restic-class-b: run record", watchdog)
 
     def test_service_forwards_configured_scope_without_enabling_mesh(self):
