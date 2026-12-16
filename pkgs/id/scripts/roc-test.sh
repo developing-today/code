@@ -133,6 +133,8 @@ echo "=== Stunt Bike Trials physics, runs, ghost and snapshots (#26115) ==="
 roc test apps/stunt-bike-trials/game/main.roc
 echo "=== KenKen generation, cages, moves and snapshots (#26184) ==="
 roc test apps/kenken/game/main.roc
+echo "=== Nurikabe generation, marks, win check and snapshots (#26168) ==="
+roc test apps/nurikabe/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
