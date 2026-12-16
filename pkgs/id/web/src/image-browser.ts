@@ -172,6 +172,21 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
 
   // State
   let selectedImage: ImageEntry | null = null;
+  let closed = false;
+  const pendingThumbs = new Map<Element, () => void>();
+  const observer = typeof IntersectionObserver === "function"
+    ? new IntersectionObserver((entries) => {
+        if (closed) return;
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const load = pendingThumbs.get(entry.target);
+          if (!load) continue;
+          pendingThumbs.delete(entry.target);
+          observer?.unobserve(entry.target);
+          load();
+        }
+      }, { root: grid, rootMargin: "120px 0px" })
+    : null;
 
   function updateInsertState(): void {
     alt.disabled = selectedImage === null || decorative.checked;
@@ -200,6 +215,7 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
     .catch(showLoadError);
 
   function renderPage(page: ImageListPage, firstPage: boolean): void {
+    if (closed) return;
     if (firstPage) grid.textContent = "";
     if (page.images.length > 0 && !hasCards) grid.textContent = "";
     if (page.images.length === 0 && firstPage && page.next_cursor === null) {
@@ -221,18 +237,43 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
       card.setAttribute("aria-label", `Select image ${img.name}`);
       card.setAttribute("aria-pressed", "false");
 
+      const media = document.createElement("div");
+      media.className = "pm-image-browser-media";
+
+      const placeholder = document.createElement("span");
+      placeholder.className = "pm-image-browser-thumb-placeholder";
+      placeholder.textContent = "Preview pending";
+      // The card and filename already name this image for assistive technology.
+      placeholder.setAttribute("aria-hidden", "true");
+
       const thumb = document.createElement("img");
-      thumb.src = img.url;
       thumb.alt = img.name;
       thumb.className = "pm-image-browser-thumb";
-      thumb.loading = "lazy";
+      thumb.hidden = true;
+      thumb.loading = observer ? "eager" : "lazy";
+      thumb.addEventListener("load", () => {
+        if (closed) return;
+        placeholder.hidden = true;
+        thumb.hidden = false;
+      }, { once: true });
+      thumb.addEventListener("error", () => {
+        if (!closed) placeholder.textContent = "Preview unavailable";
+      }, { once: true });
+      media.append(placeholder, thumb);
+
+      const load = () => {
+        placeholder.textContent = "Loading preview…";
+        thumb.src = img.url;
+      };
+      if (observer) pendingThumbs.set(media, load);
+      else load();
 
       const name = document.createElement("span");
       name.className = "pm-image-browser-name";
       name.textContent = img.name;
       name.title = img.name;
 
-      card.appendChild(thumb);
+      card.appendChild(media);
       card.appendChild(name);
       card.addEventListener("click", () => {
         for (const c of grid.querySelectorAll(".pm-image-browser-card.selected")) {
@@ -259,6 +300,7 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
         }
       });
       grid.appendChild(card);
+      observer?.observe(media);
       hasCards = true;
     }
 
@@ -270,6 +312,7 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
   }
 
   function showLoadError(err: unknown): void {
+    if (closed) return;
     // Keep already-loaded cards visible if a later page fails.
     if (!hasCards) {
       grid.textContent = "";
@@ -291,6 +334,10 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
   }
 
   function close(): void {
+    if (closed) return;
+    closed = true;
+    observer?.disconnect();
+    pendingThumbs.clear();
     if (activeBrowser?.close === close) {
       activeBrowser = null;
     }
