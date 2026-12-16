@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `4fdcf76ce53449a406a2aa2f92bc0be26cb984d38fde4fdaa7ff15c47cfe5ee7` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `4d02961794dd867b5ee3357c6048174b8491ee0893320ebede2740c62ba6c351` (sorted paths and manifest contents).
 
-Tracked app manifests: **180**.
+Tracked app manifests: **181**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -153,6 +153,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `savings-goal` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sheets` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shift-hours` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `shogi` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `shutter-nine` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `sketch` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sky-courier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
