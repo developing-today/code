@@ -4,22 +4,17 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc};
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
-use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer, FileOperationLedger, FileOutboxJournal,
-};
+use id::admission::{OperationId, Reauthorizer};
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore, Ingest};
+use id::event_store::{EventStore};
 use id::events_admission::{
     BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
 };
@@ -125,7 +120,7 @@ fn durable_operation_id_rebind_by_different_signer_is_refused_after_restart() {
     let env_a = carrier("alice", &alice, &ev_env_a);
     let ev_env_b = signed_event(62, 0, None);
     let env_b = carrier("bob", &bob, &ev_env_b);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     {
         let admission = EventsAdmission::durable(durable_dir.path(), gate_two_signers(), Arc::new(AlwaysAllow));
