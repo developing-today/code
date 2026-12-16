@@ -37,6 +37,8 @@ for module in RocJson Screen Key Term RocCap Viewer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done
+echo "=== Layout: external split geometry consumer (#26133) ==="
+roc test packages/id-layout/tests/package.roc
 echo "=== viewer identity: exported package consumer and model-based identity matrix (#21985) ==="
 roc test examples/roc-world/viewer-tests/package.roc
 echo "=== key-parity: kitty-disambiguate-v1 corpus vs the actual Roc decoder (#787 Slice D) ==="
