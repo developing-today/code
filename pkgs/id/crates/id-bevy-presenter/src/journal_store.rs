@@ -543,6 +543,61 @@ mod tests {
     }
 
     #[test]
+    fn compaction_bounds_the_journal_and_preserves_replay() {
+        const ENTRY_COUNT: usize = 1_100;
+        let path = temp_path("compaction");
+        let mut store = JournalStore::create(&path).unwrap();
+        let mut uncompacted = Vec::with_capacity(ENTRY_COUNT);
+        let mut full_bytes = serde_json::to_vec(&Header {
+            id_bevy_journal: JOURNAL_FORMAT,
+        })
+        .unwrap()
+        .len()
+            + 1;
+
+        for index in 0..ENTRY_COUNT {
+            let position = u64::try_from(index + 1).unwrap();
+            let delta = match index {
+                0 => upsert("avatar", 0.0),
+                1 => upsert("retired", 1.0),
+                2 => JournalDelta::Retract {
+                    position: 0,
+                    id: "retired".to_owned(),
+                },
+                _ => upsert("avatar", index as f64),
+            };
+            let batch = PositionBatch {
+                position,
+                deltas: vec![restamp(delta.clone(), position)],
+            };
+            full_bytes += serde_json::to_vec(&batch).unwrap().len() + 1;
+            store.append(vec![delta]).unwrap();
+            uncompacted.push(batch);
+        }
+
+        let compacted = store.batches().to_vec();
+        assert!(
+            compacted.len() < ENTRY_COUNT / 4,
+            "journal still has {} batches after {ENTRY_COUNT} appends",
+            compacted.len()
+        );
+        let schema = crate::presenter_schema();
+        let expected = id_bevy_bridge::replay(&schema, &uncompacted, None).unwrap();
+        let actual = id_bevy_bridge::replay(&schema, &compacted, None).unwrap();
+        assert_eq!(actual, expected);
+        let compacted_bytes = std::fs::metadata(&path).unwrap().len();
+        assert!(
+            compacted_bytes < u64::try_from(full_bytes / 4).unwrap(),
+            "compacted file retained {compacted_bytes} bytes from {full_bytes}"
+        );
+
+        store.close().unwrap();
+        let reopened = JournalStore::open(&path).unwrap();
+        let after_restart = id_bevy_bridge::replay(&schema, reopened.batches(), None).unwrap();
+        assert_eq!(after_restart, expected);
+    }
+
+    #[test]
     fn a_torn_last_line_is_cut_off_and_the_next_append_takes_its_place() {
         let path = temp_path("torn");
         let mut store = JournalStore::create(&path).unwrap();
