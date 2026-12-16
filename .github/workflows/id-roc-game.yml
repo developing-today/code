@@ -337,6 +337,9 @@ jobs:
       - name: Word Search web record check
         run: node pkgs/id/apps/word-search/test-web.mjs
 
+      - name: Word Search browser record check
+        run: nix develop ./pkgs/id --command bash -c 'set -euo pipefail; cd pkgs/id/e2e; bun install --frozen-lockfile; cd ../../..; node pkgs/id/apps/word-search/test-browser.mjs'
+
       - name: Build Word Search stdio adapter
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/stdio/build.sh
 
