@@ -116,11 +116,44 @@ describe("applyRoadmapChange", () => {
     expect(lines.join("\n")).toBe(SAMPLE);
   });
 
+  test("add to doing writes an in-progress status that reads back as doing", () => {
+    const out = applyRoadmapChange(SAMPLE, {
+      action: "add",
+      title: "Epsilon item",
+      to: "doing",
+      intent: "The fifth thing.",
+      issue: 105,
+    });
+    expect(parseRoadmap(out).find((r) => r.title === "Epsilon item")).toMatchObject({
+      status: "in-progress",
+      phase: "doing",
+      section: "Now",
+    });
+  });
+
   test("move takes the row, word for word, to the other section", () => {
     const out = applyRoadmapChange(SAMPLE, { action: "move", row: "Gamma item", to: "now" });
     expect(parseRoadmap(out).find((r) => r.title === "Gamma item")?.phase).toBe("now");
     expect(out.split("\n").length).toBe(SAMPLE.split("\n").length);
     expect([...out.split("\n")].sort()).toEqual([...SAMPLE.split("\n")].sort());
+  });
+
+  test("move to doing updates status so the requested phase reads back", () => {
+    const out = applyRoadmapChange(SAMPLE, { action: "move", row: "Gamma item", to: "doing" });
+    expect(parseRoadmap(out).find((r) => r.title === "Gamma item")).toMatchObject({
+      status: "in-progress",
+      phase: "doing",
+      section: "Now",
+    });
+  });
+
+  test("move from doing to a planned phase clears in-progress status", () => {
+    const out = applyRoadmapChange(SAMPLE, { action: "move", row: "Alpha item", to: "next" });
+    expect(parseRoadmap(out).find((r) => r.title === "Alpha item")).toMatchObject({
+      status: "planned",
+      phase: "next",
+      section: "Next",
+    });
   });
 
   test("built marks the row shipped where it sits", () => {
