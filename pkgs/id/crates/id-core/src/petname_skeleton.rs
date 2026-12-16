@@ -227,7 +227,12 @@ mod tests {
 
     #[test]
     fn skeleton_is_idempotent() {
-        for name in ["paypal", "\u{0440}\u{0430}y\u{0440}\u{0430}l", "\u{FF21}dmin", "x"] {
+        for name in [
+            "paypal",
+            "\u{0440}\u{0430}y\u{0440}\u{0430}l",
+            "\u{FF21}dmin",
+            "x",
+        ] {
             assert_eq!(skeleton(&skeleton(name)), skeleton(name));
         }
     }

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,7 +92,9 @@ impl Reauthorizer for AllowReauth {
 
 struct CondOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for CondOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -113,7 +115,13 @@ fn world_journal_file_outbox_selective_recovery_across_restart() {
     let fail_f = Arc::new(AtomicBool::new(true));
     let c1 = Arc::new(AtomicUsize::new(0));
     let c2 = Arc::new(AtomicUsize::new(0));
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(5)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(5)).unwrap(),
+    );
 
     {
         let (mut journal, _) = FileJournal::open(&jpath, "world-fosr").unwrap();
@@ -123,11 +131,24 @@ fn world_journal_file_outbox_selective_recovery_across_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f.clone(), c1.clone())));
-        p.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f.clone(), c2.clone())));
+        p.register_outbox(Arc::new(CondOut(
+            HookId::new("o1").unwrap(),
+            ok_f.clone(),
+            c1.clone(),
+        )));
+        p.register_outbox(Arc::new(CondOut(
+            HookId::new("o2").unwrap(),
+            fail_f.clone(),
+            c2.clone(),
+        )));
         let adm = WorldJournalAdmission::new(p);
-        let _ = adm.admit_append(&mut journal, op("wj-fosr-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-        assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)), (1, 0));
+        let _ = adm
+            .admit_append(&mut journal, op("wj-fosr-1"), &env, &ctx("alice", TENANT_A))
+            .unwrap();
+        assert_eq!(
+            (c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)),
+            (1, 0)
+        );
     }
 
     fail_f.store(false, Ordering::SeqCst);
@@ -137,9 +158,20 @@ fn world_journal_file_outbox_selective_recovery_across_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f, c1.clone())));
-    p2.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f, c2.clone())));
+    p2.register_outbox(Arc::new(CondOut(
+        HookId::new("o1").unwrap(),
+        ok_f,
+        c1.clone(),
+    )));
+    p2.register_outbox(Arc::new(CondOut(
+        HookId::new("o2").unwrap(),
+        fail_f,
+        c2.clone(),
+    )));
     let remaining = p2.retry_outbox().unwrap();
     assert!(remaining.is_empty());
-    assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)), (1, 1));
+    assert_eq!(
+        (c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)),
+        (1, 1)
+    );
 }

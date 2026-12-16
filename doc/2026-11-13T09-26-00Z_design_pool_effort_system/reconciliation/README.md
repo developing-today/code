@@ -47,9 +47,41 @@ What the current sources changed:
 - **`outcome_report` tool (S12):** no in-scope repo ships `trail_add`, so Q6 stays open.
 - **Search filters (S16):** independent of D6 storage and the likely next ready slice once the terminal definition and roadmap annotation source are checked.
 
+## T13 outcome-feedback statement map
+
+At code main `93b90307bf49` (checked 2026-12-11), the receipt adds all 53 `T13 outcome-feedback-loop` rows from the preserved 366-row inventory at PR #19507 head `c258fd7bb5ab82c85fea50f14bce9492a984c0cd`. Each row carries its exact source ID, file, line and phrase.
+
+The 32 outcome-label statements (`S5.3`–`S5.34`) map to D6-S7, issue [#20677](https://github.com/developing-today/code/issues/20677), now closed by merged PR [#20679](https://github.com/developing-today/code/pull/20679). The registry and validator are present on current main. Its earlier queue task `27869` in `repo-health-code-pilot` is currently `cancelled`, not live; the merged implementation is the completion evidence. No replacement issue or task was opened for completed work.
+
+The remaining 21 rows have explicit `contingent` dispositions and current issue/task state in the receipt. `S3.7`, `S5.1`–`S5.2`, `S5.36`–`S5.40`, `S5.47`, and `S9.7`–`S9.11` wait on the D3/D6 shared outcome and feedback storage contract (D3-S11, D6-S6/S8). `S5.35` also waits on D6-S12's unresolved Q6: no in-scope repository ships `trail_add`. `S5.41`–`S5.44` need event-grain session sources absent from the current APIs (D3-S1/S4), and `S5.45` needs a current route/error event source as well as the outcome sink (D3-S1, D6-S8). `S5.46` waits on the D5 executor's decision-leg contract (D6-S1) and the D3/D6 storage contract. No new child issues or tasks were created because these interfaces remain unsettled.
+
+Preserved references to #9373/#9374, #8176 and OpenCode #2223 remain visible as source-related issues only. They do not cover these outcome-feedback statements: #9373/#9374 provide producer ledgers, #8176 covers queue model stamping, and #2223 covers a routing usage classification.
+
+Reproduce the source correspondence and disposition oracle with:
+
+```sh
+python3 - <<'PY'
+import json, subprocess
+source = json.loads(subprocess.run([
+    "git", "show",
+    "c258fd7bb5ab82c85fea50f14bce9492a984c0cd:doc/2026-11-13T09-26-00Z_design_pool_effort_system/inventory/statement-map.json",
+], check=True, capture_output=True, text=True).stdout)
+receipt = json.load(open("doc/2026-11-13T09-26-00Z_design_pool_effort_system/inventory/statement-map-reconciliation.json"))
+expected = {r["id"]: (r["source"], r["lines"], r["text"]) for r in source if r.get("theme") == "T13 outcome-feedback-loop"}
+actual = {r["id"]: r for r in receipt["rows"] if r.get("theme") == "T13 outcome-feedback-loop"}
+assert len(expected) == 53 and len(actual) == 53
+assert set(expected) == set(actual)
+assert all((actual[i]["source"], actual[i]["lines"], actual[i]["text"]) == evidence for i, evidence in expected.items())
+assert all(actual[i].get("slice_issue_mappings") or actual[i].get("disposition", {}).get("reason") for i in expected)
+print("T13: 53 source IDs, lines and phrases match; each row has an issue mapping or explicit disposition")
+PY
+```
+
+Also verify the receipt JSON with `python3 -m json.tool doc/2026-11-13T09-26-00Z_design_pool_effort_system/inventory/statement-map-reconciliation.json` and whitespace with `git diff --check`.
+
 ## Remaining work
 
-This is one staged slice, not completion of #20096 or #9399. The other 306 source rows remain outside this receipt, including rows whose historical references need live-state review. D2-S5 is mapped and queue-covered; the other D2 probes, trial, and dependent slices remain deferred as recorded in the map. D6 is now mapped; its remaining slices wait on the D5/D6 leg vocabulary and the D3/D6 storage contract recorded in the D6 map. Next continue the remaining statement reconciliation. Keep #19507 open/draft and #9399 open under its epic guard until their remaining acceptance criteria are met.
+This is one staged slice, not completion of #20096 or #9399. The other 253 source rows remain outside this receipt, including rows whose historical references need live-state review. D2-S5 is mapped and queue-covered; the other D2 probes, trial, and dependent slices remain deferred as recorded in the map. D6 is now mapped; its remaining slices wait on the D5/D6 leg vocabulary and the D3/D6 storage contract recorded in the D6 map. Next continue the remaining statement reconciliation. Keep #19507 open/draft and #9399 open under its epic guard until their remaining acceptance criteria are met.
 
 ## Verification
 

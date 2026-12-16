@@ -79,7 +79,7 @@
 //! | `submit_proof` | challenge; binding indexes | expiry: no state change (§3.4). Session mismatch, bad or malformed signature, and conflict consume the challenge. Success consumes it and claims the `sub` and `iroh_id` in the indexes | conforming; an unknown account is detected only after the challenge is consumed |
 //! | `complete_browser_ceremony` | as `request_challenge` plus `submit_proof` | composition only | conforming |
 //! | `create_pairing_code` | pairing code (live); one-time maps | consumed check precedes live-map lookup (#4868); the #5644 bounded sweep runs before the collision loop, so expired codes no longer reserve their value; minting supersedes every earlier unexchanged code for the challenge (#4871); 10/account/hour | conforming |
-//! | `exchange_pairing_code` | pairing code; challenge (read only) | removes the code before any check, so it is single-use even on failure; does not consume the challenge | conforming; see (a) |
+//! | `exchange_pairing_code` | pairing code; challenge (read only) | removes the code before any check, so it is single-use even on failure; does not consume the challenge; a miss counts toward `MAX_FAILED_PAIRING_EXCHANGES`, and reaching that bound invalidates every live pairing code (#25919) | conforming; see (a) |
 //! | `request_delayed_rebind` | challenge; binding; rebind request | expiry: no state change (§3.4, #5048). Session mismatch and bad signature consume the challenge. `active` becomes `rebind_pending`; a pending request reserves the target key | conforming; `SameKey` and `NewKeyBoundElsewhere` after a valid proof leave the challenge consumed, as a successful proof already spent it |
 //! | `cancel_rebind` | rebind request; binding | `pending` becomes `cancelled`; binding `rebind_pending` becomes `active` (re-attested) | conforming (#5643): the restored binding and its attestation are prepared before either map is mutated, so `NoBinding` and `RecordEncoding` leave the request and binding unchanged |
 //! | `rebind_with_old_key_authorization` | challenge; binding; rebind request | fast path, or early approval of a pending request (`pending` becomes `effected`). Expiry: no state change. Once proof verification starts, session mismatch or signature failure consumes the challenge; success swaps the key index and appends history | conforming; pre-proof request/binding errors do not consume the challenge; failures after a valid proof leave it consumed |
@@ -145,7 +145,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::hosted_registry::{CentralRegistryClient, InitialAccount, InitialBinding};
+use crate::hosted_registry::{
+    CentralAccount, CentralBinding, CentralRegistryClient, InitialAccount, InitialBinding,
+};
 
 /// Domain prefix for the signed ceremony transcript (§3.2).
 pub const TRANSCRIPT_DOMAIN: &str = "id-binding/v1";
@@ -159,6 +161,14 @@ pub const MAX_CHALLENGES_PER_HOUR: usize = 30;
 
 /// Maximum pairing-code creations per account per hour (§3.3b).
 pub const MAX_PAIRINGS_PER_HOUR: usize = 10;
+
+/// Maximum failed pairing-code exchange attempts before every live
+/// pairing code is invalidated (#25919). Exchange presents only the
+/// code string, so a miss cannot be attributed to one challenge: the
+/// counter bounds guesses against the live code set as a whole. At most
+/// one live code exists per challenge (#4871), and minting a fresh code
+/// (itself rate-limited, [`MAX_PAIRINGS_PER_HOUR`]) resets the budget.
+pub const MAX_FAILED_PAIRING_EXCHANGES: usize = 5;
 
 /// Client-side encryption default at binding: **ON** when the user makes no
 /// explicit choice (the #2046 ruling of 2026-11-03). Default-off is
@@ -828,6 +838,10 @@ pub struct HostedBindingService {
     rebind_requests: HashMap<String, RebindRequest>,
     rebind_records: Vec<RebindRecord>,
     pairing_codes: HashMap<String, PairingCode>,
+    /// Failed pairing-code exchange attempts since the last mint or
+    /// successful exchange (#25919); reaching
+    /// [`MAX_FAILED_PAIRING_EXCHANGES`] invalidates every live code.
+    pairing_exchange_failures: usize,
     challenge_issued_at: HashMap<String, Vec<u64>>,
     pairing_issued_at: HashMap<String, Vec<u64>>,
     /// Folded keysets of migrated identities, by identity ID (#2380,
@@ -866,6 +880,7 @@ impl HostedBindingService {
             rebind_requests: HashMap::new(),
             rebind_records: Vec::new(),
             pairing_codes: HashMap::new(),
+            pairing_exchange_failures: 0,
             challenge_issued_at: HashMap::new(),
             pairing_issued_at: HashMap::new(),
             keysets: HashMap::new(),
@@ -895,6 +910,29 @@ impl HostedBindingService {
     pub fn with_central_registry(mut self, registry: CentralRegistryClient) -> Self {
         self.central_registry = Some(registry);
         self
+    }
+
+    /// Read account state directly from TENANCY_DB. A configured registry
+    /// error or missing row is preserved so callers cannot authorize from cache.
+    pub fn authoritative_account(
+        &self,
+        sub: &str,
+    ) -> Result<Option<CentralAccount>, crate::hosted_registry::CentralRegistryError> {
+        self.central_registry
+            .as_ref()
+            .ok_or(crate::hosted_registry::CentralRegistryError::InvalidConfiguration)?
+            .account(sub)
+    }
+
+    /// Read binding and owner state directly from TENANCY_DB.
+    pub fn authoritative_binding(
+        &self,
+        binding_id: &str,
+    ) -> Result<Option<CentralBinding>, crate::hosted_registry::CentralRegistryError> {
+        self.central_registry
+            .as_ref()
+            .ok_or(crate::hosted_registry::CentralRegistryError::InvalidConfiguration)?
+            .binding(binding_id)
     }
 
     /// The service attestation public key (32 bytes).
@@ -952,7 +990,17 @@ impl HostedBindingService {
     /// email: email is contact metadata, never a key (§1.1).
     #[must_use]
     pub fn account(&self, sub: &str) -> Option<&Account> {
-        self.accounts.get(sub)
+        let account = self.accounts.get(sub)?;
+        if let Some(registry) = &self.central_registry {
+            let central = registry.account(sub).ok()??;
+            if central.state != "active"
+                || central.account_id != account.account_id
+                || central.tier != account.tier
+            {
+                return None;
+            }
+        }
+        Some(account)
     }
 
     // -- ceremony (§3.2) ----------------------------------------------------
@@ -1316,6 +1364,8 @@ impl HostedBindingService {
                 expires_at: challenge.expires_at,
             },
         );
+        // A fresh code starts a fresh failed-exchange budget (#25919).
+        self.pairing_exchange_failures = 0;
         Ok(code)
     }
 
@@ -1324,15 +1374,25 @@ impl HostedBindingService {
     /// and submits the proof against the same `challenge_id` via
     /// [`HostedBindingService::submit_proof`]. The code is single-use.
     ///
+    /// Failed attempts are bounded (#25919): a presentation that matches
+    /// no live code counts toward [`MAX_FAILED_PAIRING_EXCHANGES`], and
+    /// reaching that bound invalidates every live pairing code, so the
+    /// six-digit space cannot be walked within a code's lifetime. The
+    /// counter resets when a code is minted or successfully exchanged.
+    ///
     /// # Errors
     ///
     /// [`CeremonyError::UnknownChallenge`] for a missing, used, or
     /// challenge-dead code; [`CeremonyError::ChallengeExpired`] past expiry.
     pub fn exchange_pairing_code(&mut self, code: &str) -> Result<Challenge, CeremonyError> {
-        let pairing = self
-            .pairing_codes
-            .remove(code)
-            .ok_or(CeremonyError::UnknownChallenge)?;
+        let Some(pairing) = self.pairing_codes.remove(code) else {
+            self.pairing_exchange_failures += 1;
+            if self.pairing_exchange_failures >= MAX_FAILED_PAIRING_EXCHANGES {
+                self.pairing_codes.clear();
+                self.pairing_exchange_failures = 0;
+            }
+            return Err(CeremonyError::UnknownChallenge);
+        };
         let challenge = self
             .challenges
             .get(&pairing.challenge_id)
@@ -1341,6 +1401,7 @@ impl HostedBindingService {
         if self.now() >= pairing.expires_at {
             return Err(CeremonyError::ChallengeExpired);
         }
+        self.pairing_exchange_failures = 0;
         Ok(challenge)
     }
 
@@ -1902,15 +1963,38 @@ impl HostedBindingService {
     /// The binding record by ID.
     #[must_use]
     pub fn binding(&self, binding_id: &str) -> Option<&BindingRecord> {
-        self.bindings.get(binding_id)
+        let binding = self.bindings.get(binding_id)?;
+        if let Some(registry) = &self.central_registry {
+            let central = registry.binding(binding_id).ok()??;
+            if central.binding_status != "active"
+                || central.account_state != "active"
+                || central.account_id != binding.account_id
+                || central.iroh_id != binding.iroh_id
+            {
+                return None;
+            }
+        }
+        Some(binding)
     }
 
     /// The account's current binding, if the account has completed one.
     #[must_use]
     pub fn binding_for_sub(&self, sub: &str) -> Option<&BindingRecord> {
-        self.binding_by_sub
+        let binding = self
+            .binding_by_sub
             .get(sub)
-            .and_then(|id| self.bindings.get(id))
+            .and_then(|id| self.bindings.get(id))?;
+        if let Some(registry) = &self.central_registry {
+            let central = registry.binding(&binding.binding_id).ok()??;
+            if central.binding_status != "active"
+                || central.account_state != "active"
+                || central.account_id != binding.account_id
+                || central.iroh_id != binding.iroh_id
+            {
+                return None;
+            }
+        }
+        Some(binding)
     }
 
     /// Verify the key signature from the record's own stored transcript
@@ -2583,6 +2667,47 @@ mod tests {
         assert_eq!(
             service.create_pairing_code(SUB, &challenge.challenge_id),
             Err(CeremonyError::RateLimited)
+        );
+    }
+
+    #[test]
+    fn pairing_code_exchange_bounds_failed_attempts() {
+        // #25919: wrong-code exchanges are counted, and reaching
+        // MAX_FAILED_PAIRING_EXCHANGES invalidates the live code, while
+        // fewer misses leave the correct code exchangeable.
+        let mut service = service();
+        signup(&mut service, SUB);
+        let iroh_id = root_key(34).verifying_key().to_bytes();
+
+        let challenge = service.request_challenge(SUB, &iroh_id).unwrap();
+        let code = service
+            .create_pairing_code(SUB, &challenge.challenge_id)
+            .unwrap();
+        let wrong = if code == "000000" { "000001" } else { "000000" };
+        for _ in 0..(MAX_FAILED_PAIRING_EXCHANGES - 1) {
+            assert_eq!(
+                service.exchange_pairing_code(wrong),
+                Err(CeremonyError::UnknownChallenge)
+            );
+        }
+        let exchanged = service.exchange_pairing_code(&code).unwrap();
+        assert_eq!(exchanged.challenge_id, challenge.challenge_id);
+
+        let challenge = service.request_challenge(SUB, &iroh_id).unwrap();
+        let code = service
+            .create_pairing_code(SUB, &challenge.challenge_id)
+            .unwrap();
+        let wrong = if code == "000000" { "000001" } else { "000000" };
+        for _ in 0..MAX_FAILED_PAIRING_EXCHANGES {
+            assert_eq!(
+                service.exchange_pairing_code(wrong),
+                Err(CeremonyError::UnknownChallenge)
+            );
+        }
+        assert!(service.pairing_codes.is_empty());
+        assert_eq!(
+            service.exchange_pairing_code(&code),
+            Err(CeremonyError::UnknownChallenge)
         );
     }
 

@@ -2694,6 +2694,7 @@ async function verbDepRecheck(store: QueueStore, env: QueueEnv, req: Req): Promi
     });
   }
   const limit = intOr(req["limit"], 200);
+  if (limit < 0) fail(2, `dep-recheck: limit must be non-negative, got ${JSON.stringify(req["limit"])}`);
   const now = nowIso(env);
   // Bounded due scan in the store (#17168), never an allTasks load.
   const { rows: due } = await store.listTasksPage({

@@ -66,6 +66,8 @@ flate2 = { version = "1", default-features = false, features = [
   "rust_backend",
 ] }
 futures-lite = "2"
+# Verify the hosted Worker-to-world-session caller context (#21827).
+hmac = "0.13"
 # Decodes and resizes kitty graphics stills (kitty_graphics::fit_still,
 # #13623). Already in the workspace graph through bevy; this edge turns
 # on its PNG codec only, which adds the `png` and `fdeflate` crates.
@@ -110,11 +112,19 @@ tracing = "0.1"
 zeroize = "1"
 wasmtime = { version = "=49.0.7", default-features = false, features = [
   "cranelift",
+  "pooling-allocator",
   "runtime",
   "std",
 ], optional = true }
 
 [dev-dependencies]
+# Tests simulate genuine capability-scan results through id-caps'
+# analyzer-sealed test-support constructor (#25003).
+id-caps = { path = "../id-caps", default-features = false, features = [
+  "test-support",
+] }
+# Use Iroh’s local relay fixture for the opt-in Loomdeep reconnect test.
+iroh = { version = "1", features = ["test-utils"] }
 id-core = { path = "../id-core", default-features = false, features = [
   "test-utils",
 ] }
@@ -141,6 +151,9 @@ unused_lifetimes = "warn"
 unused_qualifications = "warn"
 
 [lints.clippy]
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = 0 }
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
@@ -199,3 +212,7 @@ fn_params_excessive_bools = "allow"
 struct_excessive_bools = "allow"
 cognitive_complexity = "allow"
 future_not_send = "allow"
+
+[[example]]
+name = "archived_calc"
+required-features = ["sandbox-exec"]

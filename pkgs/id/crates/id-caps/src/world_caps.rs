@@ -364,6 +364,20 @@ pub use purity::{
 };
 
 impl ProviderManifest {
+    /// Proven scalar success payloads for the bounded Roc result experiment.
+    /// Compare the v1 host reply shapes in id-worlds' request execution.
+    /// Missing metadata must not be guessed from request arguments.
+    pub(crate) fn roc_success_u64_field(&self) -> Option<&'static str> {
+        if self.kind != ProviderKind::Request || self.side != ProviderSide::Host {
+            return None;
+        }
+        match (self.name, self.version) {
+            ("time.now", 1) => Some("now"),
+            ("random.u64", 1) => Some("value"),
+            _ => None,
+        }
+    }
+
     /// The F13.7 side contract, enforced by the registry conformance
     /// fixtures: a client-side provider must live in the `client.`
     /// namespace and must stay out of every default ceiling (a world
@@ -585,6 +599,15 @@ pub const NOTIFY_RATE_WINDOW_MS: u64 = 60_000;
 /// `records.read` result is delivered through `result_event` and is
 /// bounded by [`MAX_RECORDS_RESULT_PAGE_BYTES`] instead (#4888).
 pub const MAX_RECORDS_PAGE_BYTES: usize = 768 * 1024;
+
+/// Largest number of IDs one `selected_records` request may name. The
+/// request is a bounded explicit working set, not a bulk read: ordinary
+/// callers page the unfiltered records frame instead.
+pub const MAX_SELECTED_RECORDS: usize = 64;
+
+/// Largest UTF-8 ID allowed in a selected request; also bounds escaped
+/// status-only response overhead independently of the values budget.
+pub const MAX_SELECTED_RECORD_ID_BYTES: usize = 256;
 
 /// Bytes of [`MAX_EVENT_BYTES`] reserved for the `result_event`
 /// envelope around a `records.read` value: the outer
@@ -1888,7 +1911,7 @@ mod tests {
         let long_cap = "x".repeat(MAX_NAME_BYTES + 1);
         let hidden_cap = format!(r#"{{"requests":[{{"id":"r1","cap":"{long_cap}","cap":"ok"}}]}}"#);
         assert!(parse_wants(&hidden_cap).is_err(), "{hidden_cap:?}");
-        let hidden_id = "{\"requests\":[{\"id\":\"a\\u0001b\",\"id\":\"ok\",\"cap\":\"x\"}]}";
+        let hidden_id = "{\"requests\":[{\"id\":\"a\\^Ab\",\"id\":\"ok\",\"cap\":\"x\"}]}";
         assert!(parse_wants(hidden_id).is_err(), "{hidden_id:?}");
         // #6499 pin: a whole non-conforming requests array hidden behind
         // a duplicate top-level "requests" key.
@@ -2579,6 +2602,7 @@ mod tests {
                 "speech.transcribe",
                 "speech.capture",
                 "speech.synthesize",
+                "AudioOut",
                 "Key",
                 "Screen",
                 "RocJson",
@@ -2671,6 +2695,7 @@ mod tests {
         // provider whose effect lands on the world's users, with a
         // per-world rate bound in its executor instead of a list.
         let excluded_from_ceiling = names(&[
+            "AudioOut",
             "loc.position",
             "loc.watch",
             "speech.transcribe",

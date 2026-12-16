@@ -27,8 +27,15 @@ the timer calls it with `--today`; a supervised/manual replay may pass
 cohort planner, class-B `turso-mesh-export-one.sh` adapter, and Restic
 runner. The runner validates the due plan before export. Its JSON run
 record includes date, cohort, excluded class-A names, and per-database
-outcomes. A failed or empty Turso inventory stops before the runner can
-export or snapshot anything.
+outcomes. The daily wrapper atomically persists the latest record at
+`~/backups/mesh/class-b-last-run.json` (override with
+`TURSO_MESH_RESTIC_RUN_RECORD`) and still writes the same JSON to the
+journal. The #1841 watchdog names a failed service or each database in a
+failed/retrying cohort when `watchdog.meshClassBEnable` is enabled; this is
+separate from the incomplete quarterly restore matrix (`meshEnable`). A failed or
+empty Turso inventory stops before the runner can export or snapshot
+anything. This latest-run receipt does not yet calculate each database's
+oldest unsnapshotted age; the 14-day freshness audit remains open on #13456.
 
 The service's export seam is
 `pkgs/cold-store-reaper/scripts/turso-mesh-export-one.sh --db NAME

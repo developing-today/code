@@ -1,0 +1,31 @@
+# Roc package conformance evidence
+
+The static `scripts/roc-kit.py packages` inventory lists exports, import
+claims and candidate consumer manifests. An import in a manifest is not
+proof that a test ran or that every exposed operation was tested.
+
+On an authorized Fleet runner, with the pinned `roc` on PATH and a clean
+checkout, run from `pkgs/id`:
+
+```sh
+record=$(mktemp)
+python3 -B scripts/roc_package_conformance.py record --format json \
+  --package id-calendar-recurrence --package id-layout > "$record" &&
+python3 -B scripts/roc_package_conformance.py check "$record"
+```
+
+Use `--format markdown` (the default) to generate a readable table instead.
+Both formats list the full inventory. A selected fixture is marked
+`suite-passed` only when its invocation succeeds with a positive Roc
+test total. The count is **aggregate**, including dependencies; it does
+not independently show which assertions ran in the dedicated fixture. A package with shared fixtures but no dedicated
+test manifest remains `no-dedicated-fixture`. Other packages remain
+`not-run`. A selected unavailable fixture, timeout, or failed suite
+causes a nonzero exit.
+
+Keep this evidence with the CI run rather than committing a supposedly
+permanent pass. `check` verifies the JSON schema, exact Git revision,
+pinned compiler version and current exports. It refuses dirty source or
+a mismatched checkout. It is a freshness check, not a signature; use the
+runner log and artifact to establish that the command actually ran.
+A successful freshness check does not mean every suite passed.

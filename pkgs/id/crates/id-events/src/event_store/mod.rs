@@ -10,6 +10,8 @@
 //! - `hashes`: an event's ID to its position.
 //! - `bodies`: an event's ID to its body bytes, for the events whose headers commit to a
 //!   body (see [`EventStore::event_body`]). A header-only event has no row.
+//! - `talk_body_material`: opaque salt/body material keyed by content commitment,
+//!   independent of event payload bodies. Added on open without a format change.
 //! - `chains`: an author to the applied prefix of their chain: the next sequence
 //!   number, the hash of the last applied event, and the frozen flag.
 //! - `forks`: a fork proof, keyed by its fork point's position: the two headers that conflict at
@@ -76,6 +78,7 @@ use id_store::turso::PipelineTransport;
 mod anchors;
 mod author_events;
 mod backend;
+mod body_material;
 mod chat;
 mod claims;
 mod compaction;
@@ -558,6 +561,13 @@ impl<B: EventStoreStorage> EventStore<B> {
     /// are already initialized. Both native and tenant stores use this path
     /// for device-operation recovery and waiting-pool reconstruction.
     pub fn from_backend(db: B, limits: WaitingLimits, now_ms: u64) -> Result<Self, StoreError> {
+        // A write-side get opens additive native tables; commit that schema
+        // change even when no material exists. Tenant tables are logical names
+        // in the shared row table, so this needs no tenant DDL or sentinel row.
+        db.with_write(|rows| {
+            rows.get(body_material::TABLE, &[])?;
+            Ok(((), true))
+        })?;
         let (recovered, recovery_incomplete) = db.with_write(|rows| {
             let mut txn = &mut *rows;
             let needs_recovery = txn.get("meta", DEVICE_OPS_RECOVERED_KEY)?.is_none();
@@ -747,6 +757,7 @@ impl EventStore<Database> {
             let txn = db.begin_write()?;
             txn.open_table(BLOCKS)?;
             txn.open_table(WRITER_SET_BODIES)?;
+            txn.open_table(TableDefinition::<&[u8], &[u8]>::new(body_material::TABLE))?;
             txn.open_table(DEVICE_OPS)?;
             txn.open_table(FIRST_RECEIPTS)?;
             let recovery = Self::recover_device_ops(&txn)?;
@@ -1898,6 +1909,7 @@ fn initialize(db: &Database) -> Result<(), StoreError> {
     txn.open_table(TAG_FOLD)?;
     txn.open_table(COMPACTED)?;
     txn.open_table(FIRST_RECEIPTS)?;
+    txn.open_table(TableDefinition::<&[u8], &[u8]>::new(body_material::TABLE))?;
     txn.open_table(BLOCKS)?;
     let mut meta = txn.open_table(META)?;
     meta.insert(FORMAT_KEY, FORMAT)?;

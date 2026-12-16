@@ -74,9 +74,9 @@ pub mod login;
 #[cfg(feature = "sandbox-exec")]
 pub mod match_audit;
 pub mod mcp;
+pub mod moderation;
 pub mod nav;
 pub mod peers;
-pub mod moderation;
 pub mod petname;
 pub mod publish;
 pub mod put;
@@ -116,9 +116,9 @@ pub use login::cmd_login;
 #[cfg(feature = "sandbox-exec")]
 pub use match_audit::cmd_match_audit;
 pub use mcp::{cmd_mcp, cmd_mcp_with};
+pub use moderation::cmd_moderation;
 pub use nav::{NavExtend, cmd_nav, cmd_nav_with};
 pub use peers::{PeersOptions, cmd_peers};
-pub use moderation::cmd_moderation;
 pub use petname::cmd_petname;
 pub use publish::{cmd_publications, cmd_publish, cmd_unpublish};
 pub use put::{

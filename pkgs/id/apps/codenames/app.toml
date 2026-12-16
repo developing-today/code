@@ -11,9 +11,14 @@ commands = ["as", "clue", "guess", "end", "reveal"]
 kind = "roc-world"
 source = "program/"
 
+[interfaces.web]
+mode = "adapter"
+route = "/codenames"
+
 [platforms]
-supported = ["roc-world", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
 default_surface = "semantic"
 line_mode = true
+wasm_bundle = "web/codenames-web.wasm"
 purity = "pure"
 permissions = []
