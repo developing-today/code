@@ -627,18 +627,45 @@ class FilesRoutesTest(unittest.TestCase):
         self.assertEqual(dest.read_bytes(), data)
         self.assertFalse(temp.exists())
 
+    def test_write_rejects_bytes_beyond_declared_size(self):
+        dest = self.work / "declared-size-write.bin"
+        dest.write_bytes(b"KEEP-ME")
+        data = b"payload"
+        sha = sha_hex(data)
+        self.ok(
+            "/files/begin",
+            {"path": str(dest), "sha256": sha, "size": len(data) - 1},
+        )
+
+        reply = self.err(
+            "/files/write",
+            {
+                "path": str(dest),
+                "sha256": sha,
+                "offset": 0,
+                "data_b64": base64.b64encode(data).decode(),
+            },
+        )
+        self.assertIn("declared size", reply["error"])
+        self.assertEqual(dest.read_bytes(), b"KEEP-ME")
+        self.assertEqual(Path(temp_for(str(dest), sha)).stat().st_size, 0)
+
     def test_commit_hash_mismatch_keeps_temp_and_destination(self):
         dest = self.work / "mismatch.bin"
         dest.write_bytes(b"KEEP-ME")
         sha = sha_hex(b"the-true-content")
-        self.ok("/files/begin", {"path": str(dest), "sha256": sha, "size": 0})
+        corrupted = b"corrupted"
+        self.ok(
+            "/files/begin",
+            {"path": str(dest), "sha256": sha, "size": len(corrupted)},
+        )
         self.ok(
             "/files/write",
             {
                 "path": str(dest),
                 "sha256": sha,
                 "offset": 0,
-                "data_b64": base64.b64encode(b"corrupted").decode(),
+                "data_b64": base64.b64encode(corrupted).decode(),
             },
         )
         reply = self.err("/files/commit", {"path": str(dest), "sha256": sha})
@@ -647,6 +674,30 @@ class FilesRoutesTest(unittest.TestCase):
         # Destination untouched; temp retained for resume or abort.
         self.assertEqual(dest.read_bytes(), b"KEEP-ME")
         self.assertTrue(Path(temp_for(str(dest), sha)).exists())
+
+    def test_commit_rejects_temp_shorter_than_declared_size(self):
+        dest = self.work / "declared-size-commit.bin"
+        dest.write_bytes(b"KEEP-ME")
+        data = b"payload"
+        sha = sha_hex(data)
+        self.ok(
+            "/files/begin",
+            {"path": str(dest), "sha256": sha, "size": len(data) + 1},
+        )
+        self.ok(
+            "/files/write",
+            {
+                "path": str(dest),
+                "sha256": sha,
+                "offset": 0,
+                "data_b64": base64.b64encode(data).decode(),
+            },
+        )
+
+        reply = self.err("/files/commit", {"path": str(dest), "sha256": sha})
+        self.assertIn("declared size", reply["error"])
+        self.assertEqual(dest.read_bytes(), b"KEEP-ME")
+        self.assertEqual(Path(temp_for(str(dest), sha)).read_bytes(), data)
 
     # -- AC2: a killed transfer resumes and completes -------------------
 
@@ -666,6 +717,9 @@ class FilesRoutesTest(unittest.TestCase):
             },
         )
         self.assertFalse(dest.exists())
+        # A restarted daemon loses only in-memory transfer metadata; a
+        # new begin re-registers the same declared size for the durable temp.
+        self.restart_agent()
         # A fresh client re-derives the temp name and resumes from its size.
         st = self.ok("/files/stat", {"path": temp_for(str(dest), sha), "sha256": False})
         self.assertEqual(st["size"], CHUNK)
@@ -880,7 +934,12 @@ class FilesRoutesTest(unittest.TestCase):
     def test_bad_mode_refused(self):
         reply = self.err(
             "/files/begin",
-            {"path": str(self.work / "x"), "sha256": "a" * 64, "mode": "0755"},
+            {
+                "path": str(self.work / "x"),
+                "sha256": "a" * 64,
+                "size": 0,
+                "mode": "0755",
+            },
         )
         self.assertIn("mode must be an integer", reply["error"])
 
@@ -892,7 +951,11 @@ class FilesRoutesTest(unittest.TestCase):
     def test_begin_requires_existing_parent(self):
         reply = self.err(
             "/files/begin",
-            {"path": str(self.work / "no-such-dir" / "f"), "sha256": "a" * 64},
+            {
+                "path": str(self.work / "no-such-dir" / "f"),
+                "sha256": "a" * 64,
+                "size": 0,
+            },
         )
         self.assertIn("no such directory", reply["error"])
 
