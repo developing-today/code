@@ -11,10 +11,13 @@ checkout, run from `pkgs/id`:
 record=$(mktemp)
 python3 -B scripts/roc_package_conformance.py record --format json \
   --package id-calendar-recurrence --package id-layout > "$record" &&
-python3 -B scripts/roc_package_conformance.py check "$record"
+python3 -B scripts/roc_package_conformance.py render "$record"
 ```
 
-Use `--format markdown` (the default) to generate a readable table instead.
+`render` checks freshness before printing the table and does not rerun the
+consumer suites. Use `check` for freshness alone, or `record --format markdown`
+for a one-step run and table. Rendering (like checking) is not a test verdict;
+keep the preceding `record` exit status in any publishing step.
 Both formats list the full inventory. A selected fixture is marked
 `suite-passed` only when its invocation succeeds with a positive Roc
 test total. The count is **aggregate**, including dependencies; it does
