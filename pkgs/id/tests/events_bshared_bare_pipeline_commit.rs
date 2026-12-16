@@ -117,7 +117,7 @@ fn bare_pipeline_with_no_hooks_commits_with_empty_annotations_and_outbox() {
     let c = ctx("alice");
     let ev_env = signed_event(61, 0, None);
     let env = carrier("alice", &alice, &ev_env);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let shared = SharedEventStore::new(store);
     let items = [BatchAdmissionItem::new(op("op-bare"), &env, &c)];
