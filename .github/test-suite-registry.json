@@ -5900,7 +5900,7 @@
         "pkgs/id/apps/seed-germination-planner/core/App.roc",
         "pkgs/id/apps/seed-germination-planner/web/build.sh"
       ],
-      "invocation": "cd pkgs/id-explorer && npm install --no-save --no-audit --no-fund playwright-core@1.63.0 && python3 catalog.py --write && node --test test/seed-germination-catalog.test.mjs && nix-shell starter-tools.nix --run 'cd ../id && python3 scripts/roc-kit.py build apps/seed-germination-planner --target all' && PLAYWRIGHT_CORE=\"$PWD/node_modules/playwright-core/index.mjs\" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN=\"$(command -v chromium)\" node ../id/scripts/test_roc_kit_web.mjs --seed-germination ../id/apps/seed-germination-planner/dist/seed-germination-planner.html'",
+      "invocation": "cd pkgs/id-explorer && npm install --no-save --no-audit --no-fund playwright-core@1.63.0 && python3 catalog.py --write && node --test test/seed-germination-catalog.test.mjs && nix-shell starter-tools.nix --run 'cd ../id && python3 scripts/roc-kit.py build apps/seed-germination-planner --target web' && PLAYWRIGHT_CORE=\"$PWD/node_modules/playwright-core/index.mjs\" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN=\"$(command -v chromium)\" node ../id/scripts/test_roc_kit_web.mjs --seed-germination ../id/apps/seed-germination-planner/dist/seed-germination-planner.html'",
       "venue": {
         "workflow": ".github/workflows/id-explorer-deploy.yml",
         "job_step": "apps / Build and check Seed Germination Planner browser fixture",
