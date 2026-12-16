@@ -46,6 +46,9 @@ type HTTPTransport struct {
 	negotiated string
 	// getStream is set once the standalone GET stream has been started.
 	getStream bool
+	// sessionGeneration tags inbound frames at HTTP request/stream start so
+	// delayed bytes cannot be mistaken for frames from a recovered session.
+	sessionGeneration uint64
 
 	incoming chan inbound
 	errCh    chan error
@@ -238,7 +241,7 @@ func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
 	if err != nil {
 		return err
 	}
-	req = req.WithContext(httpDispatchContext(req.Context(), msg))
+	req = req.WithContext(t.inboundContext(httpDispatchContext(req.Context(), msg)))
 	t.setHeadersFor(req, msg)
 
 	resp, err := t.hc.Do(req)
@@ -272,7 +275,7 @@ func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
 		// one -- which is how an UnsupportedProtocolVersionError reaches the
 		// code that knows to retry.
 		if he.rpc != nil && he.id != nil && sameID(he.id, msg) {
-			t.push(he.Body)
+			t.pushFrom(req.Context(), he.Body)
 			return nil
 		}
 		return he
@@ -286,7 +289,7 @@ func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
 		t.wg.Add(1)
 		go func() {
 			defer t.wg.Done()
-			st := t.readSSE(ctx, resp.Body, reqID)
+			st := t.readSSE(req.Context(), resp.Body, reqID)
 			_ = resp.Body.Close()
 			if reqID == nil || st.answered || ctx.Err() != nil {
 				return
@@ -333,12 +336,12 @@ func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
 				return fmt.Errorf("mcpclient: %s replied with a non-JSON body larger than the %d-byte limit", t.url, limit)
 			}
 			if len(bytes.TrimSpace(b)) > 0 {
-				t.push(b)
+				t.pushFrom(req.Context(), b)
 			}
 			return nil
 		}
 		head.done = true
-		t.push(first)
+		t.pushFrom(req.Context(), first)
 		t.wg.Add(1)
 		go func() {
 			defer t.wg.Done()
@@ -348,7 +351,7 @@ func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
 				if dec.Decode(&next) != nil {
 					return
 				}
-				t.push(next)
+				t.pushFrom(req.Context(), next)
 			}
 		}()
 	}
@@ -422,6 +425,9 @@ func parseSSERetry(value string) (d time.Duration, ok bool) {
 // origin on with it so the answer can be attributed to the call that
 // provoked it rather than inferred from whoever else shares the session.
 func (t *HTTPTransport) readSSE(origin context.Context, r io.Reader, reqID json.RawMessage) sseState {
+	if sourced, ok := r.(interface{ originContext() context.Context }); ok {
+		origin = sourced.originContext()
+	}
 	var st sseState
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxLine)
@@ -545,6 +551,7 @@ func (t *HTTPTransport) get(ctx context.Context, lastID string) (io.ReadCloser, 
 	if err != nil {
 		return nil, err
 	}
+	req = req.WithContext(t.inboundContext(req.Context()))
 	t.setHeadersFor(req, nil)
 	req.Header.Del("Content-Type")
 	req.Header.Set("Accept", "text/event-stream")
@@ -563,8 +570,15 @@ func (t *HTTPTransport) get(ctx context.Context, lastID string) (io.ReadCloser, 
 		_ = resp.Body.Close()
 		return nil, &HTTPStatusError{URL: t.url, Status: resp.StatusCode}
 	}
-	return resp.Body, nil
+	return &originReadCloser{ReadCloser: resp.Body, ctx: req.Context()}, nil
 }
+
+type originReadCloser struct {
+	io.ReadCloser
+	ctx context.Context
+}
+
+func (r *originReadCloser) originContext() context.Context { return r.ctx }
 
 var streamClient = &http.Client{CheckRedirect: refuseCrossOriginRedirect}
 
@@ -606,7 +620,7 @@ func (t *HTTPTransport) listen() {
 				failures++
 			} else {
 				failures = 0
-				next := t.readSSE(context.TODO(), body, nil)
+				next := t.readSSE(t.inboundContext(ctx), body, nil)
 				_ = body.Close()
 				if next.lastID != "" {
 					st.lastID = next.lastID
@@ -661,6 +675,15 @@ func answers(payload []byte, id json.RawMessage) bool {
 	}
 	return json.Unmarshal(trimmed, &one) == nil && one.Method == "" &&
 		bytes.Equal(bytes.TrimSpace(one.ID), bytes.TrimSpace(id))
+}
+
+type inboundGenerationKey struct{}
+
+func (t *HTTPTransport) inboundContext(ctx context.Context) context.Context {
+	t.sessionMu.RLock()
+	generation := t.sessionGeneration
+	t.sessionMu.RUnlock()
+	return context.WithValue(ctx, inboundGenerationKey{}, generation)
 }
 
 // inbound is one received frame and the context of the request it arrived
@@ -877,6 +900,7 @@ func (t *HTTPTransport) forgetSession() bool {
 		return false
 	}
 	t.sessionID = ""
+	t.sessionGeneration++
 	return true
 }
 

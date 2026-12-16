@@ -31,6 +31,22 @@ func (failedRecoveryTransport) Close() error          { return nil }
 func (failedRecoveryTransport) Info() string          { return "failed-recovery-test" }
 func (failedRecoveryTransport) forgetSession() bool   { return true }
 
+func TestOldServerRequestReplyCannotCrossLegacyRecoveryWithReusedIDRejectsLateAdmission(t *testing.T) {
+	transport := &serverRequestReplyTransport{sent: make(chan []byte, 1)}
+	c := &Client{t: transport, asked: map[string]*askedReq{}}
+	c.serverRequestMu.Lock()
+	c.serverRequestGeneration = 1
+	c.serverRequestMu.Unlock()
+	oldOrigin := context.WithValue(context.Background(), inboundGenerationKey{}, uint64(0))
+	c.handleServerRequest(oldOrigin, json.RawMessage(`17`), "elicitation/create", json.RawMessage(`{}`))
+	c.mu.Lock()
+	admitted := len(c.asked)
+	c.mu.Unlock()
+	if admitted != 0 {
+		t.Fatalf("old-session request admitted after recovery: %d", admitted)
+	}
+}
+
 func TestLegacySession404RecoveryFailureKeepsServerRequestAdmissionClosed(t *testing.T) {
 	var oldCancelled bool
 	old := &askedReq{

@@ -827,6 +827,13 @@ func (c *Client) handleServerRequest(origin context.Context, id json.RawMessage,
 	key := idKey(id)
 	ctx, cancel := context.WithTimeout(base, defaults.ElicitHandlerTimeout)
 	c.serverRequestMu.Lock()
+	if origin != nil {
+		if generation, tagged := origin.Value(inboundGenerationKey{}).(uint64); tagged && generation != c.serverRequestGeneration {
+			c.serverRequestMu.Unlock()
+			cancel()
+			return
+		}
+	}
 	if c.serverRequestRecovering {
 		// A request arriving during replacement cannot be attributed safely
 		// to either the old or the new legacy session.
