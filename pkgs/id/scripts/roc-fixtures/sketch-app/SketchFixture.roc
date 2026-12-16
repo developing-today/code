@@ -4,22 +4,43 @@ import world.RocJson
 SketchFixture := {}.{}
 
 field : RocJson, Str -> RocJson
-field = |value, key| RocJson.get(value, key) ?? RocJson.Null
+field = |value, key| match RocJson.get(value, key) {
+    Ok(found) => found
+    Err(_) => crash "missing Sketch record field: ${key}"
+}
 
 string : RocJson, Str -> Str
-string = |value, key| RocJson.as_string(field(value, key)) ?? ""
+string = |value, key| match RocJson.as_string(field(value, key)) {
+    Ok(found) => found
+    Err(_) => crash "not a Sketch string field: ${key}"
+}
+
+number : RocJson, Str -> Str
+number = |value, key| match RocJson.as_number(field(value, key)) {
+    Ok(found) => found
+    Err(_) => crash "not a Sketch number field: ${key}"
+}
 
 items : RocJson, Str -> List(RocJson)
-items = |doc, name| RocJson.as_array(field(doc, name)) ?? []
+items = |doc, name| match RocJson.as_array(field(doc, name)) {
+    Ok(found) => found
+    Err(_) => crash "not a Sketch array field: ${name}"
+}
 
 record : App.State -> RocJson
-record = |model| RocJson.decode((App.program.records)(model)) ?? RocJson.Null
+record = |model| match RocJson.decode((App.program.records)(model)) {
+    Ok(doc) => doc
+    Err(_) => crash "invalid Sketch record JSON"
+}
 
 visible : App.State -> List(Str)
 visible = |model| List.map(items(record(model), "visible_strokes"), |row| string(row, "id"))
 
 tombstones : App.State -> List(Str)
-tombstones = |model| List.map(items(record(model), "tombstones"), |row| RocJson.as_string(row) ?? "")
+tombstones = |model| List.map(items(record(model), "tombstones"), |row| match RocJson.as_string(row) {
+    Ok(id) => id
+    Err(_) => crash "non-string Sketch tombstone"
+})
 
 outcome : App.State -> Str
 outcome = |model| string(record(model), "outcome")
@@ -58,7 +79,7 @@ expect {
         and outcome(replayed) == "copied" and visible(replayed) == ["b", "a-redo"]
         and tombstones(replayed) == ["a"] and string(info, "id") == "a-redo"
         and string(info, "shape") == "line" and string(info, "copy_of") == "a"
-        and RocJson.as_number(field(info, "author")) == Ok("7")
+        and number(info, "author") == "7"
         and (App.program.snapshot)(replayed) == (App.program.snapshot)(direct)
 }
 
