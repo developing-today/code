@@ -916,6 +916,83 @@ to_local = |name, utc| match zone_named(name) {
     }
 }
 
+## An RFC 9557 (IXDTF) timestamp for a wall-clock minute in a pinned zone,
+## such as `2026-03-08T03:30:00-04:00[America/New_York]` (#22988). The
+## minute is read as `to_utc` reads it, so a time the spring change skips is
+## written at the wall time it lands on and a repeated autumn time as its
+## first, daylight instance. A zone outside the pinned table is read as UTC
+## and written with `Z` and no suffix.
+ixdtf_text : Str, U64 -> Str
+ixdtf_text = |zone, local| match zone_named(zone) {
+    Err(_) => "${fmt_date(local / minutes_per_day)}T${fmt_hhmm(local % minutes_per_day)}:00Z"
+    Ok(_) => {
+        utc = to_utc(zone, local)
+        wall = to_local(zone, utc)
+        ahead = wall >= utc
+        size = if ahead { wall - utc } else { utc - wall }
+        "${fmt_date(wall / minutes_per_day)}T${fmt_hhmm(wall % minutes_per_day)}:00${fmt_ixdtf_offset(ahead, size)}[${zone}]"
+    }
+}
+
+## `+HH:MM` or `-HH:MM`; a zero offset is `+00:00` (RFC 3339 keeps `-00:00`
+## for an unknown local offset).
+fmt_ixdtf_offset : Bool, U64 -> Str
+fmt_ixdtf_offset = |ahead, minutes| {
+    sign = if ahead { "+" } else { "-" }
+    "${sign}${pad2(minutes / 60)}:${pad2(minutes % 60)}"
+}
+
+## Read `YYYY-MM-DDTHH:MM[:SS](Z|+HH:MM|-HH:MM)[Zone]` (the zone suffix may
+## carry the RFC 9557 critical flag `!`) back to a wall-clock minute in a
+## pinned zone. With a numeric offset the zone must have that offset at that
+## instant, so a time the spring change skips, or any other mismatch, is
+## refused as `INCONSISTENT` instead of silently picking a side. `Z` names
+## the instant only, and the wall time comes from the zone. Seconds must be
+## zero, because the calendar keeps minutes.
+parse_ixdtf : Str -> Try({ zone : Str, local : U64 }, Str)
+parse_ixdtf = |text| {
+    b = Str.to_utf8(text)
+    y = digits(b, 0, 4)
+    mo = digits(b, 5, 2)
+    d = digits(b, 8, 2)
+    h = digits(b, 11, 2)
+    mi = digits(b, 14, 2)
+    seps = byte_at(b, 4) == 45 and byte_at(b, 7) == 45 and byte_at(b, 10) == 84 and byte_at(b, 13) == 58
+    has_secs = byte_at(b, 16) == 58
+    sec = if has_secs { digits(b, 17, 2) } else { { ok: Bool.True, value: 0 } }
+    off_at = if has_secs { 19 } else { 16 }
+    sign = byte_at(b, off_at)
+    off_h = digits(b, off_at + 1, 2)
+    off_m = digits(b, off_at + 4, 2)
+    zulu = sign == 90
+    numeric = (sign == 43 or sign == 45) and off_h.ok and off_m.ok and byte_at(b, off_at + 3) == 58 and off_h.value <= 23 and off_m.value <= 59
+    zone_at = if zulu { off_at + 1 } else { off_at + 6 }
+    name_at = if byte_at(b, zone_at + 1) == 33 { zone_at + 2 } else { zone_at + 1 }
+    len = List.len(b)
+    fields_ok = y.ok and mo.ok and d.ok and h.ok and mi.ok and sec.ok and seps
+    if !fields_ok or mo.value < 1 or mo.value > 12 or d.value < 1 or h.value > 23 or mi.value > 59 or sec.value > 59 {
+        Err("SYNTAX")
+    } else if d.value > days_in_month(y.value, mo.value) {
+        Err("SYNTAX")
+    } else if !(zulu or numeric) or byte_at(b, zone_at) != 91 or len < name_at + 2 or byte_at(b, len - 1) != 93 {
+        Err("SYNTAX")
+    } else if sec.value != 0 {
+        Err("SECONDS")
+    } else {
+        name = Str.from_utf8_lossy(List.sublist(b, { start: name_at, len: len - 1 - name_at }))
+        stamp = local_at(y.value, mo.value, d.value, h.value, mi.value)
+        size = off_h.value * 60 + off_m.value
+        utc = if zulu { stamp } else if sign == 43 { stamp - size } else { stamp + size }
+        match zone_named(name) {
+            Err(_) => Err("ZONE")
+            Ok(_) => {
+                wall = to_local(name, utc)
+                if zulu or wall == stamp { Ok({ zone: name, local: wall }) } else { Err("INCONSISTENT") }
+            }
+        }
+    }
+}
+
 ## `+HHMM` or `-HHMM`.
 fmt_offset : Bool, U64 -> Str
 fmt_offset = |ahead, minutes| {
@@ -2710,6 +2787,40 @@ expect utc_text("America/New_York", local_at(2026, 11, 1, 1, 30)) == "2026-11-01
 expect utc_text("America/New_York", local_at(2026, 11, 1, 2, 0)) == "2026-11-01 07:00"
 expect utc_text("Europe/London", local_at(2026, 3, 29, 1, 30)) == "2026-03-29 01:30"
 expect utc_text("Europe/London", local_at(2026, 10, 25, 1, 30)) == "2026-10-25 00:30"
+
+# RFC 9557 (IXDTF) conformance vectors (#22988).
+expect ixdtf_text("America/New_York", local_at(2026, 1, 15, 9, 0)) == "2026-01-15T09:00:00-05:00[America/New_York]"
+expect ixdtf_text("America/New_York", local_at(2026, 7, 15, 9, 0)) == "2026-07-15T09:00:00-04:00[America/New_York]"
+expect ixdtf_text("America/New_York", local_at(2026, 3, 8, 2, 30)) == "2026-03-08T03:30:00-04:00[America/New_York]"
+expect ixdtf_text("America/New_York", local_at(2026, 11, 1, 1, 30)) == "2026-11-01T01:30:00-04:00[America/New_York]"
+expect ixdtf_text("Asia/Kolkata", local_at(2026, 7, 15, 9, 0)) == "2026-07-15T09:00:00+05:30[Asia/Kolkata]"
+expect ixdtf_text("America/St_Johns", local_at(2026, 7, 15, 9, 0)) == "2026-07-15T09:00:00-02:30[America/St_Johns]"
+expect ixdtf_text("Europe/London", local_at(2026, 1, 15, 12, 0)) == "2026-01-15T12:00:00+00:00[Europe/London]"
+expect ixdtf_text("Europe/London", local_at(2026, 3, 29, 1, 30)) == "2026-03-29T02:30:00+01:00[Europe/London]"
+expect ixdtf_text("Mars/Olympus_Mons", local_at(2026, 1, 15, 9, 0)) == "2026-01-15T09:00:00Z"
+expect parse_ixdtf("2026-07-15T09:00:00-04:00[America/New_York]") == Ok({ zone: "America/New_York", local: local_at(2026, 7, 15, 9, 0) })
+expect parse_ixdtf("2026-07-15T09:00-04:00[America/New_York]") == Ok({ zone: "America/New_York", local: local_at(2026, 7, 15, 9, 0) })
+expect parse_ixdtf("2026-07-15T09:00:00-04:00[!America/New_York]") == Ok({ zone: "America/New_York", local: local_at(2026, 7, 15, 9, 0) })
+expect parse_ixdtf("2026-07-15T13:00:00Z[America/New_York]") == Ok({ zone: "America/New_York", local: local_at(2026, 7, 15, 9, 0) })
+expect parse_ixdtf("2026-11-01T01:30:00-05:00[America/New_York]") == Ok({ zone: "America/New_York", local: local_at(2026, 11, 1, 1, 30) })
+expect parse_ixdtf("2026-07-15T09:00:00-05:00[America/New_York]") == Err("INCONSISTENT")
+expect parse_ixdtf("2026-03-08T02:30:00-05:00[America/New_York]") == Err("INCONSISTENT")
+expect parse_ixdtf("2026-07-15T09:00:30-04:00[America/New_York]") == Err("SECONDS")
+expect parse_ixdtf("2026-07-15T09:00:00+00:00[Mars/Olympus_Mons]") == Err("ZONE")
+expect parse_ixdtf("2026-02-30T09:00:00-05:00[America/New_York]") == Err("SYNTAX")
+expect parse_ixdtf("2026-07-15T09:00:00-04:00") == Err("SYNTAX")
+expect parse_ixdtf("2026-07-15 09:00:00-04:00[America/New_York]") == Err("SYNTAX")
+expect {
+    cases = [
+        { zone: "America/New_York", local: local_at(2026, 3, 8, 2, 30) },
+        { zone: "America/New_York", local: local_at(2026, 11, 1, 1, 30) },
+        { zone: "Europe/Berlin", local: local_at(2026, 6, 10, 10, 0) },
+        { zone: "Australia/Sydney", local: local_at(2026, 1, 15, 9, 0) },
+        { zone: "America/Santiago", local: local_at(2026, 7, 15, 9, 0) },
+        { zone: "Asia/Kolkata", local: local_at(2026, 7, 15, 9, 0) },
+    ]
+    List.all(cases, |c| parse_ixdtf(ixdtf_text(c.zone, c.local)) == Ok({ zone: c.zone, local: to_local(c.zone, to_utc(c.zone, c.local)) }))
+}
 
 # RFC 5545 section 3.3.10 oracle: generated gap instances neither appear nor
 # consume COUNT; the imported fixture must reach March 10 in both projections.

@@ -24,17 +24,16 @@ def manifests(root, include_all):
                     break
 
 
-def package_alias(folder):
-    # The sprite guide uses "sprites". Its isolated test's "kit" alias is
-    # already taken by id-app-kit in a combined application.
+def package_alias(manifest):
+    folder = manifest.parent
+    # Keep the published documentation alias, which is distinct from app-kit.
     if folder.name == "id-sprites":
         return "sprites"
-    # Prefer an alias already exercised by the package's public consumer.
     consumer = folder / "tests/package.roc"
     if consumer.is_file():
-        match = re.search(r'\b([a-z][a-z0-9_]*)\s*:\s*"\.\./package\.roc"', consumer.read_text(encoding="utf-8"))
-        if match:
-            return match[1]
+        for alias, relative in fixture_alias_bindings(consumer.read_text(encoding="utf-8")):
+            if relative == f"../{manifest.name}":
+                return alias
     return folder.name[3:].replace("-", "_")
 
 
@@ -68,7 +67,7 @@ def catalog(root, include_all=False):
     for path, bundled in manifests(root, include_all):
         folder = path.parent
         manifest = path.read_text(encoding="utf-8")
-        alias = package_alias(folder)
+        alias = package_alias(path)
         for module in manifest_exports(manifest, path):
             module_path = folder / f"{module}.roc"
             generator = GENERATED.get((folder.name, module))
@@ -94,13 +93,18 @@ def catalog(root, include_all=False):
                        signatures=members, bundled=bundled)
 
 
-def fixture_package_aliases(source):
-    """Read explicit path aliases, not comments or module body strings."""
+def fixture_alias_bindings(source):
+    """Read explicit (alias, path) bindings from the package header only."""
     code = uncomment_manifest(source)
     header = re.match(r'\s*package\s*\[[^\]]*\]\s*\{((?:[^"}]|"(?:\\.|[^"\\\n])*")*)\}', code)
     if not header:
         return []
-    return re.findall(r'(?:^|,)\s*[a-z][a-z0-9_]*\s*:\s*"(\.\.?/[^"\\\n]+\.roc)"\s*(?=,|$)', header[1])
+    return re.findall(r'(?:^|,)\s*([a-z][a-z0-9_]*)\s*:\s*"(\.\.?/[^"\\\n]+\.roc)"\s*(?=,|$)', header[1])
+
+
+def fixture_package_aliases(source):
+    """Read fixture paths for inventory without treating other strings as imports."""
+    return [path for _, path in fixture_alias_bindings(source)]
 
 
 def package_inventory(root):
