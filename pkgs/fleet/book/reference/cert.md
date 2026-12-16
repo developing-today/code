@@ -127,14 +127,14 @@ directory. Consult `fleet cert explain signer-source` for the exact rule.
   above. `new-set` creates a root set plus the Base and Internal Web issuer
   sets in one run (`--name`, `--domain`, `--base`, `--algorithms`,
   `--custody`, `--escrow-recipient`, `--publish`). `new-intermediate
-  --set <name-or-dir>` adds an issuer set (default name `Base`; `--purpose`,
+--set <name-or-dir>` adds an issuer set (default name `Base`; `--purpose`,
   `--custody`, `--publish`). `new-leaf --issuer <name-or-dir> --name <leaf>`
   issues a leaf (`--profile`, default `server`; repeat `--dns` for names;
   `--publish`). `renew-any --bundle <dir>` renews whatever kind of bundle the
   directory holds and refuses trust bundles; `--rotate` rotates instead.
   `publish-now --bundle <dir>` runs `publish apply --to both` and then
   `verify --live`, exiting 1 when live verification fails. `completions
-  <bash|zsh|fish>` prints the shell completion script.
+<bash|zsh|fish>` prints the shell completion script.
 
 Validity uses RFC 3339 instants and Gregorian calendar arithmetic. The crate
 clamps issuer/leaf validity to the signer's validity window and records the
