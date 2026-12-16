@@ -22,7 +22,6 @@ func TestGuestExecutionStopsOnContextCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load infinite-loop guest: %v", err)
 	}
-	defer func() { _ = src.Close(context.Background()) }()
 
 	result := make(chan error, 1)
 	go func() {
@@ -49,7 +48,12 @@ func TestGuestExecutionStopsOnContextCancellation(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("ListTools error = %v, want context.Canceled", err)
 		}
+		if err := src.Close(context.Background()); err != nil {
+			t.Errorf("close source: %v", err)
+		}
 	case <-time.After(time.Second):
+		// Do not close the runtime here: before the fix, closing it cannot
+		// interrupt the guest and could keep the failing test process alive.
 		t.Fatal("ListTools did not stop promptly after cancellation")
 	}
 }
