@@ -11,10 +11,10 @@ Pure civil-date calculation and local event data. No timezone conversion, alarms
 | `AgendaText` | Format agenda results as text. |
 | `EditText` | Parse text commands into typed journal edits. |
 | `Anniversary` | Calculate civil anniversaries. |
-| `Icalendar` | Export all-day iCalendar data using caller-supplied timestamps and IDs. |
+| `Icalendar` | Export and parse the supported all-day iCalendar profile; export VTODO tasks. Exports use caller-supplied timestamps and IDs. |
 | `Merge` | Reconcile three snapshots of a single event. |
 | `BatchMerge` | Reconcile three bounded event snapshots by ID. |
-| `Portable` | Export and restore a portable event snapshot, not its edit history. |
+| `Portable` | Export and restore supported single-day, nonrecurring iCalendar events, not their edit history. |
 | `ImportPreview` | Inspect proposed imports without applying them. |
 | `ImportAccept` | Return updated state with explicitly selected portable additions; perform no write. |
 
