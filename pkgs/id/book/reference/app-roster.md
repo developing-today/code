@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `45c3b5a8e9f18f74d03cde1a7a5938bb7949c0d959d8e3f5619500e649c50dcb` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `7637bdcf2463b1b2c54e59e2e1aa47f098ce1d54affb3b7545d8c300a5982f38` (sorted paths and manifest contents).
 
-Tracked app manifests: **177**.
+Tracked app manifests: **178**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -63,6 +63,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `drive-time` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `eights` | `program/` | roc-world |
 | `emberhold` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `epoch-time-convert` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `euchre-table` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `farkle` | `program/` | roc-world, roc-web-wasm |
 | `faultline` | `program/` | roc-world, roc-web-wasm, roc-stdio |
