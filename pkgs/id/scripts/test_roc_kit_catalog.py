@@ -54,6 +54,25 @@ class Catalog(unittest.TestCase):
             self.assertTrue((ROOT / row["path"]).is_file(), row)
         self.assertIn("source only", self.search("--all", "Qr.to_svg").stdout)
 
+    def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
+        result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        inventory = json.loads(result.stdout)
+        by_name = {row["package"]: row for row in inventory}
+        self.assertEqual(list(by_name), sorted(by_name))
+        self.assertEqual(set(by_name), {p.name for p in (ROOT / "packages").glob("id-*")
+                                       if (p / "package.roc").is_file() or (p / "main.roc").is_file()})
+        self.assertEqual(by_name["id-qr"]["modules"], ["Qr"])
+        self.assertEqual(by_name["id-qr"]["import_policy"], "zero-dependency")
+        self.assertIn("packages/id-qr/tests/package.roc", by_name["id-qr"]["consumer_manifests"])
+        self.assertEqual(by_name["id-feed-reader"]["manifest"], "packages/id-feed-reader/main.roc")
+        self.assertEqual(by_name["id-feed-reader"]["import_policy"], "unclassified")
+        self.assertTrue(by_name["id-feed-reader"]["import_observations"])
+        for row in inventory:
+            for consumer in row["consumer_manifests"]:
+                self.assertTrue((ROOT / consumer).is_file(), consumer)
+
     def test_typo_hint_keeps_stdout_machine_readable(self):
         # Oracle: stderr carries human hints independently of the JSON protocol.
         result = self.search("--json", "Histroy", status=1)
