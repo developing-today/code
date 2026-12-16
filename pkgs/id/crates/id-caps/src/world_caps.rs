@@ -2625,8 +2625,6 @@ mod tests {
                 "ws.connect",
                 "ws.send",
                 "ws.close",
-                "ws.send",
-                "ws.close",
                 "exec.python",
                 "ipc.call",
                 "ipc.subscribe",
