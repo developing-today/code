@@ -49,6 +49,8 @@ echo "=== term-parity: paint-primary fixtures vs the actual Roc Term contract (#
 bash scripts/term-parity-test.sh
 echo "=== roc-cap-demo: capability-dependent library + app, both negative tests (#5957) ==="
 bash examples/roc-cap-demo/roc-cap-demo-test.sh
+echo "=== QR: independent matrix and portable encoder consumer (#26130) ==="
+roc test packages/id-qr/tests/package.roc
 echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) ==="
 roc test packages/id-currency-quote/tests/package.roc
 echo "=== id-journal: immutable typed append descriptor model (#21986) ==="
