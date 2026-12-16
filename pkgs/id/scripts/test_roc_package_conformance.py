@@ -25,9 +25,9 @@ def completed(code=0, stdout="All (4) tests passed in 0.3 ms.\n"):
 
 class Conformance(unittest.TestCase):
     def test_only_one_positive_total_and_success_qualify(self):
-        self.assertEqual(verdict(completed()), ("passed", 4))
+        self.assertEqual(verdict(completed()), ("suite-passed", 4))
         self.assertEqual(verdict(completed(stdout="\x1b[32mAll (1) tests passed in 2 ms.\x1b[0m\n")),
-                         ("passed", 1))
+                         ("suite-passed", 1))
         for code, text in [(0, ""), (0, "All (0) tests passed in 0 ms."),
                            (1, completed().stdout), (0, completed().stdout * 2)]:
             with self.subTest(code=code, text=text):
@@ -53,8 +53,8 @@ class Conformance(unittest.TestCase):
         data, calls = self.record()
         self.assertEqual(calls, [(ROOT, ["roc", "test", ROWS[0]["fixture"]], 120)])
         self.assertEqual([row["status"] for row in data["packages"]],
-                         ["passed", "no-dedicated-fixture", "not-run"])
-        self.assertIn("passed (4)", markdown(data))
+                         ["suite-passed", "no-dedicated-fixture", "not-run"])
+        self.assertIn("suite-passed (4)", markdown(data))
         self.assertIn("no-dedicated-fixture", markdown(data))
         self.verify(data)
 
@@ -71,7 +71,7 @@ class Conformance(unittest.TestCase):
 
         data, _ = self.record(simulated=timeout)
         self.assertEqual(data["packages"][0]["status"], "failed")
-        self.assertIsNone(data["packages"][0]["tests"])
+        self.assertIsNone(data["packages"][0]["aggregate_tests"])
 
     def test_changed_revision_and_compiler_are_stale(self):
         data, _ = self.record()
@@ -92,12 +92,12 @@ class Conformance(unittest.TestCase):
     def test_a_pass_cannot_lack_positive_counts_or_a_fixture(self):
         data, _ = self.record()
         for value in (None, 0, True, "4"):
-            data["packages"][0]["tests"] = value
+            data["packages"][0]["aggregate_tests"] = value
             with self.assertRaisesRegex(ValueError, "positive test count"):
                 self.verify(data)
         data, _ = self.record()
-        data["packages"][1]["status"] = "passed"
-        data["packages"][1]["tests"] = 9
+        data["packages"][1]["status"] = "suite-passed"
+        data["packages"][1]["aggregate_tests"] = 9
         with self.assertRaisesRegex(ValueError, "dedicated fixture"):
             self.verify(data)
 

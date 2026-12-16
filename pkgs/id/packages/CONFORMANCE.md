@@ -10,14 +10,15 @@ checkout, run from `pkgs/id`:
 ```sh
 record=$(mktemp)
 python3 -B scripts/roc_package_conformance.py record --format json \
-  --package id-calendar-recurrence --package id-layout > "$record"
+  --package id-calendar-recurrence --package id-layout > "$record" &&
 python3 -B scripts/roc_package_conformance.py check "$record"
 ```
 
 Use `--format markdown` (the default) to generate a readable table instead.
-Both formats list the full inventory, and only name as passing those
-selected, dedicated public fixtures that returned success and one
-positive Roc test total. A package with shared fixtures but no dedicated
+Both formats list the full inventory. A selected fixture is marked
+`suite-passed` only when its invocation succeeds with a positive Roc
+test total. The count is **aggregate**, including dependencies; it does
+not independently show which assertions ran in the dedicated fixture. A package with shared fixtures but no dedicated
 test manifest remains `no-dedicated-fixture`. Other packages remain
 `not-run`. A selected unavailable fixture, timeout, or failed suite
 causes a nonzero exit.
@@ -27,4 +28,4 @@ permanent pass. `check` verifies the JSON schema, exact Git revision,
 pinned compiler version and current exports. It refuses dirty source or
 a mismatched checkout. It is a freshness check, not a signature; use the
 runner log and artifact to establish that the command actually ran.
-It does not broaden the fixture's assertions to all exports.
+A successful freshness check does not mean every suite passed.

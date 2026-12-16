@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"Roc compiler version\s+([^\s]+)")
 PASS = re.compile(r"^All \(([1-9][0-9]*)\) tests passed in .+$", re.MULTILINE)
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-STATUSES = {"passed", "failed", "not-run", "no-dedicated-fixture"}
+STATUSES = {"suite-passed", "failed", "not-run", "no-dedicated-fixture"}
 
 
 def invoke(root, args, *, timeout=20):
@@ -61,7 +61,7 @@ def verdict(result):
     totals = PASS.findall(ANSI.sub("", result.stdout))
     if len(totals) != 1:
         return ("failed", None)
-    return ("passed", int(totals[0]))
+    return ("suite-passed", int(totals[0]))
 
 
 def generate(root, selected, *, run=invoke):
@@ -71,7 +71,7 @@ def generate(root, selected, *, run=invoke):
     if unknown:
         raise ValueError("unknown package(s): " + ", ".join(sorted(unknown)))
     for row in rows:
-        row["tests"] = None
+        row["aggregate_tests"] = None
         if not row["fixture"]:
             row["status"] = "no-dedicated-fixture"
         elif row["package"] not in selected:
@@ -79,7 +79,7 @@ def generate(root, selected, *, run=invoke):
         else:
             try:
                 result = run(root, ["roc", "test", row["fixture"]], timeout=120)
-                row["status"], row["tests"] = verdict(result)
+                row["status"], row["aggregate_tests"] = verdict(result)
                 if row["status"] == "failed":
                     print(f"{row['package']}: {result.stdout[-4000:]}", file=sys.stderr)
             except subprocess.TimeoutExpired:
@@ -91,7 +91,7 @@ def generate(root, selected, *, run=invoke):
 
 
 def check(root, data):
-    if not isinstance(data, dict) or data.get("schema") != 1:
+    if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
         raise ValueError("unknown conformance record schema")
     source = identity(root)
     if any(data.get(key) != value for key, value in source.items()):
@@ -103,26 +103,26 @@ def check(root, data):
     for row, facts in zip(actual, expected):
         if not isinstance(row, dict) or any(row.get(key) != value for key, value in facts.items()):
             raise ValueError("stale record: recorded package surface differs")
-        status, tests = row.get("status"), row.get("tests")
+        status, tests = row.get("status"), row.get("aggregate_tests")
         if not isinstance(status, str) or status not in STATUSES:
             raise ValueError("invalid witness status")
         if (status == "no-dedicated-fixture") != (facts["fixture"] is None):
             raise ValueError("invalid dedicated fixture status")
-        if status == "passed":
+        if status == "suite-passed":
             if type(tests) is not int or tests <= 0:
-                raise ValueError("a passing witness needs a positive test count")
+                raise ValueError("a passing suite needs a positive aggregate test count")
         elif tests is not None:
-            raise ValueError("only passing witnesses have test counts")
+            raise ValueError("only passing suites have aggregate test counts")
 
 
 def markdown(record):
     rows = ["# Roc package conformance", "",
             f"Git revision: `{record['revision']}`; Roc: `{record['roc']}`.", "",
-            "A pass refers to a dedicated consumer run, not exhaustive module coverage.",
+            "Roc counts all assertions in each suite invocation, including dependencies. Direct fixture execution is not separately counted.",
             "", "| Package | Exports | Import policy | Dedicated fixture | Witness |",
             "| --- | --- | --- | --- | --- |"]
     for row in record["packages"]:
-        info = f"{row['status']} ({row['tests']})" if row["tests"] else row["status"]
+        info = f"{row['status']} ({row['aggregate_tests']})" if row["aggregate_tests"] else row["status"]
         exports = ", ".join(row["modules"])
         fixture = row["fixture"] or "none"
         rows.append(f"| {row['package']} | {exports} | {row['import_policy']} | {fixture} | {info} |")
