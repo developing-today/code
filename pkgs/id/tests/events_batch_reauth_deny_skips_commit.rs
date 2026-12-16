@@ -4,25 +4,18 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc};
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
-use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
-};
+use id::admission::{AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer};
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore, Ingest};
-use id::events_admission::{
-    BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
-};
+use id::event_store::{EventStore};
+use id::events_admission::{BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -132,7 +125,7 @@ fn reauthorization_denial_prevents_commit_side_effects() {
     let c = ctx("alice");
     let ev_env = signed_event(61, 0, None);
     let env = carrier("alice", &alice, &ev_env);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let items = [BatchAdmissionItem::new(op("op-reauth-deny"), &env, &c)];
     let mut outcomes = admission.admit_batch(&mut store, &items, 1_000);
@@ -140,5 +133,5 @@ fn reauthorization_denial_prevents_commit_side_effects() {
     let err = res.unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
     assert_eq!(err.class(), "policy");
-    assert!(store.event_by_id(&ev_env.id).is_none());
+    assert!(store.event_by_id(&ev_env.id).expect("event lookup should succeed").is_none());
 }
