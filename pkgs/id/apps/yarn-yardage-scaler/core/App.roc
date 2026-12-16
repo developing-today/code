@@ -133,7 +133,30 @@ weight_token = |weight| match weight {
 ## All lengths and masses are integer thousandths of their displayed unit.
 ## Ceiling division buys enough whole skeins without using floating point.
 calculate : U64, YarnWeight, YarnWeight, U64, U64 -> ScaleCheck
-calculate = |_required_mm, _pattern_weight, _substitute_weight, _skein_mm, _skein_mg| InvalidInput
+calculate = |required_mm, pattern_weight, substitute_weight, skein_mm, skein_mg| {
+    if required_mm == 0 or required_mm == Portions.invalid
+        or skein_mm == 0 or skein_mm == Portions.invalid
+        or skein_mg == 0 or skein_mg == Portions.invalid
+        or pattern_weight == UnknownWeight or substitute_weight == UnknownWeight
+    {
+        InvalidInput
+    } else {
+        base_skeins = required_mm / skein_mm
+        extra_skein = if required_mm % skein_mm == 0 { 0 } else { 1 }
+        skeins = base_skeins + extra_skein
+        Calculated({
+            required_milli_meters: required_mm,
+            pattern_weight,
+            substitute_weight,
+            skein_milli_meters: skein_mm,
+            skein_milli_grams: skein_mg,
+            skeins,
+            purchased_milli_meters: skeins * skein_mm,
+            project_milli_grams: skeins * skein_mg,
+            gauge_risk: pattern_weight != substitute_weight,
+        })
+    }
+}
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, 160) {
@@ -241,12 +264,34 @@ expect {
     }
 }
 
+## Oracle: exact fit and smallest positive fixed-point quantities stay exact.
+expect {
+    match calculate(1, Lace, Lace, 1, 1) {
+        Calculated(result) =>
+            result.skeins == 1
+                and result.purchased_milli_meters == 1
+                and result.project_milli_grams == 1
+                and !result.gauge_risk
+        InvalidInput => Bool.False
+    }
+}
+
+## Largest supported input remains within the exact integer range.
+expect {
+    max = Portions.amount("999999.999", 3)
+    match calculate(max, Worsted, Worsted, 1, 1) {
+        Calculated(result) => result.skeins == 999999999 and result.purchased_milli_meters == max
+        InvalidInput => Bool.False
+    }
+}
+
 ## Zero or malformed measurements return an error and preserve the accepted state.
 expect {
     good = update(init(0), 1, "scale 1000 worsted dk 150 50")
     bad = update(good, 1, "scale 1000 worsted dk 0 50")
+    malformed = update(init(0), 1, "scale 1.0000 worsted dk 1 50")
     empty = update(init(0), 1, "")
-    !bad.ok and snapshot(bad) == snapshot(good) and !empty.ok
+    !bad.ok and snapshot(bad) == snapshot(good) and !malformed.ok and !empty.ok
 }
 
 ## Snapshot and restore preserve the accepted calculation and its view.
