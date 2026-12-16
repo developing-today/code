@@ -113,6 +113,43 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Copy a rectangle within one grid, as if the source were captured
+    ## before any writes, even for overlapping regions. Only the destination
+    ## is changed. Both regions must fit and every copied cell counts toward
+    ## the write budget. No separate viewport grid is allocated.
+    copy_within : DenseGrid(a), { x : U64, y : U64, width : U64, height : U64 }, { x : U64, y : U64 }, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    copy_within = |grid, source, destination, max_changed| match count_cells(source.width, source.height, max_changed) {
+        Err(Empty) => Err(Empty)
+        Err(OverCellBudget) => Err(OverCellBudget)
+        Ok(_) => {
+            if source.x >= grid.columns or source.y >= grid.rows or destination.x >= grid.columns or destination.y >= grid.rows {
+                Err(Outside)
+            } else if source.width > grid.columns - source.x or source.height > grid.rows - source.y or
+                source.width > grid.columns - destination.x or source.height > grid.rows - destination.y {
+                Err(Outside)
+            } else if source.x == destination.x and source.y == destination.y {
+                Ok(grid)
+            } else {
+                cells = grid.cells
+                first = destination.y * grid.columns + destination.x
+                before = List.take_first(cells, first)
+                through = List.fold_with_index(List.repeat(Bool.True, source.height), before, |collected, _, row| {
+                    src = (source.y + row) * grid.columns + source.x
+                    row_values = List.take_first(List.drop_first(cells, src), source.width)
+                    written = List.concat(collected, row_values)
+                    if row + 1 == source.height { written }
+                    else {
+                        after = first + row * grid.columns + source.width
+                        gap = List.take_first(List.drop_first(cells, after), grid.columns - source.width)
+                        List.concat(written, gap)
+                    }
+                })
+                end = first + (source.height - 1) * grid.columns + source.width
+                Ok({ ..grid, cells: List.concat(through, List.drop_first(cells, end)) })
+            }
+        }
+    }
+
     count_cells : U64, U64, U64 -> Try(U64, [Empty, OverCellBudget])
     count_cells = |columns, rows, max_cells| {
         limit = if max_cells < 65536 { max_cells } else { 65536 }
