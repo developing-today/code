@@ -3,7 +3,6 @@ package mcpclient
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sync"
 	"testing"
 )
@@ -72,7 +71,7 @@ func TestLegacyRecoveryPublishesCoherentMetadata(t *testing.T) {
 			// result may belong to the immediately preceding or following
 			// snapshot as recovery advances.
 			_ = c.Supports(w.capability)
-			if got := fmt.Sprint(m.Capabilities[w.capability]); got != "{}" {
+			if got := string(m.Capabilities[w.capability]); got != "{}" {
 				t.Errorf("capability payload = %s", got)
 				return
 			}
