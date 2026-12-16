@@ -4,4 +4,7 @@ After=network.target docker.service
 
 [Service]
 Type=oneshot
+# Backstop for the guard's own psql timeout (#21326): a hang fails the
+# unit instead of blocking it forever.
+TimeoutStartSec=5min
 ExecStart=/bin/sh -lc 'python3 /home/user/pm-stack/kaneo-sync-guard.py'
