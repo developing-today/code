@@ -122,15 +122,12 @@ impl PrepareHook for CountingPrepare {
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        PrepareDecision::Proceed {
-            annotations: vec![Annotation::new("ns/count", "once", "yes").unwrap()],
-            follow_ups: Vec::new(),
-        }
+        PrepareDecision::Annotate(vec![Annotation::new("ns/count", "once", b"yes".to_vec()).unwrap()])
     }
 }
 
 #[test]
-fn retrying_after_reauth_denial_does_not_rerun_already_completed_prepare_hook() {
+fn retrying_after_reauth_denial_starts_fresh_and_reruns_prepare_hook() {
     let reauth = Arc::new(ToggleReauth {
         allow: Mutex::new(false),
     });
@@ -157,6 +154,6 @@ fn retrying_after_reauth_denial_does_not_rerun_already_completed_prepare_hook() 
     let WebRouteAdmissionOutcome::Committed { annotations, .. } = outcome else {
         panic!("expected Committed outcome");
     };
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(annotations.len(), 1);
 }
