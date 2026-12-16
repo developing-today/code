@@ -89,7 +89,7 @@ final class OfflineBundleStore {
         if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
             throw new IOException("Cannot create private offline module store");
         }
-        File temporary = File.createTempFile(id + "-", ".wasm.part", directory);
+        File temporary = File.createTempFile(id + "--", ".wasm.part", directory);
         long count = 0;
         int headerBytes = 0;
         try {
