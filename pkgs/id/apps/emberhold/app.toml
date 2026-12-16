@@ -1,0 +1,21 @@
+[app]
+id = "emberhold"
+name = "Emberhold"
+version = "0.1.0"
+description = "Dig ore, assign farmers, forge defenses and grow enough food to keep a mountain settlement alive."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/emberhold"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/emberhold-web.wasm"
+purity = "pure"
+permissions = []

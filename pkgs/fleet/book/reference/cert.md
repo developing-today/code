@@ -19,7 +19,7 @@ bundle     inspect
 format     convert | verify
 inventory  list | show | search | audit
 key        generate | inspect | import | export | escrow | restore | rotate
-publish    plan | apply | status --bundle <dir> --staging-dir <dir> | verify (local only; live publication gated)
+publish    plan | apply [--staging-dir <dir> | --to r2|git|both] | status | verify [--live] (live backends: #9164)
 dns        plan | render | verify (offline CAA + TLSA/DANE change-sets)
 batch      validate | plan | apply | status (reviewed, all-or-nothing)
 trust      export | stage | ack | activate | retire | status | inspect | pin | verify | install-plan
@@ -84,15 +84,33 @@ directory. Consult `fleet cert explain signer-source` for the exact rule.
   in a new owner-only file and leaves the previous key in place; retiring it
   is a separate, explicit step. Escrow and restore are not part of the
   production-root workflow until its gate is cleared.
-- **`publish plan|apply|status|verify`** operates offline on local publication
-  mirrors. `apply --bundle <dir> --staging-dir <dir>` stages public artifacts;
+- **`publish plan|apply|status|verify`** — `plan` and the local half operate
+  offline on local publication mirrors. `apply --bundle <dir> --staging-dir <dir>` stages public artifacts;
   `status` takes those same two required flags plus optional `--json` and
   checks each public file against the bundle's SHA-256 and size manifest.
   Status never writes or creates an absent staging directory. It exits 0
-  for in-sync, 1 for drift/error, 2 for usage; no positionals, live targets
-  or output-file flags are accepted. JSON is the verification report
+  for in-sync, 1 for drift/error, 2 for usage; no positionals or output-file
+  flags are accepted. JSON is the verification report
   (`bundle`, `published_dir`, `valid`, `checks`), not a publication receipt.
-  Live publication and live endpoint status remain production-gated (#9155).
+  Live publication landed 2026-12-14 (#25639; backends #9164, in the crate's
+  `publish_live` module): `apply --bundle <dir> --to r2|git|both` publishes
+  every public bundle artifact to the R2 bucket backing
+  `pki.developing.today` and/or as one commit to the artifacts repo
+  `developing-today/pki` (served at `pki.developing-today.com`); objects
+  whose bytes already match the bundle manifest are left untouched, and a
+  no-change git publish makes no commit. `verify --live` (also accepted by
+  `status`) GETs every artifact from each live host (defaults
+  `pki.developing.today`, `pki.developing-today.com`; `--hosts` overrides)
+  and checks HTTP 200 (a redirect is a failure), the spec §24.7 content
+  type, and a byte-exact SHA-256 match against the bundle manifest. Live
+  credentials come from the environment only, by variable name:
+  `FLEET_PKI_R2_ENDPOINT`, `FLEET_PKI_R2_ACCESS_KEY_ID` and
+  `FLEET_PKI_R2_SECRET_ACCESS_KEY`, plus optional `FLEET_PKI_R2_BUCKET`
+  (default `pki-artifacts`), `FLEET_PKI_REPO_URL` and
+  `FLEET_PKI_REPO_BRANCH` (default `main`). The 2026-12-14 decision record
+  superseded the #9155 gate for these backends; the remaining deferred
+  publish verbs (`stage`, `check`, `commit`, `rollback`, `render`) stay
+  production-gated.
 - **`dns`** plans, renders and verifies offline CAA + TLSA/DANE change-sets.
 - **`batch`** validates, plans, applies and reports status for reviewed,
   all-or-nothing batches.

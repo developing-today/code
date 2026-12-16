@@ -5,4 +5,4 @@
 ## Roc game logic to compile against multiple platforms (for example,
 ## `roc-world` for `id` CLI/server and `roc-web-wasm` for standalone browser
 ## WebAssembly).
-package [Screen, Key, RocJson, RocGrid, RocCap, RocText, Term, Ui, Line] {}
+package [Screen, Key, RocJson, RocGrid, RocCap, RocText, Term, Ui, Line, Viewer] {}

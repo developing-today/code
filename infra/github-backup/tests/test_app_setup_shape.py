@@ -111,6 +111,43 @@ def fake_run(result):
     return patch.object(__import__("app_setup").subprocess, "run", return_value=result)
 
 
+class AppSetupCliArgumentTests(unittest.TestCase):
+    def test_invalid_arguments_exit_before_secret_or_report_effects(self):
+        import tempfile
+
+        script = os.path.join(BIN, "app_setup.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = os.path.join(tmp, "bws-called")
+            bws = os.path.join(tmp, "bws")
+            with open(bws, "w", encoding="utf-8") as f:
+                f.write('#!/bin/sh\nprintf called >> "$BWS_MARKER"\n')
+            os.chmod(bws, 0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ.get("PATH", ""))
+            env["BWS_MARKER"] = marker
+            invalid = [
+                ["manifest", "extra"],
+                ["manifest", "--dry-run"],
+                ["convert", "CODE", "extra"],
+                ["convert", "CODE", "--typo"],
+                ["webhook-secret", "extra"],
+                ["webhook-secret", "--dry-run"],
+                ["install-report", "extra"],
+                ["install-report", "--typo"],
+            ]
+            for argv in invalid:
+                with self.subTest(argv=argv):
+                    os.unlink(marker) if os.path.exists(marker) else None
+                    result = subprocess.run(
+                        [sys.executable, script, *argv],
+                        capture_output=True,
+                        text=True,
+                        env=env,
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("usage:", result.stderr)
+                    self.assertFalse(os.path.exists(marker), "invalid argv reached bws")
+
+
 class BwsReaderTests(unittest.TestCase):
     def setUp(self):
         import app_setup
