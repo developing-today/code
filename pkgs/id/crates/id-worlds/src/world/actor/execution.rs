@@ -2076,6 +2076,59 @@ impl WorldActor {
         Ok(serde_json::json!({"hash": hash, "size": size}))
     }
 
+    /// Shell-session adapter for the existing `blob.put` world capability.
+    /// The join capability is resolved and the content address checked before
+    /// the same grant/scope/boundary/journal implementation runs.
+    pub(crate) fn blob_put_from_session(
+        &mut self,
+        token: JoinCapability,
+        hash: String,
+        data_base64: String,
+        session_id: SessionId,
+        caller_account: Option<String>,
+    ) -> Result<(String, usize)> {
+        self.check_writable()?;
+        let participant = self.core.authorize(&token, WorldScopes::JOIN)?;
+        self.check_admission(participant)?;
+        crate::world_caps::validate_blob_hash(&hash)?;
+        let bytes = super::super::blob_decode(&data_base64)
+            .ok_or_else(|| anyhow::anyhow!("blob content is not valid base64"))?;
+        ensure!(bytes.len() <= 4096, "blob content exceeds 4096 bytes");
+        ensure!(
+            super::super::blob_id(&bytes) == hash,
+            "blob hash does not match content"
+        );
+
+        let previous_acting = std::mem::replace(&mut self.acting, Some(participant));
+        let previous_session = std::mem::replace(&mut self.acting_session, Some(session_id));
+        let previous_account = std::mem::replace(&mut self.acting_account, caller_account);
+        let previous_device = self.acting_device_input.take();
+        let request = Request {
+            id: "shell-blob-put".to_owned(),
+            cap: "blob.put".to_owned(),
+            args: serde_json::json!({"data": data_base64}),
+        };
+        let outcome = self
+            .execute(&request)
+            .map_err(|error| anyhow::anyhow!("{error:?}"))
+            .and_then(|value| {
+                let stored_hash = value["hash"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("blob.put returned no hash"))?;
+                let size = value["size"]
+                    .as_u64()
+                    .ok_or_else(|| anyhow::anyhow!("blob.put returned no size"))?;
+                let size = usize::try_from(size)
+                    .map_err(|_| anyhow::anyhow!("blob.put size does not fit usize"))?;
+                Ok((stored_hash.to_owned(), size))
+            });
+        self.acting = previous_acting;
+        self.acting_session = previous_session;
+        self.acting_account = previous_account;
+        self.acting_device_input = previous_device;
+        outcome
+    }
+
     /// `blob.get` (#1062): the content stored under the address, or
     /// `null` data when the world holds no such blob.
     pub(super) fn execute_blob_get(

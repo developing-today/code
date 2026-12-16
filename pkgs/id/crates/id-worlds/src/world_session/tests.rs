@@ -544,6 +544,45 @@ mod tests {
         peer.close().await;
     }
 
+    #[tokio::test]
+    async fn joined_blob_put_frame_stores_by_address_and_refuses_a_mismatch() {
+        let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        core.ledger
+            .set_granted(BTreeSet::from(["blob.put".to_owned()]));
+        let world = WorldHandle::spawn(core);
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let mut peer = Peer::connect(WorldService::new(world, None), SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "join",
+            "capability": capability.expose(),
+        }))
+        .await;
+        assert_eq!(peer.next().await.unwrap()["type"], "snapshot");
+
+        let bytes = b"joined blob".to_vec();
+        let hash = crate::world::blob_id(&bytes);
+        peer.say(serde_json::json!({
+            "type": "blob_put",
+            "hash": hash,
+            "data_base64": crate::world::blob_encode(&bytes),
+        }))
+        .await;
+        let receipt = next_reply(&mut peer).await;
+        assert_eq!(receipt["type"], "blob_stored");
+        assert_eq!(receipt["hash"], serde_json::json!(hash));
+        assert_eq!(receipt["size"], serde_json::json!(bytes.len()));
+
+        peer.say(serde_json::json!({
+            "type": "blob_put",
+            "hash": "a".repeat(64),
+            "data_base64": crate::world::blob_encode(b"other bytes"),
+        }))
+        .await;
+        let refused = next_reply(&mut peer).await;
+        assert_eq!(refused["type"], "error");
+        peer.close().await;
+    }
+
     #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn authenticated_session_account_reaches_form_result_without_becoming_durable() {

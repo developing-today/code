@@ -14275,6 +14275,103 @@ mod schedule_tests {
         );
     }
 
+    #[tokio::test]
+    async fn blob_put_from_session_verifies_content_and_reuses_the_put_path() {
+        let (mut actor, _clock, token, journal) =
+            scheduling_actor("blob-session-put", &["blob.put", "blob.get"], false);
+        let bytes = b"session blob".to_vec();
+        let hash = blob_id(&bytes);
+        let encoded = blob_encode(&bytes);
+
+        let (stored, size) = actor
+            .blob_put_from_session(
+                token.clone(),
+                hash.clone(),
+                encoded.clone(),
+                SessionId::new(9),
+                None,
+            )
+            .expect("the joined session stores the blob");
+        assert_eq!(stored, hash);
+        assert_eq!(size, bytes.len());
+        assert_eq!(actor.core.blobs[&hash], bytes);
+
+        let before = journal.entries().len();
+        let (stored_again, _) = actor
+            .blob_put_from_session(
+                token.clone(),
+                hash.clone(),
+                encoded.clone(),
+                SessionId::new(9),
+                None,
+            )
+            .expect("a duplicate address is idempotent");
+        assert_eq!(stored_again, hash);
+        assert_eq!(
+            journal.entries().len(),
+            before,
+            "a duplicate address journals nothing"
+        );
+        assert_eq!(
+            journal
+                .entries()
+                .iter()
+                .filter(|entry| matches!(entry, JournalEntry::BlobStored { .. }))
+                .count(),
+            1
+        );
+
+        let wrong = blob_id(b"other content");
+        let error = actor
+            .blob_put_from_session(
+                token.clone(),
+                wrong,
+                encoded.clone(),
+                SessionId::new(9),
+                None,
+            )
+            .expect_err("a claimed address that does not match the bytes is refused");
+        assert!(
+            format!("{error:#}").contains("hash does not match"),
+            "{error:#}"
+        );
+
+        // The stored bytes are reachable through the existing world read.
+        ask(
+            &mut actor,
+            &token,
+            serde_json::json!({"requests": [
+                {"id": "g", "cap": "blob.get", "args": {"hash": hash}},
+            ]}),
+        )
+        .await;
+        assert_eq!(
+            schedule_result(&actor, "g").unwrap()["value"]["data"],
+            encoded
+        );
+    }
+
+    #[tokio::test]
+    async fn blob_put_from_session_refuses_without_the_blob_put_grant() {
+        let (mut actor, _clock, token, journal) =
+            scheduling_actor("blob-session-denied", &["blob.get"], false);
+        let bytes = b"denied content".to_vec();
+        let hash = blob_id(&bytes);
+        let before = journal.entries().len();
+        let error = actor
+            .blob_put_from_session(
+                token,
+                hash.clone(),
+                blob_encode(&bytes),
+                SessionId::new(3),
+                None,
+            )
+            .expect_err("a session without blob.put stores nothing");
+        assert!(!error.to_string().is_empty());
+        assert!(!actor.core.blobs.contains_key(&hash));
+        assert_eq!(journal.entries().len(), before, "nothing is journaled");
+    }
+
     struct DenyBlobGate;
 
     impl id_directory::directory::BoundaryGate for DenyBlobGate {

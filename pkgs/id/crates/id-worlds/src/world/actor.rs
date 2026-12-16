@@ -816,6 +816,23 @@ impl WorldActor {
                     });
                 let _ = reply.send(result);
             }
+            WorldCommand::BlobPut {
+                token,
+                hash,
+                data_base64,
+                session_id,
+                caller_account,
+                reply,
+            } => {
+                let result = self.blob_put_from_session(
+                    token,
+                    hash,
+                    data_base64,
+                    session_id,
+                    caller_account,
+                );
+                let _ = reply.send(result);
+            }
             WorldCommand::BindAuthorKey {
                 token,
                 author_key,

@@ -6,14 +6,14 @@ Issue #26747 follows #26049, which asked `id-tui-shell` for a contract-checked b
 
 ## Decision
 
-Add an explicit joined-session `blob_put` client frame carrying the join capability and base64 content, with a `blob_stored` reply carrying the host-computed content hash and byte count. This is a small shell-facing adapter over the existing world `blob.put` capability, not a second blob-storage implementation. The client does not supply or choose the hash.
+Add an explicit joined-session `blob_put` client frame carrying the client's 64-character Iroh content hash and base64 content, with a `blob_stored` reply carrying the host-computed hash and byte count. This is a small shell-facing adapter over the existing world `blob.put` capability, not a second blob-storage implementation. The host recomputes and compares the hash; the client cannot announce unrelated bytes under an arbitrary address.
 
 ```text
-shell --blob_put(capability, data_base64)--> world session
-shell <--blob_stored(hash, size)------------- world session
+shell --blob_put(hash, data_base64)--> world session
+shell <--blob_stored(hash, size)-------- world session
 ```
 
-The world session routes the frame through the same participant scope, capability-ledger, world-boundary, content-addressing, deduplication, byte/count ceilings and journal path used by the existing `blob.put` capability. The host rejects invalid base64, missing/revoked/expired/insufficient capabilities, read-only worlds, and quota violations before acknowledging. Storage is world-local; only the existing world-scoped `blob.get` path can retrieve it. A duplicate content hash is idempotent and creates no second `BlobStored` journal entry. Existing `blob.delete` remains the lifecycle removal operation.
+The joined session's capability is supplied by its existing `join`, and the world actor rechecks participant scope and the world's `blob.put` capability grant at the effect boundary. The world session routes accepted bytes through the same world-boundary, content-addressing, deduplication, byte/count ceilings and journal path used by the existing `blob.put` capability. The host rejects malformed base64, malformed/mismatched hashes, revoked/expired/insufficient capabilities, read-only worlds, and quota violations before acknowledging. Storage is world-local; only the existing world-scoped `blob.get` path can retrieve it. A duplicate content hash is idempotent and creates no second `BlobStored` journal entry. Existing `blob.delete` remains the lifecycle removal operation.
 
 The frame limit is the existing F13.1 1 MiB maximum. The blob payload limit is the existing `id-caps::world_caps::MAX_BLOB_BYTES` (4096 bytes); base64 uses at most `MAX_BLOB_ENCODED_BYTES` (5464 bytes), leaving room for JSON framing. `hash` in the reply uses the existing lowercase hexadecimal Iroh blob id format. No peer-visible or cross-world announcement is implied.
 

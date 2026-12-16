@@ -1503,6 +1503,34 @@ impl WorldHandle {
             .context("world actor dropped authorization response")?
     }
 
+    /// Store a bounded blob from a joined shell session. The actor verifies
+    /// that the supplied hash matches the bytes and rechecks the participant's
+    /// `blob.put` scope and world grant at the storage effect boundary.
+    pub(crate) async fn blob_put_from_session(
+        &self,
+        token: JoinCapability,
+        hash: String,
+        data_base64: String,
+        session_id: SessionId,
+        caller_account: Option<String>,
+    ) -> Result<(String, usize)> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::BlobPut {
+                token,
+                hash,
+                data_base64,
+                session_id,
+                caller_account,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped blob-put response")?
+    }
+
     /// Issue a scoped participant capability.
     pub async fn issue(
         &self,
