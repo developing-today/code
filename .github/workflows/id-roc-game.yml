@@ -158,6 +158,18 @@ jobs:
       - name: Build Slipstream Sleds stdio host
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/stdio/build.sh
 
+      - name: Tower Control game tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/program/main.roc
+
+      - name: Build Tower Control world host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/program/build.sh
+
+      - name: Build Tower Control WebAssembly host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/web/build.sh
+
+      - name: Build Tower Control stdio host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
+
       - name: Playability smoke — drive the built module
         run: bash pkgs/id/apps/space-invaders/smoke/smoke.sh pkgs/id/apps/space-invaders/program/space-invaders.wasm
 
