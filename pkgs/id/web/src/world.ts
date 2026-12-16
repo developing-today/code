@@ -410,13 +410,13 @@ function initWorld(): void {
   const persistOfflineSnapshot = () => {
     if (offlineSnapshot) saveWorldSnapshot(localStorage, window.location.host, offlineWorld, offlineSnapshot);
   };
-  const renderParticipants = (list: Array<{ id: number; display_name: string }>) => {
+  const renderParticipants = (list: Array<{ id: number; display_name: string }>, offline = false) => {
     participants.replaceChildren();
     for (const participant of list) {
       const tag = document.createElement("span");
-      tag.className = "badge badge-outline mr-2";
+      tag.className = `badge badge-outline mr-2${offline ? " opacity-60" : ""}`;
       tag.dataset.participant = String(participant.id);
-      tag.textContent = participant.display_name;
+      tag.textContent = offline ? `${participant.display_name} (offline)` : participant.display_name;
       participants.append(tag);
     }
   };
@@ -435,7 +435,7 @@ function initWorld(): void {
     requiresFreshSnapshot = true;
     if (!stored) return;
     cursor = stored.sequence;
-    renderParticipants(stored.participants);
+    renderParticipants(stored.participants, true);
     if (stored.view?.kind === "surface" && renderWorldSurface(view, stored.view.surface)) {
       renderedSurface = stored.view.surface;
       renderedViewRevision = stored.view_revision;
@@ -1528,6 +1528,7 @@ function initWorld(): void {
       sessionJoined = false;
       invalidateWorkingSetPlan("Connection failed; join again to refresh working-set readiness.");
       renderSavedOfflineWorkingSet(selectedWorld());
+      renderParticipants(offlineSnapshot?.participants ?? [], true);
       setStatus("World connection failed", "error");
     });
     ws.addEventListener("close", () => {
@@ -1542,6 +1543,7 @@ function initWorld(): void {
       documentPending = false;
       invalidateWorkingSetPlan("Disconnected. Join again to refresh authorization and local availability.");
       renderSavedOfflineWorkingSet(selectedWorld());
+      renderParticipants(offlineSnapshot?.participants ?? [], true);
       if (intentionalClose) return;
       // The server may have restarted or rebuilt its journal while this
       // socket was down. Without a durable history identity, the next
