@@ -379,11 +379,9 @@ func narrowCapabilities(own map[string]any, relayed json.RawMessage) map[string]
 // elicitation and sampling only -- so with the broker on, which is always,
 // every roots/list got "not implemented" while the roots sat configured.
 func (c *Client) answer(ctx context.Context, method string, params json.RawMessage) (any, *rpcError) {
-	// Both sampling paths arrive here, so the era the request was made under
-	// is stamped once, for the relay that answers it to validate against.
-	// modern and negotiated are the atomic mirrors rather than Era and
-	// Negotiated: a concurrent recovery's finishLegacy writes both, and
-	// this runs on the server's goroutine.
+	// Both sampling paths arrive here, so the era and version the request
+	// was made under are stamped once from one coherent snapshot for the
+	// relay that answers it to validate against.
 	metadata := c.Metadata()
 	ctx = WithSamplingEra(ctx, SamplingEra{Negotiated: metadata.Negotiated, Era: metadata.Era})
 	c.mu.Lock()
