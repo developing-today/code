@@ -127,11 +127,11 @@ fn outbox_hook_converges_after_multiple_retry_attempts() {
     assert_eq!(pending_outbox, vec![HookId::new("retry-hook").unwrap()]);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    let still_pending = admission.pipeline().retry_pending_outbox(&op("op-mretry"));
+    let still_pending = admission.pipeline().retry_outbox().unwrap();
     assert_eq!(still_pending, vec![HookId::new("retry-hook").unwrap()]);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 
-    let done = admission.pipeline().retry_pending_outbox(&op("op-mretry"));
+    let done = admission.pipeline().retry_outbox().unwrap();
     assert!(done.is_empty());
     assert_eq!(calls.load(Ordering::SeqCst), 3);
 }
