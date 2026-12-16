@@ -27,7 +27,8 @@ function measure() {
         const send = doc.querySelector("#bulk-send-dest");
         const sendButton = send.parentElement.querySelector("button");
         return {
-            viewport: doc.documentElement.clientWidth,
+            viewport: win.innerWidth,
+            availableWidth: doc.documentElement.clientWidth,
             scrollWidth: doc.documentElement.scrollWidth,
             shell: bounds(main),
             toolbar: bounds(bar),
@@ -71,7 +72,7 @@ try {
     assert.equal(phone.viewport, 390);
     assert.equal(desktop.viewport, 1280);
     for (const row of [phone, desktop]) {
-        assert.equal(row.scrollWidth, row.viewport, JSON.stringify(row));
+        assert.equal(row.scrollWidth, row.availableWidth, JSON.stringify(row));
         assert.ok(row.allControls.length >= 6, JSON.stringify(row));
         for (const item of [row.toolbar, ...row.allControls]) {
             assert.ok(item.width > 0 && item.height > 0, "control is hidden");
