@@ -1,9 +1,9 @@
 ## Redact private seat values before handing a view to display or wire code.
 ## Redacted values expose length only. This is not authentication: a trusted
 ## caller must bind the viewer seat, and must not serialize the original model.
-HiddenView := {}.{
-    Hand(a) : [Visible(List(a)), Redacted(U64)]
+Hand(a) : [Visible(List(a)), Redacted(U64)]
 
+HiddenView := {}.{
     ## Poker/Bridge-style visibility; only the viewer can see their own hand.
     own_only : U64, List(List(a)) -> List(Hand(a))
     own_only = |viewer, hands| project(viewer, hands, Bool.True)

@@ -20,4 +20,4 @@ expect HiddenView.own_only(3, hands) == HiddenView.concealed(hands)
 expect HiddenView.others_only(18446744073709551615.U64, hands) == HiddenView.concealed(hands)
 expect HiddenView.others_only(0, [[1.U64]]) == [Redacted(1)]
 expect HiddenView.own_only(0, [[], [1.U64]]) == [Visible([]), Redacted(1)]
-expect HiddenView.others_only(0, List.take(hands, 0)) == []
+expect HiddenView.others_only(0, List.take_first(hands, 0)) == []
