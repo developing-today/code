@@ -152,19 +152,35 @@ fn help(focus: Focus, width: u16) -> &'static str {
         (Focus::Selector, 29..=49) => " ↑↓ Move · Enter Next · Tab ",
         (Focus::Selector, _) => " ↑↓ Move · Enter Next · Ctrl-R First · Tab · Esc ",
         (Focus::Document, _) => " Keys to world · Tab · Esc ",
-        (Focus::Chat, _) => " Enter Send · Tab · Esc ",
+        (Focus::Chat, 29..=49) => " ↑↓ History · Enter Send · Tab ",
+        (Focus::Chat, _) => " ↑↓ Chat history · Enter Send · Tab · Esc ",
     }
 }
 
-/// The newest lines that fit in `height` rows.
-fn tail(lines: &[String], height: u16) -> &[String] {
-    let keep = usize::from(height).min(lines.len());
-    &lines[lines.len() - keep..]
+/// Chat height in lines after the border, not counting the prompt.
+pub(crate) fn chat_rows(area: Rect, focus: Focus) -> usize {
+    usize::from(focused_areas(area, focus).chat.height.saturating_sub(2))
+}
+
+/// The lines ending `offset` above the live tail, clamped to the oldest
+/// full viewport when the window grows or history is trimmed.
+fn chat_window(lines: &[String], height: usize, offset: usize) -> &[String] {
+    let end = lines.len() - offset.min(lines.len().saturating_sub(height));
+    &lines[end.saturating_sub(height)..end]
 }
 
 /// Draw the panels and the input line into `frame`, and place the
 /// cursor after the typed text.
 pub fn draw(frame: &mut Frame<'_>, panels: &Panels, prompt: &Prompt) {
+    draw_with_chat_offset(frame, panels, prompt, 0);
+}
+
+pub(crate) fn draw_with_chat_offset(
+    frame: &mut Frame<'_>,
+    panels: &Panels,
+    prompt: &Prompt,
+    chat_offset: usize,
+) {
     let areas = focused_areas(frame.area(), prompt.focus);
 
     frame.render_widget(
@@ -178,9 +194,9 @@ pub fn draw(frame: &mut Frame<'_>, panels: &Panels, prompt: &Prompt) {
             .block(block(DOCUMENT_TITLE, prompt.focus == Focus::Document)),
         areas.document,
     );
-    let chat_rows = areas.chat.height.saturating_sub(2);
+    let chat_rows = usize::from(areas.chat.height.saturating_sub(2));
     frame.render_widget(
-        Paragraph::new(text(tail(&panels.chat, chat_rows)))
+        Paragraph::new(text(chat_window(&panels.chat, chat_rows, chat_offset)))
             .block(block(CHAT_TITLE, prompt.focus == Focus::Chat)),
         areas.chat,
     );
