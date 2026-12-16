@@ -1,13 +1,14 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `4fdcf76ce53449a406a2aa2f92bc0be26cb984d38fde4fdaa7ff15c47cfe5ee7` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `eb001fdf37fec1f2d9ac5ab05284c6dc6c09e53e24ac8c307589e53586533d46` (sorted paths and manifest contents).
 
-Tracked app manifests: **180**.
+Tracked app manifests: **181**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
 | App ID | Program source | Declared hosts |
 | --- | --- | --- |
+| `artillery-wind` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `asteroids` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `atc-sequencing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `atlas-notes` | `serve.py` | none declared |
