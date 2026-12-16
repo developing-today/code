@@ -88,6 +88,55 @@ test("world blob authorization is checked before bucket reads and writes", async
   db.close();
 });
 
+test("world blob reads reauthorize the owner and stay in the selected jurisdiction bucket", async () => {
+  const usBucket = new Bucket();
+  const euBucket = new Bucket();
+  const env = { WORLD_BLOBS_US: usBucket, WORLD_BLOBS_EU: euBucket };
+  const usSql = fakeSql();
+  let usMembershipLive = true;
+  const authorizeUs = async (actor: WorldBlobActor | null, world: { jurisdiction: string | null; name: string }) =>
+    usMembershipLive && actor?.bindingId === ACTOR.bindingId && world.jurisdiction === "us" && world.name === "alpha";
+  const usStore = new WorldBlobStore({
+    sql: usSql,
+    world: { jurisdiction: "us", name: "alpha" },
+    env,
+    authorize: authorizeUs,
+  });
+  const bytes = new TextEncoder().encode("partition-local world content");
+  const written = await usStore.put(bytes, ACTOR, { now: T0 });
+  const usCallsBeforeDeniedRead = usBucket.calls.slice();
+
+  // Oracle: a revoked world participant is refused before the R2 read, even
+  // when a live world-owned reference exists for the same content id.
+  usMembershipLive = false;
+  await assert.rejects(() => usStore.read(written.contentId, ACTOR), (error: unknown) =>
+    error instanceof FailClosed && error.code === "world_blob_forbidden");
+  assert.deepEqual(usBucket.calls, usCallsBeforeDeniedRead);
+
+  // The same digest in another jurisdiction must use its configured bucket;
+  // the US bucket is not a fallback source for an EU-owned reference.
+  const euSql = fakeSql();
+  const euStore = new WorldBlobStore({
+    sql: euSql,
+    world: { jurisdiction: "eu", name: "alpha" },
+    env,
+    authorize: async (actor, world) => actor?.bindingId === ACTOR.bindingId && world.jurisdiction === "eu" && world.name === "alpha",
+  });
+  const euCallsBeforeForeignReference = euBucket.calls.slice();
+  await assert.rejects(() => euStore.read(written.contentId, ACTOR), (error: unknown) =>
+    error instanceof FailClosed && error.code === "world_blob_not_found");
+  assert.deepEqual(euBucket.calls, euCallsBeforeForeignReference);
+  const euWritten = await euStore.put(bytes, ACTOR, { now: T0 });
+  assert.equal(euWritten.contentId, written.contentId);
+  const usCallsBeforeEuRead = usBucket.calls.slice();
+  assert.deepEqual(await euStore.read(euWritten.contentId, ACTOR), bytes);
+  assert.deepEqual(usBucket.calls, usCallsBeforeEuRead);
+  assert.deepEqual([...usBucket.objects.keys()], [`worlds/us/alpha/${written.contentId}`]);
+  assert.deepEqual([...euBucket.objects.keys()], [`worlds/eu/alpha/${euWritten.contentId}`]);
+  usSql.db.close();
+  euSql.db.close();
+});
+
 test("world blob GC waits through grace, rechecks references, and deletes only the world key", async () => {
   const bucket = new Bucket();
   const alpha = makeStore("alpha", bucket);
