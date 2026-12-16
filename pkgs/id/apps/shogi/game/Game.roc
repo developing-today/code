@@ -275,9 +275,11 @@ pseudo_moves = |pos| {
             acc
         } else {
             k = kind_of(p)
-            stepped = List.fold(forward_steps(k), [], |ts, d| match step(from, d, s) {
-                Ok(t) => if side_of(cell(board, t)) == s { ts } else { List.append(ts, t) }
-                Err(_) => ts
+            stepped = List.fold(forward_steps(k), [], |ts, d| {
+                match step(from, d, s) {
+                    Ok(t) => if side_of(cell(board, t)) == s { ts } else { List.append(ts, t) }
+                    Err(_) => ts
+                }
             })
             targets = List.fold(slides(k), stepped, |ts, d| ray_targets(board, from, d, s, ts))
             List.fold(targets, acc, |ms, t| {
@@ -387,7 +389,8 @@ usi = |m| {
     if m.from == 81 {
         "${letter(m.drop)}*${square_name(m.to)}"
     } else {
-        "${square_name(m.from)}${square_name(m.to)}${if m.promote { "+" } else { "" }}"
+        plus = if m.promote { "+" } else { "" }
+        "${square_name(m.from)}${square_name(m.to)}${plus}"
     }
 }
 
@@ -403,7 +406,8 @@ sfen = |pos, ply| {
                 k = kind_of(p)
                 mark = if k >= 9 and k != king { "+" } else { "" }
                 name = if side_of(p) == 2 { lower(letter(k)) } else { letter(k) }
-                { text: "${st.text}${if st.gap > 0 { st.gap.to_str() } else { "" }}${mark}${name}", gap: 0 }
+                gap_text = if st.gap > 0 { st.gap.to_str() } else { "" }
+                { text: "${st.text}${gap_text}${mark}${name}", gap: 0 }
             }
         })
         if done.gap > 0 { "${done.text}${done.gap.to_str()}" } else { done.text }
@@ -413,7 +417,9 @@ sfen = |pos, ply| {
         name = if s == 2 { lower(letter(k)) } else { letter(k) }
         if n == 0 { text } else if n == 1 { "${text}${name}" } else { "${text}${n.to_str()}${name}" }
     }))
-    "${Str.join_with(rows, "/")} ${if pos.turn == 1 { "b" } else { "w" }} ${if hand_text == "" { "-" } else { hand_text }} ${(ply + 1).to_str()}"
+    side = if pos.turn == 1 { "b" } else { "w" }
+    hands = if hand_text == "" { "-" } else { hand_text }
+    "${Str.join_with(rows, "/")} ${side} ${hands} ${(ply + 1).to_str()}"
 }
 
 ## The position part of the SFEN, for repetition.
@@ -589,7 +595,8 @@ status_line = |model| {
             } else {
                 " - selected ${square_name(model.selected)}"
             }
-        "${side_name(s)} to move${if in_check(model.pos, s) { " - CHECK" } else { "" }}${selection}"
+        check = if in_check(model.pos, s) { " - CHECK" } else { "" }
+        "${side_name(s)} to move${check}${selection}"
     }
 }
 
@@ -753,8 +760,8 @@ at_position = |rows, sente_hand| {
 legal_names : Model -> List(Str)
 legal_names = |model| List.map(legal_moves(model.pos), usi)
 
-has : List(Str), Str -> Bool
-has = |names, name| !List.all(names, |n| n != name)
+listed : List(Str), Str -> Bool
+listed = |names, name| !List.all(names, |n| n != name)
 
 perft : Pos, U64 -> U64
 perft = |pos, depth| if depth == 0 { 1 } else { List.fold(legal_moves(pos), 0, |acc, m| acc + perft(apply_move(pos, m), depth - 1)) }
@@ -793,13 +800,13 @@ expect {
     m = at_position([".......lk", ".........", ".......G.", ".........", ".........", ".........", ".........", ".........", "....K...."], [1, 0, 0, 0, 1, 0, 0])
     names = legal_names(m)
     mated = update(m, 0, "G*1b")
-    !has(names, "P*1b") and has(List.map(pseudo_moves(m.pos), usi), "P*1b") and has(names, "P*1c") and mated.status == "checkmate" and mated.winner == 1
+    !listed(names, "P*1b") and listed(List.map(pseudo_moves(m.pos), usi), "P*1b") and listed(names, "P*1c") and mated.status == "checkmate" and mated.winner == 1
 }
 
 ## Nifu and drops with no future move are refused.
 expect {
     names = legal_names(at_position(["....k....", ".........", ".........", ".........", ".........", ".........", "....P....", ".........", "....K...."], [1, 1, 1, 0, 0, 0, 0]))
-    !has(names, "P*5e") and has(names, "P*4e") and !has(names, "P*4a") and !has(names, "L*4a") and !has(names, "N*4b") and has(names, "N*4c") and has(names, "L*4b")
+    !listed(names, "P*5e") and listed(names, "P*4e") and !listed(names, "P*4a") and !listed(names, "L*4a") and !listed(names, "N*4b") and listed(names, "N*4c") and listed(names, "L*4b")
 }
 
 ## Promotion: forced on the last rank (the `+` may be left out), optional
@@ -807,7 +814,7 @@ expect {
 expect {
     m = at_position(["....k....", ".....P...", ".........", ".....P...", ".........", ".........", ".........", ".........", "....K...."], [0, 0, 0, 0, 0, 0, 0])
     names = legal_names(m)
-    !has(names, "4b4a") and has(names, "4b4a+") and has(names, "4d4c") and has(names, "4d4c+") and update(m, 0, "4b4a") == update(m, 0, "4b4a+") and update(m, 0, "4b4a").pos.board != m.pos.board
+    !listed(names, "4b4a") and listed(names, "4b4a+") and listed(names, "4d4c") and listed(names, "4d4c+") and update(m, 0, "4b4a") == update(m, 0, "4b4a+") and update(m, 0, "4b4a").pos.board != m.pos.board
 }
 
 ## Captured pieces go to the captor's hand unpromoted.
