@@ -110,9 +110,12 @@ pub fn generate_cap_result(doc: &CapRequirementsDoc, purity: PurityLevel) -> Res
     for clause in &doc.optional {
         collect_requests(&clause.expr, &mut names)?;
     }
-    let mut source = String::from("# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n");
+    let mut source =
+        String::from("# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n");
     for name in names {
-        let field = PROVIDER_REGISTRY.entries().iter()
+        let field = PROVIDER_REGISTRY
+            .entries()
+            .iter()
             .find(|entry| entry.name == name)
             .and_then(|entry| entry.roc_success_u64_field())
             .ok_or_else(|| anyhow::anyhow!("no typed result schema: {name}"))?;
@@ -227,9 +230,13 @@ mod tests {
             generate_cap_result(&input, PurityLevel::UnscopedImpure).unwrap(),
             "# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n    Got72616E646F6D2E753634({ value : U64 }),\n    Got74696D652E6E6F77({ now : U64 }),\n    Refused({ code : Str }),\n].{}\n"
         );
-        let unsupported = generate_cap_result(&doc(&["http.fetch"]), PurityLevel::UnscopedImpure)
-            .unwrap_err();
-        assert!(unsupported.to_string().contains("no typed result schema: http.fetch"));
+        let unsupported =
+            generate_cap_result(&doc(&["http.fetch"]), PurityLevel::UnscopedImpure).unwrap_err();
+        assert!(
+            unsupported
+                .to_string()
+                .contains("no typed result schema: http.fetch")
+        );
         assert!(generate_cap_result(&input, PurityLevel::L1Pure).is_err());
     }
 

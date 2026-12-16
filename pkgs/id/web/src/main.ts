@@ -29,12 +29,7 @@ import { createNavigation } from "./navigation";
 import { resolveSaveFilename } from "./save-filename";
 import { parseTagsResponse, parseTagWsEvent } from "./tags-response";
 import { createEditorTagLoadGuard } from "./editor-tag-load";
-import {
-  isCopyFileResponse,
-  isNewFileResponse,
-  isRenameFileResponse,
-  isSaveFileResponse,
-} from "./file-op-responses";
+import { isCopyFileResponse, isNewFileResponse, isRenameFileResponse, isSaveFileResponse } from "./file-op-responses";
 import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
 import { cycleTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
@@ -1538,7 +1533,14 @@ async function init(): Promise<void> {
 
   // SPA navigation: click delegation for [data-nav] links
   document.addEventListener("click", (event: MouseEvent) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    ) {
       return;
     }
     const link = (event.target as Element)?.closest<HTMLAnchorElement>("a[data-nav]");

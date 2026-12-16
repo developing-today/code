@@ -30,7 +30,9 @@ fn enforces_inclusive_validity_bounds_and_rejects_inverted_interval() {
         valid_from: 100,
         valid_until: 200,
     };
-    let signed = responder.answer_challenge(b"x", [3; 32], "s", ok_ctx).unwrap();
+    let signed = responder
+        .answer_challenge(b"x", [3; 32], "s", ok_ctx)
+        .unwrap();
 
     assert_eq!(verify(&signed, 99).unwrap_err(), AckError::NotYetValid);
     assert!(verify(&signed, 100).is_ok());

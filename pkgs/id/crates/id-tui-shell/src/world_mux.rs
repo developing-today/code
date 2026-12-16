@@ -2244,17 +2244,19 @@ mod tests {
     #[test]
     fn wide_and_tiny_explorer_geometry_preserve_existing_fallback() {
         let wide = Rect::new(4, 5, 36, 10);
-        assert_eq!(explorer_regions(wide, true), (
-            Some(Rect::new(4, 5, 24, 10)), Rect::new(28, 5, 12, 10),
-        ));
+        assert_eq!(
+            explorer_regions(wide, true),
+            (Some(Rect::new(4, 5, 24, 10)), Rect::new(28, 5, 12, 10),)
+        );
         let short = Rect::new(4, 5, 35, 6);
         assert_eq!(explorer_regions(short, true), (None, short));
         let sliver = Rect::new(4, 5, 8, 8);
         assert_eq!(explorer_regions(sliver, true), (None, sliver));
         let first_legible = Rect::new(4, 5, 9, 7);
-        assert_eq!(explorer_regions(first_legible, true), (
-            Some(Rect::new(4, 5, 9, 3)), Rect::new(4, 8, 9, 4),
-        ));
+        assert_eq!(
+            explorer_regions(first_legible, true),
+            (Some(Rect::new(4, 5, 9, 3)), Rect::new(4, 8, 9, 4),)
+        );
     }
 
     #[tokio::test]

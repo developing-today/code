@@ -30,7 +30,9 @@ fn make_genesis(scope: JournalScope, writer: [u8; 32], witness: [u8; 32]) -> Jou
 #[test]
 fn genesis_roundtrips_all_scope_variants_and_opens_signed_envelope() {
     let key = SigningKey::from_bytes(&[21u8; 32]);
-    let witness = SigningKey::from_bytes(&[22u8; 32]).verifying_key().to_bytes();
+    let witness = SigningKey::from_bytes(&[22u8; 32])
+        .verifying_key()
+        .to_bytes();
     let writer = key.verifying_key().to_bytes();
 
     let scopes = [

@@ -79,14 +79,23 @@ impl Plan {
     }
 
     /// Drop arrivals for this direction during the half-open interval [start,end).
-    pub fn partition(&mut self, direction: Direction, start: u64, end: u64) -> Result<(), PlanError> {
+    pub fn partition(
+        &mut self,
+        direction: Direction,
+        start: u64,
+        end: u64,
+    ) -> Result<(), PlanError> {
         if start >= end || direction.from == direction.to {
             return Err(PlanError::InvalidPartition);
         }
         if self.partitions.len() == MAX_PARTITIONS {
             return Err(PlanError::TooManyPartitions);
         }
-        self.partitions.push(Partition { direction, start, end });
+        self.partitions.push(Partition {
+            direction,
+            start,
+            end,
+        });
         Ok(())
     }
 
@@ -104,8 +113,16 @@ impl Plan {
         if jitter > MAX_JITTER {
             return Err(PlanError::JitterTooLarge);
         }
-        let timing = LinkTiming { direction, latency, jitter };
-        if let Some(existing) = self.links.iter_mut().find(|link| link.direction == direction) {
+        let timing = LinkTiming {
+            direction,
+            latency,
+            jitter,
+        };
+        if let Some(existing) = self
+            .links
+            .iter_mut()
+            .find(|link| link.direction == direction)
+        {
             *existing = timing;
         } else {
             if self.links.len() == MAX_LINK_TIMINGS {
@@ -116,7 +133,12 @@ impl Plan {
         Ok(())
     }
 
-    pub fn send(&mut self, at: u64, direction: Direction, message_id: u64) -> Result<(), PlanError> {
+    pub fn send(
+        &mut self,
+        at: u64,
+        direction: Direction,
+        message_id: u64,
+    ) -> Result<(), PlanError> {
         self.schedule(at, direction, message_id, None)
     }
 
@@ -145,9 +167,13 @@ impl Plan {
         if required > MAX_EVENTS - self.pending.len() {
             return Err(PlanError::TooManyEvents);
         }
-        let (latency, jitter) = self.links.iter()
+        let (latency, jitter) = self
+            .links
+            .iter()
             .find(|link| link.direction == direction)
-            .map_or((self.latency, self.jitter), |link| (link.latency, link.jitter));
+            .map_or((self.latency, self.jitter), |link| {
+                (link.latency, link.jitter)
+            });
         let base = at.checked_add(latency).ok_or(PlanError::DeadlineOverflow)?;
         base.checked_add(jitter)
             .and_then(|latest| latest.checked_add(duplicate_delay.unwrap_or(0)))
@@ -179,10 +205,13 @@ impl Plan {
 
     /// Stable (arrival tick, insertion sequence) order. Loss does not enqueue a retry.
     pub fn trace(mut self) -> Vec<Observation> {
-        self.pending.sort_unstable_by_key(|event| (event.arrival, event.sequence));
+        self.pending
+            .sort_unstable_by_key(|event| (event.arrival, event.sequence));
         for event in &mut self.pending {
             if self.partitions.iter().any(|window| {
-                window.direction == event.direction && window.start <= event.arrival && event.arrival < window.end
+                window.direction == event.direction
+                    && window.start <= event.arrival
+                    && event.arrival < window.end
             }) {
                 event.outcome = Outcome::Partitioned;
             }
@@ -205,8 +234,15 @@ mod tests {
         plan.send_with_duplicate(4, A_TO_B, 1, 3).unwrap();
         plan.send(4, B_TO_A, 2).unwrap();
         assert_eq!(
-            plan.trace().into_iter().map(|event| (event.arrival, event.message_id, event.outcome)).collect::<Vec<_>>(),
-            vec![(6, 1, Outcome::Partitioned), (6, 2, Outcome::Delivered), (9, 1, Outcome::Delivered)],
+            plan.trace()
+                .into_iter()
+                .map(|event| (event.arrival, event.message_id, event.outcome))
+                .collect::<Vec<_>>(),
+            vec![
+                (6, 1, Outcome::Partitioned),
+                (6, 2, Outcome::Delivered),
+                (9, 1, Outcome::Delivered)
+            ],
         );
     }
 
@@ -222,20 +258,38 @@ mod tests {
         let ordinary = ordinary.trace();
         assert_eq!(got.len(), 3);
         assert_eq!(got[0], ordinary[0]);
-        assert_eq!(got[1], Observation { sequence: 1, ..got[0] });
-        assert_eq!(got[2], Observation { sequence: 2, ..ordinary[1] });
+        assert_eq!(
+            got[1],
+            Observation {
+                sequence: 1,
+                ..got[0]
+            }
+        );
+        assert_eq!(
+            got[2],
+            Observation {
+                sequence: 2,
+                ..ordinary[1]
+            }
+        );
     }
 
     #[test]
     fn refused_duplicate_does_not_change_rng_or_use_the_last_slot() {
         let mut actual = Plan::new(17, 1, 3).unwrap();
         let mut expected = Plan::new(17, 1, 3).unwrap();
-        assert_eq!(actual.send_with_duplicate(u64::MAX - 4, A_TO_B, 99, 1), Err(PlanError::DeadlineOverflow));
+        assert_eq!(
+            actual.send_with_duplicate(u64::MAX - 4, A_TO_B, 99, 1),
+            Err(PlanError::DeadlineOverflow)
+        );
         for id in 0..(MAX_EVENTS - 1) {
             actual.send(1, A_TO_B, id as u64).unwrap();
             expected.send(1, A_TO_B, id as u64).unwrap();
         }
-        assert_eq!(actual.send_with_duplicate(1, A_TO_B, 4, 0), Err(PlanError::TooManyEvents));
+        assert_eq!(
+            actual.send_with_duplicate(1, A_TO_B, 4, 0),
+            Err(PlanError::TooManyEvents)
+        );
         actual.send(1, A_TO_B, 5).unwrap();
         expected.send(1, A_TO_B, 5).unwrap();
         assert_eq!(actual.trace(), expected.trace());
@@ -249,10 +303,20 @@ mod tests {
         plan.send(3, A_TO_B, 22).unwrap();
         plan.send(3, B_TO_A, 33).unwrap();
         plan.send(5, A_TO_B, 44).unwrap();
-        let trace: Vec<_> = plan.trace().into_iter()
-            .map(|e| (e.message_id, e.arrival, e.outcome)).collect();
-        assert_eq!(trace, vec![(22, 5, Outcome::Partitioned), (33, 5, Outcome::Delivered),
-                               (44, 7, Outcome::Partitioned), (11, 8, Outcome::Delivered)]);
+        let trace: Vec<_> = plan
+            .trace()
+            .into_iter()
+            .map(|e| (e.message_id, e.arrival, e.outcome))
+            .collect();
+        assert_eq!(
+            trace,
+            vec![
+                (22, 5, Outcome::Partitioned),
+                (33, 5, Outcome::Delivered),
+                (44, 7, Outcome::Partitioned),
+                (11, 8, Outcome::Delivered)
+            ]
+        );
     }
 
     #[test]
@@ -282,11 +346,19 @@ mod tests {
         plan.send(1, B_TO_A, 2).unwrap();
         plan.set_link_timing(A_TO_B, 1, 0).unwrap();
         plan.send(1, A_TO_B, 3).unwrap();
-        let trace: Vec<_> = plan.trace().into_iter()
-            .map(|event| (event.message_id, event.arrival, event.outcome)).collect();
-        assert_eq!(trace, vec![
-            (3, 2, Outcome::Delivered), (2, 3, Outcome::Delivered), (1, 9, Outcome::Partitioned),
-        ]);
+        let trace: Vec<_> = plan
+            .trace()
+            .into_iter()
+            .map(|event| (event.message_id, event.arrival, event.outcome))
+            .collect();
+        assert_eq!(
+            trace,
+            vec![
+                (3, 2, Outcome::Delivered),
+                (2, 3, Outcome::Delivered),
+                (1, 9, Outcome::Partitioned),
+            ]
+        );
     }
 
     #[test]
@@ -295,8 +367,14 @@ mod tests {
             let mut plan = Plan::new(17, 2, 0).unwrap();
             plan.set_link_timing(A_TO_B, 7, 3).unwrap();
             if reject {
-                assert_eq!(plan.set_link_timing(A_TO_B, 0, MAX_JITTER + 1), Err(PlanError::JitterTooLarge));
-                assert_eq!(plan.set_link_timing(Direction { from: 1, to: 1 }, 0, 0), Err(PlanError::InvalidLink));
+                assert_eq!(
+                    plan.set_link_timing(A_TO_B, 0, MAX_JITTER + 1),
+                    Err(PlanError::JitterTooLarge)
+                );
+                assert_eq!(
+                    plan.set_link_timing(Direction { from: 1, to: 1 }, 0, 0),
+                    Err(PlanError::InvalidLink)
+                );
             }
             for id in 0..12 {
                 plan.send(2, A_TO_B, id).unwrap();
@@ -306,36 +384,68 @@ mod tests {
         }
         let trace = run(true);
         assert_eq!(trace, run(false));
-        assert!(trace.iter().filter(|e| e.direction == A_TO_B).all(|e| (9..=12).contains(&e.arrival)));
+        assert!(
+            trace
+                .iter()
+                .filter(|e| e.direction == A_TO_B)
+                .all(|e| (9..=12).contains(&e.arrival))
+        );
         assert!(trace.iter().any(|e| e.direction == A_TO_B && e.arrival > 9));
-        assert!(trace.iter().filter(|e| e.direction == B_TO_A).all(|e| e.arrival == 4));
+        assert!(
+            trace
+                .iter()
+                .filter(|e| e.direction == B_TO_A)
+                .all(|e| e.arrival == 4)
+        );
     }
 
     #[test]
     fn replacing_link_timing_does_not_consume_capacity() {
         let mut plan = Plan::new(0, 1, 0).unwrap();
         for from in 0..MAX_LINK_TIMINGS as u16 {
-            plan.set_link_timing(Direction { from, to: 999 }, 5, 0).unwrap();
+            plan.set_link_timing(Direction { from, to: 999 }, 5, 0)
+                .unwrap();
         }
-        let extra = Direction { from: MAX_LINK_TIMINGS as u16, to: 999 };
-        assert_eq!(plan.set_link_timing(extra, 50, 0), Err(PlanError::TooManyLinkTimings));
+        let extra = Direction {
+            from: MAX_LINK_TIMINGS as u16,
+            to: 999,
+        };
+        assert_eq!(
+            plan.set_link_timing(extra, 50, 0),
+            Err(PlanError::TooManyLinkTimings)
+        );
         let replaced = Direction { from: 0, to: 999 };
         plan.set_link_timing(replaced, 2, 0).unwrap();
         plan.send(0, extra, 1).unwrap();
         plan.send(0, replaced, 2).unwrap();
-        assert_eq!(plan.trace().iter().map(|e| e.arrival).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(
+            plan.trace().iter().map(|e| e.arrival).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
     }
 
     #[test]
     fn tiny_plans_are_bounded_and_overflow_is_nonmutating() {
-        assert!(matches!(Plan::new(1, 0, MAX_JITTER + 1), Err(PlanError::JitterTooLarge)));
+        assert!(matches!(
+            Plan::new(1, 0, MAX_JITTER + 1),
+            Err(PlanError::JitterTooLarge)
+        ));
         let mut plan = Plan::new(42, 2, 3).unwrap();
-        assert_eq!(plan.send(u64::MAX - 2, A_TO_B, 0), Err(PlanError::DeadlineOverflow));
-        assert_eq!(plan.partition(A_TO_B, 8, 8), Err(PlanError::InvalidPartition));
+        assert_eq!(
+            plan.send(u64::MAX - 2, A_TO_B, 0),
+            Err(PlanError::DeadlineOverflow)
+        );
+        assert_eq!(
+            plan.partition(A_TO_B, 8, 8),
+            Err(PlanError::InvalidPartition)
+        );
         for _ in 0..MAX_PARTITIONS {
             plan.partition(A_TO_B, 5, 8).unwrap();
         }
-        assert_eq!(plan.partition(A_TO_B, 5, 8), Err(PlanError::TooManyPartitions));
+        assert_eq!(
+            plan.partition(A_TO_B, 5, 8),
+            Err(PlanError::TooManyPartitions)
+        );
         for id in 0..MAX_EVENTS {
             plan.send(0, A_TO_B, id as u64).unwrap();
         }
@@ -381,23 +491,29 @@ mod tests {
         }
         let trace = plan.trace();
         assert_eq!(trace.len(), 16);
-        let routes: Vec<_> = trace.chunks_exact(2).map(|both| {
-            assert_eq!(both[0].arrival, both[1].arrival);
-            assert_eq!(both[0].direction, A_TO_B);
-            assert_eq!(both[1].direction, B_TO_A);
-            (both[0].arrival, both[0].outcome, both[1].outcome)
-        }).collect();
+        let routes: Vec<_> = trace
+            .chunks_exact(2)
+            .map(|both| {
+                assert_eq!(both[0].arrival, both[1].arrival);
+                assert_eq!(both[0].direction, A_TO_B);
+                assert_eq!(both[1].direction, B_TO_A);
+                (both[0].arrival, both[0].outcome, both[1].outcome)
+            })
+            .collect();
         use Outcome::{Delivered, Partitioned};
-        assert_eq!(routes, [
-            (3, Delivered, Delivered),
-            (4, Partitioned, Delivered),
-            (5, Partitioned, Delivered),
-            (6, Partitioned, Delivered),
-            (7, Partitioned, Delivered),
-            (8, Partitioned, Partitioned),
-            (9, Partitioned, Delivered),
-            (10, Delivered, Delivered),
-        ]);
+        assert_eq!(
+            routes,
+            [
+                (3, Delivered, Delivered),
+                (4, Partitioned, Delivered),
+                (5, Partitioned, Delivered),
+                (6, Partitioned, Delivered),
+                (7, Partitioned, Delivered),
+                (8, Partitioned, Partitioned),
+                (9, Partitioned, Delivered),
+                (10, Delivered, Delivered),
+            ]
+        );
     }
 
     #[test]
@@ -427,7 +543,10 @@ mod tests {
                     }
                 }
                 trace.push((
-                    event.arrival, event.message_id, event.outcome, receiver.committed().unwrap().to_vec(),
+                    event.arrival,
+                    event.message_id,
+                    event.outcome,
+                    receiver.committed().unwrap().to_vec(),
                 ));
             }
             trace

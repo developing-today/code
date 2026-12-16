@@ -390,7 +390,8 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       if (surface === null || surface === undefined) {
         // A non-form view replaced the form; clear only if we were rendering
         // one, so an ordinary screen/text redraw is left untouched.
-        if (active === null && pendingRevision === null && storedMismatch === null && pendingAttempt === null) return false;
+        if (active === null && pendingRevision === null && storedMismatch === null && pendingAttempt === null)
+          return false;
         active = null;
         restoredValues = {};
         pendingAttempt = null;
@@ -796,8 +797,10 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
     }
     let attempt: StoredSubmissionAttempt | null = null;
     if (record.attempt !== undefined) {
-      if (!validStoredSubmissionAttempt(record.attempt, form) ||
-          JSON.stringify(record.attempt.values) !== JSON.stringify(record.values)) {
+      if (
+        !validStoredSubmissionAttempt(record.attempt, form) ||
+        JSON.stringify(record.attempt.values) !== JSON.stringify(record.values)
+      ) {
         return { kind: "mismatch" };
       }
       attempt = record.attempt;
@@ -880,7 +883,8 @@ function validStoredSubmissionAttempt(value: unknown, form: FormSurface): value 
     !attempt.values ||
     typeof attempt.values !== "object" ||
     Array.isArray(attempt.values)
-  ) return false;
+  )
+    return false;
   for (const [fieldId, answer] of Object.entries(attempt.values as Record<string, unknown>)) {
     const field = form.fields.find((candidate) => candidate.id === fieldId);
     if (!field || (answer === null ? field.required : !validFieldValue(field, answer))) return false;

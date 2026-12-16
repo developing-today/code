@@ -8,7 +8,11 @@ use id_worlds::world::{JournalEntry, MAX_JOURNAL_VERSION, Records};
 use id_worlds::world_session::encode_hex;
 
 fn author_hex(seed: u8) -> String {
-    encode_hex(&SigningKey::from_bytes(&[seed; 32]).verifying_key().to_bytes())
+    encode_hex(
+        &SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .to_bytes(),
+    )
 }
 
 fn minimal_journal(world_id: &str) -> Vec<u8> {
@@ -32,7 +36,9 @@ fn dashboard_builds_and_roundtrips_json() {
     let author = author_hex(7);
     let mut builder = DashboardBuilder::new(&author, 1_795_000_000_000).unwrap();
     let j = minimal_journal("plaza-one");
-    builder.add_world("plaza-one", j.as_slice(), &Records::new()).unwrap();
+    builder
+        .add_world("plaza-one", j.as_slice(), &Records::new())
+        .unwrap();
 
     let dash = builder.finish(None);
     assert_eq!(dash.schema_version, DASHBOARD_SCHEMA_VERSION);
