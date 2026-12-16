@@ -368,7 +368,7 @@ function controls(kind) {
       let padState;
       try { padState = navigator.getGamepads?.()?.[0]; } catch { padState = null; }
       if (!padState || padState.connected === false) { held = undefined; return; }
-      const edges = gamepadEdges(held, padState);
+      const edges = gamepadEdges(held, padState, id);
       held = edges.held;
       for (const token of edges.pressed) input(token);
     }, 50);
