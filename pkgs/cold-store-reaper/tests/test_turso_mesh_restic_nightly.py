@@ -145,6 +145,9 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                 "TURSO_MESH_RESTIC_RUN_RECORD": str(
                     self.root / "class-b-last-run.json"
                 ),
+                "TURSO_MESH_RESTIC_LAST_SUCCESS_RECORD": str(
+                    self.root / "class-b-last-success.json"
+                ),
                 "TURSO_MESH_RESTIC_REPOSITORY": "r2:test-only-repository",
                 "TURSO_MESH_RESTIC_PASSWORD_ENV": "TEST_RESTIC_PASSWORD",
                 "TEST_RESTIC_PASSWORD": "test-only-secret-value",
@@ -219,6 +222,47 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
         self.assertIn(failed_db, record["outcomes"])
         self.assertIn("failed:", record["outcomes"][failed_db])
         self.assertTrue(all(record["outcomes"][db] == "ok" for db in self.due[1:]))
+
+    def test_success_history_accumulates_across_daily_cohorts(self):
+        # Oracle: successful due-cohort outcomes advance only those database
+        # timestamps; other in-scope databases retain their prior timestamp,
+        # and unseen databases remain explicitly unsnapshotted.
+        first = self.run_script("--date", DAY)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        first_record = json.loads(first.stdout)
+        path = Path(self.env["TURSO_MESH_RESTIC_LAST_SUCCESS_RECORD"])
+        state = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(state["class"], "B")
+        self.assertEqual(set(state["databases"]), set(self.due + [self.not_due]))
+        for db in self.due:
+            self.assertEqual(
+                state["databases"][db]["last_success_at"],
+                first_record["generated_at"],
+            )
+        self.assertIsNone(state["databases"][self.not_due]["last_success_at"])
+        self.assertNotIn("atlas", state["databases"])
+
+        next_day = (
+            date.fromisoformat(DAY).fromordinal(date.fromisoformat(DAY).toordinal() + 1)
+        ).isoformat()
+        next_cohort, next_due, _ = cohort_names(next_day)
+        self.assertNotEqual(next_cohort, self.cohort)
+        second = self.run_script("--date", next_day)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        second_record = json.loads(second.stdout)
+        state = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(set(state["databases"]), set(self.due + [self.not_due]))
+        for db in self.due:
+            self.assertEqual(
+                state["databases"][db]["last_success_at"],
+                first_record["generated_at"],
+            )
+        for db in next_due:
+            self.assertEqual(
+                state["databases"][db]["last_success_at"],
+                second_record["generated_at"],
+            )
+        self.assertIsNone(state["databases"][self.not_due]["last_success_at"])
 
     def test_unknown_argument_is_rejected_before_runtime_inventory(self):
         result = self.run_script("--date", DAY, "--unrecognized")
