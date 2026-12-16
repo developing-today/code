@@ -16,7 +16,7 @@ def manifests(root, include_all):
         for folder in sorted(packages.glob("id-*")):
             if folder.name[3:] in PACKAGES:
                 continue
-            # Older package roots such as id-feed-reader use main.roc.
+            # Older package roots can use main.roc.
             for filename in ("package.roc", "main.roc"):
                 path = folder / filename
                 if path.is_file():
