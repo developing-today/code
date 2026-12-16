@@ -138,10 +138,7 @@ impl PrepareHook for CountingPrepare {
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        PrepareDecision::Proceed {
-            annotations: vec![Annotation::new("ns/count", "once", "yes").unwrap()],
-            follow_ups: Vec::new(),
-        }
+        PrepareDecision::Annotate(vec![Annotation::new("ns/count", "once", "yes").unwrap()])
     }
 }
 
@@ -166,7 +163,7 @@ fn retrying_after_reauth_denial_does_not_rerun_already_completed_prepare_hook() 
     let body_bytes: &[u8] = b"committed-body-1";
     let ev_env = signed_event(41, 0, None, Some(body_bytes));
     let env = carrier("alice", &alice, &ev_env);
-    let storage = MemStorage::new();
+    let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let err = admission.admit_with_body(&mut store, op("op-skip-prep"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
