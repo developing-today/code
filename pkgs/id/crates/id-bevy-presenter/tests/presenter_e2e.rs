@@ -290,6 +290,14 @@ fn compacted_host_journal_replays_the_same_state_and_reopens() {
             position: 0,
             id: "retired".to_owned(),
         }],
+        vec![JournalDelta::Upsert {
+            position: 0,
+            id: "stable".to_owned(),
+            values: vec![
+                ("name".to_owned(), serde_json::json!("Stable")),
+                ("position".to_owned(), serde_json::json!([2.0, 0.0])),
+            ],
+        }],
     ];
     let full = EmbeddedHost::create(&full_path, genesis.clone(), settings(0)).unwrap();
     let compacted = EmbeddedHost::create(&compacted_path, genesis, settings(16)).unwrap();
@@ -328,6 +336,23 @@ fn compacted_host_journal_replays_the_same_state_and_reopens() {
     ));
     assert_eq!(compacted.submit(&stale), expected_stale);
 
+    // Compaction must not make an unchanged entity look newly touched.
+    let unchanged = Intent {
+        intent_id: 10_001,
+        based_on: Some(4),
+        proposal: Proposal::Upsert {
+            id: "stable".to_owned(),
+            values: vec![("position".to_owned(), serde_json::json!([2.5, 0.0]))],
+        },
+    }
+    .to_input_frame();
+    let expected_unchanged = full.submit(&unchanged);
+    assert!(matches!(
+        expected_unchanged.clone(),
+        GateVerdict::Accepted { .. }
+    ));
+    assert_eq!(compacted.submit(&unchanged), expected_unchanged);
+
     let full_journal = full.journal();
     let compacted_journal = compacted.journal();
     assert!(
@@ -337,9 +362,10 @@ fn compacted_host_journal_replays_the_same_state_and_reopens() {
         full_journal.len()
     );
     let schema = presenter_schema();
-    let expected_state = replay(&schema, &full_journal, None).unwrap();
+    let final_head = full.head();
+    let expected_state = replay(&schema, &full_journal, final_head).unwrap();
     assert_eq!(
-        replay(&schema, &compacted_journal, None).unwrap(),
+        replay(&schema, &compacted_journal, final_head).unwrap(),
         expected_state
     );
     assert!(
@@ -351,7 +377,7 @@ fn compacted_host_journal_replays_the_same_state_and_reopens() {
     compacted.close().unwrap();
     let reopened = EmbeddedHost::open(&compacted_path, settings(0)).unwrap();
     assert_eq!(
-        replay(&schema, &reopened.journal(), None).unwrap(),
+        replay(&schema, &reopened.journal(), final_head).unwrap(),
         expected_state
     );
     let after_restart = Intent {
@@ -370,8 +396,8 @@ fn compacted_host_journal_replays_the_same_state_and_reopens() {
     ));
     assert_eq!(reopened.submit(&after_restart), full_after_restart);
     assert_eq!(
-        replay(&schema, &reopened.journal(), None).unwrap(),
-        replay(&schema, &full.journal(), None).unwrap()
+        replay(&schema, &reopened.journal(), full.head()).unwrap(),
+        replay(&schema, &full.journal(), full.head()).unwrap()
     );
     full.close().unwrap();
     reopened.close().unwrap();

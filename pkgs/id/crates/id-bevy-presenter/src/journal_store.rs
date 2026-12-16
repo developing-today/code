@@ -19,7 +19,7 @@
 //! replay state, mapping positions, and stale-intent rejection while
 //! bounding event history by the current world state.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
@@ -111,9 +111,11 @@ pub struct WrittenMark {
     generation: u64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct JournalEntitySnapshot {
     mapped_at: u64,
+    last_mutated_at: u64,
+    prior_retract_at: Option<u64>,
     values: BTreeMap<String, serde_json::Value>,
 }
 
@@ -604,39 +606,51 @@ impl JournalStore {
     }
 
     fn compacted_batches(&self, head: u64) -> Vec<PositionBatch> {
-        let mut all_ids = BTreeSet::new();
         let mut live = BTreeMap::<String, JournalEntitySnapshot>::new();
+        let mut retired = BTreeMap::<String, u64>::new();
         for batch in &self.batches {
             for delta in &batch.deltas {
                 match delta {
                     JournalDelta::Upsert { id, values, .. } => {
-                        all_ids.insert(id.clone());
+                        let prior_retract_at = retired.remove(id);
                         let entity =
                             live.entry(id.clone())
                                 .or_insert_with(|| JournalEntitySnapshot {
                                     mapped_at: batch.position,
+                                    last_mutated_at: batch.position,
+                                    prior_retract_at,
                                     values: BTreeMap::new(),
                                 });
+                        entity.last_mutated_at = batch.position;
                         for (predicate, value) in values {
                             entity.values.insert(predicate.clone(), value.clone());
                         }
                     }
                     JournalDelta::Retract { id, .. } => {
-                        all_ids.insert(id.clone());
                         live.remove(id);
+                        retired.insert(id.clone(), batch.position);
                     }
                 }
             }
         }
 
-        // Keep one empty upsert at each live entity's creation position so
-        // replay preserves IdEntityMap::mapped_at. The checkpoint batch then
-        // restores current values and retracts every id that used to exist,
-        // which also repairs a presenter reconnecting from an older position.
-        let mut seeds = BTreeMap::<u64, Vec<JournalDelta>>::new();
+        // Keep actual mutation positions. Re-emitting unchanged entities at
+        // the checkpoint would make judge_intent treat them as newly touched
+        // and reject otherwise-fresh intents. A seed preserves map creation
+        // metadata; the latest upsert/tombstone remains at its real position.
+        let mut positions = BTreeMap::<u64, Vec<JournalDelta>>::new();
         for (id, entity) in &live {
-            if entity.mapped_at < head {
-                seeds
+            if let Some(retracted_at) = entity.prior_retract_at {
+                positions
+                    .entry(retracted_at)
+                    .or_default()
+                    .push(JournalDelta::Retract {
+                        position: retracted_at,
+                        id: id.clone(),
+                    });
+            }
+            if entity.mapped_at < entity.last_mutated_at {
+                positions
                     .entry(entity.mapped_at)
                     .or_default()
                     .push(JournalDelta::Upsert {
@@ -645,32 +659,32 @@ impl JournalStore {
                         values: Vec::new(),
                     });
             }
+            positions
+                .entry(entity.last_mutated_at)
+                .or_default()
+                .push(JournalDelta::Upsert {
+                    position: entity.last_mutated_at,
+                    id: id.clone(),
+                    values: entity
+                        .values
+                        .iter()
+                        .map(|(predicate, value)| (predicate.clone(), value.clone()))
+                        .collect(),
+                });
         }
-        let mut compacted: Vec<PositionBatch> = seeds
+        for (id, position) in retired {
+            positions
+                .entry(position)
+                .or_default()
+                .push(JournalDelta::Retract { position, id });
+        }
+        // Preserve the global head even when the last journal position did
+        // not change any entity. It is a no-op for state and conflict checks.
+        positions.entry(head).or_default();
+        positions
             .into_iter()
             .map(|(position, deltas)| PositionBatch { position, deltas })
-            .collect();
-        let mut snapshot = Vec::new();
-        for id in &all_ids {
-            if !live.contains_key(id) {
-                snapshot.push(JournalDelta::Retract {
-                    position: head,
-                    id: id.clone(),
-                });
-            }
-        }
-        for (id, entity) in live {
-            snapshot.push(JournalDelta::Upsert {
-                position: head,
-                id,
-                values: entity.values.into_iter().collect(),
-            });
-        }
-        compacted.push(PositionBatch {
-            position: head,
-            deltas: snapshot,
-        });
-        compacted
+            .collect()
     }
 
     fn compaction_temp_path(&self) -> PathBuf {
@@ -923,8 +937,9 @@ mod tests {
             compacted.len()
         );
         let schema = crate::presenter_schema();
-        let expected = id_bevy_bridge::replay(&schema, &uncompacted, None).unwrap();
-        let actual = id_bevy_bridge::replay(&schema, &compacted, None).unwrap();
+        let head = uncompacted.last().map(|batch| batch.position).unwrap();
+        let expected = id_bevy_bridge::replay(&schema, &uncompacted, Some(head)).unwrap();
+        let actual = id_bevy_bridge::replay(&schema, &compacted, Some(head)).unwrap();
         assert_eq!(actual, expected);
         let compacted_bytes = std::fs::metadata(&path).unwrap().len();
         assert!(
@@ -934,7 +949,8 @@ mod tests {
 
         store.close().unwrap();
         let reopened = JournalStore::open(&path).unwrap();
-        let after_restart = id_bevy_bridge::replay(&schema, reopened.batches(), None).unwrap();
+        let after_restart =
+            id_bevy_bridge::replay(&schema, reopened.batches(), Some(head)).unwrap();
         assert_eq!(after_restart, expected);
     }
 
