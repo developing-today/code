@@ -1,2 +1,2 @@
-## Pure, zero-dependency SemVer 2.0.0 precedence.
-package [Semver] {}
+## Pure, zero-dependency exact SemVer and single-range evaluation.
+package [Semver, Range] {}
