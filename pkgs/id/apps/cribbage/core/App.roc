@@ -374,7 +374,7 @@ score_hand = |cards, up, is_crib| {
     bits = [1, 2, 4, 8, 16]
     subset = |mask| List.fold(seq(5), [], |acc, i| if U64.bitwise_and(mask, List.get(bits, i) ?? 0) != 0 { List.append(acc, List.get(all, i) ?? 0) } else { acc })
     subsets = List.map(List.map(seq(31), |m| m + 1), subset)
-    fifteens = List.len(List.keep_if(subsets, |s| List.fold(s, 0, |acc, c| acc + pip(c)) == 15)) * 2
+    fifteens = List.len(List.keep_if(subsets, |s| List.fold(s, 0.U64, |acc, c| acc + pip(c)) == 15.U64)) * 2
     pairs = List.len(List.keep_if(subsets, |s| List.len(s) == 2 and crib_rank(List.get(s, 0) ?? 0) == crib_rank(List.get(s, 1) ?? 0))) * 2
     runs = List.fold([5, 4, 3], 0, |best, size| if best > 0 { best } else { List.len(List.keep_if(subsets, |s| List.len(s) == size and is_run(s))) * size })
     first_suit = suit(List.first(cards) ?? 0)
