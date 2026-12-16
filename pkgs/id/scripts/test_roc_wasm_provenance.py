@@ -1,0 +1,95 @@
+"""Focus checks for the opt-in Roc compiler and Wasm provenance receipt."""
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import roc_wasm_provenance as tool
+
+PIN = "pinned"
+WASM = b"\x00asm\x01\x00\x00\x00"
+
+
+class Provenance(unittest.TestCase):
+    def setUp(self):
+        stage = TemporaryDirectory()
+        self.addCleanup(stage.cleanup)
+        self.root = Path(stage.name)
+        self.compiler = self.root / "roc"
+        self.compiler.write_bytes(b"compiler-one")
+        self.source = self.root / "main.roc"
+        self.source.write_text("# fixture")
+        self.bundle = self.root / "bundle"
+
+    def run_compiler(self, args, **kwargs):
+        if args[1] == "version":
+            return subprocess.CompletedProcess(args, 0, f"Roc compiler version {PIN}\n", "")
+        self.assertEqual(args[1:4], ["build", "main.roc", "--target=wasm32"])
+        self.assertEqual(kwargs["cwd"], self.root)
+        output = Path(args[4].removeprefix("--output="))
+        output.write_bytes(WASM)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    def mock(self):
+        return patch("roc_wasm_provenance.subprocess.run", side_effect=self.run_compiler)
+
+    def test_build_and_check_require_matching_hashes(self):
+        with self.mock():
+            data = tool.build(self.compiler, PIN, self.source, self.bundle)
+            self.assertEqual(data["compiler"], {"version": PIN, "sha256": tool.digest(self.compiler)})
+            self.assertEqual(data["artifact"]["sha256"], tool.digest(self.bundle / tool.ARTIFACT))
+            tool.check(self.compiler, PIN, self.bundle)
+
+    def test_same_version_different_binary_is_rejected(self):
+        with self.mock():
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            self.compiler.write_bytes(b"compiler-two")
+            with self.assertRaisesRegex(ValueError, "compiler version or SHA-256"):
+                tool.check(self.compiler, PIN, self.bundle)
+
+    def test_wasm_changed_does_not_pass_receipt(self):
+        with self.mock():
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            (self.bundle / tool.ARTIFACT).write_bytes(WASM + b"\x00")
+            with self.assertRaisesRegex(ValueError, "artifact SHA-256"):
+                tool.check(self.compiler, PIN, self.bundle)
+
+    def test_malformed_receipt_is_rejected_without_running_compiler(self):
+        with self.mock() as run:
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            run.reset_mock()
+            path = self.bundle / tool.RECEIPT
+            data = json.loads(path.read_text())
+            data["compiler"]["sha256"] = "not-a-hash"
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "invalid compiler"):
+                tool.check(self.compiler, PIN, self.bundle)
+            run.assert_not_called()
+
+    def test_failed_build_cleans_output_and_cannot_reuse_existing_dir(self):
+        with patch("roc_wasm_provenance.subprocess.run", side_effect=[
+            subprocess.CompletedProcess([], 0, f"Roc compiler version {PIN}\n", ""),
+            subprocess.CalledProcessError(1, "roc build"),
+        ]):
+            with self.assertRaises(subprocess.CalledProcessError):
+                tool.build(self.compiler, PIN, self.source, self.bundle)
+        self.assertFalse(self.bundle.exists())
+        self.bundle.mkdir()
+        preserve = self.bundle / "existing"
+        preserve.write_text("keep")
+        with self.mock(), self.assertRaises(FileExistsError):
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+        self.assertEqual(preserve.read_text(), "keep")
+
+    def test_wrong_pin_never_builds(self):
+        with self.mock() as run:
+            with self.assertRaisesRegex(ValueError, "does not match pin"):
+                tool.build(self.compiler, "different", self.source, self.bundle)
+            self.assertEqual(run.call_count, 1)
+        self.assertFalse(self.bundle.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
