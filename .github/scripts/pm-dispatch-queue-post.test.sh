@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Contract tests for .github/actions/pm-dispatch-queue/post-task.sh (#8950):
-# transient pm-dispatch failures (HTTP 502/503/504, transport errors) are
+# transient pm-dispatch failures (HTTP 502/503/504/530, transport errors) are
 # retried only when the request is safe to repeat; everything else fails on
 # the first attempt. A fake curl on PATH replays a scripted response sequence.
 set -euo pipefail
@@ -71,6 +71,10 @@ grep -Fq 'transient failure (HTTP 502, attempt 1/3)' "$TMP/err" || fail "no retr
 run_post true '503|unavailable' '504|timeout' '201|{"task_id":9}'
 expect "retryable 503 and 504 then success" 0 3
 
+run_post true '530|error code: 1033' '201|{"task_id":17}'
+expect "retryable 530 (Cloudflare origin error 1033) then success" 0 2
+grep -Fq 'transient failure (HTTP 530, attempt 1/3)' "$TMP/err" || fail "no 530 retry warning"
+
 run_post true 'exit:28' '201|{"task_id":10}'
 expect "retryable transport error then success" 0 2
 
@@ -130,6 +134,51 @@ expect "retryable 404 is never retried" 1 1
 
 run_post true '500|boom' '201|{"task_id":15}'
 expect "retryable 500 is never retried" 1 1
+
+# Malformed env fails closed before any request (#23900): padded /
+# whitespace / newline tokens, garbage or duplicate-key payloads,
+# and malformed retry knobs must exit 2 with no curl call.
+expect_malformed() { # name env-assignment...
+  local name="$1"
+  shift
+  rm -f "$TMP/state"
+  printf '%s\n' '201|{"task_id":99}' >"$TMP/seq"
+  RC=0
+  env PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP/state" \
+    OIDC_TOKEN=tok PAYLOAD='{"repo":"r"}' RETRYABLE=false \
+    PM_DISPATCH_RETRY_DELAY=0 PM_DISPATCH_MAX_ATTEMPTS=3 "$@" \
+    bash "$SCRIPT" >"$TMP/out" 2>"$TMP/err" || RC=$?
+  [[ $RC -eq 2 ]] || fail "$name: exit $RC, expected 2"
+  [[ ! -e "$TMP/state" ]] || fail "$name: must not make a request"
+  echo "pass: $name"
+}
+expect_malformed "whitespace-only OIDC_TOKEN rejected" OIDC_TOKEN='   '
+expect_malformed "padded OIDC_TOKEN rejected" OIDC_TOKEN=' tok '
+expect_malformed "newline OIDC_TOKEN rejected" OIDC_TOKEN="$(printf 'tok\nX-Injected: 1')"
+expect_malformed "whitespace PAYLOAD rejected" PAYLOAD='   '
+expect_malformed "garbage PAYLOAD rejected" PAYLOAD='not json'
+expect_malformed "non-object PAYLOAD rejected" PAYLOAD='[1,2]'
+expect_malformed "duplicate dedupe_key rejected" RETRYABLE=true \
+  PAYLOAD='{"dedupe_key":"","dedupe_key":"k","issue":true,"issue_number":1}'
+expect_malformed "nested duplicate key rejected" PAYLOAD='{"a":{"b":1,"b":2}}'
+expect_malformed "NaN PAYLOAD rejected" PAYLOAD='{"a":NaN}'
+expect_malformed "garbage MAX_ATTEMPTS rejected" PM_DISPATCH_MAX_ATTEMPTS=abc
+expect_malformed "zero MAX_ATTEMPTS rejected" PM_DISPATCH_MAX_ATTEMPTS=00
+expect_malformed "garbage RETRY_DELAY rejected" PM_DISPATCH_RETRY_DELAY=xyz
+expect_malformed "negative RETRY_DELAY rejected" PM_DISPATCH_RETRY_DELAY=-1
+expect_malformed "negative MAX_TIME rejected" PM_DISPATCH_MAX_TIME=-5
+expect_malformed "zero MAX_TIME rejected" PM_DISPATCH_MAX_TIME=0.0
+expect_malformed "RETRYABLE=True rejected" RETRYABLE=True
+expect_malformed "http PM_DISPATCH_URL rejected" PM_DISPATCH_URL='http://example.invalid/v1'
+expect_malformed "padded PM_DISPATCH_URL rejected" PM_DISPATCH_URL=' https://example.invalid/v1 '
+expect_malformed "hostless PM_DISPATCH_URL rejected" PM_DISPATCH_URL='https:///v1'
+
+# Payload bounds (#23934): nesting depth and node count are capped
+# explicitly, exit 2 with no curl call, not left to parser recursion.
+expect_malformed "over-deep PAYLOAD nesting rejected" \
+  PAYLOAD="$(python3 -c 'print("{\"a\":" * 200 + "1" + "}" * 200, end="")')"
+expect_malformed "over-node-count PAYLOAD rejected" \
+  PAYLOAD="$(python3 -c 'import json; print(json.dumps({"a": [0] * 20000}), end="")')"
 
 grep -Fq 'INPUT_DEDUPE_KEY: ${{ inputs.dedupe_key }}' "$ACTION_YML" || fail "action does not wire the dedupe_key input"
 grep -Fq "jq --arg dedupe_key \"\$INPUT_DEDUPE_KEY\" '. + {dedupe_key: \$dedupe_key}'" "$ACTION_YML" || fail "action does not include the dedupe_key in its POST payload"
