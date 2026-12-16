@@ -156,7 +156,7 @@ fn node(out: &mut Report, tree: &ShortfallNode, depth: usize) {
                 ShortfallReason::NotOfferedByClient => ("required by app, not offered by client platform", "Choose a client platform that offers it."),
                 ShortfallReason::NotOfferedByHost => ("required by app, outside the host ceiling", "Use a compatible host or revise the requirement."),
                 ShortfallReason::DeniedByUser => ("required by app, denied by user policy", "Review the denial or use an allowed alternative."),
-                ShortfallReason::ParamNarrowingViolation => ("requested scope exceeds an offered limit", "Narrow the requested scope or use a compatible platform."),
+                ShortfallReason::ParamNarrowingViolation => ("parameter could not be reconciled with host and client limits", "Check the parameter value and the host and client limits."),
                 ShortfallReason::IncompatibleMerge => ("required branches conflict", "Reconcile their parameter requirements."),
                 ShortfallReason::UnknownCapability => ("manifest capability absent from registry", "Correct the manifest name."),
                 ShortfallReason::UnknownParameter | ShortfallReason::InvalidParameterType => ("manifest parameter is not supported in this form", "Correct the manifest parameter."),
@@ -281,6 +281,7 @@ mod tests {
                 attempted: vec![
                     atom("drawing.basic", ShortfallReason::NotOfferedByClient),
                     atom("display.text", ShortfallReason::NotOfferedByHost),
+                    atom("web.access", ShortfallReason::ParamNarrowingViolation),
                 ],
             }],
         };
@@ -299,6 +300,7 @@ mod tests {
                 "  - No preferred alternative matched:\n",
                 "    - Capability \"drawing.basic\": required by app, not offered by client platform. Choose a client platform that offers it.\n",
                 "    - Capability \"display.text\": required by app, outside the host ceiling. Use a compatible host or revise the requirement.\n",
+                "    - Capability \"web.access\": parameter could not be reconciled with host and client limits. Check the parameter value and the host and client limits.\n",
             ),
         );
     }
