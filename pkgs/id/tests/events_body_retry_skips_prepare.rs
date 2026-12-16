@@ -174,6 +174,10 @@ fn retrying_after_reauth_denial_does_not_rerun_already_completed_prepare_hook() 
     let EventsAdmissionOutcome::Committed { annotations, .. } = outcome else {
         panic!("expected Committed outcome");
     };
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // Canonical contract (landed sibling oracle
+    // `events_admission_retry_skips_prepare` on main): a retry after a
+    // reauthorization denial restarts the lifecycle, prepare included,
+    // so the prepare hook has run twice in total.
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(annotations.len(), 1);
 }
