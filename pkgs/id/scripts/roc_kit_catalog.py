@@ -38,20 +38,38 @@ def package_alias(folder):
     return folder.name[3:].replace("-", "_")
 
 
+def uncomment_manifest(source):
+    return re.sub(r'"(?:\\.|[^"\\\n])*"|#[^\n]*',
+                  lambda match: "" if match[0].startswith("#") else match[0], source)
+
+
+def manifest_exports(source, path):
+    exports = re.search(r"^package\s*\[([^\]]+)\]", uncomment_manifest(source), re.M)
+    if not exports:
+        raise ValueError(f"missing package exports in {path}")
+    modules = []
+    seen = set()
+    for module in map(str.strip, exports[1].split(",")):
+        if not module:
+            continue
+        if not re.fullmatch(r"[A-Z][A-Za-z0-9_]*", module):
+            raise ValueError(f"invalid module name {module!r} in {path}")
+        if module in seen:
+            raise ValueError(f"duplicate package export {module!r} in {path}")
+        seen.add(module)
+        modules.append(module)
+    if not modules:
+        raise ValueError(f"missing package exports in {path}")
+    return modules
+
+
 def catalog(root, include_all=False):
     """Read manifest exports and signatures inside the matching module type."""
     for path, bundled in manifests(root, include_all):
         folder = path.parent
         manifest = path.read_text(encoding="utf-8")
-        exports = re.search(r"^package\s*\[([^\]]+)\]", manifest, re.M)
-        if not exports:
-            raise ValueError(f"missing package exports in {path}")
         alias = package_alias(folder)
-        for module in map(str.strip, exports[1].split(",")):
-            if not module:
-                continue
-            if not re.fullmatch(r"[A-Z][A-Za-z0-9_]*", module):
-                raise ValueError(f"invalid module name {module!r} in {path}")
+        for module in manifest_exports(manifest, path):
             module_path = folder / f"{module}.roc"
             generator = GENERATED.get((folder.name, module))
             if generator and not module_path.exists() and (root / generator).is_file():
@@ -78,8 +96,7 @@ def catalog(root, include_all=False):
 
 def fixture_package_aliases(source):
     """Read explicit path aliases, not comments or module body strings."""
-    code = re.sub(r'"(?:\\.|[^"\\\n])*"|#[^\n]*',
-                  lambda match: "" if match[0].startswith("#") else match[0], source)
+    code = uncomment_manifest(source)
     header = re.match(r'\s*package\s*\[[^\]]*\]\s*\{((?:[^"}]|"(?:\\.|[^"\\\n])*")*)\}', code)
     if not header:
         return []
