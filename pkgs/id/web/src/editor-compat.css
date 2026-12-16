@@ -1487,6 +1487,11 @@ img.ProseMirror-separator {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0;
+}
+
+.pm-image-browser-thumb.is-ready {
+  opacity: 1;
 }
 
 .pm-image-browser-name {
