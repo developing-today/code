@@ -19,6 +19,12 @@ fn args(list: &[&str]) -> Vec<String> {
 #[test]
 fn benchmark_measures_every_registered_algorithm() {
     for info in algorithm::registry() {
+        if !info.id.is_supported() {
+            // The one explicitly unsupported row (RSA-8192) must
+            // refuse to benchmark rather than fabricate numbers.
+            assert!(benchmark_algorithm(info.id, 2).is_err(), "{}", info.name);
+            continue;
+        }
         let r = benchmark_algorithm(info.id, 2).expect("benchmark runs");
         assert_eq!(r.algorithm, info.name);
         for t in [&r.keygen, &r.sign, &r.verify] {
@@ -38,14 +44,24 @@ fn benchmark_measures_every_registered_algorithm() {
         let expected_sig = match info.id {
             AlgorithmId::Ed25519 => Some(64),
             AlgorithmId::MlDsa44 => Some(2420),
+            AlgorithmId::MlDsa65 => Some(3309),
+            AlgorithmId::MlDsa87 => Some(4627),
             AlgorithmId::Rsa2048 => Some(256),
             AlgorithmId::Rsa4096 => Some(512),
+            AlgorithmId::Rsa8192 => Some(1024),
             // ECDSA DER signatures vary by a few bytes.
-            AlgorithmId::P256 => None,
+            AlgorithmId::P256 | AlgorithmId::P384 => None,
         };
         match expected_sig {
             Some(n) => assert_eq!(r.signature_bytes, n, "{}", info.name),
-            None => assert!((68..=72).contains(&r.signature_bytes), "{}", info.name),
+            None => {
+                let range = if info.id == AlgorithmId::P384 {
+                    100..=106
+                } else {
+                    68..=72
+                };
+                assert!(range.contains(&r.signature_bytes), "{}", info.name);
+            }
         }
     }
 }
@@ -62,6 +78,13 @@ fn doctor_probes_pass_for_every_registered_algorithm() {
     for info in algorithm::registry() {
         let report = doctor_algorithm(info.id, &env);
         assert_eq!(report.algorithm, info.name);
+        if !info.id.is_supported() {
+            // The unsupported row reports a single skipped probe
+            // instead of pretending to run.
+            assert_eq!(report.probes.len(), 1, "{}", info.name);
+            assert_eq!(report.probes[0].status, ProbeStatus::Skipped);
+            continue;
+        }
         let names: Vec<_> = report.probes.iter().map(|p| p.probe).collect();
         assert_eq!(names, ["engine-self-test", "key-reload", "openssl-verify"]);
         assert_eq!(
@@ -81,7 +104,7 @@ fn doctor_probes_pass_for_every_registered_algorithm() {
         // openssl is an independent validator: it must agree when it
         // can speak to the algorithm, and is skipped otherwise.
         let openssl = &report.probes[2];
-        if env.version.is_none() || (info.id == AlgorithmId::MlDsa44 && !env.ml_dsa) {
+        if env.version.is_none() || (info.id.is_post_quantum() && !env.ml_dsa) {
             assert_eq!(
                 openssl.status,
                 ProbeStatus::Skipped,

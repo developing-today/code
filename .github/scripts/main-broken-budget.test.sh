@@ -181,6 +181,39 @@ DRY_RUN=true run_budget "$TMP/s7.json"
 count=$(jq '[.[] | .comments | length] | add' "$TMP/s7.json")
 [ "$count" = "0" ] || fail "s7: dry-run must not comment"
 
+# --- Scenario 8: boundary contract (#23733) ------------------------
+# A DRY_RUN typo is a usage error and mutates nothing; positional
+# arguments are a usage error; a failed comment read aborts
+# instead of treating the candidate as undecided.
+{
+  mkissue 17 "main-broken,queue/queued"
+} | jq -s '.' >"$TMP/s8.json"
+if DRY_RUN=tru run_budget "$TMP/s8.json"; then
+  fail "s8: DRY_RUN=tru must be a usage error, not a live run"
+fi
+[ "$(labelled "$TMP/s8.json")" = "" ] || fail "s8: DRY_RUN typo must not label"
+if PATH="$TMP/bin:$PATH" FAKE_STATE="$TMP/s8.json" GH_REPO=developing-today/code \
+  bash "$SCRIPT" extra-arg >/dev/null 2>&1; then
+  fail "s8: positional arguments must be a usage error"
+fi
+[ "$(labelled "$TMP/s8.json")" = "" ] || fail "s8: extra argument must not label"
+# Comment-fetch failure: a gh stub whose api leg fails.
+mkdir -p "$TMP/bin-fail"
+cat >"$TMP/bin-fail/gh" <<'GHFAIL'
+#!/usr/bin/env bash
+case "$1 $2" in
+"issue list") echo '[{"number":17,"labels":[{"name":"main-broken"},{"name":"queue/queued"}]}]' ;;
+"api repos/"*) echo "api boom" >&2; exit 1 ;;
+*) echo "MUTATION $*" >>"$FAKE_STATE.mutations" ;;
+esac
+GHFAIL
+chmod +x "$TMP/bin-fail/gh"
+if PATH="$TMP/bin-fail:$PATH" FAKE_STATE="$TMP/s8.json" GH_REPO=developing-today/code \
+  bash "$SCRIPT" >/dev/null 2>&1; then
+  fail "s8: a failed comment read must abort the reconcile"
+fi
+[ ! -e "$TMP/s8.json.mutations" ] || fail "s8: a failed comment read must not mutate"
+
 # --- Workflow wiring: serialization keys derive from the ---------
 # --- Breakage-ID / budget scope, never the run id ------------------
 grep -Fq 'group: main-broken-file-${{ needs.identify.outputs.bid }}' "$WATCHER_YML" ||
@@ -192,5 +225,45 @@ grep -Fq 'main-broken-budget.sh' "$WATCHER_YML" ||
 if grep -Fq 'github.event_name }}-${{ github.event.workflow_run.id || github.run_id }}' "$WATCHER_YML"; then
   fail "the old per-run concurrency group must be gone"
 fi
+
+# --- Scenario 8 (#23738): misshapen DRY_RUN / extra arguments are -
+# --- usage errors and mutate nothing -------------------------------
+{
+  mkissue 17 "main-broken,queue/queued"
+} | jq -s '.' >"$TMP/s8.json"
+set +e
+PATH="$TMP/bin:$PATH" FAKE_STATE="$TMP/s8.json" \
+  GH_REPO=developing-today/code DRY_RUN=True \
+  bash "$SCRIPT" >/dev/null 2>&1
+code=$?
+set -e
+[ "$code" -eq 2 ] || fail "s8: DRY_RUN=True should exit 2 (got $code)"
+[ "$(labelled "$TMP/s8.json")" = "" ] || fail "s8: DRY_RUN=True must not label"
+count=$(jq '[.[] | .comments | length] | add' "$TMP/s8.json")
+[ "$count" = "0" ] || fail "s8: DRY_RUN=True must not comment"
+set +e
+PATH="$TMP/bin:$PATH" FAKE_STATE="$TMP/s8.json" \
+  GH_REPO=developing-today/code DRY_RUN=false \
+  bash "$SCRIPT" extra-arg >/dev/null 2>&1
+code=$?
+set -e
+[ "$code" -eq 2 ] || fail "s8: an extra argument should exit 2 (got $code)"
+[ "$(labelled "$TMP/s8.json")" = "" ] || fail "s8: an extra argument must not label"
+
+# --- Scenario 9 (#23778): explicitly-empty DRY_RUN is a usage -----
+# --- error, never a silent live run --------------------------------
+{
+  mkissue 18 "main-broken,queue/queued"
+} | jq -s '.' >"$TMP/s9.json"
+set +e
+PATH="$TMP/bin:$PATH" FAKE_STATE="$TMP/s9.json" \
+  GH_REPO=developing-today/code DRY_RUN= \
+  bash "$SCRIPT" >/dev/null 2>&1
+code=$?
+set -e
+[ "$code" -eq 2 ] || fail "s9: DRY_RUN= (empty) should exit 2 (got $code)"
+[ "$(labelled "$TMP/s9.json")" = "" ] || fail "s9: empty DRY_RUN must not label"
+count=$(jq '[.[] | .comments | length] | add' "$TMP/s9.json")
+[ "$count" = "0" ] || fail "s9: empty DRY_RUN must not comment"
 
 echo "main-broken-budget.test: all tests passed"
