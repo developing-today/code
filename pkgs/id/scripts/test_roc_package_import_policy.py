@@ -1,0 +1,63 @@
+"""Test the Roc source inventory without invoking the pinned compiler."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from roc_package_import_policy import ZERO_DEPENDENCY_KIT, inspect_packages
+
+
+class PackageImportPolicy(unittest.TestCase):
+    def setUp(self):
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        for name in ZERO_DEPENDENCY_KIT:
+            self.write(name, "package.roc", "package [Model] {}\n")
+
+    def write(self, name, path, source):
+        target = self.root / name / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source, encoding="utf-8")
+
+    def test_local_imports_and_non_code_do_not_trigger(self):
+        self.write("id-layout", "package.roc",
+                   "## Pure, zero-dependency layout engine.\npackage [Model] {}\n")
+        self.write("id-layout", "Model.roc", 'import Helper\n# import World.Key\n'
+                   'example = """\nimport Fake.Api\n"""\n')
+        self.write("id-layout", "Helper.roc", "")
+        self.write("id-layout", "tests/Fixture.roc", "import test.SomeFixture\n")
+        rows, errors = inspect_packages(self.root)
+        self.assertEqual(errors, [])
+        self.assertIn(("id-layout", "zero-dependency", []), rows)
+
+    def test_claimed_package_cannot_import_platform(self):
+        self.write("id-layout", "package.roc", "## Zero-dependency\n"
+                   'package [Model] { world: "../../examples/roc-world/package.roc" }\n')
+        self.write("id-layout", "Model.roc", "import world.RocCap\nimport Key\n")
+        _, errors = inspect_packages(self.root)
+        self.assertEqual(errors, [
+            "id-layout [zero-dependency]: package.roc: package alias world",
+            "id-layout [zero-dependency]: Model.roc:1: import world.RocCap",
+            "id-layout [zero-dependency]: Model.roc:2: import Key",
+        ])
+
+    def test_header_alias_is_visible_without_purity_claim(self):
+        self.write("id-feed-reader", "main.roc",
+                   'package [App] { lib: "../../examples/roc-world/package.roc" }\n')
+        rows, errors = inspect_packages(self.root)
+        self.assertEqual(errors, [])
+        self.assertIn(("id-feed-reader", "unclassified", ["main.roc: package alias lib"]), rows)
+
+    def test_documented_kit_member_cannot_disappear(self):
+        (self.root / "id-sync/package.roc").unlink()
+        _, errors = inspect_packages(self.root)
+        self.assertIn("missing documented portable packages: id-sync", errors)
+
+    def test_documented_kit_member_cannot_add_external_import(self):
+        self.write("id-sync", "Model.roc", "import world.RocCap\n")
+        _, errors = inspect_packages(self.root)
+        self.assertIn("id-sync [zero-dependency]: Model.roc:1: import world.RocCap", errors)
+
+
+if __name__ == "__main__":
+    unittest.main()
