@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from roc_package_conformance import check, generate, markdown, render_checked, verdict
+from roc_package_conformance import base_rows, check, generate, markdown, render_checked, verdict
 
 ROOT = Path(".")
 SOURCE = {"revision": "a" * 40, "roc": "pinned"}
@@ -24,6 +24,22 @@ def completed(code=0, stdout="All (4) tests passed in 0.3 ms.\n"):
 
 
 class Conformance(unittest.TestCase):
+    def test_dedicated_external_must_be_listed_and_is_not_a_shared_guess(self):
+        external = "scripts/roc-fixtures/portions/package.roc"
+        own = "packages/id-portions/tests/package.roc"
+        shared = "packages/id-starter-witness/package.roc"
+        item = {"package": "id-portions", "manifest": "packages/id-portions/package.roc",
+                "modules": ["Portions"], "import_policy": "zero-dependency"}
+        for observed, expected in [([external, shared], external),
+                                   ([own, external], own), ([shared], None), ([], None)]:
+            with self.subTest(observed=observed), patch("roc_package_conformance.package_inventory",
+                    return_value=[dict(item, consumer_manifests=observed)]):
+                self.assertEqual(next(base_rows(ROOT))["fixture"], expected)
+        unrelated = dict(item, package="id-other", manifest="packages/id-other/package.roc",
+                         consumer_manifests=[external])
+        with patch("roc_package_conformance.package_inventory", return_value=[unrelated]):
+            self.assertIsNone(next(base_rows(ROOT))["fixture"])
+
     def test_only_one_positive_total_and_success_qualify(self):
         self.assertEqual(verdict(completed()), ("suite-passed", 4))
         self.assertEqual(verdict(completed(stdout="\x1b[32mAll (1) tests passed in 2 ms.\x1b[0m\n")),
