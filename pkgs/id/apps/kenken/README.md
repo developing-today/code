@@ -7,7 +7,7 @@ its operation.
 
 ## Controls
 
-- `b3 5` writes 5 into column B, row 3. `b3 0` or `clear b3` empties the cell.
+- `b3 5` writes 5 into row B, column 3. `b3 0` or `clear b3` empties the cell.
 - `note b3 125` toggles pencil marks 1, 2 and 5 in an empty cell.
 - `select b3` picks a cell; a bare digit from 0 to 6 then fills it, and a click
   on the board selects the cell under the pointer.
