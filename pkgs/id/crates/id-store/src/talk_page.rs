@@ -966,6 +966,30 @@ impl SignedEntry {
         }
     }
 
+    /// Hydrate summary bytes and salt from sidecar material while retaining
+    /// the signed commitment and entry hash.
+    pub fn attach_summary_material(
+        &mut self,
+        material: BodyMaterial,
+    ) -> Result<(), TalkPageError> {
+        if self.record_version != RECORD_VERSION {
+            return Err(TalkPageError::Invalid(
+                "legacy changelog summaries do not use salted material",
+            ));
+        }
+        let expected = self
+            .summary_hash
+            .ok_or(TalkPageError::Invalid("summary has no signed commitment"))?;
+        if material.commitment()? != expected {
+            return Err(TalkPageError::Invalid(
+                "summary material does not match its signed commitment",
+            ));
+        }
+        self.summary = Some(material.body);
+        self.summary_salt = Some(material.salt);
+        self.verify()
+    }
+
     fn validate(&self) -> Result<(), TalkPageError> {
         checked_object_id(&self.object_id)?;
         if (self.seq == 0) != self.prev_hash.is_none() {
@@ -1111,6 +1135,15 @@ impl ChangelogEntry {
     /// The actor-signed part of the entry.
     pub const fn signed(&self) -> &SignedEntry {
         &self.signed
+    }
+
+    /// Reattach summary material stored outside the signed/chained record.
+    /// The entry hash is unchanged because it covers only [`Self::record_bytes`].
+    pub fn attach_summary_material(
+        &mut self,
+        material: BodyMaterial,
+    ) -> Result<(), TalkPageError> {
+        self.signed.attach_summary_material(material)
     }
 
     /// The server's receipt time, in milliseconds since the Unix epoch.
