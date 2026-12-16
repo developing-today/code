@@ -6,19 +6,19 @@
     {
       "engine": "chunked_binary",
       "load": {
-        "micros": 7848,
+        "micros": 5372,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 13469,
+        "micros": 8235,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 187875,
+        "micros": 111364,
         "queries": [
           {
             "count": 3,
@@ -119,7 +119,7 @@
         ]
       },
       "query_subject": {
-        "micros": 17622,
+        "micros": 10487,
         "queries": [
           {
             "count": 4,
@@ -285,7 +285,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 23472,
+        "micros": 15045,
         "mismatches": 0
       },
       "run": 0,
@@ -299,26 +299,26 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 872064,
+        "micros": 569633,
         "transactions": 366
       }
     },
     {
       "engine": "redb_tuple",
       "load": {
-        "micros": 211690,
+        "micros": 34391,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 28045,
+        "micros": 12967,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 8927,
+        "micros": 4679,
         "queries": [
           {
             "count": 3,
@@ -419,7 +419,7 @@
         ]
       },
       "query_subject": {
-        "micros": 18342,
+        "micros": 10315,
         "queries": [
           {
             "count": 4,
@@ -585,7 +585,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 39124,
+        "micros": 19546,
         "mismatches": 0
       },
       "run": 0,
@@ -599,26 +599,26 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 655549,
+        "micros": 46293,
         "transactions": 366
       }
     },
     {
       "engine": "sqlite_jsonb",
       "load": {
-        "micros": 261045,
+        "micros": 145877,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 141854,
+        "micros": 71423,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 9425,
+        "micros": 5398,
         "queries": [
           {
             "count": 3,
@@ -719,7 +719,7 @@
         ]
       },
       "query_subject": {
-        "micros": 23950,
+        "micros": 15726,
         "queries": [
           {
             "count": 4,
@@ -885,7 +885,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 144273,
+        "micros": 78306,
         "mismatches": 0
       },
       "run": 0,
@@ -899,26 +899,26 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 383995,
+        "micros": 140185,
         "transactions": 366
       }
     },
     {
       "engine": "sqlite_blob_rows",
       "load": {
-        "micros": 214496,
+        "micros": 107810,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 32789,
+        "micros": 16919,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 10099,
+        "micros": 5828,
         "queries": [
           {
             "count": 3,
@@ -1019,7 +1019,7 @@
         ]
       },
       "query_subject": {
-        "micros": 20808,
+        "micros": 12996,
         "queries": [
           {
             "count": 4,
@@ -1185,7 +1185,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 46958,
+        "micros": 24431,
         "mismatches": 0
       },
       "run": 0,
@@ -1199,26 +1199,26 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 378740,
+        "micros": 154910,
         "transactions": 366
       }
     },
     {
       "engine": "chunked_binary",
       "load": {
-        "micros": 7581,
+        "micros": 5062,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 13413,
+        "micros": 8122,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 190778,
+        "micros": 112451,
         "queries": [
           {
             "count": 3,
@@ -1319,7 +1319,7 @@
         ]
       },
       "query_subject": {
-        "micros": 18001,
+        "micros": 10902,
         "queries": [
           {
             "count": 4,
@@ -1485,7 +1485,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 26046,
+        "micros": 14891,
         "mismatches": 0
       },
       "run": 1,
@@ -1499,26 +1499,26 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 878302,
+        "micros": 584785,
         "transactions": 366
       }
     },
     {
       "engine": "redb_tuple",
       "load": {
-        "micros": 215123,
+        "micros": 33869,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 28386,
+        "micros": 12993,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 9029,
+        "micros": 4640,
         "queries": [
           {
             "count": 3,
@@ -1619,7 +1619,7 @@
         ]
       },
       "query_subject": {
-        "micros": 18548,
+        "micros": 10263,
         "queries": [
           {
             "count": 4,
@@ -1785,7 +1785,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 39115,
+        "micros": 19702,
         "mismatches": 0
       },
       "run": 1,
@@ -1799,26 +1799,26 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 650901,
+        "micros": 54137,
         "transactions": 366
       }
     },
     {
       "engine": "sqlite_jsonb",
       "load": {
-        "micros": 262843,
+        "micros": 146242,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 133828,
+        "micros": 71240,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 9483,
+        "micros": 5559,
         "queries": [
           {
             "count": 3,
@@ -1919,7 +1919,7 @@
         ]
       },
       "query_subject": {
-        "micros": 24961,
+        "micros": 15501,
         "queries": [
           {
             "count": 4,
@@ -2085,7 +2085,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 145073,
+        "micros": 78992,
         "mismatches": 0
       },
       "run": 1,
@@ -2099,26 +2099,26 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 373096,
+        "micros": 150152,
         "transactions": 366
       }
     },
     {
       "engine": "sqlite_blob_rows",
       "load": {
-        "micros": 213948,
+        "micros": 108024,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 33220,
+        "micros": 17106,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 10266,
+        "micros": 6025,
         "queries": [
           {
             "count": 3,
@@ -2219,7 +2219,7 @@
         ]
       },
       "query_subject": {
-        "micros": 21221,
+        "micros": 13356,
         "queries": [
           {
             "count": 4,
@@ -2385,7 +2385,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 44801,
+        "micros": 24677,
         "mismatches": 0
       },
       "run": 1,
@@ -2399,26 +2399,26 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 371262,
+        "micros": 144296,
         "transactions": 366
       }
     },
     {
       "engine": "chunked_binary",
       "load": {
-        "micros": 7562,
+        "micros": 5127,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 13166,
+        "micros": 7985,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 189198,
+        "micros": 111791,
         "queries": [
           {
             "count": 3,
@@ -2519,7 +2519,7 @@
         ]
       },
       "query_subject": {
-        "micros": 17673,
+        "micros": 10893,
         "queries": [
           {
             "count": 4,
@@ -2685,7 +2685,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 23265,
+        "micros": 14922,
         "mismatches": 0
       },
       "run": 2,
@@ -2699,26 +2699,26 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 890289,
+        "micros": 583974,
         "transactions": 366
       }
     },
     {
       "engine": "redb_tuple",
       "load": {
-        "micros": 211359,
+        "micros": 33318,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 28300,
+        "micros": 12897,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 8976,
+        "micros": 4634,
         "queries": [
           {
             "count": 3,
@@ -2819,7 +2819,7 @@
         ]
       },
       "query_subject": {
-        "micros": 18406,
+        "micros": 10322,
         "queries": [
           {
             "count": 4,
@@ -2985,7 +2985,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 38991,
+        "micros": 19415,
         "mismatches": 0
       },
       "run": 2,
@@ -2999,26 +2999,26 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 649247,
+        "micros": 46586,
         "transactions": 366
       }
     },
     {
       "engine": "sqlite_jsonb",
       "load": {
-        "micros": 259699,
+        "micros": 145960,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 133069,
+        "micros": 71547,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 9562,
+        "micros": 5486,
         "queries": [
           {
             "count": 3,
@@ -3119,7 +3119,7 @@
         ]
       },
       "query_subject": {
-        "micros": 23969,
+        "micros": 15781,
         "queries": [
           {
             "count": 4,
@@ -3285,7 +3285,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 144427,
+        "micros": 78541,
         "mismatches": 0
       },
       "run": 2,
@@ -3299,26 +3299,26 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 346303,
+        "micros": 145389,
         "transactions": 366
       }
     },
     {
       "engine": "sqlite_blob_rows",
       "load": {
-        "micros": 207959,
+        "micros": 107657,
         "triples": 6129
       },
       "page_stream": {
         "count": 6129,
         "duplicates": 0,
-        "micros": 33696,
+        "micros": 16850,
         "page_size": 128,
         "pages": 48,
         "sha256": "73d1772be3c809f9aa38d6f9ba702f726eec5690636ac5f30c52e3b70cf869ec"
       },
       "query_predicate_object": {
-        "micros": 10501,
+        "micros": 5925,
         "queries": [
           {
             "count": 3,
@@ -3419,7 +3419,7 @@
         ]
       },
       "query_subject": {
-        "micros": 21361,
+        "micros": 13260,
         "queries": [
           {
             "count": 4,
@@ -3585,7 +3585,7 @@
       },
       "round_trip": {
         "checked": 6129,
-        "micros": 45429,
+        "micros": 24344,
         "mismatches": 0
       },
       "run": 2,
@@ -3599,7 +3599,7 @@
         "final_count": 6163,
         "final_sha256": "098f3af3cd35493ec2fe8f43b42f8d72d8cea315d47e29f82c86d39980458a3c",
         "inserts": 200,
-        "micros": 386175,
+        "micros": 148276,
         "transactions": 366
       }
     }
@@ -3620,7 +3620,7 @@
     {
       "durability": "Durability::Immediate (default) on every commit",
       "engine": "redb",
-      "engine_version": "5.0.0",
+      "engine_version": "5.0.1",
       "indexes": ["spo tuple-key table", "pos tuple-key table"],
       "name": "redb_tuple",
       "query_plans": {
