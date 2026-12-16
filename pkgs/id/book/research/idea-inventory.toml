@@ -1335,8 +1335,10 @@ area = "authority-and-trust"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/research/research-discovery-search.md"]
+# #22148 decided the three propositions in doc/2026-12-16T20-53-00Z_design_id22148_searchable_corpus and added the
+# hosted-model egress gate (`hosted_model_context`) to id-core discovery_search; no hosted route calls it yet.
+status = "partially-landed"
+sources = ["pkgs/id/book/research/research-discovery-search.md", "doc/2026-12-16T20-53-00Z_design_id22148_searchable_corpus/2026-12-16T20-53-00Z_design_id22148_searchable_corpus.md"]
 depends_on = "Atlas retrieval pipeline"
 unblocks = "local-first search design; IDEA-0663"
 issues = [22148]
@@ -3278,11 +3280,13 @@ area = "graph-and-query"
 kind = "todo"
 size = "M"
 tier = 3
-status = "open-issue"
+status = "partially-landed"
 sources = ["pkgs/id/book/design/first-apps.md", "doc/2026-11-01_design_id2031.md"]
 depends_on = "event body persistence; ID core v1 app model"
 unblocks = "packaged first apps, knowledge objects; Notes product line; reference app"
 issues = [22292]
+# apps/sticky-didit (ada083d821) packages the first app as a Roc app with its own model; it does not
+# yet run on the Rust slices (#4837 bodies, #3788 evaluator, #3789 writer sets) the PoC test composes.
 
 [[idea]]
 id = "IDEA-0233"
@@ -3424,7 +3428,9 @@ unblocks = "journal replication, replay tooling; Session replay; transcript expo
 issues = [22304]
 # #3794 / PR #4627 shipped the combined signed header and segment in session.checkpoint.
 # #25621 verified the pinned vector and documented the difference from the proposed
-# standalone session.start. Independent replay remains separate.
+# standalone session.start. #22304 added session_replay::replay_session, the independent
+# chain-level replay of a session's checkpoints; recomputing a segment's frame root waits on
+# the protocol fixing how that root is built.
 
 [[idea]]
 id = "IDEA-0243"
