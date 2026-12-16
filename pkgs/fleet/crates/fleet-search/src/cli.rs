@@ -75,7 +75,7 @@ pub const SEARCH_USAGE: &str = "\
 usage: fleet search <query> [options]
        fleet search search <query> [options]   (atlas-search's own shape)
        fleet search get-chunk <chunk-id> [--neighbors N] [--text]
-       fleet search backup [--date YYYY-MM-DD] [--skip-dedupe]
+       fleet search backup [--date YYYY-MM-DD] [--skip-dedupe] [DATE]
 
 Hybrid FTS+vector search over the Atlas corpus, with classification
 filters — the atlas-search client surface (step 5, #5433).

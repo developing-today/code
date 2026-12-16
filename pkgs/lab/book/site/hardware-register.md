@@ -106,9 +106,12 @@ The priced inventory is precisely what
 [#13910](https://github.com/developing-today/code/issues/13910) is
 meant to create: aggregate the AliExpress purchase history into a
 hardware inventory. That issue is open; its access step is pending
-Drew and no login was attempted by the programme. When it lands,
-this chapter gains the per-item record it currently lacks — and
-[Keeping this book current](../development/keeping-this-book-current.md)
+Drew and no login was attempted by the programme. An offline, human-reviewed
+normalized input contract is documented in
+[Purchase inventory staging input](../development/purchase-inventory-input.md);
+it is not a raw AliExpress export parser or evidence of purchases. When the
+full-history work lands, this chapter gains the per-item record it currently
+lacks — and [Keeping this book current](../development/keeping-this-book-current.md)
 makes updating it part of the sync rule.
 
 ## A note on the hardware-doc repository

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const WORKER = "decision-events";
 const API_ORIGIN = "https://api.cloudflare.com/client/v4";
@@ -51,7 +51,13 @@ async function main() {
   process.stdout.write(`${versionId}\n`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// Realpath argv[1] (#23926): symlink invocation must not vacuously pass.
+const invokedDirectly = (() => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch { return false; }
+})();
+if (invokedDirectly) {
   main().catch((error) => {
     console.error(`resolve-deployable-version: ${error.message}`);
     process.exitCode = 1;

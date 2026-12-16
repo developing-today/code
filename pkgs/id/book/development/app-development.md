@@ -4,6 +4,139 @@ Source: `pkgs/id/examples/roc-text-counter/`, `pkgs/id/examples/roc-gemini/demo.
 
 Start with a guest that owns its state, describes its view, and does not assume which surface presents it. The host runs the guest; a shell presents the result and sends participant input. [Add a Roc guest app](add-a-guest.md) explains the ABI and build steps. [Platform development](platform-development.md) explains the other side: what an execution environment offers and how to check it before joining.
 
+## Build an editable app with the Roc kit
+
+From `pkgs/id`, use `python3 scripts/roc-kit.py` to find reusable modules and
+generate a working guest. Discovery and generation use the Python standard
+library. Build on a Linux x86-64 Fleet runner with the Roc version in
+`nix/roc-version` and Zig on the path.
+
+```sh
+python3 scripts/roc-kit.py list runtime.History.undo
+python3 scripts/roc-kit.py new examples/field-notes
+python3 scripts/roc-kit.py build examples/field-notes
+```
+
+Open `examples/field-notes/dist/field-notes.html` in a browser with
+WebAssembly enabled. Save two lines in succession, undo the second edit
+and reload. With browser storage available the first line returns. History
+is session-local. Export the current draft before moving to a different
+device. Import checks the app ID and restores the snapshot into a separate
+instance before replacing the current draft. The JSON file is unencrypted.
+
+Edit `core/App.roc` inside the generated project. It owns validation,
+history and the snapshot format. The guest supplies the field label,
+value and byte limit through `Panel.editable_records`. Use `Commands.read`
+to handle pasted text, help and reset in the same update loop. Send
+`set Pick up bread` on the terminal or type just `Pick up bread` in the
+browser's Draft field.
+
+| Goal | Command from `pkgs/id` |
+| --- | --- |
+| Rebuild the HTML after edits | `python3 scripts/roc-kit.py build examples/field-notes --replace` |
+| Build the Linux terminal executable | `python3 scripts/roc-kit.py build examples/field-notes --target stdio` |
+| Build the ID world module | `python3 scripts/roc-kit.py build examples/field-notes --target program` |
+| Search beyond the seven portable packages | `python3 scripts/roc-kit.py list --all --json Qr.to_svg` |
+| Export a package and its local dependencies | `python3 scripts/roc-kit.py bundle portable --package id-app-kit` |
+
+To rebuild all three adapters after editing the core, run
+`python3 scripts/roc-kit.py build examples/field-notes --target all --replace`.
+The kit tests the core once and stages the HTML, Linux executable and world
+Wasm before publishing any of them. A failed build leaves the last successful
+outputs intact. Only those three files are replaced. Build the multiplayer
+room separately when needed.
+
+Use `--output DIR` with `--target all` to choose an existing directory, or
+`--output FILE` with a single target. The default target is `web`. By
+default, `new` creates all three adapters. Use `new DEST --target core` for just
+the model or name one adapter to limit the scaffold. Generated manifests
+use relative paths to this tree. The
+[package guide](https://github.com/developing-today/code/blob/main/pkgs/id/packages/README.md)
+shows how to consume an exported bundle on another platform. Modules
+marked `source only` in the catalog stay in the repository.
+
+The generated HTML runs offline on its own. When adding a connected host,
+use the [browser read and presence APIs](../../../id-explorer/LIVE-READS.md)
+for polling, cancellation and ordered presence updates within one JavaScript
+realm. Keep portable replication decisions in
+[id-sync](../../packages/id-sync/README.md) so the same logic can run on
+other hosts.
+
+## Run a live app
+
+Use the Driftline template for a simulation that keeps moving between
+inputs. Build all three hosts from `pkgs/id` on the same Fleet runner.
+
+```sh
+python3 scripts/roc-kit.py new examples/fast-lane --template live
+python3 scripts/roc-kit.py build examples/fast-lane --target all
+printf 'frame 2 32 5\nframe 0 32 1\n' | examples/fast-lane/dist/fast-lane
+```
+
+**Browser.** Open `examples/fast-lane/dist/fast-lane.html` for offline solo
+play. Steer with arrows, WASD, a gamepad or a drag. Dash with Space, the
+controller's A button or **Dash**. Hosted Driftline also offers a second
+seat. The inviting browser runs the simulation for paired tabs and Iroh
+peers. A Cloudflare Durable Object runs it for a cloud room. Both pilots
+send controls and share one score. Generating a project leaves that
+hosting setup unchanged.
+
+**Terminal.** The line adapter steps on demand. The first `frame` above
+steers pilot one right for five ticks, then the second releases the
+controls for one tick. Each command takes two masks and a step count
+from 1 to 5. Driftline reserves 32 for an absent seat. Use `restart`
+to repeat a run.
+
+**Native world.** With `ID_WORLD_ADMIN_TOKEN` set and an `id` build that
+includes `sandbox-exec`, allow the guest's requested 40 ms interval and
+grant its clock capability.
+
+```sh
+id serve --world --world-module examples/fast-lane/dist/fast-lane.wasm \
+  --world-min-tick-ms 40 --world-cap time.tick
+```
+
+Send `hold MASK` as participant input, refreshing it every 100 ms. Add
+left (1), right (2), up (4), down (8) and dash (16). For example,
+`hold 18` steers right and dashes. Send `hold 0` to coast or `leave` to
+release the seat. Silence parks a pilot after ten ticks. Once a run ends
+and both seats clear, send `again`. The [server timer setting](../reference/cli-serve.md#run-a-live-world)
+defaults to 1000 ms and applies across the process.
+
+Keep game rules in `core/App.roc`. For a custom host, the
+[id-live guide](../../packages/id-live/README.md) covers fixed steps,
+input edges, sequence numbers and interpolation between snapshots.
+
+### Package a multiplayer room
+
+The `room` target needs Node 22, the sibling `pkgs/id-explorer` checkout
+with its npm dependencies installed, and network access for the pinned,
+digest-checked Iroh browser package. The default `web` build stays offline
+and does not need these dependencies. From `pkgs/id`, after creating
+`fast-lane` above, build a separate service for that game.
+
+```sh
+python3 scripts/roc-kit.py build examples/fast-lane --target room
+unzip examples/fast-lane/dist/fast-lane-room.zip -d /tmp/fast-lane
+../id-explorer/node_modules/.bin/wrangler dev --local --config /tmp/fast-lane/wrangler.jsonc
+```
+
+Open the local address, choose **Cloud room** and join the copied link in
+another browser profile. [The ZIP guide](../../examples/roc-kit-live/room/README.md)
+also covers pairing, the offline copy and the scope of each invitation.
+The compiled guest's `app_id` names the service and scopes rooms. Use a
+unique lower-kebab-case ID up to 55 characters. Building never deploys it.
+
+## Package the baseline without requesting a provider
+
+A packaged app's manifest declares identity and at least one interface. Start
+with a portable view and input path. If that first flow has no external
+provider, omit `[capabilities]` or write `request = []` in it. The parser
+accepts both forms without adding requests. An interface declaration describes
+how the app can be opened; it is not authority to read files, make network
+requests, or use hardware. If a later feature needs a provider, declare the
+request and handle refusal separately. A manifest request is not a grant.
+
 ## Write down what a replay needs
 
 The level is a set of input classes, not a ladder. Add a class when a rerun needs that input, and record outward effects separately. In a world manifest that supports this declaration, the optional `[level]` table records `classes` and `outward`. A declaration is not a capability grant or proof of reproducibility. The bundle install gate compares it against the used-capability scan and refuses declarations that omit a required class or outward effects, or whose derivation cannot be certified. See [Capabilities, ceilings and providers](../concepts/capabilities.md) and #18744.
@@ -221,6 +354,22 @@ The same app meets two kinds of transport:
 - **Pull transports** (Gemini, Gopher, plain HTTP pages) answer one request at a time. Design views that make sense as a fresh page: status in text, actions as links or inputs, nothing that depends on animation.
 
 `notes-wall` passes both tests: every view is a complete page, and every action is a single line command. For real shared state across participants, host the program as a world (`id serve --world`); the capability and journal rules in [Capabilities, ceilings and providers](../concepts/capabilities.md) then apply.
+
+An app that only feels right over push can say so in an optional `[platforms.transport]` table (#21549). It is advisory: no carrier is refused for it, except one below `min_carrier_tier`.
+
+```toml
+[platforms.transport]
+latency_class = "realtime"        # realtime, interactive, turn-based or async
+target_tick_hz = 20               # 1 to 1000; not for async apps
+max_comfortable_rtt_ms = 150      # 1 to 60000
+min_carrier_tier = 2              # 0 to 3, the join-time security tiers
+supports_asymmetric = false       # true when server push plus requests (SSE) is enough
+preferred_carriers = ["quic", "ws"]  # from poll, sse, ws, quic; best first
+degraded_carriers = ["poll"]
+degraded_warning = "Polling makes movement stutter; use a WebSocket or QUIC client."
+```
+
+`GET /v1/apps/{app}/manifest` serves it as `transport`. A client compares it with the carrier it would use through `id_caps::transport_suitability::transport_preflight`, which returns warnings (polling a real-time or interactive app, polling slower than the tick, a round trip above the comfortable one, a degraded carrier, a tier below the minimum) and the better carriers to suggest.
 
 Further reading for apps that grow beyond a single self-contained model:
 
