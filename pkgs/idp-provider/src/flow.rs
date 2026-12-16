@@ -916,10 +916,15 @@ pub async fn token(State(st): State<crate::AppState>, Form(p): Form<TokenParams>
     if let Some(nonce) = &record.nonce {
         id_claims["nonce"] = serde_json::Value::String(nonce.clone());
     }
+    // RFC 9068 §2.2: a JWT access token carries iss, sub, aud,
+    // exp, iat, jti AND client_id as required claims, and is
+    // minted with the `at+jwt` header type (§2.1) so resource
+    // servers can separate it from the ID token by type alone.
     let access_claims = serde_json::json!({
         "iss": flow.issuer,
         "sub": account.account_id,
         "aud": client_id,
+        "client_id": client_id,
         "iat": iat,
         "exp": exp,
         "scope": record.scope,
@@ -930,7 +935,7 @@ pub async fn token(State(st): State<crate::AppState>, Form(p): Form<TokenParams>
     });
     let (id_token, access_token) = match (
         flow.signer.sign_jwt(&id_claims),
-        flow.signer.sign_jwt(&access_claims),
+        flow.signer.sign_jwt_with_typ(&access_claims, "at+jwt"),
     ) {
         (Ok(a), Ok(b)) => (a, b),
         _ => {
