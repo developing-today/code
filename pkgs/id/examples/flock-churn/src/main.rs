@@ -50,6 +50,7 @@ enum Action {
 }
 
 struct Frame {
+    tick: usize,
     ops: Vec<Action>,
     group: usize,
     state: Vec<Row>,
@@ -107,6 +108,7 @@ fn tape(n: usize, rate: usize) -> (Vec<Row>, Vec<Frame>) {
             .map(|(b, _)| (b.slot, b.generation))
             .collect();
         frames.push(Frame {
+            tick,
             ops,
             group,
             state,
@@ -128,13 +130,22 @@ trait Store {
 /// Write one host row into its stable destination slot, rejecting invalid layouts.
 fn write_dense_row(indexed: &mut [Option<Row>], row: Row) {
     let slot = row.0.slot;
-    assert!(slot < indexed.len(), "exported slot is outside the dense range");
-    assert!(indexed[slot].replace(row).is_none(), "duplicate exported slot");
+    assert!(
+        slot < indexed.len(),
+        "exported slot is outside the dense range"
+    );
+    assert!(
+        indexed[slot].replace(row).is_none(),
+        "duplicate exported slot"
+    );
 }
 
 /// Require a full fixed population before accepting a dense export.
 fn finish_dense_export(indexed: Vec<Option<Row>>) -> Vec<Option<Row>> {
-    assert!(indexed.iter().all(Option::is_some), "dense export omitted a live slot");
+    assert!(
+        indexed.iter().all(Option::is_some),
+        "dense export omitted a live slot"
+    );
     indexed
 }
 
@@ -153,9 +164,16 @@ fn advance(host: &mut dyn Store, frame: &Frame, tick: usize) -> [u128; 5] {
     let dense = host.export_dense(frame.state.len());
     let e = Instant::now();
     assert!(hits == frame.hits, "membership mismatch on tick {tick}");
-    assert!(sorted == frame.state, "sorted state mismatch on tick {tick}");
     assert!(
-        dense.iter().copied().flatten().eq(frame.state.iter().copied()),
+        sorted == frame.state,
+        "sorted state mismatch on tick {tick}"
+    );
+    assert!(
+        dense
+            .iter()
+            .copied()
+            .flatten()
+            .eq(frame.state.iter().copied()),
         "dense state mismatch on tick {tick}"
     );
     [
@@ -165,6 +183,84 @@ fn advance(host: &mut dyn Store, frame: &Frame, tick: usize) -> [u128; 5] {
         (d - c).as_nanos(),
         (e - d).as_nanos(),
     ]
+}
+
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+enum ReplayError {
+    MissingTick {
+        expected: usize,
+        found: Option<usize>,
+    },
+    InvalidGeneration {
+        slot: usize,
+        expected: u32,
+        found: u32,
+    },
+}
+
+#[cfg(test)]
+fn replay_window(
+    host: &mut dyn Store,
+    frames: &[Frame],
+    first_tick: usize,
+    ticks: usize,
+    mut generations: Vec<u32>,
+) -> Result<(), ReplayError> {
+    for offset in 0..ticks {
+        let expected_tick = first_tick + offset;
+        let Some(frame) = frames.get(offset) else {
+            return Err(ReplayError::MissingTick {
+                expected: expected_tick,
+                found: None,
+            });
+        };
+        if frame.tick != expected_tick {
+            return Err(ReplayError::MissingTick {
+                expected: expected_tick,
+                found: Some(frame.tick),
+            });
+        }
+        for op in &frame.ops {
+            if let Action::Replace(body) = op {
+                let expected = generations[body.slot] + 1;
+                if body.generation != expected {
+                    return Err(ReplayError::InvalidGeneration {
+                        slot: body.slot,
+                        expected,
+                        found: body.generation,
+                    });
+                }
+                generations[body.slot] = body.generation;
+            }
+        }
+        host.apply(&frame.ops);
+        host.update();
+        let mut actual = host.export();
+        actual.sort_unstable_by_key(|row| row.0.slot);
+        assert_eq!(
+            actual, frame.state,
+            "replay state mismatch on tick {}",
+            frame.tick
+        );
+        let mut hits = host.query(frame.group);
+        hits.sort_unstable();
+        assert_eq!(
+            hits, frame.hits,
+            "replay membership mismatch on tick {}",
+            frame.tick
+        );
+        assert_eq!(
+            host.export_dense(frame.state.len())
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>(),
+            frame.state,
+            "replay dense export mismatch on tick {}",
+            frame.tick
+        );
+    }
+    Ok(())
 }
 
 fn run(name: &str, n: usize, rate: usize) {
@@ -297,6 +393,88 @@ mod tests {
                 run(name, 100, rate);
             }
         }
+    }
+
+    #[test]
+    fn test_one_tick_checkpoint_replays_100_ticks_across_stores() {
+        // Oracle: each replayed tick must equal the uninterrupted sorted-map tape,
+        // including slot identity, generation, tag, group, and both coordinates.
+        let (initial, frames) = tape(100, 10);
+        let mut uninterrupted = hosts::open("table", &initial);
+        advance(&mut *uninterrupted, &frames[0], 0);
+        let mut checkpoint = uninterrupted.export();
+        checkpoint.sort_unstable_by_key(|row| row.0.slot);
+        assert_eq!(checkpoint, frames[0].state);
+        drop(uninterrupted);
+
+        // Restore at tick 1 into a different store, then compare the next 100 ticks.
+        let generations = checkpoint.iter().map(|(body, _)| body.generation).collect();
+        let mut restored = hosts::open("shipyard", &checkpoint);
+        assert_eq!(
+            replay_window(&mut *restored, &frames[1..101], 1, 100, generations),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn test_replay_rejects_a_missing_tick() {
+        // Oracle: the replay sequence must contain every tick after its checkpoint.
+        let (_initial, frames) = tape(100, 10);
+        let checkpoint = frames[0].state.clone();
+        let mut host = hosts::open("table", &checkpoint);
+        let mut missing = frames[1..4]
+            .iter()
+            .map(|frame| Frame {
+                tick: frame.tick,
+                ops: frame.ops.clone(),
+                group: frame.group,
+                state: frame.state.clone(),
+                hits: frame.hits.clone(),
+            })
+            .collect::<Vec<_>>();
+        missing.remove(1);
+        let generations = checkpoint.iter().map(|(body, _)| body.generation).collect();
+        assert_eq!(
+            replay_window(&mut *host, &missing, 1, 3, generations),
+            Err(ReplayError::MissingTick {
+                expected: 2,
+                found: Some(3)
+            })
+        );
+    }
+
+    #[test]
+    fn test_replay_rejects_duplicate_generation() {
+        // Oracle: a slot replacement must advance its generation exactly once.
+        let (initial, frames) = tape(100, 10);
+        let mut host = hosts::open("table", &initial);
+        let mut duplicate = Frame {
+            tick: frames[0].tick,
+            ops: frames[0].ops.clone(),
+            group: frames[0].group,
+            state: frames[0].state.clone(),
+            hits: frames[0].hits.clone(),
+        };
+        let replace = duplicate
+            .ops
+            .iter()
+            .find(|op| matches!(op, Action::Replace(_)))
+            .unwrap()
+            .to_owned();
+        duplicate.ops.push(replace);
+        let generations = initial.iter().map(|(body, _)| body.generation).collect();
+        let found_slot = match replace {
+            Action::Replace(body) => body.slot,
+            Action::Assign { .. } => unreachable!(),
+        };
+        assert_eq!(
+            replay_window(&mut *host, &[duplicate], 0, 1, generations),
+            Err(ReplayError::InvalidGeneration {
+                slot: found_slot,
+                expected: 2,
+                found: 1
+            })
+        );
     }
     #[test]
     fn test_slot_generation_and_empty_group() {
