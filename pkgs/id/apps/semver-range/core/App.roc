@@ -85,8 +85,15 @@ load_index = |text| match text {
     _ => 5
 }
 
+has_disallowed_control : Str -> Bool
+has_disallowed_control = |text| List.any(Str.to_utf8(text), |byte| {
+    (byte < 32 and byte != 9 and byte != 10 and byte != 13) or byte == 127
+})
+
 check_text : Model, Str -> Model
-check_text = |model, text| match Commands.read(text, maximum_line) {
+check_text = |model, text| if has_disallowed_control(text) {
+    invalid(model, "Remove invisible control characters and retry.")
+} else match Commands.read(text, maximum_line) {
     Submit(words) => if Commands.arg(words, 0) == "check" {
         check(model, words)
     } else { invalid(model, help) }
@@ -120,7 +127,9 @@ submit = |model, words| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, maximum_line) {
+update = |model, _pid, raw| if has_disallowed_control(raw) {
+    invalid(model, "Remove invisible control characters and retry.")
+} else match Commands.read(raw, maximum_line) {
     TooLong => invalid(model, "Use at most 2048 UTF-8 bytes in one command.")
     Multiline => invalid(model, Commands.multiline_message)
     Help => { ..model, ok: Bool.True, message: help }
@@ -216,4 +225,12 @@ expect {
     original = update(init(0), 1, "example")
     original == restore(snapshot(original)) and Str.contains(records(original), app_id)
         and Str.contains(stdio_view(original), "Highest: 1.9.0") and wants(original) == "{}"
+}
+
+expect {
+    valid = update(init(0), 1, "example")
+    contaminated = Str.concat("check 1.x -- 1.2.", Str.concat(Str.from_utf8_lossy([0]), "3"))
+    rejected = update(valid, 1, contaminated)
+    !rejected.ok and snapshot(rejected) == snapshot(valid)
+        and rejected.message == "Remove invisible control characters and retry."
 }

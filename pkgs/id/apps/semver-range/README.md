@@ -24,7 +24,8 @@ snapshot persists the query and saved entries, not transient error text.
 
 ```sh
 cd pkgs/id
-python3 scripts/roc-kit.py build apps/semver-range --target all --output /tmp/id-semver-app
+out=$(mktemp -d)
+python3 scripts/roc-kit.py build apps/semver-range --target all --output "$out"
 ```
 
 Input is a line of text on web, stdio, and the Roc world host.
