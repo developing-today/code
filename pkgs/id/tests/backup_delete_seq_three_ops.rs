@@ -181,9 +181,9 @@ fn three_sequential_operations_commit_independently() {
         assert!(store.tombstone(&pk).is_some());
     }
     assert_eq!(receipts.len(), 3);
-    assert_ne!(receipts[0].payload_id, receipts[1].payload_id);
-    assert_ne!(receipts[1].payload_id, receipts[2].payload_id);
+    assert_ne!(receipts[0].payload_id(), receipts[1].payload_id());
+    assert_ne!(receipts[1].payload_id(), receipts[2].payload_id());
     for idx in 1..=3 {
-        assert!(ledger.get(&op(&format!("op-seq-{idx}"))).unwrap().is_some());
+        assert!(ledger.entry(&op(&format!("op-seq-{idx}"))).is_some());
     }
 }
