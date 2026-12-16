@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
 
 const paths = process.argv.slice(2);
 if (paths.length !== 3 || paths.some(path => !path || path.startsWith("-"))) {
