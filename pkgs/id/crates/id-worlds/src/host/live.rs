@@ -48,16 +48,17 @@ pub struct WorldInspection {
 
 /// What one hosted world may send off the host (#13748).
 ///
-/// A world's only outbound path is the `http.fetch` provider, and one
-/// authority bounds it: the host's fetch allowlist, which a host-mode
-/// data root leaves empty, so a hosted world makes no outbound fetch at
-/// all. Where a host lists hosts, each world is held to the fixed rate
-/// window and request and response caps that the world core checks
-/// before any connection; a fetch over them is refused, and the world
-/// stays live. Session traffic to a world's own clients is not egress.
+/// A world's outbound HTTP paths are `http.fetch` and `http.request`,
+/// bounded by the host's fetch allowlist. A host-mode data root leaves
+/// that list empty, so a hosted world makes no outbound HTTP request by
+/// default. Credential bindings, when configured, add a host-only secret
+/// to the named request header for that exact allowlist entry; the binding
+/// value is never reported here. Session traffic to a world's own clients
+/// is not egress.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WorldEgress {
-    /// Hosts a fetch may reach; empty means no outbound fetch.
+    /// Hosts `http.fetch` and `http.request` may reach; empty means no
+    /// outbound HTTP request.
     pub http_fetch_hosts: Vec<String>,
     /// Most fetch attempts in one rate window.
     pub fetches_per_window: u64,
