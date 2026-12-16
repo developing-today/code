@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 
+	"github.com/developing-today/code/pkgs/mcpx/internal/artifacts"
 	"github.com/developing-today/code/pkgs/mcpx/internal/diagnose"
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 	"github.com/developing-today/code/pkgs/mcpx/internal/pool"
@@ -120,12 +121,28 @@ type CallErrorBody struct {
 	// Empty for every non-refusal failure and for allowed calls.
 	RefusalCode string                `json:"refusalCode,omitempty"`
 	Diagnostics []diagnose.Diagnostic `json:"diagnostics,omitempty"`
+	// RepairProposal is a validated script artifact produced by the propose
+	// rung, or after consent at ask. Its bytes are available only through the
+	// artifact API; this field alone never means the script was executed.
+	RepairProposal *CallRepairProposal `json:"repairProposal,omitempty"`
+	// RepairRetried reports that run autonomy made its single guarded retry
+	// and that retry also failed; Error and Diagnostics remain the original
+	// deterministic failure.
+	RepairRetried bool `json:"repairRetried,omitempty"`
+	// RepairRetryError reports why the one retry failed, including an unknown
+	// outcome, without replacing the original deterministic diagnostic.
+	RepairRetryError string `json:"repairRetryError,omitempty"`
 	// Upstream is the JSON-RPC error the server answered with, when the
 	// failure was one. A relay needs the code and data, not the sentence:
 	// a pass-through's -32021 has to reach its client as -32021 with the
 	// server's requiredCapabilities, or the client cannot tell what to
 	// declare.
 	Upstream *UpstreamError `json:"upstream,omitempty"`
+}
+
+// CallRepairProposal is a reviewable repair script for a failed direct call.
+type CallRepairProposal struct {
+	Artifact artifacts.Meta `json:"artifact"`
 }
 
 // UpstreamError is a server's JSON-RPC error as it arrived.

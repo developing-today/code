@@ -177,6 +177,15 @@ impl NodeControl {
                 let manifest = self.host.import(&path, source, &actor).await?;
                 export_body(&manifest, &path)
             }
+            // A serving node holds its worlds in the hub, not a supervisor;
+            // migration runs on `id host run` for now (#20627). The fence
+            // itself is enforced here too: a restore of a migrated-out world
+            // is refused by the lifecycle transition.
+            ControlRequest::MigrateOut { .. } | ControlRequest::AbortMigration { .. } => {
+                bail!(
+                    "migration is not served by `id serve --world-host` yet: stop the node and run it under `id host run`"
+                )
+            }
         }
     }
 

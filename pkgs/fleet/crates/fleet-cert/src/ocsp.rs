@@ -535,8 +535,13 @@ fn signature_algorithm_for(algo: AlgorithmId) -> (&'static [u64], bool) {
     match algo {
         AlgorithmId::Ed25519 => (&[1, 3, 101, 112], false),
         AlgorithmId::P256 => (&[1, 2, 840, 10045, 4, 3, 2], false),
-        AlgorithmId::Rsa2048 | AlgorithmId::Rsa4096 => (&[1, 2, 840, 113549, 1, 1, 11], true),
+        AlgorithmId::P384 => (&[1, 2, 840, 10045, 4, 3, 3], false),
+        AlgorithmId::Rsa2048 | AlgorithmId::Rsa4096 | AlgorithmId::Rsa8192 => {
+            (&[1, 2, 840, 113549, 1, 1, 11], true)
+        }
         AlgorithmId::MlDsa44 => (&[2, 16, 840, 1, 101, 3, 4, 3, 17], false),
+        AlgorithmId::MlDsa65 => (&[2, 16, 840, 1, 101, 3, 4, 3, 18], false),
+        AlgorithmId::MlDsa87 => (&[2, 16, 840, 1, 101, 3, 4, 3, 19], false),
     }
 }
 
@@ -1102,6 +1107,8 @@ pub fn synthetic_e2e(dir: &std::path::Path) -> Result<Vec<Check>> {
     let root_dir = dir.join("roots");
     crate::engine::create_root_set(
         &RootCreateRequest {
+            set_name: None,
+            base_domain: None,
             organization: "OCSP Synthetic Org".into(),
             country: "US".into(),
             algorithms: vec![AlgorithmId::Ed25519, AlgorithmId::P256],
