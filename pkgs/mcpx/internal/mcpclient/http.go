@@ -275,6 +275,9 @@ func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
 		// one -- which is how an UnsupportedProtocolVersionError reaches the
 		// code that knows to retry.
 		if he.rpc != nil && he.id != nil && sameID(he.id, msg) {
+			if he.isLegacySessionGone() {
+				return he
+			}
 			t.push(he.Body)
 			return nil
 		}
@@ -951,6 +954,13 @@ func (e *HTTPStatusError) RPCCode() (int, bool) {
 		return 0, false
 	}
 	return e.rpc.Code, true
+}
+
+const legacyUnknownSessionMessage = "no such session; send initialize without Mcp-Session-Id to start one"
+
+func (e *HTTPStatusError) isLegacySessionGone() bool {
+	return e.Status == http.StatusNotFound && e.rpc != nil &&
+		e.rpc.Code == -32600 && e.rpc.Message == legacyUnknownSessionMessage
 }
 
 // parseRPCError reads a JSON-RPC error response out of a body.
