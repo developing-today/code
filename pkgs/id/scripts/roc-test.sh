@@ -103,6 +103,8 @@ echo "=== word-search seeded state and adapter contract (#26190) ==="
 roc test apps/word-search/program/main.roc
 echo "=== nonogram-picross deals, unique-solution check and moves (#26126) ==="
 roc test apps/nonogram-picross/game/main.roc
+echo "=== mahjong-solitaire turtle layout, deals and moves (#26152) ==="
+roc test apps/mahjong-solitaire/game/main.roc
 echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
 roc test apps/slitherlink/game/main.roc
 echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
