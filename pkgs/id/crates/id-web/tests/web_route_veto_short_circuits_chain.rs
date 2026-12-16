@@ -105,14 +105,11 @@ impl PrepareHook for StepPrepare {
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.ran.lock().unwrap().push(self.id.as_str().to_owned());
         if self.veto {
-            PrepareDecision::Reject {
+            PrepareDecision::Veto {
                 reason: "vetoed at step 2".to_owned(),
             }
         } else {
-            PrepareDecision::Proceed {
-                annotations: Vec::new(),
-                follow_ups: Vec::new(),
-            }
+            PrepareDecision::Proceed
         }
     }
 }
