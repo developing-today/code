@@ -334,6 +334,30 @@ func TestLegacySession404RecoveryReplaysAcceptedLogLevel(t *testing.T) {
 	}
 }
 
+func TestLegacySession404RecoveryDoesNotReplayLogLevelWithoutCapability(t *testing.T) {
+	u := &reinitUpstream{version: "2025-11-25"}
+	srv := httptest.NewServer(u)
+	t.Cleanup(srv.Close)
+	c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+	if err := c.SetLogLevel(ctx5(), "warning"); err != nil {
+		t.Fatalf("set log level without capability: %v", err)
+	}
+	u.dropSessions()
+	if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+		t.Fatalf("call after session drop: %v", err)
+	}
+
+	levels, events := u.loggingState()
+	if len(levels) != 0 {
+		t.Fatalf("logging/setLevel requests = %v, want none", levels)
+	}
+	for _, event := range events {
+		if strings.HasPrefix(event, "logging/setLevel:") {
+			t.Fatalf("sent logging/setLevel without capability: %v", events)
+		}
+	}
+}
+
 func eventIndex(events []string, event string) int {
 	for i, got := range events {
 		if got == event {

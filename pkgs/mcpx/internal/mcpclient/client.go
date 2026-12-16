@@ -160,7 +160,8 @@ type Client struct {
 	probeTimeout time.Duration
 	// logLevel is the level stamped into each modern request's _meta; empty
 	// means none, and a modern server then sends no log messages.
-	logLevel string
+	logLevel       string
+	legacyLogLevel string
 	// relays are the calls in flight whose host asked for progress or log
 	// messages, each with the progress token mcpx sent upstream for it.
 	relays map[*Relay]*relayState
@@ -1134,7 +1135,13 @@ func (c *Client) SetLogLevel(ctx context.Context, level string) error {
 	}
 	params, _ := json.Marshal(map[string]string{"level": level})
 	var out json.RawMessage
-	return c.call(ctx, "logging/setLevel", params, &out)
+	if err := c.call(ctx, "logging/setLevel", params, &out); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.legacyLogLevel = level
+	c.mu.Unlock()
+	return nil
 }
 
 // Root is a directory a server may work within.
@@ -1373,6 +1380,16 @@ func (c *Client) reinitializeLegacy(ctx context.Context, gen uint64, resumedFirs
 	}
 	if err := c.initializeLegacy(ctx, c.clientName, c.clientVersion); err != nil {
 		return false
+	}
+	c.mu.Lock()
+	legacyLogLevel := c.legacyLogLevel
+	loggingSupported := c.Supports("logging")
+	c.mu.Unlock()
+	if legacyLogLevel != "" && loggingSupported {
+		params, _ := json.Marshal(map[string]string{"level": legacyLogLevel})
+		if _, err := c.roundTripOnce(ctx, "logging/setLevel", params); err != nil {
+			return false
+		}
 	}
 	c.reinitGen.Add(1)
 	c.resumedSession.Store(false)
