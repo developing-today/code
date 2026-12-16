@@ -77,11 +77,11 @@ record §2 — release machinery never reads or writes those).
 
 ## 3. Version domains
 
-| Domain | Value set | Recorded as | Ordered by |
-|---|---|---|---|
-| **Repo** | clean `0.<minor>.<patch>`; prerelease per §7 | tags `repo/v…` | §8.1 |
-| **Unit** | clean `0.<minor>.<patch>`; prerelease per §7 | tags `<unit>/v…` | §8.1 |
-| **Build / feature** | prerelease versions only (a core from the repo or a unit domain, plus prerelease + build metadata) | tags `<unit>/v…-dev.…+…` cut by a deploy or a pre-release; otherwise untagged derived strings | §8.2 |
+| Domain              | Value set                                                                                          | Recorded as                                                                                   | Ordered by |
+| ------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------- |
+| **Repo**            | clean `0.<minor>.<patch>`; prerelease per §7                                                       | tags `repo/v…`                                                                                | §8.1       |
+| **Unit**            | clean `0.<minor>.<patch>`; prerelease per §7                                                       | tags `<unit>/v…`                                                                              | §8.1       |
+| **Build / feature** | prerelease versions only (a core from the repo or a unit domain, plus prerelease + build metadata) | tags `<unit>/v…-dev.…+…` cut by a deploy or a pre-release; otherwise untagged derived strings | §8.2       |
 
 Rules:
 
@@ -89,22 +89,22 @@ Rules:
   `0`. No rule in this algebra can produce a major other than `0`; a
   computation that would is a refusal (§11), not a result. Major leaves `0`
   only under a separate 1.0 decision outside this spec.
-  *Oracle: `major-pinned-zero` — for all generated version values, major = 0.*
+  _Oracle: `major-pinned-zero` — for all generated version values, major = 0._
 - **R-DOM-2.** Version **files** (e.g. `Cargo.toml` `version = "0.1.0"`) hold
   bare semver without the `v` and without the unit prefix. Tag spelling and
   file spelling are independent; neither is derived from the other by string
   surgery at read time — the version core (§5) computes both from the line
   state.
-  *Oracle: `version-file-bare` — every version file written by the tooling
+  _Oracle: `version-file-bare` — every version file written by the tooling
   parses as bare semver and equals the clean version of the tag cut in the
-  same commit, for units that carry a version file.*
+  same commit, for units that carry a version file._
 - **R-DOM-3.** There is exactly one tag form per version (no dual-tagging).
   A bare-semver tag or an unprefixed `vX.Y.Z` tag is never a release record;
   tooling MUST ignore such tags for version computation (estate history
   contains them; they are not grandfathered into lines, §11.5).
-  *Oracle: `single-tag-form` — version computation over a tag set containing
+  _Oracle: `single-tag-form` — version computation over a tag set containing
   bare and unprefixed decoys returns the same result as over the conforming
-  subset.*
+  subset._
 
 ## 4. Tag grammar
 
@@ -130,27 +130,27 @@ Lexical rules:
   `<unit>/v0.<minor>.<patch>`. The clean form is reserved for attested
   releases; the existing derivation code's rejection of suffixed tags in the
   clean slot (design §6.1) is normative here.
-  *Oracle: `clean-tag-shape` — a string is accepted as a clean tag iff it
-  matches the grammar with both optional parts absent.*
+  _Oracle: `clean-tag-shape` — a string is accepted as a clean tag iff it
+  matches the grammar with both optional parts absent._
 - **R-TAG-2.** Every release tag is an **annotated** tag carrying the
   `release-attestation:v1` block (design §4 item 7). A lightweight tag, or a
   tag whose attestation is unreadable, is not a release tag: an unreadable
   attestation is a nonexistent attestation (design §4 item 9).
-  *Oracle: `attestation-required` — version computation over a tag set whose
-  highest tag is unattested returns the highest **attested** version.*
+  _Oracle: `attestation-required` — version computation over a tag set whose
+  highest tag is unattested returns the highest **attested** version._
 - **R-TAG-3.** Tags are **immutable**. Creating a tag whose name already
   exists pointing at the same commit is an idempotent no-op (success, no new
   record). Creating one whose name exists pointing at a different commit is
   a refusal (§11). No rule in this algebra moves or deletes a release tag;
   corrections are made by minting a new version, never by re-tagging.
-  *Oracle: `tag-immutability` — for any tag name and two distinct commits,
+  _Oracle: `tag-immutability` — for any tag name and two distinct commits,
   the second creation attempt refuses and the tag still points at the first
-  commit.*
+  commit._
 - **R-TAG-4.** One commit MAY carry many release tags — normally it carries
   exactly the tag set of one deploy (R-BUMP-6). A commit is never required
   to carry a tag.
-  *Oracle: `same-commit-tag-set` — after any deploy, all tags minted by that
-  deploy resolve to the deploy's commit.*
+  _Oracle: `same-commit-tag-set` — after any deploy, all tags minted by that
+  deploy resolve to the deploy's commit._
 
 ## 5. The bump functions
 
@@ -173,18 +173,18 @@ affected lines, (b) the ledger, and (c) the deploy's declared inputs
   mints `repo/v<bumpPatch(lastClean(repo))>`. If `lastClean(repo) = ⊥`,
   the first deploy of any kind mints `repo/v0.1.0` (initialization, not a
   bump) **[CALL — §13.1]**.
-  *Oracle: `repo-bump-by-kind` — over random deploy sequences, each repo
+  _Oracle: `repo-bump-by-kind` — over random deploy sequences, each repo
   version equals the function above applied to its predecessor, and the
-  repo line is strictly increasing (§8.1).*
+  repo line is strictly increasing (§8.1)._
 - **R-BUMP-2 (feature deploys).** A deploy from a non-`main` ref mints **no
   clean tags at all** — neither repo nor unit. It mints prerelease tags
   only (§7.2), including a repo prerelease tag, so "the repo version
   updates on every deploy" holds in the prerelease domain while the clean
   repo line advances only on `main`, where the ancestry refusal (§11) can
   be honoured. **[CALL — §13.2]**
-  *Oracle: `feature-deploy-no-clean-tags` — after any feature deploy, the
+  _Oracle: `feature-deploy-no-clean-tags` — after any feature deploy, the
   clean tag set is unchanged and the prerelease tag set gained exactly the
-  deploy's tags.*
+  deploy's tags._
 
 ### 5.3 Change class
 
@@ -197,17 +197,17 @@ affected lines, (b) the ledger, and (c) the deploy's declared inputs
      commit trailers in the unit's registry-declared vocabulary; if any
      merged change is `feature`, the class is `feature`, else `fix`;
   3. the default: `fix`.
-  Under the 0.x discipline a breaking change is class `feature` (minor is
-  the largest bump that exists while major is pinned).
-  *Oracle: `class-precedence` — for constructed histories exercising each
-  source, the computed class equals the highest-precedence source present.*
+     Under the 0.x discipline a breaking change is class `feature` (minor is
+     the largest bump that exists while major is pinned).
+     _Oracle: `class-precedence` — for constructed histories exercising each
+     source, the computed class equals the highest-precedence source present._
 - **R-BUMP-4 (unit bump).** Each **changed** unit in a deploy from `main`
-  mints `<unit>/v<next(u, class)>` at the deploy commit. A unit is *changed*
+  mints `<unit>/v<next(u, class)>` at the deploy commit. A unit is _changed_
   iff its enrolled content differs between its last clean tag's commit and
   the deploy commit, or the deploy explicitly includes it. Unchanged units
   are NOT re-tagged.
-  *Oracle: `changed-units-only` — the unit tag set minted by a deploy is
-  exactly the set of changed units, each at `next(u, class)`.*
+  _Oracle: `changed-units-only` — the unit tag set minted by a deploy is
+  exactly the set of changed units, each at `next(u, class)`._
 
 ### 5.4 Exactly-next and the same-commit rule
 
@@ -217,47 +217,47 @@ affected lines, (b) the ledger, and (c) the deploy's declared inputs
   taken by a different commit) refuses (§11). This is the reworked form of
   #11177's refusal rule (design C4): the bump is automatic, but a wrong
   bump still fails closed.
-  *Oracle: `exactly-next` — no accepted mint produces a version other than
-  `next(u, class)` over the tag set visible at mint time.*
+  _Oracle: `exactly-next` — no accepted mint produces a version other than
+  `next(u, class)` over the tag set visible at mint time._
 - **R-BUMP-6 (same commit).** All clean tags minted by one deploy — the
   repo tag and every changed unit's tag — point at the **same commit**,
   the deploy commit. The repo tag's attestation annotation lists every
   unit tag minted with it (design §4 item 5, cadence per C1).
-  *Oracle: `same-commit-tag-set` (R-TAG-4).*
+  _Oracle: `same-commit-tag-set` (R-TAG-4)._
 - **R-BUMP-7 (version files).** If a changed unit carries a version file,
   the deploy commit contains that file set to the unit's new clean version
   in bare form (R-DOM-2). Prerelease and feature builds never rewrite
   version files; their versions are derived or minted in tags only. On any
   disagreement between a version file and the line's tags, the tag wins.
-  *Oracle: `version-file-mirrors-tag` — at any clean tag's commit, the
-  unit's version file, if present, equals the tagged version.*
+  _Oracle: `version-file-mirrors-tag` — at any clean tag's commit, the
+  unit's version file, if present, equals the tagged version._
 
 ## 6. Deploy kinds and their algebra
 
 ### 6.1 Kinds
 
-| Kind | Definition |
-|---|---|
-| `full` | Deploys every enrolled unit except units whose enrollment declares a built-in exclusion (exclusions live in the enrollment/derivation, never in environment variables). Marked latest unless opted out. |
-| `standard` | Deploys one or more named units from `main`. |
-| `feature` | Deploys one or more units from a non-`main` ref. |
-| `hotfix` | **[CALL — §13.4]** Not a distinct algebra kind: a hotfix is a `standard` deploy (usually local, via `fleet deploy`) whose changed units are class `fix`. It follows every `standard` rule. |
-| `unit-release` | `fleet release` promoting one unit's prerelease line without deploying other units; algebra-wise a `standard` deploy whose changed set is that one unit. |
+| Kind           | Definition                                                                                                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `full`         | Deploys every enrolled unit except units whose enrollment declares a built-in exclusion (exclusions live in the enrollment/derivation, never in environment variables). Marked latest unless opted out. |
+| `standard`     | Deploys one or more named units from `main`.                                                                                                                                                            |
+| `feature`      | Deploys one or more units from a non-`main` ref.                                                                                                                                                        |
+| `hotfix`       | **[CALL — §13.4]** Not a distinct algebra kind: a hotfix is a `standard` deploy (usually local, via `fleet deploy`) whose changed units are class `fix`. It follows every `standard` rule.              |
+| `unit-release` | `fleet release` promoting one unit's prerelease line without deploying other units; algebra-wise a `standard` deploy whose changed set is that one unit.                                                |
 
 ### 6.2 Effect table
 
 Every cell is normative. "—" means the effect does not occur.
 
-| Effect | `full` | `standard` / `hotfix` / `unit-release` | `feature` |
-|---|---|---|---|
-| Prerelease tags (pre-release stage, §7.2) | repo + every changed unit, core = the clean version minted by this deploy, line key refslug `main` | same | repo + every deployed unit (§7.2); no promotion |
-| Repo clean tag | `bumpMinor` (R-BUMP-1) | `bumpPatch` (R-BUMP-1) | — |
-| Repo prerelease core | the minted repo clean version | the minted repo clean version | `bumpPatch(lastClean(repo))` |
-| Unit clean tags | every changed unit, `next(u, class)` | every changed unit, `next(u, class)` | — |
-| Unit prerelease tags | per the pre-release stage row | per the pre-release stage row | every deployed unit, §7.2 |
-| Marked latest | default yes, opt-out | default yes, opt-out **[CALL — §13.5]** | never |
-| Version files | updated in deploy commit (R-BUMP-7) | same | never |
-| Attestation + ledger | required (R-TAG-2) | required | required |
+| Effect                                    | `full`                                                                                             | `standard` / `hotfix` / `unit-release`  | `feature`                                       |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------- | ----------------------------------------------- |
+| Prerelease tags (pre-release stage, §7.2) | repo + every changed unit, core = the clean version minted by this deploy, line key refslug `main` | same                                    | repo + every deployed unit (§7.2); no promotion |
+| Repo clean tag                            | `bumpMinor` (R-BUMP-1)                                                                             | `bumpPatch` (R-BUMP-1)                  | —                                               |
+| Repo prerelease core                      | the minted repo clean version                                                                      | the minted repo clean version           | `bumpPatch(lastClean(repo))`                    |
+| Unit clean tags                           | every changed unit, `next(u, class)`                                                               | every changed unit, `next(u, class)`    | —                                               |
+| Unit prerelease tags                      | per the pre-release stage row                                                                      | per the pre-release stage row           | every deployed unit, §7.2                       |
+| Marked latest                             | default yes, opt-out                                                                               | default yes, opt-out **[CALL — §13.5]** | never                                           |
+| Version files                             | updated in deploy commit (R-BUMP-7)                                                                | same                                    | never                                           |
+| Attestation + ledger                      | required (R-TAG-2)                                                                                 | required                                | required                                        |
 
 - **R-KIND-1.** Kind is determined by the deploy's target set and ref, not
   by a label the operator asserts: a deploy whose target set is the full
@@ -265,8 +265,8 @@ Every cell is normative. "—" means the effect does not occur.
   or not it was invoked as one; a deploy from a non-`main` ref IS
   `feature`. Misdeclared kind refuses (§11) rather than silently
   reclassifying.
-  *Oracle: `kind-is-derived` — for random (ref, target-set) pairs, the
-  applied bump rules are those of the derived kind.*
+  _Oracle: `kind-is-derived` — for random (ref, target-set) pairs, the
+  applied bump rules are those of the derived kind._
 
 ## 7. Prerelease versions and build metadata
 
@@ -290,8 +290,8 @@ predecessor clean tag and before their own core's clean release (§8.2).
   deploy (§7.6), and the prerelease tags stand — tags are immutable
   (R-TAG-3), promotion adds clean tags, it does not remove prerelease
   ones.
-  *Oracle: `prerelease-core-is-next` — every minted prerelease's core
-  equals the bump function over the clean tag set at mint time.*
+  _Oracle: `prerelease-core-is-next` — every minted prerelease's core
+  equals the bump function over the clean tag set at mint time._
 - **R-PRE-2 (build counter).** Fix a **line key** `(u, core, refslug)`
   (for the repo tag, `u = repo`). Let `prev` be the greatest counter among
   existing prerelease tags with that line key, or `0` if none. Let
@@ -302,18 +302,18 @@ predecessor clean tag and before their own core's clean release (§8.2).
   - else if `intervening`: `counter = prev + 1`;
   - else (`prev > 0`, no intervening deploy — an identical redeploy):
     `counter = prev`.
-  **[CALL — §13.6]** on the increment being exactly 1 regardless of how
-  many deploys intervened.
-  *Oracle: `counter-rules` — over random interleavings of feature deploys
-  and other deploys, counters follow the three cases exactly; in
-  particular a redeploy with no intervening deploy never increments, and
-  any intervening deploy causes exactly +1 at the next feature deploy.*
+    **[CALL — §13.6]** on the increment being exactly 1 regardless of how
+    many deploys intervened.
+    _Oracle: `counter-rules` — over random interleavings of feature deploys
+    and other deploys, counters follow the three cases exactly; in
+    particular a redeploy with no intervening deploy never increments, and
+    any intervening deploy causes exactly +1 at the next feature deploy._
 - **R-PRE-3 (uniqueness).** No two distinct commits share a full prerelease
   version **string**: the `g<sha>` build-metadata field (§7.3) differs.
   Two mints of the same version at the same commit are the same deploy
   record (idempotent, R-TAG-3).
-  *Oracle: `prerelease-string-unique` — distinct commits ⇒ distinct full
-  strings, over random mint sequences.*
+  _Oracle: `prerelease-string-unique` — distinct commits ⇒ distinct full
+  strings, over random mint sequences._
 
 ### 7.3 Build metadata schema — field order is fixed
 
@@ -324,15 +324,15 @@ exactly this order **[CALL — §13.7]**:
 +<branchslug>.g<sha>.<actor>.dt<datetime>[.run<runid>.a<attempt>][.dirty]
 ```
 
-| # | Field | Form | Meaning |
-|---|---|---|---|
-| 1 | `branchslug` | slug (§7.3.1) of the ref's short name; `main` for main | the ref built/deployed from |
-| 2 | `g<sha>` | `g` + hex SHA of the commit; minted tags MUST carry the full 40-hex SHA; parsers MUST accept 7–40 | source commit |
-| 3 | `actor` | slug of the actor identity (CI actor or local user) | who ran it |
-| 4 | `dt<datetime>` | `dt` + UTC `YYYYMMDDTHHMMSSZ` (basic ISO 8601, no separators) | when it ran |
-| 5 | `run<runid>` | Actions only: `run` + workflow run id | CI provenance |
-| 6 | `a<attempt>` | Actions only, immediately after field 5: `a` + run attempt number | CI provenance |
-| 7 | `dirty` | literal `dirty`, present only for dirty local builds (§7.4) | uncommitted state marker |
+| #   | Field          | Form                                                                                              | Meaning                     |
+| --- | -------------- | ------------------------------------------------------------------------------------------------- | --------------------------- |
+| 1   | `branchslug`   | slug (§7.3.1) of the ref's short name; `main` for main                                            | the ref built/deployed from |
+| 2   | `g<sha>`       | `g` + hex SHA of the commit; minted tags MUST carry the full 40-hex SHA; parsers MUST accept 7–40 | source commit               |
+| 3   | `actor`        | slug of the actor identity (CI actor or local user)                                               | who ran it                  |
+| 4   | `dt<datetime>` | `dt` + UTC `YYYYMMDDTHHMMSSZ` (basic ISO 8601, no separators)                                     | when it ran                 |
+| 5   | `run<runid>`   | Actions only: `run` + workflow run id                                                             | CI provenance               |
+| 6   | `a<attempt>`   | Actions only, immediately after field 5: `a` + run attempt number                                 | CI provenance               |
+| 7   | `dirty`        | literal `dirty`, present only for dirty local builds (§7.4)                                       | uncommitted state marker    |
 
 #### 7.3.1 Slug rule
 
@@ -346,9 +346,9 @@ that slugifies to empty refuses (§11). Examples: `feat/flags-ui` →
   are out of order, duplicated, or (except fields 5–7) absent. Build
   metadata is **identity, not precedence**: it never affects ordering
   (§8.2).
-  *Oracle: `metadata-field-order` — permutations of a valid metadata
+  _Oracle: `metadata-field-order` — permutations of a valid metadata
   section are rejected; the canonical order round-trips through
-  parse/serialize unchanged.*
+  parse/serialize unchanged._
 
 ### 7.4 Derived versions and local builds (non-deploy)
 
@@ -361,15 +361,15 @@ that slugifies to empty refuses (§11). Examples: `feat/flags-ui` →
   counter — the two share the `dev.` carrier by design (design §6.4) and
   are distinguished by context: a `dev.` version with build metadata in
   §7.3 form is a minted prerelease; without it, a derived version.
-  *Oracle: `derivation-shape` — derived strings match the #8566 grammar
-  and never collide with the clean form.*
+  _Oracle: `derivation-shape` — derived strings match the #8566 grammar
+  and never collide with the clean form._
 - **R-PRE-5 (`fleet build`).** A local build tags a unique local build
   version: the derived version (§7.4), with `.dirty` appended to the
   build metadata iff the tree (or the unit's deploy directory) is dirty.
   A dirty build MUST NOT be deployed or released; `fleet build` on a
   dirty tree fails unless `--commit` or `--dirty` is passed (design §7.1).
-  *Oracle: `dirty-never-deploys` — no deploy accepts an artifact whose
-  version carries `.dirty`.*
+  _Oracle: `dirty-never-deploys` — no deploy accepts an artifact whose
+  version carries `.dirty`._
 
 ### 7.5 Counter persistence
 
@@ -378,9 +378,9 @@ that slugifies to empty refuses (§11). Examples: `feat/flags-ui` →
   Concretely: `prev` comes from tags (R-PRE-2); `intervening` is decided
   from tag attestation timestamps / ledger order (§9). If neither source
   can be read, the deploy refuses (§11) rather than guessing a counter.
-  *Oracle: `counter-from-record` — deleting all local state and
+  _Oracle: `counter-from-record` — deleting all local state and
   recomputing from tags+ledger yields the same counter as the stateful
-  computation.*
+  computation._
 
 ### 7.6 Promotion (`fleet release`)
 
@@ -395,9 +395,9 @@ that slugifies to empty refuses (§11). Examples: `feat/flags-ui` →
   ("from the current SHA: complete prerelease, then immediately
   release") is exactly R-PRE-1's minting followed by this promotion at
   one commit, and its net clean tag set equals a direct deploy's.
-  *Oracle: `promotion-mints-cores` — releasing a prerelease mints
+  _Oracle: `promotion-mints-cores` — releasing a prerelease mints
   exactly its cores as clean tags at its commit, and refuses when any
-  core is no longer exactly-next.*
+  core is no longer exactly-next._
 
 ## 8. Ordering and comparison
 
@@ -408,13 +408,13 @@ that slugifies to empty refuses (§11). Examples: `feat/flags-ui` →
   precedes `(Y', Z')` lexicographically. Versions on different lines are
   **incomparable** — tooling MUST NOT order them against each other; the
   only cross-line facts are same-commit (R-BUMP-6) and ledger order (§9).
-  *Oracle: `clean-order-is-lexicographic` — comparison agrees with
+  _Oracle: `clean-order-is-lexicographic` — comparison agrees with
   lexicographic `(minor, patch)` order on random same-line pairs, and
-  cross-line comparison is refused/undefined, never guessed.*
+  cross-line comparison is refused/undefined, never guessed._
 - **R-ORD-2 (monotonicity).** Successive clean versions minted on a line
   strictly increase under R-ORD-1. The repo line's order is therefore
   exactly the order of `main` deploys.
-  *Oracle: `repo-bump-by-kind` (R-BUMP-1) includes strict increase.*
+  _Oracle: `repo-bump-by-kind` (R-BUMP-1) includes strict increase._
 
 ### 8.2 Prerelease versions
 
@@ -423,15 +423,15 @@ that slugifies to empty refuses (§11). Examples: `feat/flags-ui` →
   version: `0.Y.Z < 0.Y.(Z+1)-dev.k < 0.Y.(Z+1)` for all `k ≥ 1`.
   Prereleases with the same core compare by counter numerically
   (`dev.2 < dev.10`). Build metadata never affects precedence.
-  *Oracle: `prerelease-sandwich` — for random cores and counters, the
-  sandwich and numeric-counter orders hold.*
+  _Oracle: `prerelease-sandwich` — for random cores and counters, the
+  sandwich and numeric-counter orders hold._
 - **R-ORD-4.** "Latest" is a property of a **release** (a marked pointer
   in the release carrier and the ledger), never a tag name and never a
   version comparison. The latest release's repo version is the version
   deployments marked latest carry (design §6.2). A prerelease version can
   never be latest.
-  *Oracle: `latest-is-a-pointer` — marking/unmarking latest changes no
-  tag and no version comparison result.*
+  _Oracle: `latest-is-a-pointer` — marking/unmarking latest changes no
+  tag and no version comparison result._
 
 ## 9. Attestation and ledger interplay
 
@@ -441,17 +441,17 @@ that slugifies to empty refuses (§11). Examples: `feat/flags-ui` →
   id, success, head SHA), actor, tool + its derived version, UTC
   timestamp. The repo tag of a deploy additionally lists the unit tags
   minted with it (R-BUMP-6).
-  *Oracle: `attestation-complete` — every minted tag's annotation parses
-  and carries every required field.*
+  _Oracle: `attestation-complete` — every minted tag's annotation parses
+  and carries every required field._
 - **R-ATT-2.** Every deploy appends exactly one ledger entry per minted
   tag, mirroring its attestation. Ledger order is the estate's deploy
   order and is the order R-PRE-2's `intervening` test reads (with tag
   attestation timestamps as the equivalent tag-side source). On
   disagreement, the tag wins and the disagreement is reported (design
   §4 item 8).
-  *Oracle: `ledger-mirrors-tags` — the multiset of (unit, version, commit)
+  _Oracle: `ledger-mirrors-tags` — the multiset of (unit, version, commit)
   in the ledger equals that of attested tags, modulo entries whose
-  disagreement has been reported.*
+  disagreement has been reported._
 
 ## 10. Concurrency and idempotence
 
@@ -462,9 +462,9 @@ that slugifies to empty refuses (§11). Examples: `feat/flags-ui` →
   computed version is no longer exactly-next (R-BUMP-5), the deploy
   aborts having minted nothing, re-reads the record, recomputes, and
   retries. Force-pushing a tag is forbidden in all paths.
-  *Oracle: `concurrent-deploys-serialize` — two deploys racing on one
+  _Oracle: `concurrent-deploys-serialize` — two deploys racing on one
   line produce the same final tag set as some sequential order of the
-  two, with no duplicate or skipped versions.*
+  two, with no duplicate or skipped versions._
 - **R-CON-2.** Two deploys of **different** units at the same commit are
   not in conflict over unit tags, but both bump the repo line; R-CON-1
   serializes them, so their repo tags land at successive repo versions,
@@ -474,16 +474,16 @@ that slugifies to empty refuses (§11). Examples: `feat/flags-ui` →
   by the retry, never left standing as a valid deploy record — a repo tag
   whose annotation lists unit tags that do not exist is a disagreement
   under R-ATT-2 and is reported).
-  *Oracle: `deploy-tag-set-atomic` — after any interleaving, every repo
+  _Oracle: `deploy-tag-set-atomic` — after any interleaving, every repo
   tag's annotated unit-tag list resolves to existing tags at the same
-  commit, or the disagreement has been reported.*
+  commit, or the disagreement has been reported._
 - **R-CON-3 (idempotent redeploy).** Re-running a deploy with identical
   inputs (same commit, same units, same classes, no intervening deploy)
   mints no new tags and returns the existing tag set as its result. With
   an intervening deploy, a re-run is a new deploy and follows the normal
   bump rules.
-  *Oracle: `redeploy-idempotent` — deploy; deploy again identically; the
-  tag set after the second run equals the tag set after the first.*
+  _Oracle: `redeploy-idempotent` — deploy; deploy again identically; the
+  tag set after the second run equals the tag set after the first._
 
 ## 11. Refusals and edge cases
 
@@ -585,7 +585,7 @@ class `feature`; line key `(pm, 0.7.0, feat-flags-ui)`.
    and `repo/v0.4.3-dev.1+feat-flags-ui.g<sha(c2)>.…`. The repo
    prerelease core has advanced past the intervening clean `0.4.2` to
    `0.4.3`, so this is the first mint on line key `(repo, 0.4.3,
-   feat-flags-ui)` and its counter is `1`. Counters are per line key:
+feat-flags-ui)` and its counter is `1`. Counters are per line key:
    the unit counter and the repo counter are independent, and only the
    unit counter carries the "generation of the feature line" meaning.
 4. Redeploy of the identical commit `c2` with no intervening deploy:
@@ -705,38 +705,38 @@ not an implementation choice.
 
 ## 14. Oracle index (for #25900)
 
-| Oracle | Rule(s) |
-|---|---|
-| `major-pinned-zero` | R-DOM-1 |
-| `version-file-bare` | R-DOM-2 |
-| `single-tag-form` | R-DOM-3 |
-| `clean-tag-shape` | R-TAG-1 |
-| `attestation-required` | R-TAG-2 |
-| `tag-immutability` | R-TAG-3 |
-| `same-commit-tag-set` | R-TAG-4, R-BUMP-6 |
-| `repo-bump-by-kind` | R-BUMP-1, R-ORD-2 |
-| `feature-deploy-no-clean-tags` | R-BUMP-2 |
-| `class-precedence` | R-BUMP-3 |
-| `changed-units-only` | R-BUMP-4 |
-| `exactly-next` | R-BUMP-5 |
-| `version-file-mirrors-tag` | R-BUMP-7 |
-| `kind-is-derived` | R-KIND-1 |
-| `prerelease-core-is-next` | R-PRE-1 |
-| `promotion-mints-cores` | R-PRE-7 |
-| `counter-rules` | R-PRE-2 |
-| `prerelease-string-unique` | R-PRE-3 |
-| `metadata-field-order` | R-META-1 |
-| `derivation-shape` | R-PRE-4 |
-| `dirty-never-deploys` | R-PRE-5 |
-| `counter-from-record` | R-PRE-6 |
-| `clean-order-is-lexicographic` | R-ORD-1 |
-| `prerelease-sandwich` | R-ORD-3 |
-| `latest-is-a-pointer` | R-ORD-4 |
-| `attestation-complete` | R-ATT-1 |
-| `ledger-mirrors-tags` | R-ATT-2 |
-| `concurrent-deploys-serialize` | R-CON-1 |
-| `deploy-tag-set-atomic` | R-CON-2 |
-| `redeploy-idempotent` | R-CON-3 |
+| Oracle                         | Rule(s)           |
+| ------------------------------ | ----------------- |
+| `major-pinned-zero`            | R-DOM-1           |
+| `version-file-bare`            | R-DOM-2           |
+| `single-tag-form`              | R-DOM-3           |
+| `clean-tag-shape`              | R-TAG-1           |
+| `attestation-required`         | R-TAG-2           |
+| `tag-immutability`             | R-TAG-3           |
+| `same-commit-tag-set`          | R-TAG-4, R-BUMP-6 |
+| `repo-bump-by-kind`            | R-BUMP-1, R-ORD-2 |
+| `feature-deploy-no-clean-tags` | R-BUMP-2          |
+| `class-precedence`             | R-BUMP-3          |
+| `changed-units-only`           | R-BUMP-4          |
+| `exactly-next`                 | R-BUMP-5          |
+| `version-file-mirrors-tag`     | R-BUMP-7          |
+| `kind-is-derived`              | R-KIND-1          |
+| `prerelease-core-is-next`      | R-PRE-1           |
+| `promotion-mints-cores`        | R-PRE-7           |
+| `counter-rules`                | R-PRE-2           |
+| `prerelease-string-unique`     | R-PRE-3           |
+| `metadata-field-order`         | R-META-1          |
+| `derivation-shape`             | R-PRE-4           |
+| `dirty-never-deploys`          | R-PRE-5           |
+| `counter-from-record`          | R-PRE-6           |
+| `clean-order-is-lexicographic` | R-ORD-1           |
+| `prerelease-sandwich`          | R-ORD-3           |
+| `latest-is-a-pointer`          | R-ORD-4           |
+| `attestation-complete`         | R-ATT-1           |
+| `ledger-mirrors-tags`          | R-ATT-2           |
+| `concurrent-deploys-serialize` | R-CON-1           |
+| `deploy-tag-set-atomic`        | R-CON-2           |
+| `redeploy-idempotent`          | R-CON-3           |
 
 Every oracle is a property test over generated tag sets, deploy
 sequences, and interleavings — not an example test — per the repo

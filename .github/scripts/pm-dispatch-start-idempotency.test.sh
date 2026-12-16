@@ -48,6 +48,29 @@ response="$(PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP
 }
 echo "pass: transient retry reuses the same idempotency key"
 
+# HTTP 530 (Cloudflare origin error 1033, #25767/#25773) is transient too:
+# a 530 followed by a 201 must succeed in exactly two attempts, still
+# carrying the one idempotency key on both attempts.
+rm -f "$TMP/state" "$TMP/keys"
+printf '%s\n' '530|error code: 1033' '201|{"task_id":11,"issue_number":13}' >"$TMP/seq"
+response="$(PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP/state" \
+  FAKE_CURL_KEYS="$TMP/keys" OIDC_TOKEN=test-token PAYLOAD='{"repo":"developing-today/code"}' \
+  IDEMPOTENCY_KEY=run-456-job-dispatch bash "$SCRIPT")"
+[[ $response == $'{"task_id":11,"issue_number":13}\n201' ]] || {
+  echo "unexpected 530-retry response: $response" >&2
+  exit 1
+}
+[[ "$(cat "$TMP/state")" == 2 ]] || {
+  echo "expected exactly two attempts after a 530" >&2
+  exit 1
+}
+[[ "$(cat "$TMP/keys")" == $'run-456-job-dispatch\nrun-456-job-dispatch' ]] || {
+  echo "530 retry did not reuse one idempotency key" >&2
+  cat "$TMP/keys" >&2
+  exit 1
+}
+echo "pass: HTTP 530 origin error is retried with the same idempotency key"
+
 rm -f "$TMP/state"
 if PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP/state" \
   FAKE_CURL_KEYS="$TMP/keys" OIDC_TOKEN=test-token PAYLOAD='{}' IDEMPOTENCY_KEY=$'bad\nkey' \

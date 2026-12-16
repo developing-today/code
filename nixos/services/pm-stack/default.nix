@@ -285,8 +285,9 @@ in
       description = ''
         curl config file (read with -K) carrying the Cloudflare Access
         service-token headers for the end-to-end check. Rendered by the
-        operator outside the Nix store; when it is absent the end-to-end
-        check is skipped and the watchdog uses /ready alone.
+        operator outside the Nix store. If an edge URL is configured but
+        this file is absent or unreadable, the watchdog treats the probe
+        as failed rather than trusting /ready alone.
       '';
     };
 

@@ -74,6 +74,10 @@ grep -Fq 'transient failure (HTTP 502, attempt 1/3)' "$TMP/err" || fail "no retr
 run_post true '503|unavailable' '504|timeout' '201|{"task_id":9}'
 expect "retryable 503 and 504 then success" 0 3
 
+run_post true '530|error code: 1033' '201|{"task_id":17}'
+expect "retryable 530 (Cloudflare origin error 1033) then success" 0 2
+grep -Fq 'transient failure (HTTP 530, attempt 1/3)' "$TMP/err" || fail "no 530 retry warning"
+
 run_post true 'exit:28' '201|{"task_id":10}'
 expect "retryable transport error then success" 0 2
 

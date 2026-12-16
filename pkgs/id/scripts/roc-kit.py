@@ -12,7 +12,7 @@ import shutil
 import sys
 import subprocess
 
-from roc_kit_catalog import PACKAGES, show
+from roc_kit_catalog import PACKAGES, show, show_packages
 
 HOSTS = {"web": "roc-web-wasm", "stdio": "roc-stdio", "program": "roc-world"}
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
@@ -25,6 +25,8 @@ def parse_args():
     listing.add_argument("query", nargs="*", help="module, signature or qualified member")
     listing.add_argument("--all", action="store_true", help="include source-only packages outside the portable kit")
     listing.add_argument("--json", action="store_true")
+    inventory = commands.add_parser("packages", help="list known Roc packages and consumer fixtures", allow_abbrev=False)
+    inventory.add_argument("--json", action="store_true")
     scaffold = commands.add_parser("new", help="create a working app core and adapters", allow_abbrev=False)
     scaffold.add_argument("destination", type=Path, help="new directory with a lower-kebab-case name")
     scaffold.add_argument("--target", choices=(*HOSTS, "all", "core"), default="all")
@@ -133,6 +135,8 @@ def main():
     if args.command == "list":
         args.query = " ".join(args.query)
         return show(root, args)
+    if args.command == "packages":
+        return show_packages(root, args)
     # Resolve the parent only. A dangling destination symlink must be refused.
     dest = args.destination.parent.resolve(strict=True) / args.destination.name
     if args.command == "new":
