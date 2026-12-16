@@ -83,8 +83,8 @@ use id_store::note_checkpoints::{
 use id_store::notes::{AppliedNote, NoteRecord};
 use id_store::read_authority::{ReadDefaults, resolve_read};
 use id_store::talk_page::{
-    BodyMaterial, ChainError, ChangeKind, ChangelogEntry, EntryDraft, OpLogRange, SignedEntry,
-    TalkPageError, verify_chain,
+    ChainError, ChangeKind, ChangelogEntry, EntryDraft, OpLogRange, SignedEntry, TalkPageError,
+    verify_chain,
 };
 use p2panda_core::Hash;
 
@@ -4724,8 +4724,10 @@ mod tests {
         assert!(verify_chain(note.as_bytes(), None, &[decoded]).is_ok());
 
         assert_eq!(snapshot.summary_materials.len(), 1);
-        let material = BodyMaterial::from_canonical_bytes(&snapshot.summary_materials[0].material)
-            .unwrap();
+        let material = id_store::talk_page::BodyMaterial::from_canonical_bytes(
+            &snapshot.summary_materials[0].material,
+        )
+        .unwrap();
         assert_eq!(material.body(), "private session summary");
         assert_eq!(
             snapshot.summary_materials[0].commitment,

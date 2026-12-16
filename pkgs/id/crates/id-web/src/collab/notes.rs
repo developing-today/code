@@ -45,8 +45,8 @@ pub struct NoteCheckpointSnapshot {
     /// with none, so those read and write exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changelogs: Vec<NoteChangelogRecord>,
-    /// Salted v2 summary bodies stored separately from immutable changelog
-    /// entries, indexed by their signed content commitment.
+    /// Summary bodies stored separately from immutable changelog entries,
+    /// indexed by their signed content commitment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub summary_materials: Vec<ChangelogSummaryMaterial>,
     /// The node's selective-sharing grants (#14790): every grant,
