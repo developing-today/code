@@ -1,0 +1,16 @@
+# Drift Salvage
+
+Guide the tug (`@`) through four intersecting streams of rock. Pick up all four crates (`*`), return to the home dock (`H`) and **stop**. Both edges wrap on each axis. Passing over home at speed leaves the cargo aboard.
+
+| Input | Effect |
+| --- | --- |
+| `w` `a` `s` `d` | Queue one unit of thrust north, west, south or east |
+| `x` | Stop both axes on the next tick |
+| `tick` | Advance one frame on hosts without a clock |
+| `reset` | Restart with the same rock orbits |
+
+The tug waits for your first input. Time then advances every 350 ms on clocked hosts. Only the last order before each tick counts. A burn or stop uses one of 24 fuel units. Let go to coast for free. Plan around the rocks (`O`) and their next positions (`+`). Deliver everything in 120 ticks before fuel runs dry.
+
+Velocity saturates at two cells per axis and resets only on braking or restart. The tug visits an intermediate cell at high speed. Rocks move after the tug, so touching a rock before it moves also ends the run. Score 100 per crate, then earn 100 plus remaining fuel and ticks on delivery.
+
+All three hosts use the same integer simulation. A D1 snapshot stores the orbit offset, pending command and up to 120 ticks of input. The game tests cover wrap, cargo crossed at speed, a 28-tick delivery, fuel and time limits, snapshot replay, invalid saves and collisions.

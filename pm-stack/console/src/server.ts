@@ -21,6 +21,7 @@ import { type Config, readConfig } from "./config.ts";
 import { Devices, Limiter } from "./devices.ts";
 import { DOC_NAMES, type DocName, Docs } from "./docs.ts";
 import { fileStore } from "./file-store.ts";
+import { MAX_JSON_BODY_BYTES, readBodyBytes } from "./request-body.ts";
 import {
   assetLinks,
   BASE,
@@ -379,7 +380,9 @@ export async function handle(req: Request, deps: Deps, peer: string | null = nul
     if (!sameSiteWrite(req)) return json({ error: "this request did not come from the console" }, 403);
     let body: Record<string, unknown> = {};
     try {
-      const parsed = await req.json();
+      const read = await readBodyBytes(req, MAX_JSON_BODY_BYTES);
+      if (!read.ok) return json({ error: "body: too large" }, 413);
+      const parsed = JSON.parse(new TextDecoder().decode(read.bytes));
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
       body = parsed as Record<string, unknown>;
     } catch {
