@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `90b3c20ba6b5773eda861c7372702068d264e9500e69749046c47da85e9b5ae6` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `7f67e8395bf48d61f0347495c40400deceb0a7e95c4010b657996899d9907925` (sorted paths and manifest contents).
 
-Tracked app manifests: **162**.
+Tracked app manifests: **163**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -104,6 +104,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `moon-wheel` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `morris-mill` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `night-ferryman` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `nonogram-picross` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `notebook` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `notion` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `obsidian` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
