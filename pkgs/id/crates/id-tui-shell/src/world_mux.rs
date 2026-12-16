@@ -64,6 +64,30 @@ const TEXT_MODE_MAX_LINES_PER_PANE: usize = 10;
 const MAX_WORLD_SLUG_BYTES: usize = 36;
 const DEFAULT_WASM_SEED: u64 = 7;
 
+/// Share Explorer/workspace geometry between terminal painting and guest sizing.
+/// At narrow widths, keep one catalogue row above the workspace if both can be
+/// legible. Very short panes retain the full workspace.
+fn explorer_regions(inner: Rect, open: bool) -> (Option<Rect>, Rect) {
+    // Two borders plus the six-cell selection/purity prefix and one name cell.
+    if !open || inner.width < 9 {
+        return (None, inner);
+    }
+    if inner.width >= MIN_SIDEBAR_WORKSPACE_WIDTH {
+        let [catalogue, workspace] = Layout::horizontal([
+            Constraint::Length(EXPLORER_SIDEBAR_COLS),
+            Constraint::Fill(1),
+        ])
+        .areas(inner);
+        (Some(catalogue), workspace)
+    } else if inner.height >= 7 {
+        let [catalogue, workspace] =
+            Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(inner);
+        (Some(catalogue), workspace)
+    } else {
+        (None, inner)
+    }
+}
+
 /// Sanitize an arbitrary `app_id` into a lowercase ASCII slug valid inside
 /// `pane-<slug>-<seq>` for `WorldHub::validate_world_name`.
 #[must_use]
@@ -959,16 +983,7 @@ impl WorldPaneMux {
             explore_graph.width.saturating_sub(2),
             explore_graph.height.saturating_sub(2),
         );
-        if self.explorer_sidebar_open && inner.width >= MIN_SIDEBAR_WORKSPACE_WIDTH {
-            let [_, workspace] = Layout::horizontal([
-                Constraint::Length(EXPLORER_SIDEBAR_COLS),
-                Constraint::Fill(1),
-            ])
-            .areas(inner);
-            workspace
-        } else {
-            inner
-        }
+        explorer_regions(inner, self.explorer_sidebar_open).1
     }
 
     /// Solve the recursive workspace tree inside `workspace_rect`.
@@ -2212,6 +2227,35 @@ mod tests {
 
     const COUNTER_WASM: &[u8] =
         include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
+
+    #[tokio::test]
+    async fn narrow_open_explorer_keeps_a_visible_row_and_a_real_workspace() {
+        let area = Rect::new(4, 5, 30, 10);
+        let (catalogue, work) = explorer_regions(area, true);
+        assert_eq!(catalogue, Some(Rect::new(4, 5, 30, 3)));
+        assert_eq!(work, Rect::new(4, 8, 30, 7));
+        assert_eq!(explorer_regions(area, false), (None, area));
+
+        let mut mux = WorldPaneMux::new(AppCatalog::empty());
+        mux.set_explorer_open(true);
+        assert_eq!(mux.workspace_rect_for_area(Rect::new(3, 4, 32, 12)), work);
+    }
+
+    #[test]
+    fn wide_and_tiny_explorer_geometry_preserve_existing_fallback() {
+        let wide = Rect::new(4, 5, 36, 10);
+        assert_eq!(explorer_regions(wide, true), (
+            Some(Rect::new(4, 5, 24, 10)), Rect::new(28, 5, 12, 10),
+        ));
+        let short = Rect::new(4, 5, 35, 6);
+        assert_eq!(explorer_regions(short, true), (None, short));
+        let sliver = Rect::new(4, 5, 8, 8);
+        assert_eq!(explorer_regions(sliver, true), (None, sliver));
+        let first_legible = Rect::new(4, 5, 9, 7);
+        assert_eq!(explorer_regions(first_legible, true), (
+            Some(Rect::new(4, 5, 9, 3)), Rect::new(4, 8, 9, 4),
+        ));
+    }
 
     #[tokio::test]
     async fn opener_known_set_cleans_up_on_close_rollback_and_shutdown() {

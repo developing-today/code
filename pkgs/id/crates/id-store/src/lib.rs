@@ -53,6 +53,7 @@ pub mod event_types;
 pub mod fork_recovery;
 pub mod gc;
 pub mod grant_authority;
+pub mod grant_store;
 pub mod graph_gc;
 pub mod graph_index;
 pub mod graph_journal_store;
