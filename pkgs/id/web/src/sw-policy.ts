@@ -129,14 +129,18 @@ export function classifyRequest(request: RoutableRequest, origin: string): Route
   return "passthrough";
 }
 
+function forbidsStorage(response: Response): boolean {
+  const cacheControl = response.headers.get("cache-control") ?? "";
+  return /(^|[\s,])no-store($|[\s,])/i.test(cacheControl);
+}
+
 /** Only a plain, final, storable HTML 200 is kept for offline reading. */
 export function isCacheablePageResponse(response: Response): boolean {
   if (response.status !== 200 || response.redirected) return false;
   if (response.type !== "basic" && response.type !== "default") return false;
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().includes("text/html")) return false;
-  const cacheControl = (response.headers.get("cache-control") ?? "").toLowerCase();
-  return !/(^|[\s,])no-store($|[\s,])/.test(cacheControl);
+  return !forbidsStorage(response);
 }
 
 /**
@@ -270,12 +274,22 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
       const pages = await caches.open(pagesCacheName(manifest));
       return (await pages.match(key)) ?? offlineResponse();
     }
-    if (isCacheablePageResponse(response)) {
+    if (forbidsStorage(response)) {
+      // The origin withdrew offline storage for this URL. A former visit
+      // must not reappear when the connection is later unavailable.
       const pages = await caches.open(pagesCacheName(manifest));
-      // Re-insert so the entry counts as most recent for trimming.
       await pages.delete(key);
-      await pages.put(key, response.clone());
-      await trimCache(pages, MAX_CACHED_PAGES);
+    } else if (isCacheablePageResponse(response)) {
+      try {
+        const pages = await caches.open(pagesCacheName(manifest));
+        // Re-insert so the entry counts as most recent for trimming.
+        await pages.delete(key);
+        await pages.put(key, response.clone());
+        await trimCache(pages, MAX_CACHED_PAGES);
+      } catch {
+        // Offline history is opportunistic. A full or unavailable cache
+        // must not turn a successful network navigation into an error.
+      }
     }
     return response;
   }

@@ -1,0 +1,85 @@
+## Track an anchored row selection across clicks, range extensions and deletions.
+Selection := {}.{
+    Range := { anchor : U64, cursor : U64 }.{}
+    Bounds := { start : U64, end : U64 }.{}
+
+    ## A plain pick resets the anchor. Extending preserves it even after crossing it.
+    pick : U64, [Empty, Selected(Range)], U64, Bool -> [Empty, Selected(Range)]
+    pick = |total, current, row, extend| {
+        if row >= total {
+            Selection.resize(total, current)
+        } else {
+            anchor = match Selection.resize(total, current) {
+                Empty => row
+                Selected(prior) => if extend { prior.anchor } else { row }
+            }
+            Selected({ anchor, cursor: row })
+        }
+    }
+
+    resize : U64, [Empty, Selected(Range)] -> [Empty, Selected(Range)]
+    resize = |total, current| match current {
+        Empty => Empty
+        Selected(prior) => {
+            if total == 0 {
+                Empty
+            } else {
+                Selected({
+                    anchor: if prior.anchor < total { prior.anchor } else { total - 1 },
+                    cursor: if prior.cursor < total { prior.cursor } else { total - 1 },
+                })
+            }
+        }
+    }
+
+    ## Rebase an anchored selection after the caller removes one row from the
+    ## old list. Keep every surviving selected row and the extension direction.
+    ## When the only selected row disappears, select its successor or the last
+    ## remaining row. An invalid deletion only normalizes stale endpoints.
+    after_remove : U64, [Empty, Selected(Range)], U64 -> [Empty, Selected(Range)]
+    after_remove = |total, current, removed| {
+        normalized = Selection.resize(total, current)
+        if removed >= total {
+            normalized
+        } else if total == 1 {
+            Empty
+        } else {
+            match normalized {
+                Empty => Empty
+                Selected(span) => {
+                    remaining = total - 1
+                    Selected({
+                        anchor: remove_endpoint(span.anchor, span.cursor, removed, remaining),
+                        cursor: remove_endpoint(span.cursor, span.anchor, removed, remaining),
+                    })
+                }
+            }
+        }
+    }
+
+    ## Normalize either drag direction into the same half-open interval as Page.
+    bounds : U64, [Empty, Selected(Range)] -> Bounds
+    bounds = |total, current| match Selection.resize(total, current) {
+        Empty => { start: 0, end: 0 }
+        Selected(span) => {
+            if span.anchor <= span.cursor {
+                { start: span.anchor, end: span.cursor + 1 }
+            } else {
+                { start: span.cursor, end: span.anchor + 1 }
+            }
+        }
+    }
+}
+
+remove_endpoint : U64, U64, U64, U64 -> U64
+remove_endpoint = |endpoint, other, removed, remaining| {
+    if endpoint > removed {
+        endpoint - 1
+    } else if endpoint < removed {
+        endpoint
+    } else if other < removed or removed == remaining {
+        removed - 1
+    } else {
+        removed
+    }
+}
