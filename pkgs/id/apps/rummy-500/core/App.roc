@@ -1002,21 +1002,21 @@ expect {
     and sort_cards(all) == seq(52)
     and snapshot(init(42)) == snapshot(m)
     and hand_of(init(43), 0) != hand_of(m, 0)
-    and m.turn == 0 and m.phase == "draw"
+    and m.turn == 1 and m.phase == "draw"
 }
 
 # Illegal moves change nothing: the wrong seat, a spectator, discarding
 # before drawing, a card not held, a meld that is no meld, digging for a
 # card that cannot be used.
 expect {
-    m = init(42)
-    p2 = run(m, ["as p2", "draw"])
+    m = run(init(42), ["as p2"])
+    p1 = run(m, ["as p1", "draw"])
     spec = run(m, ["as spectator", "draw"])
-    early = run(m, ["discard ${card_name(at(hand_of(m, 0), 0))}"])
+    early = run(m, ["discard ${card_name(at(hand_of(m, 1), 0))}"])
     drawn = run(m, ["draw"])
-    foreign = run(drawn, ["discard ${card_name(at(hand_of(m, 1), 0))}"])
-    bad = run(drawn, ["meld ${deck_text(List.take_first(hand_of(drawn, 0), 3))}"])
-    p2.last_msg == "ERROR: not_your_turn" and p2.hands == m.hands and p2.moves == m.moves
+    foreign = run(drawn, ["discard ${card_name(at(hand_of(m, 0), 0))}"])
+    bad = run(drawn, ["meld ${deck_text(List.take_first(hand_of(drawn, 1), 3))}"])
+    p1.last_msg == "ERROR: not_your_turn" and p1.hands == m.hands and p1.moves == m.moves
     and spec.last_msg == "ERROR: spectators_cannot_play"
     and early.last_msg == "ERROR: draw_first" and early.hands == m.hands
     and foreign.last_msg == "ERROR: not_in_hand"
@@ -1032,6 +1032,7 @@ expect {
     base = {
         ..m,
         pile: cards("9C 4S KD"),
+        turn: 0,
         hands: [cards("9D 9H 2S 3C 5D 6H 8C JC QS TD 7S AD 4H"), hand_of(m, 1)],
     }
     dug = run(base, ["take 9C"])
@@ -1050,7 +1051,7 @@ expect {
 expect {
     m = init(7)
     top = List.last(m.pile) ?? 0
-    took = run(m, ["take ${card_name(top)}"])
+    took = run(m, ["as p2", "take ${card_name(top)}"])
     took.must == none and took.took == top and run(took, ["discard ${card_name(top)}"]).last_msg == "ERROR: cannot_discard_the_card_just_taken"
 }
 
@@ -1061,6 +1062,7 @@ expect {
     base = {
         ..m,
         phase: "play",
+        turn: 0,
         melds: [cards("4H 5H 6H"), cards("7C 7D 7S")],
         owner: List.map_with_index(m.owner, |o, c| if holds(cards("4H 5H 6H 7C 7D 7S"), c) { 1 } else { o }),
         hands: [cards("7H 3H KD"), hand_of(m, 1)],
@@ -1082,6 +1084,7 @@ expect {
     base = {
         ..m,
         phase: "play",
+        turn: 0,
         melds: [cards("4H 5H 6H")],
         owner: List.map_with_index(m.owner, |o, c| if holds(cards("4H 5H 6H"), c) { 1 } else { o }),
         hands: [cards("8C 8D 8S 2C"), cards("AS KS QD")],
@@ -1095,7 +1098,7 @@ expect {
 # Reaching 500 with the higher score wins; a tie plays on.
 expect {
     m = init(7)
-    base = { ..m, phase: "play", hands: [cards("8C 8D 8S 2C"), cards("AS")], scores: [480, 300] }
+    base = { ..m, phase: "play", turn: 0, hands: [cards("8C 8D 8S 2C"), cards("AS")], scores: [480, 300] }
     won = run(base, ["meld 8C 8D 8S", "discard 2C"])
     tie = run({ ..base, scores: [476, 515] }, ["meld 8C 8D 8S", "discard 2C"])
     won.phase == "done" and won.winner == 0 and won.scores == [504, 285] and Str.starts_with(won.last_msg, "GAME p1 wins")
@@ -1106,7 +1109,7 @@ expect {
 # The stock running out ends the round after that turn's discard.
 expect {
     m = init(7)
-    last = { ..m, stock: List.take_first(m.stock, 1) }
+    last = { ..m, stock: List.take_first(m.stock, 1), turn: 0 }
     ended = run(last, ["draw", "discard ${card_name(worst(hand_of(run(last, ["draw"]), 0)))}"])
     ended.round == m.round + 1 and List.any(ended.journal, |l| Str.contains(l, "the stock ran out"))
 }
@@ -1129,7 +1132,7 @@ expect {
 # Restore refuses a move list that does not replay and anything else.
 expect {
     m = bot_steps(init(42), 6)
-    forged = snapshot({ ..m, moves: put_at(m.moves, 0, "p2 draw") })
+    forged = snapshot({ ..m, moves: put_at(m.moves, 0, "p2 discard AS") })
     snapshot(restore(forged)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
     and snapshot(restore(snapshot(m))) == snapshot(m)
