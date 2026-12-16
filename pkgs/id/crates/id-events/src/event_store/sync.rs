@@ -1430,6 +1430,151 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn range_sync_retains_signed_writer_objects_and_repairs_legacy_index() {
+        use crate::event_store::WRITER_SET_BODIES;
+        use crate::idset::{
+            Entry, Excludes, RESCIND_KIND, Rescind, SetRef, VIEW_KIND, ViewDescriptor,
+            WRITER_KIND, WriterSet, encode_rescind_body, encode_view_body, encode_writer_body,
+        };
+        use std::num::NonZeroUsize;
+
+        let (_source_dir, mut source) = open();
+        let (peer_dir, mut peer) = open();
+        let key = signer(78);
+        let owner = *key.verifying_key().as_bytes();
+        let set_id = Hash::digest(b"writer-object set");
+        let set = WriterSet {
+            set_id,
+            version: 0,
+            owner,
+            scope: None,
+            entries: vec![],
+            excludes: Excludes::default(),
+        };
+        let set_body = encode_writer_body(&set).unwrap();
+        let publish = |seq, backlink, kind: &str, body: &[u8]| {
+            chain::sign(
+                &key,
+                seq,
+                backlink,
+                Some(body),
+                ChainExt {
+                    kind: kind.to_owned(),
+                    group: None,
+                    after: vec![],
+                    tag: None,
+                    document: None,
+                    removes: None,
+                    note: None,
+                    link: None,
+                    checkpoint: None,
+                    rotation: None,
+                    chat: None,
+                    anchor: None,
+                    thread: None,
+                },
+            )
+            .unwrap()
+        };
+        let set_event = publish(0, None, WRITER_KIND, &set_body);
+        let rescind = Rescind {
+            set_id,
+            from_version: 0,
+            target: Entry::Public { include_history: false },
+            through: None,
+        };
+        let rescind_body = encode_rescind_body(&rescind).unwrap();
+        let rescind_event = publish(1, Some(set_event.id), RESCIND_KIND, &rescind_body);
+        let view = ViewDescriptor {
+            view_id: Hash::digest(b"writer-object view"),
+            owner,
+            set_ref: SetRef {
+                set_id,
+                seq: 0,
+                head_hash: set_event.id,
+            },
+            config_hash: Hash::digest(b"writer-object config"),
+            frontier: vec![rescind_event.id],
+        };
+        let view_body = encode_view_body(&view).unwrap();
+        let view_event = publish(2, Some(rescind_event.id), VIEW_KIND, &view_body);
+
+        for (event, body) in [
+            (&set_event, &set_body),
+            (&rescind_event, &rescind_body),
+            (&view_event, &view_body),
+        ] {
+            assert!(matches!(
+                source.ingest_with_body(&event.bytes, Some(body), NOW).unwrap(),
+                Ingest::Accepted { .. }
+            ));
+        }
+        let (dialer, acceptor) = loopback(
+            &mut source, &mut peer, Params::default(), Params::default(), Cut::Never,
+        )
+        .await
+        .unwrap();
+        dialer.unwrap();
+        acceptor.unwrap();
+
+        let resolution = Hash::digest(b"writer-object resolution");
+        let verify = |store: &EventStore| {
+            assert_eq!(store.stored_writer_set(&set_event.id).unwrap().as_ref(), Some(&set));
+            assert_eq!(store.stored_rescind(&rescind_event.id).unwrap().as_ref(), Some(&rescind));
+            assert_eq!(store.stored_view_descriptor(&view_event.id).unwrap().as_ref(), Some(&view));
+            let hits = store.discover_writer_sets(None, &resolution).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].event_id, set_event.id);
+        };
+        verify(&peer);
+        drop(peer);
+        let peer = EventStore::open(peer_dir.path(), WaitingLimits::default(), NOW).unwrap();
+        verify(&peer);
+
+        // Model a pre-fix store: the retained generic payload exists, but a
+        // writer body was never indexed. Point reads work and a bounded
+        // maintenance pass restores discovery without reopening/replaying.
+        let txn = peer.db.begin_write().unwrap();
+        txn.open_table(WRITER_SET_BODIES)
+            .unwrap()
+            .remove(set_event.id.as_bytes().as_slice())
+            .unwrap();
+        txn.commit().unwrap();
+        assert_eq!(peer.stored_writer_set(&set_event.id).unwrap().as_ref(), Some(&set));
+        assert!(peer.discover_writer_sets(None, &resolution).unwrap().is_empty());
+        let mut cursor = None;
+        let mut repaired = 0;
+        let limit = NonZeroUsize::new(1).unwrap();
+        for _ in 0..4 {
+            let (rows, next) = peer.reindex_writer_bodies_page(cursor.as_ref(), limit).unwrap();
+            repaired += rows;
+            cursor = next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert!(cursor.is_none());
+        assert_eq!(repaired, 1);
+        verify(&peer);
+
+        // The ordinary receiver's duplicate-event path also attaches an
+        // authenticated body that follows an already accepted header.
+        let (_late_dir, mut late) = open();
+        assert!(matches!(
+            late.ingest(&set_event.bytes, NOW).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+        assert!(late.stored_writer_set(&set_event.id).unwrap().is_none());
+        assert!(matches!(
+            late.ingest_events_with_bodies(vec![(set_event.clone(), Some(set_body))], NOW)
+                .unwrap().as_slice(),
+            [Ingest::Duplicate { .. }]
+        ));
+        assert_eq!(late.stored_writer_set(&set_event.id).unwrap(), Some(set));
+        assert_eq!(late.discover_writer_sets(None, &resolution).unwrap().len(), 1);
+    }
+
     /// The invariant behind the record framing (#14907): an event with an empty payload has
     /// no payload hash, so the store refuses an empty body for it rather than keeping one.
     /// An empty record rest can therefore only mean "no body", and the event syncs as the

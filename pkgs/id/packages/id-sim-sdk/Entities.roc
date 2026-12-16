@@ -19,6 +19,24 @@ Entities := {}.{
         _ => Bool.False
     }
 
+    ## Project the current live IDs and generations in increasing slot order.
+    ## The cap bounds output; return no partial roster when the limit is too
+    ## small. Handles are still meaningful only in this registry's lineage.
+    live_handles : Registry, U64 -> Try(List(Handle), [OverBudget])
+    live_handles = |registry, max_handles| {
+        if registry.alive_count > max_handles { Err(OverBudget) }
+        else {
+            scanned = List.fold(registry.slots, { next_id: 0, handles: List.with_capacity(registry.alive_count) }, |result, slot| {
+                handles = match slot {
+                    Slot.Alive(generation) => List.append(result.handles, { id: result.next_id, generation })
+                    _ => result.handles
+                }
+                { next_id: result.next_id + 1, handles }
+            })
+            Ok(scanned.handles)
+        }
+    }
+
     ## Reuse the most recently released slot, or allocate a new ID.
     spawn : Registry -> Try({ registry : Registry, handle : Handle }, [Full])
     spawn = |registry| match List.last(registry.recycled) {
@@ -75,5 +93,32 @@ expect match Entities.retire(exhaustion_fixture, { id: 0, generation: 1844674407
     Ok(released) => match Entities.spawn(released) {
         Err(Full) => Entities.count(released) == 0 and !Entities.is_live(released, { id: 0, generation: 0 })
         Ok(_) => Bool.False
+    }
+}
+
+expect {
+    empty_registry = Entities.empty(3) ?? crash "valid limit"
+    first = Entities.spawn(empty_registry) ?? crash "first slot"
+    second = Entities.spawn(first.registry) ?? crash "second slot"
+    third = Entities.spawn(second.registry) ?? crash "third slot"
+    with_gap = Entities.retire(third.registry, second.handle) ?? crash "retire live slot"
+    recycled = Entities.spawn(with_gap) ?? crash "reuse slot"
+    match (Entities.live_handles(with_gap, 2), Entities.live_handles(recycled.registry, 3)) {
+        (Ok(older), Ok(newer)) => {
+            List.map(older, |h| h.id) == [0, 2]
+                and List.map(newer, |h| h.id) == [0, 1, 2]
+                and List.map(newer, |h| h.generation) == [1, 2, 1]
+                and !Entities.is_live(recycled.registry, second.handle)
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    no_slots = Entities.empty(1) ?? crash "valid limit"
+    populated = Entities.spawn(no_slots) ?? crash "valid slot"
+    match (Entities.live_handles(no_slots, 0), Entities.live_handles(populated.registry, 0)) {
+        (Ok(handles), Err(OverBudget)) => List.is_empty(handles)
+        _ => Bool.False
     }
 }

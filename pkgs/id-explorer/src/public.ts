@@ -7,6 +7,8 @@ import { sessionPath, saveActor, saveSession } from "./save-session.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
+import { pagesPath, pagesResponse } from "./pages.mjs";
+import { peoplePath, peopleResponse } from "./people.mjs";
 import { circleResponse } from "./circles.mjs";
 import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
@@ -88,6 +90,16 @@ export class PublicLaunchpad {
       return routeHaven(request, this.env.STORE, actor);
     }
     if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
+    if (path === pagesPath)
+      return pagesResponse(request, this.state.storage, this.accounts, (id: string) => this.admitGraph("pages:" + id));
+    if (path === peoplePath)
+      return peopleResponse(
+        request,
+        this.state.storage,
+        this.accounts,
+        (id: string) => this.admitGraph("people:" + id),
+        this.env.GRAPH,
+      );
     if (path === "/try/community/circles")
       return circleResponse(request, this.state.storage, await this.accounts.actor(request), (id: string) =>
         this.admitGraph("circles:" + id),
@@ -144,6 +156,24 @@ export class PublicLaunchpad {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/.well-known/assetlinks.json" && ["GET", "HEAD"].includes(request.method)) {
+      // Only the production application and its pinned signing certificate.
+      return Response.json(
+        [
+          {
+            relation: ["delegate_permission/common.handle_all_urls"],
+            target: {
+              namespace: "android_app",
+              package_name: "today.developing.id.launchpad",
+              sha256_cert_fingerprints: [
+                "9F:01:E7:29:F5:6F:FC:9C:BC:5B:DF:5C:9E:B6:16:C6:6A:99:D2:CA:7D:1D:B7:E8:7D:8D:F9:22:6E:87:DB:A5",
+              ],
+            },
+          },
+        ],
+        { headers: { "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff" } },
+      );
+    }
     const signedIn = /(?:^|;\s*)__Host-launchpad=[a-f0-9]{64}(?:;|$)/.test(request.headers.get("cookie") || "");
     if (url.pathname === chatPath) return routeChat(request, env.STORE);
     if (url.pathname === livePath) return routeLive(request, env.STORE);
@@ -205,6 +235,8 @@ export default {
         savePath,
         sessionPath,
         "/try/community/circles",
+        peoplePath,
+        pagesPath,
         "/try/haven/api",
         "/try/player/profile",
         "/try/store/api",
@@ -296,6 +328,23 @@ export default {
         /^\/try\/(?:(?:store|sprites|player|flight|tables|crew|signal|live|reach|haven|realms)\/(?:index\.html)?|realms\/(?:hollow|expedition)(?:\.html)?|index\.html)?$/.test(
           url.pathname,
         );
+      if (noOverride) {
+        // A few hosts omit <head>. Their charset still precedes the app module.
+        const themeScript = '<script type="module" blocking="render" src="/try/community/appearance.mjs"></script>';
+        const themeStyle = '<link rel="stylesheet" href="/try/community/appearance.css">';
+        let hasHead = false;
+        rewrite.on("head", {
+          element(el) {
+            hasHead = true;
+            el.append(themeStyle, { html: true });
+          },
+        });
+        rewrite.on("meta[charset]", {
+          element(el) {
+            el.after((hasHead ? "" : themeStyle) + themeScript, { html: true });
+          },
+        });
+      }
       if (saves) {
         let scope = "device";
         if (signedIn) {
@@ -347,7 +396,16 @@ export default {
       if (!hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {
-            if (!localOnly) el.setAttribute("data-public-activity", "");
+            if (!localOnly) {
+              el.setAttribute("data-public-activity", "");
+              el.setAttribute("data-people", "");
+            }
+          },
+        });
+      if (noOverride)
+        rewrite.on("meta[charset]", {
+          element(el) {
+            el.after('<link rel="stylesheet" href="/try/community/people.css">', { html: true });
           },
         });
       if (everyday)
@@ -363,6 +421,8 @@ export default {
           element(el) {
             el.before(
               '<nav class="graph-links" aria-label="Public graph">' +
+                '<a href="/try/pages/">Pages</a><a href="/try/community/">My profile</a>' +
+                '<a href="/try/store/?appearance=1" data-id-appearance>Appearance</a>' +
                 '<a href="/try/reach/">Aurora Reach</a><a href="/try/sprites/">Sprite Studio</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
                 '<a href="/try/player/?app=phpbb">Forums</a>' +
                 '<a href="/try/graph/">Connections</a>' +
@@ -452,7 +512,7 @@ export default {
           },
         });
       }
-      if (room !== "store" && room !== "live" && !discussionHost)
+      if (!["store", "live", "pages", "community"].includes(room) && !discussionHost)
         rewrite.on("body", {
           element(el) {
             if (localOnly) return;

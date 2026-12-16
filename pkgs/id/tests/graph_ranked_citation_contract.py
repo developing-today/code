@@ -6,6 +6,7 @@ the author's identity, or a recipient's permission to read the content.
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -92,6 +93,33 @@ class RankedCitationContract(unittest.TestCase):
                              {cid(b"Orchard note"), cid(b"Eastern observation")})
         finally:
             recipient.close()
+
+    def test_offline_recipient_recomputes_relation_and_pack(self):
+        self.ranking("migration", "east", "west")
+        selected = self.cli(*self.select)
+        self.cli(*self.select, "--expect-pin", selected["pin"], "--pack", self.pack)
+        self.cli("unpack", self.pack, "--expect-pin", selected["pin"], receiver=True)
+        received = self.pack.read_bytes()
+        self.pack.unlink()
+        self.vectors.unlink()
+        shutil.rmtree(self.sender)
+        self.assertFalse(self.sender.exists())
+
+        relation = self.cli("share", "--match", self.query, receiver=True)
+        self.assertEqual(set(relation["objects"]), {self.origin, self.first, self.east})
+        edge = relation["objects"][self.east]
+        self.assertEqual((edge["from"], edge["relation"], edge["to"]),
+                         (self.origin, "cites", self.first))
+        self.assertNotIn(self.west, relation["objects"])
+
+        reproduced = self.root / "recipient.idpack"
+        replay = self.cli("share", "--root", self.east, "--root", self.east_topic,
+                          "--expect-pin", selected["pin"], "--pack", reproduced, receiver=True)
+        preview = self.cli("share", "--root", self.east, "--root", self.east_topic, receiver=True)
+        self.assertEqual(preview, selected)
+        self.assertEqual(replay["pin"], selected["pin"])
+        self.assertEqual(reproduced.read_bytes(), received)
+        self.assertFalse(self.sender.exists())
 
     def test_changed_top_hit_refuses_export_with_old_pin(self):
         self.ranking("migration", "east", "west")

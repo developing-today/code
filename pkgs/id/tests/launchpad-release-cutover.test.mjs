@@ -67,7 +67,7 @@ function fixture(t) {
   let live = base;
   let alias = base.image;
 
-  function arrive(candidate) {
+  function arrive(candidate, { unavailable = false, malformed = false } = {}) {
     // Even a stale build can change a mutable tag before the publisher gate.
     alias = candidate.image;
     writeFileSync(output, "");
@@ -76,9 +76,15 @@ function fixture(t) {
         ...fixtureEnv, HOME: root, HISTORY: history, GITHUB_OUTPUT: output,
         GITHUB_STEP_SUMMARY: join(root, "summary"), GITHUB_EVENT_NAME: "push",
         GITHUB_REPOSITORY: "owner/repo", GITHUB_SHA: candidate.revision, LIVE: live.revision,
-        STUB_FETCH: 'globalThis.fetch = async url => { if (url !== "https://id-launchpad.developing-today.workers.dev/version") throw Error("unexpected request"); return Response.json({version:process.env.LIVE}); };',
+        LIVE_RESPONSE: unavailable ? "unavailable" : malformed ? "malformed" : "valid",
+        STUB_FETCH: 'globalThis.fetch = async url => { if (url !== "https://id-launchpad.developing-today.workers.dev/version") throw Error("unexpected request"); if (process.env.LIVE_RESPONSE === "unavailable") return new Response(null, {status:503}); return Response.json({version:process.env.LIVE_RESPONSE === "malformed" ? "not-a-sha" : process.env.LIVE}); };',
       },
     });
+    if (unavailable || malformed) {
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(readFileSync(output, "utf8"), "");
+      return "blocked";
+    }
     assert.equal(result.status, 0, result.stderr);
     const decision = readFileSync(output, "utf8").trim();
     assert.match(decision, /^publish=(true|false)$/);
@@ -128,4 +134,17 @@ test("a mixed image or catalog is not a coherent readback", t => {
   const staleCatalog = check(b, { catalog_revision: a.revision, catalog_digest: a.catalog }, 1);
   assert.equal(staleCatalog.checks.catalog_revision, false);
   assert.equal(staleCatalog.checks.catalog_digest, false);
+});
+
+test("the release gate refuses unavailable or malformed live revisions, then recovers", t => {
+  const { a, b, arrive, check } = fixture(t);
+  assert.equal(arrive(a), "publish=true");
+  for (const condition of [{ unavailable: true }, { malformed: true }]) {
+    assert.equal(arrive(b, condition), "blocked");
+    const prior = check(a);
+    assert.equal(prior.match, true);
+    assert.equal(prior.alias_matches_pinned_image, false);
+  }
+  assert.equal(arrive(b), "publish=true");
+  assert.equal(check(b).match, true);
 });

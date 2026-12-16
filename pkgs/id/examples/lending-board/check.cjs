@@ -92,9 +92,12 @@ async function run() {
     await page.getByText("Cordless drill: Different borrower").waitFor();
     assert.equal(await page.innerText(row),"Return");
     assert.doesNotMatch(await page.innerText("#desk-review"), /BORROWER-|Alice|Bob/);
-    await click("#cancel-desk");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "cancel-desk");
+    await page.keyboard.press("Enter");
     await page.getByText("Replacement canceled. Current loans were kept.").waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.id), "load-desk");
     assert.equal(await page.innerText(row),"Return");
+    assert.equal(await second.innerText(row),"Return");
     await input.setInputFiles(conflict);
     await page.getByText("Cordless drill: Different borrower").waitFor();
     page.once("dialog", dlg=>dlg.accept());

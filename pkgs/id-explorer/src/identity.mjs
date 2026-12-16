@@ -26,7 +26,7 @@ async function verifyDevice(response,challenge) {
 
 export class PublisherAccounts {
   constructor(storage,googleClientId,androidClientId) {
-    this.androidClientId = validClientId(androidClientId) ? androidClientId : null;
+    this.androidClientId = androidClientId; // Validated against the signed azp in verifyGoogle.
     this.clientId = validClientId(googleClientId) ? googleClientId : null;
     this.links = new LinkedIDs(storage);
     this.sql = (query,...params)=>storage.sql.exec(query,...params).toArray();

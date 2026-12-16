@@ -377,6 +377,46 @@ function publicEnabled() {
   return publicHost(url) && !hasOverride(url.searchParams);
 }
 
+// Storage mode and account status are independent. Opening a local graph
+// must never send its title, IDs, file contents or URL to the profile API.
+if (document.body.hasAttribute("data-people") && !hasOverride(new URL(location.href).searchParams)) {
+  const statusBar=el("div","");
+  statusBar.className="graph-account";
+  document.querySelector("header").after(statusBar);
+  let epoch=0;
+  async function account() {
+    const request=++epoch;
+    const action=el("a","App account");
+    action.href="/try/store/?account=1";
+    action.target="_blank";
+    action.rel="noopener noreferrer";
+    statusBar.replaceChildren(el("span","Checking sign-in…"),action);
+    try {
+      const res=await fetch("/try/player/profile",{cache:"no-store",referrerPolicy:"no-referrer"});
+      if (!res.ok) throw Error();
+      const {id}=await res.json();
+      if (request!==epoch) return;
+      if (id===null) {
+        action.textContent="Sign in";
+        statusBar.replaceChildren(el("span","Signed out"),action);
+      } else if (/^u-[a-f0-9]{64}$/.test(id)) {
+        const {personBadge}=await import("../community/people.mjs");
+        if (request!==epoch) return;
+        action.textContent="Account";
+        statusBar.replaceChildren(el("span","Signed in"),personBadge(id,id),action);
+      } else throw Error();
+    } catch {
+      if(request!==epoch)return;
+      const retry=el("button","Check again");
+      retry.onclick=account;
+      statusBar.replaceChildren(el("span","Sign-in unavailable"),retry,action);
+    }
+  }
+  account();
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)account();});
+  window.addEventListener("pageshow",e=>{if(e.persisted)account();});
+}
+
 if (publicEnabled()) {
   $("public").hidden = false;
   const shared = new URL(location.href).searchParams.get("pack");

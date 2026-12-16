@@ -50,6 +50,69 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         Ok(updated) => Ok(updated.grid)
     }
 
+    ## Copy a rectangular row-major viewport. The caller must request the
+    ## complete window inside the source; nothing wraps or clips at an edge.
+    ## Validate both the cell budget and source bounds before copying.
+    window : DenseGrid(a), U64, U64, U64, U64, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    window = |grid, x, y, width, height, max_cells| match count_cells(width, height, max_cells) {
+        Err(Empty) => Err(Empty)
+        Err(OverCellBudget) => Err(OverCellBudget)
+        Ok(count) => {
+            if x >= grid.columns or y >= grid.rows { Err(Outside) }
+            else if width > grid.columns - x or height > grid.rows - y { Err(Outside) }
+            else {
+                copied = List.fold_with_index(List.repeat(Bool.True, height), List.with_capacity(count), |collected, _, row|
+                    List.concat(collected, List.take_first(List.drop_first(grid.cells, (y + row) * grid.columns + x), width))
+                )
+                Ok({ columns: width, rows: height, cells: copied })
+            }
+        }
+    }
+
+    ## Paste an entire rectangle without wrapping, clipping or modifying the
+    ## source. The budget limits changed cells, not the size of the source.
+    paste : DenseGrid(a), U64, U64, U64, DenseGrid(a) -> Try(DenseGrid(a), [OverCellBudget, Outside])
+    paste = |grid, x, y, max_changed, patch| {
+        if List.len(patch.cells) > max_changed { Err(OverCellBudget) }
+        else if x >= grid.columns or y >= grid.rows { Err(Outside) }
+        else if patch.columns > grid.columns - x or patch.rows > grid.rows - y { Err(Outside) }
+        else {
+            first = y * grid.columns + x
+            through_patch = List.fold_with_index(List.repeat(Bool.True, patch.rows), List.concat(List.with_capacity(List.len(grid.cells)), List.take_first(grid.cells, first)), |collected, _, row| {
+                at = first + row * grid.columns
+                patch_row = List.take_first(List.drop_first(patch.cells, row * patch.columns), patch.columns)
+                with_patch = List.concat(collected, patch_row)
+                if row + 1 == patch.rows { with_patch }
+                else {
+                    gap = List.take_first(List.drop_first(grid.cells, at + patch.columns), grid.columns - patch.columns)
+                    List.concat(with_patch, gap)
+                }
+            })
+            end = first + (patch.rows - 1) * grid.columns + patch.columns
+            Ok({ ..grid, cells: List.concat(through_patch, List.drop_first(grid.cells, end)) })
+        }
+    }
+
+    ## Fill an in-bounds rectangle with one value. As with paste, the
+    ## write budget counts changed cells, not the rest of the grid.
+    fill_rectangle : DenseGrid(a), U64, U64, U64, U64, U64, a -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    fill_rectangle = |grid, x, y, width, height, max_changed, value| match count_cells(width, height, max_changed) {
+        Err(Empty) => Err(Empty)
+        Err(OverCellBudget) => Err(OverCellBudget)
+        Ok(count) => {
+            if x >= grid.columns or y >= grid.rows { Err(Outside) }
+            else if width > grid.columns - x or height > grid.rows - y { Err(Outside) }
+            else {
+                patch = { columns: width, rows: height, cells: List.repeat(value, count) }
+                match paste(grid, x, y, max_changed, patch) {
+                    Err(OverCellBudget) => Err(OverCellBudget)
+                    Err(Outside) => Err(Outside)
+                    Ok(changed) => Ok(changed)
+                }
+            }
+        }
+    }
+
     count_cells : U64, U64, U64 -> Try(U64, [Empty, OverCellBudget])
     count_cells = |columns, rows, max_cells| {
         limit = if max_cells < 65536 { max_cells } else { 65536 }
@@ -64,4 +127,71 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         else if y > (18446744073709551615 - x) / grid.columns { Err(Outside) }
         else { Ok(y * grid.columns + x) }
     }
+}
+
+window_fixture : DenseGrid(U64)
+window_fixture = DenseGrid.from_cells(4, 3, 12, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) ?? crash "exact fixture"
+
+expect match DenseGrid.window(window_fixture, 1, 1, 2, 2, 4) {
+    Err(_) => Bool.False
+    Ok(viewport) => DenseGrid.dimensions(viewport) == { columns: 2, rows: 2 }
+        and DenseGrid.values(viewport) == [5, 6, 9, 10]
+        and DenseGrid.get(window_fixture, 3, 2) == Ok(11)
+        and List.len(DenseGrid.values(window_fixture)) == 12
+}
+
+expect match DenseGrid.window(window_fixture, 3, 2, 1, 1, 1) {
+    Err(_) => Bool.False
+    Ok(edge) => DenseGrid.values(edge) == [11]
+}
+
+expect match (
+    DenseGrid.window(window_fixture, 18446744073709551615, 0, 1, 1, 1),
+    DenseGrid.window(window_fixture, 1, 1, 2, 2, 3),
+    DenseGrid.window(window_fixture, 0, 0, 0, 2, 10),
+    DenseGrid.window(window_fixture, 3, 1, 2, 1, 2),
+) {
+    (Err(Outside), Err(OverCellBudget), Err(Empty), Err(Outside)) => Bool.True
+    _ => Bool.False
+}
+
+paste_fixture : DenseGrid(U64)
+paste_fixture = DenseGrid.from_cells(2, 2, 4, [50, 60, 90, 100]) ?? crash "exact patch"
+
+expect match DenseGrid.paste(window_fixture, 1, 1, 4, paste_fixture) {
+    Err(_) => Bool.False
+    Ok(changed) => DenseGrid.values(changed) == [0, 1, 2, 3, 4, 50, 60, 7, 8, 90, 100, 11]
+        and DenseGrid.dimensions(changed) == { columns: 4, rows: 3 }
+        and DenseGrid.values(window_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+}
+
+expect match (
+    DenseGrid.paste(window_fixture, 1, 1, 3, paste_fixture),
+    DenseGrid.paste(window_fixture, 3, 1, 4, paste_fixture),
+    DenseGrid.paste(window_fixture, 0, 2, 4, paste_fixture),
+    DenseGrid.paste(window_fixture, 0, 18446744073709551615, 4, paste_fixture),
+) {
+    (Err(OverCellBudget), Err(Outside), Err(Outside), Err(Outside)) => Bool.True
+    _ => Bool.False
+}
+
+expect match DenseGrid.paste(window_fixture, 0, 0, 12, window_fixture) {
+    Err(_) => Bool.False
+    Ok(changed) => DenseGrid.values(changed) == DenseGrid.values(window_fixture)
+}
+
+expect match DenseGrid.fill_rectangle(window_fixture, 2, 1, 2, 2, 4, 77) {
+    Err(_) => Bool.False
+    Ok(changed) => DenseGrid.values(changed) == [0, 1, 2, 3, 4, 5, 77, 77, 8, 9, 77, 77]
+        and DenseGrid.dimensions(changed) == { columns: 4, rows: 3 }
+        and DenseGrid.values(window_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+}
+
+expect match (
+    DenseGrid.fill_rectangle(window_fixture, 2, 1, 2, 2, 3, 77),
+    DenseGrid.fill_rectangle(window_fixture, 2, 1, 0, 2, 4, 77),
+    DenseGrid.fill_rectangle(window_fixture, 3, 1, 2, 2, 4, 77),
+) {
+    (Err(OverCellBudget), Err(Empty), Err(Outside)) => Bool.True
+    _ => Bool.False
 }

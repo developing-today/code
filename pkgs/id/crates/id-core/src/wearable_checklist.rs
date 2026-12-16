@@ -100,11 +100,25 @@ pub fn check_wearable_tap_on_phone<T: ?Sized>(
     authorize_now(target).then_some(target)
 }
 
+/// Handle one complete companion payload using the current phone state.
+/// This does not cache an authorization result or open the target.
+#[must_use]
+pub fn check_wearable_payload_on_phone<'a, T: ?Sized>(
+    payload: &[u8],
+    current: Option<(WearablePin, &'a T)>,
+    context: WearableContext,
+    authorize_now: impl FnOnce(&T) -> bool,
+) -> Option<&'a T> {
+    let tap = decode_wearable_tap_v1(payload)?;
+    check_wearable_tap_on_phone(tap, current, context, authorize_now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         WEARABLE_TAP_V1_BYTES, WearableContext, WearableFace, WearablePin, WearableTap,
-        check_wearable_tap_on_phone, decode_wearable_tap_v1, encode_wearable_tap_v1, wearable_checklist,
+        check_wearable_payload_on_phone, check_wearable_tap_on_phone, decode_wearable_tap_v1,
+        encode_wearable_tap_v1, wearable_checklist,
     };
 
     const PIN: WearablePin = WearablePin {
@@ -202,6 +216,100 @@ mod tests {
                 (WearableFace::Unavailable, WearableTap::None),
             );
         }
+    }
+
+    #[test]
+    fn test_phone_payload_rechecks_after_a_grant_changes() {
+        let bytes = encode_wearable_tap_v1(wearable_checklist(Some(PIN), LIVE).1).unwrap();
+        let current = Some((PIN, "synthetic checklist target"));
+
+        for malformed in [&bytes[..bytes.len() - 1], &[2; WEARABLE_TAP_V1_BYTES][..]] {
+            assert_eq!(
+                check_wearable_payload_on_phone(malformed, current, LIVE, |_| {
+                    panic!("malformed messages must not reach the reader check")
+                }),
+                None,
+            );
+        }
+        let grant = std::cell::Cell::new(true);
+        let checks = std::cell::Cell::new(0);
+        let authorize = |_: &str| {
+            checks.set(checks.get() + 1);
+            grant.get()
+        };
+        assert_eq!(
+            check_wearable_payload_on_phone(&bytes, current, LIVE, authorize),
+            Some("synthetic checklist target"),
+        );
+        grant.set(false);
+        assert_eq!(
+            check_wearable_payload_on_phone(&bytes, current, LIVE, authorize),
+            None,
+        );
+        assert_eq!(checks.get(), 2);
+        let replacement = Some((WearablePin { lookup_key: [4; 16], ..PIN }, "different pin"));
+        assert_eq!(
+            check_wearable_payload_on_phone(&bytes, replacement, LIVE, authorize),
+            None,
+        );
+        assert_eq!(checks.get(), 2);
+    }
+
+    #[test]
+    fn test_watch_request_checks_fresh_authority_after_reconnect() {
+        let payload = encode_wearable_tap_v1(wearable_checklist(Some(PIN), LIVE).1).unwrap();
+        let target = "synthetic checklist entry";
+        let current = Some((PIN, target));
+        let held_contexts = [
+            WearableContext {
+                can_contact_phone: false,
+                ..LIVE
+            },
+            WearableContext {
+                ambient_or_locked: true,
+                ..LIVE
+            },
+            WearableContext {
+                current_pairing_and_reader: false,
+                ..LIVE
+            },
+        ];
+        for context in held_contexts {
+            assert_eq!(
+                check_wearable_payload_on_phone(&payload, current, context, |_| {
+                    panic!("an unavailable or expired request must not reach the reader")
+                }),
+                None
+            );
+        }
+
+        let mut checks = 0;
+        assert_eq!(
+            check_wearable_payload_on_phone(&payload, current, LIVE, |selected| {
+                checks += 1;
+                assert_eq!(selected, target);
+                false
+            }),
+            None
+        );
+        assert_eq!(
+            check_wearable_payload_on_phone(&payload, current, LIVE, |selected| {
+                checks += 1;
+                selected == target
+            }),
+            Some(target)
+        );
+        assert_eq!(checks, 2);
+        let expired = WearableContext {
+            now_unix_s: PIN.expires_at_unix_s,
+            ..LIVE
+        };
+        assert_eq!(
+            check_wearable_payload_on_phone(&payload, current, expired, |_| {
+                panic!("the request expires even after a successful check")
+            }),
+            None
+        );
     }
 
     #[test]

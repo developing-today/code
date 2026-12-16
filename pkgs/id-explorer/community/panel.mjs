@@ -11,6 +11,11 @@ export { conversationURL };
 import { addLinks, attachments, enrich, filters as makeFilters, linkTools, preview, targetInfo } from "./linked.mjs";
 import { hasOverride } from "./target.mjs";
 
+// Standalone discussion embeds may ship only the community modules.
+// Only the hosted Launchpad opts into the shared player profile layer.
+const people = typeof document !== "undefined" && document.body?.hasAttribute("data-people") &&
+  !hasOverride(new URL(location.href).searchParams) ? await import("./people.mjs").catch(()=>null) : null;
+
 const api = "/try/graph/api";
 const validRoom = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const rooms = new Map([["irc","chat"],["chat","chat"],["phpbb","forum"],["forums","forum"]]);
@@ -143,6 +148,7 @@ function mount(room,embed) {
     return pageConnected() || (android && window === window.top &&
       url.pathname === "/try/player/" && primaryRoom(url));
   });
+  const peopleEnabled = () => !!people && document.body.hasAttribute("data-people") && guard();
   const request = (room,filters,post) => roomRequest(guard,signal,room,filters,post);
   let reachable = false;
   if (primary) {
@@ -335,7 +341,7 @@ function mount(room,embed) {
   (room==="connections" ? tools : filter.box).after(saved);
   if (!embed) {
     tools.before(linkTools(params.get("app") || document.body.dataset.graphRoom || "everyday",forum));
-    root.append(groupPanel());
+    root.append(groupPanel(peopleEnabled,people));
   }
   if (chat) {
     // Keep the room and the input adjacent. Graph tools and subscriptions
@@ -360,6 +366,10 @@ function mount(room,embed) {
     tools.hidden=true;
   }
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
+  const byline = id => /^u-[0-9a-f]{64}$/.test(id) && peopleEnabled() ? people.personBadge(id,viewer) : null;
+  const nameHint = element("span"," Tap a name to inspect the ID or set a private nickname.");
+  guidance.append(nameHint);
+  nameHint.hidden = true;
 
   function removeQuote() {
     const plain = openDrafts(null);
@@ -388,12 +398,12 @@ function mount(room,embed) {
       if (quote) {
         if (!source.room) throw new Error("Only published posts can be quoted.");
         quotation.replaceChildren(element("strong","Quoting a public post"),
-          preview(source,conversationURL,contentURL),button("Remove quote",removeQuote));
+          preview(source,conversationURL,contentURL,byline),button("Remove quote",removeQuote));
       } else {
         const obj = source.object;
         const detail = obj.label || obj.relation || obj.key;
         subject.append(element("p",detail ? obj.kind+" · "+detail : obj.kind));
-        if (source.room) subject.append(preview(source,conversationURL,contentURL));
+        if (source.room) subject.append(preview(source,conversationURL,contentURL,byline));
         else if (obj.kind === "file") subject.append(element("a","Download public file",{href:contentURL(source),download:""}));
         else subject.append(element("code",JSON.stringify(obj)));
       }
@@ -514,7 +524,8 @@ function mount(room,embed) {
     input.rows=chat ? 1 : forum && !item ? 3 : 2;
     input.placeholder = item ? "Write a public reply…" : forum ? "Start a public discussion…" : "Write a public message…";
     send.textContent = item ? "Reply publicly" : forum ? "Post public topic" : chat ? "Send" : "Post publicly";
-    reply.textContent = item ? "Replying to " + short(item.actor) + " · " + item.id.slice(-9) : "";
+    reply.replaceChildren();
+    if (item) reply.append("Replying to ", byline(item.actor) ?? short(item.actor), " · " + item.id.slice(-9));
     if (item && focus) input.focus();
   }
 
@@ -563,8 +574,38 @@ function mount(room,embed) {
   // An incremental read may change the viewer without returning any rows.
   // Retain expanded messages and scroll position when updating existing cards.
   const syncViewer = new WeakMap();
+  const messagesForRow = new WeakMap();
+  const replyLinkForRow = new WeakMap();
+  const parentFallback = "Go to original message";
+
+  function refreshReplyLinks() {
+    const loaded = new Map(Array.from(list.children, row => [row.id, messagesForRow.get(row)]));
+    for (const row of list.children) {
+      const link = replyLinkForRow.get(row);
+      if (!link) continue;
+      const source = loaded.get(messagesForRow.get(row).replyTo);
+      const label = source ? parentFallback + " by " + (source.actor === viewer ? "you" : short(source.actor)) : parentFallback;
+      const start = typeof source?.text === "string" ? source.text.slice(0, 240) : "";
+      const excerpt = Array.from(start.replace(/[\s\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").trim());
+      const preview = excerpt.slice(0, 48).join("") + (excerpt.length > 48 ? "…" : "");
+      const visible = preview ? label + ": " + preview : label;
+      if (link.textContent !== visible) {
+        if (preview) link.replaceChildren(label + ": ", element("bdi", preview, {dir:"auto"}));
+        else link.textContent = label;
+      }
+    }
+  }
+  function refreshViewer() {
+    for (const row of list.children) syncViewer.get(row)();
+    // Quoted posts can survive an account change, too. Release any
+    // previous viewer's nickname before the next profile read.
+    for (const badge of panel.querySelectorAll(".source .id-person")) {
+      badge.replaceWith(byline(badge.title) ?? short(badge.title));
+    }
+  }
   function card(item) {
     const row = element("li",null,{id:item.id,"data-seq":item.seq});
+    messagesForRow.set(row, item);
     const stamp = element("div", null, {class:"stamp"});
     const date = new Date(item.created);
     const author = element("strong", null, {title:item.actor});
@@ -572,7 +613,7 @@ function mount(room,embed) {
       element("time", chat ? date.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"}) : date.toLocaleString(), {datetime:date.toISOString(),title:date.toLocaleString()}),
       element("small", item.id.slice(-9), {title:item.id}));
     if (item.replyTo) {
-      const parent = button("↳ " + item.replyTo.slice(-9), () => {
+      const parent = button(parentFallback, () => {
         const target = root.getElementById(item.replyTo);
         if (target) {
           target.tabIndex = -1;
@@ -580,11 +621,12 @@ function mount(room,embed) {
           target.scrollIntoView({block:"nearest"});
         } else changeView(item.replyTo);
       });
-      parent.title = "Go to original message";
+      parent.title = parentFallback;
+      replyLinkForRow.set(row, parent);
       stamp.append(parent);
     }
     row.append(stamp);
-    enrich(row,item,conversationURL,contentURL,viewerOptions);
+    enrich(row,item,conversationURL,contentURL,viewerOptions,byline);
     // Resolve citations from real publication records on demand. A pack
     // containing a self-declared quote edge cannot manufacture a backlink.
     if (item.hasForumQuotes) {
@@ -598,7 +640,7 @@ function mount(room,embed) {
         note.textContent = "Loading quotes…";
         try {
           const page = await request(room,{room:"forum",quoting:item.id,limit:5,...(before ? {before} : {})});
-          for (const source of page.items) note.before(preview(source,conversationURL,contentURL));
+          for (const source of page.items) note.before(preview(source,conversationURL,contentURL,byline));
           cursor = page.next;
           loaded = true;
           more.hidden = !cursor;
@@ -651,9 +693,16 @@ function mount(room,embed) {
       more.append(element("summary","More"),bar,related,objects);
       actions.append(more);
     } else row.append(related,objects);
+    let person;
     const identify = () => {
       row.classList.toggle("mine",item.actor===viewer);
       author.textContent = item.actor === viewer ? "You" : short(item.actor);
+      // Keep the original attribution node across empty polls. For others
+      // the button already announces the stable ID, so show it only once.
+      person?.remove();
+      person = byline(item.actor);
+      author.hidden = !!person && item.actor !== viewer;
+      if (person) author.after(person);
       if (respond) respond.hidden = !viewer;
     };
     identify();
@@ -783,7 +832,11 @@ function mount(room,embed) {
         const saved=active && page.items.find(item=>item.id===active);
         setReply(saved || page.parent || null,false,true);
       }
-      if (changed) for (const row of list.children) syncViewer.get(row)();
+      if (changed) refreshViewer();
+      nameHint.hidden = !viewer || !peopleEnabled();
+      // An alias can change without a new message. Revalidate active
+      // labels without replacing posts, expanding drafts or moving focus.
+      if ((changed || incremental) && peopleEnabled()) people.refreshPeople();
       const notice = discarded ? "Account changed. Unsent drafts were cleared." : "";
       login.hidden = !!viewer;
       composer.hidden = !viewer || room === "connections";
@@ -846,13 +899,15 @@ function mount(room,embed) {
       if (error.accountChanged) {
         forgetAccount();
         viewer=null;
+        nameHint.hidden=true;
         login.hidden=false;
         composer.hidden=true;
-        for (const row of list.children) syncViewer.get(row)();
+        refreshViewer();
       } else if (pending) describeDraft("Delivery unconfirmed. Send again to retry.");
       status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") +
         (publish && !posted ? error.message : readFailure(error));
     } finally {
+      refreshReplyLinks();
       if (!automatic) {
         lock(false);
         if (refocus && !composer.hidden) input.focus({preventScroll:true});
@@ -880,6 +935,7 @@ function mount(room,embed) {
   let signingIn = false;
   login.onclick = () => { signingIn = true; };
   function resume() {
+    if (!document.hidden && panel.open && peopleEnabled()) people.refreshPeople();
     if (signingIn && !document.hidden && panel.open && !busy) {
       signingIn = false;
       load();

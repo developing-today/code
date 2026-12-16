@@ -9,7 +9,7 @@ Use Android SDK 35, JDK 17 and Gradle 8.11.1 in this directory. Building just
 Launchpad requires no Rust toolchain, emulator or Android NDK.
 
 ```sh
-gradle :launchpad:testDebugUnitTest :launchpad:assembleRelease
+gradle :launchpad:testDebugUnitTest :launchpad:assembleRelease :launchpad:assembleDebug
 ```
 
 For the full offline edition, run `bash build-starter.sh` inside the
@@ -34,45 +34,68 @@ and publisher releases. Its last public snapshot remains available offline.
   opens the bundled player without a connection. Its saves stay in that
   player. Public room links always use Live. Publisher downloads and
   external links may use the browser.
-- **ID** opens your Launchpad account. To use Google or a passkey, start
-  sign-in, remember the six digits, and tap **Continue in browser**.
-  Verify your publisher ID and enter the code only in the tab you opened
-  from the app. Return to Launchpad. Approvals last three minutes and
-  create an independent signed-in app session. No credentials travel in
-  the link. Signing out of one session leaves the other signed in.
-- **Graph**, **Store**, **Forum** and **Chat** share hosted sessions.
-  Public directory and graph requests remain anonymous. **Browser** in
-  the live toolbar is optional. Online and installed saves stay separate.
+- **Sign in with Google** opens Android’s account picker. **Sign in** also
+  offers your device ID and Google or passkey approval in a browser tab.
+  For browser approval, enter the six digits shown in the app within three
+  minutes and return to Launchpad. **Account** manages linked IDs.
+- **Graph**, **Store**, **Forums** and **Chat** share the app session.
+  **Account** shows the last eight digits of the ID confirmed by Launchpad.
+  **Check ID** means the session could not be verified. Public directory
+  and graph requests remain anonymous. The graph’s local collection is
+  separate from the app account.
+- **More → Open in browser** uses a separate browser sign-in. In Offline,
+  **App ID** opens account options and **More → Open live in Launchpad**
+  opens the same app online. Offline saves remain on this device.
+- Tap **Full** to hide the toolbar and system bars. Android Back exits
+  full screen before it navigates. **More → View settings** controls
+  text size, starting players in full screen and keeping the display
+  awake in full screen. These preferences are local to this device.
 
 Choose **Offline** on Notebook to work without a browser. Use **Open
 .ipynb** or **Export source** to exchange files through the system picker.
-The **Browser** button opens the corresponding online app. It leaves the
-local editor on the device. Back returns to the previous local app and
+**More → Open in browser** opens the corresponding online app and
+leaves the local editor here. Back returns to the previous local app and
 prompts before leaving an unsaved notebook.
 
 ### Release and preview installs
 
-The distribution package is `org.developingtoday.id.launchpad.app`.
-Fleet produces `launchpad/build/outputs/apk/release/launchpad-release-unsigned.apk`.
-Sign this file on the signing host using Android SDK `apksigner` and the
-existing Launchpad release key. Check the certificate SHA-256 fingerprint
-with `apksigner verify --verbose --print-certs ID-Launchpad.apk` before
-distribution. An update needs the same signing key and package with an
-increased version code. Keep the key and password out of runner caches,
-source control and build artifacts.
+| Build | Installed application ID |
+| --- | --- |
+| Release | `today.developing.id.launchpad` |
+| Debug | `today.developing.id.launchpad.debug` |
+| Debug with `-PlaunchpadDebugSlot=notebook` | `today.developing.id.launchpad.debug.slot.notebook` |
 
-Older debug previews use different keys and package IDs. **Keep the old
-installation and its app data** until you have linked its device ID or
-exported your files, then verified your saves in the new installation.
-Signing into the browser alone does not transfer a local WebView key.
-Offline saves remain with the player that created them.
+Slots take 1–16 lowercase ASCII letters or digits starting with a letter.
+All variants display **ID Launchpad**. This is a fresh installation. There
+is no migration from previous packages. Android isolates storage by package.
 
-Developers can isolate a test installation with
-`-PlaunchpadDebugSlot=notebook :launchpad:assembleDebug`. The debug package
-then ends in `.slot.notebook`. Choose 1–16 lowercase letters or digits
-starting with a letter. All variants display **ID Launchpad**. Inspect
-the package ID to tell test builds apart. See the
-[release identity and save location design](../../../doc/2026-12-13T07-32-29Z_design_launchpad_android_identity/2026-12-13T07-32-29Z_design_launchpad_android_identity.md).
+Normal assemble tasks invoke `launchpad/sign-apk.sh` and publish the
+verified APKs in `launchpad/build/outputs/signed/`. Use a Linux signing
+host with Fleet vault access, the JDK, Android build tools and GNU coreutils.
+The signer requires the four `android-signing.*` entries, alias
+`openchamber` and certificate SHA-1
+`AF:F4:03:EB:E3:1A:9F:69:55:FB:AE:EE:85:11:E2:92:19:23:D8:FB`.
+Missing credentials stop signing. The Android debug keystore is disabled.
+
+For remote compilation, pass `-PlaunchpadUnsignedInputs=true` on Fleet.
+Only transport the unsigned inputs back to the signing host. Set
+`ANDROID_BUILD_TOOLS` to its SDK build-tools directory and use a fresh
+output filename. Each call checks the compiled application ID, debug flag,
+alignment and single signer. For example, run the following commands from
+the Android directory with the downloaded files.
+
+```sh
+bash launchpad/sign-apk.sh release launchpad-release-unsigned.apk ID-Launchpad.apk
+bash launchpad/sign-apk.sh debug launchpad-debug-unsigned.apk ID-Launchpad-debug.apk
+bash launchpad/sign-apk.sh debug.slot.notebook notebook-unsigned.apk ID-Launchpad-notebook.apk
+```
+
+Google Credential Manager requests the pinned Web audience. Register
+release and debug separately with the shared certificate in Google Cloud.
+When Google issues a different authorized presenter (`azp`), the Worker
+accepts up to two exact IDs supplied only through the comma-separated
+`ID_LAUNCHPAD_GOOGLE_ANDROID_CLIENT_ID` deployment variable. A new slot
+is a separate registration and can use the browser approval flow.
 
 To check a build, start Asteroids with **Offline**, steer, thrust and fire.
 Rotate the display. Reconnect, refresh the catalog and open a shared room.

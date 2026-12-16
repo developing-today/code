@@ -6,7 +6,7 @@ const keys = new Set([
   "id.reach.v1", "id.reach.sprint.v1", "aurora.lastRescue.v1", "aurora.wake.v1",
   "id.live.personal.v1.driftline", "id-midway/players/v1",
   "id.loomdeep.lantern.LT1", "id.loomdeep.lantern.livery", "id.loomdeep.hollow.selected",
-  "id.skins.v1.pacifism/pilot", "id.sprite-studio.packs.v1",
+  "id.skins.v1.pacifism/pilot", "id.pacifism.settings.v1", "id.sprite-studio.packs.v1",
 ]);
 
 // Require an explicit decision for new calculators. Tests compare these

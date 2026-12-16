@@ -28,10 +28,13 @@ name: id-explorer deploy
 
 on:
   workflow_dispatch:
+  release:
+    types: [published]
   push:
     branches: [main]
     paths:
       - "pkgs/id-explorer/**"
+      - "pkgs/id/android/launchpad/release.properties"
       - "pkgs/id/apps/**"
       - "pkgs/id/packages/id-sprites/**"
       - "pkgs/id/packages/id-portions/**"
@@ -55,7 +58,36 @@ env:
   IMAGE_TAG: v1
 
 jobs:
+  candidate:
+    # Ignore other products, previews and the release our signing host publishes itself.
+    if: >-
+      github.event_name != 'release' ||
+      (startsWith(github.event.release.tag_name, 'id-launchpad-v') &&
+       !github.event.release.prerelease && !contains(github.event.release.assets.*.name, 'latest.json'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.plan.outputs.android }}
+    steps:
+      - name: Require a merged revision for a tagged release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main?per_page=1" --jq .status)
+          [[ "$status" == ahead || "$status" == identical ]]
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select the stable Android version
+        id: plan
+        run: bash pkgs/id/android/launchpad/release-plan.sh
+
   image:
+    needs: candidate
     name: "image: build and push the id-explorer container image"
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -118,6 +150,7 @@ jobs:
           docker push "$image"
 
   apps:
+    needs: candidate
     name: "apps: build and check browser assets"
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -144,6 +177,8 @@ jobs:
           for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
           node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
           nix-shell starter-tools.nix --run 'bash build-starter.sh'
+          npm install --no-save --no-audit --no-fund playwright-core@1.63.0
+          ID_CANDIDATE_SHA="$(git rev-parse HEAD)" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/unit-price-browser.mjs'
           LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
           for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
             vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
@@ -237,7 +272,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             echo "Manual release of $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           else
-            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ ( "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == release ) && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
             live="$(node --input-type=module -e '
               import { readLaunchpadVersion } from "./release-census.mjs";
               console.log(await readLaunchpadVersion());
@@ -344,3 +379,37 @@ jobs:
       - name: Release the Worker
         working-directory: pkgs/id-explorer
         run: node deploy.mjs --json
+
+  android:
+    name: "android: test and package the same offline apps for the Fleet signer"
+    needs: [candidate, apps, publish]
+    if: needs.candidate.outputs.android == 'true' && needs.publish.outputs.released == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: id-browser-apps
+          path: pkgs/id-explorer/built
+
+      - name: Verify release files and build the unsigned signing input
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
+          (cd pkgs/id-explorer && python3 catalog.py --write)
+          bash pkgs/id/android/launchpad/build-release.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: id-launchpad-android-input
+          path: pkgs/id/android/launchpad/build/release-input/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Record the handoff
+        run: |
+          echo 'The Fleet signing host will verify this successful run and publish the [signed Launchpad release](https://github.com/developing-today/code/releases/tag/id-launchpad-android). This workflow artifact is unsigned.' >> "$GITHUB_STEP_SUMMARY"
