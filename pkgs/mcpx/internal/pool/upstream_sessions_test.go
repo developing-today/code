@@ -432,6 +432,7 @@ type reinitUpstream struct {
 	issued        int
 	version       string
 	subscriptions []struct{ session, uri string }
+	rejectSubs    map[string]bool
 }
 
 func newReinitUpstream(t *testing.T) *reinitUpstream {
@@ -487,6 +488,10 @@ func (u *reinitUpstream) serve(w http.ResponseWriter, r *http.Request) {
 			rpcError(w, req.ID, -32601, "method not found")
 		case req.Method == "resources/subscribe":
 			u.subscriptions = append(u.subscriptions, struct{ session, uri string }{sid, req.Params.URI})
+			if u.rejectSubs[sid] {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
 			rpcReply(w, req.ID, map[string]any{})
 		case !u.live[sid]:
 			w.WriteHeader(http.StatusNotFound)
@@ -535,6 +540,40 @@ func TestWatchResubscribesAfterLegacySessionRecovery(t *testing.T) {
 				t.Errorf("session %s did not receive resources/subscribe for %s; all calls: %v", session, uri, up.subscriptions)
 			}
 		}
+	}
+}
+
+func TestRecoverySubscription404DoesNotReinitializeRecursively(t *testing.T) {
+	up := newReinitUpstream(t)
+	p := sessionPool(t, httpServerCfg(up.URL), nil)
+
+	first, err := p.Watch(context.Background(), config.ResolvedScope{Key: "k"}, "resource://first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first()
+	second, err := p.Watch(context.Background(), config.ResolvedScope{Key: "k"}, "resource://second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second()
+
+	up.mu.Lock()
+	up.rejectSubs = map[string]bool{"sess-2": true}
+	up.mu.Unlock()
+	up.expireAll("2025-06-18")
+	pingThrough(t, p, "k")
+
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if up.issued != 2 {
+		t.Fatalf("recovery initialized %d sessions, want only the replacement session", up.issued)
+	}
+	if len(up.subscriptions) < 2 {
+		t.Fatalf("subscription attempts = %v, want failed attempts for both URIs on sess-2", up.subscriptions)
+	}
+	if got := up.subscriptions[len(up.subscriptions)-2:]; got[0].session != "sess-2" || got[1].session != "sess-2" {
+		t.Fatalf("replacement subscription attempts = %v, want one failed attempt for each URI on sess-2", got)
 	}
 }
 
