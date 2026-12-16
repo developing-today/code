@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -57,7 +63,13 @@ fn tenant_authorization_fires_before_domain_policy_check() {
         dir_alice(),
         ScopeBindingAuthorizer,
     );
-    let env = signed_env(OTHER_DOMAIN, "alice", &key(11), TENANT_A, b"stage4".to_vec());
+    let env = signed_env(
+        OTHER_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        b"stage4".to_vec(),
+    );
 
     let err = gate.admit(&env, &ctx("alice", TENANT_B)).unwrap_err();
     assert!(matches!(err, AdmissionRejection::Unauthorized { .. }));

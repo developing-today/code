@@ -251,23 +251,29 @@ mod tests {
         }
         let trace = plan.trace();
         assert_eq!(trace.len(), 16);
-        let routes: Vec<_> = trace.chunks_exact(2).map(|both| {
-            assert_eq!(both[0].arrival, both[1].arrival);
-            assert_eq!(both[0].direction, A_TO_B);
-            assert_eq!(both[1].direction, B_TO_A);
-            (both[0].arrival, both[0].outcome, both[1].outcome)
-        }).collect();
+        let routes: Vec<_> = trace
+            .chunks_exact(2)
+            .map(|both| {
+                assert_eq!(both[0].arrival, both[1].arrival);
+                assert_eq!(both[0].direction, A_TO_B);
+                assert_eq!(both[1].direction, B_TO_A);
+                (both[0].arrival, both[0].outcome, both[1].outcome)
+            })
+            .collect();
         use Outcome::{Delivered, Partitioned};
-        assert_eq!(routes, [
-            (3, Delivered, Delivered),
-            (4, Partitioned, Delivered),
-            (5, Partitioned, Delivered),
-            (6, Partitioned, Delivered),
-            (7, Partitioned, Delivered),
-            (8, Partitioned, Partitioned),
-            (9, Partitioned, Delivered),
-            (10, Delivered, Delivered),
-        ]);
+        assert_eq!(
+            routes,
+            [
+                (3, Delivered, Delivered),
+                (4, Partitioned, Delivered),
+                (5, Partitioned, Delivered),
+                (6, Partitioned, Delivered),
+                (7, Partitioned, Delivered),
+                (8, Partitioned, Partitioned),
+                (9, Partitioned, Delivered),
+                (10, Delivered, Delivered),
+            ]
+        );
     }
 
     #[test]

@@ -3058,7 +3058,10 @@ mod tests {
             log.device_add(author, group, device, Role::Read).unwrap();
             let fired = evaluate_group_warnings(&mut watcher, &path, 1_003 + cycle);
             if cycle < 3 {
-                assert!(fired.is_empty(), "discarded history counted after restore: {fired:?}");
+                assert!(
+                    fired.is_empty(),
+                    "discarded history counted after restore: {fired:?}"
+                );
             } else {
                 assert_eq!(fired, vec![(group, Warning::Churn { readds: 4 })]);
             }

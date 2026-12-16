@@ -230,25 +230,41 @@ fn offline_reconnect_requires_a_new_grant_and_matching_readback() {
     };
 
     let initial = inspect(SelectedStatus::Granted, &old, &old);
-    assert_eq!(plan(&request, &initial, false).unwrap().items[0].status, Status::Ready);
+    assert_eq!(
+        plan(&request, &initial, false).unwrap().items[0].status,
+        Status::Ready
+    );
     let disconnected = plan(&request, &initial, true).unwrap();
     assert_eq!(disconnected.items[0].status, Status::OfflineUnverified);
-    assert_eq!((disconnected.ready_objects, disconnected.ready_bytes), (0, 0));
+    assert_eq!(
+        (disconnected.ready_objects, disconnected.ready_bytes),
+        (0, 0)
+    );
 
     let denied_records = BTreeMap::new();
     let denied = inspect(SelectedStatus::Denied, &denied_records, &old);
     let denied_plan = plan(&request, &denied, false).unwrap();
     assert_eq!(denied_plan.items[0].status, Status::Denied);
     assert_eq!((denied_plan.ready_objects, denied_plan.ready_bytes), (0, 0));
-    assert!(!serde_json::to_string(&denied_plan).unwrap().contains("old fixture"));
+    assert!(
+        !serde_json::to_string(&denied_plan)
+            .unwrap()
+            .contains("old fixture")
+    );
 
     let stale = inspect(SelectedStatus::Granted, &new, &old);
-    assert_eq!(plan(&request, &stale, false).unwrap().items[0].status, Status::Missing);
+    assert_eq!(
+        plan(&request, &stale, false).unwrap().items[0].status,
+        Status::Missing
+    );
     let refreshed = inspect(SelectedStatus::Granted, &new, &new);
     let restored = plan(&request, &refreshed, false).unwrap();
     assert_eq!(restored.items[0].status, Status::Ready);
     assert_eq!(restored.ready_objects, 1);
-    assert_eq!(restored.ready_bytes, serde_json::to_vec(&new[&id]).unwrap().len());
+    assert_eq!(
+        restored.ready_bytes,
+        serde_json::to_vec(&new[&id]).unwrap().len()
+    );
 }
 
 #[test]
@@ -284,8 +300,17 @@ fn absent_and_overbudget_records_do_not_consume_later_slots() {
         observations_from_selected_response(&request, &selection, &saved, &saved).unwrap();
     let ready = plan(&request, &observations, false).unwrap();
     assert_eq!(
-        ready.items.iter().map(|item| item.status.clone()).collect::<Vec<_>>(),
-        [Status::Missing, Status::OverBudget, Status::Ready, Status::OverBudget]
+        ready
+            .items
+            .iter()
+            .map(|item| item.status.clone())
+            .collect::<Vec<_>>(),
+        [
+            Status::Missing,
+            Status::OverBudget,
+            Status::Ready,
+            Status::OverBudget
+        ]
     );
     assert_eq!((ready.ready_objects, ready.ready_bytes), (1, 4));
 }

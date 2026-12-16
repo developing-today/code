@@ -754,7 +754,9 @@ long-label = عنوان عربي طويل { $value }
             .unwrap();
         let args = MessageArguments::new();
         let requested = "ZH-HANT-tw";
-        let displayed = catalog.resolve(requested, Some(&overlay), "empty-state", &args).unwrap();
+        let displayed = catalog
+            .resolve(requested, Some(&overlay), "empty-state", &args)
+            .unwrap();
         assert_eq!(displayed.requested_locale, requested);
         assert_eq!(displayed.resolved_locale, "zh-Hant-TW");
         assert_eq!(displayed.status, ResolutionStatus::CommunityOverlay);
@@ -765,7 +767,9 @@ long-label = عنوان عربي طويل { $value }
         ));
 
         for different in ["zh-Hans-TW", "zh-Hant-HK", "zh-Hant", "zh"] {
-            let fallback = catalog.resolve(different, Some(&overlay), "empty-state", &args).unwrap();
+            let fallback = catalog
+                .resolve(different, Some(&overlay), "empty-state", &args)
+                .unwrap();
             assert_eq!(fallback.requested_locale, different);
             assert_eq!(fallback.resolved_locale, "en-US");
             assert_eq!(fallback.status, ResolutionStatus::UnsupportedLocaleFallback);

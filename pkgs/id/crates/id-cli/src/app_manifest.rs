@@ -645,7 +645,11 @@ impl Assets {
                 slot.id
             );
         }
-        let slots: HashMap<_, _> = self.slots.iter().map(|slot| (slot.id.as_str(), slot)).collect();
+        let slots: HashMap<_, _> = self
+            .slots
+            .iter()
+            .map(|slot| (slot.id.as_str(), slot))
+            .collect();
         for (primary, alternate) in &self.fallbacks {
             let declared_primary = slots.get(primary.as_str()).with_context(|| {
                 format!("assets.fallbacks names unknown primary slot {primary:?}")
@@ -653,7 +657,10 @@ impl Assets {
             let declared_alternate = slots.get(alternate.as_str()).with_context(|| {
                 format!("assets.fallbacks names unknown fallback slot {alternate:?}")
             })?;
-            ensure!(primary != alternate, "asset fallback cannot refer to itself");
+            ensure!(
+                primary != alternate,
+                "asset fallback cannot refer to itself"
+            );
             ensure!(
                 !self.fallbacks.contains_key(alternate),
                 "asset fallback chains are not allowed"
@@ -1689,32 +1696,76 @@ route = "/tic-tac-toe"
         let alternate = slot
             .replace("board_tileset", "board_small")
             .replace("tileset_grid", alternate_kind);
-        format!("{primary}\n[[assets.slots]]{alternate}{visibility}\n[assets.fallbacks]\n{mapping}\n")
+        format!(
+            "{primary}\n[[assets.slots]]{alternate}{visibility}\n[assets.fallbacks]\n{mapping}\n"
+        )
     }
 
     #[test]
     fn test_asset_fallback_resolves_only_named_slots_when_declared() {
-        let absent = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap().assets.unwrap();
+        let absent = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
+            .unwrap()
+            .assets
+            .unwrap();
         assert!(absent.fallback_for("board_tileset").is_none());
         let source = asset_fallback_manifest("board_tileset = \"board_small\"", "tileset_grid", "");
-        let assets = parse_app_manifest(&source, "tic-tac-toe").unwrap().assets.unwrap();
-        assert_eq!(assets.fallback_for("board_tileset").unwrap().id, "board_small");
+        let assets = parse_app_manifest(&source, "tic-tac-toe")
+            .unwrap()
+            .assets
+            .unwrap();
+        assert_eq!(
+            assets.fallback_for("board_tileset").unwrap().id,
+            "board_small"
+        );
         assert!(assets.fallback_for("board_small").is_none());
     }
 
     #[test]
     fn test_asset_fallback_rejects_missing_slots_cycles_and_incompatible_declarations() {
         for (mapping, kind, visibility, expected) in [
-            ("unknown = \"board_small\"", "tileset_grid", "", "unknown primary slot"),
-            ("board_tileset = \"unknown\"", "tileset_grid", "", "unknown fallback slot"),
-            ("board_tileset = \"board_tileset\"", "tileset_grid", "", "cannot refer to itself"),
-            ("board_tileset = \"board_small\"\nboard_small = \"board_tileset\"", "tileset_grid", "", "chains are not allowed"),
-            ("board_tileset = \"board_small\"", "single_image", "", "same kind and visibility"),
-            ("board_tileset = \"board_small\"", "tileset_grid", "visibility = \"opt-in-peers\"\n", "same kind and visibility"),
+            (
+                "unknown = \"board_small\"",
+                "tileset_grid",
+                "",
+                "unknown primary slot",
+            ),
+            (
+                "board_tileset = \"unknown\"",
+                "tileset_grid",
+                "",
+                "unknown fallback slot",
+            ),
+            (
+                "board_tileset = \"board_tileset\"",
+                "tileset_grid",
+                "",
+                "cannot refer to itself",
+            ),
+            (
+                "board_tileset = \"board_small\"\nboard_small = \"board_tileset\"",
+                "tileset_grid",
+                "",
+                "chains are not allowed",
+            ),
+            (
+                "board_tileset = \"board_small\"",
+                "single_image",
+                "",
+                "same kind and visibility",
+            ),
+            (
+                "board_tileset = \"board_small\"",
+                "tileset_grid",
+                "visibility = \"opt-in-peers\"\n",
+                "same kind and visibility",
+            ),
         ] {
             let source = asset_fallback_manifest(mapping, kind, visibility);
             let error = parse_app_manifest(&source, "tic-tac-toe").unwrap_err();
-            assert!(format!("{error:#}").contains(expected), "{mapping}: {error:#}");
+            assert!(
+                format!("{error:#}").contains(expected),
+                "{mapping}: {error:#}"
+            );
         }
     }
 

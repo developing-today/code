@@ -376,9 +376,7 @@ fn parse_comment(
                 .get("attachments")
                 .and_then(Value::as_array)
                 .map(Vec::len),
-            has_pending_attachments: raw
-                .get("has_pending_attachments")
-                .and_then(Value::as_bool),
+            has_pending_attachments: raw.get("has_pending_attachments").and_then(Value::as_bool),
         },
         order: 0,
     })

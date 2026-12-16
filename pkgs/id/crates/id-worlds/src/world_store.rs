@@ -109,7 +109,7 @@ pub fn read_world_tombstone(dir: &Path) -> Result<Option<WorldTombstoneRecord>> 
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => {
             Err(error).with_context(|| format!("reading world tombstone {}", path.display()))
-        },
+        }
     }
 }
 
@@ -139,14 +139,12 @@ pub fn record_world_tombstone(
         "world journal for {world_id:?} is not a regular file"
     );
     let opened = match jurisdiction {
-        Some(jurisdiction) => {
-            FileJournal::open_in_partition(
-                &journal_path,
-                world_id,
-                jurisdiction,
-                JournalAckMode::Sync,
-            )
-        }
+        Some(jurisdiction) => FileJournal::open_in_partition(
+            &journal_path,
+            world_id,
+            jurisdiction,
+            JournalAckMode::Sync,
+        ),
         None => FileJournal::open(&journal_path, world_id),
     };
     let (_journal, entries) =
@@ -3174,7 +3172,10 @@ mod tests {
         std::fs::write(&sibling, abandoned).unwrap();
 
         let (mut journal, replayed) = FileJournal::open(&path, "w").unwrap();
-        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), durable);
+        assert_eq!(
+            replayed.iter().flat_map(journal_line).collect::<Vec<_>>(),
+            durable
+        );
         assert_eq!(std::fs::read(&path).unwrap(), durable);
 
         let compacted = [
@@ -3191,11 +3192,17 @@ mod tests {
         journal.append(&tail).unwrap();
         drop(journal);
 
-        let expected = compacted.iter().chain(std::iter::once(&tail))
-            .flat_map(journal_line).collect::<Vec<_>>();
+        let expected = compacted
+            .iter()
+            .chain(std::iter::once(&tail))
+            .flat_map(journal_line)
+            .collect::<Vec<_>>();
         assert_eq!(std::fs::read(&path).unwrap(), expected);
         let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
-        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), expected);
+        assert_eq!(
+            replayed.iter().flat_map(journal_line).collect::<Vec<_>>(),
+            expected
+        );
     }
 
     #[test]
@@ -3232,7 +3239,10 @@ mod tests {
         assert!(!sibling.exists());
         drop(journal);
         let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
-        assert_eq!(replayed.iter().flat_map(journal_line).collect::<Vec<_>>(), expected);
+        assert_eq!(
+            replayed.iter().flat_map(journal_line).collect::<Vec<_>>(),
+            expected
+        );
         assert_eq!(std::fs::read(&path).unwrap(), expected);
     }
 

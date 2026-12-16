@@ -270,7 +270,13 @@ mod tests {
             None,
         );
         assert_eq!(checks.get(), 2);
-        let replacement = Some((WearablePin { lookup_key: [4; 16], ..PIN }, "different pin"));
+        let replacement = Some((
+            WearablePin {
+                lookup_key: [4; 16],
+                ..PIN
+            },
+            "different pin",
+        ));
         assert_eq!(
             check_wearable_payload_on_phone(&bytes, replacement, LIVE, authorize),
             None,

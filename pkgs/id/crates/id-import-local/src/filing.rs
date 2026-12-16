@@ -719,19 +719,31 @@ mod tests {
             Err(FilingBatchPreviewError::TooManyRows)
         ));
         assert_eq!(book.label_for(&entries[0]), Some(&old));
-        assert!(entries[1..].iter().all(|entry| book.label_for(entry).is_none()));
+        assert!(
+            entries[1..]
+                .iter()
+                .all(|entry| book.label_for(entry).is_none())
+        );
 
         let preview = book.preview_batch(&choices[..64]).unwrap();
         assert_eq!(preview.rows().len(), 64);
         let receipts = book.confirm_preview(preview).unwrap();
         assert_eq!(receipts.len(), 64);
-        assert!(entries[..64].iter().all(|entry| book.label_for(entry) == Some(&proposed)));
+        assert!(
+            entries[..64]
+                .iter()
+                .all(|entry| book.label_for(entry) == Some(&proposed))
+        );
         assert!(book.label_for(&entries[64]).is_none());
 
         let receipt_refs: Vec<_> = receipts.iter().collect();
         book.undo_batch(&receipt_refs).unwrap();
         assert_eq!(book.label_for(&entries[0]), Some(&old));
-        assert!(entries[1..].iter().all(|entry| book.label_for(entry).is_none()));
+        assert!(
+            entries[1..]
+                .iter()
+                .all(|entry| book.label_for(entry).is_none())
+        );
     }
 
     #[test]
