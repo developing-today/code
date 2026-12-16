@@ -1,0 +1,55 @@
+package today.developing.id.launchpad;
+
+import org.json.JSONObject;
+import org.junit.Test;
+import java.util.Locale;
+import java.util.Random;
+
+import static org.junit.Assert.*;
+
+public class AppSessionTest {
+    @Test public void onlyAnActivePostingIdentityCanReplaceSignIn() throws Exception {
+        // Oracle: GET /try/player/profile returns a full u- ID or an explicit JSON null.
+        // Saved-device metadata, missing fields and damaged responses are not a posting session.
+        String id = "u-" + "c".repeat(64);
+        assertSame(AppSession.GUEST, AppSession.from(new JSONObject().put("id", JSONObject.NULL)));
+        assertSame(AppSession.UNVERIFIED, AppSession.from(new JSONObject().put("owner", id)));
+        for (Object value : new Object[]{"", "null", id + "f", id.substring(1), id + "\n",
+                "u-" + "A".repeat(64), "d-" + id.substring(2), false, 22, new JSONObject()}) {
+            AppSession state = AppSession.from(new JSONObject().put("id", value));
+            assertSame(AppSession.UNVERIFIED, state);
+            assertFalse(state.signedIn);
+        }
+        assertFalse(AppSession.GUEST.signedIn);
+        assertFalse(AppSession.CHECKING.signedIn);
+    }
+
+    @Test public void onlyTheStableTailIsDisplayedAcrossProfileChanges() throws Exception {
+        // Oracle: the last eight hex digits, including leading zeros, identify the active ID.
+        Random random = new Random(714);
+        for (int i = 0; i < 512; i++) {
+            String tail = String.format(Locale.ROOT, "%08x", i == 0 ? 1 : random.nextInt());
+            String id = "u-" + "f".repeat(56) + tail;
+            AppSession active = AppSession.from(new JSONObject().put("id", id)
+                    .put("alias", "Observer " + i).put("color", i));
+            assertTrue(active.signedIn);
+            assertEquals("Account\n#" + tail, active.label);
+            assertTrue(active.description.contains("#" + tail));
+            assertFalse(active.description.contains(id));
+            assertFalse(active.description.contains("Observer"));
+        }
+    }
+
+    @Test public void automaticFullScreenIsRestrictedToPlayerRoutes() {
+        // Oracle: the same app argument on a graph, store or third-party URL cannot hide the bar.
+        String path = "/try/player/?app=pacifism";
+        assertTrue(HostedLinks.player(Catalog.ORIGIN + path));
+        assertTrue(HostedLinks.player(Catalog.ORIGIN + path + "&seed=12"));
+        for (String url : new String[]{null, Catalog.ORIGIN + "/try/player/", Catalog.STORE + "?app=pacifism",
+                Catalog.ORIGIN + "/try/graph/?app=pacifism", "https://example.com" + path,
+                Catalog.ORIGIN + path + "&app=chess", Catalog.ORIGIN + path + "%2F..",
+                Catalog.STORE + "?android=" + "a".repeat(64)}) {
+            assertFalse(url, HostedLinks.player(url));
+        }
+    }
+}
