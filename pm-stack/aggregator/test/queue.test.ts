@@ -135,6 +135,8 @@ describe("projectQueueSnapshot", () => {
     expect(pilot?.oldestQueuedAgeMs).toBe(30 * 60_000);
     expect(pilot?.terminalEvents24h).toBe(7);
     expect(pilot?.terminalEvents7d).toBe(42);
+    expect(pilot?.failedEvents24h).toBe(0);
+    expect(pilot?.failedEvents7d).toBe(0);
     const code = snap.queues.find((q) => q.queue === "code");
     expect(code?.oldestQueuedAgeMs).toBeNull();
     expect(snap.tasks).toHaveLength(3);
