@@ -8,7 +8,7 @@ import sys
 
 HOSTS = ("roc-world", "roc-web-wasm", "roc-stdio")
 MARKER = "\n// Provided Symbols\n"
-DECLARATION = re.compile(r"pub extern fn (roc_\w+)\([^;]*\);")
+DECLARATION = re.compile(r"pub extern fn (roc_\w+)\([^;]*\)\s+callconv\(\.c\)\s+[^;]+;")
 
 
 def split_abi(text):
