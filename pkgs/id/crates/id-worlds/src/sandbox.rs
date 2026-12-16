@@ -3435,6 +3435,18 @@ mod tests {
 
     #[test]
     fn conformance_documented_exports_match_abi_md_signatures() {
+        const REQUIRED_FUNCTIONS: &[&str] = &[
+            // Every checked-in v1 fixture is versioned, even though the runner
+            // accepts legacy modules without this getter.
+            "plaza_abi_version",
+            "plaza_alloc",
+            "plaza_free",
+            "plaza_init",
+            "plaza_update",
+            "plaza_view",
+            "plaza_out_len",
+        ];
+
         let documented = abi_documented_signatures();
         assert_eq!(
             documented.len(),
@@ -3455,6 +3467,23 @@ mod tests {
                 instance.get_memory(&mut store, "memory").is_some(),
                 "{label}: missing the required `memory` export"
             );
+
+            for (first, second, contract) in [
+                (
+                    "plaza_compiler_dialect_version",
+                    "plaza_state_codec_version",
+                    "profile getters",
+                ),
+                ("plaza_snapshot", "plaza_restore", "snapshot/restore"),
+            ] {
+                let has_first = instance.get_func(&mut store, first).is_some();
+                let has_second = instance.get_func(&mut store, second).is_some();
+                assert_eq!(
+                    has_first, has_second,
+                    "{label}: `{contract}` exports must be present as a pair"
+                );
+            }
+
             let type_names = |types: Vec<wasmtime::ValType>| -> Vec<String> {
                 types
                     .iter()
@@ -3466,9 +3495,13 @@ mod tests {
                     .collect()
             };
             for (name, params, results) in &documented {
-                let func = instance
-                    .get_func(&mut store, name)
-                    .unwrap_or_else(|| panic!("{label}: documented export `{name}` is missing"));
+                let Some(func) = instance.get_func(&mut store, name) else {
+                    assert!(
+                        !REQUIRED_FUNCTIONS.contains(&name.as_str()),
+                        "{label}: required export `{name}` is missing"
+                    );
+                    continue;
+                };
                 let ty = func.ty(&mut store);
                 assert_eq!(
                     type_names(ty.params().collect()),
