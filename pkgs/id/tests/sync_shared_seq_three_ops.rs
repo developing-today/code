@@ -168,10 +168,10 @@ fn three_sequential_operations_commit_independently() {
         }
     }
     assert_eq!(receipts.len(), 3);
-    assert_ne!(receipts[0].payload_id, receipts[1].payload_id);
-    assert_ne!(receipts[1].payload_id, receipts[2].payload_id);
+    assert_ne!(receipts[0].payload_id(), receipts[1].payload_id());
+    assert_ne!(receipts[1].payload_id(), receipts[2].payload_id());
     assert!(shared.read(|s| Ok(s.event_by_id(&events[2].id))).unwrap().unwrap().is_some());
     for idx in 1..=3 {
-        assert!(ledger.get(&op(&format!("op-seq-{idx}"))).unwrap().is_some());
+        assert!(ledger.entry(&op(&format!("op-seq-{idx}"))).is_some());
     }
 }
