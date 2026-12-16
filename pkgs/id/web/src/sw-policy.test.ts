@@ -272,6 +272,51 @@ describe("createShellWorker", () => {
     expect(await caches.keys()).toEqual([shellCacheName(MANIFEST), "unrelated"]);
   });
 
+  it("refreshes the offline shell without reviving pages from a previous build", async () => {
+    const nextManifest: ShellManifest = {
+      "main.js": "main.1234efgh.js",
+      "styles.css": "styles.abcdef01.css",
+    };
+    const page = navigate("/files");
+    const savedBlob = new Request(`${ORIGIN}/blob/example`);
+    const nextScript = new Request(`${ORIGIN}/assets/${nextManifest["main.js"]}`);
+    const { caches, worker: previous } = setup(async (input) => {
+      const path = new URL(keyOf(input)).pathname;
+      if (path === "/files") return html("previous page");
+      if (path.startsWith("/blob/")) return blob("retained bytes");
+      return new Response("previous asset");
+    });
+    await previous.install();
+    await previous.activate();
+    expect(await (await previous.respond(page))?.text()).toBe("previous page");
+    expect(await (await previous.respond(savedBlob))?.text()).toBe("retained bytes");
+    const unrelated = await caches.open("another-app");
+    await unrelated.put(`${ORIGIN}/other`, new Response("unrelated"));
+
+    let online = true;
+    const next = createShellWorker({
+      caches: caches as unknown as CacheStorage,
+      origin: ORIGIN,
+      manifest: nextManifest,
+      fetch: async (input) => {
+        if (!online) throw new TypeError("offline");
+        return new Response(new URL(keyOf(input)).pathname);
+      },
+    });
+    await next.install();
+    // Installing alone must not retire the worker that still serves clients.
+    expect(await caches.keys()).toContain(pagesCacheName(MANIFEST));
+    await next.activate();
+    online = false;
+
+    expect(await caches.keys()).not.toContain(pagesCacheName(MANIFEST));
+    expect(await caches.keys()).not.toContain(shellCacheName(MANIFEST));
+    expect(await (await next.respond(nextScript))?.text()).toBe("/assets/main.1234efgh.js");
+    expect((await next.respond(page))?.status).toBe(503);
+    expect(await (await next.respond(savedBlob))?.text()).toBe("retained bytes");
+    expect(await (await (await caches.open("another-app")).match(`${ORIGIN}/other`))?.text()).toBe("unrelated");
+  });
+
   it("serves shell assets from cache without the network", async () => {
     const { worker, fetch } = setup(async (input) => new Response(`asset ${String(input)}`));
     await worker.install();
@@ -308,6 +353,51 @@ describe("createShellWorker", () => {
     status = 200;
     online = false;
     expect((await worker.respond(navigate("/")))?.status).toBe(503);
+  });
+
+  it("returns the live navigation even when caching the page runs out of space", async () => {
+    let online = true;
+    const { caches, worker } = setup(async () => {
+      if (!online) throw new TypeError("offline");
+      return html("<p>from network</p>");
+    });
+    const pages = await caches.open(pagesCacheName(MANIFEST));
+    const put = vi.spyOn(pages, "put").mockRejectedValueOnce(
+      new DOMException("storage full", "QuotaExceededError"),
+    );
+
+    const live = await worker.respond(navigate("/files"));
+    expect(put).toHaveBeenCalledOnce();
+    expect(live?.status).toBe(200);
+    expect(await live?.text()).toBe("<p>from network</p>");
+    online = false;
+    expect((await worker.respond(navigate("/files")))?.status).toBe(503);
+  });
+
+  it("forgets a previously saved page when the origin now says no-store", async () => {
+    let disconnected = false;
+    let withdraw = false;
+    const { worker } = setup(async (request) => {
+      if (disconnected) throw new TypeError("offline");
+      const path = new URL(keyOf(request)).pathname;
+      if (withdraw && path === "/visited") {
+        return html("online-only", { headers: { "cache-control": "max-age=0, No-Store" } });
+      }
+      return html("cached " + path);
+    });
+
+    await worker.respond(navigate("/visited"));
+    await worker.respond(navigate("/other"));
+    withdraw = true;
+    const live = await worker.respond(navigate("/visited"));
+    expect(await live!.text()).toBe("online-only");
+
+    disconnected = true;
+    const withdrawn = await worker.respond(navigate("/visited"));
+    expect(withdrawn?.status).toBe(503);
+    expect(await withdrawn!.text()).not.toContain("cached /visited");
+    const retained = await worker.respond(navigate("/other"));
+    expect(await retained!.text()).toBe("cached /other");
   });
 
   it("keeps at most MAX_CACHED_PAGES pages, dropping the least recent", async () => {
