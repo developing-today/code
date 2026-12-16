@@ -1,4 +1,4 @@
-import calendar.Recurrence
+import cal.Recurrence
 import kit.Commands
 import kit.Panel
 
