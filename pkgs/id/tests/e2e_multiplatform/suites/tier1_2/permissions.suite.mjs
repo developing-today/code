@@ -762,6 +762,7 @@ fn main() {
         platform_surface: surface.clone(),
         world_requested: requested.clone(),
         discovered_used: BTreeSet::new(),
+        discovered_used_certified: true,
         require_checked: true,
     });
     assert_ne!(verdict.outcome, GateOutcome::Accepted);
@@ -792,6 +793,7 @@ fn main() {
         platform_surface: surface2,
         world_requested: requested2,
         discovered_used: discovered,
+        discovered_used_certified: true,
         require_checked: true,
     });
     assert_ne!(mismatch.outcome, GateOutcome::Accepted);
@@ -812,6 +814,7 @@ fn main() {
             platform_surface: surface3.clone(),
             world_requested: requested3.clone(),
             discovered_used: BTreeSet::new(),
+            discovered_used_certified: true,
             require_checked: true,
         },
         &pure_parent,
@@ -829,6 +832,7 @@ fn main() {
             platform_surface: surface3,
             world_requested: requested3,
             discovered_used: BTreeSet::new(),
+            discovered_used_certified: true,
             require_checked: true,
         },
         &pure_parent,
@@ -850,6 +854,7 @@ fn main() {
             platform_surface: pure_surface.clone(),
             world_requested: pure_surface,
             discovered_used: BTreeSet::new(),
+            discovered_used_certified: true,
             require_checked: true,
         },
         &pure_parent,
