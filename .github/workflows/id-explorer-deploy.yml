@@ -190,6 +190,13 @@ jobs:
           node test/store-worker.mjs
           node ../id/examples/roc-web-wasm/test/portions.mjs
 
+      - name: Build and check Seed Germination Planner browser fixture
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          nix-shell starter-tools.nix --run 'cd ../id && python3 scripts/roc-kit.py build apps/seed-germination-planner --target all'
+          PLAYWRIGHT_CORE="$PWD/node_modules/playwright-core/index.mjs" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node ../id/scripts/test_roc_kit_web.mjs --seed-germination ../id/apps/seed-germination-planner/dist/seed-germination-planner.html'
+
       - name: Share the verified browser assets with both publishers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

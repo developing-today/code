@@ -25,6 +25,10 @@ for path in sorted(manifests, key=lambda p: p.parent.name):
     if any(row["id"] == key for row in rows):
         raise ValueError(f"duplicate app ID {key}")
     service = manifest["program"]["kind"] == "local-service"
+    if not service and "web" not in manifest.get("interfaces", {}):
+        # ID apps without a web interface remain valid world/program apps,
+        # but are not browser catalogue entries or Launchpad assets.
+        continue
     target = (
         root / "services" / key / "index.html"
         if service

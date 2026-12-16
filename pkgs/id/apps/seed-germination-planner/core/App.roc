@@ -1,10 +1,8 @@
-import interaction.Validate
+import calendar.Recurrence
 import kit.Commands
 import kit.Panel
-import runtime.History
 
-## One draft model shared by the semantic and plain-text hosts.
-App := {}.{
+App := {}. {
     State : Model
 
     program : {
@@ -26,143 +24,295 @@ App := {}.{
     }
     stdio_program = {
         init: init,
-        update: |m, line| update(m, 1, line),
+        update: |model, line| update(model, 1, line),
         view: stdio_view,
     }
 }
 
-Model : { history : History.State, message : Str, ok : Bool }
+Model : {
+    planned : Bool,
+    last_frost : Recurrence.Date,
+    sow_date : Recurrence.Date,
+    germination_date : Recurrence.Date,
+    maturity_date : Recurrence.Date,
+    indoor_weeks : U64,
+    germination_days : U64,
+    maturity_days : U64,
+    seed_count : U64,
+    age_years : U64,
+    viability_percent : U64,
+    message : Str,
+    ok : Bool,
+}
+
+DateResult : { ok : Bool, value : Recurrence.Date }
+NumberResult : { ok : Bool, value : U64 }
+ShiftResult : { ok : Bool, value : Recurrence.Date }
 
 title = "Seed Germination Planner"
 app_id = "seed-germination-planner"
-help = "Save one line at a time (120 UTF-8 bytes max). Undo and redo work until you close the app. In a terminal, type set followed by your text, or use undo, redo, example or reset."
+help = "plan LAST-FROST WEEKS GERMINATION-DAYS MATURITY-DAYS SEEDS VIABILITY AGE. Example: plan 2026-04-15 8 7 65 50 85 2"
 
 init : U64 -> Model
-init = |_seed| { history: History.start("", 20), message: "Write a line or try the example. In a terminal, enter set Pick up bread.", ok: Bool.True }
+init = |_seed| {
+    planned: Bool.False,
+    last_frost: { year: 0, month: 0, day: 0 },
+    sow_date: { year: 0, month: 0, day: 0 },
+    germination_date: { year: 0, month: 0, day: 0 },
+    maturity_date: { year: 0, month: 0, day: 0 },
+    indoor_weeks: 0,
+    germination_days: 0,
+    maturity_days: 0,
+    seed_count: 0,
+    age_years: 0,
+    viability_percent: 0,
+    message: "Use help or try the worked example.",
+    ok: Bool.True,
+}
 
 wants : Model -> Str
 wants = |_model| "{}"
 
 panel : Model -> Panel.Data
-panel = |model| {
-    text = model.history.current
-    draft = if text == "" { "No draft yet." } else { text }
-    past = List.len(model.history.past)
-    future = List.len(model.history.future)
-    {
-        app_id, title,
-        lines: [draft, "Undo: ${past.to_str()}   Redo: ${future.to_str()}"],
-        message: model.message,
-        ok: model.ok,
-    }
-}
+panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.render(panel(model), [
-    { id: "undo", action: "undo", label: "Undo edit" },
-    { id: "redo", action: "redo", label: "Redo edit" },
-    { id: "example", action: "example", label: "Try an example" },
+layout = |model, _width, _height| Panel.render(panel(model), [
+    { id: "example", action: "example", label: "Try worked example" },
     { id: "help", action: "help", label: "How to use" },
-    { id: "reset", action: "reset", label: "Clear draft and history" },
+    { id: "reset", action: "reset", label: "Clear plan" },
 ])
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
 records : Model -> Str
-records = |model| Panel.editable_records(panel(model), {
-    label: "Draft", verb: "set", submit: "Save draft", limit: 120, value: model.history.current,
-})
+records = |model| Panel.records(panel(model))
+
+lines : Model -> List(Str)
+lines = |model| if !model.planned {
+    []
+} else {
+    [
+        "Last frost: ${format_date(model.last_frost)}",
+        "Indoor sow date: ${format_date(model.sow_date)} (${model.indoor_weeks.to_str()} weeks before last frost)",
+        "Expected germination: ${format_date(model.germination_date)} (${model.germination_days.to_str()} days after sowing)",
+        "Approximate maturity: ${format_date(model.maturity_date)} (${model.maturity_days.to_str()} days after last frost)",
+        "Expected seedlings: ${expected_seedlings(model).to_str()} of ${model.seed_count.to_str()}",
+        "Packet age: ${model.age_years.to_str()} years; current viability: ${model.viability_percent.to_str()}%",
+    ]
+}
 
 reject : Model, Str -> Model
 reject = |model, message| { ..model, ok: Bool.False, message }
 
-## Normalize repeated spaces to a single space, consistently across all hosts.
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
+update = |model, _process_id, raw| match Commands.read(raw, 160) {
     Multiline => reject(model, Commands.multiline_message)
+    TooLong => reject(model, "Use at most 160 UTF-8 bytes.")
     Help => { ..model, ok: Bool.True, message: help }
-    TooLong => reject(model, "Command too long. Use at most 160 UTF-8 bytes.")
     Reset => init(0)
-    Example => edit(model, "Meet by the clock at noon")
-    Submit(words) => {
-        verb = Commands.arg(words, 0)
-        if verb == "set" {
-            edit(model, Str.join_with(List.drop_first(words, 1), " "))
-        } else if words == ["undo"] {
-            if List.is_empty(model.history.past) { reject(model, "Nothing to undo.") }
-            else { { history: History.undo(model.history), message: "Edit undone.", ok: Bool.True } }
-        } else if words == ["redo"] {
-            if List.is_empty(model.history.future) { reject(model, "Nothing to redo.") }
-            else { { history: History.redo(model.history), message: "Edit restored.", ok: Bool.True } }
+    Example => example(model)
+    Submit(words) => apply(model, words)
+}
+
+example : Model -> Model
+example = |model| apply(model, ["plan", "2026-04-15", "8", "7", "65", "50", "85", "2"])
+
+apply : Model, List(Str) -> Model
+apply = |model, words| {
+    if Commands.arg(words, 0) != "plan" or List.len(words) != 8 {
+        reject(model, help)
+    } else {
+        frost = parse_date(Commands.arg(words, 1))
+        weeks = parse_number(Commands.arg(words, 2))
+        germination = parse_number(Commands.arg(words, 3))
+        maturity = parse_number(Commands.arg(words, 4))
+        seeds = parse_number(Commands.arg(words, 5))
+        viability = parse_number(Commands.arg(words, 6))
+        age = parse_number(Commands.arg(words, 7))
+        if !frost.ok or !weeks.ok or !germination.ok or !maturity.ok or !seeds.ok or !viability.ok or !age.ok {
+            reject(model, "Use a valid YYYY-MM-DD date and whole-number packet values.")
+        } else if weeks.value > 52 or germination.value > 180 or maturity.value > 365 or seeds.value == 0 or seeds.value > 100000 or viability.value > 100 or age.value > 50 {
+            reject(model, "Weeks 0–52, germination days 0–180, maturity days 0–365, seeds 1–100000, viability 0–100%, age 0–50 years.")
         } else {
-            reject(model, "Unknown command. Try set Pick up bread")
+            sow = subtract_days(frost.value, weeks.value * 7)
+            germ_date = add_days(sow.value, germination.value)
+            maturity_date = add_days(frost.value, maturity.value)
+            if !sow.ok or !germ_date.ok or !maturity_date.ok {
+                reject(model, "The schedule falls outside the supported calendar range.")
+            } else {
+                {
+                    planned: Bool.True,
+                    last_frost: frost.value,
+                    sow_date: sow.value,
+                    germination_date: germ_date.value,
+                    maturity_date: maturity_date.value,
+                    indoor_weeks: weeks.value,
+                    germination_days: germination.value,
+                    maturity_days: maturity.value,
+                    seed_count: seeds.value,
+                    age_years: age.value,
+                    viability_percent: viability.value,
+                    message: "Current viability is the packet's estimated germination rate at its recorded age.",
+                    ok: Bool.True,
+                }
+            }
         }
     }
 }
 
-edit : Model, Str -> Model
-edit = |model, text| match Validate.required(text, 120) {
-    Err(Blank) => reject(model, "Write some text after set.")
-    Err(TooLong) => reject(model, "Draft too long. Use at most 120 UTF-8 bytes.")
-    Ok(value) => { history: History.push(model.history, value), message: "Draft updated.", ok: Bool.True }
+expected_seedlings : Model -> U64
+expected_seedlings = |model| (model.seed_count * model.viability_percent + 50) / 100
+
+parse_number : Str -> NumberResult
+parse_number = |text| {
+    bytes = Str.to_utf8(text)
+    if List.is_empty(bytes) { { ok: Bool.False, value: 0 } } else { parse_digits(bytes, 0, 0) }
 }
 
-## Only persist the current draft. Require canonical input, never replay arbitrary commands.
+parse_digits : List(U8), U64, U64 -> NumberResult
+parse_digits = |bytes, index, value| {
+    if index == List.len(bytes) {
+        { ok: Bool.True, value }
+    } else {
+        byte = List.get(bytes, index) ?? 0
+        if byte < 48 or byte > 57 {
+            { ok: Bool.False, value: 0 }
+        } else {
+            next_value = value * 10 + (byte.to_u64() - 48)
+            if next_value > 100000 { { ok: Bool.False, value: 0 } }
+            else { parse_digits(bytes, index + 1, next_value) }
+        }
+    }
+}
+
+parse_date : Str -> DateResult
+parse_date = |text| {
+    parts = Str.split_on(text, "-")
+    if List.len(Str.to_utf8(text)) != 10 or List.len(parts) != 3 or List.len(Str.to_utf8(Commands.arg(parts, 0))) != 4 or List.len(Str.to_utf8(Commands.arg(parts, 1))) != 2 or List.len(Str.to_utf8(Commands.arg(parts, 2))) != 2 {
+        { ok: Bool.False, value: { year: 0, month: 0, day: 0 } }
+    } else {
+        year = parse_number(Commands.arg(parts, 0))
+        month = parse_number(Commands.arg(parts, 1))
+        day = parse_number(Commands.arg(parts, 2))
+        date = { year: year.value, month: month.value, day: day.value }
+        { ok: year.ok and month.ok and day.ok and Recurrence.is_valid_date(date), value: date }
+    }
+}
+
+leap_year : U64 -> Bool
+leap_year = |year| year % 400 == 0 or (year % 4 == 0 and year % 100 != 0)
+
+month_days : U64, U64 -> U64
+month_days = |year, month| match month {
+    2 => if leap_year(year) { 29 } else { 28 }
+    4 | 6 | 9 | 11 => 30
+    _ => 31
+}
+
+previous_day : Recurrence.Date -> ShiftResult
+previous_day = |date| {
+    if date.day > 1 {
+        { ok: Bool.True, value: { ..date, day: date.day - 1 } }
+    } else if date.month > 1 {
+        month = date.month - 1
+        { ok: Bool.True, value: { year: date.year, month, day: month_days(date.year, month) } }
+    } else if date.year > 1 {
+        { ok: Bool.True, value: { year: date.year - 1, month: 12, day: 31 } }
+    } else {
+        { ok: Bool.False, value: date }
+    }
+}
+
+next_day : Recurrence.Date -> ShiftResult
+next_day = |date| match Recurrence.tomorrow(date) {
+    Ok(value) => { ok: Bool.True, value }
+    Err(_) => { ok: Bool.False, value: date }
+}
+
+subtract_days : Recurrence.Date, U64 -> ShiftResult
+subtract_days = |date, days| {
+    if days == 0 {
+        { ok: Bool.True, value: date }
+    } else {
+        previous = previous_day(date)
+        if previous.ok { subtract_days(previous.value, days - 1) } else { previous }
+    }
+}
+
+add_days : Recurrence.Date, U64 -> ShiftResult
+add_days = |date, days| {
+    if days == 0 {
+        { ok: Bool.True, value: date }
+    } else {
+        next = next_day(date)
+        if next.ok { add_days(next.value, days - 1) } else { next }
+    }
+}
+
+format_date : Recurrence.Date -> Str
+format_date = |date| "${four_digits(date.year)}-${two_digits(date.month)}-${two_digits(date.day)}"
+
+four_digits : U64 -> Str
+four_digits = |value| {
+    if value < 10 { "000${value.to_str()}" }
+    else if value < 100 { "00${value.to_str()}" }
+    else if value < 1000 { "0${value.to_str()}" }
+    else { value.to_str() }
+}
+
+two_digits : U64 -> Str
+two_digits = |value| if value < 10 { "0${value.to_str()}" } else { value.to_str() }
+
 snapshot : Model -> Str
-snapshot = |model| {
-    text = model.history.current
-    if text == "" { "" } else { "set ${text}" }
+snapshot = |model| if !model.planned { "" } else {
+    "plan ${format_date(model.last_frost)} ${model.indoor_weeks.to_str()} ${model.germination_days.to_str()} ${model.maturity_days.to_str()} ${model.seed_count.to_str()} ${model.viability_percent.to_str()} ${model.age_years.to_str()}"
 }
 
 restore : Str -> Model
 restore = |text| {
-    if Str.starts_with(text, "set ") {
-        parsed = update(init(0), 1, text)
-        if parsed.ok and snapshot(parsed) == text {
-            { ..parsed, history: History.start(parsed.history.current, 20), message: "Draft restored." }
-        } else { init(0) }
-    } else { init(0) }
+    if text == "" or !Str.starts_with(text, "plan ") {
+        init(0)
+    } else {
+        restored = update(init(0), 1, text)
+        if restored.ok and snapshot(restored) == text { { ..restored, message: "Plan restored." } } else { init(0) }
+    }
 }
 
-## Oracle: host adapters agree, and edits form a bounded linear undo history.
-first_edit = update(init(0), 1, "set   Pick up   bread")
-second_edit = update(first_edit, 1, "set Buy apples")
-undone = update(second_edit, 1, "undo")
-expect snapshot(first_edit) == "set Pick up bread"
-expect snapshot(undone) == snapshot(first_edit)
-expect snapshot(update(undone, 1, "redo")) == snapshot(second_edit)
-expect !update(update(undone, 1, "example"), 1, "redo").ok
-expect Str.contains(stdio_view(first_edit), "Pick up bread")
-expect Str.contains(view(first_edit), "Undo edit")
-expect Str.contains(records(first_edit), "Pick up bread")
+## Golden fixture: 8 weeks before last frost is Feb 18; rounded yield is 43.
+expect lines(update(init(0), 1, "plan 2026-04-15 8 7 65 50 85 2")) == [
+    "Last frost: 2026-04-15",
+    "Indoor sow date: 2026-02-18 (8 weeks before last frost)",
+    "Expected germination: 2026-02-25 (7 days after sowing)",
+    "Approximate maturity: 2026-06-19 (65 days after last frost)",
+    "Expected seedlings: 43 of 50",
+    "Packet age: 2 years; current viability: 85%",
+]
+expect lines(example(init(0))) == lines(update(init(0), 1, "plan 2026-04-15 8 7 65 50 85 2"))
+fixture = update(init(0), 1, "plan 2026-04-15 8 7 65 50 85 2")
+expect expected_seedlings(fixture) == 43
+expect Str.contains(stdio_view(fixture), "Expected seedlings: 43 of 50")
+expect Str.contains(view(fixture), "Seed Germination Planner")
+expect snapshot(restore(snapshot(fixture))) == snapshot(fixture)
+expect lines(restore(snapshot(fixture))) == lines(fixture)
 
-## Oracle: invalid input leaves the draft intact. Size limits count UTF-8 bytes.
-expect !update(first_edit, 1, "set   ").ok
-expect !update(first_edit, 1, "undo again").ok
-expect !update(first_edit, 1, Str.join_with(List.repeat("x", 161), "")).ok
-expect snapshot(update(first_edit, 1, "set")) == snapshot(first_edit)
-expect update(first_edit, 1, Str.concat("set ", Str.join_with(List.repeat("é", 60), ""))).ok
-expect !update(first_edit, 1, Str.concat("set ", Str.join_with(List.repeat("é", 61), ""))).ok
-
-## Oracle: snapshots round-trip valid content and reset drops both stacks.
-expect snapshot(restore(snapshot(second_edit))) == snapshot(second_edit)
-expect !update(restore(snapshot(second_edit)), 1, "undo").ok
-expect snapshot(restore("example")) == ""
-expect snapshot(restore("set  noncanonical")) == ""
-expect snapshot(update(undone, 1, "reset")) == ""
-expect !update(update(undone, 1, "reset"), 1, "redo").ok
-
-## Oracle: help and rejected multi-line pastes cannot consume undo history.
-expect snapshot(update(second_edit, 1, "?")) == snapshot(second_edit)
-expect update(first_edit, 1, "help").message == help
-expect !update(first_edit, 1, "re\nset").ok
-expect snapshot(update(first_edit, 1, "re\nset")) == snapshot(first_edit)
-expect snapshot(update(update(second_edit, 1, "help"), 1, "undo")) == snapshot(first_edit)
-
-## Golden oracle: 8 weeks before last frost is Feb 18; 85% of 50 rounds to 43.
-expect Str.contains(view(example(init(0))), "Indoor sow date: 2026-02-18") and
-    Str.contains(view(example(init(0))), "Expected seedlings: 43 of 50")
+## Boundary and calendar oracles: zero offsets, leap-day crossing and malformed fields.
+expect lines(update(init(0), 1, "plan 2028-03-01 1 0 0 1 0 0")) == [
+    "Last frost: 2028-03-01",
+    "Indoor sow date: 2028-02-23 (1 weeks before last frost)",
+    "Expected germination: 2028-02-23 (0 days after sowing)",
+    "Approximate maturity: 2028-03-01 (0 days after last frost)",
+    "Expected seedlings: 0 of 1",
+    "Packet age: 0 years; current viability: 0%",
+]
+expect !update(init(0), 1, "").ok
+expect !update(init(0), 1, "plan 2026-02-29 8 7 65 50 85 2").ok
+expect !update(init(0), 1, "plan 2026-04-15 8 7 65 50 eighty-five 2").ok
+expect !update(init(0), 1, "plan 2026-04-15 53 7 65 50 85 2").ok
+expect !update(init(0), 1, "plan 2026-04-15 8 7 65 50 101 2").ok
+expect snapshot(update(fixture, 1, "plan 2026-02-29 8 7 65 50 85 2")) == snapshot(fixture)
+expect snapshot(update(fixture, 1, "reset")) == ""
