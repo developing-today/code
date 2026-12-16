@@ -14,9 +14,12 @@ import { workersList } from "../console/src/platform.ts";
 
 const ROOT = join(import.meta.dir, "..", "..");
 const listed = workersList(JSON.parse(readFileSync(join(import.meta.dir, "workers.json"), "utf8")));
-const tracked = Bun.spawnSync(["git", "ls-files", "--", "*wrangler.toml", "*wrangler.jsonc", "*wrangler.json"], {
-  cwd: ROOT,
-})
+const tracked = Bun.spawnSync(
+  ["git", "ls-files", "--", "*wrangler.toml", "*wrangler.jsonc", "*wrangler.json", "*wrangler.*.jsonc"],
+  {
+    cwd: ROOT,
+  },
+)
   .stdout.toString()
   .split("\n")
   .filter(Boolean);
@@ -81,6 +84,18 @@ test("every in-service PM Worker deploys from Actions, including pm-notify", () 
   expect(wrapper).toContain("pm-stack/notify-relay/**");
   expect(wrapper).toContain("uses: ./.github/workflows/cf-worker-versions-release.yml");
   expect(wrapper).toContain("worker: pm-notify");
+});
+
+test("oracle: the separately released Launchpad Worker is discoverable by the live census", () => {
+  const config = readFileSync(join(ROOT, "pkgs/id-explorer/wrangler.launchpad.jsonc"), "utf8");
+  expect(config).toContain('"name": "id-launchpad"');
+  expect(listed.workers.find((worker) => worker.name === "id-launchpad")).toMatchObject({
+    path: "pkgs/id-explorer",
+    state: "in service",
+    deploy: "actions",
+    workflow: "id-explorer-deploy.yml",
+    address: "https://id-launchpad.developing-today.workers.dev",
+  });
 });
 
 test("what is not deployed has no address, and what is in service has one", () => {
