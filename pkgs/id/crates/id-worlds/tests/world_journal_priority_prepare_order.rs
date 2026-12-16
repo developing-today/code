@@ -104,10 +104,12 @@ impl PrepareHook for PrioPrepare {
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.order.lock().unwrap().push(self.id.as_str().to_owned());
-        PrepareDecision::Proceed {
-            annotations: vec![Annotation::new("ns/prio", self.id.as_str(), "ran").unwrap()],
-            follow_ups: Vec::new(),
-        }
+        PrepareDecision::Annotate(vec![Annotation::new(
+            "ns/prio",
+            self.id.as_str(),
+            b"ran".to_vec(),
+        )
+        .unwrap()])
     }
 }
 
@@ -146,6 +148,6 @@ fn prepare_hooks_execute_in_ascending_priority_order() {
         panic!("expected Committed outcome");
     };
     assert_eq!(*order.lock().unwrap(), vec!["early", "mid", "late"]);
-    let keys: Vec<&str> = annotations.iter().map(|a| a.key.as_str()).collect();
+    let keys: Vec<&str> = annotations.iter().map(|a| a.key()).collect();
     assert_eq!(keys, vec!["early", "mid", "late"]);
 }
