@@ -15,6 +15,8 @@ package's front door.
 
 ## Features
 
+- [Roc application libraries](packages/README.md) — look up a function, generate an editable app and build it for the browser, Linux terminal or ID world host. The [app development guide](book/development/app-development.md#build-an-editable-app-with-the-roc-kit) walks through the first save and restore.
+- [Native portable graphs](scripts/graph/README.md#native-graph-in-the-main-id-binary) — evaluate app proposals, query connected links and share selected records and verified content with `id graph`.
 - **P2P File Sharing**: Store and retrieve files using content-addressed hashes over the Iroh network
 - **Named Tags**: Reference files by human-readable names instead of hashes
 - **Metadata Tags**: Attach arbitrary key-value metadata to files with binary-safe keys/values and structured search syntax
@@ -304,14 +306,18 @@ it is — a valid world capability, minted by the host's admin with
 | `id`            |                                | Print local node public ID                              |
 | `key`           |                                | Export or import a passphrase-wrapped identity key      |
 | `keyset`        |                                | Show or change the identity's admin and device keys     |
+| `setup`         |                                | Create a native ID: key, recovery codes, genesis        |
 | `peers`         |                                | Discover and list known peers                           |
 | `world`         |                                | Mint invites for, and join, multiplayer worlds          |
+| `join`          |                                | Join a world from one `id://ticket` invitation          |
+| `share`         |                                | Mint a signed-release `id://ticket` for a named world   |
 | `gallery`       |                                | Administer a program gallery directory                  |
 | `registry`      |                                | Browse, search and show worlds in registry lists        |
 | `shell-listing` |                                | Publish, inspect and attest signed shell listings       |
 | `petname`       |                                | List the petnames one owner gave, read-only             |
 | `login`         |                                | Login bindings, challenge proofs and key unlock         |
 | `match-audit`   |                                | Export and verify signed match-audit v0 logs            |
+| `moderation`    |                                | Sign, inspect and resolve moderation labels             |
 | `walk`          |                                | The #9106 walking skeleton, driven by hand              |
 | `host`          |                                | Host mode: run a data root of worlds and operate it     |
 | `mcp`           |                                | Serve ID's general MCP gateway over stdio               |
@@ -321,6 +327,7 @@ it is — a valid world capability, minted by the host's admin with
 | `doc`           |                                | Publish documents; list events/frontier/history         |
 | `claim`         |                                | Tag claims on any subject (set, clear, search)          |
 | `compact`       |                                | Reclaim live-class event bytes (one retention pass)     |
+| `graph`         |                                | Evaluate app plans, query and share portable graph collections |
 | `nav`           |                                | Navigate the typed object graph (links, threads, paths) |
 | `talk`          |                                | Talk pages: post on and list an object's discussion     |
 | `hosted`        |                                | Push to and pull from a hosted instance over the bridge |

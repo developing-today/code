@@ -1,11 +1,17 @@
 //! Second-hook veto after annotation oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -71,25 +77,45 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct AnnFirst(HookId);
 impl PrepareHook for AnnFirst {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/first" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/first"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new("ns/first", "k", b"v".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("ns/first", "k", b"v".to_vec()).unwrap(),
+        ])
     }
 }
 
 struct VetoSecond(HookId);
 impl PrepareHook for VetoSecond {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/second" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/second"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Veto { reason: "second-hook-veto".to_string() }
+        PrepareDecision::Veto {
+            reason: "second-hook-veto".to_string(),
+        }
     }
 }
 
@@ -97,26 +123,37 @@ impl PrepareHook for VetoSecond {
 fn meta_second_prepare_hook_veto_aborts_even_after_first_hook_annotates() {
     let ledger = Arc::new(MemoryOperationLedger::new());
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), ledger.clone(), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        ledger.clone(),
+        Arc::new(MemoryOutboxJournal::new()),
     );
     pipeline.register_prepare(Arc::new(AnnFirst(HookId::new("a1").unwrap())));
     pipeline.register_prepare(Arc::new(VetoSecond(HookId::new("b2").unwrap())));
     let admission = MetaProtocolAdmission::new(pipeline);
 
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let op_id = OperationId::new("mp-v2-1").unwrap();
     let commits = AtomicUsize::new(0);
-    let err = admission.admit_request(op_id.clone(), &env, &ctx(), |_| {
-        commits.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }).unwrap_err();
+    let err = admission
+        .admit_request(op_id.clone(), &env, &ctx(), |_| {
+            commits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     assert_eq!(err.class(), "vetoed");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
     // The pipeline records the operation in the ledger before prepare
     // hooks run and marks it Rejected on veto (the entry is what makes
     // a vetoed operation resumable); the veto still aborts the commit.
-    let entry = ledger.entry(&op_id).expect("vetoed operation is recorded in the ledger");
+    let entry = ledger
+        .entry(&op_id)
+        .expect("vetoed operation is recorded in the ledger");
     assert_eq!(entry.state, OpState::Rejected);
 }
