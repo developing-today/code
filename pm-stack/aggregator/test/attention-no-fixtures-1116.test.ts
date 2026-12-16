@@ -12,6 +12,8 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
+import { buildAttention } from "../src/derive.ts";
+import { renderAttention, renderAttentionShell } from "../src/render-attention.ts";
 import { liveSource } from "../src/sources/live.ts";
 
 const FEED_ENTRY = {
@@ -30,6 +32,7 @@ const SERVER_SESSION = {
 
 async function makeSource(opts: {
   feedAttention: unknown[];
+  feedRegistry?: unknown[];
   standingState?: Record<string, unknown>;
   server?: Record<string, unknown>;
 }): Promise<ReturnType<typeof liveSource>> {
@@ -42,6 +45,7 @@ async function makeSource(opts: {
       generatedAt: new Date().toISOString(),
       quota: { pools: [], burn: [], choices: { hasHeadroom: [], burnBeforeReset: [], doNotStart: [] } },
       attention: opts.feedAttention,
+      registry: opts.feedRegistry,
     }),
   );
   const standingFile = join(dir, "service-prod.json");
@@ -105,5 +109,49 @@ describe("live attention never serves fixtures (#1116)", () => {
     const attn = await src.attention();
     expect(attn.map((e) => e.sessionId)).toContain("ses_feed_real_1");
     expect(src.provenance().attention).toContain("live");
+  });
+
+  test("cold attention render omits an unread registry freshness chip (#23795)", async () => {
+    const src = await makeSource({
+      feedAttention: [FEED_ENTRY],
+      feedRegistry: [
+        {
+          id: "ses_registry_cold_1",
+          source: "opencode-laptop",
+          label: "cold feed session",
+          agentId: "opencode:main",
+          agentLabel: "OpenCode",
+          parentId: null,
+          status: "in-progress",
+          taskRefs: [],
+        },
+      ],
+    });
+    // The default /attention request renders this shell before fragment
+    // reads. The feed has registry rows, but neither the shell nor its page
+    // consumes registry records, so a cold fixtures label is misleading.
+    const coldDetail = src.provenanceDetail!();
+    expect(coldDetail.registry.state).toBe("fixtures");
+    const shell = renderAttentionShell(src.provenance(), coldDetail);
+    expect(shell).not.toContain("registry · fixtures");
+
+    // These are the source reads used for the full /attention render; still
+    // do not call src.registry(), because the page does not consume that facet.
+    const [attention, orchestration, coverage] = await Promise.all([
+      src.attention(),
+      src.orchestration(),
+      src.coverage(),
+    ]);
+    const detail = src.provenanceDetail!();
+    expect(detail.registry.state).toBe("fixtures");
+
+    const html = renderAttention(
+      buildAttention(attention, orchestration, Date.now(), src.diagnostics?.().orchestration),
+      coverage,
+      src.provenance(),
+      undefined,
+      detail,
+    );
+    expect(html).not.toContain("registry · fixtures");
   });
 });
