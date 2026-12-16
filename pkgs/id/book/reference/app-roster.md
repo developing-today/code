@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `4f0df95a89df42e858ca701fc238c5710e2edd6bb742870e6cb384aa4a0fabf3` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `45c3b5a8e9f18f74d03cde1a7a5938bb7949c0d959d8e3f5619500e649c50dcb` (sorted paths and manifest contents).
 
-Tracked app manifests: **176**.
+Tracked app manifests: **177**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -129,6 +129,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `phpbb` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pig-picnic` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pinwheel-pier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `pipe-puzzle` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `poker-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `poll` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `power-cost` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
