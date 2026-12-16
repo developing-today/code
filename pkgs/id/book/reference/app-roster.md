@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `e2d37aebc7be4ed7930e79c6e6a7ec793423bb1dd28fd9d4c7156be7eafb0be0` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `838d30ecf8081e21af8749c127cc17d6261ce75d4395708b29e80950190f05ae` (sorted paths and manifest contents).
 
-Tracked app manifests: **191**.
+Tracked app manifests: **192**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -131,6 +131,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `pacifism` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `paddle-ball` | `program/` | roc-world, roc-web-wasm |
 | `paint-plan` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `pair-paths` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pairs-parlor` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `paper-comet` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pastebin` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
