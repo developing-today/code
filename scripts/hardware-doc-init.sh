@@ -22,6 +22,11 @@
 #   * Only ever fast-forwards. No merge, no rebase, no reset, no checkout of tracked files.
 #   * Re-runnable. Doing nothing is a success.
 set -uo pipefail
+# Caller-set git redirection variables would make every git call below
+# certify/operate on some other tree than the cwd worktree (#24071,
+# the #24007/#23879 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 if [ "$#" -ne 0 ]; then
   printf 'hardware-doc-init: usage error: unexpected argument(s): %s\n' "$*" >&2
@@ -29,8 +34,33 @@ if [ "$#" -ne 0 ]; then
   exit 2
 fi
 
+# Env contract (#23822): unset means default; explicitly empty is a
+# usage error, never a request to clone the default repo into the
+# default directory.
+for _var in HARDWARE_DOC_URL HARDWARE_DOC_DIR_NAME REPO_ARCHIVE_ROOT; do
+  if [ -n "${!_var+x}" ] && [ -z "${!_var}" ]; then
+    printf 'hardware-doc-init: usage error: %s is set but empty\n' "$_var" >&2
+    exit 2
+  fi
+done
 REPO_URL="${HARDWARE_DOC_URL:-https://github.com/developing-today/hardware-doc.git}"
 DIR_NAME="${HARDWARE_DOC_DIR_NAME:-hardware-doc}"
+# DIR_NAME is a single directory name beside this repo, not a path:
+# traversal, separators, and option-like/padded values are refused.
+case "$DIR_NAME" in
+'' | . | .. | */* | -* | ' '* | *' ')
+  printf 'hardware-doc-init: usage error: HARDWARE_DOC_DIR_NAME must be a single directory name: %s\n' "$DIR_NAME" >&2
+  exit 2
+  ;;
+esac
+# An option-like URL would be parsed by git clone as a flag
+# (e.g. --upload-pack=...), not as the repository.
+case "$REPO_URL" in
+-* | ' '* | *' ')
+  printf 'hardware-doc-init: usage error: HARDWARE_DOC_URL must not be option-like or padded: %s\n' "$REPO_URL" >&2
+  exit 2
+  ;;
+esac
 LINK_REL="doc/hardware"
 
 c_red=$'\033[31m'
@@ -124,7 +154,7 @@ if [ -d "$TARGET/.git" ]; then
   fi
 elif [ ! -e "$TARGET" ]; then
   info "no $DIR_NAME beside this repo - cloning $REPO_URL"
-  if git clone "$REPO_URL" "$TARGET"; then
+  if git clone -- "$REPO_URL" "$TARGET"; then
     ok "cloned to $TARGET"
   else
     err "clone failed"
@@ -158,6 +188,13 @@ fi
 #
 # We only ever set the flag when the relative default genuinely does not work here.
 #
+# Link failures are counted, not ignored (#24014): every ensure_link
+# call site records a failure here and the script exits 1 at the end
+# if any link could not be established, instead of reporting success
+# with the primary doc/hardware link absent or wrong.
+link_failures=0
+note_link_failure() { link_failures=$((link_failures + 1)); }
+
 # ensure_link <repo-workdir> <path-relative-to-that-workdir> <relative-target> <absolute-target>
 ensure_link() {
   local wd="$1" rel="$2" reltgt="$3" abstgt="$4"
@@ -167,7 +204,10 @@ ensure_link() {
     err "$rel exists and is not a symlink - refusing to replace it"
     return 1
   fi
-  mkdir -p "$(dirname "$link")"
+  if ! mkdir -p "$(dirname "$link")"; then
+    err "$rel: cannot create parent directory $(dirname "$link")"
+    return 1
+  fi
 
   _resolves() { [ -L "$link" ] && [ -e "$link" ] &&
     [ "$(cd "$link" && pwd -P)" = "$(cd "$abstgt" && pwd -P)" ]; }
@@ -176,17 +216,32 @@ ensure_link() {
   if _resolves; then
     ok "$rel -> $(readlink "$link")"
   else
-    ln -sfn "$reltgt" "$link"
+    if ! ln -sfn "$reltgt" "$link"; then
+      err "$rel: cannot create symlink $link"
+      return 1
+    fi
     if _resolves; then
       ok "$rel -> $reltgt"
     else
       used_absolute=1
-      ln -sfn "$abstgt" "$link"
+      if ! ln -sfn "$abstgt" "$link"; then
+        err "$rel: cannot create symlink $link"
+        return 1
+      fi
       if _resolves; then
         ok "$rel -> $abstgt  ${c_dim}(absolute: $reltgt does not reach it from here)${c_off}"
+      elif [ -e "$abstgt" ]; then
+        # The target exists but neither form resolves to it: the link
+        # is wrong, not merely dangling (#24014).
+        err "$rel does not resolve to $abstgt"
+        ln -sfn "$reltgt" "$link" || true
+        return 1
       else
         warn "$rel -> $reltgt  (target missing; link left in relative form)"
-        ln -sfn "$reltgt" "$link"
+        if ! ln -sfn "$reltgt" "$link"; then
+          err "$rel: cannot create symlink $link"
+          return 1
+        fi
         return 0
       fi
     fi
@@ -217,7 +272,7 @@ ensure_link() {
 }
 
 # --- link 1: this repo -> hardware-doc ----------------------------------------
-ensure_link "$WORKTREE_ROOT" "$LINK_REL" "../../$DIR_NAME" "$TARGET"
+ensure_link "$WORKTREE_ROOT" "$LINK_REL" "../../$DIR_NAME" "$TARGET" || note_link_failure
 
 # --- link 2: hardware-doc/archive -> repo-archive ---------------------
 # The archive is a sibling of hardware-doc holding bulk artifacts moved out of it.
@@ -238,8 +293,10 @@ SCRATCH_DIR="$ARCHIVE_ROOT/scratch/$DIR_NAME"
 
 if [ -d "$TARGET/.git" ] || [ -d "$TARGET" ]; then
   if [ -d "$ARCHIVE_DIR" ]; then
-    ensure_link "$TARGET" "archive" "../repo-archive/$DIR_NAME" "$ARCHIVE_DIR"
-    [ -d "$SCRATCH_DIR" ] && ensure_link "$TARGET" "scratch" "../repo-archive/scratch/$DIR_NAME" "$SCRATCH_DIR"
+    ensure_link "$TARGET" "archive" "../repo-archive/$DIR_NAME" "$ARCHIVE_DIR" || note_link_failure
+    if [ -d "$SCRATCH_DIR" ]; then
+      ensure_link "$TARGET" "scratch" "../repo-archive/scratch/$DIR_NAME" "$SCRATCH_DIR" || note_link_failure
+    fi
   else
     info "${c_dim}archive absent: $ARCHIVE_DIR - skipping archive symlink${c_off}"
   fi
@@ -252,11 +309,11 @@ fi
 #   doc/archive -> hardware/archive     -> (same)
 # Purely ergonomic: they let you write ./archive/... from this repo's root.
 if [ -d "$ARCHIVE_DIR" ]; then
-  ensure_link "$WORKTREE_ROOT" "archive" "doc/hardware/archive" "$ARCHIVE_DIR"
-  ensure_link "$WORKTREE_ROOT" "doc/archive" "hardware/archive" "$ARCHIVE_DIR"
+  ensure_link "$WORKTREE_ROOT" "archive" "doc/hardware/archive" "$ARCHIVE_DIR" || note_link_failure
+  ensure_link "$WORKTREE_ROOT" "doc/archive" "hardware/archive" "$ARCHIVE_DIR" || note_link_failure
   if [ -d "$SCRATCH_DIR" ]; then
-    ensure_link "$WORKTREE_ROOT" "scratch" "doc/hardware/scratch" "$SCRATCH_DIR"
-    ensure_link "$WORKTREE_ROOT" "doc/scratch" "hardware/scratch" "$SCRATCH_DIR"
+    ensure_link "$WORKTREE_ROOT" "scratch" "doc/hardware/scratch" "$SCRATCH_DIR" || note_link_failure
+    ensure_link "$WORKTREE_ROOT" "doc/scratch" "hardware/scratch" "$SCRATCH_DIR" || note_link_failure
   fi
 fi
 
@@ -282,4 +339,9 @@ else
   info "${c_dim}  *.ARCHIVED.md placeholder carrying size, SHA-256 and recovery URLs, so the${c_off}"
   info "${c_dim}  archive is optional. The artifact symlinks will dangle until it is present.${c_off}"
   info "${c_dim}  archive is optional - its absence costs convenience, not information.${c_off}"
+fi
+
+if [ "$link_failures" -gt 0 ]; then
+  err "$link_failures symlink(s) could not be established - see errors above"
+  exit 1
 fi

@@ -276,6 +276,34 @@ mod tests {
     }
 
     #[test]
+    fn test_concurrent_bindings_in_one_conversation_are_disputed_with_one_conversation() {
+        let (alice_key, bob_key) = (key(93), key(94));
+        let create = create_group(&alice_key, &[&bob_key]);
+        let group = create.0.id;
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let mut alice = node(dirs[0].path(), alice_key, &[&create]);
+        let mut bob = node(dirs[1].path(), bob_key, &[&create]);
+
+        let object = alice.create_note("text/plain", b"the object").unwrap();
+        exchange(&alice, &bob);
+        // Both members see the same object and conversation frontier, then
+        // independently bind that object to the same conversation.
+        alice
+            .send_anchor(group, talk_for(object, alice.author()))
+            .unwrap();
+        bob.send_anchor(group, talk_for(object, alice.author()))
+            .unwrap();
+        exchange(&bob, &alice);
+
+        assert_eq!(
+            alice.object_talk(object).unwrap(),
+            ObjectTalk::Disputed {
+                conversations: vec![group]
+            }
+        );
+    }
+
+    #[test]
     fn test_two_conversations_claiming_one_object_are_a_dispute_with_both_listed() {
         let (alice_key, bob_key) = (key(93), key(94));
         let first = create_group(&alice_key, &[&bob_key]);
