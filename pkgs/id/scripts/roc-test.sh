@@ -102,6 +102,8 @@ echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
 roc test apps/slitherlink/game/main.roc
 echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
 roc test apps/sokoban/game/main.roc
+echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
+roc test apps/pair-paths/game/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
