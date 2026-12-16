@@ -157,6 +157,10 @@ jobs:
         run: |
           test -f nixos/services/pm-stack/follow-main-timer.test.sh
           bash nixos/services/pm-stack/follow-main-timer.test.sh
+      - name: Test the laptop drift census timer (#14134 U1)
+        run: |
+          test -f nixos/home/laptop-drift-census.test.sh
+          bash nixos/home/laptop-drift-census.test.sh
       # The keyring-auto-unlock suite (#17824, split from #17799)
       # needs dbus-run-session + gnome-keyring whose fresh-state
       # locked-collection behaviour matches the deployed system; that

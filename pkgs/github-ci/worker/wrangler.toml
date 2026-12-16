@@ -28,7 +28,7 @@ workers_dev = true
 # age threshold (design D4.2). Registered in
 # doc/fleet-schedule-registry.md (Surface 7).
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/5 * * * *", "17 4 * * *"]
 
 [vars]
 # Turso -> D1 move (2026-11-25): d1gw://<db> goes through the d1-gateway
