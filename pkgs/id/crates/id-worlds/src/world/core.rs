@@ -18,8 +18,10 @@ use id_core::boundary_surfaces::FrameworkOutcome;
 use id_directory::directory::BoundaryGate;
 
 pub(crate) mod admission_locks;
+pub(crate) mod charter;
 mod checkpoint_parts;
 mod governance_grants;
+mod governance_replay;
 mod operations;
 
 use checkpoint_parts::{
@@ -210,6 +212,8 @@ pub struct WorldCore {
     /// Tags the world has put on accounts (#21488), by account. Tags carry
     /// no authority; locks read them.
     pub(crate) tags: BTreeMap<String, BTreeSet<String>>,
+    /// The world charter's adoptions that can still be in force (#21495).
+    pub(crate) charters: charter::Charters,
     /// Chat rate limiting as a consumer of the shared #2244 P0-A abuse
     /// evaluator: one frame bucket per participant (keyed by a
     /// participant-derived endpoint id), with the historical chat caps
@@ -538,6 +542,7 @@ impl WorldCore {
             governance_grants: BTreeMap::new(),
             admission_locks: BTreeMap::new(),
             tags: BTreeMap::new(),
+            charters: charter::Charters::default(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
             chat_refusal_journaled: HashMap::new(),
@@ -1180,34 +1185,14 @@ impl WorldCore {
                         capture_lifetime_ms,
                     });
                 }
-                JournalEntry::Expelled { subject, by, at_ms } => {
-                    core.restore_expulsion(subject, Expulsion { by, at_ms })?;
-                }
-                JournalEntry::Admitted { subject, .. } => core.restore_admission(&subject)?,
-                JournalEntry::LockSet {
-                    domain,
-                    verb,
-                    lock,
-                    version,
-                    ..
-                } => core.restore_lock_set(&domain, verb, lock, version)?,
-                JournalEntry::LockCleared { domain, verb, .. } => {
-                    core.restore_lock_clear(&domain, verb)?;
-                }
-                JournalEntry::TagAdded { subject, tag, .. } => {
-                    core.restore_tag_add(subject, tag)?;
-                }
-                JournalEntry::TagRemoved { subject, tag, .. } => {
-                    core.restore_tag_remove(&subject, &tag)?;
-                }
-                JournalEntry::GovernanceGranted {
-                    participant_id,
-                    scopes,
-                    delegated_by,
-                } => {
-                    core.validate_governance_assignment(participant_id, scopes, delegated_by)?;
-                    core.apply_governance_assignment(participant_id, scopes, delegated_by);
-                }
+                entry @ (JournalEntry::Expelled { .. }
+                | JournalEntry::Admitted { .. }
+                | JournalEntry::LockSet { .. }
+                | JournalEntry::LockCleared { .. }
+                | JournalEntry::TagAdded { .. }
+                | JournalEntry::TagRemoved { .. }
+                | JournalEntry::GovernanceGranted { .. }
+                | JournalEntry::CharterAdopted { .. }) => core.restore_governance_entry(entry)?,
                 JournalEntry::TemplateRolesSet { roles } => {
                     let mut names = BTreeSet::new();
                     ensure!(
@@ -2281,6 +2266,7 @@ impl WorldCore {
         entries.extend(self.expulsion_entries());
         entries.extend(self.governance_grant_entries());
         entries.extend(self.admission_entries());
+        entries.extend(self.charter_entries());
         if self.cross_world_forced {
             entries.push(JournalEntry::CrossWorldWriteForced);
         } else if self.cross_world_write {
