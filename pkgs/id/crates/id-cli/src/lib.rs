@@ -39,6 +39,7 @@ pub mod local_events {
     pub use id_events::local_events::LocalEvents;
 }
 pub mod app_manifest;
+pub mod asset_performance;
 pub mod boundary_evidence;
 pub mod boundary_gate;
 pub mod chat_presence;

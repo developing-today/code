@@ -135,10 +135,18 @@ export function assembleHostedFeedProjection(input: {
  * partial write. */
 export async function runHostedFeedBuild(deps: AuthDeps, now: Date = new Date()): Promise<HostedFeedBuild> {
   if (!deps.decisionsStore) {
-    throw new FailClosed(503, "decisions_store_not_configured", "the hosted feed builder has no decisions store wired; failing closed");
+    throw new FailClosed(
+      503,
+      "decisions_store_not_configured",
+      "the hosted feed builder has no decisions store wired; failing closed",
+    );
   }
   if (!deps.feedStore) {
-    throw new FailClosed(503, "feed_store_not_configured", "the hosted feed builder has no feed store wired; failing closed");
+    throw new FailClosed(
+      503,
+      "feed_store_not_configured",
+      "the hosted feed builder has no feed store wired; failing closed",
+    );
   }
   const sets = await deps.decisionsStore.listSets();
   const doorRecords = resolutionRecords(sets);

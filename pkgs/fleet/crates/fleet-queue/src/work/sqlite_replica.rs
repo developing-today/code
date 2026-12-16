@@ -148,21 +148,33 @@ impl SqliteReplica {
         Ok(())
     }
 
-    /// The claim the cloud store currently honors for `task_id`,
-    /// if a sync has applied one.
+    /// The claim the cloud store currently honors for `task_id`:
+    /// an injected cloud claim not yet consumed by a sync (the
+    /// cloud side's partition-era holding, exactly what
+    /// `MemoryReplica`'s single `cloud_claims` map returns after
+    /// `inject_cloud_claim`), or one a sync has applied. The
+    /// injected view is the newer cloud state, so it wins while
+    /// present; a sync consumes it, after which the applied
+    /// claims are what remains.
     pub fn cloud_claim(&self, task_id: i64) -> Result<Option<(String, String)>, ReplicaError> {
         let cloud = self
             .cloud
             .as_ref()
             .ok_or_else(|| ReplicaError::Unavailable("no cloud store attached".to_string()))?;
-        cloud
-            .query_row(
-                "SELECT worker, lane FROM cloud_claims WHERE task_id = ?1",
-                params![task_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(|e| unavailable("read cloud claim", e))
+        let read = |table: &str| {
+            cloud
+                .query_row(
+                    &format!("SELECT worker, lane FROM {table} WHERE task_id = ?1"),
+                    params![task_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| unavailable("read cloud claim", e))
+        };
+        match read("cloud_view")? {
+            Some(claim) => Ok(Some(claim)),
+            None => read("cloud_claims"),
+        }
     }
 
     /// Every recorded local claim, live or expired, in task-id
