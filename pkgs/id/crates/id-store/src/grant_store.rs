@@ -294,7 +294,7 @@ mod tests {
     fn test_an_owner_without_a_row_has_the_empty_set() {
         let store = GrantStore::in_memory().unwrap();
         assert_eq!(store.load(author(1)).unwrap(), GrantSet::new());
-        assert!(store.owners().unwrap().is_empty());
+        assert_eq!(store.owners().unwrap(), Vec::<String>::new());
     }
 
     #[test]
