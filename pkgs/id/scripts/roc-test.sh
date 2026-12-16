@@ -89,13 +89,16 @@ python3 scripts/roc_package_import_policy.py
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
-for app in bill-split bookmarks drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
-    reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price compound-growth ups-runtime lumber-boardfoot gear-pulley-ratio; do
+for app in bill-split bookmarks compound-growth drive-time floor-pack focus-blocks gear-pulley-ratio \
+    lumber-boardfoot paint-plan power-cost print-fit reading-pace recipe-scaler sale-price \
+    savings-goal seed-germination-planner shift-hours trip-cost unit-price ups-runtime; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
 echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
+echo "=== HTTP Status & Header Reference (#26079) ==="
+roc test apps/http-status-ref/core/main.roc
 echo "=== word-search seeded state and adapter contract (#26190) ==="
 roc test apps/word-search/program/main.roc
 echo "=== nonogram-picross deals, unique-solution check and moves (#26126) ==="
