@@ -14,7 +14,7 @@ final class ShortcutCapacity {
             int manifestShortcutCount,
             int dynamicShortcutCount) {
         if (failure == null
-                || maxShortcuts <= 0
+                || maxShortcuts < 0
                 || manifestShortcutCount + dynamicShortcutCount < maxShortcuts) {
             return false;
         }

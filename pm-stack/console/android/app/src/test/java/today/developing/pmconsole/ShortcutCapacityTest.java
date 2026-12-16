@@ -30,6 +30,12 @@ public final class ShortcutCapacityTest {
     }
 
     @Test
+    public void zeroShortcutCapacityIsTreatedAsFull() {
+        assertTrue(ShortcutCapacity.shouldIgnoreSiteSettingsOverflow(
+                siteSettingsCapacityFailure(), 0, 0, 0));
+    }
+
+    @Test
     public void spareCapacityDoesNotSuppressAnIllegalArgumentException() {
         assertFalse(ShortcutCapacity.shouldIgnoreSiteSettingsOverflow(
                 siteSettingsCapacityFailure(), 7, 6, 0));
