@@ -105,7 +105,14 @@ streets : List(Str)
 streets = ["preflop", "flop", "turn", "river"]
 
 init : U64 -> Model
-init = |seed| new_match(if seed == 0 { 1 } else { seed % 1000000007 }, default_players, default_stack, "p1")
+init = |seed| new_match(norm_seed(seed), default_players, default_stack, "p1")
+
+## Seeds live in 1 to 1000000006, so every accepted seed survives a save.
+norm_seed : U64 -> U64
+norm_seed = |seed| {
+    r = seed % 1000000007
+    if r == 0 { 1 } else { r }
+}
 
 new_match : U64, U64, U64, Str -> Model
 new_match = |seed, players, stack, viewer| {
@@ -233,7 +240,7 @@ deal = |model| {
     sb = if active == 2 { button } else { next_seat(fresh, button, |s| flag(in_hand, s)) }
     bb = next_seat(fresh, sb, |s| flag(in_hand, s))
     posted = post(post({ ..fresh, button: button }, sb, small_blind), bb, big_blind)
-    blinds = { ..posted, current_bet: List.fold(posted.bets, 0, |acc, b| if b > acc { b } else { acc }) }
+    blinds = { ..posted, current_bet: bring_in("preflop", posted.bets) }
     logged = log(blinds, "hand ${U64.to_str(hand_no)} button ${seat_name(button)}, blinds ${seat_name(sb)} ${U64.to_str(at(blinds.bets, sb))} and ${seat_name(bb)} ${U64.to_str(at(blinds.bets, bb))}, deck commitment ${blinds.commit}")
     settle({ ..logged, last_msg: "DEAL hand ${U64.to_str(hand_no)} button ${seat_name(button)}" }, bb)
 }
@@ -350,8 +357,8 @@ handle_new = |model, args| {
     } else if stack < 100 or stack > 100000 {
         { ..model, last_msg: "ERROR: invalid_stack" }
     } else {
-        viewer = if seat_index(model.viewer) < players { model.viewer } else { "p1" }
-        fresh = new_match(seed % 1000000007, players, stack, viewer)
+        viewer = if model.viewer == "spectator" or seat_index(model.viewer) < players { model.viewer } else { "p1" }
+        fresh = new_match(norm_seed(seed), players, stack, viewer)
         { ..fresh, last_msg: "NEW match players=${U64.to_str(players)} stack=${U64.to_str(stack)} ${fresh.last_msg}" }
     }
 }
@@ -371,6 +378,8 @@ refusal = |model, seat, action, amount| {
         "invalid_bet min ${U64.to_str(big_blind)} max ${U64.to_str(stack)}"
     } else if action == "raise" and model.current_bet == 0 {
         "no_bet use bet"
+    } else if (action == "raise" or (action == "allin" and at(model.bets, seat) + stack > model.current_bet)) and !may_raise(model, seat) {
+        "raising_not_reopened call or fold"
     } else if action == "raise" and amount <= model.current_bet {
         "invalid_raise min ${U64.to_str(model.current_bet + model.min_raise)}"
     } else if action == "raise" and amount - at(model.bets, seat) > stack {
@@ -627,20 +636,36 @@ seat_line = |model, s| {
     "${seat_name(s)}${button}: stack ${U64.to_str(at(model.stacks, s))} bet ${U64.to_str(at(model.bets, s))}${state}"
 }
 
+## A seat that has acted may raise again only after a full raise, which
+## clears its `acted` flag; a short all-in leaves the flag set.
+may_raise : Model, U64 -> Bool
+may_raise = |model, seat| model.current_bet == 0 or !flag(model.acted, seat)
+
+## The bet to match: preflop it is never below the big blind, even when the
+## big blind posted short.
+bring_in : Str, List(U64) -> U64
+bring_in = |phase, bets| {
+    top = List.fold(bets, 0, |acc, b| if b > acc { b } else { acc })
+    if phase == "preflop" and top > 0 and top < big_blind { big_blind } else { top }
+}
+
 ## What `seat` may do on its turn.
 options : Model, U64 -> Str
 options = |model, s| {
     owed = model.current_bet - at(model.bets, s)
     stack = at(model.stacks, s)
     main = if owed == 0 { "check" } else { "call ${U64.to_str(if owed > stack { stack } else { owed })}" }
-    more = if stack <= owed {
+    more = if stack <= owed or !may_raise(model, s) {
         ""
+    } else if model.current_bet == 0 and stack <= big_blind {
+        " | bet ${U64.to_str(stack)}"
     } else if model.current_bet == 0 {
         " | bet ${U64.to_str(big_blind)}-${U64.to_str(stack)}"
     } else {
         " | raise ${U64.to_str(min_u64(model.current_bet + model.min_raise, at(model.bets, s) + stack))}-${U64.to_str(at(model.bets, s) + stack)}"
     }
-    "fold | ${main}${more} | allin"
+    shove = if stack > owed and !may_raise(model, s) { "" } else { " | allin" }
+    "fold | ${main}${more}${shove}"
 }
 
 ## The lines one viewer may see: only that seat's hole cards.
@@ -792,10 +817,12 @@ restore = |raw| match RocJson.decode(raw) {
             header_ok = seed > 0 and seed < 1000000007 and players >= 2 and players <= 6 and start_stack >= 100 and start_stack <= 100000 and hand_no >= 1 and hand_no <= 100000
             phase_ok = List.any(["preflop", "flop", "turn", "river", "over"], |p| p == phase)
             shape_ok = List.all([List.len(stacks), List.len(bets), List.len(contrib), List.len(in_hand), List.len(folded), List.len(allin), List.len(acted)], |n| n == players)
-            chips_ok = total(stacks) + total(contrib) == players * start_stack and List.all(seq(players), |s| at(bets, s) <= at(contrib, s))
-            if !header_ok or !phase_ok or !shape_ok or !chips_ok {
+            if !header_ok or !phase_ok or !shape_ok {
+                init(0)
+            } else if total(stacks) + total(contrib) != players * start_stack or !List.all(seq(players), |s| at(bets, s) <= at(contrib, s)) {
                 init(0)
             } else {
+                saved_raise = json_u64_or(obj, "min_raise", 0)
                 deck = shuffled(seed, hand_no)
                 base = new_match(seed, players, start_stack, "p1")
                 {
@@ -813,8 +840,8 @@ restore = |raw| match RocJson.decode(raw) {
                     acted: acted,
                     phase: phase,
                     turn: json_u64_or(obj, "turn", 0) % players,
-                    current_bet: List.fold(bets, 0, |acc, b| if b > acc { b } else { acc }),
-                    min_raise: min_u64(100000, if json_u64_or(obj, "min_raise", 0) < big_blind { big_blind } else { json_u64_or(obj, "min_raise", 0) }),
+                    current_bet: bring_in(phase, bets),
+                    min_raise: if saved_raise < big_blind or saved_raise > players * start_stack { big_blind } else { saved_raise },
                     winner: json_u64_or(obj, "winner", 99),
                     viewer: if seat_index(viewer) < players or viewer == "spectator" { viewer } else { "p1" },
                     journal: List.take_last(List.map(json_array(obj, "journal"), |v| Line.format_line(json_as_str(v))), max_journal),
@@ -1317,4 +1344,44 @@ expect {
     and at(m.stacks, m.winner) == 200
     and run(m, ["as p1", "check"]).last_msg == "ERROR: match_over"
     and Str.contains(records(m), "\"outcome\"")
+}
+
+# Every accepted seed survives a save, and a new match keeps a spectator.
+expect {
+    m = run(init(7), ["new 1000000007 2 100"])
+    back = restore(snapshot(m))
+    m.seed == 1 and back.players == 2 and back.start_stack == 100
+    and run(init(7), ["as spectator", "new 7 2 100"]).viewer == "spectator"
+    and run(init(7), ["as p4", "new 7 2 100"]).viewer == "p1"
+}
+
+# A short all-in does not reopen raising for a seat that already acted, but
+# that seat may still call.
+expect {
+    start = init(7)
+    m = run({ ..start, stacks: put_at(start.stacks, 0, 80) }, ["as p4", "raise 60", "as p1", "allin", "as p2", "call", "as p3", "call"])
+    m.turn == 3
+    and m.current_bet == 80
+    and run(m, ["as p4", "raise 200"]).last_msg == "ERROR: raising_not_reopened call or fold"
+    and run(m, ["as p4", "allin"]).last_msg == "ERROR: raising_not_reopened call or fold"
+    and options(m, 3) == "fold | call 20"
+    and run(m, ["as p4", "call"]).phase == "flop"
+}
+
+# Preflop the bet to match stays at the big blind when the big blind posts
+# short, and a stack below the big blind is offered its one legal bet.
+expect {
+    start = init(7)
+    flop = { ..start, phase: "flop", current_bet: 0, bets: [0, 0, 0, 0], acted: [Bool.False, Bool.False, Bool.False, Bool.False], stacks: put_at(start.stacks, 0, 15) }
+    bring_in("preflop", [10, 15, 0, 0]) == 20
+    and bring_in("preflop", [10, 20, 60, 0]) == 60
+    and bring_in("flop", [0, 15, 0, 0]) == 15
+    and options(flop, 0) == "fold | check | bet 15 | allin"
+}
+
+# A restore keeps a saved minimum raise that the table's chips can cover.
+expect {
+    m = init(7)
+    restore(snapshot({ ..m, min_raise: 3000 })).min_raise == 3000
+    and restore(snapshot({ ..m, min_raise: 5000 })).min_raise == 20
 }
