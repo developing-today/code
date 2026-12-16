@@ -128,6 +128,9 @@ func TestLoadRejectsInvalidRequiredGuestSignatures(t *testing.T) {
 				if signatureErr.Function != expected.name {
 					t.Fatalf("signature error function = %q, want %q", signatureErr.Function, expected.name)
 				}
+				if !sameValueTypes(signatureErr.WantParams, expected.params) || !sameValueTypes(signatureErr.WantResults, expected.results) {
+					t.Fatalf("signature error wants params=%v results=%v, want params=%v results=%v", signatureErr.WantParams, signatureErr.WantResults, expected.params, expected.results)
+				}
 			})
 		}
 	}
