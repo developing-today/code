@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `196b21add96b48e6f7ea0e468a192df6660242ff14093209b764f7779b3756a4` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `4d6a4546004140e81dc22de5a2ddfa1a7daef8599743610b290cf76088f0e159` (sorted paths and manifest contents).
 
-Tracked app manifests: **183**.
+Tracked app manifests: **184**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -178,6 +178,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `tide-lines` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `tide-merge` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `timers` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `tower-defense-grid` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `trio-drop` | `program/` | roc-world, roc-web-wasm |
 | `trip-cost` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `twin-banco` | `program/` | roc-world, roc-web-wasm, roc-stdio |
