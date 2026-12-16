@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `ca7b1babdcc3326d771ca0857be17c315f66d169310ced16faf5b382e7c5cd0b` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `734433e012c26e8918712bf0a1c8bfdf3dec374228d2a7bd3984076b0b8d9e3e` (sorted paths and manifest contents).
 
-Tracked app manifests: **198**.
+Tracked app manifests: **199**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -140,6 +140,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `pastebin` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `patience` | `program/` | roc-world, roc-web-wasm |
 | `pebble-sow` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `peg-solitaire` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `phpbb` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pig-picnic` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pinwheel-pier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
