@@ -17,7 +17,7 @@ export const routes = [
   ["citadel-race","uuu"+[1,0,0,0,0,0,2,0,0,0,2,0,2,3,0,0,0,0].map(k=>"d".repeat(k)+"x").join(""),"p1",{p1:59,p2:8,p3:0,p4:8,turns:18}],
   // The guest picks legal practice moves for humans, explicit c steps
   // for the three rivals. Check bounded termination on every host.
-  ...["brass-darts","vault-dice","lantern-lanes","compass-flip","euchre-table","harbor-auction","coral-casino","summit-bluff"]
+  ...["brass-darts","vault-dice","poker-dice","lantern-lanes","compass-flip","euchre-table","harbor-auction","coral-casino","summit-bluff"]
     .map(id=>[id,"?".repeat(640),null,{humans:1,difficulty:2}]),
   ["morris-mill","xsxwdxssdxwxsaaxwddxwx","A",{"turns":7,"a_stones":3,"b_stones":3}],
   ["pebble-sow","xaxdxdxaxxdx","A",{"turns":7,"a_score":9,"b_score":3}],
