@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `838c8109035d122a0abd1190a082e052b5e8d16b26317f06496ca945c83d7f51` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `9d7e40ae9f2e237645c1ec122a71e02c273476dae3e8ad420b6cc56d2b261575` (sorted paths and manifest contents).
 
-Tracked app manifests: **173**.
+Tracked app manifests: **174**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -67,6 +67,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `farkle` | `program/` | roc-world, roc-web-wasm |
 | `faultline` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `file-explorer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `fillomino` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `fleet-five` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `floor-pack` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `focus-blocks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
