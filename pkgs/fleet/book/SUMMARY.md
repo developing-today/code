@@ -87,6 +87,7 @@
 - [Health checks and the heal stack](operations/health-and-healing.md)
 - [The database-down drill: the queue replica](operations/replica-drill.md)
 - [Backup inventory](operations/backup-inventory.md)
+- [Native fleet queue client path](operations/native-queue-client-path.md)
 - [Backing up `fleet kv`](operations/kv-backup.md)
 - [Running the `fleet kv` central plane](operations/kv-central.md)
 - [Troubleshooting](operations/troubleshooting.md)

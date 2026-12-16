@@ -28,6 +28,7 @@ import {
   isValidAccessToken,
   protectedResourceMetadata,
   registerClient,
+  ISSUER,
   timingSafeEqual,
   tokenEndpoint,
   type OAuthEnv,
@@ -77,6 +78,14 @@ async function isAuthorizedMcpCaller(request: Request, env: Env): Promise<boolea
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    // The public Worker door is the OAuth issuer. Route admission is based
+    // on the request URL origin, never caller-controlled Host/forwarding
+    // headers; reject aliases before route handling or any KV/upstream work.
+    if (url.origin !== ISSUER) {
+      return json({ error: "misdirected request" }, 421);
+    }
+
     const path = url.pathname;
 
     // #15793 criterion 1: unauthenticated, ahead of every other
