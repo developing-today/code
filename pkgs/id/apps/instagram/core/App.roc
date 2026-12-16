@@ -276,11 +276,17 @@ view = |model| {
         [Ui.note("No photos uploaded yet.")]
     } else {
         List.map(model.media, |m| {
-            Ui.card("${m.id} (${m.album})", [
-                Ui.image("/api/instagram/media/${m.id}", m.caption),
-                Ui.text(m.caption),
-                Ui.note("blake3=${m.blake3} mime=${m.mime} likes=${U64.to_str(m.likes)} comments=${U64.to_str(List.len(m.comments))}"),
-            ])
+            # A caption created on this device has no backing image bytes.
+            counts = "likes=${U64.to_str(m.likes)} comments=${U64.to_str(List.len(m.comments))}"
+            if m.size == 0 {
+                Ui.card("Caption (${m.album})", [Ui.text(m.caption), Ui.note(counts)])
+            } else {
+                Ui.card("${m.id} (${m.album})", [
+                    Ui.image("/api/instagram/media/${m.id}", m.caption),
+                    Ui.text(m.caption),
+                    Ui.note("blake3=${m.blake3} mime=${m.mime} ${counts}"),
+                ])
+            }
         })
     }
     doc = Ui.doc(
@@ -460,6 +466,7 @@ expect {
     m_bad_mime.outcome == "refused-mime"
     and m_big.outcome == "refused-oversize"
     and m_ok.outcome == "uploaded"
+    and Str.contains(view(m_ok), "/api/instagram/media/p1")
     and m_liked.outcome == "liked"
 }
 
@@ -467,4 +474,6 @@ expect {
     m1 = stdio_update(stdio_init(0), "caption Beach")
     restored = restore(snapshot(m1))
     List.len(restored.media) == 1 and restore("bad").events == 0
+    and Str.contains(view(restored), "Beach")
+    and !(Str.contains(view(restored), "/api/instagram/media/"))
 }
