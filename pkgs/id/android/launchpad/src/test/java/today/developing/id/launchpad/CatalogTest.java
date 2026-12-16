@@ -1,0 +1,155 @@
+package today.developing.id.launchpad;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.junit.Test;
+
+import static org.junit.Assert.*;
+
+/** JVM oracles cover guest discovery, trusted routes, share round trips and room compatibility. */
+public class CatalogTest {
+    private JSONObject listing(String id) throws JSONException {
+        return new JSONObject().put("id", id).put("name", id).put("title", "Game " + id)
+                .put("namespace", "id").put("kind", "app").put("version", "1.0")
+                .put("launch", "/try/player/?app=" + id);
+    }
+
+    @Test public void publicSnapshotRetainsNoAccountEnvelope() throws JSONException {
+        JSONObject source = new JSONObject().put("actor", new JSONObject()).put("library", new JSONArray())
+                .put("groups", new JSONArray()).put("listings", new JSONArray().put(listing("test")))
+                .put("aliases", new JSONObject().put("editor", "test"));
+        JSONObject cached = Catalog.publicSnapshot(source, 123L);
+        assertEquals(3, cached.length());
+        assertEquals(123L, cached.getLong("updated"));
+        assertEquals("test", cached.getJSONObject("aliases").getString("editor"));
+        assertEquals("test", cached.getJSONArray("listings").getJSONObject(0).getString("id"));
+        source.getJSONArray("listings").put(listing("test"));
+        assertThrows(JSONException.class, () -> Catalog.publicSnapshot(source, 0L));
+        assertThrows(JSONException.class, () -> Catalog.bundled(new JSONArray()));
+    }
+
+    @Test public void packagedSeedResolvesServicesAndModules() throws JSONException {
+        JSONObject seed = Catalog.bundled(new JSONArray().put(listing("chess"))
+                .put(listing("atlas-notes").put("service", true)));
+        JSONArray list = seed.getJSONArray("listings");
+        assertEquals(Catalog.ORIGIN + "/try/player/?app=chess", Catalog.destination(list.getJSONObject(0), null));
+        assertEquals(Catalog.ORIGIN + "/try/services/atlas-notes/", Catalog.destination(list.getJSONObject(1), null));
+    }
+
+    @Test public void packagedAliasesKeepOriginalListingIds() throws JSONException {
+        JSONObject seed = Catalog.bundled(new JSONArray().put(listing("irc"))
+                .put(listing("phpbb")).put(listing("obsidian")));
+        assertEquals("irc", Catalog.shared(seed, Catalog.STORE + "?alias=chat").id);
+        assertEquals("phpbb", Catalog.shared(seed, Catalog.STORE + "?alias=forums").id);
+        assertEquals("obsidian", Catalog.shared(seed, Catalog.STORE + "?alias=vault").id);
+        assertEquals("obsidian", Catalog.shared(seed, Catalog.STORE + "?alias=obsidian").id);
+        assertEquals("Forums", seed.getJSONArray("listings").getJSONObject(1).getString("title"));
+    }
+
+    @Test public void searchCombinesTokensAcrossFieldsAndRespectsFilters() throws JSONException {
+        JSONObject chess = listing("chess").put("platforms", new JSONArray().put("Roc HTML"))
+                .put("optional", new JSONArray().put("players")).put("featured", true);
+        assertTrue(Catalog.matches(chess, "CHESS  hTmL Players", "Featured"));
+        assertFalse(Catalog.matches(chess, "chess", "Community"));
+        assertFalse(Catalog.matches(chess, "html", "Platforms"));
+        assertFalse(Catalog.matches(chess, "chess two", "Apps"));
+    }
+
+    @Test public void publisherAndOtherDestinationsMustPassThroughTheListing() throws JSONException {
+        JSONObject chess = listing("chess");
+        String review = Catalog.listingUrl("chess");
+        for (String input : new String[]{"//example.org/", "/try/player/?app=chess&room=x",
+                "/try/player/?app=other", "/try/../admin", "intent://other", "https://example.org",
+                "/try/player/?app=chess#target", "/try/%2Fother/", "javascript:alert(1)", ""}) {
+            assertEquals(review, Catalog.destination(chess.put("launch", input), null));
+        }
+        assertEquals(review, Catalog.destination(listing("chess").put("namespace", "g-studio"), null));
+        assertEquals(review, Catalog.destination(listing("chess").put("shards", 3), null));
+        assertEquals(Catalog.ORIGIN + "/try/platforms/?id=roc-html",
+                Catalog.destination(listing("roc-html").put("launch", "/try/platforms/?id=roc-html"), null));
+        assertEquals(Catalog.ORIGIN + "/try/#bill-split",
+                Catalog.destination(listing("bill-split").put("launch", "/try/#bill-split"), null));
+    }
+
+    @Test public void rejectsAmbiguousAndForeignShares() throws JSONException {
+        JSONObject seed = Catalog.bundled(new JSONArray().put(listing("irc")).put(listing("chess")));
+        String host = Catalog.ORIGIN;
+        for (String link : new String[]{
+                "http" + host.substring(5) + "/try/store/?id=irc",
+                host + ".example.org/try/store/?id=irc",
+                host + "@example.org/try/store/?id=irc",
+                host + "/try/store/?id=irc&iroh_id=x", host + "/try/store/?id=irc&alias=other",
+                host + "/try/store/?id=irc&room=one&room=two", host + "/try/store/?id=irc&room=",
+                host + "/try/store/?id=chess&room=chat", host + "/try/store/?id=irc&room=%26x",
+                host + "/try/store/?id=unknown", host + "/try/store/?id=irc#other", "irc"}) {
+            assertNull(link, Catalog.shared(seed, link));
+        }
+    }
+
+    @Test public void publicRoomAndPublisherLinksResolveToTheSameListing() throws JSONException {
+        JSONObject publicApp = listing("1234").put("namespace", "g-a").put("name", "Café & chat");
+        JSONObject data = new JSONObject().put("listings", new JSONArray().put(listing("irc"))
+                .put(listing("phpbb")).put(publicApp)).put("aliases", new JSONObject().put("chat", "irc"));
+        assertEquals("1234", Catalog.shared(data, Catalog.STORE + "?name=Cafe%CC%81+%26+chat&namespace=g-a").id);
+        assertEquals("irc", Catalog.shared(data, Catalog.STORE + "?alias=chat").id);
+        assertEquals("app-1234", Catalog.discussion(publicApp));
+        assertEquals("forum", Catalog.discussion(listing("phpbb")));
+        assertEquals("chat", Catalog.discussion(listing("irc")));
+        assertEquals("chess", Catalog.discussion(listing("chess")));
+        assertEquals("app-graph", Catalog.discussion(listing("graph").put("launch", "/try/graph/")));
+        for (String id : new String[]{"irc", "phpbb"}) {
+            for (int n = 1; n <= 48; n++) {
+                String room = "a".repeat(n);
+                String link = new Catalog.Target(id, room).url();
+                assertEquals(link, Catalog.shared(data, link).url());
+                String dest = Catalog.destination(listing(id), room);
+                assertEquals(link, Catalog.shared(data, dest).url());
+            }
+        }
+        assertFalse(Catalog.validRoom("a".repeat(49)));
+    }
+
+    @Test public void installationAddsOfflineWithoutReplacingTheHostedTarget() throws JSONException {
+        // Oracle: the same hosted URL is primary for every allowed catalog ID.
+        for (int n = 1; n <= 80; n++) {
+            String id = "a".repeat(n);
+            for (String path : new String[]{"/try/player/?app=" + id, "/try/#" + id}) {
+                JSONObject item = listing(id).put("launch", path);
+                Catalog.LaunchOptions available = new Catalog.LaunchOptions(item, null, true);
+                Catalog.LaunchOptions onlineOnly = new Catalog.LaunchOptions(item, null, false);
+                assertEquals(Catalog.ORIGIN + path, available.primaryUrl);
+                assertEquals(onlineOnly.primaryUrl, available.primaryUrl);
+                assertEquals("Live", available.primaryLabel);
+                assertEquals(id, available.offlineId);
+                assertNull(onlineOnly.offlineId);
+            }
+        }
+    }
+
+    @Test public void offlineRequiresAnInstalledSingleShardFirstPartyModule() throws JSONException {
+        // Oracle: publisher IDs, sharded apps and custom routes cannot select local code.
+        for (JSONObject item : new JSONObject[]{
+                listing("chess").put("namespace", "g-cafe"), listing("chess").put("shards", 2),
+                listing("chess").put("launch", "https://other.org"),
+                listing("chess").put("launch", "/try/player/?app=irc"), listing("chess").put("launch", "")}) {
+            Catalog.LaunchOptions options = new Catalog.LaunchOptions(item, null, true);
+            assertNull(options.offlineId);
+            assertEquals(Catalog.listingUrl("chess"), options.primaryUrl);
+            assertEquals("View in store", options.primaryLabel);
+        }
+        assertNull(new Catalog.LaunchOptions(listing("chess").put("kind", "platform"), null, true).offlineId);
+        assertNull(new Catalog.LaunchOptions(listing("chess").put("launch", "/try/services/chess/"), null, true).offlineId);
+    }
+
+    @Test public void sharedRoomsAlwaysStayLiveEvenWithAnInstalledPlayer() throws JSONException {
+        for (String id : new String[]{"irc", "phpbb"}) {
+            JSONObject item = listing(id);
+            assertEquals(id, new Catalog.LaunchOptions(item, null, true).offlineId);
+            Catalog.LaunchOptions room = new Catalog.LaunchOptions(item, "books", true);
+            assertNull(room.offlineId);
+            assertEquals("Join room", room.primaryLabel);
+            assertEquals(Catalog.ORIGIN + "/try/player/?app=" + id + "&room=books", room.primaryUrl);
+        }
+    }
+}
