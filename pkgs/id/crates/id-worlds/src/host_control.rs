@@ -164,6 +164,24 @@ pub enum ControlRequest {
         /// Who asked, recorded in the host file.
         actor: String,
     },
+    /// Hand a world to another host (#20627): stop it, fence it
+    /// archived, export it signed to a new file and record the handoff.
+    MigrateOut {
+        /// The world.
+        world: String,
+        /// Absolute path of the export file to write.
+        path: PathBuf,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Take back a migration (#20627): clear the marker and restore the
+    /// world asleep on this host.
+    AbortMigration {
+        /// The world.
+        world: String,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
 }
 
 /// The host's answer, sent as one JSON line.
@@ -212,6 +230,16 @@ pub fn parse_source(source: &str) -> Result<[u8; 32]> {
 pub(crate) fn export_body(manifest: &ExportManifest, path: &Path) -> Result<serde_json::Value> {
     let mut body = serde_json::to_value(manifest)?;
     body["path"] = serde_json::json!(path);
+    Ok(body)
+}
+
+pub(crate) fn migration_body(
+    world: &str,
+    migration: &crate::host::MigrationOut,
+) -> Result<serde_json::Value> {
+    let mut body = serde_json::to_value(migration)?;
+    body["world"] = serde_json::json!(world);
+    body["state"] = serde_json::json!(LifecycleState::Archived);
     Ok(body)
 }
 
@@ -297,6 +325,13 @@ pub async fn handle(supervisor: &mut Supervisor, request: ControlRequest) -> Con
                 .and_then(|manifest| export_body(&manifest, &path)),
             Err(error) => Err(error),
         },
+        ControlRequest::MigrateOut { world, path, actor } => supervisor
+            .migrate_out(&world, &path, &actor)
+            .await
+            .and_then(|migration| migration_body(&world, &migration)),
+        ControlRequest::AbortMigration { world, actor } => supervisor
+            .abort_migration(&world, &actor)
+            .map(|()| state_body(&world, LifecycleState::Asleep)),
     };
     match result {
         Ok(body) => ControlResponse::done(body),
