@@ -112,6 +112,29 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 - Do not change Actions enablement, runner/security settings, credentials or
   in-flight runs as part of this trigger policy.
 
+## Cargo lockfile consistency
+
+`.github/workflows/cargo-fresh-resolution.yml` has two separate jobs. The
+`frozen-lockfile` job runs `cargo metadata --frozen` for each committed Rust
+workspace lockfile: Cargo's `--frozen` means both `--locked` and `--offline`,
+so the gate neither rewrites `Cargo.lock` nor resolves newer compatible
+versions. The job first uses `cargo fetch --locked` to seed the exact locked
+package sources on GitHub-hosted runners, then runs the gate with network
+access disabled. A fully air-gapped runner must provide the matching Cargo
+registry/index cache or vendor directory before running the same check; the
+offline fixture test proves the gate itself works without network access.
+
+When a manifest change intentionally needs a lock update, run the relevant
+workspace command without `--locked` (for example,
+`cargo check --manifest-path pkgs/id/Cargo.toml` after a dependency edit, or
+`cargo update -p <package> --manifest-path <workspace>/Cargo.toml` for an
+intentional version bump), inspect the `Cargo.lock` diff, and commit the
+manifest and lock together. Do not run `cargo generate-lockfile` to satisfy
+the frozen gate. The separate `fresh-resolution` job remains the weekly
+SemVer/yank audit; it compares temporary re-resolutions and does not write
+committed locks. This workflow remains weekly/manual-only under the repository's
+no-PR-CI policy.
+
 ## Agreement registry
 
 The existing guard/build registry remains checked by
