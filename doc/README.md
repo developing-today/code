@@ -15,12 +15,13 @@ This page says where each kind of document lives in this repository and how it c
 - [Loomdeep · Lantern Trail](2026-12-12T22-04-00Z_design_loomdeep_lantern_trail/2026-12-12T22-04-00Z_design_loomdeep_lantern_trail.md) — immediate play, repeatable expeditions and accessible colony management.
 
 - [Loomdeep Realms](2026-12-12T21-08-00Z_design_loomdeep_realms/2026-12-12T21-08-00Z_design_loomdeep_realms.md) — persistent multiplayer expeditions on a sparse map with independent player orders.
-
 - [Loomdeep](2026-12-12T19-54-05Z_design_loomdeep/2026-12-12T19-54-05Z_design_loomdeep.md) — programmable settlements, shared memory and deterministic play on three Roc hosts.
 
 - [World journal format and rollback compatibility (#23876)](2026-12-12T13-14-57Z_design_world_journal_rollback_compatibility/2026-12-12T13-14-57Z_design_world_journal_rollback_compatibility.md) — refuse incompatible headers before entry decoding; rollback across a journal-version boundary requires preserving the journal and restoring a compatible binary or pre-upgrade backup; lane oc-code-06.
 - [Browser ticket-join preflight (#22017)](2026-12-12T07-07-14Z_design_browser_ticket_preflight/2026-12-12T07-07-14Z_design_browser_ticket_preflight.md) — distinguish native Iroh availability, browser transport gap and unmeasured comparative performance; first slice is a pure tested preflight model.
 - [Issue #21492 design spikes](2026-12-11T16-00-16Z_design_id-21492-feature-spikes/2026-12-11T16-00-16Z_design_id-21492-feature-spikes.md) — bounded decisions and verification gates for the five-tier authoring gradient, `IDBUNDLE` delta sync, and Croquet-style input reflection; the Inspector and Glk/Quetzal runtime criteria remain open.
+
+- [Durable writer presence recovery (#24393)](2026-12-12T21-27-22Z_design_writer_presence_recovery/2026-12-12T21-27-22Z_design_writer_presence_recovery.md) — journal process-restart leaves before exposing writer replication; lane oc-code-08.
 
 ## Recent implementation records
 

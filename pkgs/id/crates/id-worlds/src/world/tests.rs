@@ -5058,10 +5058,77 @@ mod tests {
                 event: presence_event(1, "ann", false),
             }
         );
+        assert_eq!(restored.recovery_events, vec![last.clone()]);
 
         let closed =
             WorldCore::restore("presence", WorldLimits::default(), entries[..4].to_vec()).unwrap();
         assert_eq!(closed.replay.len(), 2, "a closed join needs no extra leave");
+        assert!(closed.recovery_events.is_empty());
+    }
+
+    // Oracle: appending the reported recovery leaves makes writer and replica
+    // replay identical, with no further recovery on the next writer restart,
+    // for every generated set of participants present at process death.
+    #[test]
+    fn journaled_presence_recovery_is_idempotent_and_replica_equivalent() {
+        use proptest::prelude::*;
+
+        proptest!(|(present in proptest::collection::vec(any::<bool>(), 0..16))| {
+            let mut core = WorldCore::new("presence-property", WorldLimits::default()).unwrap();
+            let mut entries = Vec::new();
+            for (index, is_present) in present.iter().enumerate() {
+                let name = format!("participant-{index}");
+                let (participant, _) = core
+                    .issue_capability(&name, WorldScopes::GUEST, CapabilityBounds::default())
+                    .unwrap();
+                entries.push(core.issued_entry(participant.id).unwrap());
+                for joined in std::iter::once(true).chain((!is_present).then_some(false)) {
+                    entries.push(JournalEntry::System {
+                        event: WorldEvent {
+                            sequence: 0,
+                            participant_id: 0,
+                            kind: WorldEventKind::System {
+                                event: presence_event(participant.id, &name, joined),
+                            },
+                        },
+                    });
+                }
+            }
+            // The header names the version the entries require, as the
+            // store's append path leaves it: live-minted `Issued` entries
+            // carry `issued_at`, which requires the join-times version
+            // (#11960), so a version-1 header over them is a journal no
+            // writer produces and restore rightly refuses it.
+            let version = entries
+                .iter()
+                .map(journal_version_required_by)
+                .max()
+                .unwrap_or(JOURNAL_VERSION);
+            entries.insert(
+                0,
+                JournalEntry::Created {
+                    world_id: "presence-property".to_owned(),
+                    version,
+                },
+            );
+            let restored = WorldCore::restore(
+                "presence-property", WorldLimits::default(), entries.clone(),
+            ).unwrap();
+            prop_assert_eq!(restored.recovery_events.len(), present.iter().filter(|p| **p).count());
+            let expected_replay = restored.replay;
+            entries.extend(restored.recovery_events.into_iter().map(|event| JournalEntry::System { event }));
+            let reopened = WorldCore::restore(
+                "presence-property", WorldLimits::default(), entries.clone(),
+            ).unwrap();
+            let replica = WorldCore::restore_replica(
+                "presence-property", WorldLimits::default(), entries,
+            ).unwrap();
+            prop_assert!(reopened.recovery_events.is_empty());
+            prop_assert!(replica.recovery_events.is_empty());
+            prop_assert!(replica.presence.is_empty());
+            prop_assert_eq!(&reopened.replay, &expected_replay);
+            prop_assert_eq!(reopened.replay, replica.replay);
+        });
     }
 
     #[test]

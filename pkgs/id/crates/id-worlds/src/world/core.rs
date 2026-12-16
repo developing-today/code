@@ -589,7 +589,9 @@ impl WorldCore {
     /// Fails if the journal belongs to another world, uses an unknown
     /// version, or is internally inconsistent (out-of-order sequences,
     /// unknown participants, malformed digests). A bad journal is refused,
-    /// never partially applied.
+    /// never partially applied. Writer restore reports synthesized
+    /// process-restart leaves separately in `RestoredWorld::recovery_events`
+    /// so the durable opener can append them before serving replication.
     pub fn restore(
         world_id: impl Into<String>,
         limits: WorldLimits,
@@ -671,6 +673,7 @@ impl WorldCore {
         let mut core = Self::new(world_id, limits)?;
         let mut program = None;
         let mut replay = Vec::new();
+        let mut recovery_events = Vec::new();
         let mut present: BTreeMap<u64, u64> = BTreeMap::new();
         // The install a `ProgramStateCarried` entry may still attach to
         // (#8546): its sequence and the module it replaced. Only the
@@ -747,6 +750,7 @@ impl WorldCore {
                     core,
                     program,
                     replay,
+                    recovery_events,
                     presence: BTreeMap::new(),
                 });
             }
@@ -2078,16 +2082,16 @@ impl WorldCore {
                 let name = core
                     .participant(participant)
                     .map_or_else(|| participant.to_string(), |p| p.display_name);
-                replay.push(WorldEvent {
+                let event = WorldEvent {
                     sequence: 0,
                     participant_id: 0,
                     kind: WorldEventKind::System {
                         event: presence_event(participant, &name, false),
                     },
-                });
-                if let Some(event) = replay.last() {
-                    core.record_admin_history(event.clone());
-                }
+                };
+                replay.push(event.clone());
+                recovery_events.push(event.clone());
+                core.record_admin_history(event);
             }
         }
         let presence = if preserve_presence {
@@ -2101,6 +2105,7 @@ impl WorldCore {
             core,
             program,
             replay,
+            recovery_events,
             presence,
         })
     }
