@@ -1,0 +1,67 @@
+import pdf.Pdf
+
+Consumer := {}.{}
+
+Line : { text : Str, byte : U64, index : U64 }
+
+document = Pdf.doc("", [
+    Pdf.paragraph("First sheet"),
+    Pdf.page_break,
+    Pdf.paragraph("Second sheet"),
+    Pdf.page_break,
+    Pdf.paragraph("Third sheet"),
+])
+
+## Derive offsets from scanning the public output line by line rather
+## than calling Pdf's padding or offset helpers.
+index_lines : Str -> List(Line)
+index_lines = |source| {
+    result = List.fold_with_index(Str.split_on(source, "\n"), { next: 0.U64, lines: [] }, |acc, text, index| {
+        row : Line
+        row = { text, byte: acc.next, index }
+        { next: acc.next + Str.count_utf8_bytes(text) + 1, lines: List.append(acc.lines, row) }
+    })
+    result.lines
+}
+
+at : List(Line), U64 -> Str
+at = |lines, i| (List.get(lines, i) ?? { text: "", byte: 0, index: 0 }).text
+
+xref_consistent : Str -> Bool
+xref_consistent = |source| {
+    lines = index_lines(source)
+    objects = List.keep_if(lines, |row| Str.ends_with(row.text, " 0 obj"))
+    tables = List.keep_if(lines, |row| row.text == "xref")
+    match List.first(tables) {
+        Ok(xref) => {
+            entries = List.len(objects) + 1
+            checked = List.fold_with_index(objects, Bool.True, |ok, row, i| {
+                num = U64.to_str(i + 1)
+                offset = U64.to_str(row.byte)
+                digits = Str.count_utf8_bytes(offset)
+                file_entry = at(lines, xref.index + 3 + i)
+                if digits > 10 { Bool.False } else {
+                    padding = Str.join_with(List.repeat("0", 10 - digits), "")
+                    ok and row.text == "${num} 0 obj" and row.byte < xref.byte and
+                        file_entry == "${padding}${offset} 00000 n "
+                }
+            })
+            List.len(tables) == 1 and entries == 12 and at(lines, 0) == "%PDF-1.4" and
+                at(lines, xref.index + 1) == "0 12" and
+                at(lines, xref.index + 2) == "0000000000 65535 f " and
+                at(lines, xref.index + 2 + entries) == "trailer" and
+                Str.ends_with(source, "startxref\n${U64.to_str(xref.byte)}\n%%EOF\n") and checked
+        }
+        Err(_) => Bool.False
+    }
+}
+
+expect xref_consistent(Pdf.render_str(document))
+
+expect {
+    output = Pdf.render_str(document)
+    Str.contains(output, "/Count 3 >>") and
+        Str.contains(output, "(First sheet) Tj") and
+        Str.contains(output, "(Second sheet) Tj") and
+        Str.contains(output, "(Third sheet) Tj")
+}
