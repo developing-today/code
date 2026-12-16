@@ -1,13 +1,14 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `b602060db72932db2b3a24f30b70ad57931ed4d45eded1e0435623b6a8c40bfa` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `a1e586557b59c7d6d5b9f2f5bdc35fec65a02c5d61f5a724bb77ac92fa313ed1` (sorted paths and manifest contents).
 
-Tracked app manifests: **200**.
+Tracked app manifests: **201**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
 | App ID | Program source | Declared hosts |
 | --- | --- | --- |
+| `akari-lightup` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `anagram-arena` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `artillery-wind` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `asteroids` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
