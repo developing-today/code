@@ -262,6 +262,9 @@ jobs:
       - name: Harbor Hex tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/harbor-hex/program/main.roc
 
+      - name: Hnefatafl rules-core oracles
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/program/main.roc
+
       - name: Chess tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/chess/program/main.roc
 
