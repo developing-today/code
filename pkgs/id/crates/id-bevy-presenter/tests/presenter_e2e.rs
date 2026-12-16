@@ -17,11 +17,12 @@ use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::Arc;
 
+use id_bevy_bridge::{AppendGate, GateVerdict, Intent, JournalDelta, Proposal, replay};
 use id_bevy_presenter::host::OUTSIDE_ARENA;
 use id_bevy_presenter::remote::{Reply, Request, spawn_host};
 use id_bevy_presenter::{
-    AVATAR, Cue, PresentedFrame, PresenterEvent, RemoteError, RemoteWorld, ScriptRun,
-    device_manifest, parse_script, run_script,
+    AVATAR, Cue, EmbeddedHost, HostSettings, PresentedFrame, PresenterEvent, RemoteError,
+    RemoteWorld, ScriptRun, device_manifest, parse_script, presenter_schema, run_script,
 };
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_id-bevy-presenter");
@@ -254,4 +255,106 @@ fn the_binary_runs_a_script_against_its_own_host_process() {
         .output()
         .unwrap();
     assert_eq!(refused.status.code(), Some(2));
+}
+
+#[test]
+fn compacted_host_journal_replays_the_same_state_and_reopens() {
+    let root = std::env::temp_dir().join(format!(
+        "id-bevy-presenter-compaction-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let full_path = root.join("full.journal");
+    let compacted_path = root.join("compacted.journal");
+    let settings = |threshold| {
+        let mut settings = HostSettings::arena(Vec::new());
+        settings.journal_compaction_threshold = threshold;
+        settings
+    };
+    let genesis = vec![
+        vec![JournalDelta::Upsert {
+            position: 0,
+            id: "avatar".to_owned(),
+            values: vec![
+                ("name".to_owned(), serde_json::json!("Avatar")),
+                ("position".to_owned(), serde_json::json!([0.0, 0.0])),
+            ],
+        }],
+        vec![JournalDelta::Upsert {
+            position: 0,
+            id: "retired".to_owned(),
+            values: vec![("name".to_owned(), serde_json::json!("Retired"))],
+        }],
+        vec![JournalDelta::Retract {
+            position: 0,
+            id: "retired".to_owned(),
+        }],
+    ];
+    let full = EmbeddedHost::create(&full_path, genesis.clone(), settings(0)).unwrap();
+    let compacted = EmbeddedHost::create(&compacted_path, genesis, settings(16)).unwrap();
+
+    for step in 0..96_u64 {
+        let intent = Intent {
+            intent_id: step + 1,
+            based_on: full.head(),
+            proposal: Proposal::Upsert {
+                id: "avatar".to_owned(),
+                values: vec![(
+                    "position".to_owned(),
+                    serde_json::json!([f64::from(u32::try_from(step % 4).unwrap()) - 1.0, 0.0]),
+                )],
+            },
+        }
+        .to_input_frame();
+        let expected = full.submit(&intent);
+        assert!(matches!(expected.clone(), GateVerdict::Accepted { .. }));
+        assert_eq!(compacted.submit(&intent), expected);
+    }
+
+    let stale = Intent {
+        intent_id: 10_000,
+        based_on: Some(3),
+        proposal: Proposal::Upsert {
+            id: "avatar".to_owned(),
+            values: vec![("position".to_owned(), serde_json::json!([0.0, 0.0]))],
+        },
+    }
+    .to_input_frame();
+    let expected_stale = full.submit(&stale);
+    assert!(matches!(
+        expected_stale.clone(),
+        GateVerdict::Rejected { .. }
+    ));
+    assert_eq!(compacted.submit(&stale), expected_stale);
+
+    let full_journal = full.journal();
+    let compacted_journal = compacted.journal();
+    assert!(
+        compacted_journal.len() < full_journal.len() / 4,
+        "compaction retained {} of {} positions",
+        compacted_journal.len(),
+        full_journal.len()
+    );
+    let schema = presenter_schema();
+    let expected_state = replay(&schema, &full_journal, None).unwrap();
+    assert_eq!(
+        replay(&schema, &compacted_journal, None).unwrap(),
+        expected_state
+    );
+    assert!(
+        std::fs::metadata(&compacted_path).unwrap().len()
+            < std::fs::metadata(&full_path).unwrap().len() / 2,
+        "snapshot-and-truncate should reduce the journal file"
+    );
+
+    full.close().unwrap();
+    compacted.close().unwrap();
+    let reopened = EmbeddedHost::open(&compacted_path, settings(0)).unwrap();
+    assert_eq!(
+        replay(&schema, &reopened.journal(), None).unwrap(),
+        expected_state
+    );
+    reopened.close().unwrap();
+    std::fs::remove_dir_all(root).unwrap();
 }
