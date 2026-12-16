@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `838d30ecf8081e21af8749c127cc17d6261ce75d4395708b29e80950190f05ae` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `c0a92651b752f1765f2589d881e49c2c61dab1ec41337b3e2d5f91260bc8b6d5` (sorted paths and manifest contents).
 
-Tracked app manifests: **192**.
+Tracked app manifests: **193**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -139,6 +139,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `pebble-sow` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `phpbb` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pig-picnic` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `pinochle` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pinwheel-pier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pipe-puzzle` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `poker-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio |
