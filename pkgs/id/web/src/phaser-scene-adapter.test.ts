@@ -219,7 +219,8 @@ describe("Phaser ID world scene adapter", () => {
     expect(button.textContent).toBe("Undo shape");
 
     button.disabled = true;
-    expect(button.dispatchEvent(new MouseEvent("click", { cancelable: true }))).toBe(true);
+    button.dispatchEvent(new MouseEvent("click", { cancelable: true }));
+    expect(host.intents).toEqual([intent]);
     button.disabled = false;
     const canceled = new MouseEvent("click", { cancelable: true });
     canceled.preventDefault();
