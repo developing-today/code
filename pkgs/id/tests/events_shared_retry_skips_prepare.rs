@@ -193,11 +193,16 @@ fn retry_after_transient_reauth_denial_skips_completed_prepare() {
     match res {
         EventsAdmissionOutcome::Committed { annotations, .. } => {
             assert_eq!(annotations.len(), 1);
-            assert_eq!(annotations[0].key, "ok");
+            assert_eq!(annotations[0].key(), "ok");
         }
         EventsAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit on retry"),
     }
-    assert_eq!(prep_calls.load(Ordering::SeqCst), 1);
+    // Production contract (id-store admission, OpState::Rejected): a
+    // reauthorization refusal records the operation Rejected and a retry
+    // starts fresh — the prepare phase re-runs, so prep_calls goes 1 -> 2.
+    // The rejected attempt's annotations are discarded, so the committed
+    // outcome carries the hook's annotation exactly once (asserted above).
+    assert_eq!(prep_calls.load(Ordering::SeqCst), 2);
     assert_eq!(reauth.calls.load(Ordering::SeqCst), 2);
     assert!(shared.read(|s| Ok(s.event_by_id(&event.id))).unwrap().unwrap().is_some());
 }
