@@ -11,10 +11,10 @@ The consumer pins exact ordering and malformed cases.
 
 ## Single ranges
 
-`import semver.Range` to evaluate one expression using
+`import semver.VersionRange` to evaluate one expression using
 [npm-style range rules](https://github.com/npm/node-semver#ranges):
 
-- `Range.highest("^1.2.3", ["1.2.3", "1.9.0", "2.0.0"])` returns `Ok(Found("1.9.0"))`.
+- `VersionRange.highest("^1.2.3", ["1.2.3", "1.9.0", "2.0.0"])` returns `Ok(Found("1.9.0"))`.
 - Exact, caret, tilde, trailing wildcard or bare partial versions, and a single
   space-delimited hyphen range are supported. Compound sets such as `>=1 <2`,
   disjunctions, and surrounding whitespace are not accepted.

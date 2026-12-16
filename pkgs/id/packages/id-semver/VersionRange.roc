@@ -7,7 +7,7 @@ Failure : [InvalidRange, InvalidVersion]
 Selection : [Found(Str), NoMatch]
 
 ## Supported single npm-style expressions; see the package README for limits.
-Range := {}.{
+VersionRange := {}.{
     satisfies : Str, Str -> Try(Bool, Failure)
     satisfies = |range, candidate| match parse_range(range) {
         Err(_) => Err(InvalidRange)
