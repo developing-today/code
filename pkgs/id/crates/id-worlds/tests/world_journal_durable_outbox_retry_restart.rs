@@ -151,7 +151,7 @@ fn durable_outbox_pending_entry_drains_cleanly_after_restart() {
         calls: calls_after.clone(),
     }));
     let restarted = WorldJournalAdmission::new(p2);
-    let remaining = restarted.pipeline().retry_pending_outbox(&op("op-dur-retry"));
+    let remaining = restarted.pipeline().retry_outbox().unwrap();
     assert!(remaining.is_empty());
     assert_eq!(calls_after.load(Ordering::SeqCst), 1);
 }
