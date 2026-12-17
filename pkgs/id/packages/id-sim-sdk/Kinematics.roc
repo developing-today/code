@@ -78,11 +78,10 @@ Kinematics := {}.{
         }
     }
 
-    ## Inclusive circle intersection with an axis-aligned closed box.
-    ## Degenerate boxes are valid. Inverted bounds are refused before
-    ## radius validation. Clamp first so no coordinate subtraction narrows.
-    circle_intersects_box : Vec2, Fixed, Vec2, Vec2 -> Try(Bool, [InvalidBounds, NegativeRadius])
-    circle_intersects_box = |center, radius, lower, upper| {
+    ## Nearest point in a closed box, keeping interior points unchanged.
+    ## Degenerate boxes are valid; inverted bounds are never normalized.
+    nearest_box_point : Vec2, Vec2, Vec2 -> Try(Vec2, [InvalidBounds])
+    nearest_box_point = |point, lower, upper| {
         lo_x = Fixed.to_raw(lower.x)
         lo_y = Fixed.to_raw(lower.y)
         hi_x = Fixed.to_raw(upper.x)
@@ -90,12 +89,21 @@ Kinematics := {}.{
         if lo_x > hi_x or lo_y > hi_y {
             Err(InvalidBounds)
         } else {
-            near_x = Fixed.from_raw(clamp_raw(Fixed.to_raw(center.x), lo_x, hi_x))
-            near_y = Fixed.from_raw(clamp_raw(Fixed.to_raw(center.y), lo_y, hi_y))
-            match within_radius(center, { x: near_x, y: near_y }, radius) {
-                Err(NegativeRadius) => Err(NegativeRadius)
-                Ok(overlaps) => Ok(overlaps)
-            }
+            Ok({
+                x: Fixed.from_raw(clamp_raw(Fixed.to_raw(point.x), lo_x, hi_x)),
+                y: Fixed.from_raw(clamp_raw(Fixed.to_raw(point.y), lo_y, hi_y)),
+            })
+        }
+    }
+
+    ## Inclusive circle intersection with an axis-aligned closed box.
+    ## Bounds are validated before the radius; clamp before any subtraction.
+    circle_intersects_box : Vec2, Fixed, Vec2, Vec2 -> Try(Bool, [InvalidBounds, NegativeRadius])
+    circle_intersects_box = |center, radius, lower, upper| match nearest_box_point(center, lower, upper) {
+        Err(InvalidBounds) => Err(InvalidBounds)
+        Ok(nearest) => match within_radius(center, nearest, radius) {
+            Err(NegativeRadius) => Err(NegativeRadius)
+            Ok(overlaps) => Ok(overlaps)
         }
     }
 

@@ -108,6 +108,8 @@ for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-gro
 done
 echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
+echo "=== Date Difference & Business Days (#26192) ==="
+roc test apps/date-business-days/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="

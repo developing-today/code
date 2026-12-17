@@ -67,6 +67,15 @@ class Catalog(unittest.TestCase):
         self.assertTrue(any(line.startswith("decode_page :") and "CursorMismatch" in line
                             for line in text_members))
 
+    def test_generic_and_nongeneric_record_backed_modules_are_searchable(self):
+        for module, method in (("SparseSet", "ordered_page"), ("Fixed", "round_int_even")):
+            with self.subTest(module=module, method=method):
+                rows = json.loads(self.search("--all", "--json", "--matched-signatures",
+                                              f"id-sim-sdk.{module}.{method}").stdout)
+                self.assertEqual([(row["package"], row["module"]) for row in rows],
+                                 [("id-sim-sdk", module)])
+                self.assertTrue(any(sig.startswith(f"{method} : ") for sig in rows[0]["signatures"]))
+
     def test_repository_scope(self):
         # Oracle: a legacy module is discoverable only by explicit opt-in.
         self.search("Qr.to_svg", status=1)

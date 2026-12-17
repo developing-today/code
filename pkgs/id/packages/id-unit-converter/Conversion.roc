@@ -6,6 +6,9 @@ Conversion := {}.{
     SpeedUnit := [MetersPerSecond, KilometersPerHour, MilesPerHour, FeetPerSecond, Knot].{}
     AreaUnit := [SquareCentimeter, SquareMeter, SquareInch, SquareFoot, InternationalAcre, Hectare].{}
     VolumeUnit := [Milliliter, Liter, UsLiquidGallon, UsCustomaryCup, UsFluidOunce].{}
+    DurationUnit := [Microsecond, Millisecond, Second, Minute, Hour, Day, Week].{}
+    EnergyUnit := [Joule, Kilojoule, Megajoule, WattHour, KilowattHour].{}
+    PressureUnit := [Pascal, Hectopascal, Kilopascal, Bar, StandardAtmosphere].{}
     TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
     TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
     Rational := { numerator : I64, denominator : I64 }.{}
@@ -71,6 +74,39 @@ Conversion := {}.{
         }
     }
 
+    ## Fixed elapsed durations, not civil time. A day is 24 hours and a
+    ## week is seven days. One million input thousandths still fits I64.
+    convert_duration : I64, DurationUnit, DurationUnit -> Try(Rational, Failure)
+    convert_duration = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * duration_factor(source), 1000 * duration_factor(destination)))
+        }
+    }
+
+    ## Signed thousandths of source energy to exact whole destination energy.
+    ## Ratios use joules, so 1 Wh = 3,600 J and the cap keeps all products in I64.
+    convert_energy : I64, EnergyUnit, EnergyUnit -> Try(Rational, Failure)
+    convert_energy = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * energy_factor(source), 1000 * energy_factor(destination)))
+        }
+    }
+
+    ## Exact conversion of signed pressure readings or differences. This
+    ## applies no reference offset and does not infer gauge versus absolute.
+    convert_pressure : I64, PressureUnit, PressureUnit -> Try(Rational, Failure)
+    convert_pressure = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * pressure_factor(source), 1000 * pressure_factor(destination)))
+        }
+    }
+
     ## Convert signed thousandths of a source degree; output is the exact
     ## number of whole destination degrees as a reduced signed fraction.
     ## Both source signs are bounded to 1,000,000,000 thousandths; actual
@@ -117,6 +153,35 @@ Conversion := {}.{
             Ok(reduce_ratio(delta_ninths, denominator))
         }
     }
+}
+
+duration_factor : Conversion.DurationUnit -> I64
+duration_factor = |unit| match unit {
+    Conversion.DurationUnit.Microsecond => 1
+    Conversion.DurationUnit.Millisecond => 1000
+    Conversion.DurationUnit.Second => 1000000
+    Conversion.DurationUnit.Minute => 60000000
+    Conversion.DurationUnit.Hour => 3600000000
+    Conversion.DurationUnit.Day => 86400000000
+    Conversion.DurationUnit.Week => 604800000000
+}
+
+energy_factor : Conversion.EnergyUnit -> I64
+energy_factor = |unit| match unit {
+    Conversion.EnergyUnit.Joule => 1
+    Conversion.EnergyUnit.Kilojoule => 1000
+    Conversion.EnergyUnit.Megajoule => 1000000
+    Conversion.EnergyUnit.WattHour => 3600
+    Conversion.EnergyUnit.KilowattHour => 3600000
+}
+
+pressure_factor : Conversion.PressureUnit -> I64
+pressure_factor = |unit| match unit {
+    Conversion.PressureUnit.Pascal => 1
+    Conversion.PressureUnit.Hectopascal => 100
+    Conversion.PressureUnit.Kilopascal => 1000
+    Conversion.PressureUnit.Bar => 100000
+    Conversion.PressureUnit.StandardAtmosphere => 101325
 }
 
 UnitInfo : { is_length : Bool, factor : I64 }

@@ -92,3 +92,26 @@ expect {
         VersionRange.lowest_any("^1.0.0 || ^0.4.0", versions) == Ok(Found("1.2.3+old")) and
         VersionRange.highest("^1.0.0", List.append(versions, "invalid")) == Err(InvalidVersion)
 }
+
+expect match VersionRange.partition_any("1.* || 2.0.0", ["2.0.0+x", "3.0.0", "1.2.3+old", "2.0.0+x", "2.0.1"]) {
+    Ok(result) => result.matching == ["2.0.0+x", "1.2.3+old", "2.0.0+x"] and result.excluded == ["3.0.0", "2.0.1"]
+    _ => Bool.False
+}
+
+expect match VersionRange.partition_any("1.* || 2.0.0", ["1.2.3", "2.0.1", "bad"]) {
+    Err(InvalidVersion) => Bool.True
+    _ => Bool.False
+}
+
+expect match VersionRange.partition_any(">=1.2.3-beta.1 <1.2.3-beta.2 || <2.0.0",
+    ["1.2.3-beta.1+same", "1.2.3-beta.3", "1.2.3", "1.2.3-beta.1+same", "2.0.0"]) {
+    Ok(result) =>
+        result.matching == ["1.2.3-beta.1+same", "1.2.3", "1.2.3-beta.1+same"] and
+        result.excluded == ["1.2.3-beta.3", "2.0.0"]
+    _ => Bool.False
+}
+
+expect match VersionRange.partition_any("1.* || malformed", []) {
+    Err(InvalidRange) => Bool.True
+    _ => Bool.False
+}

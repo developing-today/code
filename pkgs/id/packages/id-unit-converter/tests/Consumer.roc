@@ -116,3 +116,79 @@ expect match Conversion.convert_area(0 - 1000001, Conversion.AreaUnit.Hectare, C
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+expect match Conversion.convert_duration(1000, Conversion.DurationUnit.Week, Conversion.DurationUnit.Hour) {
+    Ok(ratio) => ratio.numerator == 168 and ratio.denominator == 1
+    _ => Bool.False
+}
+
+expect match Conversion.convert_duration(-1250, Conversion.DurationUnit.Minute, Conversion.DurationUnit.Hour) {
+    Ok(ratio) => ratio.numerator == -1 and ratio.denominator == 48
+    _ => Bool.False
+}
+
+expect match Conversion.convert_duration(1, Conversion.DurationUnit.Microsecond, Conversion.DurationUnit.Week) {
+    Ok(ratio) => ratio.numerator == 1 and ratio.denominator == 604800000000000
+    _ => Bool.False
+}
+
+expect match Conversion.convert_duration(1000000, Conversion.DurationUnit.Week, Conversion.DurationUnit.Microsecond) {
+    Ok(ratio) => ratio.numerator == 604800000000000 and ratio.denominator == 1
+    _ => Bool.False
+}
+
+expect match Conversion.convert_duration(1000001, Conversion.DurationUnit.Day, Conversion.DurationUnit.Hour) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+expect match Conversion.convert_energy(1000, Conversion.EnergyUnit.KilowattHour, Conversion.EnergyUnit.Megajoule) {
+    Ok(ratio) => ratio.numerator == 18 and ratio.denominator == 5
+    _ => Bool.False
+}
+
+expect match Conversion.convert_energy(-1250, Conversion.EnergyUnit.WattHour, Conversion.EnergyUnit.Kilojoule) {
+    Ok(ratio) => ratio.numerator == -9 and ratio.denominator == 2
+    _ => Bool.False
+}
+
+expect match Conversion.convert_energy(1, Conversion.EnergyUnit.Joule, Conversion.EnergyUnit.KilowattHour) {
+    Ok(ratio) => ratio.numerator == 1 and ratio.denominator == 3600000000
+    _ => Bool.False
+}
+
+expect match Conversion.convert_energy(1000000, Conversion.EnergyUnit.KilowattHour, Conversion.EnergyUnit.Joule) {
+    Ok(ratio) => ratio.numerator == 3600000000 and ratio.denominator == 1
+    _ => Bool.False
+}
+
+expect match Conversion.convert_energy(0, Conversion.EnergyUnit.Megajoule, Conversion.EnergyUnit.WattHour) {
+    Ok(ratio) => ratio.numerator == 0 and ratio.denominator == 1
+    _ => Bool.False
+}
+
+expect match Conversion.convert_energy(-1000001, Conversion.EnergyUnit.KilowattHour, Conversion.EnergyUnit.Joule) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+expect match Conversion.convert_pressure(1000, Conversion.PressureUnit.StandardAtmosphere, Conversion.PressureUnit.Kilopascal) {
+    Ok(ratio) => ratio.numerator == 4053 and ratio.denominator == 40
+    _ => Bool.False
+}
+expect match Conversion.convert_pressure(-750, Conversion.PressureUnit.Bar, Conversion.PressureUnit.Hectopascal) {
+    Ok(ratio) => ratio.numerator == -750 and ratio.denominator == 1
+    _ => Bool.False
+}
+expect match Conversion.convert_pressure(1, Conversion.PressureUnit.Pascal, Conversion.PressureUnit.StandardAtmosphere) {
+    Ok(ratio) => ratio.numerator == 1 and ratio.denominator == 101325000
+    _ => Bool.False
+}
+expect match Conversion.convert_pressure(1000000, Conversion.PressureUnit.StandardAtmosphere, Conversion.PressureUnit.Pascal) {
+    Ok(ratio) => ratio.numerator == 101325000 and ratio.denominator == 1
+    _ => Bool.False
+}
+expect match Conversion.convert_pressure(-1000001, Conversion.PressureUnit.Bar, Conversion.PressureUnit.Pascal) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}

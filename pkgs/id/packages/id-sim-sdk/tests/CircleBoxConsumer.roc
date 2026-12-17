@@ -26,3 +26,17 @@ expect Kinematics.boxes_overlap(point(-10, -10), point(10, 10), point(11, -2), p
 expect Kinematics.boxes_overlap(point(-2147483648, -2147483648), point(2147483647, 2147483647), point(-2147483648, 2147483647), point(-2147483648, 2147483647)) == Ok(Bool.True)
 expect Kinematics.boxes_overlap(point(0, 0), point(5, 5), point(3, 4), point(2, 9)) == Err(InvalidBounds)
 expect Kinematics.boxes_overlap(point(0, 2), point(5, 1), point(0, 0), point(5, 5)) == Err(InvalidBounds)
+
+nearest_is : Kinematics.Vec2, Kinematics.Vec2, Kinematics.Vec2, I32, I32 -> Bool
+nearest_is = |p, lower, upper, wanted_x, wanted_y| match Kinematics.nearest_box_point(p, lower, upper) {
+    Ok(near) => Fixed.to_raw(near.x) == wanted_x and Fixed.to_raw(near.y) == wanted_y
+    Err(_) => Bool.False
+}
+
+expect nearest_is(point(-20, 24), point(-7, 2), point(11, 19), -7, 19)
+expect nearest_is(point(3, 8), point(-7, 2), point(11, 19), 3, 8)
+expect nearest_is(point(-2147483648, 2147483647), point(9, -7), point(9, -7), 9, -7)
+expect match Kinematics.nearest_box_point(point(0, 0), point(-7, 19), point(11, 2)) {
+    Err(InvalidBounds) => Bool.True
+    Ok(_) => Bool.False
+}

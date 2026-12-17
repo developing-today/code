@@ -46,6 +46,21 @@ VersionRange := {}.{
         })
     }
 
+    ## Partition once for callers displaying both results and exclusions.
+    ## Preserve source order, duplicates and original build spelling.
+    partition_any : Str, List(Str) -> Try({ matching : List(Str), excluded : List(Str) }, Failure)
+    partition_any = |range, candidates| match parse_alternatives(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rules) => List.fold(candidates, Ok({ matching: [], excluded: [] }), |acc, candidate| match acc {
+            Err(problem) => Err(problem)
+            Ok(groups) => match evaluate_any(rules, candidate) {
+                Err(problem) => Err(problem)
+                Ok(Bool.True) => Ok({ ..groups, matching: List.append(groups.matching, candidate) })
+                Ok(Bool.False) => Ok({ ..groups, excluded: List.append(groups.excluded, candidate) })
+            }
+        })
+    }
+
     highest_any : Str, List(Str) -> Try(Selection, Failure)
     highest_any = |range, candidates| select_any(range, candidates, Bool.False)
 
