@@ -78,6 +78,7 @@ pub mod numeric_order;
 pub mod numeric_value;
 pub mod oidc_login;
 pub mod opaque_login;
+pub mod pcap_redaction;
 pub mod port;
 pub mod portable_graph;
 pub mod presentation_asset;
