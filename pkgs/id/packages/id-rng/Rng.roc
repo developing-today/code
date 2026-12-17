@@ -55,14 +55,35 @@ Rng := {}.{
         if count > 256 {
             Err(TooManyCards)
         } else {
-            result = List.fold(deck, { state, left: deck, cards: List.with_capacity(count) }, |acc, fallback| {
-                next = step(acc.state)
-                pick = (next / 1024) % List.len(acc.left)
-                card = List.get(acc.left, pick) ?? fallback
-                rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-                { state: next, left: rest, cards: List.append(acc.cards, card) }
-            })
+            result = draw_legacy_prefix(state, deck, count)
             Ok({ state: result.state, cards: result.cards })
         }
+    }
+
+    ## Draw exactly count cards, preserving source order among the survivors.
+    ## Supply the returned state and remaining cards to continue the same deal.
+    ## A zero draw preserves even a raw zero state.
+    legacy_deal_prefix : U64, List(a), U64 -> Try({ state : U64, cards : List(a), remaining : List(a) }, [TooManyCards, TooManyDraws])
+    legacy_deal_prefix = |state, deck, count| {
+        size = List.len(deck)
+        if size > 256 {
+            Err(TooManyCards)
+        } else if count > size {
+            Err(TooManyDraws)
+        } else {
+            result = draw_legacy_prefix(state, deck, count)
+            Ok({ state: result.state, cards: result.cards, remaining: result.left })
+        }
+    }
+
+    draw_legacy_prefix : U64, List(a), U64 -> { state : U64, cards : List(a), left : List(a) }
+    draw_legacy_prefix = |state, deck, count| {
+        List.fold(List.take_first(deck, count), { state, left: deck, cards: List.with_capacity(count) }, |acc, fallback| {
+            next = step(acc.state)
+            pick = (next / 1024) % List.len(acc.left)
+            card = List.get(acc.left, pick) ?? fallback
+            rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
+            { state: next, left: rest, cards: List.append(acc.cards, card) }
+        })
     }
 }
