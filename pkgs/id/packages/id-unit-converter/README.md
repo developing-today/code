@@ -2,7 +2,7 @@
 
 Convert values without routing exact rational results through floating-point display rounding.
 
-- `Conversion`: typed unit conversion returning a rational result or a typed failure.
+- `Conversion`: typed unit conversion returning a rational result or a typed failure. Use `convert_temperature_delta` for a signed difference, without the offsets or absolute-zero check of a temperature reading.
 - `ConversionText`: parse a textual request and format the result, retaining exact fractions where needed.
 
 The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
