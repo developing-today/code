@@ -192,6 +192,31 @@ test('appendLine writes the whole line in one append', () => {
   assert.deepEqual(readLines(target), ['{"a":1}', '{"b":2}']);
 });
 
+test('appendLine completes short writes and surfaces a write that makes no progress', () => {
+  const target = tmpTarget();
+  const writeSync = fs.writeSync;
+  let shortWrites = 0;
+  fs.writeSync = (fd, buffer, offset, length) => {
+    shortWrites += 1;
+    return writeSync(fd, buffer, offset, Math.min(length, 3));
+  };
+  try {
+    appendLine(target, '{"kind":"complete"}');
+  } finally {
+    fs.writeSync = writeSync;
+  }
+  assert.ok(shortWrites > 1, 'test must exercise multiple writes');
+  assert.deepEqual(readLines(target).map(JSON.parse), [{ kind: 'complete' }]);
+
+  fs.writeSync = () => 0;
+  try {
+    assert.throws(() => appendLine(target, '{"kind":"incomplete"}'), /made no progress/);
+  } finally {
+    fs.writeSync = writeSync;
+  }
+  assert.deepEqual(readLines(target).map(JSON.parse), [{ kind: 'complete' }]);
+});
+
 test('CLI: argument, stdin, quarantine and unwritable all exit 0', () => {
   const target = tmpTarget();
   const env = { ...process.env, AI_RECORDINGS_FILE: target };
