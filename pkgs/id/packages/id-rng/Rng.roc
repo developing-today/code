@@ -45,6 +45,34 @@ Rng := {}.{
         Ok({ state: next, index: next % count })
     }
 
+    ## Opt-in balanced range projection for new deterministic games. Accept
+    ## only an exact multiple of count from the nonzero state space, divided
+    ## evenly among indices. Return the last accepted state for replay.
+    ## This is not cryptographic or independent randomness. Stop after 64
+    ## steps; an exhausted draw returns no partial result.
+    draw_balanced_index : U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, RejectionLimit])
+    draw_balanced_index = |state, count| {
+        if count == 0 { Err(EmptyRange) }
+        else {
+            maximum = 18446744073709551615.U64
+            accept_limit = maximum - maximum % count
+            draw_balanced(state, count, accept_limit, 64)
+        }
+    }
+
+    draw_balanced : U64, U64, U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, RejectionLimit])
+    draw_balanced = |state, count, accept_limit, remaining| {
+        if remaining == 0 { Err(RejectionLimit) }
+        else {
+            next = step(state)
+            if next <= accept_limit {
+                Ok({ state: next, index: (next - 1) % count })
+            } else {
+                draw_balanced(next, count, accept_limit, remaining - 1)
+            }
+        }
+    }
+
     ## Draw one index for each supplied range, using the same legacy stream
     ## as individual draws. At most 64 draws; a zero bound reports its index
     ## and returns no partial result. An empty list preserves the raw state.
