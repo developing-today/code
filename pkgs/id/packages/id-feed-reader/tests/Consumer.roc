@@ -55,3 +55,9 @@ expect first_entry_link("<feed><entry><link rel=\"self\" href=\"/api\"/><link hr
 expect first_entry_link("<feed><entry><summary><a href=\"/other\">Other</a></summary><linker href=\"/wrong\"/><link data-href=\"/not\" title='x > y' href = '/correct'/></entry></feed>") == "/correct"
 expect first_entry_link("<feed><entry><link rel=\"via\" href=\"/external\"/></entry></feed>") == ""
 expect first_entry_link("<feed><entry><link href=\"/first\"/><link rel=\"alternate\" href=\"/second\"/></entry></feed>") == "/first"
+
+expect first_entry_link("<feed><entry><link href=\"/items?a=1&amp;b=2&amp;c=3\"/></entry></feed>") == "/items?a=1&b=2&c=3"
+
+expect first_entry_link("<rss><channel><item><link>/items?a=1&amp;b=2</link></item></channel></rss>") == "/items?a=1&b=2"
+
+expect first_entry_link("<feed><entry><link href=\"/items?note=R&amp;amp;D&amp;other=%26amp%3B\"/></entry></feed>") == "/items?note=R&amp;D&other=%26amp%3B"

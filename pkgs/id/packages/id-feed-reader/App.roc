@@ -62,7 +62,8 @@ parse_entry : Str, Bool -> Entry
 parse_entry = |xml, is_atom| {
     title = element_text(xml, "title")
     summary = if is_atom { element_text(xml, "summary") } else { element_text(xml, "description") }
-    link = if is_atom { atom_link(xml) } else { element_text(xml, "link") }
+    raw_link = if is_atom { atom_link(xml) } else { element_text(xml, "link") }
+    link = Str.join_with(Str.split_on(raw_link, "&amp;"), "&")
     id = if is_atom { element_text(xml, "id") } else { element_text(xml, "guid") }
     { title, link, id, summary }
 }
