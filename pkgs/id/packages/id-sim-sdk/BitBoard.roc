@@ -86,15 +86,20 @@ BitBoard := { mask : U64 }.{
     ## A seed overlapping a passable target has distance zero. No wrap.
     shortest_steps : BitBoard, BitBoard, BitBoard -> Try(U64, [Unreachable])
     shortest_steps = |seeds, destinations, passable| {
+        match shortest_goals(seeds, destinations, passable) {
+            Ok(hit) => Ok(hit.steps)
+            Err(Unreachable) => Err(Unreachable)
+        }
+    }
+
+    ## Return the distance and all passable destinations at that distance.
+    ## Blocked seeds and goals are ignored. Equal nearest goals stay tied.
+    shortest_goals : BitBoard, BitBoard, BitBoard -> Try({ steps : U64, cells : BitBoard }, [Unreachable])
+    shortest_goals = |seeds, destinations, passable| {
         start = intersect(seeds, passable)
         goal = intersect(destinations, passable)
         if goal.mask == 0 { Err(Unreachable) }
-        else {
-            match first_hit(start, start, goal, passable, 0) {
-                Ok(hit) => Ok(hit.steps)
-                Err(Unreachable) => Err(Unreachable)
-            }
-        }
+        else { first_hit(start, start, goal, passable, 0) }
     }
 
     ## Return every passable cardinal first move on a shortest route to
