@@ -217,6 +217,51 @@ mod tests {
     const B_TO_A: Direction = Direction { from: 2, to: 1 };
 
     #[test]
+    fn staged_delivery_is_only_durable_if_a_retry_survives_the_partition() {
+        use crate::journal::{JournalError, VirtualJournal};
+
+        fn run(plan: Plan) -> Vec<u64> {
+            let mut journal = VirtualJournal::default();
+            for event in plan.trace() {
+                if event.outcome == Outcome::Partitioned {
+                    continue;
+                }
+                let payload = event.message_id.to_le_bytes();
+                if event.sequence == 0 {
+                    journal.stage(&payload).unwrap();
+                    journal.crash();
+                    journal.reopen();
+                    assert_eq!(
+                        journal.commit(),
+                        Err(JournalError::NothingStaged),
+                        "a crashed staged delivery survived without a retry",
+                    );
+                } else {
+                    journal.stage(&payload).unwrap();
+                    journal.commit().unwrap();
+                }
+            }
+            journal.crash();
+            journal.reopen();
+            journal
+                .committed()
+                .unwrap()
+                .iter()
+                .map(|bytes| u64::from_le_bytes(bytes.as_slice().try_into().unwrap()))
+                .collect()
+        }
+
+        let mut healed = Plan::new(1, 0, 0).unwrap();
+        healed.send_with_duplicate(1, A_TO_B, 10, 4).unwrap();
+        healed.send(6, A_TO_B, 20).unwrap();
+        let mut partitioned = healed.fork();
+        partitioned.partition(A_TO_B, 5, 6).unwrap();
+
+        assert_eq!(run(healed), vec![10, 20]);
+        assert_eq!(run(partitioned), vec![20]);
+    }
+
+    #[test]
     fn fork_repeats_the_queued_prefix_and_next_jitter_draw() {
         let mut original = Plan::new(123, 2, 15).unwrap();
         original.set_link_timing(A_TO_B, 7, 31).unwrap();
