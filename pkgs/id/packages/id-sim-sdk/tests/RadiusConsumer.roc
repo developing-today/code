@@ -29,3 +29,16 @@ expect within_l1(-3, 4, 0, 0, 7) == Ok(Bool.True)
 expect within_l1(-2147483648, 0, -1, 0, 2147483647) == Ok(Bool.True)
 expect within_l1(-2147483648, -2147483648, 2147483647, 2147483647, 2147483647) == Ok(Bool.False)
 expect within_l1(0, 0, 0, 0, -1) == Err(NegativeRadius)
+
+within_linf : I32, I32, I32, I32, I32 -> Try(Bool, [NegativeRadius])
+within_linf = |ax, ay, bx, by, radius|
+    Kinematics.within_chebyshev_radius(point(ax, ay), point(bx, by), Fixed.from_raw(radius))
+
+expect within_linf(0, 0, 4, 4, 4) == Ok(Bool.True)
+expect within_linf(0, 0, 4, 4, 3) == Ok(Bool.False)
+expect within_linf(5, -6, 1, -2, 4) == Ok(Bool.True)
+expect within_linf(0, 0, 1, -5, 4) == Ok(Bool.False)
+expect within_linf(0, 0, 0, 0, 0) == Ok(Bool.True)
+expect within_linf(0, 0, 0, 0, -1) == Err(NegativeRadius)
+expect within_linf(-2147483648, 0, -1, 0, 2147483647) == Ok(Bool.True)
+expect within_linf(-2147483648, 0, 2147483647, 0, 2147483647) == Ok(Bool.False)

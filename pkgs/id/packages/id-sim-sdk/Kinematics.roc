@@ -74,6 +74,20 @@ Kinematics := {}.{
         }
     }
 
+    ## Inclusive L-infinity radius: diagonals cost one step on an
+    ## eight-direction grid with equal move costs. This ignores obstacles.
+    within_chebyshev_radius : Vec2, Vec2, Fixed -> Try(Bool, [NegativeRadius])
+    within_chebyshev_radius = |left, right, radius| {
+        limit = I32.to_i64(Fixed.to_raw(radius))
+        if limit < 0 {
+            Err(NegativeRadius)
+        } else {
+            dx = I32.to_i64(Fixed.to_raw(left.x)) - I32.to_i64(Fixed.to_raw(right.x))
+            dy = I32.to_i64(Fixed.to_raw(left.y)) - I32.to_i64(Fixed.to_raw(right.y))
+            Ok(dx >= 0 - limit and dx <= limit and dy >= 0 - limit and dy <= limit)
+        }
+    }
+
     ## Inclusive intersection of two axis-aligned closed boxes.
     ## Degenerate boxes are valid; inverted bounds are not normalized.
     ## Compare Q16.16 endpoints directly, without subtracting extremes.
