@@ -1,5 +1,6 @@
 import bits.Radix
 import bits.WordExpr
+import bits.Word32
 
 WordExprConsumer := {}.{}
 
