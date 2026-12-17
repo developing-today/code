@@ -78,3 +78,22 @@ expect match Conversion.convert_speed(0 - 1000001, Conversion.SpeedUnit.MetersPe
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+volume_ratio_is : Try(Conversion.Rational, Conversion.Failure), I64, I64 -> Bool
+volume_ratio_is = |result, numerator, denominator| match result {
+    Ok(value) => value.numerator == numerator and value.denominator == denominator
+    Err(_) => Bool.False
+}
+
+expect volume_ratio_is(Conversion.convert_volume(1000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter), 473176473, 125000000)
+expect volume_ratio_is(Conversion.convert_volume(1000, Conversion.VolumeUnit.UsFluidOunce, Conversion.VolumeUnit.Milliliter), 473176473, 16000000)
+expect volume_ratio_is(Conversion.convert_volume(1000, Conversion.VolumeUnit.UsCustomaryCup, Conversion.VolumeUnit.UsFluidOunce), 8, 1)
+expect volume_ratio_is(Conversion.convert_volume(1000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.UsFluidOunce), 128, 1)
+expect volume_ratio_is(Conversion.convert_volume(1, Conversion.VolumeUnit.Milliliter, Conversion.VolumeUnit.Liter), 1, 1000000)
+expect volume_ratio_is(Conversion.convert_volume(0, Conversion.VolumeUnit.Liter, Conversion.VolumeUnit.UsLiquidGallon), 0, 1)
+expect volume_ratio_is(Conversion.convert_volume(1000000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter), 473176473, 125000)
+expect volume_ratio_is(Conversion.convert_volume(0 - 1000000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter), 0 - 473176473, 125000)
+expect match Conversion.convert_volume(1000001, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
