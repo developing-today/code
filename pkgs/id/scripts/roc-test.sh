@@ -123,6 +123,8 @@ echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249)
 roc test apps/rummy-500/core/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
 roc test apps/freecell/core/main.roc
+echo "=== spider-solitaire deals, runs, hidden cards and restore (#26273) ==="
+roc test apps/spider-solitaire/core/main.roc
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
