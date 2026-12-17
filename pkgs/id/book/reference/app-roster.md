@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `0ae472a670484bc6700dc27f7d940fdd81b911861784ae0db75e0bb379d9b895` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `63d0ff20696296dad5e4e954d4eb12f860c564996145eda4add166d3c61b8d5a` (sorted paths and manifest contents).
 
-Tracked app manifests: **264**.
+Tracked app manifests: **265**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -257,6 +257,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `tunnel-digger` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `twelve-bridges` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `twin-banco` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `twinstick-arena` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `twitter` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `tyre-size-compare` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `unit-price` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

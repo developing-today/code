@@ -102,6 +102,8 @@ echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
 echo "=== Date Difference & Business Days (#26192) ==="
 roc test apps/date-business-days/core/main.roc
+echo "=== Twin-Stick Arena (#26060) ==="
+roc test apps/twinstick-arena/game/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
