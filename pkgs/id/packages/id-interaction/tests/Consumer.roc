@@ -176,3 +176,25 @@ expect Focus.reconcile([Bool.True, Bool.True, Bool.False], At(1)) == At(1)
 expect Focus.reconcile([Bool.True, Bool.False], At(18446744073709551615)) == At(0)
 expect Focus.reconcile([Bool.True], None) == None
 expect Focus.reconcile([Bool.False, Bool.False], At(1)) == None
+
+expect {
+    backward = Selected({ anchor: 7, cursor: 2 })
+    is_selection(Selection.after_remove_range(10, backward, 2, 3), 4, 2)
+        and is_selection(Selection.after_remove_range(10, backward, 5, 3), 4, 2)
+        and is_selection(Selection.after_remove_range(10, backward, 3, 3), 4, 2)
+}
+expect {
+    narrow = Selected({ anchor: 5, cursor: 4 })
+    is_selection(Selection.after_remove_range(10, narrow, 3, 4), 3, 3)
+        and is_selection(Selection.after_remove_range(10, narrow, 3, 7), 2, 2)
+}
+expect match Selection.after_remove_range(10, Selected({ anchor: 9, cursor: 0 }), 0, 10) {
+    Empty => Bool.True
+    _ => Bool.False
+}
+expect {
+    edge = 18446744073709551615.U64
+    backward = Selected({ anchor: edge - 1, cursor: 0 })
+    is_selection(Selection.after_remove_range(edge, backward, edge - 3, 2), edge - 3, 0)
+        and is_selection(Selection.after_remove_range(edge, backward, edge - 3, 5), edge - 1, 0)
+}
