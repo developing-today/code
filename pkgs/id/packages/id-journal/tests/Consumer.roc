@@ -158,3 +158,27 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match Journal.append_with_limit(handle, { title: "Café", ordinal: 9 }, 6) {
+    Ok(request) => request.starting_id == "another-root" and request.previous_id == Ok("existing-head") and
+        request.entry_cbor == [67, 97, 102, 195, 169, 9] and handle.latest_id == Ok("existing-head")
+    Err(_) => Bool.False
+}
+
+expect match Journal.append_with_limit(handle, { title: "Café", ordinal: 9 }, 5) {
+    Err(EntryTooLarge(6)) => handle.latest_id == Ok("existing-head")
+    _ => Bool.False
+}
+
+expect match Journal.append_with_limit(genesis, { title: "", ordinal: 1 }, 0) {
+    Err(EntryTooLarge(1)) => genesis.latest_id == Err(Genesis)
+    _ => Bool.False
+}
+
+expect {
+    untouched = Journal.open("another-root", Err(Genesis), |_value : U8| [])
+    match Journal.append_with_limit(untouched, 0.U8, 0) {
+        Ok(request) => request.entry_cbor == [] and request.previous_id == Err(Genesis)
+        Err(_) => Bool.False
+    }
+}
