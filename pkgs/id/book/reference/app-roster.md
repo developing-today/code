@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `b7ea545b10dd8dc8b07783c324a376f5ec2406dde797b93ac14991357b1bd304` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `bf51c78da1b4c562068a54f2b4ffee2f6edee5c60f65b03d789f02f273816285` (sorted paths and manifest contents).
 
-Tracked app manifests: **260**.
+Tracked app manifests: **261**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -175,6 +175,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `pebble-sow` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `peg-solitaire` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pentomino-tiling` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `pet-feeding-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `phpbb` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pig-picnic` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pinball-table` | `program/` | roc-world, roc-web-wasm, roc-stdio |
