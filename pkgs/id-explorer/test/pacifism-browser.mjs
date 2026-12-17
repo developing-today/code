@@ -2,6 +2,7 @@
 // state and a real touch viewport. No production credentials or network.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 
@@ -70,6 +71,8 @@ try {
   const apply=async()=>{
     await settings.locator(".primary").tap();
     await settings.waitFor({state:"hidden"});
+    const expected=await settings.locator('[name="walls"]').inputValue();
+    await page.waitForFunction(walls=>document.body.dataset.walls===walls,expected);
   };
   await open("");
   assert.deepEqual((await state()).initial,{action:"pacifism.start",walls:"classic",curve:"ramp-v1"});
@@ -107,20 +110,28 @@ try {
   await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).ticks===0);
   assert.equal(await page.locator("#pause").textContent(),"Start");
   // Inspect the saved row, then exercise the real restore UI after a reload.
-  await page.waitForFunction(ticks=>new Promise((resolve,reject)=>{
-    const request=indexedDB.open("id-player-progress",1);
-    request.onsuccess=()=>{
-      const db=request.result, tx=db.transaction("working","readonly");
-      const read=tx.objectStore("working").getAll();
-      tx.oncomplete=()=>{
-        db.close();
-        resolve(read.result.some(row=>row.previous &&
-          JSON.parse(JSON.parse(row.previous.payload).state).ticks===ticks &&
-          JSON.parse(JSON.parse(row.copy.payload).state).ticks===0));
+  const checkpointDeadline=Date.now()+6500;
+  let previousStored=false;
+  do {
+    previousStored=await page.evaluate(ticks=>new Promise((resolve,reject)=>{
+      const request=indexedDB.open("id-player-progress",1);
+      request.onsuccess=()=>{
+        const db=request.result, tx=db.transaction("working","readonly");
+        const read=tx.objectStore("working").getAll();
+        tx.oncomplete=()=>{
+          db.close();
+          resolve(read.result.some(row=>row.previous &&
+            JSON.parse(JSON.parse(row.previous.payload).state).ticks===ticks &&
+            JSON.parse(JSON.parse(row.copy.payload).state).ticks===0));
+        };
+        tx.onabort=()=>{db.close();reject(tx.error);};
       };
-      tx.onabort=()=>{db.close();reject(tx.error);};
-    };
-  }),beforeNew.ticks);
+      request.onerror=()=>reject(request.error);
+    }),beforeNew.ticks);
+    if (previousStored) break;
+    await delay(35);
+  } while (Date.now()<checkpointDeadline);
+  assert(previousStored,"committed previous run and its fresh replacement");
   await open("");
   const panel=page.locator("#autosave");
   if (!await panel.evaluate(el=>el.open)) await panel.locator("summary").tap();

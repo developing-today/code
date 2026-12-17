@@ -1,6 +1,7 @@
 // Runs against the real host autosave controller, DOM and IndexedDB in Chromium.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE=process.env.ID_BROWSER_FONTS;
@@ -46,10 +47,15 @@ try {
   });
   for (const frame of [1,2,3]) {
     await page.evaluate(frame=>{window.frame=frame;window.progressTest.changed(true);},frame);
-    await page.waitForFunction(async frame=>{
-      const payload=await window.readCheckpoint();
-      return payload && JSON.parse(JSON.parse(payload).state).frame===frame;
-    },frame);
+    const deadline=Date.now()+6000;
+    let actual;
+    do {
+      const payload=await page.evaluate(()=>window.readCheckpoint());
+      actual=payload && JSON.parse(JSON.parse(payload).state).frame;
+      if (actual===frame) break;
+      await delay(35);
+    } while (Date.now()<deadline);
+    assert.equal(actual,frame,"expected committed frame "+frame);
   }
   assert.deepEqual(await page.evaluate(()=>window.statusChanges),[],"live ticks must not flash the save indicator");
   assert.equal(await note.textContent(),"Saved on device");
