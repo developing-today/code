@@ -71,3 +71,19 @@ expect {
     result = App.parse_feed(xml)
     result.title == "Éditions" and List.map(result.entries, |entry| entry.id) == List.concat(["first"], List.concat(List.repeat("middle", 98), ["last"]))
 }
+
+expect {
+    result = App.parse_feed("<feed><entry xml:lang='fr' note='α > β'><title>Actualité</title><id>un</id></entry><entry><title>Second</title><id>deux</id></entry></feed>")
+    result.title == "" and List.map(result.entries, |entry| entry.id) == ["un", "deux"] and
+        List.map(result.entries, |entry| entry.title) == ["Actualité", "Second"]
+}
+
+expect {
+    result = App.parse_feed("<rss><channel><title>Daily</title><item/><item xml:lang='en' /><itemized><title>Not an item</title></itemized><item xml:lang='en'><title>First real item</title><guid>one</guid></item></channel></rss>")
+    result == { title: "Daily", entries: [{ title: "First real item", link: "", id: "one", summary: "" }] }
+}
+
+expect {
+    result = App.parse_feed("<feed><title>Empty</title><entry xml:lang='en'/><entry /></feed>")
+    result == { title: "Empty", entries: [] }
+}

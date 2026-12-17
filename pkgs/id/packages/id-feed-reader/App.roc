@@ -24,13 +24,46 @@ parse_feed_impl = |xml| {
         # Feed metadata in the supported subset comes before the first
         # literal entry. An entry title is not a fallback for the feed.
         bytes = Str.to_utf8(xml)
-        open = Str.to_utf8("<${kind}>")
+        open = Str.to_utf8("<${kind}")
         close = Str.to_utf8("</${kind}>")
-        first_entry = find_bytes(bytes, open, 0)
+        first_entry = match find_entry_open(bytes, open, 0) {
+            Err(NoEntry) => List.len(bytes)
+            Ok(entry) => entry.start
+        }
         header = Str.from_utf8_lossy(List.take_first(bytes, first_entry))
         { title: element_text(header, "title"), entries: collect_entries(bytes, first_entry, open, close, is_atom, []) }
     } else {
         empty_feed
+    }
+}
+
+EntryOpen : { start : U64, body : U64 }
+
+# Recognize a complete literal or attributed entry start tag. Ignore
+# self-closing entries; they cannot consume the next entry's closing tag.
+find_entry_open : List(U8), List(U8), U64 -> Try(EntryOpen, [NoEntry])
+find_entry_open = |bytes, prefix, cursor| {
+    start = find_bytes(bytes, prefix, cursor)
+    if start >= List.len(bytes) {
+        Err(NoEntry)
+    } else {
+        boundary = start + List.len(prefix)
+        byte = List.get(bytes, boundary) ?? 0
+        if byte == 62 {
+            Ok({ start, body: boundary + 1 })
+        } else if xml_space(byte) or byte == 47 {
+            match parse_atom_attributes(bytes, boundary, { href: "", relation: "alternate" }) {
+                Err(_) => find_entry_open(bytes, prefix, boundary)
+                Ok(tag) =>
+                    if (List.get(bytes, tag.next - 2) ?? 0) == 47 {
+                        find_entry_open(bytes, prefix, tag.next)
+                    } else {
+                        Ok({ start, body: tag.next })
+                    }
+            }
+        } else {
+            find_entry_open(bytes, prefix, boundary)
+        }
     }
 }
 
@@ -41,17 +74,16 @@ collect_entries = |bytes, cursor, open, close, is_atom, acc| {
     if List.len(acc) >= 100 {
         acc
     } else {
-        start = find_bytes(bytes, open, cursor)
-        if start >= List.len(bytes) {
-            acc
-        } else {
-            body_start = start + List.len(open)
-            end = find_bytes(bytes, close, body_start)
-            if end >= List.len(bytes) {
-                acc
-            } else {
-                body = Str.from_utf8_lossy(List.sublist(bytes, { start: body_start, len: end - body_start }))
-                collect_entries(bytes, end + List.len(close), open, close, is_atom, List.append(acc, parse_entry(body, is_atom)))
+        match find_entry_open(bytes, open, cursor) {
+            Err(NoEntry) => acc
+            Ok(entry) => {
+                end = find_bytes(bytes, close, entry.body)
+                if end >= List.len(bytes) {
+                    acc
+                } else {
+                    body = Str.from_utf8_lossy(List.sublist(bytes, { start: entry.body, len: end - entry.body }))
+                    collect_entries(bytes, end + List.len(close), open, close, is_atom, List.append(acc, parse_entry(body, is_atom)))
+                }
             }
         }
     }
