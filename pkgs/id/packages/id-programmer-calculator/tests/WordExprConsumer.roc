@@ -1,5 +1,6 @@
 import bits.Radix
 import bits.WordExpr
+import bits.Word32
 
 WordExprConsumer := {}.{}
 
@@ -23,5 +24,16 @@ expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "1 ror 1") {
 
 expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "80000001 ror 0x1") {
     Err(WordExpr.Failure.BadShiftCount(Radix.Failure.WrongPrefix)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (WordExpr.evaluate(Radix.Base.Hexadecimal, "80000001 sar 1"),
+              WordExpr.evaluate(Radix.Base.Hexadecimal, "80000001 >> 1")) {
+    (Ok(signed), Ok(logical)) => signed.word == 0xC000_0000 and signed.signed == -1073741824 and logical.word == 0x4000_0000
+    _ => Bool.False
+}
+
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "80000000 sar 32") {
+    Err(WordExpr.Failure.ShiftRejected(Word32.Failure.ShiftOutOfRange(32))) => Bool.True
     _ => Bool.False
 }

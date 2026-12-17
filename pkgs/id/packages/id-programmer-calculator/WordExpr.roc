@@ -57,10 +57,11 @@ binary = |base, lhs, op, rhs| match op {
     "&" => apply_operator(base, lhs, rhs, Word32.Operation.And)
     "|" => apply_operator(base, lhs, rhs, Word32.Operation.Or)
     "^" => apply_operator(base, lhs, rhs, Word32.Operation.Xor)
-    "<<" => apply_shift(base, lhs, rhs, Word32.Shift.Left, Bool.False)
-    ">>" => apply_shift(base, lhs, rhs, Word32.Shift.LogicalRight, Bool.False)
-    "rol" => apply_shift(base, lhs, rhs, Word32.Shift.Left, Bool.True)
-    "ror" => apply_shift(base, lhs, rhs, Word32.Shift.LogicalRight, Bool.True)
+    "<<" => apply_shift(base, lhs, rhs, ShiftWord(Word32.Shift.Left))
+    ">>" => apply_shift(base, lhs, rhs, ShiftWord(Word32.Shift.LogicalRight))
+    "rol" => apply_shift(base, lhs, rhs, RotateWord(Word32.Shift.Left))
+    "ror" => apply_shift(base, lhs, rhs, RotateWord(Word32.Shift.LogicalRight))
+    "sar" => apply_shift(base, lhs, rhs, SignedRight)
     _ => Err(WordExpr.Failure.UnsupportedOperator)
 }
 
@@ -73,15 +74,25 @@ apply_operator = |base, lhs, rhs, op| match read_word(base, lhs, 1) {
     }
 }
 
-apply_shift : Radix.Base, Str, Str, Word32.Shift, Bool -> Try(U32, WordExpr.Failure)
-apply_shift = |base, lhs, raw_count, direction, is_rotate| match read_word(base, lhs, 1) {
+BitMotion : [ShiftWord(Word32.Shift), RotateWord(Word32.Shift), SignedRight]
+
+apply_shift : Radix.Base, Str, Str, BitMotion -> Try(U32, WordExpr.Failure)
+apply_shift = |base, lhs, raw_count, motion| match read_word(base, lhs, 1) {
     Err(reason) => Err(reason)
     Ok(word) => match Radix.parse(Radix.Base.Decimal, raw_count) {
         Err(reason) => Err(WordExpr.Failure.BadShiftCount(reason))
-        Ok(count) => if is_rotate { Ok(Word32.rotate(direction, word, count.to_u64())) } else { match Word32.shift(direction, word, count.to_u64()) {
-            Err(reason) => Err(WordExpr.Failure.ShiftRejected(reason))
-            Ok(output) => Ok(output)
-        } }
+        Ok(count) => {
+            amount = count.to_u64()
+            result = match motion {
+                ShiftWord(direction) => Word32.shift(direction, word, amount)
+                RotateWord(direction) => Ok(Word32.rotate(direction, word, amount))
+                SignedRight => Word32.arithmetic_right(word, amount)
+            }
+            match result {
+                Err(reason) => Err(WordExpr.Failure.ShiftRejected(reason))
+                Ok(output) => Ok(output)
+            }
+        }
     }
 }
 
