@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `dcdf011e5ac66e960d0682264116a0d07de93f6b6e6622e346a57b40cc22357b` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `7151ca10f1536a2edb6d9589c55bf3513e105ddd6291b2ef1531865500376f70` (sorted paths and manifest contents).
 
-Tracked app manifests: **209**.
+Tracked app manifests: **214**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -64,6 +64,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `dockyard-dash` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `docs-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `domino-docks` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `domino-topple` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `drift-salvage` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `drive-time` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `eights` | `program/` | roc-world |
@@ -80,6 +81,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `floor-pack` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `focus-blocks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `freecell` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `futoshiki` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `galley-rush` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `gear-pulley-ratio` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `gemini-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -94,6 +96,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `harbor-auction` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `harbor-hex` | `program/` | roc-world |
 | `hearts` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `hitori` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `holdem` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `honey-run` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `html-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -111,6 +114,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `lending` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `liars-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `light-trails` | `program/` | roc-world, roc-web-wasm |
+| `lights-out` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `loomdeep` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lounge` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `lumber-boardfoot` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -190,6 +194,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `sticky-didit` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `study` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `subnet-cidr` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `sudoku` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `summit-bluff` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `summit-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `switchback` | `program/` | roc-world, roc-web-wasm, roc-stdio |
