@@ -27,6 +27,31 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
     dense_items : SparseSet(a) -> List(a)
     dense_items = |store| store.items
 
+    ## Export stable key/value rows for caller-owned snapshots. Sparse key
+    ## order, not dense insertion/swap order, defines the result. The scan is
+    ## bounded by key_limit and the caller controls maximum allocated rows.
+    ordered_entries : SparseSet(a), U64 -> Try(List({ key : U64, value : a }), [OverSnapshotBudget, InvalidStore])
+    ordered_entries = |store, max_rows| {
+        size = len(store)
+        if size > max_rows {
+            Err(OverSnapshotBudget)
+        } else if size == 0 {
+            Ok([])
+        } else {
+            List.fold_with_index(store.sparse, Ok(List.with_capacity(size)), |result, encoded, key| match result {
+                Err(InvalidStore) => Err(InvalidStore)
+                Ok(rows) =>
+                    if encoded == 0 { Ok(rows) }
+                    else {
+                        match List.get(store.items, encoded - 1) {
+                            Err(_) => Err(InvalidStore)
+                            Ok(value) => Ok(List.append(rows, { key, value }))
+                        }
+                    }
+            })
+        }
+    }
+
     get : SparseSet(a), U64 -> Try(a, [Outside, Missing])
     get = |store, key| match List.get(store.sparse, key) {
         Err(_) => Err(Outside)

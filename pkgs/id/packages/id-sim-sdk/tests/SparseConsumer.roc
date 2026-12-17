@@ -69,3 +69,29 @@ expect match (SparseSet.remove(sample_sparse(), 0), SparseSet.remove(sample_spar
     (Err(Missing), Err(Outside)) => Bool.True
     _ => Bool.False
 }
+
+expect match SparseSet.ordered_entries(sample_sparse(), 3) {
+    Ok(rows) => rows == [{ key: 2, value: "b" }, { key: 4, value: "c" }, { key: 7, value: "a" }]
+    _ => Bool.False
+}
+
+expect {
+    initial = SparseSet.empty(9, 3) ?? crash "valid empty store"
+    first = SparseSet.put(initial, 2, "b") ?? crash "valid key"
+    second = SparseSet.put(first, 4, "c") ?? crash "valid key"
+    reordered = SparseSet.put(second, 7, "a") ?? crash "valid key"
+    changed = SparseSet.remove(sample_sparse(), 7) ?? crash "valid removal"
+    match (SparseSet.ordered_entries(reordered, 3), SparseSet.ordered_entries(sample_sparse(), 3), SparseSet.ordered_entries(changed.store, 2)) {
+        (Ok(left), Ok(right), Ok(rows)) => left == right and rows == [{ key: 2, value: "b" }, { key: 4, value: "c" }]
+        _ => Bool.False
+    }
+}
+
+expect {
+    start = SparseSet.empty(65536, 1) ?? crash "valid edge store"
+    last = SparseSet.put(start, 65535, 99.U64) ?? crash "last valid key"
+    match (SparseSet.ordered_entries(start, 0), SparseSet.ordered_entries(last, 1), SparseSet.ordered_entries(last, 0)) {
+        (Ok(empty), Ok(rows), Err(OverSnapshotBudget)) => List.is_empty(empty) and rows == [{ key: 65535, value: 99 }]
+        _ => Bool.False
+    }
+}
