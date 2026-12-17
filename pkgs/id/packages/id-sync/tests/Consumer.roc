@@ -217,3 +217,20 @@ expect Cursor.contiguous_in_window(4, 3, [3, 4, 5]) == 4
 expect Cursor.contiguous_in_window(4, 4, [5, 6]) == 4
 expect Cursor.contiguous_in_window(18446744073709551614, 18446744073709551615,
     [0, 18446744073709551615]) == 18446744073709551615
+
+## Model a stopped receiver keeping only the verified contiguous cursor.
+expect match Cursor.replay_window(4, 1, 12, 3) {
+    Replay(first) => {
+        before_restart = Cursor.contiguous_in_window(4, first.last, [7, 5, 9, 9, 4])
+        match Cursor.replay_window(before_restart, 1, 12, 3) {
+            Replay(retry) => {
+                after_retry = Cursor.contiguous_in_window(before_restart, retry.last, [9, 7, 6, 8, 7, 5])
+                first == { first: 5, last: 7 } and before_restart == 5 and
+                    retry == { first: 6, last: 8 } and after_retry == 8 and
+                    Cursor.replay_window(after_retry, 1, 12, 9) == Replay({ first: 9, last: 12 })
+            }
+            _ => Bool.False
+        }
+    }
+    _ => Bool.False
+}
