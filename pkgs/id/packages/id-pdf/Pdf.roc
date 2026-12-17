@@ -47,6 +47,57 @@ FlowState : {
     margin : I64,
 }
 
+Budget : { nodes : U64, source_bytes : U64 }
+BudgetError : [NodeBudgetExceeded, TextBudgetExceeded]
+
+charge_node : Budget -> Try(Budget, BudgetError)
+charge_node = |limit| {
+    if limit.nodes == 0 { Err(NodeBudgetExceeded) }
+    else { Ok({ ..limit, nodes: limit.nodes - 1 }) }
+}
+
+charge_text : Budget, Str -> Try(Budget, BudgetError)
+charge_text = |limit, value| {
+    bytes = Str.count_utf8_bytes(value)
+    if bytes > limit.source_bytes { Err(TextBudgetExceeded) }
+    else { Ok({ ..limit, source_bytes: limit.source_bytes - bytes }) }
+}
+
+charge_entries : Budget, List(Str) -> Try(Budget, BudgetError)
+charge_entries = |limit, entries| List.fold_until(entries, Ok(limit), |progress, value| match progress {
+    Err(reason) => Break(Err(reason))
+    Ok(remaining) => match charge_node(remaining) {
+        Err(reason) => Break(Err(reason))
+        Ok(next) => match charge_text(next, value) {
+            Err(reason) => Break(Err(reason))
+            Ok(rest) => Continue(Ok(rest))
+        }
+    }
+})
+
+charge_block : Budget, Block -> Try(Budget, BudgetError)
+charge_block = |limit, block| match charge_node(limit) {
+    Err(reason) => Err(reason)
+    Ok(next) => match block {
+        Heading(_, value) | Paragraph(value) => charge_text(next, value)
+        BulletList(entries) | NumberedList(entries) => charge_entries(next, entries)
+        Table(table) => match charge_entries(next, table.headers) {
+            Err(reason) => Err(reason)
+            Ok(after_header) => List.fold_until(table.rows, Ok(after_header), |progress, row| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(remaining) => match charge_node(remaining) {
+                    Err(reason) => Break(Err(reason))
+                    Ok(after_row) => match charge_entries(after_row, row) {
+                        Err(reason) => Break(Err(reason))
+                        Ok(rest) => Continue(Ok(rest))
+                    }
+                }
+            })
+        }
+        _ => Ok(next)
+    }
+}
+
 Pdf := {}.{
     ## Standard US Letter (8.5 x 11 in = 612 x 792 pt).
     letter : PageSize
@@ -106,6 +157,25 @@ Pdf := {}.{
     # =========================================================================
     # Public Rendering APIs (`render_str` & `render_bytes`)
     # =========================================================================
+
+    ## Refuse a document before layout when structure or UTF-8 text is
+    ## oversized. This bounds source effort, not the final PDF byte size.
+    render_with_budget : Document, Budget -> Try(Str, BudgetError)
+    render_with_budget = |source, limit| match charge_text(limit, source.title) {
+        Err(reason) => Err(reason)
+        Ok(after_title) => match List.fold_until(source.blocks, Ok(after_title), |progress, block| {
+            match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(remaining) => match charge_block(remaining, block) {
+                    Err(reason) => Break(Err(reason))
+                    Ok(next) => Continue(Ok(next))
+                }
+            }
+        }) {
+            Err(reason) => Err(reason)
+            Ok(_) => Ok(render_str(source))
+        }
+    }
 
     ## Render a `Document` into a standards-conformant ASCII PDF 1.4 `Str`.
     render_str : Document -> Str
