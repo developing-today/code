@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `63d0ff20696296dad5e4e954d4eb12f860c564996145eda4add166d3c61b8d5a` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `5d8f6fc9f10cc39d712d564fc02f28a6c012e78ec3b0ccf53d4805e77215a173` (sorted paths and manifest contents).
 
-Tracked app manifests: **265**.
+Tracked app manifests: **266**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -13,6 +13,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `atc-sequencing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `atlas-notes` | `serve.py` | none declared |
 | `aurora-reach` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `awg-wire-drop` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `backgammon` | `program/` | roc-world, roc-web-wasm |
 | `basalt-borough` | `web/` | roc-web-wasm |
 | `battery-pack-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

@@ -163,6 +163,9 @@ roc test apps/ohms-led-divider/core/main.roc
 echo "=== dipole-antenna dipole, vertical and folded length fixtures (#26023) ==="
 roc test apps/dipole-antenna/core/main.roc
 
+echo "=== awg-wire-drop wire, drop and pick fixtures (#26015) ==="
+roc test apps/awg-wire-drop/core/main.roc
+
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
