@@ -21,6 +21,17 @@ does not provide secret randomness or read clocks, files, or the host.
   the next draw. Shrinking counts can reproduce existing card-game index
   streams without changing seed derivation or dealing order.
 
+- `Rng.draw_balanced_index` uses bounded rejection sampling for new game
+  rules. It can advance more than once before accepting an index and can
+  report `RejectionLimit`. Save the returned state; do not assume one
+  transition per accepted draw or switch an existing replay to this API.
+- `Rng.draw_balanced_indices` accepts up to 64 bounds and stops at the first
+  invalid or unfulfilled bound, reporting its zero-based index. An empty
+  batch leaves the state untouched, and a refused batch returns no result.
+- `Rng.legacy_deal_order` retains the Bridge/Hearts source-order removal
+  sequence. To resume a `legacy_deal_prefix`, keep both the returned RNG
+  state and the undealt cards in their existing order.
+
 The [external consumer](tests/Consumer.roc) pins fixed seed and step
 vectors, split replay from a saved state, and a bounded non-repetition
 check. The latter is a sanity check, not a proof of the full period.

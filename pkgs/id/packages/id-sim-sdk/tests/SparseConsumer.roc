@@ -134,3 +134,48 @@ expect match SparseSet.ordered_page(sample_sparse(), 0, 0) {
     Err(ZeroPageBudget) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    store = sample_sparse()
+    match SparseSet.ordered_page_in(store, 1, 7, 1) {
+        Ok(first) => match first.next {
+            Ok(cursor) => match SparseSet.ordered_page_in(store, cursor, 7, 1) {
+                Ok(final) => first.rows == [{ key: 2, value: "b" }] and cursor == 4 and
+                    final.rows == [{ key: 4, value: "c" }] and final.next == Err(End)
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect match (SparseSet.ordered_page_in(sample_sparse(), 7, 7, 1),
+              SparseSet.ordered_page_in(sample_sparse(), 9, 4, 1),
+              SparseSet.ordered_page_in(sample_sparse(), 7, 8, 1)) {
+    (Ok(empty), Ok(inverted), Ok(last)) => List.is_empty(empty.rows) and List.is_empty(inverted.rows) and
+        last.rows == [{ key: 7, value: "a" }] and last.next == Err(End)
+    _ => Bool.False
+}
+
+expect {
+    empty_swap = SparseSet.empty(12, 2) ?? crash "valid store"
+    one_swap = SparseSet.put(empty_swap, 7, "left") ?? crash "fits"
+    original_swap = SparseSet.put(one_swap, 2, "right") ?? crash "fills"
+    match SparseSet.swap_values(original_swap, 7, 2) {
+        Ok(swapped) => SparseSet.dense_keys(swapped) == [7, 2] and
+            SparseSet.dense_items(swapped) == ["right", "left"] and
+            SparseSet.get(swapped, 7) == Ok("right") and SparseSet.get(swapped, 2) == Ok("left") and
+            SparseSet.dense_items(original_swap) == ["left", "right"]
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    empty_swap = SparseSet.empty(12, 2) ?? crash "valid store"
+    one_swap = SparseSet.put(empty_swap, 7, "value") ?? crash "fits"
+    match (SparseSet.swap_values(one_swap, 7, 7), SparseSet.swap_values(one_swap, 2, 2), SparseSet.swap_values(one_swap, 7, 12)) {
+        (Ok(same), Err(Missing), Err(Outside)) => SparseSet.dense_items(same) == ["value"]
+        _ => Bool.False
+    }
+}

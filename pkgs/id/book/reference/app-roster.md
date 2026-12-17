@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `41672b7ab6fcce7a88567aa2c6e31e950a4d6f58f164f48b88ff9f8e9830dd53` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `29e3cdddfd678b53f25e654e060c8f50e79b50b82e9b36b2a2df29f42ff5c85e` (sorted paths and manifest contents).
 
-Tracked app manifests: **283**.
+Tracked app manifests: **284**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -74,6 +74,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `cryptogram` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `cube-drills` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `data-schema-format` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `date-business-days` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `decks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `default-view` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `delta-works` | `program/` | roc-world, roc-web-wasm, roc-stdio |
