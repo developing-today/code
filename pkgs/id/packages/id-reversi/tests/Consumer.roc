@@ -109,13 +109,13 @@ pass_endgame = {
 }
 
 expect match Reversi.suggest_endgame(losing_endgame) {
-    Ok(pick) => pick.move.position == { x: 4, y: 0 } and pick.margin == 0 - 6
+    Ok(pick) => pick.move.position.x == 4 and pick.move.position.y == 0 and pick.margin == 0 - 6
     _ => Bool.False
 }
 
 expect match Reversi.suggest_endgame(pass_endgame) {
     Ok(pick) => match Reversi.play(pass_endgame, pick.move) {
-        Ok(entry) => pick.move.position == { x: 0, y: 7 } and pick.margin == 34 and entry.opponent_passed
+        Ok(entry) => pick.move.position.x == 0 and pick.move.position.y == 7 and pick.margin == 34 and entry.opponent_passed
         _ => Bool.False
     }
     _ => Bool.False
