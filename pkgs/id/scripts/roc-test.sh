@@ -153,6 +153,8 @@ echo "=== Letter Lattice dice, word search, scoring, clock and snapshots (#26193
 roc test apps/letter-lattice/game/main.roc
 echo "=== Canasta deal, pile, melds, going out, scoring and snapshots (#26253) ==="
 roc test apps/canasta/game/main.roc
+echo "=== Tangram exact geometry, silhouettes, moves, hints and snapshots (#26209) ==="
+roc test apps/tangram/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
