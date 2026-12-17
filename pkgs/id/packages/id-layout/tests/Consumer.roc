@@ -73,3 +73,27 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    edge = 4294967295.U32
+    slots = Layout.solve(Layout.preset_multi_side_panel, { x: edge, y: edge, width: 200, height: 200 })
+    match (slots, Layout.hit_test(slots, edge, edge)) {
+        ([left, main, right], Ok(hit)) =>
+            left.rect.x == edge and left.rect.width == 1 and left.rect.height == 1 and
+                main.rect.x == edge and main.rect.width == 0 and
+                right.rect.x == edge and right.rect.width == 0 and hit.slot_id == "left_panel"
+        _ => Bool.False
+    }
+}
+
+expect {
+    edge = 4294967295.U32
+    slots = Layout.solve(Layout.preset_tabbed, { x: edge, y: edge - 1, width: 200, height: 200 })
+    match (slots, Layout.hit_test(slots, edge, edge - 1), Layout.hit_test(slots, edge, edge)) {
+        ([selected, hidden1, hidden2], Err(NotFound), Ok(hit)) =>
+            selected.rect.y == edge and selected.rect.height == 1 and selected.rect.width == 1 and
+                hidden1.rect.width == 0 and hidden2.rect.width == 0 and
+                !hidden1.active and !hidden2.active and hit.slot_id == "tab_1"
+        _ => Bool.False
+    }
+}

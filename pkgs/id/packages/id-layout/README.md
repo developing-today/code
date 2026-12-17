@@ -4,6 +4,11 @@ Turn a recursive layout tree and an explicit parent rectangle into slots without
 
 - `Layout`: solve splits, grids and presets into rectangles with active flags. Pass the actual parent origin and extent; a zero-sized extent is valid input. The consumer checks that the thirds presets leave neither gaps nor overlaps.
 
+Viewport extents are clipped at the exclusive coordinate ceiling (one past
+`U32.max`). Empty trailing slots can share the maximum origin; a hit test
+ignores them, as it does inactive tabs. Ordinary slot edges are half-open,
+so the right or bottom edge belongs to the next slot, if any.
+
 The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
 
 ## Consumer example
