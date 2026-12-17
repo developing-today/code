@@ -336,3 +336,20 @@ expect match Graph.decode_pages_with_page_limit(query, 5, List.repeat(same_page,
     Err(TooManyPages) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    ops = [Document("notes", "é"), BoolProperty("notes", "visible", Bool.True)]
+    match Graph.plan(ops) {
+        Err(_) => Bool.False
+        Ok(json) => {
+            bytes = List.len(Str.to_utf8(json))
+            Graph.plan_with_limits(ops, { operations: 2, bytes }) == Ok(json) and
+                Graph.plan_with_limits(ops, { operations: 2, bytes: bytes - 1 }) == Err(RequestTooLarge)
+        }
+    }
+}
+
+expect Graph.plan_with_limits([], { operations: 0, bytes: 64 }) == Graph.plan([])
+expect Graph.plan_with_limits([Document("one", "value")], { operations: 0, bytes: 1024 }) == Err(TooManyOperations)
+expect Graph.plan_with_limits([Document("one", "value"), Document("two", "value")], { operations: 1, bytes: 0 }) == Err(TooManyOperations)
+expect Graph.plan_with_limits(List.repeat(BoolProperty("a", "visible", Bool.True), 1025), { operations: 1025, bytes: 0 }) == Err(TooManyOperations)
