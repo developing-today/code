@@ -145,13 +145,13 @@ impl RedactionSentinel {
 
     /// The commitment bytes.
     #[must_use]
-    pub fn commitment(&self) -> &[u8; 32] {
+    pub const fn commitment(&self) -> &[u8; 32] {
         &self.commitment
     }
 
     /// Length of the secret that was redacted.
     #[must_use]
-    pub fn byte_len(&self) -> u64 {
+    pub const fn byte_len(&self) -> u64 {
         self.byte_len
     }
 
@@ -227,7 +227,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex32(text: &str) -> Option<[u8; 32]> {
-    fn nibble(c: u8) -> Option<u8> {
+    const fn nibble(c: u8) -> Option<u8> {
         match c {
             b'0'..=b'9' => Some(c - b'0'),
             b'a'..=b'f' => Some(c - b'a' + 10),
@@ -316,9 +316,10 @@ impl CaptureWriter {
     }
 }
 
-/// DSSE v1 pre-authentication encoding:
-/// `"DSSEv1" SP LEN(type) SP type SP LEN(body) SP body`, lengths in ASCII
-/// decimal. Signing this instead of the raw payload binds the payload type
+/// DSSE v1 pre-authentication encoding of `payload` under `payload_type`.
+///
+/// The layout is `"DSSEv1" SP LEN(type) SP type SP LEN(body) SP body`, with
+/// lengths in ASCII decimal. Signing this instead of the raw payload binds the payload type
 /// and the exact payload length, so no reordering or whitespace change can
 /// make two different receipts share a signature.
 #[must_use]
@@ -548,8 +549,8 @@ mod tests {
             fuel_ceiling: Some(1_000_000),
             source_date_epoch: Some(1_700_000_000),
         };
-        assert!(pinned.gaps().is_empty());
-        assert!(pinned.replay_gaps(&pinned).is_empty());
+        assert_eq!(pinned.gaps(), Vec::new());
+        assert_eq!(pinned.replay_gaps(&pinned), Vec::new());
 
         let loose = ReplayProfile {
             nan_canonicalization: false,
