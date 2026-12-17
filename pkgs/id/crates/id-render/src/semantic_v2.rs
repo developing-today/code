@@ -455,12 +455,25 @@ fn degrade_tree_item(
     children: &[SemanticDocNode],
     charset: Charset,
 ) -> SemanticDocNode {
-    let label = attrs
+    let explicit_label = attrs
         .get("label")
         .and_then(|label| one_line_text(label))
-        .or_else(|| text.and_then(one_line_text))
-        .unwrap_or_else(|| "(item)".to_owned());
-    let nested = tree_items(children, charset);
+        .or_else(|| text.and_then(one_line_text));
+    let (label, nested_children) = if let Some(label) = explicit_label {
+        (label, children)
+    } else {
+        // Leading text fragments can be the authored label. A nested node
+        // (including a child tree item) is never borrowed for that label.
+        let prefix = children
+            .iter()
+            .take_while(|node| matches!(node, SemanticDocNode::Text(_)))
+            .count();
+        match one_line_text(&inline_text(None, &children[..prefix])) {
+            Some(label) => (label, &children[prefix..]),
+            None => ("(item)".to_owned(), children),
+        }
+    };
+    let nested = tree_items(nested_children, charset);
     let kids = if nested.is_empty() {
         Vec::new()
     } else {
@@ -781,6 +794,38 @@ mod tests {
         for charset in [Charset::Ascii, Charset::Unicode] {
             assert_eq!(text_of(&degrade(&with_text, charset)), "Folder name");
             assert_eq!(text_of(&degrade(&without_text, charset)), "(item)");
+        }
+    }
+
+    #[test]
+    fn native_tree_item_labels_from_leading_text_without_flattening_children() {
+        let child = el("tree-item", &[], Some("child"), vec![]);
+        let item = el(
+            "tree-item",
+            &[("label", "\u{202e}")],
+            None,
+            vec![
+                SemanticDocNode::Text("\u{202e}دليل ".into()),
+                SemanticDocNode::Text("\nالملفات".into()),
+                child.clone(),
+                SemanticDocNode::Text("note".into()),
+            ],
+        );
+        let explicit = el(
+            "tree-item",
+            &[("label", "Explicit")],
+            None,
+            vec![SemanticDocNode::Text("separate".into()), child.clone()],
+        );
+        let child_only = el("tree-item", &[], None, vec![child]);
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let lowered = degrade(&item, charset);
+            assert_eq!(text_of(&lowered), "دليل الملفاتchildnote");
+            let mut observed = Vec::new();
+            kinds(&lowered, &mut observed);
+            assert_eq!(observed, ["item", "list", "item", "item"]);
+            assert_eq!(text_of(&degrade(&explicit, charset)), "Explicitseparatechild");
+            assert_eq!(text_of(&degrade(&child_only, charset)), "(item)child");
         }
     }
 
