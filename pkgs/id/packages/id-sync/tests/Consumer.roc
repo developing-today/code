@@ -210,3 +210,10 @@ expect Cursor.replay_window(3, 4, 9, 0) == Snapshot
 expect Cursor.replay_window(9, 3, 9, 0) == CaughtUp
 expect Cursor.replay_window(10, 3, 9, 0) == PeerBehind
 expect Cursor.replay_window(3, 10, 9, 0) == InvalidBounds
+
+expect Cursor.contiguous_in_window(4, 7, [9, 7, 5, 8, 5, 6, 3]) == 7
+expect Cursor.contiguous_in_window(4, 7, [9, 5, 7, 5, 8]) == 5
+expect Cursor.contiguous_in_window(4, 3, [3, 4, 5]) == 4
+expect Cursor.contiguous_in_window(4, 4, [5, 6]) == 4
+expect Cursor.contiguous_in_window(18446744073709551614, 18446744073709551615,
+    [0, 18446744073709551615]) == 18446744073709551615
