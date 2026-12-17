@@ -151,6 +151,8 @@ echo "=== Killer Sudoku generation, unique answers, cages and snapshots (#26165)
 roc test apps/killer-sudoku/game/main.roc
 echo "=== Letter Lattice dice, word search, scoring, clock and snapshots (#26193) ==="
 roc test apps/letter-lattice/game/main.roc
+echo "=== Canasta deal, pile, melds, going out, scoring and snapshots (#26253) ==="
+roc test apps/canasta/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
