@@ -110,6 +110,7 @@ pub mod host;
 #[cfg(unix)]
 pub mod host_control;
 pub mod host_drill;
+pub mod host_drill_schedule;
 pub mod host_opener;
 pub mod host_snapshots;
 pub mod input_framing;
