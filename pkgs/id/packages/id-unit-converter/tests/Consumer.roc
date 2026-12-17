@@ -217,3 +217,20 @@ expect match Conversion.convert_capacity(1000001, Conversion.CapacityUnit.Gibiby
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+expect rate_is(1000, Conversion.DataRateUnit.MegabitPerSecond, Conversion.DataRateUnit.MegabytePerSecond, 1, 8)
+expect rate_is(1000, Conversion.DataRateUnit.MegabytePerSecond, Conversion.DataRateUnit.MegabitPerSecond, 8, 1)
+expect rate_is(1000, Conversion.DataRateUnit.MebibytePerSecond, Conversion.DataRateUnit.MegabitPerSecond, 131072, 15625)
+expect rate_is(-1250, Conversion.DataRateUnit.KibibytePerSecond, Conversion.DataRateUnit.KilobitPerSecond, -256, 25)
+expect rate_is(0, Conversion.DataRateUnit.GigabitPerSecond, Conversion.DataRateUnit.MegabytePerSecond, 0, 1)
+expect rate_is(1000000, Conversion.DataRateUnit.GigabitPerSecond, Conversion.DataRateUnit.BitPerSecond, 1000000000000, 1)
+expect match Conversion.convert_data_rate(-1000001, Conversion.DataRateUnit.GigabitPerSecond, Conversion.DataRateUnit.BitPerSecond) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+rate_is : I64, Conversion.DataRateUnit, Conversion.DataRateUnit, I64, I64 -> Bool
+rate_is = |amount, from, into, numerator, denominator| match Conversion.convert_data_rate(amount, from, into) {
+    Ok(ratio) => ratio.numerator == numerator and ratio.denominator == denominator
+    Err(_) => Bool.False
+}
