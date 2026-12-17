@@ -10,6 +10,7 @@ Conversion := {}.{
     EnergyUnit := [Joule, Kilojoule, Megajoule, WattHour, KilowattHour].{}
     PressureUnit := [Pascal, Hectopascal, Kilopascal, Bar, StandardAtmosphere].{}
     CapacityUnit := [Byte, Kilobyte, Megabyte, Gigabyte, Kibibyte, Mebibyte, Gibibyte].{}
+    DataRateUnit := [BitPerSecond, KilobitPerSecond, MegabitPerSecond, GigabitPerSecond, BytePerSecond, KilobytePerSecond, MegabytePerSecond, KibibytePerSecond, MebibytePerSecond].{}
     TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
     TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
     Rational := { numerator : I64, denominator : I64 }.{}
@@ -39,6 +40,17 @@ Conversion := {}.{
                 numerator = if thousandths < 0 { 0 - reduced } else { reduced }
                 Ok({ numerator, denominator: raw_denominator / divisor })
             }
+        }
+    }
+
+    ## Convert signed thousandths of a data rate to an exact ratio in
+    ## destination units. Decimal prefixes and binary prefixes do not mix.
+    convert_data_rate : I64, DataRateUnit, DataRateUnit -> Try(Rational, Failure)
+    convert_data_rate = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * data_rate_factor(source), 1000 * data_rate_factor(destination)))
         }
     }
 
@@ -194,6 +206,20 @@ pressure_factor = |unit| match unit {
     Conversion.PressureUnit.Kilopascal => 1000
     Conversion.PressureUnit.Bar => 100000
     Conversion.PressureUnit.StandardAtmosphere => 101325
+}
+
+# Factors are bits per second; the largest scaled input is 10^15.
+data_rate_factor : Conversion.DataRateUnit -> I64
+data_rate_factor = |unit| match unit {
+    Conversion.DataRateUnit.BitPerSecond => 1
+    Conversion.DataRateUnit.KilobitPerSecond => 1000
+    Conversion.DataRateUnit.MegabitPerSecond => 1000000
+    Conversion.DataRateUnit.GigabitPerSecond => 1000000000
+    Conversion.DataRateUnit.BytePerSecond => 8
+    Conversion.DataRateUnit.KilobytePerSecond => 8 * 1000
+    Conversion.DataRateUnit.MegabytePerSecond => 8 * 1000000
+    Conversion.DataRateUnit.KibibytePerSecond => 8 * 1024
+    Conversion.DataRateUnit.MebibytePerSecond => 8 * 1048576
 }
 
 capacity_factor : Conversion.CapacityUnit -> I64
