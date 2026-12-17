@@ -38,7 +38,7 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
         } else if size == 0 {
             Ok([])
         } else {
-            List.fold_with_index(store.sparse, Ok(List.with_capacity(size)), |result, encoded, key| match result {
+            collected = List.fold_with_index(store.sparse, Ok(List.with_capacity(size)), |result, encoded, key| match result {
                 Err(InvalidStore) => Err(InvalidStore)
                 Ok(rows) =>
                     if encoded == 0 { Ok(rows) }
@@ -49,6 +49,10 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
                         }
                     }
             })
+            match collected {
+                Ok(rows) => Ok(rows)
+                Err(InvalidStore) => Err(InvalidStore)
+            }
         }
     }
 
