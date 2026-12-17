@@ -33,6 +33,7 @@ pub mod conformance_kit;
 pub mod constitution;
 pub mod creation_cap;
 pub mod declaration;
+pub mod embed_coupling;
 pub mod governance;
 pub mod http_fetch_url;
 pub mod http_request;
