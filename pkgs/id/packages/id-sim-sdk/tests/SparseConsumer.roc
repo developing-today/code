@@ -95,3 +95,42 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    store = sample_sparse()
+    match SparseSet.ordered_page(store, 0, 2) {
+        Err(_) => Bool.False
+        Ok(first) => match first.next {
+            Err(_) => Bool.False
+            Ok(cursor) => match SparseSet.ordered_page(store, cursor, 2) {
+                Err(_) => Bool.False
+                Ok(last) => cursor == 7 and
+                    first.rows == [{ key: 2, value: "b" }, { key: 4, value: "c" }] and
+                    last.rows == [{ key: 7, value: "a" }] and last.next == Err(End)
+            }
+        }
+    }
+}
+
+expect {
+    changed = SparseSet.remove(sample_sparse(), 4) ?? crash "valid removal"
+    match SparseSet.ordered_page(changed.store, 2, 2) {
+        Ok(page) => page.rows == [{ key: 2, value: "b" }, { key: 7, value: "a" }] and page.next == Err(End)
+        _ => Bool.False
+    }
+}
+
+expect {
+    start = SparseSet.empty(65536, 1) ?? crash "valid edge store"
+    edge = SparseSet.put(start, 65535, "last") ?? crash "last valid key"
+    match (SparseSet.ordered_page(edge, 65535, 1), SparseSet.ordered_page(edge, 18446744073709551615, 1)) {
+        (Ok(last), Ok(done)) => last.rows == [{ key: 65535, value: "last" }] and last.next == Err(End) and
+            List.is_empty(done.rows) and done.next == Err(End)
+        _ => Bool.False
+    }
+}
+
+expect match SparseSet.ordered_page(sample_sparse(), 0, 0) {
+    Err(ZeroPageBudget) => Bool.True
+    _ => Bool.False
+}
