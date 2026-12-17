@@ -32,6 +32,16 @@ Journal := {}.{
         entry_cbor: (handle.encode_cbor)(entry),
     }
 
+    ## Check the encoded payload's byte budget before returning a descriptor.
+    ## This still calls the encoder first. It does not cap encoding work,
+    ## validate CBOR, mutate the handle, authenticate a host or perform I/O.
+    append_with_limit : JournalHandle(entry), entry, U64 -> Try(AppendRequest, [EntryTooLarge(U64)])
+    append_with_limit = |handle, entry, max_bytes| {
+        request = append(handle, entry)
+        size = List.len(request.entry_cbor)
+        if size > max_bytes { Err(EntryTooLarge(size)) } else { Ok(request) }
+    }
+
     ## Call only with an already authenticated and validated host receipt.
     ## This is a cursor comparison, not signature or authority validation.
     reopen_at_receipt : JournalHandle(entry), AppendReceipt -> Try(JournalHandle(entry), [DifferentJournal, StalePredecessor])

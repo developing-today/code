@@ -41,3 +41,78 @@ expect match (
     (Err(Conversion.TemperatureFailure.TemperatureOutOfRange), Err(Conversion.TemperatureFailure.BelowAbsoluteZero)) => Bool.True
     _ => Bool.False
 }
+
+expect match Conversion.convert_speed(3600, Conversion.SpeedUnit.KilometersPerHour, Conversion.SpeedUnit.MetersPerSecond) {
+    Ok(value) => value.numerator == 1 and value.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(1000, Conversion.SpeedUnit.Knot, Conversion.SpeedUnit.KilometersPerHour) {
+    Ok(value) => value.numerator == 463 and value.denominator == 250
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(0 - 1000, Conversion.SpeedUnit.MilesPerHour, Conversion.SpeedUnit.FeetPerSecond) {
+    Ok(value) => value.numerator == 0 - 22 and value.denominator == 15
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(1000000, Conversion.SpeedUnit.MetersPerSecond, Conversion.SpeedUnit.KilometersPerHour) {
+    Ok(value) => value.numerator == 3600 and value.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(0, Conversion.SpeedUnit.Knot, Conversion.SpeedUnit.MilesPerHour) {
+    Ok(value) => value.numerator == 0 and value.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(1000001, Conversion.SpeedUnit.MetersPerSecond,
+    Conversion.SpeedUnit.MilesPerHour) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+expect match Conversion.convert_speed(0 - 1000000, Conversion.SpeedUnit.MetersPerSecond,
+    Conversion.SpeedUnit.KilometersPerHour) {
+    Ok(value) => value.numerator == 0 - 3600 and value.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(0 - 1000001, Conversion.SpeedUnit.MetersPerSecond,
+    Conversion.SpeedUnit.MilesPerHour) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+volume_ratio_is : Try(Conversion.Rational, Conversion.Failure), I64, I64 -> Bool
+volume_ratio_is = |result, numerator, denominator| match result {
+    Ok(value) => value.numerator == numerator and value.denominator == denominator
+    Err(_) => Bool.False
+}
+
+expect volume_ratio_is(Conversion.convert_volume(1000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter), 473176473, 125000000)
+expect volume_ratio_is(Conversion.convert_volume(1000, Conversion.VolumeUnit.UsFluidOunce, Conversion.VolumeUnit.Milliliter), 473176473, 16000000)
+expect volume_ratio_is(Conversion.convert_volume(1000, Conversion.VolumeUnit.UsCustomaryCup, Conversion.VolumeUnit.UsFluidOunce), 8, 1)
+expect volume_ratio_is(Conversion.convert_volume(1000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.UsFluidOunce), 128, 1)
+expect volume_ratio_is(Conversion.convert_volume(1, Conversion.VolumeUnit.Milliliter, Conversion.VolumeUnit.Liter), 1, 1000000)
+expect volume_ratio_is(Conversion.convert_volume(0, Conversion.VolumeUnit.Liter, Conversion.VolumeUnit.UsLiquidGallon), 0, 1)
+expect volume_ratio_is(Conversion.convert_volume(1000000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter), 473176473, 125000)
+expect volume_ratio_is(Conversion.convert_volume(0 - 1000000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter), 0 - 473176473, 125000)
+expect match Conversion.convert_volume(1000001, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+area_ratio_is : Try(Conversion.Rational, Conversion.Failure), I64, I64 -> Bool
+area_ratio_is = |result, numerator, denominator| match result {
+    Ok(value) => value.numerator == numerator and value.denominator == denominator
+    Err(_) => Bool.False
+}
+
+expect area_ratio_is(Conversion.convert_area(1000, Conversion.AreaUnit.InternationalAcre, Conversion.AreaUnit.SquareFoot), 43560, 1)
+expect area_ratio_is(Conversion.convert_area(1000, Conversion.AreaUnit.InternationalAcre, Conversion.AreaUnit.SquareMeter), 316160658, 78125)
+expect area_ratio_is(Conversion.convert_area(1000, Conversion.AreaUnit.SquareInch, Conversion.AreaUnit.SquareCentimeter), 16129, 2500)
+expect area_ratio_is(Conversion.convert_area(1000, Conversion.AreaUnit.SquareFoot, Conversion.AreaUnit.SquareInch), 144, 1)
+expect area_ratio_is(Conversion.convert_area(1, Conversion.AreaUnit.SquareCentimeter, Conversion.AreaUnit.Hectare), 1, 100000000000)
+expect area_ratio_is(Conversion.convert_area(1000000, Conversion.AreaUnit.Hectare, Conversion.AreaUnit.SquareMeter), 10000000, 1)
+expect area_ratio_is(Conversion.convert_area(0 - 1000000, Conversion.AreaUnit.Hectare, Conversion.AreaUnit.SquareMeter), 0 - 10000000, 1)
+expect area_ratio_is(Conversion.convert_area(0, Conversion.AreaUnit.SquareInch, Conversion.AreaUnit.SquareMeter), 0, 1)
+expect match Conversion.convert_area(0 - 1000001, Conversion.AreaUnit.Hectare, Conversion.AreaUnit.SquareMeter) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}

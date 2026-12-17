@@ -42,6 +42,7 @@ pub enum PlanError {
     InvalidLink,
     TooManyLinkTimings,
     DeadlineOverflow,
+    InvalidTraceWindow,
 }
 
 #[derive(Clone)]
@@ -203,6 +204,17 @@ impl Plan {
         self.trace()
     }
 
+    /// Consume this plan, observing arrivals within an inclusive global
+    /// tick window. Fork first to retain the schedule for other windows.
+    /// Sequence numbers and arrival-time partition outcomes stay unchanged.
+    pub fn trace_between(mut self, first: u64, last: u64) -> Result<Vec<Observation>, PlanError> {
+        if first > last {
+            return Err(PlanError::InvalidTraceWindow);
+        }
+        self.pending.retain(|event| first <= event.arrival && event.arrival <= last);
+        Ok(self.trace())
+    }
+
     /// Stable (arrival tick, insertion sequence) order. Loss does not enqueue a retry.
     pub fn trace(mut self) -> Vec<Observation> {
         self.pending.sort_unstable_by_key(|event| (event.arrival, event.sequence));
@@ -244,6 +256,30 @@ mod tests {
         assert_eq!(plan.fork().trace_through(0), prefix[..1]);
         let full = plan.fork().trace();
         assert_eq!(plan.trace_through(u64::MAX), full);
+    }
+
+    #[test]
+    fn bounded_trace_window_keeps_boundary_ties_without_renumbering() {
+        let mut plan = Plan::new(0, 0, 0).unwrap();
+        plan.send(u64::MAX, B_TO_A, 4).unwrap();
+        plan.send(7, B_TO_A, 3).unwrap();
+        plan.send_with_duplicate(5, A_TO_B, 2, 0).unwrap();
+        plan.send(1, A_TO_B, 1).unwrap();
+        plan.partition(A_TO_B, 5, 6).unwrap();
+
+        let picks = plan.fork().trace_between(5, 7).unwrap();
+        let events = picks.iter().map(|e| (e.arrival, e.sequence, e.message_id, e.outcome))
+            .collect::<Vec<_>>();
+        assert_eq!(events, vec![
+            (5, 2, 2, Outcome::Partitioned),
+            (5, 3, 2, Outcome::Partitioned),
+            (7, 1, 3, Outcome::Delivered),
+        ]);
+        assert_eq!(plan.fork().trace_between(5, 5).unwrap(), picks[..2]);
+        assert_eq!(plan.fork().trace_between(6, 6).unwrap(), []);
+        assert_eq!(plan.fork().trace_between(7, 5), Err(PlanError::InvalidTraceWindow));
+        assert_eq!(plan.fork().trace_between(u64::MAX, u64::MAX).unwrap()[0].message_id, 4);
+        assert_eq!(plan.fork().trace_between(0, u64::MAX).unwrap(), plan.trace());
     }
 
     #[test]
