@@ -165,6 +165,8 @@ echo "=== Pastebin & Snippet Share: SHA-256 content addresses, leases and diffs 
 roc test apps/pastebin-snippet/core/main.roc
 echo "=== Paycheck & Withholding Estimator (#26104) ==="
 roc test apps/paycheck-estimator/core/main.roc
+echo "=== Hitori (#26231) ==="
+roc test apps/hitori/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
