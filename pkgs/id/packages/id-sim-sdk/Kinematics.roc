@@ -38,6 +38,26 @@ Kinematics := {}.{
         }
     }
 
+    ## Test an inclusive radius without flooring a distance or narrowing
+    ## the difference between opposite signed endpoints. Reject an axis
+    ## beyond the radius before squaring, so each square fits in I64.
+    within_radius : Vec2, Vec2, Fixed -> Try(Bool, [NegativeRadius])
+    within_radius = |left, right, radius| {
+        limit = I32.to_i64(Fixed.to_raw(radius))
+        if limit < 0 {
+            Err(NegativeRadius)
+        } else {
+            dx = I32.to_i64(Fixed.to_raw(left.x)) - I32.to_i64(Fixed.to_raw(right.x))
+            dy = I32.to_i64(Fixed.to_raw(left.y)) - I32.to_i64(Fixed.to_raw(right.y))
+            low = 0 - limit
+            if dx < low or dx > limit or dy < low or dy > limit {
+                Ok(Bool.False)
+            } else {
+                Ok(dx * dx <= limit * limit - dy * dy)
+            }
+        }
+    }
+
     ## Semi-implicit Euler: update velocity, then advance position with
     ## that velocity. All math uses checked Q16.16 and truncates toward
     ## zero. Negative duration is refused. An overflow in either axis
