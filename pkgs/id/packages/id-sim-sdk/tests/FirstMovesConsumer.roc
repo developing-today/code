@@ -8,7 +8,7 @@ bits = |slots| List.fold(slots, BitBoard.empty, |board, at| BitBoard.insert(boar
 open_board = BitBoard.from_mask(18446744073709551615.U64)
 
 moves_are : U64, List(U64), BitBoard, List(U64) -> Bool
-moves_are = |at, targets, passable, expected| match BitBoard.shortest_first_moves(at, bits(targets), passable) {
+moves_are = |at, goals, passable, expected| match BitBoard.shortest_first_moves(at, bits(goals), passable) {
     Ok(moves) => BitBoard.to_mask(moves) == BitBoard.to_mask(bits(expected))
     Err(_) => Bool.False
 }
