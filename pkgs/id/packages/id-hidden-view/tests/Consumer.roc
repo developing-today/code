@@ -43,10 +43,10 @@ expect {
 }
 
 expect {
-    hands = [["A"], [], ["K", "Q"]]
+    card_hands = [["A"], [], ["K", "Q"]]
     closed = [[FaceDown], [], [FaceDown, FaceDown]]
-    HiddenView.by_card_visibility(0, [[Bool.True], [], [Bool.True]], hands) == closed
-    and HiddenView.by_card_visibility(4, [[Bool.True], [], [Bool.True, Bool.True]], hands) == closed
-    and HiddenView.by_card_visibility(0, [[Bool.True], [Bool.True], [Bool.True, Bool.True]], hands) == closed
-    and HiddenView.by_card_visibility(0, [[Bool.True], []], hands) == closed
+    HiddenView.by_card_visibility(0, [[Bool.True], [], [Bool.True]], card_hands) == closed
+    and HiddenView.by_card_visibility(4, [[Bool.True], [], [Bool.True, Bool.True]], card_hands) == closed
+    and HiddenView.by_card_visibility(0, [[Bool.True], [Bool.True], [Bool.True, Bool.True]], card_hands) == closed
+    and HiddenView.by_card_visibility(0, [[Bool.True], []], card_hands) == closed
 }
