@@ -400,7 +400,7 @@ async function newPacifismRun(event) {
   restoring=true;
   syncClocks();
   try {
-    if (progress && !await progress.preserveBeforeNewRun()) {
+    if (progress && !await progress.preserveBeforeNewRun(!awaitingStart)) {
       if (!locked) $("status").textContent="Could not keep the current run. Your game is unchanged.";
       return;
     }

@@ -101,7 +101,8 @@ try {
   await page.tap("#load-local");
   await page.waitForFunction(()=>document.querySelector("#progress-note").textContent.includes("restored"));
   assert.deepEqual(await state(),copy);
-  // A deliberate new run leaves the most recently played checkpoint retrievable.
+  // A deliberate new run retains a manually recovered run, even if it has
+  // advanced only by clock ticks since the manual restore.
   await page.tap("#step");
   const beforeNew=await state();
   assert(beforeNew.ticks>0);

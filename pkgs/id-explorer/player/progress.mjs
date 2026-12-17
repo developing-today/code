@@ -461,12 +461,13 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
   }
   const opened = begin().catch(()=>stop("Device storage unavailable. Save manually."));
   return {changed,flush,forget,lock:()=>stop(switched),
-    async preserveBeforeNewRun() {
+    async preserveBeforeNewRun(captureCurrent) {
       await opened;
       if (stopped || !ready || reading) return false;
-      // Persist edits to the current run before its first replacement write.
-      // A pristine opening screen must not overwrite a checkpoint by itself.
-      if (active) {
+      // A manually resumed run can advance from clock ticks alone, which
+      // ordinary autosave deliberately ignores until the first player input.
+      // An explicit new run must archive it, but not a pristine start screen.
+      if (active || captureCurrent) {
         changed();
         flush();
       }
