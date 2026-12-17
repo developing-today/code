@@ -255,3 +255,24 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    local_batch : LogicalClock.Stamp
+    local_batch = { tick: 18446744073709551613, writer: 91 }
+    match (LogicalClock.reserve(local_batch, 2), LogicalClock.reserve(local_batch, 3)) {
+        (Ok(batch), Err(Exhausted)) =>
+            batch.first.tick == 18446744073709551614 and batch.last.tick == 18446744073709551615 and
+                batch.first.writer == 91 and batch.last.writer == 91
+        _ => Bool.False
+    }
+}
+
+expect {
+    batch_clock : LogicalClock.Stamp
+    batch_clock = { tick: 5, writer: 6 }
+    match (LogicalClock.reserve(batch_clock, 0), LogicalClock.reserve(batch_clock, 1), LogicalClock.advance(batch_clock)) {
+        (Err(EmptyBatch), Ok(batch), Ok(single)) =>
+            batch.first.tick == single.tick and batch.last.tick == single.tick and batch.last.writer == single.writer
+        _ => Bool.False
+    }
+}
