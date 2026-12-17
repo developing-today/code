@@ -366,17 +366,24 @@ impl AssetSlot {
         &self,
         observed: ObservedAssetMedia<'_>,
     ) -> Result<(), ObservedAssetRefusal> {
-        self.check_media_budget(observed.mime, observed.encoded_bytes, observed.decoded_bytes)
-            .map_err(ObservedAssetRefusal::Media)?;
+        self.check_media_budget(
+            observed.mime,
+            observed.encoded_bytes,
+            observed.decoded_bytes,
+        )
+        .map_err(ObservedAssetRefusal::Media)?;
         self.check_media_geometry(observed.geometry)
             .map_err(ObservedAssetRefusal::Geometry)?;
         match (self.min_alpha_coverage_bps, observed.alpha_coverage) {
             (Some(_), None) => Err(ObservedAssetRefusal::AlphaCoverage),
-            (_, Some(sample)) if sample.pixels == 0 || sample.nontransparent_pixels > sample.pixels => {
+            (_, Some(sample))
+                if sample.pixels == 0 || sample.nontransparent_pixels > sample.pixels =>
+            {
                 Err(ObservedAssetRefusal::AlphaCoverage)
             }
             (Some(minimum), Some(sample))
-                if u128::from(sample.nontransparent_pixels) * u128::from(FULL_ALPHA_COVERAGE_BPS)
+                if u128::from(sample.nontransparent_pixels)
+                    * u128::from(FULL_ALPHA_COVERAGE_BPS)
                     < u128::from(sample.pixels) * u128::from(minimum) =>
             {
                 Err(ObservedAssetRefusal::AlphaCoverage)
@@ -398,7 +405,12 @@ impl AssetSlot {
         image_width: u32,
         image_height: u32,
     ) -> Result<(), TightImageGridRefusal> {
-        self.check_padded_image_grid(observed, ObservedImageGridSpacing::default(), image_width, image_height)
+        self.check_padded_image_grid(
+            observed,
+            ObservedImageGridSpacing::default(),
+            image_width,
+            image_height,
+        )
     }
 
     /// Compare a regular padded grid with independently measured image dimensions.
@@ -431,15 +443,26 @@ impl AssetSlot {
         let extent = |cell: u32, count: u32, gap: u32, start: u32, end: u32| {
             u128::from(cell) * u128::from(count)
                 + u128::from(gap) * u128::from(count - 1)
-                + u128::from(start) + u128::from(end)
+                + u128::from(start)
+                + u128::from(end)
         };
-        if extent(width, cols, spacing.horizontal_gap, spacing.left, spacing.right)
-            != u128::from(image_width)
+        if extent(
+            width,
+            cols,
+            spacing.horizontal_gap,
+            spacing.left,
+            spacing.right,
+        ) != u128::from(image_width)
         {
             return Err(TightImageGridRefusal::ImageWidth);
         }
-        if extent(height, rows, spacing.vertical_gap, spacing.top, spacing.bottom)
-            != u128::from(image_height)
+        if extent(
+            height,
+            rows,
+            spacing.vertical_gap,
+            spacing.top,
+            spacing.bottom,
+        ) != u128::from(image_height)
         {
             return Err(TightImageGridRefusal::ImageHeight);
         }
@@ -588,7 +611,12 @@ impl Assets {
             if let Some(minimum) = slot.min_alpha_coverage_bps {
                 ensure!(
                     minimum <= FULL_ALPHA_COVERAGE_BPS
-                        && matches!(slot.kind, AssetKind::SpriteSheet | AssetKind::TilesetGrid | AssetKind::SingleImage),
+                        && matches!(
+                            slot.kind,
+                            AssetKind::SpriteSheet
+                                | AssetKind::TilesetGrid
+                                | AssetKind::SingleImage
+                        ),
                     "asset slot {:?} alpha coverage must be 0..=10000 basis points and image-only",
                     slot.id
                 );
@@ -617,7 +645,11 @@ impl Assets {
                 slot.id
             );
         }
-        let slots: HashMap<_, _> = self.slots.iter().map(|slot| (slot.id.as_str(), slot)).collect();
+        let slots: HashMap<_, _> = self
+            .slots
+            .iter()
+            .map(|slot| (slot.id.as_str(), slot))
+            .collect();
         for (primary, alternate) in &self.fallbacks {
             let declared_primary = slots.get(primary.as_str()).with_context(|| {
                 format!("assets.fallbacks names unknown primary slot {primary:?}")
@@ -625,7 +657,10 @@ impl Assets {
             let declared_alternate = slots.get(alternate.as_str()).with_context(|| {
                 format!("assets.fallbacks names unknown fallback slot {alternate:?}")
             })?;
-            ensure!(primary != alternate, "asset fallback cannot refer to itself");
+            ensure!(
+                primary != alternate,
+                "asset fallback cannot refer to itself"
+            );
             ensure!(
                 !self.fallbacks.contains_key(alternate),
                 "asset fallback chains are not allowed"
@@ -871,7 +906,11 @@ impl AppCatalog {
     /// bytes, watch the filesystem, or update a running service's routes.
     pub fn reload_with_delta(&mut self) -> AppCatalogDelta {
         fn by_id(discovery: &AppDiscovery) -> std::collections::BTreeMap<&str, &DiscoveredApp> {
-            discovery.apps.iter().map(|app| (app.manifest.app.id.as_str(), app)).collect()
+            discovery
+                .apps
+                .iter()
+                .map(|app| (app.manifest.app.id.as_str(), app))
+                .collect()
         }
 
         let refreshed = discover_apps(&self.root);
@@ -1568,7 +1607,11 @@ route = "/tic-tac-toe"
         let mut catalog = AppCatalog::load(root.path());
 
         fs::remove_file(root.path().join("retire/app.toml")).unwrap();
-        fs::write(root.path().join("edit/app.toml"), changed.replace("Tic Tac Toe", "New title")).unwrap();
+        fs::write(
+            root.path().join("edit/app.toml"),
+            changed.replace("Tic Tac Toe", "New title"),
+        )
+        .unwrap();
         for id in ["z-added", "a-added"] {
             write_discoverable_app(root.path(), id, &CLI_MANIFEST.replace("tic-tac-toe", id));
         }
@@ -1653,32 +1696,76 @@ route = "/tic-tac-toe"
         let alternate = slot
             .replace("board_tileset", "board_small")
             .replace("tileset_grid", alternate_kind);
-        format!("{primary}\n[[assets.slots]]{alternate}{visibility}\n[assets.fallbacks]\n{mapping}\n")
+        format!(
+            "{primary}\n[[assets.slots]]{alternate}{visibility}\n[assets.fallbacks]\n{mapping}\n"
+        )
     }
 
     #[test]
     fn test_asset_fallback_resolves_only_named_slots_when_declared() {
-        let absent = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap().assets.unwrap();
+        let absent = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
+            .unwrap()
+            .assets
+            .unwrap();
         assert!(absent.fallback_for("board_tileset").is_none());
         let source = asset_fallback_manifest("board_tileset = \"board_small\"", "tileset_grid", "");
-        let assets = parse_app_manifest(&source, "tic-tac-toe").unwrap().assets.unwrap();
-        assert_eq!(assets.fallback_for("board_tileset").unwrap().id, "board_small");
+        let assets = parse_app_manifest(&source, "tic-tac-toe")
+            .unwrap()
+            .assets
+            .unwrap();
+        assert_eq!(
+            assets.fallback_for("board_tileset").unwrap().id,
+            "board_small"
+        );
         assert!(assets.fallback_for("board_small").is_none());
     }
 
     #[test]
     fn test_asset_fallback_rejects_missing_slots_cycles_and_incompatible_declarations() {
         for (mapping, kind, visibility, expected) in [
-            ("unknown = \"board_small\"", "tileset_grid", "", "unknown primary slot"),
-            ("board_tileset = \"unknown\"", "tileset_grid", "", "unknown fallback slot"),
-            ("board_tileset = \"board_tileset\"", "tileset_grid", "", "cannot refer to itself"),
-            ("board_tileset = \"board_small\"\nboard_small = \"board_tileset\"", "tileset_grid", "", "chains are not allowed"),
-            ("board_tileset = \"board_small\"", "single_image", "", "same kind and visibility"),
-            ("board_tileset = \"board_small\"", "tileset_grid", "visibility = \"opt-in-peers\"\n", "same kind and visibility"),
+            (
+                "unknown = \"board_small\"",
+                "tileset_grid",
+                "",
+                "unknown primary slot",
+            ),
+            (
+                "board_tileset = \"unknown\"",
+                "tileset_grid",
+                "",
+                "unknown fallback slot",
+            ),
+            (
+                "board_tileset = \"board_tileset\"",
+                "tileset_grid",
+                "",
+                "cannot refer to itself",
+            ),
+            (
+                "board_tileset = \"board_small\"\nboard_small = \"board_tileset\"",
+                "tileset_grid",
+                "",
+                "chains are not allowed",
+            ),
+            (
+                "board_tileset = \"board_small\"",
+                "single_image",
+                "",
+                "same kind and visibility",
+            ),
+            (
+                "board_tileset = \"board_small\"",
+                "tileset_grid",
+                "visibility = \"opt-in-peers\"\n",
+                "same kind and visibility",
+            ),
         ] {
             let source = asset_fallback_manifest(mapping, kind, visibility);
             let error = parse_app_manifest(&source, "tic-tac-toe").unwrap_err();
-            assert!(format!("{error:#}").contains(expected), "{mapping}: {error:#}");
+            assert!(
+                format!("{error:#}").contains(expected),
+                "{mapping}: {error:#}"
+            );
         }
     }
 
@@ -1891,9 +1978,14 @@ route = "/tic-tac-toe"
         };
         assert_eq!(
             slot.check_observed_media(shape_missing),
-            Err(ObservedAssetRefusal::Geometry(AssetGeometryRefusal::TileWidth)),
+            Err(ObservedAssetRefusal::Geometry(
+                AssetGeometryRefusal::TileWidth
+            )),
         );
-        let over_budget = ObservedAssetMedia { decoded_bytes: 4_194_305, ..shape_missing };
+        let over_budget = ObservedAssetMedia {
+            decoded_bytes: 4_194_305,
+            ..shape_missing
+        };
         assert_eq!(
             slot.check_observed_media(over_budget),
             Err(ObservedAssetRefusal::Media(AssetMediaRefusal::DecodedBytes)),
@@ -1903,7 +1995,11 @@ route = "/tic-tac-toe"
     #[test]
     fn tight_grid_matches_every_pixel_and_never_wraps_dimensions() {
         let mut slot = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
-            .unwrap().assets.unwrap().slots.remove(0);
+            .unwrap()
+            .assets
+            .unwrap()
+            .slots
+            .remove(0);
         let tiles = ObservedAssetGeometry {
             tile_width: Some(16),
             tile_height: Some(32),
@@ -1912,10 +2008,27 @@ route = "/tic-tac-toe"
             ..ObservedAssetGeometry::default()
         };
         assert_eq!(slot.check_tight_image_grid(tiles, 96, 64), Ok(()));
-        assert_eq!(slot.check_tight_image_grid(tiles, 97, 64), Err(TightImageGridRefusal::ImageWidth));
-        assert_eq!(slot.check_tight_image_grid(tiles, 96, 63), Err(TightImageGridRefusal::ImageHeight));
-        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { grid_cols: Some(7), ..tiles }, 112, 64),
-            Err(TightImageGridRefusal::Geometry(AssetGeometryRefusal::GridColumns)));
+        assert_eq!(
+            slot.check_tight_image_grid(tiles, 97, 64),
+            Err(TightImageGridRefusal::ImageWidth)
+        );
+        assert_eq!(
+            slot.check_tight_image_grid(tiles, 96, 63),
+            Err(TightImageGridRefusal::ImageHeight)
+        );
+        assert_eq!(
+            slot.check_tight_image_grid(
+                ObservedAssetGeometry {
+                    grid_cols: Some(7),
+                    ..tiles
+                },
+                112,
+                64
+            ),
+            Err(TightImageGridRefusal::Geometry(
+                AssetGeometryRefusal::GridColumns
+            ))
+        );
 
         slot.kind = AssetKind::SpriteSheet;
         slot.tile_width = None;
@@ -1927,31 +2040,72 @@ route = "/tic-tac-toe"
             ..tiles
         };
         assert_eq!(slot.check_tight_image_grid(frames, 192, 16), Ok(()));
-        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { frame_width: None, ..frames }, 192, 16),
-            Err(TightImageGridRefusal::MissingGeometry));
-        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { frame_width: Some(1 << 31), grid_cols: Some(2), ..frames }, 0, 16),
-            Err(TightImageGridRefusal::ImageWidth));
+        assert_eq!(
+            slot.check_tight_image_grid(
+                ObservedAssetGeometry {
+                    frame_width: None,
+                    ..frames
+                },
+                192,
+                16
+            ),
+            Err(TightImageGridRefusal::MissingGeometry)
+        );
+        assert_eq!(
+            slot.check_tight_image_grid(
+                ObservedAssetGeometry {
+                    frame_width: Some(1 << 31),
+                    grid_cols: Some(2),
+                    ..frames
+                },
+                0,
+                16
+            ),
+            Err(TightImageGridRefusal::ImageWidth)
+        );
         slot.kind = AssetKind::SingleImage;
-        assert_eq!(slot.check_tight_image_grid(frames, 192, 16), Err(TightImageGridRefusal::UnsupportedSlot));
+        assert_eq!(
+            slot.check_tight_image_grid(frames, 192, 16),
+            Err(TightImageGridRefusal::UnsupportedSlot)
+        );
     }
 
     #[test]
     fn padded_grid_counts_outer_edges_and_only_gaps_between_cells() {
         let mut slot = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
-            .unwrap().assets.unwrap().slots.remove(0);
+            .unwrap()
+            .assets
+            .unwrap()
+            .slots
+            .remove(0);
         let tiles = ObservedAssetGeometry {
-            tile_width: Some(16), tile_height: Some(32),
-            grid_cols: Some(6), grid_rows: Some(2),
+            tile_width: Some(16),
+            tile_height: Some(32),
+            grid_cols: Some(6),
+            grid_rows: Some(2),
             ..ObservedAssetGeometry::default()
         };
         let gaps = ObservedImageGridSpacing {
-            left: 3, right: 4, top: 1, bottom: 2,
-            horizontal_gap: 2, vertical_gap: 3,
+            left: 3,
+            right: 4,
+            top: 1,
+            bottom: 2,
+            horizontal_gap: 2,
+            vertical_gap: 3,
         };
         assert_eq!(slot.check_padded_image_grid(tiles, gaps, 113, 70), Ok(()));
-        assert_eq!(slot.check_padded_image_grid(tiles, gaps, 115, 70), Err(TightImageGridRefusal::ImageWidth));
-        assert_eq!(slot.check_padded_image_grid(tiles, gaps, 113, 73), Err(TightImageGridRefusal::ImageHeight));
-        assert_eq!(slot.check_tight_image_grid(tiles, 113, 70), Err(TightImageGridRefusal::ImageWidth));
+        assert_eq!(
+            slot.check_padded_image_grid(tiles, gaps, 115, 70),
+            Err(TightImageGridRefusal::ImageWidth)
+        );
+        assert_eq!(
+            slot.check_padded_image_grid(tiles, gaps, 113, 73),
+            Err(TightImageGridRefusal::ImageHeight)
+        );
+        assert_eq!(
+            slot.check_tight_image_grid(tiles, 113, 70),
+            Err(TightImageGridRefusal::ImageWidth)
+        );
 
         slot.kind = AssetKind::SpriteSheet;
         slot.tile_width = None;
@@ -1959,14 +2113,26 @@ route = "/tic-tac-toe"
         slot.grid_cols = None;
         slot.grid_rows = None;
         let one = ObservedAssetGeometry {
-            frame_width: Some(32), frame_height: Some(8),
-            grid_cols: Some(1), grid_rows: Some(1),
+            frame_width: Some(32),
+            frame_height: Some(8),
+            grid_cols: Some(1),
+            grid_rows: Some(1),
             ..ObservedAssetGeometry::default()
         };
         assert_eq!(slot.check_padded_image_grid(one, gaps, 39, 11), Ok(()));
-        let huge = ObservedAssetGeometry { frame_width: Some(u32::MAX), grid_cols: Some(u32::MAX), ..one };
-        let huge_gaps = ObservedImageGridSpacing { horizontal_gap: u32::MAX, ..gaps };
-        assert_eq!(slot.check_padded_image_grid(huge, huge_gaps, u32::MAX, 11), Err(TightImageGridRefusal::ImageWidth));
+        let huge = ObservedAssetGeometry {
+            frame_width: Some(u32::MAX),
+            grid_cols: Some(u32::MAX),
+            ..one
+        };
+        let huge_gaps = ObservedImageGridSpacing {
+            horizontal_gap: u32::MAX,
+            ..gaps
+        };
+        assert_eq!(
+            slot.check_padded_image_grid(huge, huge_gaps, u32::MAX, 11),
+            Err(TightImageGridRefusal::ImageWidth)
+        );
     }
 
     #[test]
@@ -1992,12 +2158,21 @@ route = "/tic-tac-toe"
         let refused = Err(ObservedAssetRefusal::AlphaCoverage);
         assert_eq!(slot.check_observed_media(observed), refused);
         for (nontransparent_pixels, pixels, expected) in [
-            (25, 100, Ok(())), (24, 100, refused), (101, 100, refused),
-            (0, 0, refused), (u64::MAX, u64::MAX, Ok(())),
+            (25, 100, Ok(())),
+            (24, 100, refused),
+            (101, 100, refused),
+            (0, 0, refused),
+            (u64::MAX, u64::MAX, Ok(())),
         ] {
-            let sample = ObservedAlphaCoverage { pixels, nontransparent_pixels };
+            let sample = ObservedAlphaCoverage {
+                pixels,
+                nontransparent_pixels,
+            };
             assert_eq!(
-                slot.check_observed_media(ObservedAssetMedia { alpha_coverage: Some(sample), ..observed }),
+                slot.check_observed_media(ObservedAssetMedia {
+                    alpha_coverage: Some(sample),
+                    ..observed
+                }),
                 expected
             );
         }
@@ -2013,7 +2188,10 @@ route = "/tic-tac-toe"
             format!("{valid}min_alpha_coverage = 0.15\n"),
             format!("{valid}min_alpha_coverage_bps = 10001\n"),
             format!("{valid}min_alpha_coverage_bps = -1\n"),
-            format!("{}min_alpha_coverage_bps = 0\n", valid.replace("tileset_grid", "audio_cue")),
+            format!(
+                "{}min_alpha_coverage_bps = 0\n",
+                valid.replace("tileset_grid", "audio_cue")
+            ),
             valid.replace("board_tileset", " board_tileset"),
             valid.replace("board_tileset", "board/tileset"),
             valid.replace("board_tileset", ""),

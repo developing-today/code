@@ -58,6 +58,26 @@ Kinematics := {}.{
         }
     }
 
+    ## Inclusive intersection of two axis-aligned closed boxes.
+    ## Degenerate boxes are valid; inverted bounds are not normalized.
+    ## Compare Q16.16 endpoints directly, without subtracting extremes.
+    boxes_overlap : Vec2, Vec2, Vec2, Vec2 -> Try(Bool, [InvalidBounds])
+    boxes_overlap = |a_lower, a_upper, b_lower, b_upper| {
+        ax0 = Fixed.to_raw(a_lower.x)
+        ax1 = Fixed.to_raw(a_upper.x)
+        ay0 = Fixed.to_raw(a_lower.y)
+        ay1 = Fixed.to_raw(a_upper.y)
+        bx0 = Fixed.to_raw(b_lower.x)
+        bx1 = Fixed.to_raw(b_upper.x)
+        by0 = Fixed.to_raw(b_lower.y)
+        by1 = Fixed.to_raw(b_upper.y)
+        if ax0 > ax1 or ay0 > ay1 or bx0 > bx1 or by0 > by1 {
+            Err(InvalidBounds)
+        } else {
+            Ok(ax0 <= bx1 and bx0 <= ax1 and ay0 <= by1 and by0 <= ay1)
+        }
+    }
+
     ## Inclusive circle intersection with an axis-aligned closed box.
     ## Degenerate boxes are valid. Inverted bounds are refused before
     ## radius validation. Clamp first so no coordinate subtraction narrows.

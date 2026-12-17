@@ -23,7 +23,10 @@ fn tombstone_persistence_refusal_and_drill_freshness() {
     let records = read_drill_records(dir.path()).unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(tombstone_for(&records, "deleted-world"), Some(tomb.clone()));
-    assert_eq!(read_world_tombstones(dir.path()).unwrap(), vec![tomb.clone()]);
+    assert_eq!(
+        read_world_tombstones(dir.path()).unwrap(),
+        vec![tomb.clone()]
+    );
 
     assert_eq!(
         tombstone_refusal(dir.path(), "deleted-world", 12).unwrap(),
@@ -34,7 +37,12 @@ fn tombstone_persistence_refusal_and_drill_freshness() {
         None
     );
 
-    let fresh = drill_freshness(&records, "deleted-world", 12_000, DEFAULT_DRILL_MAX_AGE_SECS);
+    let fresh = drill_freshness(
+        &records,
+        "deleted-world",
+        12_000,
+        DEFAULT_DRILL_MAX_AGE_SECS,
+    );
     assert!(fresh.deleted);
     assert_eq!(fresh.tombstone_at_secs, Some(10_000));
     let _ = DrillRecord::deletion_tombstone;

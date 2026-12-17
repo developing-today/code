@@ -4,17 +4,19 @@
 
 mod common;
 
-use std::sync::{Arc};
+use std::sync::Arc;
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
-use id::admission::{AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer};
+use id::admission::{
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
+};
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore};
+use id::event_store::EventStore;
 use id::events_admission::{
     BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
 };
@@ -116,7 +118,14 @@ fn bare_pipeline_with_no_hooks_commits_with_empty_annotations_and_outbox() {
     let items = [BatchAdmissionItem::new(op("op-bare"), &env, &c)];
     let mut outcomes = admission.admit_batch(&mut store, &items, 1_000);
     let res = outcomes.pop().unwrap();
-    let EventsAdmissionOutcome::Committed { annotations, pending_outbox, follow_ups, policy_epoch, .. } = res.unwrap() else {
+    let EventsAdmissionOutcome::Committed {
+        annotations,
+        pending_outbox,
+        follow_ups,
+        policy_epoch,
+        ..
+    } = res.unwrap()
+    else {
         panic!("expected Committed outcome");
     };
     assert!(annotations.is_empty());

@@ -47,7 +47,10 @@ fn fanout_remotes_sort_by_priority_and_inherit_peer_scope_and_clamped_timeout() 
     assert!(resolved.fanout.remotes[0].relay);
     assert_eq!(resolved.fanout.remotes[0].timeout_ms, Some(1500));
     assert_eq!(resolved.fanout.remotes[1].peer_id, "slow-peer");
-    assert_eq!(resolved.fanout.remotes[1].scope.as_deref(), Some("tenant-a"));
+    assert_eq!(
+        resolved.fanout.remotes[1].scope.as_deref(),
+        Some("tenant-a")
+    );
 }
 
 #[test]

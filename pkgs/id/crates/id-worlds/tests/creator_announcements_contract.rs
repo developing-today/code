@@ -16,7 +16,14 @@ fn schedule_and_cancel_announcement_lifecycle() {
         world_id: "alpha-world".to_owned(),
     };
     let id = log
-        .schedule(subject.clone(), "Opening night!", 2_000_000, &worlds, 1_000_000, None)
+        .schedule(
+            subject.clone(),
+            "Opening night!",
+            2_000_000,
+            &worlds,
+            1_000_000,
+            None,
+        )
         .unwrap();
     assert_eq!(log.len(), 1);
     assert!(!log.is_empty());
@@ -27,7 +34,10 @@ fn schedule_and_cancel_announcement_lifecycle() {
 
     log.cancel(&id, 1_500_000, None).unwrap();
     let cancelled = log.get(&id).unwrap();
-    assert!(matches!(cancelled.state, AnnouncementState::Cancelled { at_ms: 1_500_000 }));
+    assert!(matches!(
+        cancelled.state,
+        AnnouncementState::Cancelled { at_ms: 1_500_000 }
+    ));
 }
 
 #[test]
@@ -46,10 +56,18 @@ fn evaluate_with_no_delivery_keeps_entry_pending_and_records_lateness() {
 
     let mut delivery = NoDelivery;
     let outcomes = log
-        .evaluate(due_at + ON_TIME_GRACE_MS + 5_000, &worlds, &mut delivery, None)
+        .evaluate(
+            due_at + ON_TIME_GRACE_MS + 5_000,
+            &worlds,
+            &mut delivery,
+            None,
+        )
         .unwrap();
     assert_eq!(outcomes.len(), 1);
-    assert!(matches!(outcomes[0], EvaluationOutcome::FiredDeliveryPending { .. }));
+    assert!(matches!(
+        outcomes[0],
+        EvaluationOutcome::FiredDeliveryPending { .. }
+    ));
     let entry = log.get(&id).unwrap();
     assert!(entry.state.is_late());
 }

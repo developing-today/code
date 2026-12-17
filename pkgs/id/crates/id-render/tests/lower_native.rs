@@ -447,12 +447,15 @@ fn lower_native_rejects_a_non_native_composed_document() {
 
 #[test]
 fn native_control_names_include_authored_phrasing_in_source_order() {
-    let doc = parse_and_validate(r#"<document version="1">
+    let doc = parse_and_validate(
+        r#"<document version="1">
         <page title="Account">
             <button action="open">Open <text><strong>world</strong></text> view</button>
             <link to="/guide"><code>Guide</code></link>
         </page>
-    </document>"#).expect("semantic source validates");
+    </document>"#,
+    )
+    .expect("semantic source validates");
     for platform in ["mac", "windows", "gnome"] {
         let target = id_render::compose::TargetSpec {
             name: platform.to_owned(),
@@ -471,5 +474,33 @@ fn native_control_names_include_authored_phrasing_in_source_order() {
         assert_eq!(link.role, "link");
         assert_eq!(link.name, "Guide");
         assert_eq!(link.children[0].kind, "code");
+    }
+}
+
+#[test]
+fn native_images_use_authored_alt_not_the_source_location() {
+    let doc = parse_and_validate(
+        r#"<document version="1">
+        <page title="Report">
+            <image src="chart.png" alt="May sales chart"></image>
+            <image src="border.png" alt=""></image>
+        </page>
+    </document>"#,
+    )
+    .expect("semantic source validates");
+    for platform in ["mac", "windows", "gnome"] {
+        let target = id_render::compose::TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: Default::default(),
+        };
+        let composed = id_render::compose::compose(&doc, &target, &Default::default())
+            .expect("native composition succeeds");
+        let (artefact, _) = lower_native(&doc, &composed).expect("native lowering succeeds");
+        let page = &artefact.a11y.children[0];
+        assert_eq!(page.children[0].role, "img");
+        assert_eq!(page.children[0].name, "May sales chart");
+        assert_eq!(page.children[1].role, "img");
+        assert_eq!(page.children[1].name, "");
     }
 }

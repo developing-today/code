@@ -2245,17 +2245,19 @@ mod tests {
     #[test]
     fn wide_and_tiny_explorer_geometry_preserve_existing_fallback() {
         let wide = Rect::new(4, 5, 36, 10);
-        assert_eq!(explorer_regions(wide, true), (
-            Some(Rect::new(4, 5, 24, 10)), Rect::new(28, 5, 12, 10),
-        ));
+        assert_eq!(
+            explorer_regions(wide, true),
+            (Some(Rect::new(4, 5, 24, 10)), Rect::new(28, 5, 12, 10),)
+        );
         let short = Rect::new(4, 5, 35, 6);
         assert_eq!(explorer_regions(short, true), (None, short));
         let sliver = Rect::new(4, 5, 8, 8);
         assert_eq!(explorer_regions(sliver, true), (None, sliver));
         let first_legible = Rect::new(4, 5, 9, 7);
-        assert_eq!(explorer_regions(first_legible, true), (
-            Some(Rect::new(4, 5, 9, 3)), Rect::new(4, 8, 9, 4),
-        ));
+        assert_eq!(
+            explorer_regions(first_legible, true),
+            (Some(Rect::new(4, 5, 9, 3)), Rect::new(4, 8, 9, 4),)
+        );
     }
 
     #[tokio::test]
@@ -2273,8 +2275,61 @@ mod tests {
         assert!(mux.is_explorer_open());
         let inner = Rect::new(4, 5, 36, 3);
         let work = Rect::new(28, 5, 12, 3);
-        assert_eq!(explorer_regions(inner, true), (Some(Rect::new(4, 5, 24, 3)), work));
+        assert_eq!(
+            explorer_regions(inner, true),
+            (Some(Rect::new(4, 5, 24, 3)), work)
+        );
         assert_eq!(mux.workspace_rect_for_area(Rect::new(3, 4, 38, 5)), work);
+    }
+
+    #[tokio::test]
+    async fn explorer_resize_draws_the_retained_selection_above_the_workspace() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut catalog = AppCatalog::empty();
+        for index in 0..20 {
+            catalog.register_bytes(
+                format!("app-{index:02}"),
+                format!("App {index}"),
+                COUNTER_WASM,
+                true,
+            );
+        }
+        let mut mux = WorldPaneMux::new(catalog);
+        mux.set_explorer_open(true);
+        assert!(mux.select_catalog_app("app-17"));
+        let mut state = DefaultViewState::new();
+        state.explorer_lines = vec!["Workspace intact".to_owned()];
+        let draw = |cols, rows| {
+            let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+            terminal
+                .draw(|frame| {
+                    let area = frame.area();
+                    draw_explore_mux_region(frame, area, &state, &mux);
+                })
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..rows)
+                .map(|row| {
+                    (0..cols)
+                        .map(|col| buf[(col, row)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let too_short = draw(32, 8);
+        assert!(too_short.iter().any(|row| row.contains("Workspace intact")));
+        assert!(!too_short.iter().any(|row| row.contains("app-17")));
+        let narrow = draw(32, 9);
+        assert!(narrow[2].contains("> [P] app-17"));
+        assert!(!narrow.iter().any(|row| row.contains("app-16")));
+        assert!(narrow[4].contains("Workspace intact"));
+        let wide = draw(52, 10);
+        assert!(wide.iter().any(|row| row.contains("> [P] app-17")));
+        assert!(wide.iter().any(|row| row.contains("Workspace intact")));
+        assert_eq!(mux.explorer_selected(), 17);
+        mux.shutdown_all().await;
     }
 
     #[tokio::test]

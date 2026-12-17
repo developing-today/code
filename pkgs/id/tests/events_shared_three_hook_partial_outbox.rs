@@ -1,7 +1,13 @@
 //! Three-hook partial OutboxHook failure isolation oracle for EventsAdmission::admit_shared
 //! (P-ING-04, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -139,13 +145,20 @@ struct FlakyOutbox {
 }
 
 impl OutboxHook for FlakyOutbox {
-    fn id(&self) -> &HookId { &self.id }
-    fn priority(&self) -> i32 { self.prio }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn priority(&self) -> i32 {
+        self.prio
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail {
             Err(format!("transient failure in {}", self.id.as_str()))
         } else {
-            self.delivered.lock().unwrap().push(self.id.as_str().to_string());
+            self.delivered
+                .lock()
+                .unwrap()
+                .push(self.id.as_str().to_string());
             Ok(())
         }
     }
@@ -182,7 +195,8 @@ fn middle_outbox_hook_failure_leaves_only_middle_pending() {
             None,
             &context("alice", TENANT_A),
             1000,
-        ).unwrap();
+        )
+        .unwrap();
     match res {
         EventsAdmissionOutcome::Committed { pending_outbox, .. } => {
             let pending: Vec<&str> = pending_outbox.iter().map(HookId::as_str).collect();
@@ -191,5 +205,11 @@ fn middle_outbox_hook_failure_leaves_only_middle_pending() {
         EventsAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected fresh commit"),
     }
     assert_eq!(*delivered.lock().unwrap(), vec!["h1", "h3"]);
-    assert!(shared.read(|s| Ok(s.event_by_id(&event.id))).unwrap().unwrap().is_some());
+    assert!(
+        shared
+            .read(|s| Ok(s.event_by_id(&event.id)))
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
 }

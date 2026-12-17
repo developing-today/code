@@ -210,9 +210,7 @@ impl App {
             {
                 self.browse_rooms(&key)
             }
-            Input::Key(key @ (Key::Up | Key::Down))
-                if self.keys.prompt.focus == Focus::Chat =>
-            {
+            Input::Key(key @ (Key::Up | Key::Down)) if self.keys.prompt.focus == Focus::Chat => {
                 self.chat_offset = if key == Key::Up {
                     self.chat_offset.saturating_add(1)
                 } else {

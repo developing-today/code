@@ -27,9 +27,13 @@ fn explain_populates_digest_and_tracks_document_vs_mode_sources() {
     let exp = explain(base_doc_json()).expect("valid config explains");
     assert_eq!(exp.digest.len(), 64);
     assert!(exp.digest.chars().all(|c| c.is_ascii_hexdigit()));
-    let tier = exp.entry("behavior.tier").expect("behavior.tier entry exists");
+    let tier = exp
+        .entry("behavior.tier")
+        .expect("behavior.tier entry exists");
     assert_eq!(tier.source, SOURCE_DOCUMENT);
-    let hops = exp.entry("behavior.max_hops").expect("behavior.max_hops entry exists");
+    let hops = exp
+        .entry("behavior.max_hops")
+        .expect("behavior.max_hops entry exists");
     assert_eq!(hops.source, "mode:single-node");
 }
 

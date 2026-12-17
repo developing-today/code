@@ -13,9 +13,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -148,8 +147,9 @@ fn prepare_veto_short_circuits_downstream_hooks_and_commit() {
     let dir = tempfile::tempdir().unwrap();
     let jpath = dir.path().join("journal.jsonl");
     let (mut journal, _initial) = FileJournal::open(&jpath, "world-1").unwrap();
-    let err = admission.admit_append(&mut journal, op("op-veto-sc"), &env, &ctx("alice")).unwrap_err();
+    let err = admission
+        .admit_append(&mut journal, op("op-veto-sc"), &env, &ctx("alice"))
+        .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     assert_eq!(*ran.lock().unwrap(), vec!["h1", "h2"]);
-
 }

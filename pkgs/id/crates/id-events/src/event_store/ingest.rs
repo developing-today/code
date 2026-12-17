@@ -227,7 +227,8 @@ impl<B: super::EventStoreStorage> EventStore<B> {
             Ok(event) => event,
             Err(err) => return Ok(Ingest::Refused(Refusal::Malformed(err.to_string()))),
         };
-        if material.is_some() && event.header.extensions.kind != id_store::talk_page::TALK_POST_KIND {
+        if material.is_some() && event.header.extensions.kind != id_store::talk_page::TALK_POST_KIND
+        {
             return Ok(Ingest::Refused(Refusal::Malformed(
                 "talk body material requires a talk-post event".to_owned(),
             )));
