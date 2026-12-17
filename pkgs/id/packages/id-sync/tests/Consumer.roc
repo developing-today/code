@@ -316,3 +316,33 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    current : Register.Entry
+    current = { stamp: { tick: 2, writer: 3 }, content: Present("locally held") }
+    edit : Register.Entry
+    edit = { stamp: { tick: 3, writer: 3 }, content: Present("é") }
+    tombstone : Register.Entry
+    tombstone = { stamp: { tick: 4, writer: 3 }, content: Deleted }
+    match (Register.merge_checked_with_limits(current, [edit, edit, tombstone], { changes: 3, text_bytes: 4 }),
+        Register.merge_checked_with_limits(current, [edit, edit, tombstone], { changes: 3, text_bytes: 3 }),
+        Register.merge_checked_with_limits(current, [tombstone], { changes: 1, text_bytes: 0 })) {
+        (Ok(winning), Err(TextBudgetExceeded), Ok(deleted)) =>
+            winning.content == Deleted and deleted.stamp.tick == 4
+        _ => Bool.False
+    }
+}
+
+expect {
+    current : Register.Entry
+    current = { stamp: { tick: 9, writer: 3 }, content: Present("locally held") }
+    stale_write : Register.Entry
+    stale_write = { stamp: { tick: 3, writer: 3 }, content: Present("old") }
+    stale_delete : Register.Entry
+    stale_delete = { stamp: stale_write.stamp, content: Deleted }
+    match (Register.merge_checked_with_limits(current, [stale_write, stale_delete], { changes: 2, text_bytes: 3 }),
+        Register.merge_checked_with_limits(current, [stale_write, stale_delete], { changes: 1, text_bytes: 0 })) {
+        (Err(StampReused), Err(TooManyChanges)) => Bool.True
+        _ => Bool.False
+    }
+}
