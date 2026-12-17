@@ -46,13 +46,11 @@ VersionRange := {}.{
     }
 
     highest_any : Str, List(Str) -> Try(Selection, Failure)
-    highest_any = |range, candidates| match parse_alternatives(range) {
-        Err(_) => Err(InvalidRange)
-        Ok(rules) => List.fold(candidates, Ok(NoMatch), |acc, candidate| match acc {
-            Err(problem) => Err(problem)
-            Ok(best) => keep_if_matching(evaluate_any(rules, candidate), best, candidate)
-        })
-    }
+    highest_any = |range, candidates| select_any(range, candidates, Bool.False)
+
+    ## Select the lowest matching input, retaining the first input on a tie.
+    lowest_any : Str, List(Str) -> Try(Selection, Failure)
+    lowest_any = |range, candidates| select_any(range, candidates, Bool.True)
 }
 
 wildcard : Str -> Bool
@@ -251,19 +249,31 @@ evaluate_any = |rules, text| match Semver.parse(text) {
     Ok(version) => Ok(List.any(rules, |rule| matches_rule(rule, text, version)))
 }
 
+select_any : Str, List(Str), Bool -> Try(Selection, Failure)
+select_any = |range, candidates, prefer_older| match parse_alternatives(range) {
+    Err(_) => Err(InvalidRange)
+    Ok(rules) => List.fold(candidates, Ok(NoMatch), |acc, candidate| match acc {
+        Err(problem) => Err(problem)
+        Ok(best) => keep_if_matching(evaluate_any(rules, candidate), best, candidate, prefer_older)
+    })
+}
+
 keep_best : Rule, Try(Selection, Failure), Str -> Try(Selection, Failure)
 keep_best = |rule, acc, candidate| match acc {
     Err(problem) => Err(problem)
-    Ok(best) => keep_if_matching(evaluate(rule, candidate), best, candidate)
+    Ok(best) => keep_if_matching(evaluate(rule, candidate), best, candidate, Bool.False)
 }
 
-keep_if_matching : Try(Bool, Failure), Selection, Str -> Try(Selection, Failure)
-keep_if_matching = |matches, best, candidate| match matches {
+keep_if_matching : Try(Bool, Failure), Selection, Str, Bool -> Try(Selection, Failure)
+keep_if_matching = |matches, best, candidate, prefer_older| match matches {
     Err(problem) => Err(problem)
     Ok(accepted) => if !accepted { Ok(best) } else {
         match best {
             NoMatch => Ok(Found(candidate))
-            Found(previous) => if Semver.compare(candidate, previous) == Ok(Newer) { Ok(Found(candidate)) } else { Ok(best) }
+            Found(previous) => {
+                preferred = if prefer_older { Older } else { Newer }
+                if Semver.compare(candidate, previous) == Ok(preferred) { Ok(Found(candidate)) } else { Ok(best) }
+            }
         }
     }
 }
