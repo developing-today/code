@@ -4,6 +4,7 @@ This is a source guard for the shipped syntax and package roster, not a Roc
 parser, an effects analyzer, or a runtime capability grant.
 """
 import argparse
+import json
 from pathlib import Path
 import re
 import sys
@@ -86,9 +87,22 @@ def inspect_packages(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.parse_args()
+    parser.add_argument("--json", action="store_true", help="emit a single structured report")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1] / "packages"
     rows, violations = inspect_packages(root)
+    if args.json:
+        report = {
+            "format": "id.roc-package-import-policy.v1",
+            "package_count": len(rows),
+            "packages": [
+                {"name": name, "classification": label, "dependencies": dependencies}
+                for name, label, dependencies in rows
+            ],
+            "violations": violations,
+        }
+        print(json.dumps(report))
+        return int(bool(violations))
     for name, label, dependencies in rows:
         print(f"{name} [{label}]: {', '.join(dependencies) or 'no external imports found'}")
     print(f"Inspected {len(rows)} Roc packages")

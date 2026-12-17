@@ -36,3 +36,9 @@ outside this slice of #21986.
 current handle before moving to its acknowledged head. The caller must
 authenticate and validate the host response first. A stale or different-journal
 receipt does not advance the handle, and no append is performed here.
+
+`reopen_at_receipts(handle, receipts)` applies the same comparison in the
+given order to an already authenticated and validated batch. It returns only
+the final handle, reports the first mismatch at its zero-based index, and
+returns the original handle for an empty batch. A rejected batch yields no
+partially advanced handle. It neither authenticates receipts nor replays writes.

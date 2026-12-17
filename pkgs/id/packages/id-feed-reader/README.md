@@ -4,7 +4,8 @@ This pure Roc package normalizes a small RSS 2.0 and Atom subset: feed
 and entry titles, links, identifiers, and summaries. It does not fetch
 URLs, store reading state, or parse arbitrary XML. It accepts literal,
 unprefixed entry tags, keeps complete entries before a truncated entry,
-and caps output at 100 entries.
+and caps output at 100 entries. The feed title comes from the header before
+the first entry; an untitled feed is not named after one of its entries.
 
 Alias `package.roc` as `feed` in a consumer manifest, then use
 `import feed.App` and `App.parse_feed(xml)`.

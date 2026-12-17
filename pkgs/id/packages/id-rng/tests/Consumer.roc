@@ -83,3 +83,16 @@ expect {
         List.sublist(hearts.indices, { start: 0, len: 6 }) == [38, 14, 27, 44, 28, 22] and
         hearts.state == 9041584717818282418.U64
 }
+
+expect Rng.roll_sixes(0, 0) == Ok({ state: 0, faces: [] })
+
+expect Rng.roll_sixes(0, 1) == Ok({ state: 8748534153485358512.U64, faces: [3] })
+
+expect Rng.roll_sixes(Rng.initialize(0), 12) == Ok({
+    state: 3812374786672744057.U64, faces: [4, 1, 6, 3, 1, 6, 3, 2, 4, 2, 5, 2],
+})
+
+expect Rng.roll_sixes(42, 64) == Ok(replay(42, 64))
+
+expect Rng.roll_sixes(42, 65) == Err(TooManyRolls) and
+    Rng.roll_sixes(42, 18446744073709551615.U64) == Err(TooManyRolls)

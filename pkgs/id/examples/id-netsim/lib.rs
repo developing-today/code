@@ -44,12 +44,14 @@ pub enum PlanError {
     DeadlineOverflow,
 }
 
+#[derive(Clone)]
 struct Partition {
     direction: Direction,
     start: u64,
     end: u64,
 }
 
+#[derive(Clone)]
 struct LinkTiming {
     direction: Direction,
     latency: u64,
@@ -78,6 +80,20 @@ impl Plan {
             links: Vec::new(),
             pending: Vec::new(),
         })
+    }
+
+    /// Copy the scheduled prefix and current jitter position so two callers
+    /// can explore different synthetic futures without sharing mutable state.
+    /// This is an in-memory fork, not a persisted checkpoint or peer session.
+    pub fn fork(&self) -> Self {
+        Self {
+            rng: self.rng,
+            latency: self.latency,
+            jitter: self.jitter,
+            partitions: self.partitions.clone(),
+            links: self.links.clone(),
+            pending: self.pending.clone(),
+        }
     }
 
     /// Drop arrivals for this direction during the half-open interval [start,end).
@@ -199,6 +215,85 @@ mod tests {
 
     const A_TO_B: Direction = Direction { from: 1, to: 2 };
     const B_TO_A: Direction = Direction { from: 2, to: 1 };
+
+    #[test]
+    fn staged_delivery_is_only_durable_if_a_retry_survives_the_partition() {
+        use crate::journal::{JournalError, VirtualJournal};
+
+        fn run(plan: Plan) -> Vec<u64> {
+            let mut journal = VirtualJournal::default();
+            for event in plan.trace() {
+                if event.outcome == Outcome::Partitioned {
+                    continue;
+                }
+                let payload = event.message_id.to_le_bytes();
+                if event.sequence == 0 {
+                    journal.stage(&payload).unwrap();
+                    journal.crash();
+                    journal.reopen();
+                    assert_eq!(
+                        journal.commit(),
+                        Err(JournalError::NothingStaged),
+                        "a crashed staged delivery survived without a retry",
+                    );
+                } else {
+                    journal.stage(&payload).unwrap();
+                    journal.commit().unwrap();
+                }
+            }
+            journal.crash();
+            journal.reopen();
+            journal
+                .committed()
+                .unwrap()
+                .iter()
+                .map(|bytes| u64::from_le_bytes(bytes.as_slice().try_into().unwrap()))
+                .collect()
+        }
+
+        let mut healed = Plan::new(1, 0, 0).unwrap();
+        healed.send_with_duplicate(1, A_TO_B, 10, 4).unwrap();
+        healed.send(6, A_TO_B, 20).unwrap();
+        let mut partitioned = healed.fork();
+        partitioned.partition(A_TO_B, 5, 6).unwrap();
+
+        assert_eq!(run(healed), vec![10, 20]);
+        assert_eq!(run(partitioned), vec![20]);
+    }
+
+    #[test]
+    fn fork_repeats_the_queued_prefix_and_next_jitter_draw() {
+        let mut original = Plan::new(123, 2, 15).unwrap();
+        original.set_link_timing(A_TO_B, 7, 31).unwrap();
+        original.partition(A_TO_B, 0, 64).unwrap();
+        original.send_with_duplicate(0, A_TO_B, 10, 2).unwrap();
+        let mut branch = original.fork();
+
+        original.send(80, B_TO_A, 20).unwrap();
+        branch.send(80, B_TO_A, 20).unwrap();
+        let expected = original.trace();
+        assert_eq!(expected.len(), 3);
+        assert_eq!(expected[0].outcome, Outcome::Partitioned);
+        assert_eq!(expected[1].outcome, Outcome::Partitioned);
+        assert_eq!(branch.trace(), expected, "fork lost its seeded schedule");
+    }
+
+    #[test]
+    fn fork_edits_stay_local_to_its_branch() {
+        let mut original = Plan::new(123, 2, 0).unwrap();
+        original.send(0, A_TO_B, 10).unwrap();
+        let mut branch = original.fork();
+        branch.set_link_timing(B_TO_A, 1, 0).unwrap();
+        branch.partition(B_TO_A, 40, 44).unwrap();
+
+        branch.send(40, B_TO_A, 20).unwrap();
+        original.send(40, B_TO_A, 20).unwrap();
+        let baseline = original.trace();
+        let changed = branch.trace();
+        assert_eq!(changed[0], baseline[0]);
+        assert_eq!((baseline[1].arrival, baseline[1].outcome), (42, Outcome::Delivered));
+        assert_eq!((changed[1].arrival, changed[1].outcome), (41, Outcome::Partitioned));
+    }
 
     #[test]
     fn duplicate_can_arrive_after_original_partition_boundary() {

@@ -838,6 +838,62 @@ mod tests {
         assert_eq!(is_click, Some(false));
     }
 
+    #[test]
+    fn refused_contact_cannot_resume_or_release_a_fresh_press() {
+        let mut translator = GestureTranslator::new();
+        down(&mut translator, 7, 1, 1, 0);
+        assert_eq!(
+            only_refusal(translator.handle(TouchInput::Down {
+                pointer_id: 8,
+                x: 9,
+                y: 9,
+                at_ms: 10,
+            })),
+            ("press", InputRefusalReason::MultiTouchDeferred)
+        );
+        let release = only_frame(translator.handle(TouchInput::Up {
+            pointer_id: 7,
+            x: 1,
+            y: 1,
+            at_ms: 20,
+        }));
+        let (event, id, ..) = pointer_fields(release);
+        assert_eq!((event, id), (PointerEvent::Release, 7));
+
+        assert!(
+            translator
+                .handle(TouchInput::Move {
+                    pointer_id: 8,
+                    x: 10,
+                    y: 9,
+                })
+                .is_empty()
+        );
+        down(&mut translator, 9, 4, 4, 30);
+        assert!(
+            translator
+                .handle(TouchInput::Up {
+                    pointer_id: 8,
+                    x: 10,
+                    y: 9,
+                    at_ms: 40,
+                })
+                .is_empty(),
+            "refused contact released the fresh press"
+        );
+        let release = only_frame(translator.handle(TouchInput::Up {
+            pointer_id: 9,
+            x: 4,
+            y: 4,
+            at_ms: 50,
+        }));
+        let (event, id, _, _, _, held, is_click, ..) = pointer_fields(release);
+        assert_eq!(
+            (event, id, held, is_click),
+            (PointerEvent::Release, 9, Some(20), Some(true))
+        );
+    }
+
     // Oracle: design refusal table — pinch is refused
     // gesture_not_in_subset in the Android column.
     #[test]
