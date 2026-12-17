@@ -345,7 +345,7 @@ fn collect_comments(
     page_id: &str,
     queried_id: &str,
     manifest: &Manifest,
-    acquisition: &mut Acquisition<'_, '_>,
+    acquisition: &mut Acquisition<'_, '_, '_>,
 ) -> Result<()> {
     for response in responses {
         let results = response
@@ -365,8 +365,10 @@ fn collect_comments(
 
 /// Where attachment bytes go during one page's conversion: no fetcher means
 /// attachments are only counted, never downloaded.
-struct Acquisition<'f, 'b> {
-    fetcher: Option<&'f mut dyn FileFetcher>,
+/// The fetcher's own lifetime `'d` is kept apart from the borrow `'f`, so a
+/// caller can lend it once per anchor without fixing it for the whole page.
+struct Acquisition<'f, 'b, 'd> {
+    fetcher: Option<&'f mut (dyn FileFetcher + 'd)>,
     blobs: &'b mut BTreeMap<String, Vec<u8>>,
 }
 
