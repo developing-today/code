@@ -653,7 +653,7 @@ snapshot : Model -> Str
 snapshot = |model| encode(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
+    { key: "history", value: RocJson.Array(List.map(model.history, |entry| RocJson.String(entry))) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
 ]))
 
@@ -663,8 +663,8 @@ restore = |text| match RocJson.decode(text) {
         fields_valid = List.all(["version", "seed", "history", "hash"], |key| has_field(doc, key))
         numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed")
         history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
-            next = update(acc.model, 0, step)
+        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, entry| {
+            next = update(acc.model, 0, entry)
             { model: next, ok: acc.ok and next != acc.model }
         })
         rebuilt = replay.model
@@ -781,7 +781,7 @@ expect {
     forged = encode(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |step| RocJson.String(step))) },
+        { key: "history", value: RocJson.Array(List.map(m.history, |entry| RocJson.String(entry))) },
         { key: "hash", value: RocJson.String("1") },
     ]))
     full = play(0, ["a1", "a5", "a1 d1", "bridge d3 d7 2", "a1"])

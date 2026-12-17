@@ -256,10 +256,22 @@ byte_class = |b| if b >= 97 and b <= 122 { 1 } else if b >= 65 and b <= 90 { 2 }
 
 ## The EFF large wordlist (CC BY 3.0 US, Electronic Frontier Foundation), in dice order.
 eff_words : List(Str)
-eff_words = Str.split_on(Str.join_with(eff_chunks, " "), " ")
+eff_words = List.join(List.map(eff_chunks, |chunk| Str.split_on(chunk, " ")))
 
+## One word of the list by its dice-order index, found chunk by chunk so no
+## shared copy of the whole list is needed.
 word_at : U64 -> Str
-word_at = |i| List.get(eff_words, i) ?? "?"
+word_at = |i| {
+    found = List.fold(eff_chunks, { skip: i, pick: "?", seen: Bool.False }, |acc, chunk| {
+        if acc.seen {
+            acc
+        } else {
+            parts = Str.split_on(chunk, " ")
+            if acc.skip < List.len(parts) { { skip: 0, pick: List.get(parts, acc.skip) ?? "?", seen: Bool.True } } else { { ..acc, skip: acc.skip - List.len(parts) } }
+        }
+    })
+    found.pick
+}
 
 list_size : U64
 list_size = 7776

@@ -147,6 +147,10 @@ settle = |solution, clues, givens, round| {
 }
 
 ## Towers seen along a line of heights: each one taller than all before it.
+## The same items in the opposite order.
+reversed : List(U8) -> List(U8)
+reversed = |items| List.fold(items, [], |acc, item| List.prepend(acc, item))
+
 seen : List(U8) -> U64
 seen = |line| {
     out = List.fold(line, { tallest: 0, count: 0 }, |acc, h| {
@@ -171,9 +175,9 @@ clue_at = |line, i| List.get(line, i) ?? 0
 clues_of : List(U8) -> Clues
 clues_of = |solution| {
     top: List.map(lanes, |i| seen(col_of(solution, i))),
-    bottom: List.map(lanes, |i| seen(List.reverse(col_of(solution, i)))),
+    bottom: List.map(lanes, |i| seen(reversed(col_of(solution, i)))),
     left: List.map(lanes, |i| seen(row_of(solution, i))),
-    right: List.map(lanes, |i| seen(List.reverse(row_of(solution, i)))),
+    right: List.map(lanes, |i| seen(reversed(row_of(solution, i)))),
 }
 
 # --- the solver --------------------------------------------------------------------
@@ -232,8 +236,8 @@ fits = |clues, vals, c, d| {
         } else {
             row = List.append(row_before, d)
             col = List.append(col_before, d)
-            right_ok = x != 4 or seen(List.reverse(row)) == r
-            bottom_ok = y != 4 or seen(List.reverse(col)) == b
+            right_ok = x != 4 or seen(reversed(row)) == r
+            bottom_ok = y != 4 or seen(reversed(col)) == b
             prefix_ok(row, l) and prefix_ok(col, t) and right_ok and bottom_ok
         }
     }
@@ -266,9 +270,9 @@ clue_lines = |model| List.join(List.map(lanes, |i| {
     col = col_of(model.values, i)
     row = row_of(model.values, i)
     from_top = { clue: clue_at(model.clues.top, i), line: col }
-    from_bottom = { clue: clue_at(model.clues.bottom, i), line: List.reverse(col) }
+    from_bottom = { clue: clue_at(model.clues.bottom, i), line: reversed(col) }
     from_left = { clue: clue_at(model.clues.left, i), line: row }
-    from_right = { clue: clue_at(model.clues.right, i), line: List.reverse(row) }
+    from_right = { clue: clue_at(model.clues.right, i), line: reversed(row) }
     [from_top, from_bottom, from_left, from_right]
 }))
 
@@ -376,8 +380,8 @@ cell_name = |cell| {
 
 mask_digits : U8 -> Str
 mask_digits = |mask| {
-    digits = List.keep_if(heights, |d| U8.bitwise_and(mask, U8.shl_wrap(1, d)) != 0)
-    if List.len(digits) == 0 { "none" } else { Str.join_with(List.map(digits, |d| d.to_str()), "") }
+    marked = List.keep_if(heights, |d| U8.bitwise_and(mask, U8.shl_wrap(1, d)) != 0)
+    if List.len(marked) == 0 { "none" } else { Str.join_with(List.map(marked, |d| d.to_str()), "") }
 }
 
 ## A cell name such as b3: row letter a-e, then column 1-5.

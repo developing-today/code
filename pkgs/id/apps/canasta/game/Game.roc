@@ -67,6 +67,10 @@ Game := {}.{
 nobody : U64
 nobody = 9
 
+## Stands for no card at all: the stock ran out. Every card is below 108.
+no_card : U64
+no_card = 999
+
 target : I64
 target = 5000
 
@@ -455,7 +459,7 @@ draw = |model| {
         end_hand(model, "The stock ran out.")
     } else {
         drawn = draw_from(model.deck, model.next, 0)
-        held = if drawn.card == nobody { hand_of(model, seat) } else { insert(hand_of(model, seat), drawn.card) }
+        held = if drawn.card == no_card { hand_of(model, seat) } else { insert(hand_of(model, seat), drawn.card) }
         me = name_at(seats, seat)
         msg = if drawn.reds > 0 { "${me} drew from the stock and laid down ${plural(drawn.reds, "red three")}." } else { "${me} drew from the stock." }
         {
@@ -472,7 +476,7 @@ draw = |model| {
 draw_from : List(U64), U64, U64 -> { card : U64, next : U64, reds : U64 }
 draw_from = |deck, next, reds| {
     if next >= 108 {
-        { card: nobody, next: next, reds: reds }
+        { card: no_card, next: next, reds: reds }
     } else {
         c = List.get(deck, next) ?? 0
         if is_red3(c) { draw_from(deck, next + 1, reds + 1) } else { { card: c, next: next + 1, reds: reds } }
