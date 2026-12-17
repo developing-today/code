@@ -104,6 +104,8 @@ def generate(root, selected, *, run=invoke):
 def check(root, data, *, required=()):
     if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
         raise ValueError("unknown conformance record schema")
+    if set(data) != {"schema", "revision", "roc", "packages"}:
+        raise ValueError("unexpected conformance record fields")
     source = identity(root)
     if any(data.get(key) != value for key, value in source.items()):
         raise ValueError("stale record: Git revision or compiler differs")
@@ -114,6 +116,8 @@ def check(root, data, *, required=()):
     for row, facts in zip(actual, expected):
         if not isinstance(row, dict) or any(row.get(key) != value for key, value in facts.items()):
             raise ValueError("stale record: recorded package surface differs")
+        if set(row) != (facts.keys() | {"status", "aggregate_tests"}):
+            raise ValueError("unexpected conformance package fields")
         status, tests = row.get("status"), row.get("aggregate_tests")
         if not isinstance(status, str) or status not in STATUSES:
             raise ValueError("invalid witness status")

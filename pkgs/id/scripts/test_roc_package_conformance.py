@@ -195,6 +195,25 @@ class Conformance(unittest.TestCase):
                     self.assertIn(diagnostic, errors.getvalue())
                     source.assert_not_called()
 
+    def test_check_requires_exact_record_and_nullable_package_fields(self):
+        data, _ = self.record()
+        changed = deepcopy(data)
+        changed["unverified_total"] = 9000
+        with self.assertRaisesRegex(ValueError, "unexpected conformance record fields"):
+            self.verify(changed)
+        for field in ("fixture", "aggregate_tests"):
+            changed = deepcopy(data)
+            del changed["packages"][1][field]  # Both keys exist even when their values are null.
+            with self.subTest(missing=field), self.assertRaisesRegex(
+                ValueError, "unexpected conformance package fields"
+            ):
+                self.verify(changed)
+        changed = deepcopy(data)
+        changed["packages"][0]["extra"] = "not part of the witness schema"
+        with self.assertRaisesRegex(ValueError, "unexpected conformance package fields"):
+            self.verify(changed)
+        self.verify(data)
+
     def test_timeout_is_a_failure_not_zero_test_pass(self):
         def timeout():
             raise subprocess.TimeoutExpired(["roc"], 120)
