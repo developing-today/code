@@ -370,12 +370,26 @@ Pdf := {}.{
             content_w = st0.page_w - 2.I64 * st0.margin
             col_w = content_w / U64.to_i64_wrap(col_count)
             row_h = 20.I64
-            st1 = if List.is_empty(headers) {
-                st0
+            has_header = !List.is_empty(headers)
+            pair_height = 2.I64 * row_h
+            can_pair = has_header and st0.page_h - 2.I64 * st0.margin >= pair_height
+            st1 = if has_header {
+                # Keep the initial heading with a body row whenever a
+                # full page can fit both.
+                first_page = if can_pair and !List.is_empty(rows) { ensure_space(st0, pair_height) } else { st0 }
+                draw_table_row(first_page, headers, col_count, col_w, row_h, Bool.True)
             } else {
-                draw_table_row(st0, headers, col_count, col_w, row_h, Bool.True)
+                st0
             }
-            st2 = List.fold(rows, st1, |acc, r| draw_table_row(acc, r, col_count, col_w, row_h, Bool.False))
+            st2 = List.fold(rows, st1, |acc, r| {
+                ready = if can_pair and acc.cursor_y - row_h < acc.margin {
+                    new_page = ensure_space(acc, pair_height)
+                    draw_table_row(new_page, headers, col_count, col_w, row_h, Bool.True)
+                } else {
+                    acc
+                }
+                draw_table_row(ready, r, col_count, col_w, row_h, Bool.False)
+            })
             advance_y(st2, 8.I64)
         }
     }
