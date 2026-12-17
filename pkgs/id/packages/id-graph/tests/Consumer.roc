@@ -170,3 +170,61 @@ expect {
 }
 
 expect Graph.plan_with_budget(List.repeat(BoolProperty("a", "visible", Bool.True), 1025), 0) == Err(TooManyOperations)
+
+first_page : Graph.GraphPage
+first_page = { prior: 5, through: 8, frames: [RowAdded([7])] }
+
+expect match Graph.decode_pages(query, 5, [
+    first_page,
+    { prior: 8, through: 10, frames: [] },
+    { prior: 10, through: 12, frames: [RowRemoved("row-4"), RowAdded([9])] },
+]) {
+    Ok(PageDeltas(result)) => match result.deltas {
+        [Added(first), Removed(id), Added(last)] =>
+            result.next == 12 and first.score == 7 and id == "row-4" and last.score == 9
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages(query, 5, [
+    first_page, { prior: 5, through: 10, frames: [RowRemoved("row-4")] },
+]) {
+    Err(CursorMismatch) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages(query, 5, [
+    first_page, { prior: 8, through: 10, frames: [RowAdded([])] },
+]) {
+    Err(InvalidRow) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages(query, 5, [
+    first_page, { prior: 8, through: 10, frames: [Reset] },
+    { prior: 10, through: 12, frames: [RowAdded([9])] },
+]) {
+    Ok(PageResetRequired) => Bool.True
+    _ => Bool.False
+}
+
+same_page : Graph.GraphPage
+same_page = { prior: 5, through: 5, frames: [] }
+
+expect {
+    empty = match Graph.decode_pages(query, 5, []) {
+        Ok(PageDeltas(result)) => result.next == 5 and List.len(result.deltas) == 0
+        _ => Bool.False
+    }
+    bounded = match Graph.decode_pages(query, 5, List.repeat(same_page, 16)) {
+        Ok(PageDeltas(result)) => result.next == 5 and List.len(result.deltas) == 0
+        _ => Bool.False
+    }
+    empty and bounded
+}
+
+expect match Graph.decode_pages(query, 5, List.repeat(same_page, 17)) {
+    Err(TooManyPages) => Bool.True
+    _ => Bool.False
+}
