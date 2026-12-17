@@ -517,7 +517,7 @@ expanded = |groups| Str.join_with(List.map(groups, hex4), ":")
 ## more zero groups (the first, on a tie) written as "::".
 compressed : List(U64) -> Str
 compressed = |groups| {
-    run = List.fold(range(0, 8), { best_at: 0, best: 0, at: 0, len: 0 }, |st, i| {
+    zeros = List.fold(range(0, 8), { best_at: 0, best: 0, at: 0, len: 0 }, |st, i| {
         if (List.get(groups, i) ?? 1) == 0 {
             at = if st.len == 0 { i } else { st.at }
             len = st.len + 1
@@ -526,11 +526,11 @@ compressed = |groups| {
             { ..st, len: 0 }
         }
     })
-    if run.best < 2 {
+    if zeros.best < 2 {
         Str.join_with(List.map(groups, hex), ":")
     } else {
-        left = Str.join_with(List.map(List.take_first(groups, run.best_at), hex), ":")
-        right = Str.join_with(List.map(List.drop_first(groups, run.best_at + run.best), hex), ":")
+        left = Str.join_with(List.map(List.take_first(groups, zeros.best_at), hex), ":")
+        right = Str.join_with(List.map(List.drop_first(groups, zeros.best_at + zeros.best), hex), ":")
         "${left}::${right}"
     }
 }
