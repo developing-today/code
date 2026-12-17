@@ -9,7 +9,6 @@ Cursor := {}.{
         else { Gap(committed + 1) }
     }
 
-    ## The server retains every event in (pruned_through, head].
     ## Find the longest gap-free prefix after a saved cursor. Only pass
     ## sequence IDs whose corresponding records the caller has verified.
     ## Unordered input, duplicate IDs and past sequences do not advance it
@@ -29,6 +28,7 @@ Cursor := {}.{
         }
     }
 
+    ## The server retains every event in (pruned_through, head].
     ## Never silently roll a local cursor back if a peer is behind.
     resume : U64, U64, U64 -> [InvalidBounds, PeerBehind, CaughtUp, Snapshot, ReplayFrom(U64)]
     resume = |committed, pruned_through, head| {
