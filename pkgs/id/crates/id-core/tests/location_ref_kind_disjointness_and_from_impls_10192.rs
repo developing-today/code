@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_core::location_ref::{
-    DriveLocator, LaptopLocator, LocatorKind, R2Locator, TypedLocator,
-};
+use id_core::location_ref::{DriveLocator, LaptopLocator, LocatorKind, R2Locator, TypedLocator};
 
 #[test]
 fn from_impls_preserve_variant_and_kinds_remain_strictly_disjoint() {

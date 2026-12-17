@@ -13,9 +13,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PipelineOutcome, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer, FileOperationLedger, FileOutboxJournal,
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OutboxEvent, OutboxHook,
+    PipelineOutcome, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
@@ -95,12 +95,22 @@ fn durable_operation_id_rebind_by_different_signer_is_refused_after_restart() {
     let env_a = carrier("alice", &alice, b"payload-1");
     let env_b = carrier("bob", &bob, b"payload-2");
     {
-        let pipeline = AdmissionPipeline::new(gate_two_signers(), Arc::new(AlwaysAllow), Arc::new(FileOperationLedger::new(durable_dir.path().join("ledger"))), Arc::new(FileOutboxJournal::new(durable_dir.path().join("outbox"))));
-    let res = pipeline.run(op("op-rebind"), &env_a, &ca, |_c| Ok(()));
+        let pipeline = AdmissionPipeline::new(
+            gate_two_signers(),
+            Arc::new(AlwaysAllow),
+            Arc::new(FileOperationLedger::new(durable_dir.path().join("ledger"))),
+            Arc::new(FileOutboxJournal::new(durable_dir.path().join("outbox"))),
+        );
+        let res = pipeline.run(op("op-rebind"), &env_a, &ca, |_c| Ok(()));
         assert!(matches!(res.unwrap(), PipelineOutcome::Committed { .. }));
     }
 
-    let pipeline = AdmissionPipeline::new(gate_two_signers(), Arc::new(AlwaysAllow), Arc::new(FileOperationLedger::new(durable_dir.path().join("ledger"))), Arc::new(FileOutboxJournal::new(durable_dir.path().join("outbox"))));
+    let pipeline = AdmissionPipeline::new(
+        gate_two_signers(),
+        Arc::new(AlwaysAllow),
+        Arc::new(FileOperationLedger::new(durable_dir.path().join("ledger"))),
+        Arc::new(FileOutboxJournal::new(durable_dir.path().join("outbox"))),
+    );
     let res = pipeline.run(op("op-rebind"), &env_b, &cb, |_c| Ok(()));
     let err = res.unwrap_err();
     assert_eq!(err.stage(), "replay");

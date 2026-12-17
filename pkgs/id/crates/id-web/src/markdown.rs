@@ -2923,11 +2923,11 @@ mod tests {
         for (md, expected_alt) in [
             ("![a \\~\\~ b](/x.png)\n", "a \\~\\~ b"),
             ("![one \\~ here](/x.png)\n", "one \\~ here"),
-            ("![a [link](<my file>) b](/x.png)\n", "a [link](<my file>) b"),
             (
-                "![a ![in](<a b.png>) b](/x.png)\n",
-                "a ![in](<a b.png>) b",
+                "![a [link](<my file>) b](/x.png)\n",
+                "a [link](<my file>) b",
             ),
+            ("![a ![in](<a b.png>) b](/x.png)\n", "a ![in](<a b.png>) b"),
         ] {
             let doc = markdown_to_prosemirror(md);
             let img = &doc["content"][0]["content"][0];
@@ -2937,8 +2937,7 @@ mod tests {
             assert_eq!(saved.trim(), md.trim(), "round-trip for {md}");
             let doc2 = markdown_to_prosemirror(&saved);
             assert_eq!(
-                doc2["content"][0]["content"][0]["attrs"]["alt"],
-                expected_alt,
+                doc2["content"][0]["content"][0]["attrs"]["alt"], expected_alt,
                 "fixpoint alt for {md}"
             );
         }
@@ -2952,8 +2951,7 @@ mod tests {
         assert_eq!(saved.trim(), "![fish \\&amp; chips](/x.png)");
         let doc2 = markdown_to_prosemirror(&saved);
         assert_eq!(
-            doc2["content"][0]["content"][0]["attrs"]["alt"],
-            "fish \\&amp; chips",
+            doc2["content"][0]["content"][0]["attrs"]["alt"], "fish \\&amp; chips",
             "entity-like alt must be a fixpoint"
         );
         // A bare ampersand is not entity-like and stays unescaped.
@@ -2997,8 +2995,7 @@ mod tests {
         ] {
             let doc = markdown_to_prosemirror(md);
             assert_eq!(
-                doc["content"][0]["content"][0]["attrs"]["alt"],
-                expected_alt,
+                doc["content"][0]["content"][0]["attrs"]["alt"], expected_alt,
                 "escaped destination for {md}"
             );
             let saved = prosemirror_to_markdown(&doc).expect("save converts");
@@ -3017,8 +3014,7 @@ mod tests {
         ] {
             let doc = markdown_to_prosemirror(md);
             assert_eq!(
-                doc["content"][0]["content"][0]["attrs"]["alt"],
-                expected_alt,
+                doc["content"][0]["content"][0]["attrs"]["alt"], expected_alt,
                 "literal numeric entity for {md}"
             );
             let saved = prosemirror_to_markdown(&doc).expect("save converts");
@@ -3665,8 +3661,14 @@ mod tests {
             "- a\n  - b\n\n      [x](<a\n      b>)\n",
         ] {
             let (protected, token) = protect_newline_destinations(genuine);
-            assert!(token.is_some(), "genuine list destination unprotected: {genuine:?}");
-            assert!(protected.contains("idweb-newline"), "{genuine:?} -> {protected:?}");
+            assert!(
+                token.is_some(),
+                "genuine list destination unprotected: {genuine:?}"
+            );
+            assert!(
+                protected.contains("idweb-newline"),
+                "{genuine:?} -> {protected:?}"
+            );
         }
         // Actual indented code inside a list (relative indent 4),
         // nested-list code, marker-padding code, and top-level

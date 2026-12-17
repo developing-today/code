@@ -289,9 +289,24 @@ fn mixed_port_capabilities_are_refused_without_a_partial_grant() {
         "tenant:test",
     );
     let cases: [(&dyn Port, PortKind, CapabilityId, CapabilityId); 3] = [
-        (&redb, PortKind::RecordStore, CapabilityId::SCAN, CapabilityId::ORDERED_STREAM),
-        (&turso, PortKind::RecordStore, CapabilityId::SCAN, CapabilityId::ORDERED_STREAM),
-        (&stream, PortKind::MessageStream, CapabilityId::ORDERED_STREAM, CapabilityId::SCAN),
+        (
+            &redb,
+            PortKind::RecordStore,
+            CapabilityId::SCAN,
+            CapabilityId::ORDERED_STREAM,
+        ),
+        (
+            &turso,
+            PortKind::RecordStore,
+            CapabilityId::SCAN,
+            CapabilityId::ORDERED_STREAM,
+        ),
+        (
+            &stream,
+            PortKind::MessageStream,
+            CapabilityId::ORDERED_STREAM,
+            CapabilityId::SCAN,
+        ),
     ];
     for (adapter, kind, own, foreign) in cases {
         assert_eq!(adapter.descriptor().kind, kind);
@@ -301,7 +316,10 @@ fn mixed_port_capabilities_are_refused_without_a_partial_grant() {
                     required_capabilities,
                     protocol_version: PORT_CONTRACT_VERSION,
                 }),
-                Err(PortError::UnsupportedCapability { capability: foreign, port: kind }),
+                Err(PortError::UnsupportedCapability {
+                    capability: foreign,
+                    port: kind
+                }),
             );
         }
 
@@ -324,7 +342,10 @@ fn mixed_port_capabilities_are_refused_without_a_partial_grant() {
                 required_capabilities: vec![own],
                 protocol_version: requested,
             }),
-            Err(PortError::VersionMismatch { declared: PORT_CONTRACT_VERSION, requested }),
+            Err(PortError::VersionMismatch {
+                declared: PORT_CONTRACT_VERSION,
+                requested
+            }),
         );
     }
 }

@@ -29,12 +29,7 @@ import { createNavigation } from "./navigation";
 import { resolveSaveFilename } from "./save-filename";
 import { type FileTag, fileOrigin, parseTagsResponse, parseTagWsEvent, shortId, tagProvenance } from "./tags-response";
 import { createEditorTagLoadGuard } from "./editor-tag-load";
-import {
-  isCopyFileResponse,
-  isNewFileResponse,
-  isRenameFileResponse,
-  isSaveFileResponse,
-} from "./file-op-responses";
+import { isCopyFileResponse, isNewFileResponse, isRenameFileResponse, isSaveFileResponse } from "./file-op-responses";
 import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
 import { cycleTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";

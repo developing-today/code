@@ -13,9 +13,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -103,7 +102,9 @@ impl PrepareHook for PrioPrepare {
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.order.lock().unwrap().push(self.id.as_str().to_owned());
-        PrepareDecision::Annotate(vec![Annotation::new("ns/prio", self.id.as_str(), b"ran".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("ns/prio", self.id.as_str(), b"ran".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -134,7 +135,11 @@ fn prepare_hooks_execute_in_ascending_priority_order() {
     let admission = WebRouteAdmission::new(pipeline);
     let alice = key(11);
     let env = carrier("alice", &alice, route_payload("POST", "/items/1"));
-    let outcome = admission.admit_route(op("op-prio-prep"), &env, &ctx("alice"), |req| Ok(req.path.clone())).unwrap();
+    let outcome = admission
+        .admit_route(op("op-prio-prep"), &env, &ctx("alice"), |req| {
+            Ok(req.path.clone())
+        })
+        .unwrap();
     let WebRouteAdmissionOutcome::Committed { annotations, .. } = outcome else {
         panic!("expected Committed outcome");
     };

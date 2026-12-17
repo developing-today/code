@@ -4,8 +4,8 @@
 use id_caps::declaration::{ContractVersion, ProviderIdentity};
 use id_caps::platform_declaration::{PlatformDeclaration, SignedPlatformDeclaration};
 use id_caps::platform_performance::{
-    PerformanceBudgetStatus, PerformanceEvidenceRefusal, PerformanceLimitDimension, PlatformPerformanceEvidence,
-    SignedPlatformPerformanceEvidence,
+    PerformanceBudgetStatus, PerformanceEvidenceRefusal, PerformanceLimitDimension,
+    PlatformPerformanceEvidence, SignedPlatformPerformanceEvidence,
 };
 use id_caps::preflight::{DeclaredSide, ScannedSide, preflight_with_update_budget};
 use serde::de::DeserializeOwned;
@@ -152,23 +152,29 @@ fn original_signed_profiles_cannot_substitute_for_one_another() {
     ] {
         // A valid signature over a different host's observations must never
         // satisfy this host, even when both fixtures share the same base.
-        let check = |measurement| preflight_with_update_budget(
-            &DeclaredSide::default(),
-            &ScannedSide { capabilities: Default::default(), certified: true },
-            declaration,
-            measurement,
-            expected,
-            SHARED_BUDGET,
-        );
+        let check = |measurement| {
+            preflight_with_update_budget(
+                &DeclaredSide::default(),
+                &ScannedSide {
+                    capabilities: Default::default(),
+                    certified: true,
+                },
+                declaration,
+                measurement,
+                expected,
+                SHARED_BUDGET,
+            )
+        };
         let wrong_host = check(Some(evidence));
         assert!(wrong_host.functional_compatible());
         assert!(!wrong_host.passes());
-        assert_eq!(wrong_host.performance, PerformanceBudgetStatus::Refused(
-            PerformanceEvidenceRefusal::HostProfileMismatch {
+        assert_eq!(
+            wrong_host.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::HostProfileMismatch {
                 expected: expected.clone(),
                 observed: observed.clone(),
-            },
-        ));
+            },)
+        );
         let missing = check(None);
         assert!(missing.functional_compatible());
         assert!(!missing.passes());

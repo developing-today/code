@@ -248,10 +248,8 @@ fn a_live_resize_preserves_the_draft_and_reflows_the_chat_tail() {
         assert_eq!(keys.handle(Key::Char(c)).unwrap(), Action::Redraw);
     }
 
-    for (width, height, draft, cursor_column) in [
-        (36, 9, "meet at", 10),
-        (80, 24, "meet at 7", 12),
-    ] {
+    for (width, height, draft, cursor_column) in [(36, 9, "meet at", 10), (80, 24, "meet at 7", 12)]
+    {
         terminal.backend_mut().resize(width, height);
         let event = term::key(&Event::Resize(width, height)).unwrap();
         assert_eq!(

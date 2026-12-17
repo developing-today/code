@@ -13,9 +13,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer, OperationLedger,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -103,9 +103,24 @@ fn three_sequential_operations_commit_independently() {
     let dir = tempfile::tempdir().unwrap();
     let jpath = dir.path().join("journal.jsonl");
     let (mut journal, _initial) = FileJournal::open(&jpath, "world-1").unwrap();
-    assert!(matches!(admission.admit_append(&mut journal, op("op-1"), &e1, &ctx("alice")).unwrap(), WorldJournalAdmissionOutcome::Committed { .. }));
-    assert!(matches!(admission.admit_append(&mut journal, op("op-2"), &e2, &ctx("alice")).unwrap(), WorldJournalAdmissionOutcome::Committed { .. }));
-    assert!(matches!(admission.admit_append(&mut journal, op("op-3"), &e3, &ctx("alice")).unwrap(), WorldJournalAdmissionOutcome::Committed { .. }));
+    assert!(matches!(
+        admission
+            .admit_append(&mut journal, op("op-1"), &e1, &ctx("alice"))
+            .unwrap(),
+        WorldJournalAdmissionOutcome::Committed { .. }
+    ));
+    assert!(matches!(
+        admission
+            .admit_append(&mut journal, op("op-2"), &e2, &ctx("alice"))
+            .unwrap(),
+        WorldJournalAdmissionOutcome::Committed { .. }
+    ));
+    assert!(matches!(
+        admission
+            .admit_append(&mut journal, op("op-3"), &e3, &ctx("alice"))
+            .unwrap(),
+        WorldJournalAdmissionOutcome::Committed { .. }
+    ));
     drop(journal);
     let (_reopened, entries) = FileJournal::open(&jpath, "world-1").unwrap();
     assert_eq!(entries.len(), 4);
