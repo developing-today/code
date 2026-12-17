@@ -21,8 +21,8 @@
 #      EXIT/INT/TERM) immediately BEFORE the first write, so every
 #      refusal path above leaves the feed untouched.
 #   3. Ages the feed by rewriting its top-level generatedAt into the past
-#      (PM_DRILL_AGE_MS, default 20 min > the 15-min FEED_STALE_MS in
-#      src/health.ts + src/sources/live.ts) while leaving every other
+#      (PM_DRILL_AGE_MS, default 20 min > FEED_STALE_MS in
+#      src/feed.ts) while leaving every other
 #      field intact. The in-process pm-core collector keeps its 5-min cadence; if
 #      it rewrites the feed with a fresh stamp mid-drill, the drill
 #      re-ages it, which is exactly the "collector runs, data is old"
@@ -93,7 +93,18 @@ PAGE_CMD="${PM_DRILL_PAGE_CMD:-curl -s --max-time 25 http://127.0.0.1:4870/}"
 AGE_MS="${PM_DRILL_AGE_MS:-1200000}"
 MAX_WAIT_MIN="${PM_DRILL_MAX_WAIT_MIN:-25}"
 RESTORE_WAIT_MIN="${PM_DRILL_RESTORE_WAIT_MIN:-12}"
-STALE_MS=900000 # FEED_STALE_MS in aggregator src/health.ts + src/sources/live.ts
+FEED_SOURCE="$(cd "$(dirname "$0")/.." && pwd)/src/feed.ts"
+STALE_MS="$(
+  python3 - "$FEED_SOURCE" <<'PY'
+import re, sys
+source = open(sys.argv[1]).read()
+cadence = re.search(r"export const FEED_COLLECTOR_CADENCE_MS\s*=\s*(\d+)\s*\*\s*(\d+)_000\s*;", source)
+stale = re.search(r"export const FEED_STALE_MS\s*=\s*(\d+)\s*\*\s*FEED_COLLECTOR_CADENCE_MS\s*;", source)
+if not cadence or not stale:
+    raise SystemExit("cannot derive FEED_STALE_MS from src/feed.ts")
+print(int(cadence.group(1)) * int(cadence.group(2)) * 1000 * int(stale.group(1)))
+PY
+)" || die "cannot derive FEED_STALE_MS from $FEED_SOURCE"
 COLLECTOR_TIMER="fleet-feed-collector.timer"
 ISSUE_REPO="developing-today/code"
 EPIC=1184
@@ -325,7 +336,7 @@ done
 # --- report -------------------------------------------------------------------
 OUTCOME="failed"
 [ "$SIGNAL" = 1 ] && [ "$CONFIRMED" = 1 ] && OUTCOME="passed"
-python3 - "$RESULT_FILE" "$STARTED_AT" "$OUTCOME" "$SIGNAL" "$DEGRADED" "$WATCHDOG" "$CONFIRMED" "$AGE_MS" "$PAGE_WARN" <<'PY'
+python3 - "$RESULT_FILE" "$STARTED_AT" "$OUTCOME" "$SIGNAL" "$DEGRADED" "$WATCHDOG" "$CONFIRMED" "$AGE_MS" "$PAGE_WARN" "$STALE_MS" <<'PY'
 import json, sys, datetime
 path, started, outcome, signal, degraded, watchdog, confirmed, aged, page = sys.argv[1:10]
 json.dump({
@@ -339,7 +350,7 @@ json.dump({
     "page_warn_seen": True if page == "1" else (False if page == "0" else None),
     "restoration_confirmed": confirmed == "1",
     "aged_ms": int(aged),
-    "stale_threshold_ms": 900000,
+    "stale_threshold_ms": int(sys.argv[10]),
 }, open(path, "w"), indent=2)
 PY
 log "result: $OUTCOME (signal=$SIGNAL degraded=$DEGRADED watchdog=$WATCHDOG page_warn=${PAGE_WARN:-unknown} restored=$CONFIRMED) -> $RESULT_FILE"
@@ -349,7 +360,7 @@ if [ "${PM_DRILL_NO_POST:-0}" != "1" ] && command -v gh >/dev/null 2>&1; then
     gh issue comment "$ISSUE" --repo "$ISSUE_REPO" --body "✅ **Chaos drill passed — age the feed** (queue task 7919, second slice of this issue, epic #$EPIC)
 
 - Aged \`fleet-feed.json\`'s \`generatedAt\` by ${AGE_MS}ms at $STARTED_AT **while pm-core's in-process collector remained scheduled** — the stale-but-alive feed the kill-collector drill cannot produce. Health payload at the signal moment: degraded=$DEGRADED, watchdog \`watchdog:feed\` item seen=$WATCHDOG.
-- The aggregator's feed-age signal crossed the 15-minute \`FEED_STALE_MS\` (#1148) threshold instead of presenting old data as fine.
+- The aggregator's feed-age signal crossed the \`FEED_STALE_MS\` (#1148) threshold instead of presenting old data as fine.
 - Restoration confirmed via \`/api/health\`: the original bytes were written back and the collector's next run made the feed fresh again.
 - Script: \`pm-stack/aggregator/scripts/age-feed-drill.sh\` (interlocked: flock, incident-flag refusal, refuses to start on an already-stale feed or an inactive collector; always restores via trap). Result JSON is written to \`~/.local/state/pm-drills/age-feed-result.json\` per run." >/dev/null 2>&1 &&
       log "posted result comment on #$ISSUE" || log "WARN: gh comment on #$ISSUE failed"

@@ -96,6 +96,7 @@ mode=$(sed -n "\${n}p" "${planFile}")
 case "$mode" in
   fail) exit 1 ;;
   stale) minutes=-20 ;;
+  boundary) minutes=-12 ;;
   *) minutes=-1 ;;
 esac
 gen=$(python3 -c "import datetime,sys; print((datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=int(sys.argv[1]))).strftime('%Y-%m-%dT%H:%M:%SZ'))" "$minutes")
@@ -207,6 +208,14 @@ describe("age-feed drill: refusals touch nothing (#2865 lesson)", () => {
     expect(r.stdout).toContain("already stale");
     expect(r.feedBytes).toBe(r.originalFeed);
   });
+
+  test("feed aged 12 minutes is refused at the 10-minute aggregator bound", () => {
+    const r = runDrill({ legacyTimerActive: false, healthPlan: ["boundary"] });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("already stale at drill start");
+    expect(r.stdout).toContain("600000ms");
+    expect(r.feedBytes).toBe(r.originalFeed);
+  });
 });
 
 describe("age-feed drill: a real run ages, notices, and restores", () => {
@@ -225,6 +234,7 @@ describe("age-feed drill: a real run ages, notices, and restores", () => {
     expect(result.watchdog_item_seen).toBe(true);
     expect(result.restoration_confirmed).toBe(true);
     expect(result.aged_ms).toBeGreaterThan(result.stale_threshold_ms);
+    expect(result.stale_threshold_ms).toBe(600000);
     const evidence = JSON.parse(readFileSync(r.evidenceFile, "utf8"));
     expect(evidence.degraded).toBe(true);
   });
