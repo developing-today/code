@@ -269,3 +269,37 @@ expect {
     }
     reset_refused and reset_observed
 }
+
+payload_pages : List(Graph.GraphPage)
+payload_pages = [
+    first_page,
+    { prior: 8, through: 11, frames: [RowRemoved("é")] },
+]
+
+expect match Graph.decode_pages_with_limits(query, 5, payload_pages, { frames: 2, payload_bytes: 3 }) {
+    Ok(PageDeltas(result)) => result.next == 11 and List.len(result.deltas) == 2
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_limits(query, 5, payload_pages, { frames: 2, payload_bytes: 2 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_limits(query, 5, [{ prior: 5, through: 6, frames: [RowAdded([7, 8])] }], { frames: 1, payload_bytes: 1 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_limits(query, 5, [{ prior: 5, through: 6, frames: [] }, { prior: 6, through: 7, frames: [Reset] }], { frames: 1, payload_bytes: 0 }) {
+    Ok(PageResetRequired) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    too_many = { prior: 5, through: 6, frames: List.repeat(RowRemoved(""), 257) }
+    match Graph.decode_pages_with_limits(query, 5, [too_many], { frames: 300, payload_bytes: 0 }) {
+        Err(TooManyFrames) => Bool.True
+        _ => Bool.False
+    }
+}
