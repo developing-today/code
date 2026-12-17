@@ -89,7 +89,7 @@ def catalog(root, include_all=False):
             # Index only the named module, excluding fields and private helpers.
             declaration = (
                 rf"^{re.escape(module)}(?:\([^()\n]*\))? := "
-                r"(?:\{[^\n]*\}|[A-Z][A-Za-z0-9_]*)\.\{\n(.*?)^\}"
+                r"\{[^\n]*\}\.\{\n(.*?)^\}"
             )
             block = re.search(declaration, source, re.M | re.S)
             members = []

@@ -67,7 +67,7 @@ class Catalog(unittest.TestCase):
         self.assertTrue(any(line.startswith("decode_page :") and "CursorMismatch" in line
                             for line in text_members))
 
-    def test_generic_record_and_scalar_backed_modules_are_searchable(self):
+    def test_generic_and_nongeneric_record_backed_modules_are_searchable(self):
         for module, method in (("SparseSet", "ordered_page"), ("Fixed", "round_int_even")):
             with self.subTest(module=module, method=method):
                 rows = json.loads(self.search("--all", "--json", "--matched-signatures",
