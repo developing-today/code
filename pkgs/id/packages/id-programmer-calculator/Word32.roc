@@ -63,6 +63,10 @@ Word32 := {}.{
         }
     }
 
+    ## Count set bits, including the high bit, treating the input as a word.
+    count_ones : U32 -> U32
+    count_ones = |value| count_set_bits(value, 0)
+
     from_unsigned : U64 -> Try(U32, Failure)
     from_unsigned = |value| {
         if value > 4294967295 {
@@ -88,6 +92,15 @@ Word32 := {}.{
         } else {
             Ok(value.to_u32_wrap())
         }
+    }
+}
+
+count_set_bits : U32, U32 -> U32
+count_set_bits = |value, total| {
+    if value == 0 {
+        total
+    } else {
+        count_set_bits(U32.bitwise_and(value, U32.minus_wrap(value, 1)), total + 1)
     }
 }
 

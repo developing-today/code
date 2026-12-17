@@ -2,7 +2,7 @@ import Radix
 import Word32
 
 ## A bounded single-operation calculator expression. Binary operators and
-## unary "~" must be their own ASCII-space-delimited tokens. Words use the
+## unary "~" and "popcnt" must be their own ASCII-space-delimited tokens. Words use the
 ## chosen radix; shift and rotate counts are always decimal.
 WordExpr := {}.{
     Result := { word : U32, rendered : Str, signed : I64 }.{}
@@ -25,12 +25,14 @@ WordExpr := {}.{
                     if raw == "~" { Err(Failure.InvalidShape) }
                     else { show(base, read_word(base, raw, 1)) }
                 }
-                2 =>
-                    if (List.get(words, 0) ?? "") != "~" { Err(Failure.InvalidShape) }
-                    else { match read_word(base, List.get(words, 1) ?? "", 1) {
-                        Err(reason) => Err(reason)
-                        Ok(word) => show(base, Ok(Word32.invert(word)))
-                    } }
+                2 => {
+                    operand = List.get(words, 1) ?? ""
+                    match List.get(words, 0) ?? "" {
+                        "~" => unary(base, operand, Word32.invert)
+                        "popcnt" => unary(base, operand, Word32.count_ones)
+                        _ => Err(Failure.InvalidShape)
+                    }
+                }
                 3 => show(base, binary(base, List.get(words, 0) ?? "", List.get(words, 1) ?? "", List.get(words, 2) ?? ""))
                 _ => Err(Failure.InvalidShape)
             }
@@ -42,6 +44,12 @@ read_word : Radix.Base, Str, U64 -> Try(U32, WordExpr.Failure)
 read_word = |base, text, operand| match Radix.parse(base, text) {
     Err(reason) => Err(WordExpr.Failure.BadWord({ operand, reason }))
     Ok(word) => Ok(word)
+}
+
+unary : Radix.Base, Str, (U32 -> U32) -> Try(WordExpr.Result, WordExpr.Failure)
+unary = |base, operand, op| match read_word(base, operand, 1) {
+    Err(reason) => Err(reason)
+    Ok(word) => show(base, Ok(op(word)))
 }
 
 show : Radix.Base, Try(U32, WordExpr.Failure) -> Try(WordExpr.Result, WordExpr.Failure)
