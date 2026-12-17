@@ -1844,35 +1844,41 @@ fn render_view_frame(
 ///
 /// The probe runs before the line pump takes stdin, so keystrokes typed while
 /// the terminal was answering are replayed here, in order, ahead of live input.
-struct PreloadedStdin {
+///
+/// The live reader is a type parameter so tests can drive it with an in-memory
+/// pipe. `poll_read` only returns `Poll::Pending` by forwarding the live
+/// reader's own `Pending`, which registered the waker it was given (#25892).
+struct PreloadedStdin<R = tokio::io::Stdin> {
     preload: std::io::Cursor<Vec<u8>>,
-    stdin: tokio::io::Stdin,
+    stdin: R,
 }
 
 impl PreloadedStdin {
     fn new(preload: Vec<u8>) -> Self {
+        Self::with_reader(preload, tokio::io::stdin())
+    }
+}
+
+impl<R> PreloadedStdin<R> {
+    const fn with_reader(preload: Vec<u8>, stdin: R) -> Self {
         Self {
             preload: std::io::Cursor::new(preload),
-            stdin: tokio::io::stdin(),
+            stdin,
         }
     }
 }
 
-impl tokio::io::AsyncRead for PreloadedStdin {
+impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for PreloadedStdin<R> {
     fn poll_read(
         mut self: std::pin::Pin<&mut Self>,
         context: &mut std::task::Context<'_>,
         buffer: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
         if (self.preload.position() as usize) < self.preload.get_ref().len() {
+            // The preload is in memory, so this read is always ready.
             let target = buffer.initialize_unfilled();
-            return match std::io::Read::read(&mut self.preload, target) {
-                Ok(read) => {
-                    buffer.advance(read);
-                    std::task::Poll::Ready(Ok(()))
-                }
-                Err(error) => std::task::Poll::Ready(Err(error)),
-            };
+            let read = std::io::Read::read(&mut self.preload, target);
+            return std::task::Poll::Ready(read.map(|read| buffer.advance(read)));
         }
         std::pin::Pin::new(&mut self.stdin).poll_read(context, buffer)
     }
@@ -4102,5 +4108,65 @@ mod tests {
         assert!(report["calls"].get("layout").is_none());
         assert!(super::measure_module(wasm, 7, &["zz".to_owned()], None).is_err());
         assert!(super::measure_module(b"not wasm", 7, &[], None).is_err());
+    }
+
+    /// Counts wake-ups, so a test can see that a `Pending` read registered its waker.
+    struct CountingWaker(std::sync::atomic::AtomicUsize);
+
+    impl std::task::Wake for CountingWaker {
+        fn wake(self: std::sync::Arc<Self>) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn counting_waker() -> (std::sync::Arc<CountingWaker>, std::task::Waker) {
+        let counter = std::sync::Arc::new(CountingWaker(std::sync::atomic::AtomicUsize::new(0)));
+        let waker = std::task::Waker::from(counter.clone());
+        (counter, waker)
+    }
+
+    fn poll_preloaded<R: tokio::io::AsyncRead + Unpin>(
+        reader: &mut super::PreloadedStdin<R>,
+        waker: &std::task::Waker,
+        storage: &mut [u8],
+    ) -> std::task::Poll<std::io::Result<Vec<u8>>> {
+        let mut context = std::task::Context::from_waker(waker);
+        let mut buffer = tokio::io::ReadBuf::new(storage);
+        tokio::io::AsyncRead::poll_read(std::pin::Pin::new(reader), &mut context, &mut buffer)
+            .map(|result| result.map(|()| buffer.filled().to_vec()))
+    }
+
+    /// The replayed bytes come first and are always ready, then live input.
+    /// A `Pending` read registers the waker, and new live input wakes it (#25892).
+    #[tokio::test]
+    async fn preloaded_stdin_replays_first_and_registers_the_waker_when_pending() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let (mut typing, live) = tokio::io::duplex(64);
+        let mut reader = super::PreloadedStdin::with_reader(b"abcde".to_vec(), live);
+        let (counter, waker) = counting_waker();
+        let mut storage = [0_u8; 3];
+
+        let first = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&first, std::task::Poll::Ready(Ok(bytes)) if bytes == b"abc"));
+        let second = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&second, std::task::Poll::Ready(Ok(bytes)) if bytes == b"de"));
+
+        // The replay is spent and nothing has been typed: the read waits.
+        assert!(poll_preloaded(&mut reader, &waker, &mut storage).is_pending());
+        assert_eq!(counter.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        typing.write_all(b"xy").await.unwrap();
+        assert!(
+            counter.0.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+            "new input must wake the task that saw Pending"
+        );
+        let live_read = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&live_read, std::task::Poll::Ready(Ok(bytes)) if bytes == b"xy"));
+
+        // End of input still reads as a ready, empty read.
+        drop(typing);
+        let end = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&end, std::task::Poll::Ready(Ok(bytes)) if bytes.is_empty()));
     }
 }
