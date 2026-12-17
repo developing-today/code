@@ -440,8 +440,10 @@ pub fn bind_storage_needs(needs: &StorageNeeds, plane: &StoragePlane) -> Binding
             }
             _ => {}
         }
+        // Ordering is a property of a store's journals, so a store that
+        // keeps no journals is already reported as `KindNotServed`.
         if let NeedSpec::DurableJournal { ordering, .. } = &need.spec {
-            if !store.orderings.contains(ordering) {
+            if store.kinds.contains(&need.spec.kind()) && !store.orderings.contains(ordering) {
                 shortfalls.push(Shortfall::OrderingNotOffered {
                     store: store_name.clone(),
                     wanted: *ordering,

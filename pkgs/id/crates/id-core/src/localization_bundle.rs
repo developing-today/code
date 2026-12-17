@@ -25,7 +25,7 @@
 //!   overlay in the chain, never to an overlay for an unrelated language.
 //!
 //! Fluent (`fluent/1`) is the one catalog format here, as in
-//! [`crate::localization`]; MessageFormat 2 stays out until it has a
+//! [`crate::localization`]; `MessageFormat` 2 stays out until it has a
 //! production Rust formatter (see `pkgs/id/book/design/first-apps.md`).
 
 use std::str::FromStr as _;
@@ -246,7 +246,7 @@ pub fn locale_fallback_chain(
             chain.push(locale);
         }
     };
-    let mut without_variants = full.clone();
+    let mut without_variants = full;
     without_variants.clear_variants();
     push(without_variants.clone());
     let mut without_region = without_variants;
@@ -353,7 +353,7 @@ fn parse_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
         return None;
     }
     let mut bytes = [0_u8; N];
-    for (byte, pair) in bytes.iter_mut().zip(digits.chunks_exact(2)) {
+    for (byte, pair) in bytes.iter_mut().zip(digits.as_chunks::<2>().0) {
         *byte = (hex_digit(pair[0])? << 4) | hex_digit(pair[1])?;
     }
     Some(bytes)

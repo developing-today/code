@@ -852,7 +852,8 @@ proptest! {
                     let entry = listing(domain(&format!("h{n}.example")), Action::Flag, T0);
                     model.insert(entry.id().unwrap());
                     let (head, delta) = publisher.delta(vec![entry], vec![], at).unwrap();
-                    prop_assert!(state.apply(Update::Delta { head: &head, delta: &delta }).is_ok());
+                    let applied = state.apply(Update::Delta { head: &head, delta: &delta });
+                    prop_assert!(applied.is_ok());
                 }
                 Op::Remove(index) => {
                     let Some(id) = model.iter().nth(index % model.len().max(1)).copied() else {
@@ -860,11 +861,13 @@ proptest! {
                     };
                     model.remove(&id);
                     let (head, delta) = publisher.delta(vec![], vec![id], at).unwrap();
-                    prop_assert!(state.apply(Update::Delta { head: &head, delta: &delta }).is_ok());
+                    let applied = state.apply(Update::Delta { head: &head, delta: &delta });
+                    prop_assert!(applied.is_ok());
                 }
                 Op::Snapshot => {
                     let (head, snapshot) = publisher.snapshot(at).unwrap();
-                    prop_assert!(state.apply(Update::Snapshot { head: &head, snapshot: &snapshot }).is_ok());
+                    let applied = state.apply(Update::Snapshot { head: &head, snapshot: &snapshot });
+                    prop_assert!(applied.is_ok());
                 }
             }
             prop_assert_eq!(state.current_set_hash(), set_hash(&model));

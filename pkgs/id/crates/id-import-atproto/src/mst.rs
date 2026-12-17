@@ -530,7 +530,10 @@ mod tests {
         let mut builder = Builder::new();
         let root = builder.build(&records);
         let blocks = builder.blocks.clone();
-        // Record which nodes a lookup of each key touches.
+        // Record which nodes a lookup of each key touches. A key at the
+        // root needs only the root, so some path is always partial when
+        // the tree has more than one node.
+        let mut saw_partial_path = false;
         for (key, cid) in &records {
             let touched = std::cell::RefCell::new(Vec::new());
             let get = |c: Cid| {
@@ -543,7 +546,7 @@ mod tests {
                 .iter()
                 .map(|c| (*c, blocks[c].clone()))
                 .collect();
-            assert!(path.len() < blocks.len() || blocks.len() == 1);
+            saw_partial_path |= path.len() < blocks.len();
             assert_eq!(
                 lookup(&|c| path.get(&c).map(Vec::as_slice), root, key).unwrap(),
                 Some(*cid)
@@ -562,6 +565,7 @@ mod tests {
                 }
             }
         }
+        assert!(saw_partial_path || blocks.len() == 1);
     }
 
     /// Oracle: a node whose keys do not ascend is refused by the lookup
