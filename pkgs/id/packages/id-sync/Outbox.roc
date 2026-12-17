@@ -38,4 +38,18 @@ Outbox := {}.{
             Ok({ ..queue, through: confirmed, pending: rest })
         }
     }
+
+    ## Apply a verified cumulative receipt no farther than the caller's
+    ## actual sent watermark. Preserve previously acknowledged duplicates.
+    ## This does not authenticate receipts or mutate a persisted queue.
+    acknowledge_sent : Queue(payload), U64, U64 -> Try(Queue(payload), [BeyondSent, BeyondTail])
+    acknowledge_sent = |queue, sent_through, confirmed| {
+        if confirmed <= queue.through { Ok(queue) }
+        else if confirmed > sent_through { Err(BeyondSent) }
+        else match acknowledge(queue, confirmed) {
+            Ok(next) => Ok(next)
+            Err(BeyondTail) => Err(BeyondTail)
+        }
+    }
+
 }
