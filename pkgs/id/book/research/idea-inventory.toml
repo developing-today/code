@@ -6311,8 +6311,8 @@ area = "clients-and-shells"
 kind = "idea"
 size = "M"
 tier = 3
-status = "inferred"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
+status = "partially-landed"
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/platforms/fantasy-console/minimal-profile.toml"]
 depends_on = "—"
 unblocks = "—; IDEA-0491, IDEA-0532"
 
