@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `82c7df0dd9e3372e14b709098924982a5475c34e4e1ba60bbcf301d1640ae35f` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `9281cccecabb751ae35bb20b2d584031b217d6ea4007424ceb3c5d735bf74eaf` (sorted paths and manifest contents).
 
-Tracked app manifests: **215**.
+Tracked app manifests: **217**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -73,6 +73,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `drift-salvage` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `drive-time` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `eights` | `program/` | roc-world |
+| `elevator-dispatch` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `emberhold` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `epoch-time-convert` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `euchre-table` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -220,6 +221,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `volt-vault` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `wallpaper-rolls` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `whiteboard` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `wildfire-spread` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `wireworld-lab` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `word-search` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `yacht` | `program/` | roc-world, roc-web-wasm |
