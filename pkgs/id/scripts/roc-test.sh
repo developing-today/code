@@ -161,6 +161,8 @@ echo "=== Tangram exact geometry, silhouettes, moves, hints and snapshots (#2620
 roc test apps/tangram/game/main.roc
 echo "=== Guitar Chord & Scale Finder: chord and scale spelling with fingerings (#26177) ==="
 roc test apps/chord-scale-finder/core/main.roc
+echo "=== Pastebin & Snippet Share: SHA-256 content addresses, leases and diffs (#26200) ==="
+roc test apps/pastebin-snippet/core/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
