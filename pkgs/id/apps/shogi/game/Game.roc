@@ -281,8 +281,8 @@ pseudo_moves = |pos| {
                     Err(_) => ts
                 }
             })
-            targets = List.fold(slides(k), stepped, |ts, d| ray_targets(board, from, d, s, ts))
-            List.fold(targets, acc, |ms, t| {
+            reach = List.fold(slides(k), stepped, |ts, d| ray_targets(board, from, d, s, ts))
+            List.fold(reach, acc, |ms, t| {
                 optional = can_promote(k) and (in_zone(s, from / 9) or in_zone(s, t / 9))
                 forced = dead_end(s, k, t / 9)
                 plain = if forced { ms } else { List.append(ms, { from, to: t, drop: 0, promote: Bool.False }) }
@@ -412,14 +412,16 @@ sfen = |pos, ply| {
         })
         if done.gap > 0 { "${done.text}${done.gap.to_str()}" } else { done.text }
     })
-    hand_text = List.fold([1, 2], "", |acc, s| List.fold([rook, bishop, gold, silver, knight, lance, pawn], acc, |text, k| {
+    in_hand = List.fold([1, 2], "", |acc, s| List.fold([rook, bishop, gold, silver, knight, lance, pawn], acc, |text, k| {
         n = hand_count(pos, s, k)
         name = if s == 2 { lower(letter(k)) } else { letter(k) }
         if n == 0 { text } else if n == 1 { "${text}${name}" } else { "${text}${n.to_str()}${name}" }
     }))
     side = if pos.turn == 1 { "b" } else { "w" }
-    hands = if hand_text == "" { "-" } else { hand_text }
-    "${Str.join_with(rows, "/")} ${side} ${hands} ${(ply + 1).to_str()}"
+    hands = if in_hand == "" { "-" } else { in_hand }
+    placed = Str.join_with(rows, "/")
+    move_number = ply + 1
+    "${placed} ${side} ${hands} ${move_number.to_str()}"
 }
 
 ## The position part of the SFEN, for repetition.
