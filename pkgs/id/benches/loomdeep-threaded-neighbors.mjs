@@ -174,6 +174,7 @@ async function runProgressComparison(days) {
     let compactBytes = 0;
     let finalLegacy;
     let finalCompact;
+    let finalCompactTag;
     let progressPasses = 0;
     let viewerFallbacks = 0;
     // Only the long case loses one reply and changes the resolved viewer.
@@ -213,6 +214,7 @@ async function runProgressComparison(days) {
         assert.deepEqual(reduced.frame, full.frame);
         finalLegacy = full.frame;
         finalCompact = reduced.frame;
+        finalCompactTag = reduced.tag;
       }
     }
     assert.equal(viewerFallbacks, days === 129 ? 0 : 2);
@@ -229,6 +231,27 @@ async function runProgressComparison(days) {
     assert.equal(compactOrder.frame.version, finalCompact.version + finalCompact.capacity);
     assert.equal(legacyOrder.writes, owners + passes + 1);
     assert.equal(compactOrder.writes, legacyOrder.writes);
+    // Once caught up, the old validator must not hide a committed order.
+    // The fresh validator saves bytes for its own hall but cannot select
+    // an adjacent hall by cache key. These reads must not rewrite a world.
+    const prior = await compact.call({ op: "play", seat: owners, tag: finalCompactTag, transport: "fetch" });
+    assert.equal(prior.status, 200);
+    assert.deepEqual(prior.frame, compactOrder.frame);
+    assert.notEqual(prior.tag, finalCompactTag);
+    assert.equal(prior.tag, compactOrder.tag);
+    const repeat = await compact.call({ op: "play", seat: owners, tag: prior.tag, transport: "fetch" });
+    assert.equal(repeat.status, 304);
+    assert.equal(repeat.bytes, 0);
+    const adjacent = await compact.call({ op: "play", seat: owners - 1, tag: prior.tag, transport: "fetch" });
+    assert.equal(adjacent.status, 200);
+    assert.equal(adjacent.frame.me, owners - 1);
+    assert.equal(adjacent.frame.day, prior.frame.day);
+    assert.notEqual(adjacent.tag, prior.tag);
+    for (const read of [prior, repeat, adjacent]) assert.equal(read.writes, compactOrder.writes);
+    console.log("THREADED_CAUGHT_UP_REVALIDATION_OK", JSON.stringify({
+      days, oldOwnStatus: prior.status, freshOwnStatus: repeat.status,
+      otherHallStatus: adjacent.status, freshOwnBytes: repeat.bytes, extraWrites: 0,
+    }));
     console.log("THREADED_PROGRESS_BYTES_OK", JSON.stringify({
       days, owners, transport: "fetch", legacyBytes, compactBytes, savedBytes: legacyBytes - compactBytes,
       progressPasses, viewerFallbacks, fullPassesWithoutProgress: passes, equalFinalView: true,
