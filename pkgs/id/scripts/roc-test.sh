@@ -96,9 +96,7 @@ python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
 for app in bill-split bookmarks compound-growth concrete-gravel-calc drive-time floor-pack focus-blocks gear-pulley-ratio \
     lumber-boardfoot mortgage-refinance paint-plan power-cost print-fit reading-pace recipe-scaler sale-price \
-    savings-goal seed-germination-planner shift-hours trip-cost unit-price ups-runtime; do
-for app in bill-split bookmarks drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
-    reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price compound-growth password-entropy; do
+    savings-goal seed-germination-planner shift-hours trip-cost unit-price ups-runtime password-entropy; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
