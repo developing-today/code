@@ -97,6 +97,8 @@ for app in bill-split bookmarks compound-growth drive-time floor-pack focus-bloc
 done
 echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
+echo "=== Wallpaper Roll Estimator (#26119) ==="
+roc test apps/wallpaper-rolls/core/main.roc
 echo "=== HTTP Status & Header Reference (#26079) ==="
 roc test apps/http-status-ref/core/main.roc
 echo "=== word-search seeded state and adapter contract (#26190) ==="

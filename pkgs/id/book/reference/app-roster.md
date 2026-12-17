@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `ed3fe25a1f8c22efcede3aad5469f14ea6642891abffbdf820f9cb1ef7878a1d` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `288d4383c9966182ba22fe60462809d68b45de9adfd6dae4f67cfeaafe582720` (sorted paths and manifest contents).
 
-Tracked app manifests: **200**.
+Tracked app manifests: **201**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -205,6 +205,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `vault-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `velvet-twenty-one` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `volt-vault` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `wallpaper-rolls` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `whiteboard` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `word-search` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `yacht` | `program/` | roc-world, roc-web-wasm |
