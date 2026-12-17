@@ -61,3 +61,13 @@ expect first_entry_link("<feed><entry><link href=\"/items?a=1&amp;b=2&amp;c=3\"/
 expect first_entry_link("<rss><channel><item><link>/items?a=1&amp;b=2</link></item></channel></rss>") == "/items?a=1&b=2"
 
 expect first_entry_link("<feed><entry><link href=\"/items?note=R&amp;amp;D&amp;other=%26amp%3B\"/></entry></feed>") == "/items?note=R&amp;D&other=%26amp%3B"
+
+expect {
+    first = "<item><title>最初</title><guid>first</guid></item>"
+    middle = "<item><title>Milieu é</title><guid>middle</guid></item>"
+    last = "<item><title>শেষ</title><guid>last</guid></item>"
+    hidden = "<item><title>Over the limit</title><guid>hidden</guid></item>"
+    xml = Str.join_with(List.concat(["<rss><channel><title>Éditions</title>", first], List.concat(List.repeat(middle, 98), [last, hidden, "</channel></rss>"])), "")
+    result = App.parse_feed(xml)
+    result.title == "Éditions" and List.map(result.entries, |entry| entry.id) == List.concat(["first"], List.concat(List.repeat("middle", 98), ["last"]))
+}

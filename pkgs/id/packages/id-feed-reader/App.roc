@@ -24,23 +24,24 @@ parse_feed_impl = |xml| {
         # Feed metadata in the supported subset comes before the first
         # literal entry. An entry title is not a fallback for the feed.
         bytes = Str.to_utf8(xml)
-        first_entry = find_bytes(bytes, Str.to_utf8("<${kind}>"), 0)
-        header = slice(xml, 0, first_entry)
-        { title: element_text(header, "title"), entries: collect_entries(xml, kind, []) }
+        open = Str.to_utf8("<${kind}>")
+        close = Str.to_utf8("</${kind}>")
+        first_entry = find_bytes(bytes, open, 0)
+        header = Str.from_utf8_lossy(List.take_first(bytes, first_entry))
+        { title: element_text(header, "title"), entries: collect_entries(bytes, first_entry, open, close, is_atom, []) }
     } else {
         empty_feed
     }
 }
 
-collect_entries : Str, Str, List(Entry) -> List(Entry)
-collect_entries = |xml, kind, acc| {
+# Keep one backing byte list. Advancing a cursor avoids copying the
+# unparsed tail (potentially most of the feed) after each bounded entry.
+collect_entries : List(U8), U64, List(U8), List(U8), Bool, List(Entry) -> List(Entry)
+collect_entries = |bytes, cursor, open, close, is_atom, acc| {
     if List.len(acc) >= 100 {
         acc
     } else {
-        bytes = Str.to_utf8(xml)
-        open = Str.to_utf8("<${kind}>")
-        close = Str.to_utf8("</${kind}>")
-        start = find_bytes(bytes, open, 0)
+        start = find_bytes(bytes, open, cursor)
         if start >= List.len(bytes) {
             acc
         } else {
@@ -49,10 +50,8 @@ collect_entries = |xml, kind, acc| {
             if end >= List.len(bytes) {
                 acc
             } else {
-                body = slice(xml, body_start, end - body_start)
-                rest_start = end + List.len(close)
-                rest = slice(xml, rest_start, List.len(bytes) - rest_start)
-                collect_entries(rest, kind, List.append(acc, parse_entry(body, kind == "entry")))
+                body = Str.from_utf8_lossy(List.sublist(bytes, { start: body_start, len: end - body_start }))
+                collect_entries(bytes, end + List.len(close), open, close, is_atom, List.append(acc, parse_entry(body, is_atom)))
             }
         }
     }
