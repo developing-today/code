@@ -60,6 +60,24 @@ Fixed := { raw : I32 }.{
         }
     }
 
+    ## Euclidean length of two Q16.16 components, floored to one raw unit.
+    ## The square of each signed I32 fits I64. Test the sum against the
+    ## exclusive I32 output bound before adding, even for two minimum axes.
+    hypot : Fixed, Fixed -> Try(Fixed, [Overflow])
+    hypot = |x, y| {
+        left = wide(x)
+        right = wide(y)
+        left_squared = left * left
+        right_squared = right * right
+        limit : I64
+        limit = 4611686018427387904
+        if right_squared >= limit - left_squared {
+            Err(Overflow)
+        } else {
+            checked(floor_root(left_squared + right_squared, 0, 2147483648))
+        }
+    }
+
     floor_root : I64, I64, I64 -> I64
     floor_root = |target, lower, upper| {
         if upper - lower <= 1 {

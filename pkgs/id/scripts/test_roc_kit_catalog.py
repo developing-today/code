@@ -89,6 +89,15 @@ package [
         with self.assertRaisesRegex(ValueError, "invalid module name"):
             manifest_exports("package [alpha] {}", path)
 
+    def test_manifest_exports_reject_empty_slots_but_preserve_trailing_comma(self):
+        path = "fixture/package.roc"
+        for source in ("package [,Alpha] {}", "package [Alpha,,Beta] {}",
+                       "package [Alpha, # comment\n,] {}", "package [,] {}"):
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(ValueError, "empty package export slot.*fixture/package.roc"):
+                    manifest_exports(source, path)
+        self.assertEqual(manifest_exports("package [Alpha, # comment\n] {}", path), ["Alpha"])
+
     def test_suggested_alias_uses_only_the_binding_for_the_actual_manifest(self):
         with TemporaryDirectory() as temp:
             folder = Path(temp) / "id-example"

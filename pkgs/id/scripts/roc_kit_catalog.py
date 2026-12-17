@@ -46,11 +46,16 @@ def manifest_exports(source, path):
     exports = re.search(r"^package\s*\[([^\]]+)\]", uncomment_manifest(source), re.M)
     if not exports:
         raise ValueError(f"missing package exports in {path}")
+    entries = [part.strip() for part in exports[1].split(",")]
+    # A single trailing comma is allowed; leading and interior empty slots
+    # describe an invalid header, not optional exports.
+    if not entries[-1]:
+        entries.pop()
+    if any(not module for module in entries):
+        raise ValueError(f"empty package export slot in {path}")
     modules = []
     seen = set()
-    for module in map(str.strip, exports[1].split(",")):
-        if not module:
-            continue
+    for module in entries:
         if not re.fullmatch(r"[A-Z][A-Za-z0-9_]*", module):
             raise ValueError(f"invalid module name {module!r} in {path}")
         if module in seen:
