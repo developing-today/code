@@ -346,17 +346,12 @@ pub fn sparkline_summary(points: &[f64]) -> Option<(f64, f64, f64)> {
 }
 
 fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> SemanticDocNode {
-    let title = attrs
-        .get("title")
-        .map(|t| t.trim())
-        .filter(|t| !t.is_empty())
-        .unwrap_or("Series");
+    let title = attrs.get("title").and_then(|title| one_line_text(title));
+    let title = title.as_deref().unwrap_or("Series");
     let unit = attrs
         .get("unit")
-        .map(|u| u.trim())
-        .filter(|u| !u.is_empty())
-        .map(|u| format!(" {u}"))
-        .unwrap_or_default();
+        .and_then(|unit| one_line_text(unit))
+        .map_or_else(String::new, |unit| format!(" {unit}"));
     let Some(points) = attrs.get("points").and_then(|p| parse_points(p)) else {
         return text_element("text", format!("{title}: no data"));
     };
@@ -669,6 +664,28 @@ mod tests {
         let a = text_of(&degrade(&s, Charset::Ascii));
         assert!(a.is_ascii(), "{a}");
         assert!(a.contains("_-.#"), "{a}");
+    }
+
+    #[test]
+    fn native_sparkline_normalizes_title_and_unit_without_losing_data() {
+        let authored = el(
+            "sparkline",
+            &[
+                ("title", " \u{202e}زمن\nالتحميل "),
+                ("unit", " ms\t/ طلب "),
+                ("points", "1,2"),
+            ],
+            None,
+            vec![],
+        );
+        let unknown = el("sparkline", &[("title", "\u{202e}\n")], None, vec![]);
+        for (charset, glyphs) in [(Charset::Ascii, "_#"), (Charset::Unicode, "▁█")] {
+            let summary = format!("زمن التحميل: {glyphs} (min 1, max 2, last 2 ms / طلب)");
+            let shown = text_of(&degrade(&authored, charset));
+            assert!(shown.starts_with(&summary), "{shown}");
+            assert!(shown.ends_with("1 2"), "{shown}");
+            assert_eq!(text_of(&degrade(&unknown, charset)), "Series: no data");
+        }
     }
 
     #[test]
