@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `e7260353970af70c5cbafe72ab466f107a7b8afb4517df7dbf73afa46f2b2327` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `df2d4e2a2b4b3407b909b50e26ea516b34b8b5efc20726e0e09b30f8279bf8de` (sorted paths and manifest contents).
 
-Tracked app manifests: **224**.
+Tracked app manifests: **225**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -134,6 +134,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `mini-crossword` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `moon-wheel` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `morris-mill` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `mortgage-refinance` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `night-ferryman` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `nonogram-picross` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `notebook` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
