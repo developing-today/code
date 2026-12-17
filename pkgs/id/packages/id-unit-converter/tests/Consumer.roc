@@ -141,3 +141,33 @@ expect match Conversion.convert_duration(1000001, Conversion.DurationUnit.Day, C
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+expect match Conversion.convert_energy(1000, Conversion.EnergyUnit.KilowattHour, Conversion.EnergyUnit.Megajoule) {
+    Ok(ratio) => ratio.numerator == 18 and ratio.denominator == 5
+    _ => Bool.False
+}
+
+expect match Conversion.convert_energy(-1250, Conversion.EnergyUnit.WattHour, Conversion.EnergyUnit.Kilojoule) {
+    Ok(ratio) => ratio.numerator == -9 and ratio.denominator == 2
+    _ => Bool.False
+}
+
+expect match Conversion.convert_energy(1, Conversion.EnergyUnit.Joule, Conversion.EnergyUnit.KilowattHour) {
+    Ok(ratio) => ratio.numerator == 1 and ratio.denominator == 3600000000
+    _ => Bool.False
+}
+
+expect match Conversion.convert_energy(1000000, Conversion.EnergyUnit.KilowattHour, Conversion.EnergyUnit.Joule) {
+    Ok(ratio) => ratio.numerator == 3600000000 and ratio.denominator == 1
+    _ => Bool.False
+}
+
+expect match Conversion.convert_energy(0, Conversion.EnergyUnit.Megajoule, Conversion.EnergyUnit.WattHour) {
+    Ok(ratio) => ratio.numerator == 0 and ratio.denominator == 1
+    _ => Bool.False
+}
+
+expect match Conversion.convert_energy(-1000001, Conversion.EnergyUnit.KilowattHour, Conversion.EnergyUnit.Joule) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
