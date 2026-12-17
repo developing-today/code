@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `af5ad992b4d5d178574bf52b76a2c00fcf64f54d958248568b66da98edd81c8a` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `9029b5e5e4e11c339f3e1477182ee14f57c66881aedb2b7203acc7512530f15d` (sorted paths and manifest contents).
 
-Tracked app manifests: **256**.
+Tracked app manifests: **257**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -85,6 +85,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `falling-sand-lab` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `farkle` | `program/` | roc-world, roc-web-wasm |
 | `faultline` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `fence-post-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `fifteen-puzzle` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `file-explorer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `fillomino` | `program/` | roc-world, roc-web-wasm, roc-stdio |
