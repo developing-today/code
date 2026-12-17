@@ -35,6 +35,17 @@ Scorecard := {}.{
         }
     }
 
+    ## Choose the greatest immediate score, keeping card order on ties.
+    ## Does not account for future turns or upper-section bonus pacing.
+    best_immediate : State, List(U64) -> Try([NoOpenSlot, Best(Slot)], Failure)
+    best_immediate = |state, hand| match available(state, hand) {
+        Err(reason) => Err(reason)
+        Ok(choices) => Ok(List.fold(choices, NoOpenSlot, |best, choice| match best {
+            NoOpenSlot => Best(choice)
+            Best(prior) => if choice.points > prior.points { Best(choice) } else { best }
+        }))
+    }
+
     ## A zero still fills its category. Use states from empty/record.
     record : State, Category, List(U64) -> Try(State, Failure)
     record = |state, category, hand| {
