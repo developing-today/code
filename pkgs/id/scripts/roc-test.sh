@@ -97,6 +97,8 @@ for app in bill-split bookmarks compound-growth drive-time floor-pack focus-bloc
 done
 echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
+echo "=== Subnet, CIDR & IPv6 Calculator (#26032) ==="
+roc test apps/subnet-cidr/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== Serial Baud & UART Timing (#26086) ==="
