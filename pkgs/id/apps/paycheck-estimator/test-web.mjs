@@ -50,7 +50,7 @@ function lines(m) {
   if (m.basis === 3) out.push(`At ${money(m.amount)} an hour for ${hundredths(m.hours)} hours a week, 52 weeks a year`);
   out.push(`Paid ${adverb}: ${plural(n, "cheque")} a year`, `Gross: ${both(each, year)}`);
   m.rates.forEach((r, i) => out.push(`${r.name} ${hundredths(r.pct)}%: ${both(hc[i], hy[i])}`));
-  out.push(`Net: ${both(each - hc.reduce((a, b) => a + b, 0), year - hy.reduce((a, b) => a + b, 0))}`);
+  out.push(`Net: ${both(Math.max(0, each - hc.reduce((a, b) => a + b, 0)), Math.max(0, year - hy.reduce((a, b) => a + b, 0)))}`);
   out.push(m.rates.length ? `Withheld: ${hundredths(total(m.rates))}% of gross` : "No withholding entered, so net pay equals gross pay.");
   if (each * n !== year) out.push(`Cheques round to the cent, so ${plural(n, "cheque")} pay ${money(each * n)} gross.`);
   return out;

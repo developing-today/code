@@ -1526,7 +1526,7 @@ restore = |text| match json_document(Str.to_utf8(text)) {
             _ => Bool.False
         }
         version_ok = match lookup(fields, "v") {
-            Ok(Value.Num(text)) => text == "1"
+            Ok(Value.Num(version)) => version == "1"
             _ => Bool.False
         }
         actions = ["", "format", "minify", "check", "from json", "from toml", "from kdl"]

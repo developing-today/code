@@ -340,7 +340,7 @@ fits = |poly| List.all(poly, |p| sign(p.x) >= 0 and sign(sub(num(board_w), p.x))
 # --- puzzles ------------------------------------------------------------------------
 
 pose : U64, U64, Pt -> Pose
-pose = |rot, flip, where| { rot: rot, flip: flip, at: where }
+pose = |rot, flip, spot| { rot: rot, flip: flip, at: spot }
 
 ## The classic square as a diamond, placed well away from the origin so that
 ## generation stays in positive numbers.

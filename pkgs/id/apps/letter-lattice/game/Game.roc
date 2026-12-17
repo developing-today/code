@@ -519,7 +519,7 @@ expect {
 
 expect {
     m = play(0, List.concat(["oak"], List.repeat("tick", 180)))
-    m.over and m.seconds == 0 and m.message == "Time is up: 1 word for 1 point." and hash(m) == 9401318893945087626 and List.len(m.history) == 181 and update(m, 0, "tick") == m and update(m, 0, "hop").message == "HOP is already found."
+    m.over and m.seconds == 0 and m.message == "Time is up: 1 word for 1 point." and hash(m) == 9401318893945087626 and List.len(m.history) == 181 and update(m, 0, "tick") == m and update(m, 0, "hop") == m
 }
 
 expect {

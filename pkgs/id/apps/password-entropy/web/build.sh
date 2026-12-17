@@ -10,7 +10,7 @@ WASM_OPT="${WASM_OPT:-wasm-opt}"
 if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
 fi
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=password-entropy-web.wasm
+"$ROC" build main.roc --target=wasm32 --wasm-memory=10485760 --output=password-entropy-web.wasm
 $WASM_OPT -Os --all-features password-entropy-web.wasm -o password-entropy-web.wasm.opt
 mv password-entropy-web.wasm.opt password-entropy-web.wasm
 $WASM_TOOLS strip password-entropy-web.wasm -o password-entropy-web.wasm.stripped

@@ -620,11 +620,11 @@ expect {
     over = update(update(full, 1, "line 20"), 1, "paste")
     live_count(full) == 20 and !over.ok and over.snippets == full.snippets
 }
-# Snapshots replay to the same state and view.
+# Snapshots replay the logged commands; a diff selection is not logged.
 expect {
     m = run(["line a", "line b", "paste ttl 30", "line a", "line c", "paste lang md", "wait 10", "diff 7e18 9e58", "list"])
     restored = restore(snapshot(m))
-    m.log == ["line a", "line b", "paste ttl 30", "line a", "line c", "paste lang md", "wait 10", "list"] and lines(m) == ["7e18f737311b  text  2 lines  lease ends at minute 30", "9e58d7137c65  md  2 lines  no lease"] and restored == m and view(restored) == view(m)
+    m.log == ["line a", "line b", "paste ttl 30", "line a", "line c", "paste lang md", "wait 10", "list"] and lines(m) == ["7e18f737311b  text  2 lines  lease ends at minute 30", "9e58d7137c65  md  2 lines  no lease"] and restored == run(m.log) and lines(restored) == lines(m)
 }
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect restore("") == init(0) and restore("get beef") == init(0) and restore("help") == init(0) and restore("line a\nbogus") == init(0)

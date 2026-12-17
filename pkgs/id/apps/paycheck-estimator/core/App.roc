@@ -171,6 +171,11 @@ total_pct = |rates| List.fold(rates, 0, |sum, r| sum + r.pct)
 plural : U64, Str -> Str
 plural = |n, word| if n == 1 { "1 ${word}" } else { "${n.to_str()} ${word}s" }
 
+## Subtracts without going below zero: each rate rounds to the cent on its own, so
+## rates that add up to 100 percent can round to a cent more than the gross.
+less : U64, U64 -> U64
+less = |a, b| if b > a { 0 } else { a - b }
+
 lines : Model -> List(Str)
 lines = |model| {
     if model.basis == 0 {
@@ -191,8 +196,8 @@ lines = |model| {
         cheques = plural(period.cheques, "cheque")
         head = ["Paid ${period.adverb}: ${cheques} a year", "Gross: ${both(cheque, year)}"]
         withheld = List.map_with_index(model.rates, |r, i| "${r.name} ${hundredths(r.pct)}%: ${both(List.get(held_cheque, i) ?? 0, List.get(held_year, i) ?? 0)}")
-        net_cheque = cheque - List.fold(held_cheque, 0, |a, b| a + b)
-        net_year = year - List.fold(held_year, 0, |a, b| a + b)
+        net_cheque = less(cheque, List.fold(held_cheque, 0, |a, b| a + b))
+        net_year = less(year, List.fold(held_year, 0, |a, b| a + b))
         net = ["Net: ${both(net_cheque, net_year)}"]
         paid_out = cheque * period.cheques
         drift =
@@ -374,6 +379,7 @@ expect lines(run(["hourly 25 40 monthly"])) == [
 ]
 expect List.first(lines(run(["salary 60000", "paid semimonthly"]))) == Ok("Paid twice a month: 24 cheques a year")
 expect List.get(lines(run(["salary 50000 Fortnightly", "withhold 100"])), 3) == Ok("Net: $0.00 a cheque, $0.00 a year")
+expect List.get(lines(run(["wage 0.01 weekly", "withhold a 50", "withhold b 50"])), 4) == Ok("Net: $0.00 a cheque, $0.00 a year")
 expect List.get(lines(run(["salary 0.01 annual"])), 1) == Ok("Gross: $0.01 a cheque, $0.01 a year")
 expect run(["salary 80000", "withhold 22", "withhold combined 20"]).rates == [{ name: "combined", pct: 2000 }]
 expect run(["salary 80000", "withhold a 10", "withhold b 10", "drop A"]).rates == [{ name: "b", pct: 1000 }]
