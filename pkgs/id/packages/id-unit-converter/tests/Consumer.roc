@@ -97,3 +97,22 @@ expect match Conversion.convert_volume(1000001, Conversion.VolumeUnit.UsLiquidGa
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+area_ratio_is : Try(Conversion.Rational, Conversion.Failure), I64, I64 -> Bool
+area_ratio_is = |result, numerator, denominator| match result {
+    Ok(value) => value.numerator == numerator and value.denominator == denominator
+    Err(_) => Bool.False
+}
+
+expect area_ratio_is(Conversion.convert_area(1000, Conversion.AreaUnit.InternationalAcre, Conversion.AreaUnit.SquareFoot), 43560, 1)
+expect area_ratio_is(Conversion.convert_area(1000, Conversion.AreaUnit.InternationalAcre, Conversion.AreaUnit.SquareMeter), 316160658, 78125)
+expect area_ratio_is(Conversion.convert_area(1000, Conversion.AreaUnit.SquareInch, Conversion.AreaUnit.SquareCentimeter), 16129, 2500)
+expect area_ratio_is(Conversion.convert_area(1000, Conversion.AreaUnit.SquareFoot, Conversion.AreaUnit.SquareInch), 144, 1)
+expect area_ratio_is(Conversion.convert_area(1, Conversion.AreaUnit.SquareCentimeter, Conversion.AreaUnit.Hectare), 1, 100000000000)
+expect area_ratio_is(Conversion.convert_area(1000000, Conversion.AreaUnit.Hectare, Conversion.AreaUnit.SquareMeter), 10000000, 1)
+expect area_ratio_is(Conversion.convert_area(0 - 1000000, Conversion.AreaUnit.Hectare, Conversion.AreaUnit.SquareMeter), 0 - 10000000, 1)
+expect area_ratio_is(Conversion.convert_area(0, Conversion.AreaUnit.SquareInch, Conversion.AreaUnit.SquareMeter), 0, 1)
+expect match Conversion.convert_area(0 - 1000001, Conversion.AreaUnit.Hectare, Conversion.AreaUnit.SquareMeter) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
