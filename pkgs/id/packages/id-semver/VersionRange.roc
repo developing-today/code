@@ -2,7 +2,9 @@ import Semver
 
 Version : { major : Str, minor : Str, patch : Str, prerelease : List(Str) }
 Bound : { version : Version, text : Str, parts : U64 }
-Rule : [Exact(Bound), Prefix(Bound), AtLeast(Bound, U64), Between(Bound, Bound)]
+Comparison : [Below, AtOrBelow, Above, AtOrAbove, EqualTo]
+Comparator : { comparison : Comparison, bound : Bound }
+Rule : [Exact(Bound), Prefix(Bound), AtLeast(Bound, U64), Between(Bound, Bound), Intersection(List(Comparator))]
 Failure : [InvalidRange, InvalidVersion]
 Selection : [Found(Str), NoMatch]
 
@@ -91,10 +93,51 @@ parse_single = |text| {
     }
 }
 
+starts_comparator : Str -> Bool
+starts_comparator = |text| Str.starts_with(text, "<") or Str.starts_with(text, ">") or Str.starts_with(text, "=")
+
+parse_comparator : Str -> Try(Comparator, [InvalidRange])
+parse_comparator = |text| {
+    if !starts_comparator(text) {
+        Err(InvalidRange)
+    } else {
+        (comparison, width) =
+            if Str.starts_with(text, "<=") { (AtOrBelow, 2) }
+            else if Str.starts_with(text, ">=") { (AtOrAbove, 2) }
+            else if Str.starts_with(text, "<") { (Below, 1) }
+            else if Str.starts_with(text, ">") { (Above, 1) }
+            else { (EqualTo, 1) }
+        operand = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(text), width))
+        match Semver.parse(operand) {
+            Ok(version) => Ok({ comparison, bound: { version, text: operand, parts: 3 } })
+            Err(_) => Err(InvalidRange)
+        }
+    }
+}
+
+parse_intersection : Str -> Try(Rule, [InvalidRange])
+parse_intersection = |text| {
+    pieces = Str.split_on(text, " ")
+    if List.len(pieces) > 8 {
+        Err(InvalidRange)
+    } else {
+        result = List.fold(pieces, Ok([]), |acc, piece| match (acc, parse_comparator(piece)) {
+            (Ok(comparators), Ok(comparator)) => Ok(List.append(comparators, comparator))
+            _ => Err(InvalidRange)
+        })
+        match result {
+            Ok(comparators) => Ok(Intersection(comparators))
+            Err(_) => Err(InvalidRange)
+        }
+    }
+}
+
 parse_range : Str -> Try(Rule, [InvalidRange])
 parse_range = |text| {
     if List.len(Str.to_utf8(text)) > 1027 {
         Err(InvalidRange)
+    } else if starts_comparator(text) {
+        parse_intersection(text)
     } else {
         ranges = Str.split_on(text, " - ")
         match List.len(ranges) {
@@ -156,6 +199,14 @@ is_at_most = |text, version, upper| {
     }
 }
 
+matches_comparator : Comparator, Str -> Bool
+matches_comparator = |item, text| match Semver.compare(text, item.bound.text) {
+    Ok(Older) => item.comparison == Below or item.comparison == AtOrBelow
+    Ok(Same) => item.comparison == EqualTo or item.comparison == AtOrBelow or item.comparison == AtOrAbove
+    Ok(Newer) => item.comparison == Above or item.comparison == AtOrAbove
+    Err(_) => Bool.False
+}
+
 matches_rule : Rule, Str, Version -> Bool
 matches_rule = |rule, text, version| {
     stable = List.is_empty(version.prerelease)
@@ -167,6 +218,9 @@ matches_rule = |rule, text, version| {
         Between(lower, upper) =>
             (stable or permits_prerelease(lower, version) or permits_prerelease(upper, version))
                 and is_at_least(text, lower) and is_at_most(text, version, upper)
+        Intersection(comparators) =>
+            (stable or List.any(comparators, |item| permits_prerelease(item.bound, version)))
+                and !List.any(comparators, |item| !matches_comparator(item, text))
     }
 }
 
