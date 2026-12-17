@@ -344,7 +344,7 @@ rows_text = |m| {
             " "
         }
     })
-    drawn = List.fold(m.cars, cells, |acc, c| List.set(acc, c.y * size + c.x, List.get(arrows, c.dir) ?? "?"))
+    drawn = List.fold(m.cars, cells, |acc, c| (List.set(acc, c.y * size + c.x, List.get(arrows, c.dir) ?? "?") ?? acc))
     List.map(range(0, size), |y| Str.join_with(List.sublist(drawn, { start: y * size, len: size }), ""))
 }
 
