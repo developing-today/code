@@ -78,6 +78,28 @@ Graph := {}.{
         }
     }
 
+    ## Decode at most 16 host-supplied pages from one saved cursor.
+    ## If a page refuses or resets, no prefix deltas or cursor are returned.
+    ## Like decode_page, this neither authenticates nor fetches the pages.
+    decode_pages : GraphQuery(row), U64, List(GraphPage) -> Try(PageResult(row),
+        [TooManyPages, CursorMismatch, InvertedPage, StalledPage, TooManyFrames, InvalidRow])
+    decode_pages = |descriptor, saved, pages| {
+        if List.len(pages) > 16 {
+            Err(TooManyPages)
+        } else {
+            List.fold(pages, Ok(PageDeltas({ next: saved, deltas: [] })), |state, page| match state {
+                Err(reason) => Err(reason)
+                Ok(PageResetRequired) => Ok(PageResetRequired)
+                Ok(PageDeltas(prefix)) => match decode_page(descriptor, prefix.next, page) {
+                    Err(reason) => Err(reason)
+                    Ok(PageResetRequired) => Ok(PageResetRequired)
+                    Ok(PageDeltas(decoded)) =>
+                        Ok(PageDeltas({ next: decoded.next, deltas: List.concat(prefix.deltas, decoded.deltas) }))
+                }
+            })
+        }
+    }
+
     ## Pure proposals for id graph. The host checks IDs, object existence,
     ## field bounds and the caller's authority before applying any proposal.
     Operation := [
