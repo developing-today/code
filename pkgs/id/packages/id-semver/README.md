@@ -49,6 +49,17 @@ preserving build metadata and repeated inputs. A version matching multiple
 branches appears once per input. A malformed range or candidate produces an
 error rather than a partial list.
 
+Use `VersionRange.partition_any` to obtain both `matching` and `excluded`
+in input order, retaining duplicates and original build metadata in each list.
+A rejected prerelease belongs in `excluded`; malformed input refuses both
+lists. Each alternative still applies its own prerelease eligibility, and
+an empty candidate list still validates the entire range.
+
+Use `VersionRange.lowest_any` to test the oldest compatible candidate in an
+existing list. Like `highest_any`, it retains the first input at equal
+precedence and rejects invalid input even after finding a match. It does not
+synthesize versions that are absent from the list.
+
 ```sh
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```

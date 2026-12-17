@@ -87,7 +87,11 @@ def catalog(root, include_all=False):
             source = module_path.read_text(encoding="utf-8")
             # Layout, Qr and Pdf also define other types with their own methods.
             # Index only the named module, excluding fields and private helpers.
-            block = re.search(rf"^{module} := {{}}\.{{\n(.*?)^}}", source, re.M | re.S)
+            declaration = (
+                rf"^{re.escape(module)}(?:\([^()\n]*\))? := "
+                r"\{[^\n]*\}\.\{\n(.*?)^\}"
+            )
+            block = re.search(declaration, source, re.M | re.S)
             members = []
             if block:
                 annotations = re.findall(
@@ -205,7 +209,7 @@ def show(root, args):
         members = matching_members(row, terms)
         if members is None:
             continue
-        matches.append(row)
+        matches.append(dict(row, signatures=members) if args.json and args.matched_signatures else row)
         if not args.json:
             scope = "" if row["bundled"] else " (source only)"
             label = f"import {row['alias']}.{row['module']}" if members else row["path"]
@@ -213,7 +217,7 @@ def show(root, args):
             for member in members:
                 print(f"    {member}")
     if args.json:
-        # Keep complete module metadata for editors, even on a member lookup.
+        # Keep the full module for editors unless they opt into matched signatures.
         print(json.dumps(matches, indent=2))
     if matches:
         return 0

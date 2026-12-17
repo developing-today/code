@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::durable_write::{WriteStage, write_durable, write_durable_with_parent_sync};
 use std::io;
@@ -36,5 +31,8 @@ fn write_durable_with_parent_sync_reports_after_rename_stage() {
     .expect_err("expected parent sync error");
 
     assert_eq!(err.stage(), WriteStage::AfterRename);
-    assert_eq!(std::fs::read(&target).expect("file already renamed"), b"payload");
+    assert_eq!(
+        std::fs::read(&target).expect("file already renamed"),
+        b"payload"
+    );
 }

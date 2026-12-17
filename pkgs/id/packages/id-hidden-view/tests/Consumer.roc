@@ -31,3 +31,49 @@ expect HiddenView.by_visibility(3, team_mask, hands) == HiddenView.concealed(han
 expect HiddenView.by_visibility(0, [Bool.True, Bool.True], hands) == HiddenView.concealed(hands)
 expect HiddenView.by_visibility(0, [Bool.True, Bool.True, Bool.True, Bool.True], hands) == HiddenView.concealed(hands)
 expect HiddenView.by_visibility(1, [Bool.False, Bool.False, Bool.False], hands) == HiddenView.concealed(hands)
+
+expect HiddenView.by_card_visibility(1, [[Bool.True, Bool.False], [], [Bool.False, Bool.True]],
+    [["A", "private-1"], [], ["private-2", "K"]]) ==
+    [[FaceUp("A"), FaceDown], [], [FaceDown, FaceUp("K")]]
+
+expect {
+    flags = [[Bool.True, Bool.False], [Bool.False]]
+    HiddenView.by_card_visibility(0, flags, [["A", "x"], ["y"]]) ==
+    HiddenView.by_card_visibility(0, flags, [["A", "changed"], ["also changed"]])
+}
+
+expect {
+    card_hands = [["A"], [], ["K", "Q"]]
+    closed = [[FaceDown], [], [FaceDown, FaceDown]]
+    HiddenView.by_card_visibility(0, [[Bool.True], [], [Bool.True]], card_hands) == closed
+    and HiddenView.by_card_visibility(4, [[Bool.True], [], [Bool.True, Bool.True]], card_hands) == closed
+    and HiddenView.by_card_visibility(0, [[Bool.True], [Bool.True], [Bool.True, Bool.True]], card_hands) == closed
+    and HiddenView.by_card_visibility(0, [[Bool.True], []], card_hands) == closed
+}
+
+bit : U64, U64 -> Bool
+bit = |mask, divisor| (mask / divisor) % 2 == 1
+
+expect {
+    List.all(List.map_with_index(List.repeat(0.U8, 16), |_, i| i), |mask| {
+        a = bit(mask, 1)
+        b = bit(mask, 2)
+        c = bit(mask, 4)
+        d = bit(mask, 8)
+        flags = [[a, b], [], [c, d]]
+        original = [[11.U64, 12], [], [21, 22]]
+        alternative = [
+            [if a { 11.U64 } else { 91 }, if b { 12.U64 } else { 92 }],
+            [],
+            [if c { 21.U64 } else { 81 }, if d { 22.U64 } else { 82 }],
+        ]
+        expected = [
+            [if a { FaceUp(11.U64) } else { FaceDown }, if b { FaceUp(12.U64) } else { FaceDown }],
+            [],
+            [if c { FaceUp(21.U64) } else { FaceDown }, if d { FaceUp(22.U64) } else { FaceDown }],
+        ]
+        List.all([0.U64, 1, 2], |viewer|
+            HiddenView.by_card_visibility(viewer, flags, original) == expected and
+            HiddenView.by_card_visibility(viewer, flags, alternative) == expected)
+    })
+}

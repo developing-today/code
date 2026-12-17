@@ -364,9 +364,7 @@ describe("createShellWorker", () => {
       return html("<p>from network</p>");
     });
     const pages = await caches.open(pagesCacheName(MANIFEST));
-    const put = vi.spyOn(pages, "put").mockRejectedValueOnce(
-      new DOMException("storage full", "QuotaExceededError"),
-    );
+    const put = vi.spyOn(pages, "put").mockRejectedValueOnce(new DOMException("storage full", "QuotaExceededError"));
 
     const live = await worker.respond(navigate("/files"));
     expect(put).toHaveBeenCalledOnce();

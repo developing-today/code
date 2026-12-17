@@ -445,11 +445,7 @@ fn platform_default(
 
 // Only name-from-content controls borrow wording from transparent phrasing
 // wrappers. Never use raw regions or other controls as naming fragments.
-fn collect_name_text<'a>(
-    nodes: &'a [NativeNode],
-    include_phrasing: bool,
-    out: &mut Vec<&'a str>,
-) {
+fn collect_name_text<'a>(nodes: &'a [NativeNode], include_phrasing: bool, out: &mut Vec<&'a str>) {
     for node in nodes {
         match node {
             NativeNode::Text(text) => out.push(text),
@@ -475,6 +471,11 @@ fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) ->
             }
             if let Some(title) = source.attr("title") {
                 return title.to_string();
+            }
+            if el.kind == "image" {
+                // The authored alternative names the image. Empty alt
+                // remains empty; an image URL is not a spoken fallback.
+                return source.attr("alt").unwrap_or_default().to_owned();
             }
             let mut texts: Vec<&str> = Vec::new();
             let name_from_content = matches!(el.kind.as_str(), "button" | "link");

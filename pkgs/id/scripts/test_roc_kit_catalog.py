@@ -43,6 +43,39 @@ class Catalog(unittest.TestCase):
         self.assertIn(expected, output)
         self.assertNotIn("decode_page = ", output)
 
+    def test_json_can_opt_into_narrow_signatures_without_changing_default(self):
+        complete = json.loads(self.search("--json", "History.undo").stdout)
+        filtered = json.loads(self.search("--json", "--matched-signatures", "History.undo").stdout)
+        self.assertEqual(len(complete), 1)
+        self.assertEqual(len(filtered), 1)
+        self.assertTrue(any(sig.startswith("redo : ") for sig in complete[0]["signatures"]))
+        self.assertEqual(filtered[0], dict(complete[0], signatures=[
+            sig for sig in complete[0]["signatures"] if sig.startswith("undo : ")
+        ]))
+        self.assertEqual(len(filtered[0]["signatures"]), 1)
+        module = self.search("--json", "--matched-signatures", "runtime.History").stdout
+        self.assertEqual(json.loads(module), json.loads(self.search("--json", "runtime.History").stdout))
+        terms = ("Graph.decode_page", "CursorMismatch")
+        graph = json.loads(self.search("--all", "--json", "--matched-signatures", *terms).stdout)
+        full_graph = json.loads(self.search("--all", "--json", *terms).stdout)
+        text_members = [line.strip() for line in self.search("--all", *terms).stdout.splitlines()
+                        if line.startswith("    ")]
+        self.assertEqual(len(graph), 1)
+        # Prefix matching intentionally finds decode_page and its relatives.
+        self.assertEqual(graph[0]["signatures"], text_members)
+        self.assertLess(len(text_members), len(full_graph[0]["signatures"]))
+        self.assertTrue(any(line.startswith("decode_page :") and "CursorMismatch" in line
+                            for line in text_members))
+
+    def test_generic_and_nongeneric_record_backed_modules_are_searchable(self):
+        for module, method in (("SparseSet", "ordered_page"), ("Fixed", "round_int_even")):
+            with self.subTest(module=module, method=method):
+                rows = json.loads(self.search("--all", "--json", "--matched-signatures",
+                                              f"id-sim-sdk.{module}.{method}").stdout)
+                self.assertEqual([(row["package"], row["module"]) for row in rows],
+                                 [("id-sim-sdk", module)])
+                self.assertTrue(any(sig.startswith(f"{method} : ") for sig in rows[0]["signatures"]))
+
     def test_repository_scope(self):
         # Oracle: a legacy module is discoverable only by explicit opt-in.
         self.search("Qr.to_svg", status=1)

@@ -137,3 +137,90 @@ expect Rng.legacy_deal_prefix(0, ["still here"], 0) == Ok({ state: 0, cards: [],
 
 expect Rng.legacy_deal_prefix(0, [1.U8], 2) == Err(TooManyDraws) and
     Rng.legacy_deal_prefix(0, List.repeat(0.U8, 257), 0) == Err(TooManyCards)
+
+expect {
+    first = Rng.draw_index(0, 3) ?? crash "valid first bound"
+    second = Rng.draw_index(first.state, 17) ?? crash "valid second bound"
+    third = Rng.draw_index(second.state, 1) ?? crash "valid last bound"
+    Rng.draw_indices(0, [3, 17, 1]) == Ok({
+        state: third.state, indices: [first.index, second.index, third.index],
+    })
+}
+
+expect Rng.draw_indices(0, []) == Ok({ state: 0, indices: [] })
+
+expect Rng.draw_indices(0, List.repeat(1, 64)) == Ok({
+    state: replay(0, 64).state, indices: List.repeat(0, 64),
+})
+
+expect Rng.draw_indices(7, [4, 19, 0, 21]) == Err(EmptyRangeAt(2))
+
+expect Rng.draw_indices(7, List.repeat(0, 65)) == Err(TooManyDraws)
+
+expect Rng.draw_balanced_index(1, 0) == Err(EmptyRange)
+expect Rng.draw_balanced_index(1, 1) == Ok({ state: 1082269761, index: 0 })
+expect Rng.draw_balanced_index(1, 18446744073709551615) == Ok({ state: 1082269761, index: 1082269760 })
+expect Rng.draw_balanced_index(0, 6) == Ok({ state: 8748534153485358512, index: 1 })
+
+# The first eleven states are above the admissible bound; the twelfth is
+# returned, so a resumed caller continues from the accepted state.
+expect Rng.draw_balanced_index(9223372036854775808, 9223372036854775809) ==
+    Ok({ state: 4475972310441394344, index: 4475972310441394343 })
+
+expect Rng.draw_balanced_index(14627148655744258612, 9223372036854775809) ==
+    Ok({ state: 5319744963004221134, index: 5319744963004221133 })
+
+expect {
+    start = 9223372036854775808.U64
+    wide = 9223372036854775809.U64
+    match Rng.draw_balanced_index(4475972310441394344, 6) {
+        Err(_) => Bool.False
+        Ok(second) => match Rng.draw_balanced_indices(start, [wide, 6, 1]) {
+            Err(_) => Bool.False
+            Ok(batch) => batch.indices == [4475972310441394343, second.index, 0] and
+                batch.state == Rng.step(second.state)
+        }
+    }
+}
+
+expect Rng.draw_balanced_indices(0, []) == Ok({ state: 0, indices: [] })
+expect Rng.draw_balanced_indices(1, [7, 0, 6]) == Err(EmptyRangeAt(1))
+expect Rng.draw_balanced_indices(1, List.repeat(0, 65)) == Err(TooManyDraws)
+
+expect {
+    initial = 9223372036854775808.U64
+    wide_bound = 9223372036854775809.U64
+    first_part = [wide_bound]
+    rest = List.repeat(3.U64, 63)
+    match (Rng.draw_balanced_indices(initial, first_part), Rng.draw_balanced_indices(initial, List.concat(first_part, rest))) {
+        (Ok(prefix), Ok(whole)) => match Rng.draw_balanced_indices(prefix.state, rest) {
+            Ok(suffix) => prefix.state == 4475972310441394344 and
+                whole.state == suffix.state and whole.indices == List.concat(prefix.indices, suffix.indices) and
+                List.len(whole.indices) == 64
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect Rng.draw_balanced_indices(1, List.append(List.repeat(1.U64, 63), 0)) == Err(EmptyRangeAt(63))
+
+expect Rng.balanced_deal_prefix(1, ["a", "b", "c"], 1) ==
+    Ok({ state: 1082269761, cards: ["c"], remaining: ["a", "b"] })
+
+expect {
+    symbols = ["a", "b", "c", "d", "e"]
+    match (Rng.balanced_deal_prefix(42, symbols, 2), Rng.balanced_deal_prefix(42, symbols, 5)) {
+        (Ok(prefix), Ok(whole)) => match Rng.balanced_deal_prefix(prefix.state, prefix.remaining, 3) {
+            Ok(suffix) => whole.cards == List.concat(prefix.cards, suffix.cards) and
+                suffix.state == whole.state and List.is_empty(suffix.remaining) and
+                List.all(symbols, |letter| List.len(List.keep_if(whole.cards, |x| x == letter)) == 1)
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect Rng.balanced_deal_prefix(0, ["kept"], 0) == Ok({ state: 0, cards: [], remaining: ["kept"] })
+expect Rng.balanced_deal_prefix(0, ["a"], 2) == Err(TooManyDraws)
+expect Rng.balanced_deal_prefix(1, List.repeat(0.U8, 257), 0) == Err(TooManyCards)

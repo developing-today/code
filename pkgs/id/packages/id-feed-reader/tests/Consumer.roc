@@ -87,3 +87,77 @@ expect {
     result = App.parse_feed("<feed><title>Empty</title><entry xml:lang='en'/><entry /></feed>")
     result == { title: "Empty", entries: [] }
 }
+
+expect {
+    result = App.parse_feed("<!-- migrated from <feed> --><rss><channel><title>Daily<!-- editorial --> Notes</title><!-- <item><title>Draft</title></item> --><item><title>Released</title><guid>one</guid></item></channel></rss>")
+    result == { title: "Daily Notes", entries: [{ title: "Released", link: "", id: "one", summary: "" }] }
+}
+
+expect {
+    result = App.parse_feed("<feed><title>Updates</title><entry><title>Live</title><summary><![CDATA[Keep <!-- this literal text -->]]></summary></entry><!-- <entry><title>Unfinished</title></entry>")
+    result == { title: "Updates", entries: [{ title: "Live", link: "", id: "", summary: "<![CDATA[Keep <!-- this literal text -->]]>" }] }
+}
+
+expect {
+    result = App.parse_feed("<feed><title type='text'>Éditions</title><entry><title type='text' xml:lang='fr'>Actualité</title><id>release</id><summary type='text'>Résumé du jour</summary></entry></feed>")
+    result == { title: "Éditions", entries: [{ title: "Actualité", link: "", id: "release", summary: "Résumé du jour" }] }
+}
+
+expect {
+    result = App.parse_feed("<rss><channel><title xml:lang='en'>Daily news</title><item><title xml:lang='en'>Morning edition</title><guid>one</guid><description xml:lang='en'>Contents</description></item></channel></rss>")
+    result == { title: "Daily news", entries: [{ title: "Morning edition", link: "", id: "one", summary: "Contents" }] }
+}
+
+expect App.parse_feed("<rssArchive><item><title>Not a feed</title></item></rssArchive>") == { title: "", entries: [] }
+
+expect App.parse_feed("<html><feed><entry><title>Nested example</title></entry></feed></html>") == { title: "", entries: [] }
+
+expect {
+    xml = "﻿  <?xml version='1.0' encoding='UTF-8'?>\n<!-- source note --><rss version='2.0'><channel><title>Real feed</title><item><title>First</title></item></channel></rss>"
+    result = App.parse_feed(xml)
+    result == { title: "Real feed", entries: [{ title: "First", link: "", id: "", summary: "" }] }
+}
+
+expect {
+    xml = "<rss><channel><title>News</title><item><title>First</title><description><![CDATA[A </item> B </description> C]]></description><guid>first</guid></item><item><title>Next</title><guid>next</guid></item></channel></rss>"
+    result = App.parse_feed(xml)
+    result == {
+        title: "News",
+        entries: [
+            { title: "First", link: "", id: "first", summary: "<![CDATA[A </item> B </description> C]]>" },
+            { title: "Next", link: "", id: "next", summary: "" },
+        ],
+    }
+}
+
+expect {
+    xml = "<feed><title>Updates</title><subtitle><![CDATA[<entry><id>ghost</id></entry>]]></subtitle><entry><title>Real</title><id>real</id><summary><![CDATA[<link href='/not-a-link'/>]]></summary><link href='/article'/></entry></feed>"
+    result = App.parse_feed(xml)
+    result == {
+        title: "Updates",
+        entries: [{ title: "Real", link: "/article", id: "real", summary: "<![CDATA[<link href='/not-a-link'/>]]>" }],
+    }
+}
+
+expect {
+    xml = "<feed><title>Real feed</title><entry><id>first</id><summary><![CDATA[Not </feed> yet]]></summary></entry></feed><feed><entry><id>trailing</id></entry></feed>"
+    result = App.parse_feed(xml)
+    result.title == "Real feed" and List.map(result.entries, |entry| entry.id) == ["first"]
+}
+
+expect {
+    xml = "<rss><channel></channel></rss><title>Trailer</title><item><guid>trailing</guid></item>"
+    App.parse_feed(xml) == { title: "", entries: [] }
+}
+
+expect {
+    xml = "<?xml version='1.0'?><?feed-hint <rss><title>Ghost</title> ?><feed><title>Real</title><?index <entry><id>phantom</id></entry> ?><entry><id>visible</id><summary><![CDATA[Keep <?literal data?>]]></summary></entry></feed>"
+    feed = App.parse_feed(xml)
+    feed == { title: "Real", entries: [{ title: "", link: "", id: "visible", summary: "<![CDATA[Keep <?literal data?>]]>" }] }
+}
+
+expect {
+    xml = "<rss><channel><title>News</title><item><guid>real</guid><description>A<?index </description><guid>fake</guid> ?>B</description></item><?incomplete <item><guid>ghost</guid></item>"
+    feed = App.parse_feed(xml)
+    feed == { title: "News", entries: [{ title: "", link: "", id: "real", summary: "AB" }] }
+}

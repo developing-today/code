@@ -244,25 +244,20 @@ describe("form presenter", () => {
     const first = mounted();
     expect(first.presenter.present(signupForm({ revision: 4 }))).toBe(true);
     first.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada Lovelace";
-    first.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.dispatchEvent(
-      new Event("input", { bubbles: true }),
-    );
-    expect([...Array(localStorage.length)].map((_, index) => localStorage.key(index)))
-      .toHaveLength(1);
+    first.root
+      .querySelector<HTMLInputElement>('[data-world-form-field="name"]')!
+      .dispatchEvent(new Event("input", { bubbles: true }));
+    expect([...Array(localStorage.length)].map((_, index) => localStorage.key(index))).toHaveLength(1);
     const key = localStorage.key(0)!;
-    expect(new TextEncoder().encode(localStorage.getItem(key) ?? "").length).toBeLessThanOrEqual(
-      MAX_FORM_DRAFT_BYTES,
-    );
+    expect(new TextEncoder().encode(localStorage.getItem(key) ?? "").length).toBeLessThanOrEqual(MAX_FORM_DRAFT_BYTES);
 
     const reloaded = mounted(false);
     expect(reloaded.presenter.present(signupForm({ revision: 4, presentation_token: NEXT_TOKEN }))).toBe(true);
-    expect(reloaded.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe(
-      "Ada Lovelace",
-    );
+    expect(reloaded.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe("Ada Lovelace");
     reloaded.root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.value = "true";
-    reloaded.root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.dispatchEvent(
-      new Event("change", { bubbles: true }),
-    );
+    reloaded.root
+      .querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!
+      .dispatchEvent(new Event("change", { bubbles: true }));
     reloaded.root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
     expect(reloaded.sent[0]?.values).toEqual({ name: "Ada Lovelace", plan: null, terms: true });
   });
@@ -273,13 +268,13 @@ describe("form presenter", () => {
     const first = mounted();
     first.presenter.present(signupForm({ revision: 4 }));
     first.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada";
-    first.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.dispatchEvent(
-      new Event("input", { bubbles: true }),
-    );
+    first.root
+      .querySelector<HTMLInputElement>('[data-world-form-field="name"]')!
+      .dispatchEvent(new Event("input", { bubbles: true }));
     first.root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.value = "true";
-    first.root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.dispatchEvent(
-      new Event("change", { bubbles: true }),
-    );
+    first.root
+      .querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!
+      .dispatchEvent(new Event("change", { bubbles: true }));
     first.root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
     const original = first.sent[0] as unknown as Record<string, unknown>;
 
@@ -322,9 +317,7 @@ describe("form presenter", () => {
     const reloaded = mounted(false);
     expect(reloaded.presenter.present(signupForm({ revision: 2 }))).toBe(false);
     expect(reloaded.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')).toBeNull();
-    expect(reloaded.root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain(
-      "revision 1",
-    );
+    expect(reloaded.root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain("revision 1");
     reloaded.root.querySelector<HTMLButtonElement>("[data-world-form-restart]")!.click();
     expect(reloaded.presenter.active).toMatchObject({ revision: 2 });
     expect(reloaded.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe("");

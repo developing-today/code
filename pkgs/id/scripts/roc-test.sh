@@ -106,6 +106,8 @@ echo "=== Subnet, CIDR & IPv6 Calculator (#26032) ==="
 roc test apps/subnet-cidr/core/main.roc
 echo "=== LoRa Link-Budget Calculator (#26020) ==="
 roc test apps/lora-link-budget/core/main.roc
+echo "=== Date Difference & Business Days (#26192) ==="
+roc test apps/date-business-days/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
@@ -180,10 +182,31 @@ roc test apps/set-daily/core/main.roc
 echo "=== ohms-led-divider Ohm's law, LED resistor and divider fixtures (#26013) ==="
 roc test apps/ohms-led-divider/core/main.roc
 
+echo "=== dipole-antenna dipole, vertical and folded length fixtures (#26023) ==="
+roc test apps/dipole-antenna/core/main.roc
+
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
 roc test apps/cube-drills/game/main.roc
+echo "=== shogi rules, drops and checkmate (#26282) ==="
+roc test apps/shogi/game/main.roc
+echo "=== falling sand elements, burning and replay (#26090) ==="
+roc test apps/falling-sand-lab/game/main.roc
+echo "=== traffic flow signals, cars and scoring (#26078) ==="
+roc test apps/traffic-flow-sim/game/main.roc
+echo "=== gravity slalom physics, gates and replay (#26102) ==="
+roc test apps/gravity-slalom/game/main.roc
+echo "=== tunnel digger digging, pumping, apples and bot wins (#26054) ==="
+roc test apps/tunnel-digger/game/main.roc
+echo "=== vector tank movement, shells, enemies and bot wins (#26066) ==="
+roc test apps/vector-tank/game/main.roc
+echo "=== pinball physics, ramp, lanes, multiball and replay (#26006) ==="
+roc test apps/pinball-table/game/main.roc
+echo "=== metronome tap tempo, beat times and accents (#26174) ==="
+roc test apps/metronome-tap-tempo/core/main.roc
+echo "=== room BTU heating load and equipment size (#26128) ==="
+roc test apps/btu-sizing/core/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="

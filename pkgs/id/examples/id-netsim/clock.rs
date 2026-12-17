@@ -12,7 +12,11 @@ const MAX_OFFSET_CHANGES: usize = 256;
 pub enum ClockError {
     TooManyPeers,
     TooManyChanges,
-    OutOfRange { peer: u16, global_tick: u64, offset: i64 },
+    OutOfRange {
+        peer: u16,
+        global_tick: u64,
+        offset: i64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,30 +66,41 @@ impl PeerClocks {
     /// Return the local reading, rejecting an unrepresentable time rather
     /// than wrapping or silently clamping it.
     pub fn local_tick(&self, peer: u16, global_tick: u64) -> Result<u64, ClockError> {
-        let offset = self.changes.range((peer, 0)..=(peer, global_tick))
+        let offset = self
+            .changes
+            .range((peer, 0)..=(peer, global_tick))
             .next_back()
-            .map_or_else(|| self.offsets.get(&peer).copied().unwrap_or(0), |(_, &offset)| offset);
-        global_tick.checked_add_signed(offset).ok_or(ClockError::OutOfRange {
-            peer,
-            global_tick,
-            offset,
-        })
+            .map_or_else(
+                || self.offsets.get(&peer).copied().unwrap_or(0),
+                |(_, &offset)| offset,
+            );
+        global_tick
+            .checked_add_signed(offset)
+            .ok_or(ClockError::OutOfRange {
+                peer,
+                global_tick,
+                offset,
+            })
     }
 
     /// Annotate in existing trace order using the receiving peer's clock.
     /// Dropped events retain their outcome; no partial view escapes on error.
     pub fn project(&self, trace: &[Observation]) -> Result<Vec<ReceiverReading>, ClockError> {
-        trace.iter().copied().map(|event| {
-            let local_tick = self.local_tick(event.direction.to, event.arrival)?;
-            Ok(ReceiverReading { event, local_tick })
-        }).collect()
+        trace
+            .iter()
+            .copied()
+            .map(|event| {
+                let local_tick = self.local_tick(event.direction.to, event.arrival)?;
+                Ok(ReceiverReading { event, local_tick })
+            })
+            .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{Direction, Outcome, Plan};
     use super::*;
-    use crate::{Direction, Outcome, Plan};
 
     #[test]
     fn receiver_offsets_annotate_without_reordering_delivery() {
@@ -100,10 +115,19 @@ mod tests {
         clocks.set_offset(2, 7).unwrap();
         clocks.set_offset(1, -4).unwrap();
         let readings = clocks.project(&trace).unwrap();
-        assert_eq!(readings, vec![
-            ReceiverReading { event: trace[0], local_tick: 16 },
-            ReceiverReading { event: trace[1], local_tick: 6 },
-        ]);
+        assert_eq!(
+            readings,
+            vec![
+                ReceiverReading {
+                    event: trace[0],
+                    local_tick: 16
+                },
+                ReceiverReading {
+                    event: trace[1],
+                    local_tick: 6
+                },
+            ]
+        );
         assert_eq!(readings[0].event.outcome, Outcome::Partitioned);
         assert_eq!(readings[1].event.outcome, Outcome::Delivered);
     }
@@ -118,7 +142,11 @@ mod tests {
         assert_eq!(clocks.local_tick(9, u64::MAX), Ok(u64::MAX));
         assert_eq!(
             clocks.local_tick(1, 0),
-            Err(ClockError::OutOfRange { peer: 1, global_tick: 0, offset: i64::MIN }),
+            Err(ClockError::OutOfRange {
+                peer: 1,
+                global_tick: 0,
+                offset: i64::MIN
+            }),
         );
         let mut plan = Plan::new(0, 0, 0).unwrap();
         let a_to_b = Direction { from: 1, to: 2 };
@@ -126,7 +154,11 @@ mod tests {
         plan.send(u64::MAX, a_to_b, 12).unwrap();
         assert_eq!(
             clocks.project(&plan.trace()),
-            Err(ClockError::OutOfRange { peer: 2, global_tick: u64::MAX, offset: 1 }),
+            Err(ClockError::OutOfRange {
+                peer: 2,
+                global_tick: u64::MAX,
+                offset: 1
+            }),
         );
     }
 
@@ -146,8 +178,16 @@ mod tests {
         clocks.schedule_offset(2, 10, -4).unwrap();
         let result = clocks.project(&trace).unwrap();
         assert_eq!(
-            result.iter().map(|read| (read.event, read.local_tick)).collect::<Vec<_>>(),
-            vec![(trace[0], 12), (trace[1], 6), (trace[2], 10), (trace[3], 11)],
+            result
+                .iter()
+                .map(|read| (read.event, read.local_tick))
+                .collect::<Vec<_>>(),
+            vec![
+                (trace[0], 12),
+                (trace[1], 6),
+                (trace[2], 10),
+                (trace[3], 11)
+            ],
         );
         assert_eq!(result[1].event.outcome, Outcome::Partitioned);
     }
@@ -158,12 +198,20 @@ mod tests {
         for tick in 0..MAX_OFFSET_CHANGES as u64 {
             clocks.schedule_offset(1, tick, 1).unwrap();
         }
-        assert_eq!(clocks.schedule_offset(2, 5, 1), Err(ClockError::TooManyChanges));
+        assert_eq!(
+            clocks.schedule_offset(2, 5, 1),
+            Err(ClockError::TooManyChanges)
+        );
         assert_eq!(clocks.local_tick(2, 5), Ok(5));
         clocks.schedule_offset(1, 5, i64::MIN).unwrap();
-        assert_eq!(clocks.local_tick(1, 5), Err(ClockError::OutOfRange {
-            peer: 1, global_tick: 5, offset: i64::MIN,
-        }));
+        assert_eq!(
+            clocks.local_tick(1, 5),
+            Err(ClockError::OutOfRange {
+                peer: 1,
+                global_tick: 5,
+                offset: i64::MIN,
+            })
+        );
         assert_eq!(clocks.local_tick(1, 6), Ok(7));
     }
 

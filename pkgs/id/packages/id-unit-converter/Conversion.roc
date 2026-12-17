@@ -3,6 +3,12 @@
 ## reduced rational in whole destination units with positive denominator.
 Conversion := {}.{
     Unit := [Millimeter, Centimeter, Meter, Kilometer, Inch, Foot, Mile, Milligram, Gram, Kilogram, Ounce, Pound].{}
+    SpeedUnit := [MetersPerSecond, KilometersPerHour, MilesPerHour, FeetPerSecond, Knot].{}
+    AreaUnit := [SquareCentimeter, SquareMeter, SquareInch, SquareFoot, InternationalAcre, Hectare].{}
+    VolumeUnit := [Milliliter, Liter, UsLiquidGallon, UsCustomaryCup, UsFluidOunce].{}
+    DurationUnit := [Microsecond, Millisecond, Second, Minute, Hour, Day, Week].{}
+    EnergyUnit := [Joule, Kilojoule, Megajoule, WattHour, KilowattHour].{}
+    PressureUnit := [Pascal, Hectopascal, Kilopascal, Bar, StandardAtmosphere].{}
     TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
     TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
     Rational := { numerator : I64, denominator : I64 }.{}
@@ -35,6 +41,72 @@ Conversion := {}.{
         }
     }
 
+    ## Exact whole-unit speed, from a signed count of source thousandths.
+    ## Bounds prevent overflow before the ratio is reduced.
+    convert_speed : I64, SpeedUnit, SpeedUnit -> Try(Rational, Failure)
+    convert_speed = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * speed_factor(source), 1000 * speed_factor(destination)))
+        }
+    }
+
+    ## Exact whole-unit area, from a signed count of source thousandths.
+    ## The acre and foot use international, not US survey, definitions.
+    convert_area : I64, AreaUnit, AreaUnit -> Try(Rational, Failure)
+    convert_area = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * area_factor(source), 1000 * area_factor(destination)))
+        }
+    }
+
+    ## Exact whole-unit volume, from a signed count of source thousandths.
+    ## US liquid measures are customary, not imperial or labelling units.
+    convert_volume : I64, VolumeUnit, VolumeUnit -> Try(Rational, Failure)
+    convert_volume = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * volume_factor(source), 1000 * volume_factor(destination)))
+        }
+    }
+
+    ## Fixed elapsed durations, not civil time. A day is 24 hours and a
+    ## week is seven days. One million input thousandths still fits I64.
+    convert_duration : I64, DurationUnit, DurationUnit -> Try(Rational, Failure)
+    convert_duration = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * duration_factor(source), 1000 * duration_factor(destination)))
+        }
+    }
+
+    ## Signed thousandths of source energy to exact whole destination energy.
+    ## Ratios use joules, so 1 Wh = 3,600 J and the cap keeps all products in I64.
+    convert_energy : I64, EnergyUnit, EnergyUnit -> Try(Rational, Failure)
+    convert_energy = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * energy_factor(source), 1000 * energy_factor(destination)))
+        }
+    }
+
+    ## Exact conversion of signed pressure readings or differences. This
+    ## applies no reference offset and does not infer gauge versus absolute.
+    convert_pressure : I64, PressureUnit, PressureUnit -> Try(Rational, Failure)
+    convert_pressure = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * pressure_factor(source), 1000 * pressure_factor(destination)))
+        }
+    }
+
     ## Convert signed thousandths of a source degree; output is the exact
     ## number of whole destination degrees as a reduced signed fraction.
     ## Both source signs are bounded to 1,000,000,000 thousandths; actual
@@ -54,9 +126,9 @@ Conversion := {}.{
             else {
                 celsius_ninths = kelvin_ninths - 2458350
                 output = match destination {
-                    TemperatureUnit.Kelvin => temperature_ratio(kelvin_ninths, 9000)
-                    TemperatureUnit.Celsius => temperature_ratio(celsius_ninths, 9000)
-                    TemperatureUnit.Fahrenheit => temperature_ratio(celsius_ninths + 160000, 5000)
+                    TemperatureUnit.Kelvin => reduce_ratio(kelvin_ninths, 9000)
+                    TemperatureUnit.Celsius => reduce_ratio(celsius_ninths, 9000)
+                    TemperatureUnit.Fahrenheit => reduce_ratio(celsius_ninths + 160000, 5000)
                 }
                 Ok(output)
             }
@@ -78,9 +150,38 @@ Conversion := {}.{
                 TemperatureUnit.Fahrenheit => 5000
                 TemperatureUnit.Celsius | TemperatureUnit.Kelvin => 9000
             }
-            Ok(temperature_ratio(delta_ninths, denominator))
+            Ok(reduce_ratio(delta_ninths, denominator))
         }
     }
+}
+
+duration_factor : Conversion.DurationUnit -> I64
+duration_factor = |unit| match unit {
+    Conversion.DurationUnit.Microsecond => 1
+    Conversion.DurationUnit.Millisecond => 1000
+    Conversion.DurationUnit.Second => 1000000
+    Conversion.DurationUnit.Minute => 60000000
+    Conversion.DurationUnit.Hour => 3600000000
+    Conversion.DurationUnit.Day => 86400000000
+    Conversion.DurationUnit.Week => 604800000000
+}
+
+energy_factor : Conversion.EnergyUnit -> I64
+energy_factor = |unit| match unit {
+    Conversion.EnergyUnit.Joule => 1
+    Conversion.EnergyUnit.Kilojoule => 1000
+    Conversion.EnergyUnit.Megajoule => 1000000
+    Conversion.EnergyUnit.WattHour => 3600
+    Conversion.EnergyUnit.KilowattHour => 3600000
+}
+
+pressure_factor : Conversion.PressureUnit -> I64
+pressure_factor = |unit| match unit {
+    Conversion.PressureUnit.Pascal => 1
+    Conversion.PressureUnit.Hectopascal => 100
+    Conversion.PressureUnit.Kilopascal => 1000
+    Conversion.PressureUnit.Bar => 100000
+    Conversion.PressureUnit.StandardAtmosphere => 101325
 }
 
 UnitInfo : { is_length : Bool, factor : I64 }
@@ -102,6 +203,41 @@ unit_info = |unit| match unit {
     Conversion.Unit.Kilogram => { is_length: Bool.False, factor: 1000000000000 }
     Conversion.Unit.Ounce => { is_length: Bool.False, factor: 28349523125 }
     Conversion.Unit.Pound => { is_length: Bool.False, factor: 453592370000 }
+}
+
+# Exact nanometers per hour. The maximum magnitude after scaling
+# by the input cap is 3,600,000,000,000,000,000, below I64 maximum.
+speed_factor : Conversion.SpeedUnit -> I64
+speed_factor = |unit| match unit {
+    Conversion.SpeedUnit.MetersPerSecond => 3600000000000
+    Conversion.SpeedUnit.KilometersPerHour => 1000000000000
+    Conversion.SpeedUnit.MilesPerHour => 1609344000000
+    Conversion.SpeedUnit.FeetPerSecond => 1097280000000
+    Conversion.SpeedUnit.Knot => 1852000000000
+}
+
+# Hundredths of a square millimeter, not a squared linear-conversion
+# scale factor. The largest scaled magnitude is 10^18, below I64 maximum.
+area_factor : Conversion.AreaUnit -> I64
+area_factor = |unit| match unit {
+    Conversion.AreaUnit.SquareCentimeter => 10000
+    Conversion.AreaUnit.SquareMeter => 100000000
+    Conversion.AreaUnit.SquareInch => 64516
+    Conversion.AreaUnit.SquareFoot => 144 * 64516
+    Conversion.AreaUnit.InternationalAcre => 43560 * 144 * 64516
+    Conversion.AreaUnit.Hectare => 1000000000000
+}
+
+# Half-picoliters keep every factor integral. The US gallon is exactly
+# 231 cubic international inches; there are 16 customary cups and 128
+# US fluid ounces per gallon. Scaled numerator magnitude stays below 7.572e18.
+volume_factor : Conversion.VolumeUnit -> I64
+volume_factor = |unit| match unit {
+    Conversion.VolumeUnit.Milliliter => 2000000000
+    Conversion.VolumeUnit.Liter => 2000000000000
+    Conversion.VolumeUnit.UsLiquidGallon => 7570823568000
+    Conversion.VolumeUnit.UsCustomaryCup => 7570823568000 / 16
+    Conversion.VolumeUnit.UsFluidOunce => 7570823568000 / 128
 }
 
 gcd : I64, I64 -> I64
@@ -142,10 +278,10 @@ expect match Conversion.convert(0 - 1000001, Conversion.Unit.Pound, Conversion.U
 }
 
 
-# The public guard limits the largest intermediate to less than 10^10,
-# so absolute value and reduction cannot overflow the I64 accumulator.
-temperature_ratio : I64, I64 -> Conversion.Rational
-temperature_ratio = |numerator, denominator| {
+# Callers guarantee a positive denominator and a numerator above I64
+# minimum, so this absolute value is safe.
+reduce_ratio : I64, I64 -> Conversion.Rational
+reduce_ratio = |numerator, denominator| {
     magnitude = if numerator < 0 { 0 - numerator } else { numerator }
     divisor = gcd(magnitude, denominator)
     { numerator: numerator / divisor, denominator: denominator / divisor }

@@ -91,7 +91,8 @@ fn negotiation_rejects_wrong_peer_identity_and_missing_required_cap() {
     let v1 = ProtocolVersion::parse("id/1").unwrap();
     let mut caps = BTreeMap::new();
     caps.insert("sig-verify".to_owned(), CapabilityClass::Required);
-    let policy = NegotiationPolicy::new("node-local", BTreeSet::from([v1.clone()]), v1, caps).unwrap();
+    let policy =
+        NegotiationPolicy::new("node-local", BTreeSet::from([v1.clone()]), v1, caps).unwrap();
 
     let mut session = Negotiation::new(policy.clone(), "expected-peer").unwrap();
     let wrong_peer = PeerOffer {

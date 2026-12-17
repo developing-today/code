@@ -32,8 +32,7 @@ use bevy::a11y::AccessibilityNode;
 use bevy::asset::{Assets, Handle};
 use bevy::prelude::{
     App, Children, Color, Commands, Component, Entity, Plugin, PositionType, Query, Res, Resource,
-    Startup,
-    Text, TextColor, TextSpan, Update, Val, With, World,
+    Startup, Text, TextColor, TextSpan, Update, Val, With, World,
 };
 use bevy::text::{Font, FontSize, LineHeight, TextFont};
 use id::world_presentation::WorldSurface;
@@ -436,7 +435,10 @@ fn rebuild_rows(
         _ => ScreenGrid::from_view(view),
     };
     for (index, row) in grid.rows.into_iter().enumerate() {
-        let label = row.iter().map(|cell| cell.symbol.as_str()).collect::<String>();
+        let label = row
+            .iter()
+            .map(|cell| cell.symbol.as_str())
+            .collect::<String>();
         let label = label.trim_end();
         let (entity, semantics_changed) = match previous.remove(&index) {
             Some((_, old, _, _)) if old.cells == row => continue,
@@ -464,7 +466,9 @@ fn rebuild_rows(
         if semantics_changed {
             let mut semantics = SemanticNode::new(Role::Label);
             semantics.set_value(label.to_owned());
-            commands.entity(entity).insert(AccessibilityNode::from(semantics));
+            commands
+                .entity(entity)
+                .insert(AccessibilityNode::from(semantics));
         }
         commands.entity(entity).with_children(|parent| {
             for (text, fg, _bg, bold) in ScreenGrid::row_runs(&row) {
@@ -481,7 +485,9 @@ fn rebuild_rows(
                 ));
             }
         });
-        commands.entity(entity).insert(ScreenRow { index, cells: row });
+        commands
+            .entity(entity)
+            .insert(ScreenRow { index, cells: row });
     }
     for (entity, _, _, _) in previous.into_values() {
         commands.entity(entity).despawn();
@@ -606,7 +612,9 @@ mod tests {
         assert_ne!(regular, bold);
         assert!(app.world().resource::<Assets<Font>>().get(bold).is_some());
 
-        let mut query = app.world_mut().query::<(&TextSpan, &TextFont, &LineHeight)>();
+        let mut query = app
+            .world_mut()
+            .query::<(&TextSpan, &TextFont, &LineHeight)>();
         let mut spans = query
             .iter(app.world())
             .map(|(span, font, height)| {
@@ -668,7 +676,11 @@ mod tests {
             let mut rows = query
                 .iter(world)
                 .map(|(entity, row, children)| {
-                    (row.index, entity, children.map_or_else(Vec::new, |ids| ids.to_vec()))
+                    (
+                        row.index,
+                        entity,
+                        children.map_or_else(Vec::new, |ids| ids.to_vec()),
+                    )
                 })
                 .collect::<Vec<_>>();
             rows.sort_unstable_by_key(|(index, ..)| *index);
@@ -677,11 +689,14 @@ mod tests {
 
         let mut app = headless_app();
         let mut present = |sequence, data: &str| {
-            present_in_world(app.world_mut(), SessionView {
-                sequence,
-                data: data.to_owned(),
-                surface: None,
-            });
+            present_in_world(
+                app.world_mut(),
+                SessionView {
+                    sequence,
+                    data: data.to_owned(),
+                    surface: None,
+                },
+            );
             app.update();
             rows(app.world_mut())
         };
@@ -696,17 +711,25 @@ mod tests {
         assert_eq!(shortened, vec![first[0].clone()]);
         let returned = present(4, "one\ntwo");
         assert_eq!(returned[0], first[0]);
-        assert_ne!(returned[1].1, changed[1].1, "removed row is not resurrected");
+        assert_ne!(
+            returned[1].1, changed[1].1,
+            "removed row is not resurrected"
+        );
     }
 
     #[test]
     fn accessibility_rows_keep_order_and_exact_text_without_style_duplicates() {
         fn view(sequence: u64, data: &str) -> SessionView {
-            SessionView { sequence, data: data.to_owned(), surface: None }
+            SessionView {
+                sequence,
+                data: data.to_owned(),
+                surface: None,
+            }
         }
 
         fn semantics(world: &mut World) -> Vec<(Entity, String)> {
-            let mut roots = world.query_filtered::<(&AccessibilityNode, &Children), With<ScreenRoot>>();
+            let mut roots =
+                world.query_filtered::<(&AccessibilityNode, &Children), With<ScreenRoot>>();
             let (root, children) = roots.single(world).unwrap();
             assert_eq!(root.role(), Role::Group);
             assert_eq!(root.label(), Some("World view"));
@@ -724,7 +747,13 @@ mod tests {
         present_in_world(app.world_mut(), view(1, "alpha beta  \nsecond"));
         app.update();
         let original = semantics(app.world_mut());
-        assert_eq!(original.iter().map(|row| row.1.as_str()).collect::<Vec<_>>(), ["alpha beta", "second"]);
+        assert_eq!(
+            original
+                .iter()
+                .map(|row| row.1.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha beta", "second"]
+        );
 
         present_in_world(app.world_mut(), view(2, "alpha beta  \nupdated\nthird"));
         app.update();

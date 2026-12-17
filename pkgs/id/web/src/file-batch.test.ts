@@ -8,7 +8,9 @@ const ok = (data: unknown) => ({ ok: true, json: async () => data });
 // Oracle: success must identify the selected source, destination and
 // registered name. A gateway's 2xx HTML or unrelated receipt never counts.
 describe("file operation receipts", () => {
-  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
   it.each([
     null,
@@ -36,7 +38,8 @@ describe("file operation receipts", () => {
   });
 });
 
-const boxes = '<div class="file-item"><input type="checkbox" class="file-select" data-name="a"></div>' +
+const boxes =
+  '<div class="file-item"><input type="checkbox" class="file-select" data-name="a"></div>' +
   '<div class="file-item"><input type="checkbox" class="file-select" data-name="b"></div>';
 
 // Oracle: checked visible names determine one immutable submission. Results

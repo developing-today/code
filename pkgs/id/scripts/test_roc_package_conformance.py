@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from roc_package_conformance import (
-    base_rows, check, generate, main, markdown, record_status, render_checked, verdict,
+    base_rows, check, combine, generate, main, markdown, record_status, render_checked, verdict,
 )
 
 ROOT = Path(".")
@@ -173,6 +173,35 @@ class Conformance(unittest.TestCase):
                 self.assertEqual(main(), status)
                 capture.assert_not_called()
 
+    def test_render_cli_requires_named_passes_before_printing_any_table(self):
+        data, _ = self.record({"id-alpha"})
+        for required, expected, error in [
+            ([], 0, ""),
+            (["id-alpha"], 0, ""),
+            (["id-alpha", "id-gamma"], 2, "recorded not-run"),
+            (["id-beta"], 2, "recorded no-dedicated-fixture"),
+            (["id-unlisted"], 2, "unknown required package"),
+        ]:
+            flags = [flag for name in required for flag in ("--require-passed", name)]
+            with (
+                self.subTest(required=required),
+                patch.object(sys, "argv", ["recorder", "render", "evidence.json", *flags]),
+                patch.object(Path, "read_text", return_value=json.dumps(data)),
+                patch("roc_package_conformance.identity", return_value=SOURCE),
+                patch("roc_package_conformance.base_rows", return_value=iter(ROWS)),
+                patch("roc_package_conformance.generate") as capture,
+                redirect_stdout(StringIO()) as output,
+                redirect_stderr(StringIO()) as errors,
+            ):
+                self.assertEqual(main(), expected)
+                capture.assert_not_called()
+                if expected:
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertIn(error, errors.getvalue())
+                else:
+                    self.assertIn("suite-passed (4)", output.getvalue())
+                    self.assertEqual(errors.getvalue(), "")
+
     def test_check_and_render_refuse_ambiguous_evidence_before_verifying(self):
         invalid = [
             ('{"schema": 1, "schema": 1}', "duplicate conformance record field: schema"),
@@ -237,6 +266,68 @@ class Conformance(unittest.TestCase):
             self.verify(data, rows=updated)
         with self.assertRaisesRegex(ValueError, "inventory differs"):
             self.verify(data, rows=ROWS[:-1])
+
+    def combine_records(self, records):
+        with patch("roc_package_conformance.identity", return_value=SOURCE), \
+             patch("roc_package_conformance.base_rows", side_effect=lambda _: iter(ROWS)), \
+             patch("roc_package_conformance.generate") as capture:
+            result = combine(ROOT, records)
+            capture.assert_not_called()
+            return result
+
+    def test_combine_disjoint_captures_without_changing_inputs(self):
+        alpha, _ = self.record()
+        gamma, _ = self.record({"id-gamma"}, simulated=lambda: completed(1, "failed"))
+        original = deepcopy([alpha, gamma])
+        combined = self.combine_records([alpha, gamma])
+        self.assertEqual(combined, self.combine_records([gamma, alpha, alpha]))
+        self.assertEqual([row["status"] for row in combined["packages"]],
+                         ["suite-passed", "no-dedicated-fixture", "failed"])
+        self.assertEqual([alpha, gamma], original)
+        self.verify(combined, required=["id-alpha"])
+
+    def test_combine_cli_requires_final_union_pass_before_stdout(self):
+        alpha, _ = self.record({"id-alpha"})
+        gamma, _ = self.record({"id-gamma"})
+        records = {"alpha.json": alpha, "gamma.json": gamma}
+        cases = [
+            (["id-alpha", "id-gamma"], 0, ""),
+            (["id-alpha", "id-beta"], 2, "recorded no-dedicated-fixture"),
+            (["id-unlisted"], 2, "unknown required package"),
+        ]
+        for required, status, diagnostic in cases:
+            flags = [flag for name in required for flag in ("--require-passed", name)]
+            with (
+                self.subTest(required=required),
+                patch.object(sys, "argv", ["recorder", "combine", *records, *flags]),
+                patch.object(Path, "read_text", autospec=True,
+                             side_effect=lambda path, **kw: json.dumps(records[path.name])),
+                patch("roc_package_conformance.identity", return_value=SOURCE),
+                patch("roc_package_conformance.base_rows", side_effect=lambda root: iter(ROWS)),
+                patch("roc_package_conformance.generate") as capture,
+                redirect_stdout(StringIO()) as output,
+                redirect_stderr(StringIO()) as errors,
+            ):
+                self.assertEqual(main(), status)
+                capture.assert_not_called()
+                if status:
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertIn(diagnostic, errors.getvalue())
+                else:
+                    witness = json.loads(output.getvalue())
+                    self.assertEqual([row["aggregate_tests"] for row in witness["packages"]], [4, None, 4])
+                    self.assertEqual(errors.getvalue(), "")
+
+    def test_combine_rejects_conflicting_results_and_stale_inputs(self):
+        first, _ = self.record()
+        for result in (completed(1), completed(stdout="All (3) tests passed in 1 ms.")):
+            with redirect_stderr(StringIO()):
+                second, _ = self.record(simulated=lambda: result)
+            for order in ([first, second], [second, first]):
+                with self.assertRaisesRegex(ValueError, "id-alpha: conflicting"):
+                    self.combine_records(order)
+        with self.assertRaisesRegex(ValueError, "stale record"):
+            self.combine_records([first, {**first, "roc": "stale"}])
 
     def test_a_pass_cannot_lack_positive_counts_or_a_fixture(self):
         data, _ = self.record()

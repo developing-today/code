@@ -30,7 +30,10 @@ fn registry_ref_rejects_invalid_prefixes_empty_and_overlong_ids() {
         "server:has space",
         "builtin:extra",
     ] {
-        assert!(RegistryRef::parse(bad).is_err(), "expected error for {bad:?}");
+        assert!(
+            RegistryRef::parse(bad).is_err(),
+            "expected error for {bad:?}"
+        );
     }
     let overlong = format!("server:{}", "a".repeat(MAX_NAMESPACE_REGISTRY_ID_LEN + 1));
     assert!(RegistryRef::parse(&overlong).is_err());
@@ -43,7 +46,10 @@ fn namespaces_default_and_explicit_resolution() {
     let resolved = default_ns.resolved();
     assert!(resolved.is_default());
     assert_eq!(resolved, ResolvedNamespaces::default());
-    assert_eq!(resolved.registry_ref().expect("valid"), RegistryRef::Builtin);
+    assert_eq!(
+        resolved.registry_ref().expect("valid"),
+        RegistryRef::Builtin
+    );
 
     let custom = Namespaces {
         registry: Some("handle:custom-reg".to_owned()),

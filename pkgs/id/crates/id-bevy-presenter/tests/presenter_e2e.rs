@@ -265,32 +265,55 @@ fn focus_tour_emits_one_local_message_for_each_actual_transition() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins).add_plugins(FocusTourPlugin);
     app.insert_resource(ButtonInput::<KeyCode>::default());
-    let mut cursor = app.world().resource::<Messages<FocusChanged>>().get_cursor();
+    let mut cursor = app
+        .world()
+        .resource::<Messages<FocusChanged>>()
+        .get_cursor();
 
     let cases = [
         (KeyCode::Escape, None),
-        (KeyCode::ArrowRight, Some(FocusChanged {
-            from: FocusTarget::Support,
-            to: FocusTarget::Pass,
-        })),
+        (
+            KeyCode::ArrowRight,
+            Some(FocusChanged {
+                from: FocusTarget::Support,
+                to: FocusTarget::Pass,
+            }),
+        ),
         (KeyCode::Enter, None),
-        (KeyCode::Escape, Some(FocusChanged {
-            from: FocusTarget::Pass,
-            to: FocusTarget::Support,
-        })),
+        (
+            KeyCode::Escape,
+            Some(FocusChanged {
+                from: FocusTarget::Pass,
+                to: FocusTarget::Support,
+            }),
+        ),
     ];
     app.update();
-    assert_eq!(cursor.read(app.world().resource::<Messages<FocusChanged>>()).count(), 0);
+    assert_eq!(
+        cursor
+            .read(app.world().resource::<Messages<FocusChanged>>())
+            .count(),
+        0
+    );
     for (key, expected) in cases {
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
         app.update();
-        let found: Vec<_> =
-            cursor.read(app.world().resource::<Messages<FocusChanged>>()).copied().collect();
+        let found: Vec<_> = cursor
+            .read(app.world().resource::<Messages<FocusChanged>>())
+            .copied()
+            .collect();
         assert_eq!(found, expected.into_iter().collect::<Vec<_>>());
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         keys.release_all();
         keys.clear();
     }
     app.update();
-    assert_eq!(cursor.read(app.world().resource::<Messages<FocusChanged>>()).count(), 0);
+    assert_eq!(
+        cursor
+            .read(app.world().resource::<Messages<FocusChanged>>())
+            .count(),
+        0
+    );
 }

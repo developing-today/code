@@ -193,3 +193,65 @@ expect {
     Dict.get(maxima, "a") == Ok(9) and Dict.get(maxima, "b") == Ok(7)
     and Dict.get(maxima, "absent") == Err(KeyNotFound)
 }
+
+expect Cursor.contiguous_through(0, [4, 0, 2, 1, 2]) == 2
+expect Cursor.contiguous_through(7, [10, 8, 9, 8, 12, 6]) == 10
+expect Cursor.contiguous_through(7, [6, 7, 9]) == 7
+expect Cursor.contiguous_through(30, []) == 30
+expect Cursor.contiguous_through(18446744073709551614, [18446744073709551615, 0]) == 18446744073709551615
+expect Cursor.contiguous_through(18446744073709551615, [0, 1]) == 18446744073709551615
+
+expect Cursor.replay_window(3, 3, 9, 2) == Replay({ first: 4, last: 5 })
+expect Cursor.replay_window(5, 3, 9, 20) == Replay({ first: 6, last: 9 })
+expect Cursor.replay_window(18446744073709551614, 3, 18446744073709551615, 18446744073709551615) ==
+    Replay({ first: 18446744073709551615, last: 18446744073709551615 })
+expect Cursor.replay_window(3, 3, 9, 0) == EmptyBudget
+expect Cursor.replay_window(3, 4, 9, 0) == Snapshot
+expect Cursor.replay_window(9, 3, 9, 0) == CaughtUp
+expect Cursor.replay_window(10, 3, 9, 0) == PeerBehind
+expect Cursor.replay_window(3, 10, 9, 0) == InvalidBounds
+
+expect Cursor.contiguous_in_window(4, 7, [9, 7, 5, 8, 5, 6, 3]) == 7
+expect Cursor.contiguous_in_window(4, 7, [9, 5, 7, 5, 8]) == 5
+expect Cursor.contiguous_in_window(4, 3, [3, 4, 5]) == 4
+expect Cursor.contiguous_in_window(4, 4, [5, 6]) == 4
+expect Cursor.contiguous_in_window(18446744073709551614, 18446744073709551615,
+    [0, 18446744073709551615]) == 18446744073709551615
+
+## Model a stopped receiver keeping only the verified contiguous cursor.
+expect match Cursor.replay_window(4, 1, 12, 3) {
+    Replay(first) => {
+        before_restart = Cursor.contiguous_in_window(4, first.last, [7, 5, 9, 9, 4])
+        match Cursor.replay_window(before_restart, 1, 12, 3) {
+            Replay(retry) => {
+                after_retry = Cursor.contiguous_in_window(before_restart, retry.last, [9, 7, 6, 8, 7, 5])
+                first == { first: 5, last: 7 } and before_restart == 5 and
+                    retry == { first: 6, last: 8 } and after_retry == 8 and
+                    Cursor.replay_window(after_retry, 1, 12, 9) == Replay({ first: 9, last: 12 })
+            }
+            _ => Bool.False
+        }
+    }
+    _ => Bool.False
+}
+
+expect {
+    confirmation_queue = Outbox.restore(10, ["one", "two", "unsent"], 3) ?? crash "valid queue"
+    first_send = Outbox.replay(confirmation_queue, 2) ?? crash "two rows"
+    sent_through = first_send.first + List.len(first_send.items) - 1
+    match (Outbox.acknowledge_sent(confirmation_queue, sent_through, 13), Outbox.acknowledge_sent(confirmation_queue, sent_through, 12)) {
+        (Err(BeyondSent), Ok(rest)) => match Outbox.replay(rest, 3) {
+            Ok(retry) => confirmation_queue.through == 10 and retry.first == 13 and retry.items == ["unsent"]
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    confirmation_queue = Outbox.restore(10, ["pending"], 1) ?? crash "valid queue"
+    match (Outbox.acknowledge_sent(confirmation_queue, 9, 10), Outbox.acknowledge_sent(confirmation_queue, 13, 13)) {
+        (Ok(unchanged), Err(BeyondTail)) => unchanged.through == 10 and unchanged.pending == ["pending"]
+        _ => Bool.False
+    }
+}

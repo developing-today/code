@@ -71,9 +71,15 @@ fn authorize_enforces_time_window_class_and_relay_grant() {
 
 #[test]
 fn class_allows_and_carrier_selection_match_plane_rules() {
-    assert!(!class_allows(PeerClass::SendOnly, PeerOperation::SyncAccept));
+    assert!(!class_allows(
+        PeerClass::SendOnly,
+        PeerOperation::SyncAccept
+    ));
     assert!(class_allows(PeerClass::SendOnly, PeerOperation::SyncSend));
-    assert!(!class_allows(PeerClass::AcceptSignedFrom, PeerOperation::SyncSend));
+    assert!(!class_allows(
+        PeerClass::AcceptSignedFrom,
+        PeerOperation::SyncSend
+    ));
     assert!(!class_allows(PeerClass::Unknown, PeerOperation::QueryOut));
 
     let mut links = ResolvedLinks::default();
@@ -81,7 +87,13 @@ fn class_allows_and_carrier_selection_match_plane_rules() {
     assert!(LinkKind::Control.enabled_in(&links));
 
     links.send_only.enabled = true;
-    assert_eq!(carrier(&links, PeerOperation::SyncSend), Some(LinkKind::SendOnly));
+    assert_eq!(
+        carrier(&links, PeerOperation::SyncSend),
+        Some(LinkKind::SendOnly)
+    );
     links.sync.enabled = true;
-    assert_eq!(carrier(&links, PeerOperation::SyncSend), Some(LinkKind::Sync));
+    assert_eq!(
+        carrier(&links, PeerOperation::SyncSend),
+        Some(LinkKind::Sync)
+    );
 }

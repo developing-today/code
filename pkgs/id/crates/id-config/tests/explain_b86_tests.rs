@@ -43,11 +43,15 @@ fn explain_matches_resolved_digest_and_renders_deterministic_text() {
 fn explain_reports_document_default_and_fixed_sources() {
     let exp = explain(&sample_doc_json()).expect("explain succeeds");
 
-    let deadline = exp.entry("fanout.deadline_ms").expect("deadline entry present");
+    let deadline = exp
+        .entry("fanout.deadline_ms")
+        .expect("deadline entry present");
     assert_eq!(deadline.source, SOURCE_DOCUMENT);
     assert_eq!(deadline.value, "4000");
 
-    let breadth = exp.entry("fanout.peer_breadth").expect("breadth entry present");
+    let breadth = exp
+        .entry("fanout.peer_breadth")
+        .expect("breadth entry present");
     assert_eq!(breadth.source, SOURCE_DEFAULT);
 
     let has_fixed = exp.entries.iter().any(|e| e.source == SOURCE_FIXED);

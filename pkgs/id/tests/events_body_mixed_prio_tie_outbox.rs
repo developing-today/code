@@ -16,9 +16,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -149,7 +148,19 @@ fn outbox_hooks_break_priority_ties_lexically_by_hook_id() {
     let env = carrier("alice", &alice, &ev_env);
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
-    let outcome = admission.admit_with_body(&mut store, op("op-tie-out"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap();
+    let outcome = admission
+        .admit_with_body(
+            &mut store,
+            op("op-tie-out"),
+            &env,
+            Some(body_bytes),
+            &ctx("alice"),
+            1_000,
+        )
+        .unwrap();
     assert!(matches!(outcome, EventsAdmissionOutcome::Committed { .. }));
-    assert_eq!(*order.lock().unwrap(), vec!["first", "tie-a", "tie-b", "tie-c"]);
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec!["first", "tie-a", "tie-b", "tie-c"]
+    );
 }

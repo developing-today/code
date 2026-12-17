@@ -31,6 +31,42 @@ Word32 := {}.{
         }
     }
 
+    ## Rotate all 32 bits; unlike shift, the count wraps modulo 32.
+    rotate : Shift, U32, U64 -> U32
+    rotate = |direction, value, amount| {
+        count = amount % 32
+        if count == 0 {
+            value
+        } else {
+            left = match direction {
+                Shift.Left => count
+                Shift.LogicalRight => 32 - count
+            }
+            U32.bitwise_or(U32.shl_wrap(value, left.to_u8_wrap()),
+                U32.shr_zf_wrap(value, (32 - left).to_u8_wrap()))
+        }
+    }
+
+    ## Right shift preserving the high sign bit. This does not change
+    ## `shift(LogicalRight, ...)`, which always fills with zeros.
+    arithmetic_right : U32, U64 -> Try(U32, Failure)
+    arithmetic_right = |value, amount| {
+        if amount >= 32 {
+            Err(Failure.ShiftOutOfRange(amount))
+        } else {
+            bits = amount.to_u8_wrap()
+            if value >= 0x8000_0000 {
+                Ok(invert(U32.shr_zf_wrap(invert(value), bits)))
+            } else {
+                Ok(U32.shr_zf_wrap(value, bits))
+            }
+        }
+    }
+
+    ## Count set bits, including the high bit, treating the input as a word.
+    count_ones : U32 -> U32
+    count_ones = |value| count_set_bits(value, 0)
+
     from_unsigned : U64 -> Try(U32, Failure)
     from_unsigned = |value| {
         if value > 4294967295 {
@@ -56,6 +92,15 @@ Word32 := {}.{
         } else {
             Ok(value.to_u32_wrap())
         }
+    }
+}
+
+count_set_bits : U32, U32 -> U32
+count_set_bits = |value, total| {
+    if value == 0 {
+        total
+    } else {
+        count_set_bits(U32.bitwise_and(value, U32.minus_wrap(value, 1)), total + 1)
     }
 }
 

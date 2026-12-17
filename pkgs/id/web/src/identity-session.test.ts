@@ -22,10 +22,13 @@ describe("browser identity session", () => {
   it("replaces an expired identity on an explicit 401", async () => {
     const { ensureIdentity, saveIdentity } = await import("./identity-session");
     saveIdentity("t1", "c1", "Lee");
-    const fetch = vi.fn().mockResolvedValueOnce({ ok: false, status: 401 }).mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ token: "t2", client_id: "c2", name: null }),
-    });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ token: "t2", client_id: "c2", name: null }),
+      });
     vi.stubGlobal("fetch", fetch);
     expect(await ensureIdentity()).toEqual({ token: "t2", clientId: "c2", name: null });
     expect(localStorage.getItem("id_identity_token")).toBe("t2");
@@ -72,10 +75,13 @@ describe("browser identity session", () => {
   it("distinguishes a failed name removal from a confirmed anonymous name", async () => {
     const { saveIdentity, getStoredIdentity, updateDisplayName } = await import("./identity-session");
     saveIdentity("t1", "c1", "Lee");
-    const fetch = vi.fn().mockResolvedValueOnce({ ok: false, status: 500 }).mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ name: null }),
-    });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 500 })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ name: null }),
+      });
     vi.stubGlobal("fetch", fetch);
     expect(await updateDisplayName("t1", null)).toBeNull();
     expect(getStoredIdentity()?.name).toBe("Lee");

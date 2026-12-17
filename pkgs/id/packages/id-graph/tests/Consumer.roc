@@ -303,3 +303,105 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match Graph.decode_pages_with_page_limit(query, 5, [], { pages: 0, frames: 0, payload_bytes: 0 }) {
+    Ok(PageDeltas(result)) => result.next == 5 and List.is_empty(result.deltas)
+    _ => Bool.False
+}
+
+expect {
+    page : Graph.GraphPage
+    page = { prior: 5, through: 7, frames: [] }
+    accepted = match Graph.decode_pages_with_page_limit(query, 5, [page], { pages: 1, frames: 0, payload_bytes: 0 }) {
+        Ok(PageDeltas(result)) => result.next == 7 and List.is_empty(result.deltas)
+        _ => Bool.False
+    }
+    refused = match Graph.decode_pages_with_page_limit(query, 5, [page], { pages: 0, frames: 0, payload_bytes: 0 }) {
+        Err(TooManyPages) => Bool.True
+        _ => Bool.False
+    }
+    accepted and refused
+}
+
+expect match Graph.decode_pages_with_page_limit(query, 5, [
+    { prior: 5, through: 7, frames: [RowAdded([])] },
+    { prior: 7, through: 8, frames: [] },
+], { pages: 1, frames: 0, payload_bytes: 0 }) {
+    Err(TooManyPages) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_page_limit(query, 5, List.repeat(same_page, 17),
+    { pages: 18, frames: 0, payload_bytes: 0 }) {
+    Err(TooManyPages) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    ops = [Document("notes", "é"), BoolProperty("notes", "visible", Bool.True)]
+    match Graph.plan(ops) {
+        Err(_) => Bool.False
+        Ok(json) => {
+            bytes = List.len(Str.to_utf8(json))
+            Graph.plan_with_limits(ops, { operations: 2, bytes }) == Ok(json) and
+                Graph.plan_with_limits(ops, { operations: 2, bytes: bytes - 1 }) == Err(RequestTooLarge)
+        }
+    }
+}
+
+expect Graph.plan_with_limits([], { operations: 0, bytes: 64 }) == Graph.plan([])
+expect Graph.plan_with_limits([Document("one", "value")], { operations: 0, bytes: 1024 }) == Err(TooManyOperations)
+expect Graph.plan_with_limits([Document("one", "value"), Document("two", "value")], { operations: 1, bytes: 0 }) == Err(TooManyOperations)
+expect Graph.plan_with_limits(List.repeat(BoolProperty("a", "visible", Bool.True), 1025), { operations: 1025, bytes: 0 }) == Err(TooManyOperations)
+
+## These purely synthetic rows must never reach their decoder.
+never_decode : Graph.GraphQuery(Row)
+never_decode = Graph.query([], |_| crash "over-budget Graph batch invoked its row decoder")
+
+too_wide_batch : List(Graph.GraphPage)
+too_wide_batch = [
+    { prior: 5, through: 6, frames: [Graph.GraphFrame.RowAdded([42])] },
+    { prior: 6, through: 7, frames: [Graph.GraphFrame.RowRemoved("é")] },
+]
+
+expect match Graph.decode_pages_with_page_limit(never_decode, 5, too_wide_batch,
+        { pages: 1, frames: 2, payload_bytes: 3 }) {
+    Err(TooManyPages) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_page_limit(never_decode, 5, too_wide_batch,
+        { pages: 2, frames: 1, payload_bytes: 3 }) {
+    Err(FrameBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_page_limit(never_decode, 5, too_wide_batch,
+        { pages: 2, frames: 2, payload_bytes: 2 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    page : Graph.GraphPage
+    page = { prior: 3, through: 5, frames: [Graph.GraphFrame.RowAdded([42])] }
+    match Graph.decode_to_expected_cursor(query, 3, 6, [page], { pages: 2, frames: 1, payload_bytes: 1 }) {
+        Err(UnexpectedFinalCursor) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match Graph.decode_to_expected_cursor(query, 3, 6, [
+    { prior: 3, through: 5, frames: [Graph.GraphFrame.RowAdded([42])] },
+    { prior: 5, through: 6, frames: [] },
+], { pages: 2, frames: 1, payload_bytes: 1 }) {
+    Ok(PageDeltas(result)) => result.next == 6 and List.len(result.deltas) == 1
+    _ => Bool.False
+}
+
+expect match Graph.decode_to_expected_cursor(never_decode, 3, 6, [
+    { prior: 3, through: 5, frames: [Graph.GraphFrame.Reset] },
+], { pages: 1, frames: 1, payload_bytes: 0 }) {
+    Ok(PageResetRequired) => Bool.True
+    _ => Bool.False
+}

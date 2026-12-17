@@ -116,3 +116,32 @@ expect {
     rule = { start: first, interval: 1, ending: Daily.Ending.Unlimited, excluded: [] }
     matches_preview(Daily.preview(rule, first, next, 3), [first, leap, next], Bool.False)
 }
+
+## Index zero is December 27. Convert this bounded civil range directly;
+## do not use production ordinal helpers or jump by the rule interval.
+cross_year_day : U64 -> Recurrence.Date
+cross_year_day = |offset| {
+    if offset < 5 { { year: 2027, month: 12, day: offset + 27 } }
+    else { { year: 2028, month: 1, day: offset - 4 } }
+}
+
+cross_year_until_case : U64, U64, U64, U64 -> Bool
+cross_year_until_case = |interval, window_start, until, limit| {
+    offsets = [0.U64, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    included = List.keep_if(offsets, |day|
+        day >= window_start and day <= until and day % interval == 0 and day != 4 and day != 9)
+    rule : Daily.Rule
+    rule = {
+        start: cross_year_day(0),
+        interval,
+        ending: Daily.Ending.Until(cross_year_day(until)),
+        excluded: [cross_year_day(4), cross_year_day(9)],
+    }
+    result = Daily.preview(rule, cross_year_day(window_start), cross_year_day(16), limit)
+    matches_preview(result, List.map(List.take_first(included, limit), cross_year_day), List.len(included) > limit)
+}
+
+expect List.all([1.U64, 2, 3, 5], |interval|
+    List.all([0.U64, 3, 7, 13], |from|
+        List.all([5.U64, 10, 16], |until|
+            List.all([1.U64, 3, 17], |limit| cross_year_until_case(interval, from, until, limit)))))
