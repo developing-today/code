@@ -69,3 +69,19 @@ expect match TurnsText.replay(37, text_game) {
         Ok(options) => List.is_empty(options)
     }
 }
+
+expect {
+    tie_hand = [6, 6, 6, 6, 5]
+    filled = Scorecard.record(Scorecard.empty, Scorecard.Category.ThreeKind, tie_hand) ?? crash "open"
+    match (Scorecard.best_immediate(Scorecard.empty, tie_hand), Scorecard.best_immediate(filled, tie_hand)) {
+        (Ok(Best(first_pick)), Ok(Best(second_pick))) =>
+            first_pick.category == Scorecard.Category.ThreeKind and second_pick.category == Scorecard.Category.FourKind and
+                first_pick.points == 29 and second_pick.points == 29
+        _ => Bool.False
+    }
+}
+
+expect match Scorecard.best_immediate(Scorecard.empty, [1, 1, 7, 1, 1]) {
+    Err(Scorecard.Failure.InvalidHand) => Bool.True
+    _ => Bool.False
+}
