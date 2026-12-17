@@ -445,11 +445,7 @@ fn platform_default(
 
 // Only name-from-content controls borrow wording from transparent phrasing
 // wrappers. Never use raw regions or other controls as naming fragments.
-fn collect_name_text<'a>(
-    nodes: &'a [NativeNode],
-    include_phrasing: bool,
-    out: &mut Vec<&'a str>,
-) {
+fn collect_name_text<'a>(nodes: &'a [NativeNode], include_phrasing: bool, out: &mut Vec<&'a str>) {
     for node in nodes {
         match node {
             NativeNode::Text(text) => out.push(text),

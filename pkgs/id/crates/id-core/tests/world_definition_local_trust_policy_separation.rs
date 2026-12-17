@@ -28,10 +28,19 @@ fn trust_policy_is_local_and_runs_after_signature_verification() {
     let signed = SignedWorldDefinition::sign(def, &key).unwrap();
     assert!(!signed.trusts_globally());
     assert_eq!(signed.trust_policy_result(true), Ok(()));
-    assert_eq!(signed.trust_policy_result(false), Err(WorldDefinitionError::TrustDenied));
+    assert_eq!(
+        signed.trust_policy_result(false),
+        Err(WorldDefinitionError::TrustDenied)
+    );
 
     let mut bad = signed;
     bad.signature[63] ^= 0x80;
-    assert_eq!(bad.trust_policy_result(true), Err(WorldDefinitionError::BadSignature));
-    assert_eq!(bad.trust_policy_result(false), Err(WorldDefinitionError::BadSignature));
+    assert_eq!(
+        bad.trust_policy_result(true),
+        Err(WorldDefinitionError::BadSignature)
+    );
+    assert_eq!(
+        bad.trust_policy_result(false),
+        Err(WorldDefinitionError::BadSignature)
+    );
 }

@@ -447,12 +447,15 @@ fn lower_native_rejects_a_non_native_composed_document() {
 
 #[test]
 fn native_control_names_include_authored_phrasing_in_source_order() {
-    let doc = parse_and_validate(r#"<document version="1">
+    let doc = parse_and_validate(
+        r#"<document version="1">
         <page title="Account">
             <button action="open">Open <text><strong>world</strong></text> view</button>
             <link to="/guide"><code>Guide</code></link>
         </page>
-    </document>"#).expect("semantic source validates");
+    </document>"#,
+    )
+    .expect("semantic source validates");
     for platform in ["mac", "windows", "gnome"] {
         let target = id_render::compose::TargetSpec {
             name: platform.to_owned(),

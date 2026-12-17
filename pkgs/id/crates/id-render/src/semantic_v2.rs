@@ -31,8 +31,16 @@ use std::fmt::Write as _;
 use crate::lower_semantic::{SemanticDocNode, is_directional_formatting};
 
 /// Element kinds added by `semantic/2` in this slice.
-pub const SEMANTIC_V2_KINDS: &[&str] =
-    &["meter", "badge", "toast", "sparkline", "tree", "tree-item", "audio-cue", "speech-utterance"];
+pub const SEMANTIC_V2_KINDS: &[&str] = &[
+    "meter",
+    "badge",
+    "toast",
+    "sparkline",
+    "tree",
+    "tree-item",
+    "audio-cue",
+    "speech-utterance",
+];
 
 /// Accepted values of the `tone` attribute on `badge` and `toast`.
 pub const TONES: &[&str] = &["info", "success", "warning", "error"];
@@ -142,7 +150,9 @@ fn tree_title_attrs(attrs: &BTreeMap<String, String>) -> BTreeMap<String, String
         .get("label")
         .and_then(|label| one_line_text(label))
         .or_else(|| attrs.get("title").and_then(|title| one_line_text(title)));
-    title.map_or_else(BTreeMap::new, |title| BTreeMap::from([("title".to_owned(), title)]))
+    title.map_or_else(BTreeMap::new, |title| {
+        BTreeMap::from([("title".to_owned(), title)])
+    })
 }
 
 fn inline_text(text: Option<&str>, children: &[SemanticDocNode]) -> String {
@@ -326,7 +336,9 @@ fn ramp_char(v: f64, lo: f64, hi: f64, charset: Charset) -> char {
     if hi <= lo {
         return ramp[ramp.len() / 2];
     }
-    let level = (finite_range_fraction(v, lo, hi) * 7.0).round().clamp(0.0, 7.0) as usize;
+    let level = (finite_range_fraction(v, lo, hi) * 7.0)
+        .round()
+        .clamp(0.0, 7.0) as usize;
     ramp[level]
 }
 
@@ -349,10 +361,11 @@ pub fn sparkline_glyphs(points: &[f64], charset: Charset) -> String {
 #[must_use]
 pub fn sparkline_summary(points: &[f64]) -> Option<(f64, f64, f64)> {
     let last = *points.last()?;
-    let (lo, hi) = points.iter().fold(
-        (f64::INFINITY, f64::NEG_INFINITY),
-        |(lo, hi), &value| (lo.min(value), hi.max(value)),
-    );
+    let (lo, hi) = points
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &value| {
+            (lo.min(value), hi.max(value))
+        });
     Some((lo, hi, last))
 }
 
@@ -440,7 +453,8 @@ fn degrade_speech(
     text: Option<&str>,
     children: &[SemanticDocNode],
 ) -> SemanticDocNode {
-    let words = text.and_then(one_line_text)
+    let words = text
+        .and_then(one_line_text)
         .or_else(|| one_line_text(&inline_text(None, children)));
     let Some(words) = words else {
         return text_element("text", "[Speech]".to_owned());
@@ -562,8 +576,14 @@ mod tests {
         assert_eq!(format_number(-large), "-1e308");
         assert_eq!(meter_percent(-large, 0.0, large), 50);
         assert_eq!(meter_percent(-large, large, large), 100);
-        assert_eq!(meter_bar(-large, 0.0, large, Charset::Ascii), "[#####-----]");
-        assert_eq!(sparkline_glyphs(&[-large, 0.0, large], Charset::Unicode), "▁▅█");
+        assert_eq!(
+            meter_bar(-large, 0.0, large, Charset::Ascii),
+            "[#####-----]"
+        );
+        assert_eq!(
+            sparkline_glyphs(&[-large, 0.0, large], Charset::Unicode),
+            "▁▅█"
+        );
     }
 
     #[test]
@@ -922,8 +942,18 @@ mod tests {
 
     #[test]
     fn native_tree_item_falls_back_from_a_non_rendering_label() {
-        let with_text = el("tree-item", &[("label", " \u{2067}\u{2069}\t")], Some(" Folder\nname "), vec![]);
-        let without_text = el("tree-item", &[("label", "\u{2067}\u{2069}")], Some("  \n "), vec![]);
+        let with_text = el(
+            "tree-item",
+            &[("label", " \u{2067}\u{2069}\t")],
+            Some(" Folder\nname "),
+            vec![],
+        );
+        let without_text = el(
+            "tree-item",
+            &[("label", "\u{2067}\u{2069}")],
+            Some("  \n "),
+            vec![],
+        );
         for charset in [Charset::Ascii, Charset::Unicode] {
             assert_eq!(text_of(&degrade(&with_text, charset)), "Folder name");
             assert_eq!(text_of(&degrade(&without_text, charset)), "(item)");
@@ -957,7 +987,10 @@ mod tests {
             let mut observed = Vec::new();
             kinds(&lowered, &mut observed);
             assert_eq!(observed, ["item", "list", "item", "item"]);
-            assert_eq!(text_of(&degrade(&explicit, charset)), "Explicitseparatechild");
+            assert_eq!(
+                text_of(&degrade(&explicit, charset)),
+                "Explicitseparatechild"
+            );
             assert_eq!(text_of(&degrade(&child_only, charset)), "(item)child");
         }
     }
@@ -976,7 +1009,10 @@ mod tests {
         );
         for charset in [Charset::Ascii, Charset::Unicode] {
             let lowered = degrade_cow(&cue, charset);
-            assert_eq!(lowered.as_ref(), &text_element("text", "[Station bell rings]".to_owned()));
+            assert_eq!(
+                lowered.as_ref(),
+                &text_element("text", "[Station bell rings]".to_owned())
+            );
             assert!(!contains_v2(lowered.as_ref()));
         }
     }
@@ -993,13 +1029,20 @@ mod tests {
     fn speech_utterance_keeps_authored_words_without_synthesis_metadata() {
         let speech = el(
             "speech-utterance",
-            &[("speaker", " Station\tguide "), ("voice", "synthesis-id"), ("src", "media-location")],
+            &[
+                ("speaker", " Station\tguide "),
+                ("voice", "synthesis-id"),
+                ("src", "media-location"),
+            ],
             Some("Boarding\nstarts \u{0007} now."),
             vec![],
         );
         for charset in [Charset::Ascii, Charset::Unicode] {
             let lowered = degrade_cow(&speech, charset);
-            assert_eq!(lowered.as_ref(), &text_element("text", "Station guide: Boarding starts now.".to_owned()));
+            assert_eq!(
+                lowered.as_ref(),
+                &text_element("text", "Station guide: Boarding starts now.".to_owned())
+            );
             assert!(!contains_v2(lowered.as_ref()));
         }
     }
@@ -1007,8 +1050,16 @@ mod tests {
     #[test]
     fn speech_utterance_handles_missing_label_or_missing_words() {
         let unlabeled = el("speech-utterance", &[], Some("All aboard."), vec![]);
-        assert_eq!(text_of(&degrade(&unlabeled, Charset::Unicode)), "All aboard.");
-        let missing = el("speech-utterance", &[("speaker", "Guide")], Some("\n "), vec![]);
+        assert_eq!(
+            text_of(&degrade(&unlabeled, Charset::Unicode)),
+            "All aboard."
+        );
+        let missing = el(
+            "speech-utterance",
+            &[("speaker", "Guide")],
+            Some("\n "),
+            vec![],
+        );
         assert_eq!(text_of(&degrade(&missing, Charset::Unicode)), "[Speech]");
     }
 
@@ -1019,22 +1070,45 @@ mod tests {
             el("strong", &[], Some("stop"), vec![]),
             SemanticDocNode::Text(": Central.".into()),
         ];
-        let nested = el("speech-utterance", &[("speaker", "Guide")], None, children.clone());
-        let explicit = el("speech-utterance", &[], Some("Use the level entrance."), children);
+        let nested = el(
+            "speech-utterance",
+            &[("speaker", "Guide")],
+            None,
+            children.clone(),
+        );
+        let explicit = el(
+            "speech-utterance",
+            &[],
+            Some("Use the level entrance."),
+            children,
+        );
         let empty = el(
-            "speech-utterance", &[("speaker", "Guide")], None,
+            "speech-utterance",
+            &[("speaker", "Guide")],
+            None,
             vec![SemanticDocNode::Text("\u{2067}\n\u{2069}".into())],
         );
         for charset in [Charset::Unicode, Charset::Ascii] {
-            assert_eq!(text_of(&degrade(&nested, charset)), "Guide: Next stop: Central.");
-            assert_eq!(text_of(&degrade(&explicit, charset)), "Use the level entrance.");
+            assert_eq!(
+                text_of(&degrade(&nested, charset)),
+                "Guide: Next stop: Central."
+            );
+            assert_eq!(
+                text_of(&degrade(&explicit, charset)),
+                "Use the level entrance."
+            );
             assert_eq!(text_of(&degrade(&empty, charset)), "[Speech]");
         }
     }
 
     #[test]
     fn native_media_text_keeps_rtl_words_without_directional_formatting_controls() {
-        let cue = el("audio-cue", &[("caption", "\u{2067}جرس\u{2069} المحطة")], None, vec![]);
+        let cue = el(
+            "audio-cue",
+            &[("caption", "\u{2067}جرس\u{2069} المحطة")],
+            None,
+            vec![],
+        );
         let speech = el(
             "speech-utterance",
             &[("speaker", "\u{2067}المرشد\u{2069}")],
@@ -1042,7 +1116,10 @@ mod tests {
             vec![],
         );
         assert_eq!(text_of(&degrade(&cue, Charset::Unicode)), "[جرس المحطة]");
-        assert_eq!(text_of(&degrade(&speech, Charset::Unicode)), "المرشد: أهلاً بكم");
+        assert_eq!(
+            text_of(&degrade(&speech, Charset::Unicode)),
+            "المرشد: أهلاً بكم"
+        );
     }
 
     #[test]

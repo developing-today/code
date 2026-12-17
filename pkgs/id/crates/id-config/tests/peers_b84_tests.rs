@@ -64,7 +64,10 @@ fn document_rejects_duplicate_peer_and_empty_time_window() {
             {"peer_id": "p1", "policy_version": 2}
         ]
     }"#;
-    let err = ConfigDocument::parse(dup).expect("parses").validate().unwrap_err();
+    let err = ConfigDocument::parse(dup)
+        .expect("parses")
+        .validate()
+        .unwrap_err();
     assert!(matches!(err, ConfigError::DuplicatePeer(ref id) if id == "p1"));
 
     let bad_window = r#"{

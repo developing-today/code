@@ -78,10 +78,15 @@ impl VirtualJournal {
         if records.len() > MAX_RECORDS - self.durable.len() {
             return Err(JournalError::Full);
         }
-        if records.iter().any(|record| record.is_empty() || record.len() > MAX_RECORD_BYTES) {
+        if records
+            .iter()
+            .any(|record| record.is_empty() || record.len() > MAX_RECORD_BYTES)
+        {
             return Err(JournalError::InvalidLength);
         }
-        self.staged = Some(Staged::Batch(records.iter().map(|record| record.to_vec()).collect()));
+        self.staged = Some(Staged::Batch(
+            records.iter().map(|record| record.to_vec()).collect(),
+        ));
         Ok(())
     }
 
@@ -174,7 +179,10 @@ mod tests {
         assert_eq!(local.commit(), Ok(1));
         local.crash();
         local.reopen();
-        assert_eq!(local.committed().unwrap(), &[b"first".to_vec(), b"replacement".to_vec()]);
+        assert_eq!(
+            local.committed().unwrap(),
+            &[b"first".to_vec(), b"replacement".to_vec()]
+        );
         assert_eq!(other.committed().unwrap(), &[b"other peer".to_vec()]);
     }
 
@@ -194,19 +202,34 @@ mod tests {
         assert_eq!(journal.commit(), Err(JournalError::NothingStaged));
         journal.stage(b"retry").unwrap();
         assert_eq!(journal.commit(), Ok(1));
-        assert_eq!(journal.committed().unwrap(), &[b"durable".to_vec(), b"retry".to_vec()]);
+        assert_eq!(
+            journal.committed().unwrap(),
+            &[b"durable".to_vec(), b"retry".to_vec()]
+        );
     }
 
     #[test]
     fn invalid_torn_prefix_or_batch_leaves_the_stage_intact() {
         let mut journal = VirtualJournal::default();
-        assert_eq!(journal.crash_during_single_append(1), Err(JournalError::NothingStaged));
+        assert_eq!(
+            journal.crash_during_single_append(1),
+            Err(JournalError::NothingStaged)
+        );
         journal.stage(b"pair").unwrap();
-        assert_eq!(journal.crash_during_single_append(0), Err(JournalError::InvalidLength));
-        assert_eq!(journal.crash_during_single_append(4), Err(JournalError::InvalidLength));
+        assert_eq!(
+            journal.crash_during_single_append(0),
+            Err(JournalError::InvalidLength)
+        );
+        assert_eq!(
+            journal.crash_during_single_append(4),
+            Err(JournalError::InvalidLength)
+        );
         assert_eq!(journal.commit(), Ok(0));
         journal.stage_batch(&[b"next", b"last"]).unwrap();
-        assert_eq!(journal.crash_during_single_append(1), Err(JournalError::WrongCommitKind));
+        assert_eq!(
+            journal.crash_during_single_append(1),
+            Err(JournalError::WrongCommitKind)
+        );
         assert_eq!(journal.commit_batch(), Ok(1..3));
         journal.crash();
         assert_eq!(journal.reopen_with_repair(), 0);
@@ -233,19 +256,28 @@ mod tests {
         assert_eq!(journal.commit_batch(), Ok(1..3));
         journal.crash();
         journal.reopen();
-        assert_eq!(journal.committed().unwrap(), &[b"baseline".to_vec(), b"one".to_vec(), b"two".to_vec()]);
+        assert_eq!(
+            journal.committed().unwrap(),
+            &[b"baseline".to_vec(), b"one".to_vec(), b"two".to_vec()]
+        );
     }
 
     #[test]
     fn batch_rejects_invalid_records_and_overflow_without_partial_append() {
         let mut journal = VirtualJournal::default();
-        assert_eq!(journal.stage_batch(&[b"valid", b""]), Err(JournalError::InvalidLength));
+        assert_eq!(
+            journal.stage_batch(&[b"valid", b""]),
+            Err(JournalError::InvalidLength)
+        );
         assert_eq!(journal.commit_batch(), Err(JournalError::NothingStaged));
         for i in 0..MAX_RECORDS - 1 {
             journal.stage(&[i as u8]).unwrap();
             assert_eq!(journal.commit(), Ok(i));
         }
-        assert_eq!(journal.stage_batch(&[b"one", b"too many"]), Err(JournalError::Full));
+        assert_eq!(
+            journal.stage_batch(&[b"one", b"too many"]),
+            Err(JournalError::Full)
+        );
         assert_eq!(journal.committed().unwrap().len(), MAX_RECORDS - 1);
         journal.stage_batch(&[b"last"]).unwrap();
         assert_eq!(journal.commit_batch(), Ok(MAX_RECORDS - 1..MAX_RECORDS));
@@ -255,7 +287,10 @@ mod tests {
     fn bounds_refuse_without_replacing_a_valid_stage_or_durable_prefix() {
         let mut journal = VirtualJournal::default();
         assert_eq!(journal.stage(&[]), Err(JournalError::InvalidLength));
-        assert_eq!(journal.stage(&[0; MAX_RECORD_BYTES + 1]), Err(JournalError::InvalidLength));
+        assert_eq!(
+            journal.stage(&[0; MAX_RECORD_BYTES + 1]),
+            Err(JournalError::InvalidLength)
+        );
         journal.stage(&[42; MAX_RECORD_BYTES]).unwrap();
         assert_eq!(journal.stage(b"another"), Err(JournalError::AlreadyStaged));
         assert_eq!(journal.commit(), Ok(0));
@@ -273,4 +308,3 @@ mod tests {
         assert_eq!(records[MAX_RECORDS - 1], vec![(MAX_RECORDS - 1) as u8]);
     }
 }
-

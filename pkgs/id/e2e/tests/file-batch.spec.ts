@@ -29,7 +29,9 @@ for (const width of [320, 1280]) {
       for (const name of names) {
         await expect(row(name)).toContainText("trip: lake");
         const tags = await request.get("/api/tags", { params: { subject: name } });
-        expect(await tags.json()).toContainEqual(expect.objectContaining({ subject: name, key: "trip", value: "lake" }));
+        expect(await tags.json()).toContainEqual(
+          expect.objectContaining({ subject: name, key: "trip", value: "lake" }),
+        );
       }
     });
 
@@ -45,7 +47,9 @@ for (const width of [320, 1280]) {
       // Make an early native checkbox change deterministic. The user can
       // interact with the HTML before identity registration settles.
       let resume!: () => void;
-      const registered = new Promise<void>((resolve) => { resume = resolve; });
+      const registered = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
       await page.route("**/api/identity/register", async (route) => {
         await registered;
         await route.continue();

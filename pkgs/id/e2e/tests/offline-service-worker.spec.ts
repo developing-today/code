@@ -52,9 +52,8 @@ const ID_BIN = resolve(process.env.ID_E2E_BIN ?? "../target/debug/id");
 const OWN_PORT = (Number(process.env.TEST_PORT) || 4173) + 7;
 const OWN_ORIGIN = `http://localhost:${OWN_PORT}`;
 const LOOPBACK_WORKER_WITNESS = process.env.ID_E2E_LOOPBACK_WORKER === "1";
-const SANDBOX_FLAGS = process.env.NIX_BUILD_TOP || LOOPBACK_WORKER_WITNESS
-  ? ["--no-mdns", "--no-relay", "--no-gossip"]
-  : [];
+const SANDBOX_FLAGS =
+  process.env.NIX_BUILD_TOP || LOOPBACK_WORKER_WITNESS ? ["--no-mdns", "--no-relay", "--no-gossip"] : [];
 
 /** A disposable `id serve --web --ephemeral` the spec can stop and restart. */
 class OwnServer {
@@ -183,7 +182,10 @@ test.describe("Offline service worker", () => {
     }
   });
 
-  test("a newly installed worker drops old builds but preserves immutable and unrelated caches", async ({ page, baseURL }) => {
+  test("a newly installed worker drops old builds but preserves immutable and unrelated caches", async ({
+    page,
+    baseURL,
+  }) => {
     test.skip(!(await openControlled(page, VISITED)), "service workers need a secure context");
     await page.goto(VISITED);
     const visited = new URL(VISITED, baseURL).toString();
@@ -226,12 +228,15 @@ test.describe("Offline service worker", () => {
     const after = await cacheNames(page);
     expect(after.some((n) => n.startsWith(SHELL_PREFIX))).toBe(true);
     expect(after).toEqual(expect.arrayContaining([BLOBS_CACHE_NAME, unrelatedCache]));
-    const retained = await page.evaluate(async ({ blobPath, unrelatedCache, unrelatedPath }) => {
-      // A synthetic blob path with no server record must resolve via the worker.
-      const response = await fetch(blobPath);
-      const unrelated = await caches.match(unrelatedPath, { cacheName: unrelatedCache });
-      return { status: response.status, blob: await response.text(), unrelated: await unrelated?.text() };
-    }, { blobPath, unrelatedCache, unrelatedPath });
+    const retained = await page.evaluate(
+      async ({ blobPath, unrelatedCache, unrelatedPath }) => {
+        // A synthetic blob path with no server record must resolve via the worker.
+        const response = await fetch(blobPath);
+        const unrelated = await caches.match(unrelatedPath, { cacheName: unrelatedCache });
+        return { status: response.status, blob: await response.text(), unrelated: await unrelated?.text() };
+      },
+      { blobPath, unrelatedCache, unrelatedPath },
+    );
     expect(retained).toEqual({ status: 200, blob: "immutable fixture", unrelated: "unrelated fixture" });
     for (const name of current.filter((n) => n.startsWith(SHELL_PREFIX))) {
       expect(after).toContain(name);
@@ -290,9 +295,12 @@ test.describe("Offline service worker", () => {
       await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
       expect((await page.goto(oldPage))?.status()).toBe(200);
       await expect.poll(() => pageIsCached(page, oldPage)).toBe(true);
-      await page.evaluate(async ({ cache, path }) => {
-        await (await caches.open(cache)).put(path, new Response("retained immutable fixture"));
-      }, { cache: BLOBS_CACHE_NAME, path: blobPath });
+      await page.evaluate(
+        async ({ cache, path }) => {
+          await (await caches.open(cache)).put(path, new Response("retained immutable fixture"));
+        },
+        { cache: BLOBS_CACHE_NAME, path: blobPath },
+      );
 
       manifest = to;
       await page.evaluate(async () => {
@@ -319,10 +327,13 @@ test.describe("Offline service worker", () => {
       expect(await pageIsCached(page, oldPage)).toBe(false);
 
       serveAssets = false;
-      const cached = await page.evaluate(async ({ asset, blob }) => {
-        const replies = await Promise.all([fetch(asset), fetch(blob)]);
-        return Promise.all(replies.map(async (reply) => [reply.status, await reply.text()]));
-      }, { asset: `/assets/${to["main.js"]}`, blob: blobPath });
+      const cached = await page.evaluate(
+        async ({ asset, blob }) => {
+          const replies = await Promise.all([fetch(asset), fetch(blob)]);
+          return Promise.all(replies.map(async (reply) => [reply.status, await reply.text()]));
+        },
+        { asset: `/assets/${to["main.js"]}`, blob: blobPath },
+      );
       expect(cached).toEqual([
         [200, `/* shell fixture ${to["main.js"]} */`],
         [200, "retained immutable fixture"],

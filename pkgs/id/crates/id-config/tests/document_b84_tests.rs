@@ -2,8 +2,8 @@
 //! Integration tests for `id_config` root `ConfigDocument` invariants (Refs #10192).
 
 use id_config::{
-    CONFIG_SCHEMA_VERSION, ConfigDocument, ConfigError, FIXED_GATE_IDS, FieldClass,
-    MAX_HOPS_LIMIT, Mode, SyncScope, Tier, field_class,
+    CONFIG_SCHEMA_VERSION, ConfigDocument, ConfigError, FIXED_GATE_IDS, FieldClass, MAX_HOPS_LIMIT,
+    Mode, SyncScope, Tier, field_class,
 };
 
 fn minimal_valid_json() -> &'static str {
@@ -73,8 +73,14 @@ fn document_rejects_disabled_fixed_gate_and_excessive_max_hops() {
 
 #[test]
 fn field_class_distinguishes_mechanism_behavior_and_unknown() {
-    assert_eq!(field_class("ceilings.max_hops"), Some(FieldClass::Mechanism));
-    assert_eq!(field_class("gates.authorization"), Some(FieldClass::Mechanism));
+    assert_eq!(
+        field_class("ceilings.max_hops"),
+        Some(FieldClass::Mechanism)
+    );
+    assert_eq!(
+        field_class("gates.authorization"),
+        Some(FieldClass::Mechanism)
+    );
     assert_eq!(field_class("mode"), Some(FieldClass::Behavior));
     assert_eq!(field_class("tiers.hot"), Some(FieldClass::Behavior));
     assert_eq!(field_class("nonexistent.path"), None);

@@ -74,7 +74,9 @@ pub struct PreflightShortfallSample {
 
 impl fmt::Debug for PreflightShortfallSample {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PreflightShortfallSample").field("kind", &self.kind).finish_non_exhaustive()
+        f.debug_struct("PreflightShortfallSample")
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
     }
 }
 
@@ -120,13 +122,17 @@ pub fn aggregate_preflight_shortfalls(
     }
     let mut cells: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     for sample in samples {
-        cells.entry(sample.kind).or_default().insert(sample.participant);
+        cells
+            .entry(sample.kind)
+            .or_default()
+            .insert(sample.participant);
     }
     Ok(cells
         .into_iter()
         .filter_map(|(kind, participants)| {
             let participants = participants.len();
-            (participants >= minimum_participants).then_some(PreflightShortfallCell { kind, participants })
+            (participants >= minimum_participants)
+                .then_some(PreflightShortfallCell { kind, participants })
         })
         .collect())
 }
@@ -136,7 +142,10 @@ mod shortfall_aggregate_tests {
     use super::*;
 
     fn sample(participant: u8, kind: PreflightShortfallKind) -> PreflightShortfallSample {
-        PreflightShortfallSample { participant: [participant; 16], kind }
+        PreflightShortfallSample {
+            participant: [participant; 16],
+            kind,
+        }
     }
 
     #[test]
@@ -151,24 +160,38 @@ mod shortfall_aggregate_tests {
         ];
         assert_eq!(
             aggregate_preflight_shortfalls(&samples, 2, 5),
-            Ok(vec![PreflightShortfallCell { kind: MissingCapability, participants: 2 }])
+            Ok(vec![PreflightShortfallCell {
+                kind: MissingCapability,
+                participants: 2
+            }])
         );
-        assert_eq!(aggregate_preflight_shortfalls(&samples, 3, 5), Ok(Vec::new()));
+        assert_eq!(
+            aggregate_preflight_shortfalls(&samples, 3, 5),
+            Ok(Vec::new())
+        );
     }
 
     #[test]
     fn shortfall_report_bytes_are_fixed_categories_in_stable_order() {
         use PreflightShortfallKind::{InsufficientBudget, MissingCapability};
         let samples = [
-            sample(2, InsufficientBudget), sample(1, MissingCapability),
-            sample(1, InsufficientBudget), sample(2, MissingCapability),
+            sample(2, InsufficientBudget),
+            sample(1, MissingCapability),
+            sample(1, InsufficientBudget),
+            sample(2, MissingCapability),
         ];
         let expected = serde_json::json!([
             {"kind":"missing_capability","participants":2},
             {"kind":"insufficient_budget","participants":2},
         ]);
         let computed = aggregate_preflight_shortfalls(&samples, 2, 4);
-        assert_eq!(computed.as_ref().ok().and_then(|cells| serde_json::to_value(cells).ok()), Some(expected));
+        assert_eq!(
+            computed
+                .as_ref()
+                .ok()
+                .and_then(|cells| serde_json::to_value(cells).ok()),
+            Some(expected)
+        );
     }
 
     #[test]

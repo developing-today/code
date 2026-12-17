@@ -193,7 +193,7 @@ describe("Phaser ID world scene adapter", () => {
           },
         },
         pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
-      })
+      }),
     ).toThrow("subscription unavailable");
 
     for (const event of ["start", "shutdown", "destroy"]) {
@@ -246,13 +246,15 @@ describe("Phaser ID world scene adapter", () => {
       scene,
       session: host,
       pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
-      semanticControls: [{
-        button,
-        toIntent: () => {
-          scene.events.emit("shutdown");
-          return { type: "unused", x: 0, y: 0 };
+      semanticControls: [
+        {
+          button,
+          toIntent: () => {
+            scene.events.emit("shutdown");
+            return { type: "unused", x: 0, y: 0 };
+          },
         },
-      }],
+      ],
     });
     expect(button.dispatchEvent(new MouseEvent("click", { cancelable: true }))).toBe(true);
     expect(host.intents).toEqual([]);
@@ -264,12 +266,14 @@ describe("Phaser ID world scene adapter", () => {
     const host = new FakeWorldHost();
     const button = document.createElement("button");
     const control = { button, toIntent: () => null };
-    expect(() => bindPhaserSceneToWorld({
-      scene,
-      session: host,
-      pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
-      semanticControls: [control, control],
-    })).toThrow("only once");
+    expect(() =>
+      bindPhaserSceneToWorld({
+        scene,
+        session: host,
+        pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
+        semanticControls: [control, control],
+      }),
+    ).toThrow("only once");
     expect(host.activeRegistrations).toBe(0);
     expect(scene.events.listenerCount("start")).toBe(0);
   });
