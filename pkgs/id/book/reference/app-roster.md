@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `c6a905682adb15f1be2c2934a278bdb1ff1b10b446124198055edcbf81a64cfc` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `ab5dec397f9af5e93ddcff2113229e8e12d18e0a0070ffbc937bd41c1a38b786` (sorted paths and manifest contents).
 
-Tracked app manifests: **211**.
+Tracked app manifests: **212**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -19,6 +19,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `bellhop-peak` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `bill-split` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `binairo` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `bomber-arena` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `bookmarks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `brass-darts` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `bricks` | `program/` | roc-world, roc-web-wasm |
