@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `834accb39ec8ed6531607531e2f9ec60d488f23d9304239884d989b66262b539` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `1ddb7e5738878ece609a83ffc3d4e7f81516fbfc4e6212db27ed17fc2d9afa38` (sorted paths and manifest contents).
 
-Tracked app manifests: **205**.
+Tracked app manifests: **207**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -144,6 +144,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `patience` | `program/` | roc-world, roc-web-wasm |
 | `pebble-sow` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `peg-solitaire` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `pentomino-tiling` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `phpbb` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pig-picnic` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pinwheel-pier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -170,6 +171,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `sale-price` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `savings-goal` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `seed-germination-planner` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `serial-baud-timing` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sheets` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shift-hours` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shikaku` | `program/` | roc-world, roc-web-wasm, roc-stdio |
