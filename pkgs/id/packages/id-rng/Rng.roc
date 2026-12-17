@@ -21,6 +21,20 @@ Rng := {}.{
         { state: next, face: 1 + next % 6 }
     }
 
+    ## Roll up to 64 dice using the existing replay stream and return
+    ## faces in draw order. Zero rolls leave even a raw zero state alone.
+    roll_sixes : U64, U64 -> Try({ state : U64, faces : List(U64) }, [TooManyRolls])
+    roll_sixes = |state, count| {
+        if count > 64 {
+            Err(TooManyRolls)
+        } else {
+            Ok(List.fold(List.repeat(0.U8, count), { state, faces: [] }, |acc, _| {
+                rolled = roll_six(acc.state)
+                { state: rolled.state, faces: List.append(acc.faces, rolled.face) }
+            }))
+        }
+    }
+
     ## Advance once and choose a zero-based index below a nonzero count.
     ## This is the legacy modulo stream, not uniform or secret randomness.
     draw_index : U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange])
@@ -29,5 +43,47 @@ Rng := {}.{
     } else {
         next = step(state)
         Ok({ state: next, index: next % count })
+    }
+
+    ## Reproduce the source-order removal deal used by legacy Bridge/Hearts.
+    ## Supply the caller's existing post-salt RNG state. Step once per card,
+    ## discard the low ten bits, pick by modulo and remove the chosen card.
+    ## This is replay compatibility, not unbiased or secret randomness.
+    legacy_deal_order : U64, List(a) -> Try({ state : U64, cards : List(a) }, [TooManyCards])
+    legacy_deal_order = |state, deck| {
+        count = List.len(deck)
+        if count > 256 {
+            Err(TooManyCards)
+        } else {
+            result = draw_legacy_prefix(state, deck, count)
+            Ok({ state: result.state, cards: result.cards })
+        }
+    }
+
+    ## Draw exactly count cards, preserving source order among the survivors.
+    ## Supply the returned state and remaining cards to continue the same deal.
+    ## A zero draw preserves even a raw zero state.
+    legacy_deal_prefix : U64, List(a), U64 -> Try({ state : U64, cards : List(a), remaining : List(a) }, [TooManyCards, TooManyDraws])
+    legacy_deal_prefix = |state, deck, count| {
+        size = List.len(deck)
+        if size > 256 {
+            Err(TooManyCards)
+        } else if count > size {
+            Err(TooManyDraws)
+        } else {
+            result = draw_legacy_prefix(state, deck, count)
+            Ok({ state: result.state, cards: result.cards, remaining: result.left })
+        }
+    }
+
+    draw_legacy_prefix : U64, List(a), U64 -> { state : U64, cards : List(a), left : List(a) }
+    draw_legacy_prefix = |state, deck, count| {
+        List.fold(List.take_first(deck, count), { state, left: deck, cards: List.with_capacity(count) }, |acc, fallback| {
+            next = step(acc.state)
+            pick = (next / 1024) % List.len(acc.left)
+            card = List.get(acc.left, pick) ?? fallback
+            rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
+            { state: next, left: rest, cards: List.append(acc.cards, card) }
+        })
     }
 }

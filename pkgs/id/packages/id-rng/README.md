@@ -12,6 +12,9 @@ does not provide secret randomness or read clocks, files, or the host.
 - `Rng.roll_six(state)` advances once and returns both the new state
   and a face in 1–6. The modulo projection preserves existing games'
   streams; it is not an unbiased sampler.
+- `Rng.roll_sixes(state, count)` returns up to 64 six-sided rolls in
+  replay order and the final state. A zero count leaves the state intact;
+  larger requests return `Err(TooManyRolls)`.
 - `Rng.draw_index(state, count)` advances once and returns a zero-based
   index below a positive count. A zero count returns `Err(EmptyRange)`
   instead of advancing or taking a remainder. Use the returned state before

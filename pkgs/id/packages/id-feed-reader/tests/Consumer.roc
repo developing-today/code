@@ -32,3 +32,58 @@ expect {
         entries: [{ title: "Complete", link: "", id: "", summary: "" }],
     }
 }
+
+expect {
+    result = App.parse_feed("<rss><channel><item><title>First item</title></item></channel></rss>")
+    result == { title: "", entries: [{ title: "First item", link: "", id: "", summary: "" }] }
+}
+
+expect {
+    result = App.parse_feed("<feed><entry><title>First Atom entry</title><id>one</id></entry></feed>")
+    result == { title: "", entries: [{ title: "First Atom entry", link: "", id: "one", summary: "" }] }
+}
+
+expect App.parse_feed("<feed><title>Quiet feed</title></feed>") == { title: "Quiet feed", entries: [] }
+
+first_entry_link : Str -> Str
+first_entry_link = |xml| match List.first(App.parse_feed(xml).entries) {
+    Ok(entry) => entry.link
+    Err(_) => "(no entry)"
+}
+
+expect first_entry_link("<feed><entry><link rel=\"self\" href=\"/api\"/><link href=\"/mp3\" rel=\"enclosure\"/><link rel=\"alternate\" href=\"/article\"/></entry></feed>") == "/article"
+expect first_entry_link("<feed><entry><summary><a href=\"/other\">Other</a></summary><linker href=\"/wrong\"/><link data-href=\"/not\" title='x > y' href = '/correct'/></entry></feed>") == "/correct"
+expect first_entry_link("<feed><entry><link rel=\"via\" href=\"/external\"/></entry></feed>") == ""
+expect first_entry_link("<feed><entry><link href=\"/first\"/><link rel=\"alternate\" href=\"/second\"/></entry></feed>") == "/first"
+
+expect first_entry_link("<feed><entry><link href=\"/items?a=1&amp;b=2&amp;c=3\"/></entry></feed>") == "/items?a=1&b=2&c=3"
+
+expect first_entry_link("<rss><channel><item><link>/items?a=1&amp;b=2</link></item></channel></rss>") == "/items?a=1&b=2"
+
+expect first_entry_link("<feed><entry><link href=\"/items?note=R&amp;amp;D&amp;other=%26amp%3B\"/></entry></feed>") == "/items?note=R&amp;D&other=%26amp%3B"
+
+expect {
+    first = "<item><title>最初</title><guid>first</guid></item>"
+    middle = "<item><title>Milieu é</title><guid>middle</guid></item>"
+    last = "<item><title>শেষ</title><guid>last</guid></item>"
+    hidden = "<item><title>Over the limit</title><guid>hidden</guid></item>"
+    xml = Str.join_with(List.concat(["<rss><channel><title>Éditions</title>", first], List.concat(List.repeat(middle, 98), [last, hidden, "</channel></rss>"])), "")
+    result = App.parse_feed(xml)
+    result.title == "Éditions" and List.map(result.entries, |entry| entry.id) == List.concat(["first"], List.concat(List.repeat("middle", 98), ["last"]))
+}
+
+expect {
+    result = App.parse_feed("<feed><entry xml:lang='fr' note='α > β'><title>Actualité</title><id>un</id></entry><entry><title>Second</title><id>deux</id></entry></feed>")
+    result.title == "" and List.map(result.entries, |entry| entry.id) == ["un", "deux"] and
+        List.map(result.entries, |entry| entry.title) == ["Actualité", "Second"]
+}
+
+expect {
+    result = App.parse_feed("<rss><channel><title>Daily</title><item/><item xml:lang='en' /><itemized><title>Not an item</title></itemized><item xml:lang='en'><title>First real item</title><guid>one</guid></item></channel></rss>")
+    result == { title: "Daily", entries: [{ title: "First real item", link: "", id: "one", summary: "" }] }
+}
+
+expect {
+    result = App.parse_feed("<feed><title>Empty</title><entry xml:lang='en'/><entry /></feed>")
+    result == { title: "Empty", entries: [] }
+}

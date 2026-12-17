@@ -86,3 +86,35 @@ expect match Monthly.preview(case_rule(1, Recurrence.MonthEnd.SkipMonth, 0), sta
     Err(Monthly.Failure.InvalidEnding) => Bool.True
     _ => Bool.False
 }
+
+## Literal civil oracle: every second month from Dec 2023 visits Dec,
+## Feb, Apr, Jun, Aug and Oct. Dec consumes COUNT before the window.
+leap_count_rule : Recurrence.MonthEnd -> Monthly.Rule
+leap_count_rule = |month_end| {
+    start: { year: 2023, month: 12, day: 31 },
+    interval: 2,
+    month_end,
+    ending: Monthly.Ending.Count(3),
+    excluded: [{ year: 2024, month: 2, day: 29 }],
+}
+
+expect {
+    from : Recurrence.Date
+    from = { year: 2024, month: 1, day: 1 }
+    through : Recurrence.Date
+    through = { year: 2024, month: 10, day: 31 }
+    # The clamped leap day is valid and consumes COUNT even though excluded.
+    rule = leap_count_rule(Recurrence.MonthEnd.LastDay)
+    matches(Monthly.preview(rule, from, through, 1), [20240430], Bool.False)
+}
+
+expect {
+    from : Recurrence.Date
+    from = { year: 2024, month: 1, day: 1 }
+    through : Recurrence.Date
+    through = { year: 2024, month: 10, day: 31 }
+    # Feb, Apr and Jun lack day 31: none consume COUNT in skip mode.
+    rule = leap_count_rule(Recurrence.MonthEnd.SkipMonth)
+    matches(Monthly.preview(rule, from, through, 2), [20240831, 20241031], Bool.False) and
+        matches(Monthly.preview(rule, from, through, 1), [20240831], Bool.True)
+}

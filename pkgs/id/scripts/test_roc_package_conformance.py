@@ -1,12 +1,19 @@
 """Conformance evidence must not turn a skipped or stale test into a pass."""
 
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+from io import StringIO
+import json
 from pathlib import Path
 import subprocess
+import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from roc_package_conformance import base_rows, check, generate, markdown, render_checked, verdict
+from roc_package_conformance import (
+    base_rows, check, generate, main, markdown, record_status, render_checked, verdict,
+)
 
 ROOT = Path(".")
 SOURCE = {"revision": "a" * 40, "roc": "pinned"}
@@ -40,6 +47,23 @@ class Conformance(unittest.TestCase):
         with patch("roc_package_conformance.package_inventory", return_value=[unrelated]):
             self.assertIsNone(next(base_rows(ROOT))["fixture"])
 
+    def test_only_canonical_starter_manifest_counts_as_standalone_witness(self):
+        canonical = "packages/id-starter-witness/package.roc"
+        item = {"package": "id-starter-witness", "manifest": canonical,
+                "modules": ["Witness"], "import_policy": "unclassified",
+                "consumer_manifests": []}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch("roc_package_conformance.package_inventory", return_value=[item]):
+                self.assertIsNone(next(base_rows(root))["fixture"])
+                (root / canonical).parent.mkdir(parents=True)
+                (root / canonical).write_text("package [Witness] {}", encoding="utf-8")
+                self.assertEqual(next(base_rows(root))["fixture"], canonical)
+                item["manifest"] = "packages/id-starter-witness/renamed.roc"
+                self.assertIsNone(next(base_rows(root))["fixture"])
+                item.update(package="id-unrelated", manifest=canonical)
+                self.assertIsNone(next(base_rows(root))["fixture"])
+
     def test_only_one_positive_total_and_success_qualify(self):
         self.assertEqual(verdict(completed()), ("suite-passed", 4))
         self.assertEqual(verdict(completed(stdout="\x1b[32mAll (1) tests passed in 2 ms.\x1b[0m\n")),
@@ -72,10 +96,10 @@ class Conformance(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "stale record"):
                 render_checked(ROOT, data)
 
-    def verify(self, data, source=SOURCE, rows=ROWS):
+    def verify(self, data, source=SOURCE, rows=ROWS, required=()):
         with patch("roc_package_conformance.identity", return_value=source), \
              patch("roc_package_conformance.base_rows", return_value=iter(rows)):
-            return check(ROOT, data)
+            return check(ROOT, data, required=required)
 
     def test_found_fixture_is_not_automatically_verified(self):
         data, calls = self.record()
@@ -92,6 +116,103 @@ class Conformance(unittest.TestCase):
         self.assertEqual(data["packages"][1]["status"], "no-dedicated-fixture")
         with self.assertRaisesRegex(ValueError, "unknown package"):
             self.record({"nonexistent"})
+
+    def test_all_dedicated_runs_each_fixture_once_and_not_missing_ones(self):
+        data, calls = self.record(None)
+        self.assertEqual([args[-1] for _, args, _ in calls],
+                         [ROWS[0]["fixture"], ROWS[2]["fixture"]])
+        self.assertEqual([row["status"] for row in data["packages"]],
+                         ["suite-passed", "no-dedicated-fixture", "suite-passed"])
+        self.assertEqual(record_status(data, None), 0)
+        self.assertEqual(record_status(data, {"id-alpha", "id-beta"}), 1)
+        self.assertEqual(record_status({"packages": [data["packages"][1]]}, None), 1)
+        data["packages"][2]["status"] = "failed"
+        self.assertEqual(record_status(data, None), 1)
+
+    def test_cli_keeps_all_dedicated_mutually_exclusive_from_named_packages(self):
+        data, _ = self.record(None)
+        with patch.object(sys, "argv", ["recorder", "record", "--all-dedicated",
+                                       "--format", "json"]), \
+             patch("roc_package_conformance.generate", return_value=data) as capture, \
+             redirect_stdout(StringIO()) as output:
+            self.assertEqual(main(), 0)
+            self.assertIn("no-dedicated-fixture", output.getvalue())
+            capture.assert_called_once_with(Path(__file__).resolve().parents[1], None)
+        for flags in ([], ["--package", "id-alpha", "--all-dedicated"]):
+            with self.subTest(flags=flags), patch.object(sys, "argv", ["recorder", "record", *flags]), \
+                 redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
+                main()
+            self.assertEqual(raised.exception.code, 2)
+
+    def test_required_package_must_have_a_passing_witness(self):
+        partial, _ = self.record()
+        self.verify(partial, required=["id-alpha"])
+        for name, status in [("id-beta", "no-dedicated-fixture"), ("id-gamma", "not-run")]:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, status):
+                self.verify(partial, required=["id-alpha", name])
+        with self.assertRaisesRegex(ValueError, "unknown required package"):
+            self.verify(partial, required=["id-unknown"])
+        failed, _ = self.record(simulated=lambda: completed(1))
+        with self.assertRaisesRegex(ValueError, "recorded failed"):
+            self.verify(failed, required=["id-alpha"])
+
+    def test_check_cli_accepts_repeated_required_packages_without_running_tests(self):
+        data, _ = self.record(None)
+        for required, status in [(["id-alpha", "id-gamma"], 0), (["id-alpha", "id-beta"], 2)]:
+            flags = [flag for name in required for flag in ("--require-passed", name)]
+            with (
+                self.subTest(required=required),
+                patch.object(sys, "argv", ["recorder", "check", "evidence.json", *flags]),
+                patch.object(Path, "read_text", return_value=json.dumps(data)),
+                patch("roc_package_conformance.identity", return_value=SOURCE),
+                patch("roc_package_conformance.base_rows", return_value=iter(ROWS)),
+                patch("roc_package_conformance.generate") as capture,
+                redirect_stdout(StringIO()),
+                redirect_stderr(StringIO()),
+            ):
+                self.assertEqual(main(), status)
+                capture.assert_not_called()
+
+    def test_check_and_render_refuse_ambiguous_evidence_before_verifying(self):
+        invalid = [
+            ('{"schema": 1, "schema": 1}', "duplicate conformance record field: schema"),
+            ('{"packages": [{"status": "failed", "status": "suite-passed"}]}',
+             "duplicate conformance record field: status"),
+            ('{"packages": [{"aggregate_tests": NaN}]}', "non-finite conformance record value: NaN"),
+        ]
+        for action in ("check", "render"):
+            for raw, diagnostic in invalid:
+                with (
+                    self.subTest(action=action, diagnostic=diagnostic),
+                    patch.object(sys, "argv", ["recorder", action, "evidence.json"]),
+                    patch.object(Path, "read_text", return_value=raw),
+                    patch("roc_package_conformance.identity") as source,
+                    redirect_stdout(StringIO()) as output,
+                    redirect_stderr(StringIO()) as errors,
+                ):
+                    self.assertEqual(main(), 2)
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertIn(diagnostic, errors.getvalue())
+                    source.assert_not_called()
+
+    def test_check_requires_exact_record_and_nullable_package_fields(self):
+        data, _ = self.record()
+        changed = deepcopy(data)
+        changed["unverified_total"] = 9000
+        with self.assertRaisesRegex(ValueError, "unexpected conformance record fields"):
+            self.verify(changed)
+        for field in ("fixture", "aggregate_tests"):
+            changed = deepcopy(data)
+            del changed["packages"][1][field]  # Both keys exist even when their values are null.
+            with self.subTest(missing=field), self.assertRaisesRegex(
+                ValueError, "unexpected conformance package fields"
+            ):
+                self.verify(changed)
+        changed = deepcopy(data)
+        changed["packages"][0]["extra"] = "not part of the witness schema"
+        with self.assertRaisesRegex(ValueError, "unexpected conformance package fields"):
+            self.verify(changed)
+        self.verify(data)
 
     def test_timeout_is_a_failure_not_zero_test_pass(self):
         def timeout():

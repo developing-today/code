@@ -62,6 +62,25 @@ Conversion := {}.{
             }
         }
     }
+
+    ## Convert a signed change in temperature, not an absolute reading.
+    ## No freezing-point offset or absolute-zero floor applies to a change.
+    convert_temperature_delta : I64, TemperatureUnit, TemperatureUnit -> Try(Rational, TemperatureFailure)
+    convert_temperature_delta = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000000) or thousandths > 1000000000 {
+            Err(TemperatureFailure.TemperatureOutOfRange)
+        } else {
+            delta_ninths = match source {
+                TemperatureUnit.Fahrenheit => thousandths * 5
+                TemperatureUnit.Celsius | TemperatureUnit.Kelvin => thousandths * 9
+            }
+            denominator = match destination {
+                TemperatureUnit.Fahrenheit => 5000
+                TemperatureUnit.Celsius | TemperatureUnit.Kelvin => 9000
+            }
+            Ok(temperature_ratio(delta_ninths, denominator))
+        }
+    }
 }
 
 UnitInfo : { is_length : Bool, factor : I64 }

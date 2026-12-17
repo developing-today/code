@@ -19,6 +19,36 @@ Fixed := { raw : I32 }.{
     to_int : Fixed -> I64
     to_int = |value| I64.div_trunc_by(wide(value), scale)
 
+    ## Round toward negative infinity, for example to the containing cell.
+    floor_int : Fixed -> I64
+    floor_int = |value| {
+        whole = to_int(value)
+        if wide(value) < whole * scale { whole - 1 } else { whole }
+    }
+
+    ## Round toward positive infinity. The widened integer can hold 32768.
+    ceil_int : Fixed -> I64
+    ceil_int = |value| {
+        whole = to_int(value)
+        if wide(value) > whole * scale { whole + 1 } else { whole }
+    }
+
+    ## Round to the closest integer without floats; exact halves choose even.
+    round_int_even : Fixed -> I64
+    round_int_even = |value| {
+        whole = to_int(value)
+        fraction = wide(value) - whole * scale
+        magnitude = if fraction < 0 { 0 - fraction } else { fraction }
+        half = scale / 2
+        if magnitude < half or (magnitude == half and whole % 2 == 0) {
+            whole
+        } else if fraction < 0 {
+            whole - 1
+        } else {
+            whole + 1
+        }
+    }
+
     add : Fixed, Fixed -> Try(Fixed, [Overflow])
     add = |left, right| checked(wide(left) + wide(right))
 
@@ -31,6 +61,30 @@ Fixed := { raw : I32 }.{
     ## Keep the full I64 product before rescaling toward zero.
     mul : Fixed, Fixed -> Try(Fixed, [Overflow])
     mul = |left, right| checked(I64.div_trunc_by(wide(left) * wide(right), scale))
+
+    ## Add two full-width products before rescaling once toward zero.
+    ## Reject an unrepresentable final value without adding terms that
+    ## could overflow I64. Opposing products may cancel without narrowing.
+    sum_products : Fixed, Fixed, Fixed, Fixed -> Try(Fixed, [Overflow])
+    sum_products = |a, b, c, d| round_products(wide(a) * wide(b), wide(c) * wide(d))
+
+    ## Compute a*b - c*d before one rescaling toward zero. Negating a
+    ## widened product is safe even when a fixed-point operand is I32 min.
+    difference_products : Fixed, Fixed, Fixed, Fixed -> Try(Fixed, [Overflow])
+    difference_products = |a, b, c, d| round_products(wide(a) * wide(b), 0 - (wide(c) * wide(d)))
+
+    round_products : I64, I64 -> Try(Fixed, [Overflow])
+    round_products = |first, second| {
+        # Exclusive bounds in product units, accounting for signed truncation.
+        # Subtracting a single I32 product from either bound fits in I64.
+        lower = -2147483649 * scale
+        upper = 2147483648 * scale
+        if second <= lower - first or second >= upper - first {
+            Err(Overflow)
+        } else {
+            checked(I64.div_trunc_by(first + second, scale))
+        }
+    }
 
     ## Scale before dividing, and round toward zero. Never saturate or wrap.
     div : Fixed, Fixed -> Try(Fixed, [Overflow, DivideByZero])
