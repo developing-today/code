@@ -48,7 +48,10 @@ function appLink(appId) {
   if (appId!==id) url.searchParams.delete("sprite");
   if (url.hash.startsWith("#peer=")) url.hash="";
   if (appId!==id && (midway.has(id) || id==="pacifism")) url.searchParams.delete("seed");
-  if (appId!==id && id==="pacifism") url.searchParams.delete("walls");
+  if (appId!==id && id==="pacifism") {
+    url.searchParams.delete("walls");
+    url.searchParams.delete("curve");
+  }
   return url.href;
 }
 const surface = $("surface");
@@ -1514,7 +1517,7 @@ async function start() {
   }
   if (arena) {
     $("restart").textContent="New run";
-    $("restart").onclick=()=>newPacifismRun("restart");
+    $("restart").onclick=()=>newPacifismRun(arena.newEvent());
   }
   if (playable && !arena) {
     const focus = $("focus-game");

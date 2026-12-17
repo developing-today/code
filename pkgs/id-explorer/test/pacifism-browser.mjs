@@ -72,7 +72,7 @@ try {
     await settings.waitFor({state:"hidden"});
   };
   await open("");
-  assert.equal((await state()).initial.walls,"classic");
+  assert.deepEqual((await state()).initial,{action:"pacifism.start",walls:"classic",curve:"ramp-v1"});
   await page.tap("#step");
   assert.equal((await state()).ticks,1);
   await page.tap("#pacifism-options");
@@ -140,7 +140,7 @@ try {
   // An explicit replay link opens fresh, never the autosaved board.
   await open("&seed=4001&walls=safe");
   assert.equal((await state()).seed,"4001");
-  assert.equal((await state()).initial.walls,"safe");
+  assert.deepEqual((await state()).initial,{action:"pacifism.start",walls:"safe"});
   await page.tap("#pacifism-options");
   assert.equal(await settings.locator('[name="feel"]').inputValue(),"fine");
   await settings.getByText("Cancel",{exact:true}).tap();
