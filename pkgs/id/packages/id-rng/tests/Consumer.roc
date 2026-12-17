@@ -137,3 +137,22 @@ expect Rng.legacy_deal_prefix(0, ["still here"], 0) == Ok({ state: 0, cards: [],
 
 expect Rng.legacy_deal_prefix(0, [1.U8], 2) == Err(TooManyDraws) and
     Rng.legacy_deal_prefix(0, List.repeat(0.U8, 257), 0) == Err(TooManyCards)
+
+expect {
+    first = Rng.draw_index(0, 3) ?? crash "valid first bound"
+    second = Rng.draw_index(first.state, 17) ?? crash "valid second bound"
+    third = Rng.draw_index(second.state, 1) ?? crash "valid last bound"
+    Rng.draw_indices(0, [3, 17, 1]) == Ok({
+        state: third.state, indices: [first.index, second.index, third.index],
+    })
+}
+
+expect Rng.draw_indices(0, []) == Ok({ state: 0, indices: [] })
+
+expect Rng.draw_indices(0, List.repeat(1, 64)) == Ok({
+    state: replay(0, 64).state, indices: List.repeat(0, 64),
+})
+
+expect Rng.draw_indices(7, [4, 19, 0, 21]) == Err(EmptyRangeAt(2))
+
+expect Rng.draw_indices(7, List.repeat(0, 65)) == Err(TooManyDraws)
