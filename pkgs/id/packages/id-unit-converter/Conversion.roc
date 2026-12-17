@@ -9,6 +9,7 @@ Conversion := {}.{
     DurationUnit := [Microsecond, Millisecond, Second, Minute, Hour, Day, Week].{}
     EnergyUnit := [Joule, Kilojoule, Megajoule, WattHour, KilowattHour].{}
     PressureUnit := [Pascal, Hectopascal, Kilopascal, Bar, StandardAtmosphere].{}
+    CapacityUnit := [Byte, Kilobyte, Megabyte, Gigabyte, Kibibyte, Mebibyte, Gibibyte].{}
     TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
     TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
     Rational := { numerator : I64, denominator : I64 }.{}
@@ -107,6 +108,17 @@ Conversion := {}.{
         }
     }
 
+    ## Exact signed storage differences; decimal and binary units are
+    ## explicit and do not depend on which capacity a host labels "GB".
+    convert_capacity : I64, CapacityUnit, CapacityUnit -> Try(Rational, Failure)
+    convert_capacity = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * capacity_factor(source), 1000 * capacity_factor(destination)))
+        }
+    }
+
     ## Convert signed thousandths of a source degree; output is the exact
     ## number of whole destination degrees as a reduced signed fraction.
     ## Both source signs are bounded to 1,000,000,000 thousandths; actual
@@ -182,6 +194,17 @@ pressure_factor = |unit| match unit {
     Conversion.PressureUnit.Kilopascal => 1000
     Conversion.PressureUnit.Bar => 100000
     Conversion.PressureUnit.StandardAtmosphere => 101325
+}
+
+capacity_factor : Conversion.CapacityUnit -> I64
+capacity_factor = |unit| match unit {
+    Conversion.CapacityUnit.Byte => 1
+    Conversion.CapacityUnit.Kilobyte => 1000
+    Conversion.CapacityUnit.Megabyte => 1000000
+    Conversion.CapacityUnit.Gigabyte => 1000000000
+    Conversion.CapacityUnit.Kibibyte => 1024
+    Conversion.CapacityUnit.Mebibyte => 1048576
+    Conversion.CapacityUnit.Gibibyte => 1073741824
 }
 
 UnitInfo : { is_length : Bool, factor : I64 }

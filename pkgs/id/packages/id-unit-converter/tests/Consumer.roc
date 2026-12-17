@@ -192,3 +192,28 @@ expect match Conversion.convert_pressure(-1000001, Conversion.PressureUnit.Bar, 
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+expect match Conversion.convert_capacity(1000, Conversion.CapacityUnit.Gibibyte, Conversion.CapacityUnit.Mebibyte) {
+    Ok(ratio) => ratio.numerator == 1024 and ratio.denominator == 1
+    _ => Bool.False
+}
+
+expect match Conversion.convert_capacity(1000, Conversion.CapacityUnit.Kibibyte, Conversion.CapacityUnit.Kilobyte) {
+    Ok(ratio) => ratio.numerator == 128 and ratio.denominator == 125
+    _ => Bool.False
+}
+
+expect match Conversion.convert_capacity(-1000, Conversion.CapacityUnit.Gigabyte, Conversion.CapacityUnit.Megabyte) {
+    Ok(ratio) => ratio.numerator == -1000 and ratio.denominator == 1
+    _ => Bool.False
+}
+
+expect match Conversion.convert_capacity(1, Conversion.CapacityUnit.Byte, Conversion.CapacityUnit.Gibibyte) {
+    Ok(ratio) => ratio.numerator == 1 and ratio.denominator == 1073741824000
+    _ => Bool.False
+}
+
+expect match Conversion.convert_capacity(1000001, Conversion.CapacityUnit.Gibibyte, Conversion.CapacityUnit.Byte) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
