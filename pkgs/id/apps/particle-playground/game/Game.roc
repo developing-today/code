@@ -202,8 +202,8 @@ emit = |m|
 
 Pull : { vx : I64, vy : I64 }
 
-pull : Model, List(U64), Mote -> Pull
-pull = |m, wells, p|
+pull : List(U64), Mote -> Pull
+pull = |wells, p|
     List.fold(wells, { vx: p.vx, vy: p.vy + 1 }, |acc, c| {
         dx = centre(c % columns) - p.x
         dy = centre(c / columns) - p.y
@@ -217,7 +217,7 @@ fly : Model -> Model
 fly = |m| {
     wells = List.keep_if(indices(List.len(m.field)), |c| field_at(m, c) == well)
     flown = List.fold(m.motes, { motes: [], caught: 0 }, |acc, p| {
-        pulled = pull(m, wells, p)
+        pulled = pull(wells, p)
         vx0 = clamp(pulled.vx - cut(pulled.vx * m.drag, 16))
         vy0 = clamp(pulled.vy - cut(pulled.vy * m.drag, 16))
         x_hit = blocked(m, p.x + vx0, p.y)
@@ -402,3 +402,39 @@ expect {
     and points(out) == 2670 and restore(snapshot(out)) == out
 }
 expect init(0).emitter == 49 and init(0).cup == 14 and List.count_if(init(0).field, |f| f == rock) == 8
+expect start(0, 1).cup == 13 and List.count_if(start(0, 1).field, |f| f == rock) == 4
+expect start(0, 3).cup == 15 and List.count_if(start(0, 3).field, |f| f == rock) == 12
+expect init(5).emitter == 54 and init(5).cup == 13 and init(37).emitter == 26 and init(89).cup == 18
+
+## With nothing placed the stream misses the cup and the emitter runs dry.
+expect {
+    out = play(init(0), "p${dots(400)}")
+    out.phase == "empty" and out.caught == 0 and out.clock == 231 and out.supply == 0 and points(out) == 0
+}
+
+## A particle leaves every other tick from the emitter's centre with jitter.
+expect {
+    out = play(init(0), "nnnn")
+    xs = List.map(out.motes, |p| p.x)
+    vs = List.map(out.motes, |p| p.vx)
+    out.clock == 4 and out.supply == 98 and xs == [56, 42] and List.map(out.motes, |p| p.y) == [54, 45] and vs == [8, 9]
+}
+expect play(init(0), "b${Str.join_with(List.repeat("db", 9), "")}").path == "bdbdbdbdbdbdbdbdd"
+expect List.count_if(play(init(0), "qdqdqdqdq").field, |f| f == well) == 3
+expect List.count_if(play(init(0), "bb").field, |f| f == bumper) == 0
+expect {
+    out = play(init(0), "eeeeeeeeerrrrr")
+    out.aim == 1 and out.drag == 2
+}
+expect play(init(0), Str.join_with(List.repeat("w", 20), "")).cursor == 12
+## The emitter's square takes nothing.
+expect play(init(0), "wwwwaaaaaaaaaaaq").path == "wwwwaaaaaaaaaaa"
+expect play(init(0), "pn").clock == 0 and play(init(0), ".").path == ""
+expect play(init(0), "dv").difficulty == 2 and update(init(0), 1, "v").difficulty == 3
+expect restore("PP1") == init(0) and restore("PP1994") == init(0) and restore("PP1992") == init(89) and restore("XX1102") == init(0)
+expect {
+    out = play(init(0), route_zero)
+    update(out, 1, "x") == out and update(out, 1, "tick") == out and wants(out) == wants(init(0))
+}
+expect Str.contains(view(init(0)), "Caught 0 of 25") and Str.contains(view(init(0)), "Emitter aims east")
+expect Str.contains(records(play(init(0), route_zero)), "\"p1\":2670")
