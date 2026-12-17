@@ -381,3 +381,27 @@ expect match Graph.decode_pages_with_page_limit(never_decode, 5, too_wide_batch,
     Err(PayloadBudgetExceeded) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    page : Graph.GraphPage
+    page = { prior: 3, through: 5, frames: [Graph.GraphFrame.RowAdded([42])] }
+    match Graph.decode_to_expected_cursor(query, 3, 6, [page], { pages: 2, frames: 1, payload_bytes: 1 }) {
+        Err(UnexpectedFinalCursor) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match Graph.decode_to_expected_cursor(query, 3, 6, [
+    { prior: 3, through: 5, frames: [Graph.GraphFrame.RowAdded([42])] },
+    { prior: 5, through: 6, frames: [] },
+], { pages: 2, frames: 1, payload_bytes: 1 }) {
+    Ok(PageDeltas(result)) => result.next == 6 and List.len(result.deltas) == 1
+    _ => Bool.False
+}
+
+expect match Graph.decode_to_expected_cursor(never_decode, 3, 6, [
+    { prior: 3, through: 5, frames: [Graph.GraphFrame.Reset] },
+], { pages: 1, frames: 1, payload_bytes: 0 }) {
+    Ok(PageResetRequired) => Bool.True
+    _ => Bool.False
+}
