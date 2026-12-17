@@ -104,7 +104,7 @@ pub fn degrade(node: &SemanticDocNode, charset: Charset) -> SemanticDocNode {
             "speech-utterance" => degrade_speech(attrs, text.as_deref(), children),
             "tree" => element(
                 "list",
-                title_attrs(attrs.get("label").or_else(|| attrs.get("title"))),
+                tree_title_attrs(attrs),
                 None,
                 tree_items(children, charset),
             ),
@@ -137,11 +137,12 @@ fn text_element(kind: &str, text: String) -> SemanticDocNode {
     element(kind, BTreeMap::new(), Some(text), Vec::new())
 }
 
-fn title_attrs(title: Option<&String>) -> BTreeMap<String, String> {
-    title
-        .filter(|t| !t.trim().is_empty())
-        .map(|t| BTreeMap::from([("title".to_owned(), t.clone())]))
-        .unwrap_or_default()
+fn tree_title_attrs(attrs: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let title = attrs
+        .get("label")
+        .and_then(|label| one_line_text(label))
+        .or_else(|| attrs.get("title").and_then(|title| one_line_text(title)));
+    title.map_or_else(BTreeMap::new, |title| BTreeMap::from([("title".to_owned(), title)]))
 }
 
 fn inline_text(text: Option<&str>, children: &[SemanticDocNode]) -> String {
@@ -768,6 +769,38 @@ mod tests {
             SemanticDocNode::Text(_) => None,
         };
         assert_eq!(title.as_deref(), Some("Files"));
+    }
+
+    #[test]
+    fn native_tree_title_falls_back_to_readable_authored_title() {
+        let blank_label = el(
+            "tree",
+            &[("label", " \u{202e}\t"), ("title", " دليل\nالملفات ")],
+            None,
+            vec![el("tree-item", &[], Some("child"), vec![])],
+        );
+        let explicit = el(
+            "tree",
+            &[("label", "\u{202e}Chosen\nlabel"), ("title", "Ignored")],
+            None,
+            vec![],
+        );
+        let empty = el(
+            "tree",
+            &[("label", "\u{0007}"), ("title", "\u{202e}")],
+            None,
+            vec![],
+        );
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let title_for = |node| match degrade(node, charset) {
+                SemanticDocNode::Element { mut attrs, .. } => attrs.remove("title"),
+                SemanticDocNode::Text(_) => None,
+            };
+            assert_eq!(title_for(&blank_label).as_deref(), Some("دليل الملفات"));
+            assert_eq!(text_of(&degrade(&blank_label, charset)), "child");
+            assert_eq!(title_for(&explicit).as_deref(), Some("Chosen label"));
+            assert_eq!(title_for(&empty), None);
+        }
     }
 
     #[test]
