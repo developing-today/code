@@ -176,7 +176,8 @@ expect match Journal.append_with_limit(genesis, { title: "", ordinal: 1 }, 0) {
 }
 
 expect {
-    untouched = Journal.open("another-root", Err(Genesis), |_value : U8| [])
+    untouched : Journal.JournalHandle(U8)
+    untouched = Journal.open("another-root", Err(Genesis), |_| [])
     match Journal.append_with_limit(untouched, 0.U8, 0) {
         Ok(request) => request.entry_cbor == [] and request.previous_id == Err(Genesis)
         Err(_) => Bool.False
