@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -45,6 +46,23 @@ class Conformance(unittest.TestCase):
                          consumer_manifests=[external])
         with patch("roc_package_conformance.package_inventory", return_value=[unrelated]):
             self.assertIsNone(next(base_rows(ROOT))["fixture"])
+
+    def test_only_canonical_starter_manifest_counts_as_standalone_witness(self):
+        canonical = "packages/id-starter-witness/package.roc"
+        item = {"package": "id-starter-witness", "manifest": canonical,
+                "modules": ["Witness"], "import_policy": "unclassified",
+                "consumer_manifests": []}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch("roc_package_conformance.package_inventory", return_value=[item]):
+                self.assertIsNone(next(base_rows(root))["fixture"])
+                (root / canonical).parent.mkdir(parents=True)
+                (root / canonical).write_text("package [Witness] {}", encoding="utf-8")
+                self.assertEqual(next(base_rows(root))["fixture"], canonical)
+                item["manifest"] = "packages/id-starter-witness/renamed.roc"
+                self.assertIsNone(next(base_rows(root))["fixture"])
+                item.update(package="id-unrelated", manifest=canonical)
+                self.assertIsNone(next(base_rows(root))["fixture"])
 
     def test_only_one_positive_total_and_success_qualify(self):
         self.assertEqual(verdict(completed()), ("suite-passed", 4))
@@ -154,6 +172,47 @@ class Conformance(unittest.TestCase):
             ):
                 self.assertEqual(main(), status)
                 capture.assert_not_called()
+
+    def test_check_and_render_refuse_ambiguous_evidence_before_verifying(self):
+        invalid = [
+            ('{"schema": 1, "schema": 1}', "duplicate conformance record field: schema"),
+            ('{"packages": [{"status": "failed", "status": "suite-passed"}]}',
+             "duplicate conformance record field: status"),
+            ('{"packages": [{"aggregate_tests": NaN}]}', "non-finite conformance record value: NaN"),
+        ]
+        for action in ("check", "render"):
+            for raw, diagnostic in invalid:
+                with (
+                    self.subTest(action=action, diagnostic=diagnostic),
+                    patch.object(sys, "argv", ["recorder", action, "evidence.json"]),
+                    patch.object(Path, "read_text", return_value=raw),
+                    patch("roc_package_conformance.identity") as source,
+                    redirect_stdout(StringIO()) as output,
+                    redirect_stderr(StringIO()) as errors,
+                ):
+                    self.assertEqual(main(), 2)
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertIn(diagnostic, errors.getvalue())
+                    source.assert_not_called()
+
+    def test_check_requires_exact_record_and_nullable_package_fields(self):
+        data, _ = self.record()
+        changed = deepcopy(data)
+        changed["unverified_total"] = 9000
+        with self.assertRaisesRegex(ValueError, "unexpected conformance record fields"):
+            self.verify(changed)
+        for field in ("fixture", "aggregate_tests"):
+            changed = deepcopy(data)
+            del changed["packages"][1][field]  # Both keys exist even when their values are null.
+            with self.subTest(missing=field), self.assertRaisesRegex(
+                ValueError, "unexpected conformance package fields"
+            ):
+                self.verify(changed)
+        changed = deepcopy(data)
+        changed["packages"][0]["extra"] = "not part of the witness schema"
+        with self.assertRaisesRegex(ValueError, "unexpected conformance package fields"):
+            self.verify(changed)
+        self.verify(data)
 
     def test_timeout_is_a_failure_not_zero_test_pass(self):
         def timeout():

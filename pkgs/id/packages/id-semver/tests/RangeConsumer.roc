@@ -61,3 +61,11 @@ expect VersionRange.highest_any("* || >=1.2.3 <=broken", []) == Err(InvalidRange
 expect VersionRange.satisfies(">=1.2.3  <2.0.0", "1.3.0") == Err(InvalidRange)
 expect VersionRange.satisfies(Str.join_with(List.repeat(">=1.2.3", 8), " "), "1.2.3") == Ok(Bool.True)
 expect VersionRange.satisfies(Str.join_with(List.repeat(">=1.2.3", 9), " "), "1.2.3") == Err(InvalidRange)
+
+expect VersionRange.matching_any("^1.0.0 || ~3.1.0", ["3.1.9", "2.0.0", "1.7.2+a", "1.0.0", "1.7.2+b"]) == Ok(["3.1.9", "1.7.2+a", "1.0.0", "1.7.2+b"])
+expect VersionRange.matching_any("^1.0.0 || 1.x", ["1.8.0", "1.8.0"]) == Ok(["1.8.0", "1.8.0"])
+expect VersionRange.matching_any(">=1.2.3-rc.1 <1.2.3 || 1.x", ["1.8.0-rc.9", "1.2.3-rc.2", "1.8.0"]) == Ok(["1.2.3-rc.2", "1.8.0"])
+expect VersionRange.matching_any("3.x", ["1.0.0"]) == Ok([])
+expect VersionRange.matching_any("3.x", []) == Ok([])
+expect VersionRange.matching_any("1.x", ["1.2.0", "broken"]) == Err(InvalidVersion)
+expect VersionRange.matching_any("1.x || broken", []) == Err(InvalidRange)

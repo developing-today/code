@@ -104,7 +104,7 @@ pub fn degrade(node: &SemanticDocNode, charset: Charset) -> SemanticDocNode {
             "speech-utterance" => degrade_speech(attrs, text.as_deref(), children),
             "tree" => element(
                 "list",
-                title_attrs(attrs.get("label").or_else(|| attrs.get("title"))),
+                tree_title_attrs(attrs),
                 None,
                 tree_items(children, charset),
             ),
@@ -137,11 +137,12 @@ fn text_element(kind: &str, text: String) -> SemanticDocNode {
     element(kind, BTreeMap::new(), Some(text), Vec::new())
 }
 
-fn title_attrs(title: Option<&String>) -> BTreeMap<String, String> {
-    title
-        .filter(|t| !t.trim().is_empty())
-        .map(|t| BTreeMap::from([("title".to_owned(), t.clone())]))
-        .unwrap_or_default()
+fn tree_title_attrs(attrs: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let title = attrs
+        .get("label")
+        .and_then(|label| one_line_text(label))
+        .or_else(|| attrs.get("title").and_then(|title| one_line_text(title)));
+    title.map_or_else(BTreeMap::new, |title| BTreeMap::from([("title".to_owned(), title)]))
 }
 
 fn inline_text(text: Option<&str>, children: &[SemanticDocNode]) -> String {
@@ -263,20 +264,15 @@ fn meter_bar(min: f64, value: f64, max: f64, charset: Charset) -> String {
 }
 
 fn meter_line(attrs: &BTreeMap<String, String>, charset: Charset) -> String {
-    let label = attrs
-        .get("label")
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty())
-        .unwrap_or("Meter");
-    let unit = attrs.get("unit").map(|u| u.trim()).unwrap_or_default();
+    let label = attrs.get("label").and_then(|label| one_line_text(label));
+    let label = label.as_deref().unwrap_or("Meter");
     let Some((min, value, max)) = meter_values(attrs) else {
         return format!("{label}: unknown");
     };
-    let unit = if unit.is_empty() {
-        String::new()
-    } else {
-        format!(" {unit}")
-    };
+    let unit = attrs
+        .get("unit")
+        .and_then(|unit| one_line_text(unit))
+        .map_or_else(String::new, |unit| format!(" {unit}"));
     format!(
         "{label}: {} {}/{}{unit} ({}%)",
         meter_bar(min, value, max, charset),
@@ -350,18 +346,23 @@ pub fn sparkline_summary(points: &[f64]) -> Option<(f64, f64, f64)> {
     Some((lo, hi, last))
 }
 
+// The summary is compact, but the point list must preserve every parsed
+// value. Keep extreme magnitudes short without rounding small values to zero.
+fn format_sparkline_point(value: f64) -> String {
+    if value != 0.0 && !(1e-3..1e21).contains(&value.abs()) {
+        format!("{value:e}")
+    } else {
+        value.to_string()
+    }
+}
+
 fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> SemanticDocNode {
-    let title = attrs
-        .get("title")
-        .map(|t| t.trim())
-        .filter(|t| !t.is_empty())
-        .unwrap_or("Series");
+    let title = attrs.get("title").and_then(|title| one_line_text(title));
+    let title = title.as_deref().unwrap_or("Series");
     let unit = attrs
         .get("unit")
-        .map(|u| u.trim())
-        .filter(|u| !u.is_empty())
-        .map(|u| format!(" {u}"))
-        .unwrap_or_default();
+        .and_then(|unit| one_line_text(unit))
+        .map_or_else(String::new, |unit| format!(" {unit}"));
     let Some(points) = attrs.get("points").and_then(|p| parse_points(p)) else {
         return text_element("text", format!("{title}: no data"));
     };
@@ -373,7 +374,7 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
         if i > 0 {
             values.push(' ');
         }
-        let _ = write!(values, "{}", format_number(*v));
+        let _ = write!(values, "{}", format_sparkline_point(*v));
     }
     element(
         "section",
@@ -465,12 +466,25 @@ fn degrade_tree_item(
     children: &[SemanticDocNode],
     charset: Charset,
 ) -> SemanticDocNode {
-    let label = attrs
+    let explicit_label = attrs
         .get("label")
         .and_then(|label| one_line_text(label))
-        .or_else(|| text.and_then(one_line_text))
-        .unwrap_or_else(|| "(item)".to_owned());
-    let nested = tree_items(children, charset);
+        .or_else(|| text.and_then(one_line_text));
+    let (label, nested_children) = if let Some(label) = explicit_label {
+        (label, children)
+    } else {
+        // Leading text fragments can be the authored label. A nested node
+        // (including a child tree item) is never borrowed for that label.
+        let prefix = children
+            .iter()
+            .take_while(|node| matches!(node, SemanticDocNode::Text(_)))
+            .count();
+        match one_line_text(&inline_text(None, &children[..prefix])) {
+            Some(label) => (label, &children[prefix..]),
+            None => ("(item)".to_owned(), children),
+        }
+    };
+    let nested = tree_items(nested_children, charset);
     let kids = if nested.is_empty() {
         Vec::new()
     } else {
@@ -554,6 +568,36 @@ mod tests {
         let ascii = degrade(&m, Charset::Ascii);
         assert_eq!(text_of(&ascii), "Disk: [###-------] 3/10 GB (30%)");
         assert!(text_of(&ascii).is_ascii());
+    }
+
+    #[test]
+    fn native_meter_normalizes_label_and_unit_without_losing_words() {
+        let authored = el(
+            "meter",
+            &[
+                ("label", "  \u{202e}مساحة\nالقرص "),
+                ("unit", " GiB /\tث \u{0007}"),
+                ("value", "3"),
+                ("max", "10"),
+            ],
+            None,
+            vec![],
+        );
+        let blank_unit = el(
+            "meter",
+            &[("unit", "\u{0007}\u{202e}"), ("value", "10"), ("max", "10")],
+            None,
+            vec![],
+        );
+        let unknown = el("meter", &[("label", "\u{202e}\n")], None, vec![]);
+        for charset in [Charset::Unicode, Charset::Ascii] {
+            let shown = degrade(&authored, charset);
+            assert!(text_of(&shown).starts_with("مساحة القرص: "));
+            assert!(text_of(&shown).ends_with(" 3/10 GiB / ث (30%)"));
+            assert!(!text_of(&shown).chars().any(char::is_control));
+            assert!(text_of(&degrade(&blank_unit, charset)).ends_with(" 10/10 (100%)"));
+            assert_eq!(text_of(&degrade(&unknown, charset)), "Meter: unknown");
+        }
     }
 
     #[test]
@@ -647,6 +691,51 @@ mod tests {
     }
 
     #[test]
+    fn native_sparkline_raw_values_round_trip_without_summary_rounding() {
+        let encoded = "0.00004,-0,1.23456789,-1e308,5e-324";
+        let node = el("sparkline", &[("points", encoded)], None, vec![]);
+        let expected: Vec<_> = parse_points(encoded)
+            .unwrap()
+            .into_iter()
+            .map(f64::to_bits)
+            .collect();
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let SemanticDocNode::Element { children, .. } = degrade(&node, charset) else {
+                panic!("expected a sparkline section");
+            };
+            let raw = text_of(&children[1]);
+            assert!(raw.is_ascii(), "{raw}");
+            let actual: Vec<_> = raw
+                .split_whitespace()
+                .map(|word| word.parse::<f64>().unwrap().to_bits())
+                .collect();
+            assert_eq!(actual, expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn native_sparkline_normalizes_title_and_unit_without_losing_data() {
+        let authored = el(
+            "sparkline",
+            &[
+                ("title", " \u{202e}زمن\nالتحميل "),
+                ("unit", " ms\t/ طلب "),
+                ("points", "1,2"),
+            ],
+            None,
+            vec![],
+        );
+        let unknown = el("sparkline", &[("title", "\u{202e}\n")], None, vec![]);
+        for (charset, glyphs) in [(Charset::Ascii, "_#"), (Charset::Unicode, "▁█")] {
+            let summary = format!("زمن التحميل: {glyphs} (min 1, max 2, last 2 ms / طلب)");
+            let shown = text_of(&degrade(&authored, charset));
+            assert!(shown.starts_with(&summary), "{shown}");
+            assert!(shown.ends_with("1 2"), "{shown}");
+            assert_eq!(text_of(&degrade(&unknown, charset)), "Series: no data");
+        }
+    }
+
+    #[test]
     fn sparkline_fallback_keeps_each_glyph_at_the_point_limit() {
         let encoded = vec!["-2,6"; MAX_SPARKLINE_POINTS / 2].join(",");
         let s = el(
@@ -716,6 +805,38 @@ mod tests {
     }
 
     #[test]
+    fn native_tree_title_falls_back_to_readable_authored_title() {
+        let blank_label = el(
+            "tree",
+            &[("label", " \u{202e}\t"), ("title", " دليل\nالملفات ")],
+            None,
+            vec![el("tree-item", &[], Some("child"), vec![])],
+        );
+        let explicit = el(
+            "tree",
+            &[("label", "\u{202e}Chosen\nlabel"), ("title", "Ignored")],
+            None,
+            vec![],
+        );
+        let empty = el(
+            "tree",
+            &[("label", "\u{0007}"), ("title", "\u{202e}")],
+            None,
+            vec![],
+        );
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let title_for = |node| match degrade(node, charset) {
+                SemanticDocNode::Element { mut attrs, .. } => attrs.remove("title"),
+                SemanticDocNode::Text(_) => None,
+            };
+            assert_eq!(title_for(&blank_label).as_deref(), Some("دليل الملفات"));
+            assert_eq!(text_of(&degrade(&blank_label, charset)), "child");
+            assert_eq!(title_for(&explicit).as_deref(), Some("Chosen label"));
+            assert_eq!(title_for(&empty), None);
+        }
+    }
+
+    #[test]
     fn native_tree_item_uses_a_single_readable_label_in_both_charsets() {
         let item = el(
             "tree-item",
@@ -739,6 +860,38 @@ mod tests {
         for charset in [Charset::Ascii, Charset::Unicode] {
             assert_eq!(text_of(&degrade(&with_text, charset)), "Folder name");
             assert_eq!(text_of(&degrade(&without_text, charset)), "(item)");
+        }
+    }
+
+    #[test]
+    fn native_tree_item_labels_from_leading_text_without_flattening_children() {
+        let child = el("tree-item", &[], Some("child"), vec![]);
+        let item = el(
+            "tree-item",
+            &[("label", "\u{202e}")],
+            None,
+            vec![
+                SemanticDocNode::Text("\u{202e}دليل ".into()),
+                SemanticDocNode::Text("\nالملفات".into()),
+                child.clone(),
+                SemanticDocNode::Text("note".into()),
+            ],
+        );
+        let explicit = el(
+            "tree-item",
+            &[("label", "Explicit")],
+            None,
+            vec![SemanticDocNode::Text("separate".into()), child.clone()],
+        );
+        let child_only = el("tree-item", &[], None, vec![child]);
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let lowered = degrade(&item, charset);
+            assert_eq!(text_of(&lowered), "دليل الملفاتchildnote");
+            let mut observed = Vec::new();
+            kinds(&lowered, &mut observed);
+            assert_eq!(observed, ["item", "list", "item", "item"]);
+            assert_eq!(text_of(&degrade(&explicit, charset)), "Explicitseparatechild");
+            assert_eq!(text_of(&degrade(&child_only, charset)), "(item)child");
         }
     }
 

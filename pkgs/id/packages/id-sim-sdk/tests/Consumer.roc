@@ -95,3 +95,17 @@ expect BitBoard.count(BitBoard.reachable_within(board_from_slots([0]), BitBoard.
 expect BitBoard.to_mask(BitBoard.reachable_within(board_from_slots([7]), board_from_slots([7, 8]), 5)) == 128
 
 expect BitBoard.to_mask(BitBoard.reachable_within(board_from_slots([7]), board_from_slots([8]), 5)) == 0
+
+goal_hit = |starts, goals, passable, distance, tied| match BitBoard.shortest_goals(BitBoard.from_mask(starts), BitBoard.from_mask(goals), BitBoard.from_mask(passable)) {
+    Ok(hit) => hit.steps == distance and BitBoard.to_mask(hit.cells) == tied
+    Err(_) => Bool.False
+}
+
+expect goal_hit(0x200, 0x8000000000000500, 0xffffffffffffffff, 1, 0x500)
+expect goal_hit(0x200, 0x8000000000000500, 0xfffffffffffffbff, 1, 0x100)
+expect goal_hit(0x8000000000000001, 0x4000000000000002, 0xffffffffffffffff, 1, 0x4000000000000002)
+expect goal_hit(0x8000000000000001, 3, 3, 0, 1)
+expect match BitBoard.shortest_goals(BitBoard.from_mask(0x80), BitBoard.from_mask(0x100), BitBoard.from_mask(0x180)) {
+    Err(Unreachable) => Bool.True
+    Ok(_) => Bool.False
+}
