@@ -124,6 +124,8 @@ echo "=== mahjong-solitaire turtle layout, deals and moves (#26152) ==="
 roc test apps/mahjong-solitaire/game/main.roc
 echo "=== killer-sudoku cages, deals and moves (#26165) ==="
 roc test apps/killer-sudoku/game/main.roc
+echo "=== hex-minesweeper boards, safe first reveal, flood fill and moves (#26135) ==="
+roc test apps/hex-minesweeper/game/main.roc
 echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
 roc test apps/slitherlink/game/main.roc
 echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
