@@ -149,6 +149,32 @@ Rng := {}.{
         }
     }
 
+    ## Draw without replacement for new deterministic games. Keep both
+    ## the accepted RNG state and ordered survivors to resume. This is
+    ## not the old bridge/heart deal or a source of secret randomness.
+    balanced_deal_prefix : U64, List(a), U64 -> Try({ state : U64, cards : List(a), remaining : List(a) },
+        [TooManyCards, TooManyDraws, RejectionLimitAt(U64)])
+    balanced_deal_prefix = |state, deck, count| {
+        size = List.len(deck)
+        if size > 256 { Err(TooManyCards) }
+        else if count > size { Err(TooManyDraws) }
+        else {
+            List.fold_with_index(List.take_first(deck, count), Ok({ state, cards: [], remaining: deck }), |prior, fallback, index|
+                match prior {
+                    Err(reason) => Err(reason)
+                    Ok(current) => match draw_balanced_index(current.state, List.len(current.remaining)) {
+                        Err(_) => Err(RejectionLimitAt(index))
+                        Ok(draw) => {
+                            card = List.get(current.remaining, draw.index) ?? fallback
+                            survivors = List.concat(List.take_first(current.remaining, draw.index),
+                                List.drop_first(current.remaining, draw.index + 1))
+                            Ok({ state: draw.state, cards: List.append(current.cards, card), remaining: survivors })
+                        }
+                    }
+                })
+        }
+    }
+
     draw_legacy_prefix : U64, List(a), U64 -> { state : U64, cards : List(a), left : List(a) }
     draw_legacy_prefix = |state, deck, count| {
         List.fold(List.take_first(deck, count), { state, left: deck, cards: List.with_capacity(count) }, |acc, fallback| {

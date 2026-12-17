@@ -204,3 +204,23 @@ expect {
 }
 
 expect Rng.draw_balanced_indices(1, List.append(List.repeat(1.U64, 63), 0)) == Err(EmptyRangeAt(63))
+
+expect Rng.balanced_deal_prefix(1, ["a", "b", "c"], 1) ==
+    Ok({ state: 1082269761, cards: ["c"], remaining: ["a", "b"] })
+
+expect {
+    symbols = ["a", "b", "c", "d", "e"]
+    match (Rng.balanced_deal_prefix(42, symbols, 2), Rng.balanced_deal_prefix(42, symbols, 5)) {
+        (Ok(prefix), Ok(whole)) => match Rng.balanced_deal_prefix(prefix.state, prefix.remaining, 3) {
+            Ok(suffix) => whole.cards == List.concat(prefix.cards, suffix.cards) and
+                suffix.state == whole.state and List.is_empty(suffix.remaining) and
+                List.all(symbols, |letter| List.len(List.keep_if(whole.cards, |x| x == letter)) == 1)
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect Rng.balanced_deal_prefix(0, ["kept"], 0) == Ok({ state: 0, cards: [], remaining: ["kept"] })
+expect Rng.balanced_deal_prefix(0, ["a"], 2) == Err(TooManyDraws)
+expect Rng.balanced_deal_prefix(1, List.repeat(0.U8, 257), 0) == Err(TooManyCards)
