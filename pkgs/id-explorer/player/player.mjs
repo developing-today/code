@@ -391,6 +391,25 @@ function update(fn,timer=false,steering=false) {
   if (restoring || document.body.dataset.state !== "ready") return;
   try { fn(); paint(false,steering); activity?.save(timer); if (!pair?.live) progress?.changed(timer); } catch (error) { fail(error); }
 }
+async function newPacifismRun(event) {
+  if (locked || restoring || pair?.live || document.body.dataset.state!=="ready") return;
+  cancelHold();
+  restoring=true;
+  syncClocks();
+  try {
+    if (progress && !await progress.preserveBeforeNewRun()) {
+      if (!locked) $("status").textContent="Could not keep the current run. Your game is unchanged.";
+      return;
+    }
+  } finally {
+    restoring=false;
+    syncClocks();
+  }
+  if (locked || pair?.live) return;
+  paused=awaitingStart=true;
+  update(()=>app.update(1,event));
+  surface.focus({preventScroll:true});
+}
 function input(text,repeating=false) {
   if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
   update(()=>{
@@ -1348,10 +1367,7 @@ async function start() {
         syncClocks();
         if (!on) surface.focus({preventScroll:true});
       },
-      play(event) {
-        paused=awaitingStart=true;
-        update(()=>app.update(1,event));
-      },
+      play:newPacifismRun,
       redraw() {
         if (!locked && !restoring && document.body.dataset.state==="ready") paint(true);
       },
@@ -1496,7 +1512,10 @@ async function start() {
     cancelHold = installHold($("keys"),id,input,()=>
       !paused && !restoring && !browsing && document.body.dataset.state === "ready");
   }
-  if (arena) $("restart").onclick=()=>input("restart");
+  if (arena) {
+    $("restart").textContent="New run";
+    $("restart").onclick=()=>newPacifismRun("restart");
+  }
   if (playable && !arena) {
     const focus = $("focus-game");
     focus.hidden = false;

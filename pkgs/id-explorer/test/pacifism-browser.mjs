@@ -98,6 +98,45 @@ try {
   await page.tap("#load-local");
   await page.waitForFunction(()=>document.querySelector("#progress-note").textContent.includes("restored"));
   assert.deepEqual(await state(),copy);
+  // A deliberate new run leaves the most recently played checkpoint retrievable.
+  await page.tap("#step");
+  const beforeNew=await state();
+  assert(beforeNew.ticks>0);
+  assert.equal(await page.locator("#restart").textContent(),"New run");
+  await page.tap("#restart");
+  await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).ticks===0);
+  assert.equal(await page.locator("#pause").textContent(),"Start");
+  // Inspect the saved row, then exercise the real restore UI after a reload.
+  await page.waitForFunction(ticks=>new Promise((resolve,reject)=>{
+    const request=indexedDB.open("id-player-progress",1);
+    request.onsuccess=()=>{
+      const db=request.result, tx=db.transaction("working","readonly");
+      const read=tx.objectStore("working").getAll();
+      tx.oncomplete=()=>{
+        db.close();
+        resolve(read.result.some(row=>row.previous &&
+          JSON.parse(JSON.parse(row.previous.payload).state).ticks===ticks &&
+          JSON.parse(JSON.parse(row.copy.payload).state).ticks===0));
+      };
+      tx.onabort=()=>{db.close();reject(tx.error);};
+    };
+  }),beforeNew.ticks);
+  await open("");
+  const panel=page.locator("#autosave");
+  if (!await panel.evaluate(el=>el.open)) await panel.locator("summary").tap();
+  page.once("dialog",dialog=>dialog.accept());
+  await page.tap("#auto-previous");
+  await page.waitForFunction(expected=>JSON.stringify(JSON.parse(document.querySelector("#records").textContent))===expected,JSON.stringify(beforeNew));
+  assert.equal(await page.locator("#pause").textContent(),"Resume");
+
+  // Regular browser chrome on a broad landscape phone must not leave
+  // the arena capped at the desktop midway width.
+  await page.setViewportSize({width:960,height:360});
+  const arenaBox=await page.locator("#surface canvas").boundingBox();
+  const padBox=await page.locator(".direction-pad").boundingBox();
+  assert(arenaBox && arenaBox.width>=460,"landscape playfield uses the available width");
+  assert(padBox && padBox.x+padBox.width<=961 && padBox.y+padBox.height<=361,"landscape pad stays on screen");
+  await page.setViewportSize({width:360,height:756});
   // An explicit replay link opens fresh, never the autosaved board.
   await open("&seed=4001&walls=safe");
   assert.equal((await state()).seed,"4001");
