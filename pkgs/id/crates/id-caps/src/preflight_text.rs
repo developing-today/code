@@ -78,9 +78,15 @@ pub fn render_compatibility(report: &PreflightReport) -> String {
             DisagreementKind::NotOffered => (
                 "Capability",
                 match item.present_on {
-                    Some(Side::Scanned) => "reached by the scan, not offered by the platform. Choose a compatible platform or remove its use.",
-                    Some(Side::Declared) => "declared by the app, not offered by the platform. Choose a compatible platform or revise the requirement.",
-                    _ => "needed by the app, not offered by the platform. Choose a compatible platform or revise the requirement.",
+                    Some(Side::Scanned) => {
+                        "reached by the scan, not offered by the platform. Choose a compatible platform or remove its use."
+                    }
+                    Some(Side::Declared) => {
+                        "declared by the app, not offered by the platform. Choose a compatible platform or revise the requirement."
+                    }
+                    _ => {
+                        "needed by the app, not offered by the platform. Choose a compatible platform or revise the requirement."
+                    }
                 },
             ),
             DisagreementKind::DeclaredNotScanned => (
@@ -133,11 +139,24 @@ pub fn render_refusal(refusal: &PreflightRefusal) -> String {
         node(&mut out, tree, 0);
     }
     for entry in &refusal.unsupported_specializations {
-        if !out.line(0, format_args!("Specialization {}: {}", label(&entry.id), label(&entry.reason))) {
+        if !out.line(
+            0,
+            format_args!(
+                "Specialization {}: {}",
+                label(&entry.id),
+                label(&entry.reason)
+            ),
+        ) {
             break;
         }
         for cap in &entry.missing_capabilities {
-            if !out.line(1, format_args!("Capability {} is not offered by this platform. Choose a compatible platform.", label(cap))) {
+            if !out.line(
+                1,
+                format_args!(
+                    "Capability {} is not offered by this platform. Choose a compatible platform.",
+                    label(cap)
+                ),
+            ) {
                 return out.finish();
             }
         }
@@ -151,17 +170,46 @@ fn node(out: &mut Report, tree: &ShortfallNode, depth: usize) {
         return;
     }
     let (title, branches) = match tree {
-        ShortfallNode::Atom { cap, param, reason, .. } => {
+        ShortfallNode::Atom {
+            cap, param, reason, ..
+        } => {
             let (side, remediation) = match reason {
-                ShortfallReason::NotOfferedByClient => ("required by app, not offered by client platform", "Choose a client platform that offers it."),
-                ShortfallReason::NotOfferedByHost => ("required by app, outside the host ceiling", "Use a compatible host or revise the requirement."),
-                ShortfallReason::DeniedByUser => ("required by app, denied by user policy", "Review the denial or use an allowed alternative."),
-                ShortfallReason::ParamNarrowingViolation => ("parameter could not be reconciled with host and client limits", "Check the parameter value and the host and client limits."),
-                ShortfallReason::IncompatibleMerge => ("required branches conflict", "Reconcile their parameter requirements."),
-                ShortfallReason::UnknownCapability => ("manifest capability absent from registry", "Correct the manifest name."),
-                ShortfallReason::UnknownParameter | ShortfallReason::InvalidParameterType => ("manifest parameter is not supported in this form", "Correct the manifest parameter."),
-                ShortfallReason::EmptyChoice => ("the app declares no alternatives", "Declare at least one supported alternative."),
-                ShortfallReason::DepthLimitExceeded | ShortfallReason::NodeLimitExceeded => ("the app expression exceeds checker limits", "Simplify the manifest expression."),
+                ShortfallReason::NotOfferedByClient => (
+                    "required by app, not offered by client platform",
+                    "Choose a client platform that offers it.",
+                ),
+                ShortfallReason::NotOfferedByHost => (
+                    "required by app, outside the host ceiling",
+                    "Use a compatible host or revise the requirement.",
+                ),
+                ShortfallReason::DeniedByUser => (
+                    "required by app, denied by user policy",
+                    "Review the denial or use an allowed alternative.",
+                ),
+                ShortfallReason::ParamNarrowingViolation => (
+                    "parameter could not be reconciled with host and client limits",
+                    "Check the parameter value and the host and client limits.",
+                ),
+                ShortfallReason::IncompatibleMerge => (
+                    "required branches conflict",
+                    "Reconcile their parameter requirements.",
+                ),
+                ShortfallReason::UnknownCapability => (
+                    "manifest capability absent from registry",
+                    "Correct the manifest name.",
+                ),
+                ShortfallReason::UnknownParameter | ShortfallReason::InvalidParameterType => (
+                    "manifest parameter is not supported in this form",
+                    "Correct the manifest parameter.",
+                ),
+                ShortfallReason::EmptyChoice => (
+                    "the app declares no alternatives",
+                    "Declare at least one supported alternative.",
+                ),
+                ShortfallReason::DepthLimitExceeded | ShortfallReason::NodeLimitExceeded => (
+                    "the app expression exceeds checker limits",
+                    "Simplify the manifest expression.",
+                ),
             };
             let subject = if cap.is_empty() {
                 "Requirements".to_owned()
@@ -175,7 +223,9 @@ fn node(out: &mut Report, tree: &ShortfallNode, depth: usize) {
         }
         ShortfallNode::AllOfFailed { children } => ("Required branches failed:", children),
         ShortfallNode::AnyOfNoneMatched { attempted } => ("No alternative matched:", attempted),
-        ShortfallNode::PreferNoneMatched { attempted } => ("No preferred alternative matched:", attempted),
+        ShortfallNode::PreferNoneMatched { attempted } => {
+            ("No preferred alternative matched:", attempted)
+        }
     };
     if out.line(depth, format_args!("{title}")) {
         for child in branches {
@@ -261,7 +311,10 @@ mod tests {
         };
         let report = preflight(
             &declared,
-            &ScannedSide { certified: true, ..Default::default() },
+            &ScannedSide {
+                certified: true,
+                ..Default::default()
+            },
             &offered,
         );
         assert!(report.passes());

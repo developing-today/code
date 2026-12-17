@@ -506,7 +506,7 @@ impl LocalEvents {
                         &self.admission.context,
                         now_ms(),
                     )
-                },
+                }
                 (None, Some(_)) => unreachable!("validated before entering the store"),
                 (body, None) => self.admission.events.admit_with_body(
                     store,

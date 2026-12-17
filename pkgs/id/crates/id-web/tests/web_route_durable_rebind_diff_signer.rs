@@ -13,9 +13,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer, FileOperationLedger, FileOutboxJournal,
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OutboxEvent, OutboxHook,
+    PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -109,8 +109,15 @@ fn durable_operation_id_rebind_by_different_signer_is_refused_after_restart() {
             gate_two_signers(),
             Arc::new(AlwaysAllow),
         );
-        let outcome = admission.admit_route(op("op-rebind"), &env_a, &ctx("alice"), |req| Ok(req.path.clone())).unwrap();
-        assert!(matches!(outcome, WebRouteAdmissionOutcome::Committed { .. }));
+        let outcome = admission
+            .admit_route(op("op-rebind"), &env_a, &ctx("alice"), |req| {
+                Ok(req.path.clone())
+            })
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            WebRouteAdmissionOutcome::Committed { .. }
+        ));
     }
 
     let admission = WebRouteAdmission::durable(
@@ -118,6 +125,10 @@ fn durable_operation_id_rebind_by_different_signer_is_refused_after_restart() {
         gate_two_signers(),
         Arc::new(AlwaysAllow),
     );
-    let err = admission.admit_route(op("op-rebind"), &env_b, &ctx("bob"), |req| Ok(req.path.clone())).unwrap_err();
+    let err = admission
+        .admit_route(op("op-rebind"), &env_b, &ctx("bob"), |req| {
+            Ok(req.path.clone())
+        })
+        .unwrap_err();
     assert_eq!(err.stage(), "replay");
 }
