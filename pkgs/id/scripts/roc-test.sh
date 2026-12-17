@@ -173,6 +173,8 @@ echo "=== Password Entropy & Passphrase Estimator (#26183) ==="
 roc test apps/password-entropy/core/main.roc
 echo "=== Skyscrapers (#26221) ==="
 roc test apps/skyscrapers-puzzle/game/main.roc
+echo "=== Kuromasu (#26173) ==="
+roc test apps/kuromasu/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
