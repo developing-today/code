@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `1271e0a5cfc02a496cfceb01853cf8f406f95498f4835522b095d724a6606945` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `bfa5dac1bcb8262295e6b8cb1c087b7563fd82ddf25842648072ed9d4cbdbcd8` (sorted paths and manifest contents).
 
-Tracked app manifests: **203**.
+Tracked app manifests: **204**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -152,6 +152,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `power-cost` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `print-fit` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `prism-quay` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `pwm-frequency` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pyramid-sun` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `qotd` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `qr` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
