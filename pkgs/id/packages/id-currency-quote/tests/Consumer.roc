@@ -67,7 +67,10 @@ expect {
         Quote.highest_capture([], request, 10),
         Quote.highest_capture(List.repeat(synthetic, 129), request, 129)) {
         (Err(RefusedAt(problem)), Err(TooManyCaptures), Err(NoCaptures), Err(TooManyCaptures)) =>
-            problem.index == 1 and problem.reason == Quote.Failure.Expired
+            match problem.reason {
+                Quote.Failure.Expired => problem.index == 1
+                _ => Bool.False
+            }
         _ => Bool.False
     }
 }
