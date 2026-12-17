@@ -162,3 +162,10 @@ expect {
         Empty => Bool.False
     }
 }
+
+expect Validate.natural_with_limit("0007", 5, 9, 4) == Ok(7)
+expect Validate.natural_with_limit("0007", 5, 9, 3) == Err(TooLong)
+expect Validate.natural_with_limit("é1", 0, 9, 2) == Err(TooLong)
+expect Validate.natural_with_limit("é1", 0, 9, 3) == Err(BadDigits)
+expect Validate.natural_with_limit("42", 0, 41, 2) == Err(OutOfRange)
+expect Validate.natural_with_limit("0", 9, 1, 1) == Err(InvalidBounds)
