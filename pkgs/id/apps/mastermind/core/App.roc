@@ -600,8 +600,12 @@ expect {
     and has_text(records(l), "\"code\"") and has_text(records(l), "RGBY")
 }
 
-# The breaker that plays any code fitting the scores wins within ten.
-expect List.all(seq(5), |s| bot_steps(init(s + 1), 10).phase == "won")
+# The breaker that plays any code fitting the scores wins within ten. Once a
+# game is won the bot deals the next one, so the check reads the tally.
+expect List.all(seq(5), |s| {
+    w = bot_steps(init(s + 1), 10)
+    w.won >= 1 and w.lost == 0 and w.spent <= max_rows
+})
 
 # Snapshot and restore replay the moves at every step, and a restored
 # match goes on the same way; a move list that does not replay is refused.
