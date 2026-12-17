@@ -57,7 +57,7 @@ civil_keys = |dates| List.map(dates, |date| date.year * 10000 + date.month * 100
 
 bounded_model_case : U64, U64, U64 -> Bool
 bounded_model_case = |generated_mask, addition_mask, exclusion_mask| {
-    generated = List.map(List.keep_if(List.reverse(date_domain), |row| mask_has(generated_mask, row.bit)), |row| row.date)
+    generated = List.map(List.keep_if(List.fold(date_domain, [], |backward, row| List.concat([row], backward)), |row| mask_has(generated_mask, row.bit)), |row| row.date)
     added = List.map(List.keep_if(date_domain, |row| mask_has(addition_mask, row.bit)), |row| row.date)
     excluded = List.map(List.keep_if(date_domain, |row| mask_has(exclusion_mask, row.bit)), |row| row.date)
     source = List.concat(generated, generated)
