@@ -94,6 +94,30 @@ Rng := {}.{
         }
     }
 
+    ## At most 64 balanced draws, in caller order. Each draw starts from
+    ## the previous accepted state. A failure reports its zero-based index
+    ## without yielding partial results; this is not secret randomness.
+    draw_balanced_indices : U64, List(U64) -> Try(
+        { state : U64, indices : List(U64) }, [TooManyDraws, EmptyRangeAt(U64), RejectionLimitAt(U64)])
+    draw_balanced_indices = |state, bounds| {
+        count = List.len(bounds)
+        if count > 64 {
+            Err(TooManyDraws)
+        } else {
+            List.fold_with_index(bounds, Ok({ state, indices: List.with_capacity(count) }), |acc, bound, index|
+                match acc {
+                    Err(EmptyRangeAt(at)) => Err(EmptyRangeAt(at))
+                    Err(RejectionLimitAt(at)) => Err(RejectionLimitAt(at))
+                    Err(TooManyDraws) => Err(TooManyDraws)
+                    Ok(previous) => match draw_balanced_index(previous.state, bound) {
+                        Err(EmptyRange) => Err(EmptyRangeAt(index))
+                        Err(RejectionLimit) => Err(RejectionLimitAt(index))
+                        Ok(draw) => Ok({ state: draw.state, indices: List.append(previous.indices, draw.index) })
+                    }
+                })
+        }
+    }
+
     ## Reproduce the source-order removal deal used by legacy Bridge/Hearts.
     ## Supply the caller's existing post-salt RNG state. Step once per card,
     ## discard the low ten bits, pick by modulo and remove the chosen card.
