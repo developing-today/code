@@ -286,6 +286,38 @@ class Conformance(unittest.TestCase):
         self.assertEqual([alpha, gamma], original)
         self.verify(combined, required=["id-alpha"])
 
+    def test_combine_cli_requires_final_union_pass_before_stdout(self):
+        alpha, _ = self.record({"id-alpha"})
+        gamma, _ = self.record({"id-gamma"})
+        records = {"alpha.json": alpha, "gamma.json": gamma}
+        cases = [
+            (["id-alpha", "id-gamma"], 0, ""),
+            (["id-alpha", "id-beta"], 2, "recorded no-dedicated-fixture"),
+            (["id-unlisted"], 2, "unknown required package"),
+        ]
+        for required, status, diagnostic in cases:
+            flags = [flag for name in required for flag in ("--require-passed", name)]
+            with (
+                self.subTest(required=required),
+                patch.object(sys, "argv", ["recorder", "combine", *records, *flags]),
+                patch.object(Path, "read_text", autospec=True,
+                             side_effect=lambda path, **kw: json.dumps(records[path.name])),
+                patch("roc_package_conformance.identity", return_value=SOURCE),
+                patch("roc_package_conformance.base_rows", side_effect=lambda root: iter(ROWS)),
+                patch("roc_package_conformance.generate") as capture,
+                redirect_stdout(StringIO()) as output,
+                redirect_stderr(StringIO()) as errors,
+            ):
+                self.assertEqual(main(), status)
+                capture.assert_not_called()
+                if status:
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertIn(diagnostic, errors.getvalue())
+                else:
+                    witness = json.loads(output.getvalue())
+                    self.assertEqual([row["aggregate_tests"] for row in witness["packages"]], [4, None, 4])
+                    self.assertEqual(errors.getvalue(), "")
+
     def test_combine_rejects_conflicting_results_and_stale_inputs(self):
         first, _ = self.record()
         for result in (completed(1), completed(stdout="All (3) tests passed in 1 ms.")):
