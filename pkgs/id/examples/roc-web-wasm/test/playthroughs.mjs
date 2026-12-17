@@ -14,6 +14,7 @@ export const routes = [
   ["elevator-dispatch","sddsdddddg","won",{p1:1500,wait:64,baseline:114}],
   ["minesweeper","xwwxwxwxaxwxwxwwxaxaxssxaxsxaxaxwxwxwxaxaxdsxsxaxsxssssxdxdxdwxwxdwxdwxdxsxsxaxsxaxddxassxaxaxsxaxaxwxaxdddssxdxdxdxwxassxddxdxdxdxsxaxddxdsxdxsxaxaxsxaxdddxdxdxwxwxwwwwwwwwwwwxwxwxaaxdsxsxaaaaaaaaaaawxssssssssssssssxaxaax","won",{p1:616,opened:216,turns:81}],
   ["reef-rush","ddddddsssxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxxxdddddddddddddwwwwwwwxxxxxxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxx","won",{p1:480,beds:4,swims:48}],
+  ["lemming-rescue","x.......u....u.........g.....df..ddg..af................................","won",{p1:1040,saved:10,lost:0,beats:61}],
   ["cave-copter","xx....x.............x................x.............x.............x............x..........x..........x......x.........x............x.......x.......x.......x..........x.........x.........x.........x.........x................x.........x......x.......x.......x..........","won",{p1:2900,distance:240}],
   ["particle-playground","waaaaqp..................................................................","filled",{p1:2670,caught:25,supply:67,ticks:66}],
   ["domino-topple","sffffdfffsfffdfffffaaawfffwfffffwwffffafffffddfffffdddffwfffffwwwwfffafffffx................................","won",{p1:1220,flags:3,pieces:13,ticks:33}],
