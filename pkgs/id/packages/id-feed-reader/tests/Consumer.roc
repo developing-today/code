@@ -149,3 +149,15 @@ expect {
     xml = "<rss><channel></channel></rss><title>Trailer</title><item><guid>trailing</guid></item>"
     App.parse_feed(xml) == { title: "", entries: [] }
 }
+
+expect {
+    xml = "<?xml version='1.0'?><?feed-hint <rss><title>Ghost</title> ?><feed><title>Real</title><?index <entry><id>phantom</id></entry> ?><entry><id>visible</id><summary><![CDATA[Keep <?literal data?>]]></summary></entry></feed>"
+    feed = App.parse_feed(xml)
+    feed == { title: "Real", entries: [{ title: "", link: "", id: "visible", summary: "<![CDATA[Keep <?literal data?>]]>" }] }
+}
+
+expect {
+    xml = "<rss><channel><title>News</title><item><guid>real</guid><description>A<?index </description><guid>fake</guid> ?>B</description></item><?incomplete <item><guid>ghost</guid></item>"
+    feed = App.parse_feed(xml)
+    feed == { title: "News", entries: [{ title: "", link: "", id: "real", summary: "AB" }] }
+}

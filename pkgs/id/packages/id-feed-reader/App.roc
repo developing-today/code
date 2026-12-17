@@ -12,14 +12,14 @@ empty_feed = { title: "", entries: [] }
 ## It is intentionally a small feed subset, not a general-purpose XML parser.
 App := {}.{
     parse_feed : Str -> Feed
-    parse_feed = |xml| parse_feed_impl(without_comments(xml))
+    parse_feed = |xml| parse_feed_impl(without_ignored_markup(xml))
 }
 
-# Ignore XML comment contents before scanning any tags. Preserve CDATA
-# verbatim here: comment delimiters inside it are text, not markup.
-without_comments : Str -> Str
-without_comments = |xml| {
-    if Str.contains(xml, "<!--") {
+# Ignore comments and processing instructions before scanning tags.
+# Delimiters inside CDATA are literal text; preserve them verbatim.
+without_ignored_markup : Str -> Str
+without_ignored_markup = |xml| {
+    if Str.contains(xml, "<!--") or Str.contains(xml, "<?") {
         Str.from_utf8_lossy(keep_xml(Str.to_utf8(xml), 0, 0, []))
     } else {
         xml
@@ -29,7 +29,7 @@ without_comments = |xml| {
 keep_xml : List(U8), U64, U64, List(U8) -> List(U8)
 keep_xml = |bytes, kept_from, cursor, result| {
     size = List.len(bytes)
-    at = find_bytes(bytes, [60, 33], cursor)
+    at = find_byte(bytes, 60, cursor)
     if at >= size {
         List.concat(result, List.sublist(bytes, { start: kept_from, len: size - kept_from }))
     } else if bytes_match(bytes, Str.to_utf8("<!--"), at, 0) {
@@ -37,6 +37,11 @@ keep_xml = |bytes, kept_from, cursor, result| {
         closed = find_bytes(bytes, Str.to_utf8("-->"), at + 4)
         if closed >= size { kept }
         else { keep_xml(bytes, closed + 3, closed + 3, kept) }
+    } else if bytes_match(bytes, Str.to_utf8("<?"), at, 0) {
+        kept = List.concat(result, List.sublist(bytes, { start: kept_from, len: at - kept_from }))
+        closed = find_bytes(bytes, Str.to_utf8("?>"), at + 2)
+        if closed >= size { kept }
+        else { keep_xml(bytes, closed + 2, closed + 2, kept) }
     } else if bytes_match(bytes, Str.to_utf8("<![CDATA["), at, 0) {
         closed = find_bytes(bytes, Str.to_utf8("]]>"), at + 9)
         if closed >= size {
@@ -45,7 +50,7 @@ keep_xml = |bytes, kept_from, cursor, result| {
             keep_xml(bytes, kept_from, closed + 3, result)
         }
     } else {
-        keep_xml(bytes, kept_from, at + 2, result)
+        keep_xml(bytes, kept_from, at + 1, result)
     }
 }
 
