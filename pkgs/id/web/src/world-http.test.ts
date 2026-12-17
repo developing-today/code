@@ -119,13 +119,10 @@ describe("parseGrantPageResponse", () => {
     expect(parseGrantPageResponse(payload)).toEqual(payload);
   });
 
-  it.each([
-    null,
-    {},
-    { worlds: [{}] },
-    { worlds: [{ world_id: "arena", current: [null], history: [] }] },
-  ])("rejects malformed listing data without returning a partial page: %j", (payload) =>
-    expect(() => parseGrantPageResponse(payload)).toThrow(/^Grant page unavailable:/));
+  it.each([null, {}, { worlds: [{}] }, { worlds: [{ world_id: "arena", current: [null], history: [] }] }])(
+    "rejects malformed listing data without returning a partial page: %j",
+    (payload) => expect(() => parseGrantPageResponse(payload)).toThrow(/^Grant page unavailable:/),
+  );
 });
 
 describe("advanceHostViewCursor (#9043)", () => {
