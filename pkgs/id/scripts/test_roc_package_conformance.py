@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -45,6 +46,23 @@ class Conformance(unittest.TestCase):
                          consumer_manifests=[external])
         with patch("roc_package_conformance.package_inventory", return_value=[unrelated]):
             self.assertIsNone(next(base_rows(ROOT))["fixture"])
+
+    def test_only_canonical_starter_manifest_counts_as_standalone_witness(self):
+        canonical = "packages/id-starter-witness/package.roc"
+        item = {"package": "id-starter-witness", "manifest": canonical,
+                "modules": ["Witness"], "import_policy": "unclassified",
+                "consumer_manifests": []}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch("roc_package_conformance.package_inventory", return_value=[item]):
+                self.assertIsNone(next(base_rows(root))["fixture"])
+                (root / canonical).parent.mkdir(parents=True)
+                (root / canonical).write_text("package [Witness] {}", encoding="utf-8")
+                self.assertEqual(next(base_rows(root))["fixture"], canonical)
+                item["manifest"] = "packages/id-starter-witness/renamed.roc"
+                self.assertIsNone(next(base_rows(root))["fixture"])
+                item.update(package="id-unrelated", manifest=canonical)
+                self.assertIsNone(next(base_rows(root))["fixture"])
 
     def test_only_one_positive_total_and_success_qualify(self):
         self.assertEqual(verdict(completed()), ("suite-passed", 4))
