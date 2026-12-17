@@ -1,0 +1,7 @@
+# Sourdough & Baking Hydration Calculator
+
+[Open Sourdough Hydration](https://id-launchpad.developing-today.workers.dev/try/#sourdough-hydration) or enter `dough 500 350 100 100 1000`. The filed worked example - 500 g flour, 350 g water and 100 g starter at 100% hydration - gives 75.0% total hydration, counting the starter in both the flour and water totals ((350 + 100) / (500 + 100)). Scaling that formula to a 1,000 g dough lists 526 g flour, 368 g water and 105 g starter (each rounded to the nearest gram; the rounded parts can sum a gram either side of the target).
+
+Enter flour, water and starter in whole grams (flour 1-99999, water and starter 0-99999), the starter hydration as a whole percent (1-300), and the target total dough in grams (1-999999). Salt and other dry additions are not part of this calculator.
+
+Use `example` for the sample or `reset` to clear it. Saved inputs restore the last valid calculation. The same local Roc program runs in the browser, world and line hosts.
