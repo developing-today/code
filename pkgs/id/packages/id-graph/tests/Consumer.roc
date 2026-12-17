@@ -303,3 +303,36 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match Graph.decode_pages_with_page_limit(query, 5, [], { pages: 0, frames: 0, payload_bytes: 0 }) {
+    Ok(PageDeltas(result)) => result.next == 5 and List.is_empty(result.deltas)
+    _ => Bool.False
+}
+
+expect {
+    page : Graph.GraphPage
+    page = { prior: 5, through: 7, frames: [] }
+    accepted = match Graph.decode_pages_with_page_limit(query, 5, [page], { pages: 1, frames: 0, payload_bytes: 0 }) {
+        Ok(PageDeltas(result)) => result.next == 7 and List.is_empty(result.deltas)
+        _ => Bool.False
+    }
+    refused = match Graph.decode_pages_with_page_limit(query, 5, [page], { pages: 0, frames: 0, payload_bytes: 0 }) {
+        Err(TooManyPages) => Bool.True
+        _ => Bool.False
+    }
+    accepted and refused
+}
+
+expect match Graph.decode_pages_with_page_limit(query, 5, [
+    { prior: 5, through: 7, frames: [RowAdded([])] },
+    { prior: 7, through: 8, frames: [] },
+], { pages: 1, frames: 0, payload_bytes: 0 }) {
+    Err(TooManyPages) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_page_limit(query, 5, List.repeat(same_page, 17),
+    { pages: 18, frames: 0, payload_bytes: 0 }) {
+    Err(TooManyPages) => Bool.True
+    _ => Bool.False
+}

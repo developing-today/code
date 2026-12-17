@@ -158,6 +158,19 @@ Graph := {}.{
         }
     }
 
+    ## A caller may choose a smaller page budget than the SDK ceiling.
+    ## Every page counts, including empty cursor-advance pages. Excess pages
+    ## are rejected before scanning frames or decoding rows.
+    decode_pages_with_page_limit : GraphQuery(row), U64, List(GraphPage), { pages : U64, frames : U64, payload_bytes : U64 } -> Try(PageResult(row),
+        [TooManyPages, FrameBudgetExceeded, PayloadBudgetExceeded, CursorMismatch, InvertedPage, StalledPage, TooManyFrames, InvalidRow])
+    decode_pages_with_page_limit = |descriptor, saved, pages, limits| {
+        if List.len(pages) > limits.pages {
+            Err(TooManyPages)
+        } else {
+            decode_pages_with_limits(descriptor, saved, pages, { frames: limits.frames, payload_bytes: limits.payload_bytes })
+        }
+    }
+
     remaining_frame_budget : List(GraphPage), U64 -> Try(U64, [FrameBudgetExceeded])
     remaining_frame_budget = |pages, max_frames| List.fold(pages, Ok(max_frames), |state, page| match state {
         Err(FrameBudgetExceeded) => Err(FrameBudgetExceeded)
