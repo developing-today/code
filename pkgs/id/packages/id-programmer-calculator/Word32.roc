@@ -31,6 +31,22 @@ Word32 := {}.{
         }
     }
 
+    ## Right shift preserving the high sign bit. This does not change
+    ## `shift(LogicalRight, ...)`, which always fills with zeros.
+    arithmetic_right : U32, U64 -> Try(U32, Failure)
+    arithmetic_right = |value, amount| {
+        if amount >= 32 {
+            Err(Failure.ShiftOutOfRange(amount))
+        } else {
+            bits = amount.to_u8_wrap()
+            if value >= 0x8000_0000 {
+                Ok(invert(U32.shr_zf_wrap(invert(value), bits)))
+            } else {
+                Ok(U32.shr_zf_wrap(value, bits))
+            }
+        }
+    }
+
     from_unsigned : U64 -> Try(U32, Failure)
     from_unsigned = |value| {
         if value > 4294967295 {
