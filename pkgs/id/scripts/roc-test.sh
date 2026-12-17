@@ -82,6 +82,10 @@ roc test packages/id-rng/tests/package.roc
 
 echo "=== Hidden view: concealed-hand non-interference (#26103) ==="
 roc test packages/id-hidden-view/tests/package.roc
+echo "=== Base encodings: hex, base32, base58 and base64 vectors (#26058) ==="
+roc test packages/id-encoding/package.roc
+echo "=== Hashes: MD5, SHA-1, SHA-256, BLAKE3 and CRC-32 vectors (#26050) ==="
+roc test packages/id-hash/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
@@ -92,9 +96,11 @@ python3 scripts/roc_package_import_policy.py
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
-for app in bill-split bookmarks compound-growth concrete-gravel-calc drive-time floor-pack focus-blocks gear-pulley-ratio \
-    lumber-boardfoot mortgage-refinance paint-plan power-cost print-fit reading-pace recipe-scaler sale-price \
-    savings-goal seed-germination-planner shift-hours trip-cost unit-price ups-runtime; do
+for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
+    cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum \
+    loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan power-cost print-fit \
+    reading-pace recipe-scaler regex-glob-test sale-price savings-goal seed-germination-planner shift-hours \
+    trip-cost unit-price ups-runtime; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
