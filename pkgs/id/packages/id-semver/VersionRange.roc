@@ -7,6 +7,7 @@ Comparator : { comparison : Comparison, bound : Bound }
 Rule : [Exact(Bound), Prefix(Bound), AtLeast(Bound, U64), Between(Bound, Bound), Intersection(List(Comparator))]
 Failure : [InvalidRange, InvalidVersion]
 Selection : [Found(Str), NoMatch]
+Best : [Chosen({ text : Str, version : Version }), Unchosen]
 
 ## Supported single npm-style expressions; see the package README for limits.
 VersionRange := {}.{
@@ -19,7 +20,7 @@ VersionRange := {}.{
     highest : Str, List(Str) -> Try(Selection, Failure)
     highest = |range, candidates| match parse_range(range) {
         Err(_) => Err(InvalidRange)
-        Ok(rule) => List.fold(candidates, Ok(NoMatch), |acc, candidate| keep_best(rule, acc, candidate))
+        Ok(rule) => select_matching([rule], candidates, Bool.False)
     }
 
     ## One to eight alternatives separated by the literal " || ".
@@ -249,28 +250,37 @@ evaluate_any = |rules, text| match Semver.parse(text) {
 select_any : Str, List(Str), Bool -> Try(Selection, Failure)
 select_any = |range, candidates, prefer_older| match parse_alternatives(range) {
     Err(_) => Err(InvalidRange)
-    Ok(rules) => List.fold(candidates, Ok(NoMatch), |acc, candidate| match acc {
+    Ok(rules) => select_matching(rules, candidates, prefer_older)
+}
+
+select_matching : List(Rule), List(Str), Bool -> Try(Selection, Failure)
+select_matching = |rules, candidates, prefer_older| {
+    preferred = if prefer_older { Older } else { Newer }
+    result : Try(Best, Failure)
+    result = List.fold(candidates, Ok(Unchosen), |acc, candidate| match acc {
         Err(problem) => Err(problem)
-        Ok(best) => keep_if_matching(evaluate_any(rules, candidate), best, candidate, prefer_older)
-    })
-}
-
-keep_best : Rule, Try(Selection, Failure), Str -> Try(Selection, Failure)
-keep_best = |rule, acc, candidate| match acc {
-    Err(problem) => Err(problem)
-    Ok(best) => keep_if_matching(evaluate(rule, candidate), best, candidate, Bool.False)
-}
-
-keep_if_matching : Try(Bool, Failure), Selection, Str, Bool -> Try(Selection, Failure)
-keep_if_matching = |matches, best, candidate, prefer_older| match matches {
-    Err(problem) => Err(problem)
-    Ok(accepted) => if !accepted { Ok(best) } else {
-        match best {
-            NoMatch => Ok(Found(candidate))
-            Found(previous) => {
-                preferred = if prefer_older { Older } else { Newer }
-                if Semver.compare(candidate, previous) == Ok(preferred) { Ok(Found(candidate)) } else { Ok(best) }
+        Ok(best) => match Semver.parse(candidate) {
+            Err(_) => Err(InvalidVersion)
+            Ok(version) => {
+                if !List.any(rules, |rule| matches_rule(rule, version)) {
+                    Ok(best)
+                } else {
+                    match best {
+                        Unchosen => Ok(Chosen({ text: candidate, version }))
+                        Chosen(previous) =>
+                            if Semver.compare_parsed(version, previous.version) == preferred {
+                                Ok(Chosen({ text: candidate, version }))
+                            } else {
+                                Ok(best)
+                            }
+                    }
+                }
             }
         }
+    })
+    match result {
+        Err(problem) => Err(problem)
+        Ok(Unchosen) => Ok(NoMatch)
+        Ok(Chosen(best)) => Ok(Found(best.text))
     }
 }
