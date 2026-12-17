@@ -9,6 +9,7 @@ export const routes = [
   ["binairo","xxdxxdxddxxasxxaaaxsxxdxddddxxasxxaxxaxaaxsxxdxdxxdxdxxdsxxaxaxxaxaxxax","won",{p1:600,marks:38,blanks:24}],
   ["tents-and-trees","xddxddddxaasxaaaasxdddddddxaaaaaassxddddddxaaaaaaassxddddxddsxaaaax","won",{p1:620,presses:12,trees:12}],
   ["shikaku","xdsssxdwwwxsxdwxssxdwwxssssxdwwwwxsssxdwwwxssxaaaaxsssxdwwxssxdddwwxsxaaaaaaxdsxddddwxssxawxsxddwxsxaaaaaaxdxdxdx","won",{p1:650,presses:30,clues:15}],
+  ["wildfire-spread","aawwwwwxsxsxsxsxsxsxsxsxsxg","won",{p1:1590,saved:59,ticks:19}],
   ["elevator-dispatch","sddsdddddg","won",{p1:1500,wait:64,baseline:114}],
   ["minesweeper","xwwxwxwxaxwxwxwwxaxaxssxaxsxaxaxwxwxwxaxaxdsxsxaxsxssssxdxdxdwxwxdwxdwxdxsxsxaxsxaxddxassxaxaxsxaxaxwxaxdddssxdxdxdxwxassxddxdxdxdxsxaxddxdsxdxsxaxaxsxaxdddxdxdxwxwxwwwwwwwwwwwxwxwxaaxdsxsxaaaaaaaaaaawxssssssssssssssxaxaax","won",{p1:616,opened:216,turns:81}],
   ["reef-rush","ddddddsssxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxxxdddddddddddddwwwwwwwxxxxxxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxx","won",{p1:480,beds:4,swims:48}],
