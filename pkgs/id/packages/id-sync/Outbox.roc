@@ -46,7 +46,10 @@ Outbox := {}.{
     acknowledge_sent = |queue, sent_through, confirmed| {
         if confirmed <= queue.through { Ok(queue) }
         else if confirmed > sent_through { Err(BeyondSent) }
-        else { acknowledge(queue, confirmed) }
+        else match acknowledge(queue, confirmed) {
+            Ok(next) => Ok(next)
+            Err(BeyondTail) => Err(BeyondTail)
+        }
     }
 
 }
