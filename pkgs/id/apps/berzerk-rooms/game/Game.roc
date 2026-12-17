@@ -321,8 +321,6 @@ robots_act = |m| List.fold(indices(List.len(m.robots)), { robots: m.robots, aliv
 
 Flight : { robots : List(U64), alive : Bool, kills : U64, score : U64, kept : List(Shot) }
 
-Stride : { shot : Shot, live : Bool, robots : List(U64), alive : Bool, kills : U64, score : U64 }
-
 ## Moves every shot in turn, two cells a beat for yours and one for a robot's.
 fly : List(U8), U64, Crowd -> Flight
 fly = |cells, player, crowd| List.fold(crowd.shots, { robots: crowd.robots, alive: crowd.alive, kills: crowd.kills, score: crowd.score, kept: [] }, |acc, shot| {
