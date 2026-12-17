@@ -461,6 +461,20 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
   }
   const opened = begin().catch(()=>stop("Device storage unavailable. Save manually."));
   return {changed,flush,forget,lock:()=>stop(switched),
+    async preserveBeforeNewRun() {
+      await opened;
+      if (stopped || !ready || reading) return false;
+      // Persist edits to the current run before its first replacement write.
+      // A pristine opening screen must not overwrite a checkpoint by itself.
+      if (active) {
+        changed();
+        flush();
+      }
+      await saved;
+      if (stopped || warning.startsWith("This position")) return false;
+      previousSession = true;
+      return true;
+    },
     checkpoint() {
       if (!automatic || stopped) return;
       changed();
