@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `45383337ebefa7e4e0faea44ed03a1409efe9f4c2f530a1dd6eae1fe334a796a` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `451fa887e8a073b908fa1d490a9d038d35ddc1a82550598839ef5f12b57fdd01` (sorted paths and manifest contents).
 
-Tracked app manifests: **245**.
+Tracked app manifests: **246**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -231,6 +231,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `tidal-abbey` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `tide-lines` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `tide-merge` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `tile-grout-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `timers` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `tower-defense-grid` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `traffic-flow-sim` | `program/` | roc-world, roc-web-wasm, roc-stdio |
