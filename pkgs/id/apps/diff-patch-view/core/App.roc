@@ -430,7 +430,7 @@ pad_left = |text, width| {
 }
 
 tally : List(Hunk) -> Str
-tally = |hunks| "+${List.fold(hunks, 0, |a, h| a + h.adds).to_str()} -${List.fold(hunks, 0, |a, h| a + h.dels).to_str()}"
+tally = |hunks| "+${List.fold(hunks, 0.U64, |a, h| a + h.adds).to_str()} -${List.fold(hunks, 0.U64, |a, h| a + h.dels).to_str()}"
 
 ## The first `max_shown` lines, and how many more there are.
 capped : List(Str) -> List(Str)
