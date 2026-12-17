@@ -263,6 +263,16 @@ fn meter_bar(min: f64, value: f64, max: f64, charset: Charset) -> String {
     bar
 }
 
+fn meter_number(value: f64) -> String {
+    // Keep the normal compact display, but never show a nonzero reading
+    // or range endpoint as zero solely because of decimal formatting.
+    if value != 0.0 && value.abs() < 0.0005 {
+        format!("{value:e}")
+    } else {
+        format_number(value)
+    }
+}
+
 fn meter_line(attrs: &BTreeMap<String, String>, charset: Charset) -> String {
     let label = attrs.get("label").and_then(|label| one_line_text(label));
     let label = label.as_deref().unwrap_or("Meter");
@@ -276,8 +286,8 @@ fn meter_line(attrs: &BTreeMap<String, String>, charset: Charset) -> String {
     format!(
         "{label}: {} {}/{}{unit} ({}%)",
         meter_bar(min, value, max, charset),
-        format_number(value),
-        format_number(max),
+        meter_number(value),
+        meter_number(max),
         meter_percent(min, value, max),
     )
 }
@@ -574,6 +584,26 @@ mod tests {
         let ascii = degrade(&m, Charset::Ascii);
         assert_eq!(text_of(&ascii), "Disk: [###-------] 3/10 GB (30%)");
         assert!(text_of(&ascii).is_ascii());
+    }
+
+    #[test]
+    fn native_meter_preserves_nonzero_values_below_decimal_precision() {
+        let small = el(
+            "meter",
+            &[("value", "0.000125"), ("max", "0.00025"), ("unit", "s")],
+            None,
+            vec![],
+        );
+        let zero = el(
+            "meter",
+            &[("value", "-0"), ("max", "0.00025"), ("unit", "s")],
+            None,
+            vec![],
+        );
+        for charset in [Charset::Unicode, Charset::Ascii] {
+            assert!(text_of(&degrade(&small, charset)).ends_with(" 1.25e-4/2.5e-4 s (50%)"));
+            assert!(text_of(&degrade(&zero, charset)).ends_with(" 0/2.5e-4 s (0%)"));
+        }
     }
 
     #[test]
