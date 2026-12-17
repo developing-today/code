@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `971499e62328c917082c82b51557f426e06f5af9df76a708f2bd29cdc71b8327` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `1ef9faee9d2e099c640cd8d888159d6a73e7221020813cba22f5f91965c35571` (sorted paths and manifest contents).
 
-Tracked app manifests: **212**.
+Tracked app manifests: **213**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -118,6 +118,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `lounge` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `lumber-boardfoot` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `mancala` | `program/` | roc-world, roc-web-wasm |
+| `marble-roll` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `maze-race` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `media-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `meeting-planner` | `planner.py` | none declared |
