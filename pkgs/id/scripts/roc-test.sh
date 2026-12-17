@@ -99,6 +99,8 @@ echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
+echo "=== Moving Load Estimator (#26194) ==="
+roc test apps/moving-load-estimator/core/main.roc
 echo "=== Serial Baud & UART Timing (#26086) ==="
 roc test apps/serial-baud-timing/core/main.roc
 echo "=== HTTP Status & Header Reference (#26079) ==="
