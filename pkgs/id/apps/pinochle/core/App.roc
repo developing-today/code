@@ -1080,12 +1080,27 @@ expect {
 # in the records, and snapshot and restore keep the game at every step.
 expect {
     first = List.fold(seq(70), [init(42)], |acc, _| List.append(acc, bot_step(List.last(acc) ?? init(42))))
+    List.all(first, |s| snapshot(restore(snapshot(s))) == snapshot(s))
+}
+
+expect {
+    first = List.fold(seq(70), [init(42)], |acc, _| List.append(acc, bot_step(List.last(acc) ?? init(42))))
+    List.all(first, |s| records(restore(snapshot(s))) == records(s))
+}
+
+expect {
+    first = List.fold(seq(70), [init(42)], |acc, _| List.append(acc, bot_step(List.last(acc) ?? init(42))))
+    List.all(first, hides_hands)
+}
+
+expect {
     last = bot_steps(init(42), 3000)
-    List.all(first, |s| snapshot(restore(snapshot(s))) == snapshot(s) and records(restore(snapshot(s))) == records(s))
-    and List.all(first, hides_hands)
-    and last.phase == "done" and (i_at(last.scores, 0) >= game_target or i_at(last.scores, 1) >= game_target)
-    and snapshot(restore(snapshot(last))) == snapshot(last)
-    and records(restore(snapshot(last))) == records(last)
+    last.phase == "done" and (i_at(last.scores, 0) >= game_target or i_at(last.scores, 1) >= game_target)
+}
+
+expect {
+    last = bot_steps(init(42), 3000)
+    snapshot(restore(snapshot(last))) == snapshot(last) and records(restore(snapshot(last))) == records(last)
 }
 
 # Restore refuses a move list that does not replay and anything else.
