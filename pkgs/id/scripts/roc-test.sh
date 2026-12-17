@@ -176,6 +176,10 @@ echo "=== fifteen-puzzle solvable deals, slides and restore (#26154) ==="
 roc test apps/fifteen-puzzle/core/main.roc
 echo "=== set-daily six-set deals, the set rule, hints and restore (#26202) ==="
 roc test apps/set-daily/core/main.roc
+
+echo "=== ohms-led-divider Ohm's law, LED resistor and divider fixtures (#26013) ==="
+roc test apps/ohms-led-divider/core/main.roc
+
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
