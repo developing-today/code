@@ -67,7 +67,9 @@ pub fn render_compatibility(report: &PreflightReport) -> String {
         "Capability compatibility blocked."
     });
     let mut ordered: Vec<_> = report.disagreements.iter().collect();
-    ordered.sort_unstable();
+    // Explain the refusal before advisory rows can spend the output budget.
+    // Retain the existing deterministic ordering within each group.
+    ordered.sort_unstable_by_key(|row| (!row.kind.is_blocking(), *row));
     for item in ordered {
         let subject = label(&item.subject);
         let (kind, guide) = match item.kind {
@@ -287,10 +289,10 @@ mod tests {
             "Capability compatibility blocked.\n",
             "- Scan could not certify the app manifest. Make capability names statically identifiable and scan again.\n",
             "- Capability \"fs.read\": declared by the app, not offered by the platform. Choose a compatible platform or revise the requirement.\n",
-            "- Advisory: capability \"fs.read\": declared by the app, not found by the scan. Review whether it is needed.\n",
             "- Component \"gpu.core\": required by the app manifest, not offered by the platform. Choose a platform that provides it.\n",
             "- Capability \"time.tick\": reached by the scan, absent from the app manifest. Declare it if needed, or remove its use.\n",
             "- Capability \"time.tick\": reached by the scan, not offered by the platform. Choose a compatible platform or remove its use.\n",
+            "- Advisory: capability \"fs.read\": declared by the app, not found by the scan. Review whether it is needed.\n",
         );
         assert_eq!(render_compatibility(&report), expected);
         let mut reversed = report;
@@ -325,6 +327,43 @@ mod tests {
                 "- Advisory: capability \"time.tick\": declared by the app, not found by the scan. Review whether it is needed.\n",
             )
         );
+    }
+
+    #[test]
+    fn compatibility_keeps_the_blocking_reason_with_a_full_advisory_budget() {
+        let capabilities: std::collections::BTreeSet<_> = (0..MAX_LINES + 10)
+            .map(|row| format!("advisory-{row:03}"))
+            .collect();
+        let declared = DeclaredSide {
+            capabilities: capabilities.clone(),
+            components: ["zz-display".to_owned()].into(),
+        };
+        let offered = OfferedSide {
+            capabilities,
+            ..Default::default()
+        };
+        let report = preflight(
+            &declared,
+            &ScannedSide {
+                certified: true,
+                ..Default::default()
+            },
+            &offered,
+        );
+        assert!(!report.passes());
+        let text = render_compatibility(&report);
+        assert_eq!(text.lines().count(), MAX_LINES + 2);
+        assert!(
+            text.lines()
+                .nth(1)
+                .is_some_and(|line| line.starts_with("- Component \"zz-display\":"))
+        );
+        assert!(
+            text.lines()
+                .nth(2)
+                .is_some_and(|line| line.starts_with("- Advisory:"))
+        );
+        assert!(text.ends_with("- Additional details omitted.\n"));
     }
 
     #[test]

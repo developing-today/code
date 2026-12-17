@@ -37,6 +37,9 @@ echo "=== Calendar: external recurrence model and consumers (#26120) ==="
 roc test packages/id-calendar-recurrence/tests/package.roc
 echo "=== Personal Calendar: external daily/yearly command oracle (#26120) ==="
 roc test scripts/roc-fixtures/calendar-app/package.roc
+echo "=== Battleship: external checkpoint and public commitment transcript (#26103) ==="
+roc test scripts/roc-fixtures/battleship-transcript/package.roc
+
 echo "=== Mind Map: external rooted-tree and edit-order witness (#23194) ==="
 roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
@@ -99,6 +102,10 @@ echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
+echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
+roc test apps/pwm-frequency/core/main.roc
+echo "=== Serial Baud & UART Timing (#26086) ==="
+roc test apps/serial-baud-timing/core/main.roc
 echo "=== HTTP Status & Header Reference (#26079) ==="
 roc test apps/http-status-ref/core/main.roc
 echo "=== word-search seeded state and adapter contract (#26190) ==="
@@ -115,16 +122,30 @@ echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== pinochle auction, meld, tricks, counters, scoring and restore (#26247) ==="
+roc test apps/pinochle/core/main.roc
 echo "=== mexican-train deal, trains, markers, doubles, scoring and restore (#26255) ==="
 roc test apps/mexican-train/core/main.roc
+echo "=== pentomino-tiling orientations, boards, placing, hints and restore (#26212) ==="
+roc test apps/pentomino-tiling/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
+echo "=== traffic-jam lots, par solutions, slides and undo (#26206) ==="
+roc test apps/traffic-jam/game/main.roc
 echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
 roc test apps/rummy-500/core/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
 roc test apps/freecell/core/main.roc
 echo "=== spider-solitaire deals, runs, hidden cards and restore (#26273) ==="
 roc test apps/spider-solitaire/core/main.roc
+echo "=== futoshiki unique puzzles, signs, conflicts and restore (#26182) ==="
+roc test apps/futoshiki/core/main.roc
+echo "=== mastermind scoring, hidden code and restore (#26143) ==="
+roc test apps/mastermind/core/main.roc
+echo "=== fifteen-puzzle solvable deals, slides and restore (#26154) ==="
+roc test apps/fifteen-puzzle/core/main.roc
+echo "=== set-daily six-set deals, the set rule, hints and restore (#26202) ==="
+roc test apps/set-daily/core/main.roc
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="

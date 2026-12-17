@@ -44,6 +44,25 @@ external consumer manifests (including the cross-package starter witness), run `
 `unclassified` is not a capability or purity verdict. The presence of a
 consumer manifest is a source inventory, not proof of a passing test.
 
+## Record package conformance
+
+Run this on a Fleet Linux runner from a clean, pushed checkout with pinned Roc,
+Python, and Node available (the Explorer starter-tools shell supplies them).
+From `pkgs/id`, first generate the ignored sprite gallery from its checked-in
+sources. This prepares the Sprite tests without modifying tracked source.
+Store the evidence outside the checkout:
+
+```sh
+bash packages/id-sprites/ensure-gallery.sh && \
+  python3 -B scripts/roc_package_conformance.py record --all-dedicated --format json > "$EVIDENCE" && \
+  python3 -B scripts/roc_package_conformance.py check "$EVIDENCE" && \
+  python3 -B scripts/roc_package_conformance.py render "$EVIDENCE"
+```
+
+Set `EVIDENCE` to an absolute path outside the checkout. A failing witness makes
+the capture fail; a package without a dedicated witness remains unverified.
+Use repeated `--package NAME` instead of `--all-dedicated` for a smaller check.
+
 ## Start an app
 
 ```sh

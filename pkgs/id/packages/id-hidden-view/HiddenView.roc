@@ -16,6 +16,25 @@ HiddenView := {}.{
     concealed : List(List(a)) -> List(Hand(a))
     concealed = |hands| List.map(hands, |hand| Redacted(List.len(hand)))
 
+    ## Trusted game policy supplies one visibility flag per hand in seat order.
+    ## An invalid viewer or incomplete/overlong policy reveals no hand values.
+    by_visibility : U64, List(Bool), List(List(a)) -> List(Hand(a))
+    by_visibility = |viewer, visible_seats, hands| {
+        if viewer >= List.len(hands) or List.len(visible_seats) != List.len(hands) {
+            concealed(hands)
+        } else {
+            initial = { seat: 0.U64, result: [] }
+            final = List.fold(hands, initial, |acc, hand| {
+                row = match List.get(visible_seats, acc.seat) {
+                    Ok(Bool.True) => Visible(hand)
+                    _ => Redacted(List.len(hand))
+                }
+                { seat: acc.seat + 1, result: List.append(acc.result, row) }
+            })
+            final.result
+        }
+    }
+
     project : U64, List(List(a)), Bool -> List(Hand(a))
     project = |viewer, hands, reveal_own| {
         if viewer >= List.len(hands) {

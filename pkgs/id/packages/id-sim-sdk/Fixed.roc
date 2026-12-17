@@ -32,6 +32,30 @@ Fixed := { raw : I32 }.{
     mul : Fixed, Fixed -> Try(Fixed, [Overflow])
     mul = |left, right| checked(I64.div_trunc_by(wide(left) * wide(right), scale))
 
+    ## Add two full-width products before rescaling once toward zero.
+    ## Reject an unrepresentable final value without adding terms that
+    ## could overflow I64. Opposing products may cancel without narrowing.
+    sum_products : Fixed, Fixed, Fixed, Fixed -> Try(Fixed, [Overflow])
+    sum_products = |a, b, c, d| round_products(wide(a) * wide(b), wide(c) * wide(d))
+
+    ## Compute a*b - c*d before one rescaling toward zero. Negating a
+    ## widened product is safe even when a fixed-point operand is I32 min.
+    difference_products : Fixed, Fixed, Fixed, Fixed -> Try(Fixed, [Overflow])
+    difference_products = |a, b, c, d| round_products(wide(a) * wide(b), 0 - (wide(c) * wide(d)))
+
+    round_products : I64, I64 -> Try(Fixed, [Overflow])
+    round_products = |first, second| {
+        # Exclusive bounds in product units, accounting for signed truncation.
+        # Subtracting a single I32 product from either bound fits in I64.
+        lower = -2147483649 * scale
+        upper = 2147483648 * scale
+        if second <= lower - first or second >= upper - first {
+            Err(Overflow)
+        } else {
+            checked(I64.div_trunc_by(first + second, scale))
+        }
+    }
+
     ## Scale before dividing, and round toward zero. Never saturate or wrap.
     div : Fixed, Fixed -> Try(Fixed, [Overflow, DivideByZero])
     div = |left, right| {
