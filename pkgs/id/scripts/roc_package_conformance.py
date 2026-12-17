@@ -15,6 +15,8 @@ PASS = re.compile(r"^All \(([1-9][0-9]*)\) tests passed in .+$", re.MULTILINE)
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 STATUSES = {"suite-passed", "failed", "not-run", "no-dedicated-fixture"}
 DEDICATED_EXTERNAL = {"id-portions": "scripts/roc-fixtures/portions/package.roc"}
+# This package exists specifically to execute cross-package public-API witnesses.
+STANDALONE_WITNESSES = {"id-starter-witness": "packages/id-starter-witness/package.roc"}
 
 
 def invoke(root, args, *, timeout=20):
@@ -51,6 +53,9 @@ def base_rows(root):
         candidates = (own, DEDICATED_EXTERNAL.get(item["package"]))
         fixture = next((path for path in candidates if path and
                         path in item["consumer_manifests"]), None)
+        standalone = STANDALONE_WITNESSES.get(item["package"])
+        if fixture is None and standalone == item["manifest"] and (root / standalone).is_file():
+            fixture = standalone
         yield {
             "package": item["package"],
             "modules": item["modules"],
