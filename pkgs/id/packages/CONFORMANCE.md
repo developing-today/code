@@ -18,6 +18,9 @@ python3 -B scripts/roc_package_conformance.py render "$record"
 consumer suites. Use `check` for freshness alone, or `record --format markdown`
 for a one-step run and table. Rendering (like checking) is not a test verdict;
 keep the preceding `record` exit status in any publishing step.
+When publishing selected packages, pass `--require-passed PACKAGE` to
+`render` or `check` (repeat for each required package). A missing pass
+returns an error before rendering any table; it does not rerun tests.
 Both formats list the full inventory. A selected fixture is marked
 `suite-passed` only when its invocation succeeds with a positive Roc
 test total. The count is **aggregate**, including dependencies; it does
