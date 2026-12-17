@@ -138,6 +138,14 @@ echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
 roc test apps/freecell/core/main.roc
 echo "=== spider-solitaire deals, runs, hidden cards and restore (#26273) ==="
 roc test apps/spider-solitaire/core/main.roc
+echo "=== futoshiki unique puzzles, signs, conflicts and restore (#26182) ==="
+roc test apps/futoshiki/core/main.roc
+echo "=== mastermind scoring, hidden code and restore (#26143) ==="
+roc test apps/mastermind/core/main.roc
+echo "=== fifteen-puzzle solvable deals, slides and restore (#26154) ==="
+roc test apps/fifteen-puzzle/core/main.roc
+echo "=== set-daily six-set deals, the set rule, hints and restore (#26202) ==="
+roc test apps/set-daily/core/main.roc
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
