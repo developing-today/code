@@ -37,3 +37,23 @@ expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "80000000 sar 32") {
     Err(WordExpr.Failure.ShiftRejected(Word32.Failure.ShiftOutOfRange(32))) => Bool.True
     _ => Bool.False
 }
+
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "popcnt ffffffff") {
+    Ok(answer) => answer.word == 32 and answer.rendered == "20" and answer.signed == 32
+    _ => Bool.False
+}
+
+expect match WordExpr.evaluate(Radix.Base.Binary, "popcnt 0b10101") {
+    Ok(answer) => answer.word == 3 and answer.rendered == "11"
+    _ => Bool.False
+}
+
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "popcnt 80000000") {
+    Ok(answer) => answer.word == 1
+    _ => Bool.False
+}
+
+expect match WordExpr.evaluate(Radix.Base.Decimal, "popcnt 0") {
+    Ok(answer) => answer.word == 0
+    _ => Bool.False
+}
