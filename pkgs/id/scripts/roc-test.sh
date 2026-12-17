@@ -120,6 +120,8 @@ echo "=== hitori deals, shading rules and moves (#26231) ==="
 roc test apps/hitori/game/main.roc
 echo "=== lights-out deals, par, presses and moves (#26148) ==="
 roc test apps/lights-out/game/main.roc
+echo "=== mahjong-solitaire turtle layout, deals and moves (#26152) ==="
+roc test apps/mahjong-solitaire/game/main.roc
 echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
 roc test apps/slitherlink/game/main.roc
 echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
