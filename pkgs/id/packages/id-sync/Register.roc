@@ -15,7 +15,39 @@ Register := {}.{
     ## Incorporate a batch from a peer into the existing field.
     merge_all : Entry, List(Entry) -> Try(Entry, [StampReused])
     merge_all = |current, changes| merge_at(current, changes, 0)
+
+    ## Validate all stamps in a bounded import, even those older than the
+    ## current winner. Same-stamp retries may repeat identical content.
+    ## This does not check history outside this batch and current entry.
+    merge_checked : Entry, List(Entry), U64 -> Try(Entry, [TooManyChanges, StampReused])
+    merge_checked = |current, changes, limit| {
+        if List.len(changes) > limit or List.len(changes) > 256 { Err(TooManyChanges) }
+        else {
+            seen = Dict.from_list([(stamp_key(current.stamp), current.content)])
+            checked = List.fold_until(changes, Ok(seen), |progress, item| match progress {
+                Err(StampReused) => Break(Err(StampReused))
+                Ok(prior) => {
+                    key = stamp_key(item.stamp)
+                    match Dict.get(prior, key) {
+                        Ok(content) => if content == item.content { Continue(Ok(prior)) } else { Break(Err(StampReused)) }
+                        Err(_) => Continue(Ok(Dict.insert(prior, key, item.content)))
+                    }
+                }
+            })
+            match checked {
+                Err(StampReused) => Err(StampReused)
+                Ok(_) => match merge_all(current, changes) {
+                    Ok(winner) => Ok(winner)
+                    Err(StampReused) => Err(StampReused)
+                }
+            }
+        }
+    }
+
 }
+
+stamp_key : LogicalClock.Stamp -> Str
+stamp_key = |stamp| Str.concat(Str.concat(stamp.tick.to_str(), ":"), stamp.writer.to_str())
 
 merge_at : Register.Entry, List(Register.Entry), U64 -> Try(Register.Entry, [StampReused])
 merge_at = |current, changes, index| match List.get(changes, index) {

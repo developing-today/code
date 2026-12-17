@@ -276,3 +276,19 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    winning : Register.Entry
+    winning = { stamp: { tick: 10, writer: 1 }, content: Present("newer") }
+    stale_write : Register.Entry
+    stale_write = { stamp: { tick: 2, writer: 1 }, content: Present("old") }
+    stale_delete : Register.Entry
+    stale_delete = { stamp: stale_write.stamp, content: Deleted }
+    match (Register.merge_checked(winning, [stale_write, stale_delete], 2),
+        Register.merge_checked(winning, [stale_write, stale_write], 2),
+        Register.merge_checked(winning, [stale_write, stale_delete], 1)) {
+        (Err(StampReused), Ok(repeated), Err(TooManyChanges)) =>
+            repeated.stamp.tick == 10 and repeated.content == Present("newer")
+        _ => Bool.False
+    }
+}
