@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `168a45ebc938d6aaadc6977a422ac9f324e4038aed4d40f897c1bfc30db0a64a` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `7b9dd30d8f70f1258e45927e5b3df504da600b422f1448d011f4d9f1caf406a9` (sorted paths and manifest contents).
 
-Tracked app manifests: **230**.
+Tracked app manifests: **231**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -197,6 +197,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `shutter-nine` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `sketch` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sky-courier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `skyscrapers-puzzle` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `slipstream-sleds` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `slitherlink` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `sokoban` | `program/` | roc-world, roc-web-wasm, roc-stdio |
