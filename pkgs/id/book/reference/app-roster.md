@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `f7a607e8974a15e451b5e9ad340365744e191208e9d5c8e9e095730929a49930` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `5256f34a0adb2b8a87fa4d9fa8f8969b4087c031c628001bf5bac16715d07f5e` (sorted paths and manifest contents).
 
-Tracked app manifests: **249**.
+Tracked app manifests: **250**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -43,6 +43,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `checklist` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `chess` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `chip8` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `chmod-bitmask` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `cistern-keep` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `citadel-race` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `cloud-cobbler` | `program/` | roc-world, roc-web-wasm, roc-stdio |
