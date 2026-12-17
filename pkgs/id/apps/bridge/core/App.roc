@@ -1,5 +1,7 @@
 import lib.Line
 import lib.RocJson
+import cards.Cards
+import rng.Rng
 
 ## Bridge deal foundation for the hidden-information starter suite (#21455).
 ## A seed and hand number determine one 52-card deal; views reveal a hand only
@@ -93,9 +95,7 @@ deal : Model -> Model
 deal = |m| {
     hand_no = m.hand_no + 1
     deck = shuffled(m.seed, hand_no)
-    hands = List.map(seq(4), |seat|
-        List.map(List.keep_if(seq(52), |i| i % 4 == seat), |i| List.get(deck, i) ?? 0)
-    )
+    hands = Cards.deal_round(deck, 4)
     commit = sha256_hex(Str.to_utf8("bridge hand ${U64.to_str(hand_no)} ${cards_text(deck)}"))
     {
         ..m,
@@ -125,27 +125,10 @@ deal = |m| {
     }
 }
 
+## The 52 cards in the seeded order for one hand: the shared draw-without-
+## replacement deal from a seed and hand mix that is Bridge's own.
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, hand_no| {
-    state = { left: seq(52), out: [], rng: xorshift(seed * 2654435761 + hand_no * 40503 + 11) }
-    result = List.fold(seq(52), state, |acc, _| {
-        next = xorshift(acc.rng)
-        n = List.len(acc.left)
-        pick = (next / 1024) % n
-        card = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, card), rng: next }
-    })
-    result.out
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
+shuffled = |seed, hand_no| Cards.draw_shuffle(Rng.step(seed * 2654435761 + hand_no * 40503 + 11)).deck
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
@@ -613,6 +596,10 @@ expect {
     and Str.contains(e, cards_text(List.get(m.hands, 1) ?? []))
     and m.commitment != ""
 }
+
+## Golden deal: seed 17, hand 1 is the same 52-card order it was before the
+## deal moved to the shared id-cards package.
+expect shuffled(17, 1) == [36, 43, 33, 34, 41, 21, 37, 22, 26, 44, 19, 47, 7, 20, 9, 23, 4, 12, 0, 3, 49, 2, 40, 32, 25, 46, 17, 28, 51, 15, 11, 38, 13, 42, 16, 31, 39, 35, 48, 5, 50, 24, 45, 18, 29, 30, 14, 8, 1, 6, 27, 10]
 
 ## SHA-256 oracle and deterministic restore: this pins the digest implementation
 ## and verifies the seeded deal can be reconstructed exactly.
