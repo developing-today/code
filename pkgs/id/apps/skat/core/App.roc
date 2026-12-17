@@ -635,7 +635,7 @@ reckon = |model| {
     if model.contract == null_game {
         value = if model.hand_game { 35 } else { 23 }
         won = at(model.tricks_won, d) == 0
-        delta = if won { value.to_i64_wrap() } else { 0 - (2 * value).to_i64_wrap() }
+        delta = if won { value.to_i64_wrap() } else { 0 - (2.U64 * value).to_i64_wrap() }
         { won: won, value: value, delta: delta }
     } else {
         base = base_value(model.contract)
@@ -1265,16 +1265,24 @@ expect {
     r.hands == m.hands and r.moves == m.moves and r.scores == m.scores and r.phase == m.phase and r.turn == m.turn and r.skat == m.skat
 }
 
-expect {
-    walk = List.fold(seq(60), { m: run(init(5), ["new 11 1"]), ok: Bool.True }, |acc, _| {
-        next = bot_step(acc.m)
+## Steps the bots `count` times and checks that a restore at every step
+## matches the game it came from.
+replays_each_step : Model, U64 -> Bool
+replays_each_step = |model, count|
+    if count == 0 {
+        Bool.True
+    } else {
+        next = bot_step(model)
         back = restore(snapshot(next))
-        same = back.hands == next.hands and back.moves == next.moves and back.phase == next.phase and back.turn == next.turn and back.trick == next.trick
-        { m: next, ok: acc.ok and same }
-    })
-    whole = bot_steps(walk.m, 200)
-    resumed = bot_steps(restore(snapshot(walk.m)), 200)
-    walk.ok and whole.phase == "done" and resumed.scores == whole.scores and resumed.winner == whole.winner
+        (back.hands == next.hands and back.moves == next.moves and back.phase == next.phase and back.turn == next.turn and back.trick == next.trick) and replays_each_step(next, count - 1)
+    }
+
+expect {
+    opening = run(init(5), ["new 11 1"])
+    walked = bot_steps(opening, 60)
+    whole = bot_steps(walked, 200)
+    resumed = bot_steps(restore(snapshot(walked)), 200)
+    replays_each_step(opening, 60) and whole.phase == "done" and resumed.scores == whole.scores and resumed.winner == whole.winner
 }
 
 expect restore("not json").seed == 1 and restore("{\"v\":\"SKAT-1\",\"seed\":9,\"hands\":2,\"moves\":[\"p1 play JC\"],\"viewer\":\"p1\",\"steps\":1,\"last_msg\":\"\"}").seed == 1
