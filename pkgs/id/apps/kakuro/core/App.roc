@@ -108,12 +108,12 @@ patterns = [
     ],
     [
         "#######",
-        "#..#...",
-        "#......",
-        "##..#..",
-        "#..#..#",
-        "#......",
         "#...#..",
+        "#......",
+        "#..#...",
+        "##...##",
+        "#......",
+        "#..#...",
     ],
 ]
 
@@ -149,8 +149,8 @@ wants = |_model| "{}"
 
 # --- Grids -----------------------------------------------------------------------
 
-## The white cells of a pattern, row by row; the third pattern is the
-## second one turned on its diagonal.
+## The white cells of a pattern, row by row; the third pattern is turned on
+## its diagonal.
 shape : U64 -> { width : U64, height : U64, white : List(Bool) }
 shape = |k| {
     rows = List.get(patterns, k % 3) ?? []
@@ -756,10 +756,10 @@ good_fill = |model| List.all(model.runs, |r| {
     and List.fold(vals, 0.U64, |acc, v| acc + v) == r.sum
 })
 
-# Shapes: three grids, the third the second turned on its diagonal.
+# Shapes: three grids, the third turned on its diagonal so it differs from the second.
 expect List.all(seq(6), good_shape)
 expect shape(0).width == 6 and shape(1).width == 7 and shape(2).height == 7 and shape(1).white != shape(2).white
-expect List.len(find_runs(6, 6, shape(0).white)) == 18
+expect List.len(find_runs(6, 6, shape(0).white)) == 14
 
 # Deals: digits obey every run, the same seed deals the same puzzle.
 expect List.all(seq(40), |s| good_fill(init(s + 1)))
