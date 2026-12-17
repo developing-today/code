@@ -21,6 +21,20 @@ Rng := {}.{
         { state: next, face: 1 + next % 6 }
     }
 
+    ## Roll up to 64 dice using the existing replay stream and return
+    ## faces in draw order. Zero rolls leave even a raw zero state alone.
+    roll_sixes : U64, U64 -> Try({ state : U64, faces : List(U64) }, [TooManyRolls])
+    roll_sixes = |state, count| {
+        if count > 64 {
+            Err(TooManyRolls)
+        } else {
+            Ok(List.fold(List.repeat(0.U8, count), { state, faces: [] }, |acc, _| {
+                rolled = roll_six(acc.state)
+                { state: rolled.state, faces: List.append(acc.faces, rolled.face) }
+            }))
+        }
+    }
+
     ## Advance once and choose a zero-based index below a nonzero count.
     ## This is the legacy modulo stream, not uniform or secret randomness.
     draw_index : U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange])
