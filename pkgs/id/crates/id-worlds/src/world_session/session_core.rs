@@ -950,7 +950,13 @@ async fn query_session<I: SessionIo>(
                 )
                 .await
                 {
-                    let _ = send_error(service.frame_meter(), io, message).await;
+                    let _ = send_error_with_code(
+                        service.frame_meter(),
+                        io,
+                        Some(RECORDS_FETCH_FAILED_CODE),
+                        message,
+                    )
+                    .await;
                     return;
                 }
             }

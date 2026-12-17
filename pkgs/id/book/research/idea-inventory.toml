@@ -1155,6 +1155,7 @@ size = "M"
 tier = 3
 status = "recorded"
 sources = ["doc/2026-11-08T17-12-39Z_design_id_package_import_policy/2026-11-08T17-12-39Z_design_id_package_import_policy.md"]
+issues = [26112]
 depends_on = "Capability tiers; certification exceptions"
 unblocks = "Safe library ecosystem for worlds; IDEA-0620"
 
@@ -3416,11 +3417,14 @@ area = "graph-and-query"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2240.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2240.md", "pkgs/id/crates/id-store/src/session_checkpoint.rs"]
 depends_on = "signed event graph; Event kinds registry"
 unblocks = "journal replication, replay tooling; Session replay; transcript exports; IDEA-0559"
 issues = [22304]
+# #3794 / PR #4627 shipped the combined signed header and segment in session.checkpoint.
+# #25621 verified the pinned vector and documented the difference from the proposed
+# standalone session.start. Independent replay remains separate.
 
 [[idea]]
 id = "IDEA-0243"
@@ -3796,6 +3800,7 @@ size = "S"
 tier = 3
 status = "recorded"
 sources = ["pkgs/id/examples/roc-world/README.md:165"]
+issues = [26108]
 depends_on = "source-only install path (landed)"
 unblocks = "compiler provenance for installed world programs; IDEA-0633"
 
@@ -4939,6 +4944,7 @@ size = "M"
 tier = 3
 status = "recorded"
 sources = ["pkgs/id/book/design/foundations.md"]
+issues = [26048]
 depends_on = "—"
 unblocks = "program ecosystem ladder, shell parity"
 
@@ -4978,6 +4984,7 @@ size = "M"
 tier = 3
 status = "recorded"
 sources = ["doc/2026-11-01_design_id788.md"]
+issues = [26074]
 depends_on = "Native tier; capability model"
 unblocks = "Native shell apps"
 
@@ -4991,6 +4998,7 @@ size = "L"
 tier = 3
 status = "recorded"
 sources = ["pkgs/id/book/design/shells-surfaces.md"]
+issues = [26068, 26246, 26269]
 depends_on = "shell contract and conformance suite (shipped)"
 unblocks = "dynamic Android platform (item 22), ESP32 line"
 
@@ -5243,6 +5251,7 @@ size = "M"
 tier = 3
 status = "recorded"
 sources = ["pkgs/id/book/research/clients.md"]
+issues = [26040]
 depends_on = "time.tick journaling"
 unblocks = "wave/formation extensions, tick semantics"
 
@@ -6248,6 +6257,7 @@ size = "M"
 tier = 3
 status = "partially-landed"
 sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-core/src/graph/blob_object.rs", "pkgs/id/crates/id-store/src/blob_object_store.rs"]
+issues = [26200]
 depends_on = "—"
 unblocks = "—; IDEA-0555, IDEA-0558, IDEA-0559, IDEA-0560, IDEA-0586, IDEA-0599, IDEA-0600, IDEA-0604, IDEA-0605, IDEA-0606, IDEA-0617, IDEA-0619, IDEA-0620, IDEA-0641, IDEA-0643, IDEA-0654"
 
@@ -6339,6 +6349,7 @@ size = "L"
 tier = 3
 status = "inferred"
 sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
+issues = [26031]
 depends_on = "—; IDEA-0559"
 unblocks = "—; IDEA-0549, IDEA-0586, IDEA-0612"
 
@@ -6709,6 +6720,7 @@ size = "M"
 tier = 2
 status = "open-issue"
 sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+issues = [26124]
 depends_on = "IDEA-0452"
 unblocks = "platform conformance evidence; starter-library build order; IDEA-0485, IDEA-0601, IDEA-0602"
 
@@ -7063,6 +7075,7 @@ size = "M"
 tier = 2
 status = "open-issue"
 sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)", "pkgs/id/book/research/research-clients.md"]
+issues = [26257, 26259, 26283]
 depends_on = "shell conformance gate (#12821)"
 unblocks = "truthful per-platform accessibility claims; IDEA-0640"
 
@@ -7990,6 +8003,7 @@ size = "M"
 tier = 2
 status = "partially-landed"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#5-client-pre-flight-negotiation", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md", "pkgs/id/crates/id-caps/src/cap_agreement.rs", "pkgs/id/crates/id-caps/src/preflight.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+issues = [26096]
 depends_on = "IDEA-0536; IDEA-0060, IDEA-0446, IDEA-0447, IDEA-0579"
 unblocks = "IDEA-0350, IDEA-0585, IDEA-0539, IDEA-0651"
 
@@ -8336,6 +8350,7 @@ size = "L"
 tier = 3
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "doc/2026-11-24T02-45-34Z_design_roc-platform-composer/"]
+issues = [26114]
 depends_on = "IDEA-0069, IDEA-0296, IDEA-0446, IDEA-0451"
 unblocks = "IDEA-0599, IDEA-0610, IDEA-0614"
 
@@ -8754,6 +8769,7 @@ size = "L"
 tier = 2
 status = "partially-landed"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#51-verified-main-audit-of-id-rendersrclower_semanticrs--research-clientsmd", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+issues = [26056, 26229, 26284, 26293]
 depends_on = "IDEA-0511; IDEA-0357"
 unblocks = "IDEA-0641"
 

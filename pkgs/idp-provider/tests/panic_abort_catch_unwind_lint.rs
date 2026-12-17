@@ -1,5 +1,5 @@
 use idp_provider::panic_abort_catch_unwind_lint::{
-    catch_unwind_effective, lint, release_aborts, PanicRule, ProfileSnapshot, SourceSnapshot,
+    PanicRule, ProfileSnapshot, SourceSnapshot, catch_unwind_effective, lint, release_aborts,
 };
 
 fn prof(profile: &str, panic: Option<&str>) -> ProfileSnapshot {

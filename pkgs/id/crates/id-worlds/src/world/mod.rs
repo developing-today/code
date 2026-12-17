@@ -1563,6 +1563,10 @@ pub struct RestoredWorld {
     /// Inputs committed after the install or checkpoint, in order, to replay
     /// through it.
     pub replay: Vec<WorldEvent>,
+    /// Writer-recovery leaves synthesized from open journal presence. The
+    /// durable writer-open path must append these before exposing replication;
+    /// replica restore leaves this empty and preserves journaled presence.
+    pub recovery_events: Vec<WorldEvent>,
     /// Live presence reconstructed from journaled `players` events. Writer
     /// restore clears it after synthesizing the process-restart leaves;
     /// replica restore retains it at the verified cursor.

@@ -94,6 +94,7 @@ type WorldFrame = {
   participant_id?: number;
   display_name?: string;
   message?: string;
+  code?: string;
 };
 
 function element<T extends HTMLElement>(root: HTMLElement, selector: string): T | null {
@@ -1195,6 +1196,18 @@ function initWorld(): void {
             workingSetStatus.textContent = "Selected records request failed. No objects are marked ready.";
           if (workingSetPlanButton) workingSetPlanButton.disabled = !liveRecordsReady;
         }
+        // #26637: a records-specific failure terminates that pagination
+        // chain. Release coalescing so the next refresh can send a fresh
+        // first page; unrelated errors leave the chain intact.
+        if (frame.code === "records_fetch_failed" && recordsPending) {
+          records = {};
+          recordsAfter = null;
+          recordsPending = false;
+          recordsRefetch = false;
+          liveRecordsReady = false;
+          liveRecordsWorld = null;
+          if (workingSetPlanButton) workingSetPlanButton.disabled = true;
+        }
         setStatus(frame.message ?? "World request failed", "error");
         appendLine(log, `error: ${frame.message ?? "world request failed"}`);
         break;
@@ -1291,6 +1304,9 @@ function initWorld(): void {
   };
 
   view.addEventListener("keydown", (event: KeyboardEvent) => {
+    // An IME owns interim keystrokes even when the browser reports a
+    // printable key or Enter instead of a special Process/Dead key.
+    if (event.isComposing) return;
     // The paste shortcut belongs to the browser, not the terminal encoder:
     // encoding Ctrl+V as the C0 byte 0x16 and preventing default would
     // cancel the paste event the listener below forwards as a paste frame,

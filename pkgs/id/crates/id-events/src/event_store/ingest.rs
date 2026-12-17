@@ -98,6 +98,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use id_core::id_shape::ContentId;
 use p2panda_auth::group::GroupAction;
 use p2panda_core::{Hash, SeqNum};
 use redb::{ReadableTable, ReadableTableMetadata, WriteTransaction};
@@ -197,10 +198,41 @@ impl<B: super::EventStoreStorage> EventStore<B> {
         body: Option<&[u8]>,
         now_ms: u64,
     ) -> Result<Ingest, StoreError> {
+        self.ingest_with_body_material(bytes, body, None, now_ms)
+    }
+
+    /// Ingest a commitment-only talk-post record and its opaque body material
+    /// in the same backend transaction. Material is inserted only when the
+    /// event-store decision accepts the event, so a refusal cannot leave an
+    /// orphan sidecar.
+    pub fn ingest_with_talk_body_material(
+        &mut self,
+        bytes: &[u8],
+        body: &[u8],
+        commitment: &ContentId,
+        material: &[u8],
+        now_ms: u64,
+    ) -> Result<Ingest, StoreError> {
+        self.ingest_with_body_material(bytes, Some(body), Some((commitment, material)), now_ms)
+    }
+
+    fn ingest_with_body_material(
+        &mut self,
+        bytes: &[u8],
+        body: Option<&[u8]>,
+        material: Option<(&ContentId, &[u8])>,
+        now_ms: u64,
+    ) -> Result<Ingest, StoreError> {
         let event = match chain::decode(bytes) {
             Ok(event) => event,
             Err(err) => return Ok(Ingest::Refused(Refusal::Malformed(err.to_string()))),
         };
+        if material.is_some() && event.header.extensions.kind != id_store::talk_page::TALK_POST_KIND
+        {
+            return Ok(Ingest::Refused(Refusal::Malformed(
+                "talk body material requires a talk-post event".to_owned(),
+            )));
+        }
         let kind = &event.header.extensions.kind;
         let action = if is_tag_kind(kind) || is_document_kind(kind) || is_removal_kind(kind) {
             if body.is_some() {
@@ -216,7 +248,7 @@ impl<B: super::EventStoreStorage> EventStore<B> {
                 Err(refusal) => return Ok(Ingest::Refused(refusal)),
             }
         };
-        self.ingest_event(event, action.as_ref(), body, now_ms)
+        self.ingest_event(event, action.as_ref(), body, material, now_ms)
     }
 
     /// Verifies one received event, which may be a group operation, and applies what it allows.
@@ -237,7 +269,7 @@ impl<B: super::EventStoreStorage> EventStore<B> {
             Ok(event) => event,
             Err(err) => return Ok(Ingest::Refused(Refusal::Malformed(err.to_string()))),
         };
-        self.ingest_event(event, action, None, now_ms)
+        self.ingest_event(event, action, None, None, now_ms)
     }
 
     /// Runs a decoded event through the store's transaction, with its action.
@@ -246,12 +278,21 @@ impl<B: super::EventStoreStorage> EventStore<B> {
         event: Event,
         action: Option<&GroupAction<AuthId, ()>>,
         body: Option<&[u8]>,
+        talk_material: Option<(&ContentId, &[u8])>,
         now_ms: u64,
     ) -> Result<Ingest, StoreError> {
         self.transact_shared(now_ms, |mirror| {
             let (staged, changed) =
                 ingest_in(mirror, event, action, body, now_ms, Labels::AsStored)?;
-            Ok((staged.finish(mirror.txn)?, changed))
+            let outcome = staged.finish(mirror.txn)?;
+            let material_changed = if let Some((commitment, material)) = talk_material
+                && matches!(&outcome, Ingest::Accepted { .. })
+            {
+                super::body_material::put_rows(mirror.txn, commitment, material)?
+            } else {
+                false
+            };
+            Ok((outcome, changed || material_changed))
         })
     }
 
@@ -1760,6 +1801,56 @@ mod tests {
         let outcome = store.ingest_with_body(&event.bytes, Some(body), 0).unwrap();
         assert!(matches!(outcome, Ingest::Accepted { .. }), "{outcome:?}");
         assert_eq!(store.event_body(&event.id).unwrap(), body.as_slice());
+    }
+
+    #[test]
+    fn test_refused_talk_body_does_not_store_event_or_sidecar() {
+        let (_dir, mut store) = open();
+        let signer = key(42);
+        let record = b"commitment-only talk record";
+        let event = sign(
+            &signer,
+            0,
+            None,
+            Some(record),
+            ChainExt {
+                kind: id_store::talk_page::TALK_POST_KIND.to_owned(),
+                group: None,
+                after: Vec::new(),
+                tag: None,
+                document: None,
+                removes: None,
+                note: None,
+                link: None,
+                checkpoint: None,
+                rotation: None,
+                chat: None,
+                anchor: None,
+                thread: None,
+            },
+        )
+        .unwrap();
+        let material = id_store::talk_page::BodyMaterial::new("private body").unwrap();
+        let commitment = material.commitment().unwrap();
+        let material_bytes = material.canonical_bytes().unwrap();
+
+        let outcome = store
+            .ingest_with_talk_body_material(
+                &event.bytes,
+                b"body does not match the event header",
+                &commitment,
+                &material_bytes,
+                0,
+            )
+            .unwrap();
+
+        assert!(matches!(outcome, Ingest::Refused(_)), "{outcome:?}");
+        assert_eq!(store.talk_body_material(&commitment).unwrap(), None);
+        assert!(matches!(
+            store.event_body(&event.id),
+            Err(StoreError::MissingBody { .. })
+        ));
+        assert!(!store.event_applied(&event.id).unwrap());
     }
 
     /// Oracle: an event's ID is the BLAKE3 digest of its bytes (the definition

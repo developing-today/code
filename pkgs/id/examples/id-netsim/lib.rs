@@ -1,12 +1,13 @@
 //! First, isolated slice of ID network simulation (#22018).
-//! Logic-only integer ticks with directed loss windows, fixed latency and
-//! seeded jitter. The separate journal model simulates atomic append recovery.
+//! Logic-only integer ticks with directed loss windows, per-link latency and
+//! seeded jitter and explicit duplicate delivery. The separate journal model simulates atomic append recovery.
 //! Neither model opens sockets, touches disk nor runs a real ID peer.
 
 pub mod journal;
 
 const MAX_EVENTS: usize = 4096;
 const MAX_PARTITIONS: usize = 128;
+const MAX_LINK_TIMINGS: usize = 128;
 const MAX_JITTER: u64 = 65_535;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,6 +37,8 @@ pub enum PlanError {
     TooManyPartitions,
     TooManyEvents,
     JitterTooLarge,
+    InvalidLink,
+    TooManyLinkTimings,
     DeadlineOverflow,
 }
 
@@ -45,11 +48,18 @@ struct Partition {
     end: u64,
 }
 
+struct LinkTiming {
+    direction: Direction,
+    latency: u64,
+    jitter: u64,
+}
+
 pub struct Plan {
     rng: u64,
     latency: u64,
     jitter: u64,
     partitions: Vec<Partition>,
+    links: Vec<LinkTiming>,
     pending: Vec<Observation>,
 }
 
@@ -63,6 +73,7 @@ impl Plan {
             latency,
             jitter,
             partitions: Vec::new(),
+            links: Vec::new(),
             pending: Vec::new(),
         })
     }
@@ -88,33 +99,107 @@ impl Plan {
         Ok(())
     }
 
+    /// Set timing for subsequent sends in one direction. The reverse link
+    /// keeps its own timing, and already queued arrivals do not move.
+    pub fn set_link_timing(
+        &mut self,
+        direction: Direction,
+        latency: u64,
+        jitter: u64,
+    ) -> Result<(), PlanError> {
+        if direction.from == direction.to {
+            return Err(PlanError::InvalidLink);
+        }
+        if jitter > MAX_JITTER {
+            return Err(PlanError::JitterTooLarge);
+        }
+        let timing = LinkTiming {
+            direction,
+            latency,
+            jitter,
+        };
+        if let Some(existing) = self
+            .links
+            .iter_mut()
+            .find(|link| link.direction == direction)
+        {
+            *existing = timing;
+        } else {
+            if self.links.len() == MAX_LINK_TIMINGS {
+                return Err(PlanError::TooManyLinkTimings);
+            }
+            self.links.push(timing);
+        }
+        Ok(())
+    }
+
     pub fn send(
         &mut self,
         at: u64,
         direction: Direction,
         message_id: u64,
     ) -> Result<(), PlanError> {
-        if self.pending.len() == MAX_EVENTS {
+        self.schedule(at, direction, message_id, None)
+    }
+
+    /// Schedule a duplicate observation of the same synthetic message.
+    /// Both copies share one jitter sample; the duplicate arrives `delay`
+    /// ticks later (or at the same tick in insertion order). Both consume
+    /// event slots and independently encounter arrival-time partitions.
+    pub fn send_with_duplicate(
+        &mut self,
+        at: u64,
+        direction: Direction,
+        message_id: u64,
+        delay: u64,
+    ) -> Result<(), PlanError> {
+        self.schedule(at, direction, message_id, Some(delay))
+    }
+
+    fn schedule(
+        &mut self,
+        at: u64,
+        direction: Direction,
+        message_id: u64,
+        duplicate_delay: Option<u64>,
+    ) -> Result<(), PlanError> {
+        let required = if duplicate_delay.is_some() { 2 } else { 1 };
+        if required > MAX_EVENTS - self.pending.len() {
             return Err(PlanError::TooManyEvents);
         }
-        let base = at
-            .checked_add(self.latency)
-            .ok_or(PlanError::DeadlineOverflow)?;
-        base.checked_add(self.jitter)
+        let (latency, jitter) = self
+            .links
+            .iter()
+            .find(|link| link.direction == direction)
+            .map_or((self.latency, self.jitter), |link| {
+                (link.latency, link.jitter)
+            });
+        let base = at.checked_add(latency).ok_or(PlanError::DeadlineOverflow)?;
+        base.checked_add(jitter)
+            .and_then(|latest| latest.checked_add(duplicate_delay.unwrap_or(0)))
             .ok_or(PlanError::DeadlineOverflow)?;
         // SplitMix64 keeps replay independent of platform RNGs or hashing seeds.
         self.rng = self.rng.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut value = self.rng;
         value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        let randomized_delay = (value ^ (value >> 31)) % (self.jitter + 1);
-        self.pending.push(Observation {
-            arrival: base + randomized_delay,
+        let randomized_delay = (value ^ (value >> 31)) % (jitter + 1);
+        let arrival = base + randomized_delay;
+        let first = Observation {
+            arrival,
             sequence: self.pending.len(),
             direction,
             message_id,
             outcome: Outcome::Delivered,
-        });
+        };
+        self.pending.push(first);
+        if let Some(delay) = duplicate_delay {
+            self.pending.push(Observation {
+                arrival: arrival + delay,
+                sequence: self.pending.len(),
+                ..first
+            });
+        }
         Ok(())
     }
 
@@ -141,6 +226,74 @@ mod tests {
 
     const A_TO_B: Direction = Direction { from: 1, to: 2 };
     const B_TO_A: Direction = Direction { from: 2, to: 1 };
+
+    #[test]
+    fn duplicate_can_arrive_after_original_partition_boundary() {
+        let mut plan = Plan::new(0, 2, 0).unwrap();
+        plan.partition(A_TO_B, 6, 9).unwrap();
+        plan.send_with_duplicate(4, A_TO_B, 1, 3).unwrap();
+        plan.send(4, B_TO_A, 2).unwrap();
+        assert_eq!(
+            plan.trace()
+                .into_iter()
+                .map(|event| (event.arrival, event.message_id, event.outcome))
+                .collect::<Vec<_>>(),
+            vec![
+                (6, 1, Outcome::Partitioned),
+                (6, 2, Outcome::Delivered),
+                (9, 1, Outcome::Delivered)
+            ],
+        );
+    }
+
+    #[test]
+    fn tied_duplicate_keeps_order_and_does_not_consume_second_jitter_sample() {
+        let mut repeated = Plan::new(42, 0, 31).unwrap();
+        repeated.send_with_duplicate(0, A_TO_B, 1, 0).unwrap();
+        repeated.send(50, A_TO_B, 2).unwrap();
+        let mut ordinary = Plan::new(42, 0, 31).unwrap();
+        ordinary.send(0, A_TO_B, 1).unwrap();
+        ordinary.send(50, A_TO_B, 2).unwrap();
+        let got = repeated.trace();
+        let ordinary = ordinary.trace();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0], ordinary[0]);
+        assert_eq!(
+            got[1],
+            Observation {
+                sequence: 1,
+                ..got[0]
+            }
+        );
+        assert_eq!(
+            got[2],
+            Observation {
+                sequence: 2,
+                ..ordinary[1]
+            }
+        );
+    }
+
+    #[test]
+    fn refused_duplicate_does_not_change_rng_or_use_the_last_slot() {
+        let mut actual = Plan::new(17, 1, 3).unwrap();
+        let mut expected = Plan::new(17, 1, 3).unwrap();
+        assert_eq!(
+            actual.send_with_duplicate(u64::MAX - 4, A_TO_B, 99, 1),
+            Err(PlanError::DeadlineOverflow)
+        );
+        for id in 0..(MAX_EVENTS - 1) {
+            actual.send(1, A_TO_B, id as u64).unwrap();
+            expected.send(1, A_TO_B, id as u64).unwrap();
+        }
+        assert_eq!(
+            actual.send_with_duplicate(1, A_TO_B, 4, 0),
+            Err(PlanError::TooManyEvents)
+        );
+        actual.send(1, A_TO_B, 5).unwrap();
+        expected.send(1, A_TO_B, 5).unwrap();
+        assert_eq!(actual.trace(), expected.trace());
+    }
 
     #[test]
     fn partition_is_directional_and_heals_at_its_end() {
@@ -182,6 +335,93 @@ mod tests {
         assert!(trace.windows(2).all(|pair| {
             (pair[0].arrival, pair[0].sequence) < (pair[1].arrival, pair[1].sequence)
         }));
+    }
+
+    #[test]
+    fn directed_timing_changes_only_subsequent_sends() {
+        let mut plan = Plan::new(1, 2, 0).unwrap();
+        plan.set_link_timing(A_TO_B, 8, 0).unwrap();
+        plan.partition(A_TO_B, 9, 11).unwrap();
+        plan.send(1, A_TO_B, 1).unwrap();
+        plan.send(1, B_TO_A, 2).unwrap();
+        plan.set_link_timing(A_TO_B, 1, 0).unwrap();
+        plan.send(1, A_TO_B, 3).unwrap();
+        let trace: Vec<_> = plan
+            .trace()
+            .into_iter()
+            .map(|event| (event.message_id, event.arrival, event.outcome))
+            .collect();
+        assert_eq!(
+            trace,
+            vec![
+                (3, 2, Outcome::Delivered),
+                (2, 3, Outcome::Delivered),
+                (1, 9, Outcome::Partitioned),
+            ]
+        );
+    }
+
+    #[test]
+    fn link_jitter_replays_and_refused_updates_preserve_the_schedule() {
+        fn run(reject: bool) -> Vec<Observation> {
+            let mut plan = Plan::new(17, 2, 0).unwrap();
+            plan.set_link_timing(A_TO_B, 7, 3).unwrap();
+            if reject {
+                assert_eq!(
+                    plan.set_link_timing(A_TO_B, 0, MAX_JITTER + 1),
+                    Err(PlanError::JitterTooLarge)
+                );
+                assert_eq!(
+                    plan.set_link_timing(Direction { from: 1, to: 1 }, 0, 0),
+                    Err(PlanError::InvalidLink)
+                );
+            }
+            for id in 0..12 {
+                plan.send(2, A_TO_B, id).unwrap();
+                plan.send(2, B_TO_A, id + 12).unwrap();
+            }
+            plan.trace()
+        }
+        let trace = run(true);
+        assert_eq!(trace, run(false));
+        assert!(
+            trace
+                .iter()
+                .filter(|e| e.direction == A_TO_B)
+                .all(|e| (9..=12).contains(&e.arrival))
+        );
+        assert!(trace.iter().any(|e| e.direction == A_TO_B && e.arrival > 9));
+        assert!(
+            trace
+                .iter()
+                .filter(|e| e.direction == B_TO_A)
+                .all(|e| e.arrival == 4)
+        );
+    }
+
+    #[test]
+    fn replacing_link_timing_does_not_consume_capacity() {
+        let mut plan = Plan::new(0, 1, 0).unwrap();
+        for from in 0..MAX_LINK_TIMINGS as u16 {
+            plan.set_link_timing(Direction { from, to: 999 }, 5, 0)
+                .unwrap();
+        }
+        let extra = Direction {
+            from: MAX_LINK_TIMINGS as u16,
+            to: 999,
+        };
+        assert_eq!(
+            plan.set_link_timing(extra, 50, 0),
+            Err(PlanError::TooManyLinkTimings)
+        );
+        let replaced = Direction { from: 0, to: 999 };
+        plan.set_link_timing(replaced, 2, 0).unwrap();
+        plan.send(0, extra, 1).unwrap();
+        plan.send(0, replaced, 2).unwrap();
+        assert_eq!(
+            plan.trace().iter().map(|e| e.arrival).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
     }
 
     #[test]
@@ -251,23 +491,29 @@ mod tests {
         }
         let trace = plan.trace();
         assert_eq!(trace.len(), 16);
-        let routes: Vec<_> = trace.chunks_exact(2).map(|both| {
-            assert_eq!(both[0].arrival, both[1].arrival);
-            assert_eq!(both[0].direction, A_TO_B);
-            assert_eq!(both[1].direction, B_TO_A);
-            (both[0].arrival, both[0].outcome, both[1].outcome)
-        }).collect();
+        let routes: Vec<_> = trace
+            .chunks_exact(2)
+            .map(|both| {
+                assert_eq!(both[0].arrival, both[1].arrival);
+                assert_eq!(both[0].direction, A_TO_B);
+                assert_eq!(both[1].direction, B_TO_A);
+                (both[0].arrival, both[0].outcome, both[1].outcome)
+            })
+            .collect();
         use Outcome::{Delivered, Partitioned};
-        assert_eq!(routes, [
-            (3, Delivered, Delivered),
-            (4, Partitioned, Delivered),
-            (5, Partitioned, Delivered),
-            (6, Partitioned, Delivered),
-            (7, Partitioned, Delivered),
-            (8, Partitioned, Partitioned),
-            (9, Partitioned, Delivered),
-            (10, Delivered, Delivered),
-        ]);
+        assert_eq!(
+            routes,
+            [
+                (3, Delivered, Delivered),
+                (4, Partitioned, Delivered),
+                (5, Partitioned, Delivered),
+                (6, Partitioned, Delivered),
+                (7, Partitioned, Delivered),
+                (8, Partitioned, Partitioned),
+                (9, Partitioned, Delivered),
+                (10, Delivered, Delivered),
+            ]
+        );
     }
 
     #[test]

@@ -50,6 +50,7 @@ pub mod platform_performance;
 pub mod platform_performance_fixture;
 pub mod portal;
 pub mod preflight;
+pub mod preflight_text;
 pub mod query_cap;
 pub mod query_ceiling;
 pub mod query_policy;

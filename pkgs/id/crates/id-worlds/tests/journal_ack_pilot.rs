@@ -91,7 +91,9 @@ fn write_ack_prefix_and_hold(dir: &Path, width: usize) -> anyhow::Result<()> {
     anyhow::ensure!(
         dir.parent() == Some(temp.as_path())
             && dir.canonicalize()? == dir
-            && dir.file_name().and_then(|name| name.to_str())
+            && dir
+                .file_name()
+                .and_then(|name| name.to_str())
                 .is_some_and(|name| name.starts_with("id-ack-interrupt-")),
         "the child may write only to a fresh journal under the test temp directory",
     );
@@ -131,13 +133,19 @@ fn test_sync_journal_process_interrupt_reopens_acknowledged_prefix() -> anyhow::
     }
 
     for width in [1, BATCH_WIDTH] {
-        let dir = tempfile::Builder::new().prefix("id-ack-interrupt-").tempdir()?;
+        let dir = tempfile::Builder::new()
+            .prefix("id-ack-interrupt-")
+            .tempdir()?;
         let root = dir.path().canonicalize()?;
         let scratch = root.join("fixture-journal");
         let marker = scratch.join("ack-ready");
         let mut child = Command::new(std::env::current_exe()?)
-            .args(["--exact", "test_sync_journal_process_interrupt_reopens_acknowledged_prefix",
-                   "--ignored", "--nocapture"])
+            .args([
+                "--exact",
+                "test_sync_journal_process_interrupt_reopens_acknowledged_prefix",
+                "--ignored",
+                "--nocapture",
+            ])
             .env(CHILD_DIR_ENV, &root)
             .env(WIDTH_ENV, width.to_string())
             .stdin(Stdio::piped())
@@ -150,8 +158,14 @@ fn test_sync_journal_process_interrupt_reopens_acknowledged_prefix() -> anyhow::
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => return Err(error.into()),
                 }
-                anyhow::ensure!(child.try_wait()?.is_none(), "fixture exited before the boundary");
-                anyhow::ensure!(started.elapsed() < Duration::from_secs(30), "fixture ack timeout");
+                anyhow::ensure!(
+                    child.try_wait()?.is_none(),
+                    "fixture exited before the boundary"
+                );
+                anyhow::ensure!(
+                    started.elapsed() < Duration::from_secs(30),
+                    "fixture ack timeout"
+                );
                 std::thread::sleep(Duration::from_millis(10));
             }
         })();
@@ -166,8 +180,14 @@ fn test_sync_journal_process_interrupt_reopens_acknowledged_prefix() -> anyhow::
             anyhow::bail!("missing header after process interruption");
         };
         assert_eq!(body.len() as u64, ACK_PREFIX);
-        assert_eq!(serde_json::to_vec(body)?, serde_json::to_vec(&synthetic_entries(ACK_PREFIX))?);
-        println!("journal_interrupt width={width} acked={ACK_PREFIX} reopened={}", body.len());
+        assert_eq!(
+            serde_json::to_vec(body)?,
+            serde_json::to_vec(&synthetic_entries(ACK_PREFIX))?
+        );
+        println!(
+            "journal_interrupt width={width} acked={ACK_PREFIX} reopened={}",
+            body.len()
+        );
     }
     Ok(())
 }
@@ -178,10 +198,17 @@ fn test_sync_journal_acknowledgement_at_fixed_offer_rate() -> anyhow::Result<()>
     const INTERVAL_US: u64 = 250;
     let dir = tempfile::tempdir()?;
     let expected = serde_json::to_vec(&synthetic_entries(RECORDS))?;
-    let widths = if std::env::var_os("ID_JOURNAL_ACK_PILOT_BATCH_FIRST").is_some() {
-        [BATCH_WIDTH, 1]
+    // Keep the original comparison unless the caller requests the
+    // small-batch versus large-batch experiment.
+    let first_width = if std::env::var_os("ID_JOURNAL_ACK_FIXED_COMPARE_BATCHES").is_some() {
+        8
     } else {
-        [1, BATCH_WIDTH]
+        1
+    };
+    let widths = if std::env::var_os("ID_JOURNAL_ACK_PILOT_BATCH_FIRST").is_some() {
+        [BATCH_WIDTH, first_width]
+    } else {
+        [first_width, BATCH_WIDTH]
     };
     for width in widths {
         let path = dir.path().join(format!("fixed-offer-{width}.jsonl"));
@@ -231,7 +258,9 @@ fn test_sync_journal_acknowledgement_at_fixed_offer_rate() -> anyhow::Result<()>
                     ack.push(acknowledged.saturating_duration_since(offered));
                 }
             }
-            producer.join().map_err(|_| anyhow::anyhow!("offer thread panicked"))??;
+            producer
+                .join()
+                .map_err(|_| anyhow::anyhow!("offer thread panicked"))??;
             Ok((slip, wait, ack))
         })?;
 

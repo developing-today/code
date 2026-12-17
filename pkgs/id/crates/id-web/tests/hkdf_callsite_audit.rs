@@ -41,12 +41,17 @@ fn rust_files(path: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-fn repo_root() -> PathBuf {
+fn repo_root() -> std::io::Result<PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .find(|path| path.join(".github/test-suite-registry.json").is_file())
-        .expect("id-web test must run from a code repository")
-        .to_path_buf()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "id-web test must run from a code repository",
+            )
+        })
 }
 
 fn legacy_allowlist() -> HashMap<(&'static str, &'static str), usize> {
@@ -153,16 +158,16 @@ fn legacy_allowlist() -> HashMap<(&'static str, &'static str), usize> {
 }
 
 #[test]
-fn every_hkdf_derivation_site_has_a_review_record() {
-    let root = repo_root();
+fn every_hkdf_derivation_site_has_a_review_record() -> Result<(), Box<dyn std::error::Error>> {
+    let root = repo_root()?;
     let id_root = root.join("pkgs/id");
     let mut files = Vec::new();
-    rust_files(&id_root, &mut files).expect("pkgs/id sources must be readable");
+    rust_files(&id_root, &mut files)?;
 
     let mut missing = Vec::new();
     let mut legacy_sites = HashMap::new();
     for path in files {
-        let source = fs::read_to_string(&path).expect("Rust source must be UTF-8");
+        let source = fs::read_to_string(&path)?;
         let lines: Vec<_> = source.lines().collect();
         for (index, line) in lines.iter().enumerate() {
             let count = site_count(line);
@@ -214,4 +219,6 @@ fn every_hkdf_derivation_site_has_a_review_record() {
         actual_legacy, expected_legacy,
         "legacy HKDF sites are an explicit exception list; adding, removing, or changing one requires updating this allowlist with compatibility evidence"
     );
+
+    Ok(())
 }
