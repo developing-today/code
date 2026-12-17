@@ -117,7 +117,7 @@ expect {
     List.len(page_parts) == 3 and stamp_on_every_page and rows_once and xref_consistent(output)
 }
 expect {
-    output = Pdf.render_str(Pdf.doc_with_size("", { width: 72, height: 72 }, 24,
+    output = Pdf.render_str(Pdf.doc_with_size("", { width: 144, height: 72 }, 24,
         [Pdf.table(["Key"], [["01"], ["02"]])]))
     Str.contains(output, "/Count 3 >>") and List.len(Str.split_on(output, "(Key) Tj")) == 2
         and Str.contains(output, "(01) Tj") and Str.contains(output, "(02) Tj")
