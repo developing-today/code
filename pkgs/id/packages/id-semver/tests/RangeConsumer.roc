@@ -80,3 +80,7 @@ expect VersionRange.lowest_any("^1.2.3", ["2.0.0", "3.0.0"]) == Ok(NoMatch)
 expect VersionRange.lowest_any("^1.2.3", []) == Ok(NoMatch)
 expect VersionRange.lowest_any("^1.2.3 || bad", []) == Err(InvalidRange)
 expect VersionRange.lowest_any("^1.2.3", ["1.2.3", "bad"]) == Err(InvalidVersion)
+
+expect VersionRange.matching_any(">=1.2.3-rc.2 <1.2.3 || 2.1.x", [
+    "1.2.3-rc.10+build.7", "1.2.3-rc.1", "1.2.3", "1.2.4-rc.3", "2.1.9+ci", "2.2.0",
+]) == Ok(["1.2.3-rc.10+build.7", "2.1.9+ci"])
