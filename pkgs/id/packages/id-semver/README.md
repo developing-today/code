@@ -16,13 +16,23 @@ The consumer pins exact ordering and malformed cases.
 
 - `VersionRange.highest("^1.2.3", ["1.2.3", "1.9.0", "2.0.0"])` returns `Ok(Found("1.9.0"))`.
 - Exact, caret, tilde, trailing wildcard or bare partial versions, and a single
-  space-delimited hyphen range are supported. Compound sets such as `>=1 <2`,
-  disjunctions, and surrounding whitespace are not accepted.
+  space-delimited hyphen range are supported. Disjunctions and surrounding
+  whitespace are not accepted by the single-range methods.
 - A prerelease can qualify only if an explicit prerelease bound names that same
   major/minor/patch tuple. An exact match ignores build metadata.
 - Empty or unsupported ranges and malformed candidate versions are errors;
   no qualifying candidate is `Ok(NoMatch)`. Equal precedence keeps the earlier
   input, including versions differing only in build metadata.
+
+## Comparator sets
+
+A set can contain one to eight explicitly operated, complete versions separated
+by one ASCII space. For example, `>=1.2.3 <2.0.0` includes 1.2.3 but not 2.0.0.
+Supported operators are `>`, `>=`, `<`, `<=`, and `=`. Every comparator must
+match. Build metadata does not affect precedence; a prerelease is eligible
+only if at least one comparator names a prerelease of its exact
+major/minor/patch tuple. Partial operands, mixed shorthand and loose whitespace
+are not supported; each set retains the 1027-byte single-range limit.
 
 ## Alternatives
 
@@ -30,9 +40,9 @@ Use `VersionRange.satisfies_any` or `highest_any` for one to eight single
 expressions separated by the literal ` || `, up to 4096 UTF-8 bytes in
 total. For example, `highest_any("^1.2.3 || ~3.1.0", ["1.9.9", "3.1.7", "3.2.0"])`
 selects 3.1.7. Every branch must validate even when the first would match.
-Each branch admits prereleases independently under the same single-range
-rules. Comparator conjunctions and loose spacing remain unsupported.
-The original single-range methods are unchanged.
+Each branch, including a comparator set, admits prereleases independently.
+A matching branch cannot lend its prerelease eligibility to another branch.
+Loose spacing remains unsupported.
 
 ```sh
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
