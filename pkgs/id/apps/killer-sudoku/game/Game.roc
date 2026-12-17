@@ -338,7 +338,18 @@ digit_list = [1, 2, 3, 4, 5, 6, 7, 8, 9]
 ## How many solutions the grid has under the cages, counting no further
 ## than `cap`. Backtracking on the empty cell with the fewest candidates.
 count_solutions : List(U64), Cages, U64 -> U64
-count_solutions = |grid, cages, cap| count_with(grid, cages, start_masks(grid, cages), cap)
+count_solutions = |grid, cages, cap| if clashes(grid, cages) { 0 } else { count_with(grid, cages, start_masks(grid, cages), cap) }
+
+## Two equal digits in a row, column, box or cage, or a cage already past
+## its total. Checked before searching, so a clashing grid fails at once
+## rather than after every completion has been tried.
+clashes : List(U64), Cages -> Bool
+clashes = |grid, cages| List.any(range(0, 81), |i| {
+    v = List.get(grid, i) ?? 0
+    k = List.get(cages.cage_of, i) ?? 0
+    over = List.fold(members(cages, k), 0, |t, j| t + (List.get(grid, j) ?? 0)) > (List.get(cages.sums, k) ?? 0)
+    v != 0 and (List.any(peers(i), |j| (List.get(grid, j) ?? 0) == v) or List.any(members(cages, k), |j| j != i and (List.get(grid, j) ?? 0) == v) or over)
+})
 
 count_with : List(U64), Cages, Masks, U64 -> U64
 count_with = |grid, cages, m, cap| {
@@ -820,7 +831,8 @@ expect solved_grid(1) != solved_grid(2) and make_cages(1, solved_grid(1)) != mak
 expect {
     g = solved_grid(4)
     cages = make_cages(4, g)
-    count_solutions(g, cages, 2) == 1 and count_solutions(set_at(set_at(g, 0, 0), 1, 0), cages, 2) == 1 and count_solutions(set_at(g, 0, 0), { ..cages, sums: List.map(cages.sums, |t| t + 1) }, 2) == 0
+    clash = set_at(set_at(List.repeat(0, 81), 0, 5), 1, 5)
+    count_solutions(g, cages, 2) == 1 and count_solutions(set_at(set_at(g, 0, 0), 1, 0), cages, 2) == 1 and count_solutions(set_at(g, 0, 0), { ..cages, sums: List.map(cages.sums, |t| t + 1) }, 2) == 0 and count_solutions(clash, cages, 2) == 0
 }
 
 ## Candidates respect the cage: the last empty cell of a cage can only
