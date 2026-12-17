@@ -126,6 +126,8 @@ echo "=== pinochle auction, meld, tricks, counters, scoring and restore (#26247)
 roc test apps/pinochle/core/main.roc
 echo "=== mexican-train deal, trains, markers, doubles, scoring and restore (#26255) ==="
 roc test apps/mexican-train/core/main.roc
+echo "=== masyu pearls, flips, single loop, hints and restore (#26227) ==="
+roc test apps/masyu/core/main.roc
 echo "=== kakuro shapes, sums, pencil marks, checks, hints and restore (#26129) ==="
 roc test apps/kakuro/core/main.roc
 echo "=== pentomino-tiling orientations, boards, placing, hints and restore (#26212) ==="

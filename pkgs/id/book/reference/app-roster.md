@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `14bf940967e5b9ac9cc184221bfd1c9a05a0a6a7c4309dfb4c601b41044196ab` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `1ecb28b4c5fb09a2ba6ef2ae21cb48ec3f6695a779d3f119123f9e626ccdd216` (sorted paths and manifest contents).
 
-Tracked app manifests: **220**.
+Tracked app manifests: **221**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -123,6 +123,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `mancala` | `program/` | roc-world, roc-web-wasm |
 | `marble-roll` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `mastermind` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `masyu` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `maze-race` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `media-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `meeting-planner` | `planner.py` | none declared |
