@@ -111,6 +111,8 @@ echo "=== sudoku deals, unique-solution carving and moves (#26159) ==="
 roc test apps/sudoku/game/main.roc
 echo "=== hitori deals, shading rules and moves (#26231) ==="
 roc test apps/hitori/game/main.roc
+echo "=== futoshiki deals, unique-solution carving, signs and moves (#26182) ==="
+roc test apps/futoshiki/game/main.roc
 echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
 roc test apps/slitherlink/game/main.roc
 echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
