@@ -1,8 +1,10 @@
 app [program] {
     pf: platform "../../../examples/roc-stdio/platform.roc",
-    game: "../game/main.roc",
+    core: "../core/main.roc",
 }
 
-import game.Game
-Model : Game.State
-program = Game.stdio_program
+import core.App
+
+Model : App.State
+
+program = App.stdio_program

@@ -1,57 +1,48 @@
-# Futoshiki
+# Futoshiki (futoshiki)
 
-A deterministic single-player inequality puzzle for `roc-world`,
-`roc-web-wasm` and line-oriented `roc-stdio` (#26182).
+Futoshiki, the inequality number puzzle, for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26182).
 
-Fill the 5×5 grid so every row and every column holds the digits 1 to 5
-once each, and every sign between two neighbouring cells holds. Between
-cells in a row, `<` and `>` read left to right. Between a cell and the one
-below it, `^` means the upper cell is smaller and `v` means it is larger.
+The app is pure: it reads no clock and no random source. A seed from 1 to 1000000 picks one of the ten puzzles in the bank and one of sixteen ways to show it: the eight rotations and reflections of the grid, each with the digits as they are or turned around (1 for 5, 2 for 4), which turns every sign around too. Every view of every puzzle has exactly one solution. The bank was checked with an exhaustive search when it was built, and the tests check it again.
 
-## Deals
+## Rules
 
-The seed makes a full Latin square by relabelling the digits and shuffling
-the rows and columns of a cyclic square. The deal starts with every cell
-given and every sign shown, then removes givens and signs in a seeded
-order; one stays removed only while a solution counter still finds exactly
-one solution. Easy keeps 28 givens and signs, medium 22 and hard as few as 16. `init(seed)` picks the level from the seed; `new <seed> <level>` picks
-it directly.
+1. Fill the 5×5 grid with the digits 1 to 5 so that each row and each column holds each digit once.
+2. A sign between two cells says which one holds the larger digit. Across a row, `>` means the left cell is larger and `<` means the right one is. Between rows, `v` means the upper cell is larger and `^` means the lower one is.
+3. Given digits stay fixed.
+4. A placement that breaks a rule is allowed and shown as a conflict. The puzzle is solved when every cell is filled and nothing conflicts.
 
-## Controls
+A refused command changes nothing and says why, for example `ERROR: given_cell r1c1`, `ERROR: invalid_digit 1 to 5` or `ERROR: solved`.
 
-Rows and columns are numbered from 1 in text commands.
+## Commands
 
-| Surface     | Action                                                                                                      |
-| ----------- | ----------------------------------------------------------------------------------------------------------- |
-| stdio, text | `select <row> <col>`, `place <row> <col> <1-5>`, `note <row> <col> <1-5>`, `clear <row> <col>`              |
-| stdio, text | On the selected cell: `1` to `5` places, `0` or `.` clears, `n<digit>` toggles a pencil candidate           |
-| stdio, text | `reset` repeats the deal; `new <seed> [easy\|medium\|hard]` deals again                                     |
-| web, world  | Primary click selects a cell, secondary click clears it. Pointer `x` is the column and `y` the row, from 0. |
+| Command                      | Effect                                                  |
+| ---------------------------- | ------------------------------------------------------- |
+| `set <row> <col> <digit>`    | Put a digit in a cell; `s` is short for `set`           |
+| `clear <row> <col>`          | Empty a cell                                            |
+| `pencil <row> <col> <digit>` | Turn a pencil mark on or off; `p` is short for it       |
+| `hint`                       | Fill the first cell, row by row, that is empty or wrong |
+| `check`                      | List the cells in conflict, or count the empty ones     |
+| `new [seed]`                 | Start puzzle seed 1 to 1000000, or the next seed        |
+| `restart`                    | Start the same seed again                               |
+| `help`, `quit`               | Show the commands, or end the session                   |
 
-A placement that repeats a digit in its row or column, or breaks a sign
-with a filled neighbour, counts as a mistake and is marked with `!` until
-it changes. Illegal moves (a given cell, out of range, malformed, no
-change, or any move after the win) leave the state unchanged.
+Rows and columns are numbered 1 to 5 from the top left.
 
-## State
+## Records and saves
 
-`snapshot` holds the seed, the level, the givens and signs, the move
-history and the cells; `restore` rebuilds the solution from the seed,
-checks that the saved clues agree with it and still have one solution,
-replays the history, and restores a fresh seed-zero game if anything
-disagrees. `records` shows the givens, the signs, your digits and notes,
-and the clashing cells; the solution is never included.
+Records carry the puzzle and view numbers, the grid in the notation above, the cells, the givens, the pencil marks, the conflicts, the move and hint counts, the journal and an `app_result` whose outcome is `solved` or `in_progress`. Records never carry the solution.
+
+A snapshot holds the seed, the puzzle and view, the cells, the pencil marks, the counts and the journal. A restore rebuilds the puzzle from the bank. It refuses a snapshot with a cell that is not a digit or `.`, a change to a given or a pencil mark outside 1 to 5, and starts seed 1 instead.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path):
+From `pkgs/id`, inside `nix develop`:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/futoshiki/game/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/futoshiki/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/futoshiki/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/futoshiki/stdio/build.sh
-node pkgs/id/apps/futoshiki/test-web.mjs
+roc test apps/futoshiki/core/main.roc
+bash apps/futoshiki/program/build.sh
+bash apps/futoshiki/web/build.sh
+bash apps/futoshiki/stdio/build.sh
 ```
 
-All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+The layout follows the other games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.

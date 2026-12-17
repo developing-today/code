@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Usage: build.sh accepts no arguments.
 set -euo pipefail
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
 source ../../../examples/roc-toolchain.sh
@@ -16,4 +14,3 @@ mv futoshiki.wasm.opt futoshiki.wasm
 $WASM_TOOLS strip futoshiki.wasm -o futoshiki.wasm.stripped
 mv futoshiki.wasm.stripped futoshiki.wasm
 $WASM_TOOLS validate futoshiki.wasm
-echo "Built futoshiki.wasm"

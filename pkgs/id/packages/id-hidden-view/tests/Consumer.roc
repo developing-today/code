@@ -21,3 +21,13 @@ expect HiddenView.others_only(18446744073709551615.U64, hands) == HiddenView.con
 expect HiddenView.others_only(0, [[1.U64]]) == [Redacted(1)]
 expect HiddenView.own_only(0, [[], [1.U64]]) == [Visible([]), Redacted(1)]
 expect HiddenView.others_only(0, List.take_first(hands, 0)) == []
+
+team_mask : List(Bool)
+team_mask = [Bool.True, Bool.False, Bool.True]
+
+expect HiddenView.by_visibility(0, team_mask, hands) == [Visible([11, 12]), Redacted(1), Visible([31, 32, 33])]
+expect HiddenView.by_visibility(0, team_mask, hands) == HiddenView.by_visibility(0, team_mask, [[11, 12], [99], [31, 32, 33]])
+expect HiddenView.by_visibility(3, team_mask, hands) == HiddenView.concealed(hands)
+expect HiddenView.by_visibility(0, [Bool.True, Bool.True], hands) == HiddenView.concealed(hands)
+expect HiddenView.by_visibility(0, [Bool.True, Bool.True, Bool.True, Bool.True], hands) == HiddenView.concealed(hands)
+expect HiddenView.by_visibility(1, [Bool.False, Bool.False, Bool.False], hands) == HiddenView.concealed(hands)
