@@ -305,3 +305,47 @@ fn offline_presence_matches_the_shared_cross_client_fixture() {
     assert_eq!(offline, expected);
     assert_eq!((offline.ready_objects, offline.ready_bytes), (0, 0));
 }
+
+#[test]
+fn offline_presence_follows_request_order_not_readback_order() {
+    use id_native_shell::offline_working_set::Status;
+
+    let request = Request {
+        ids: ["z-first", "m-missing", "a-last"].map(str::to_owned).to_vec(),
+        max_objects: 0,
+        max_bytes: 0,
+    };
+    let forward = ["z-first", "a-last"].map(str::to_owned);
+    let reverse = ["a-last", "z-first"].map(str::to_owned);
+
+    let expected = plan_offline_presence(&request, &forward).unwrap();
+    let reordered = plan_offline_presence(&request, &reverse).unwrap();
+    assert_eq!(reordered, expected);
+    assert_eq!(reordered.requested_objects, 3);
+    assert_eq!((reordered.ready_objects, reordered.ready_bytes), (0, 0));
+    assert_eq!(
+        reordered
+            .items
+            .iter()
+            .map(|item| (item.id.as_str(), item.status.clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("z-first", Status::OfflineUnverified),
+            ("m-missing", Status::Missing),
+            ("a-last", Status::OfflineUnverified),
+        ]
+    );
+}
+
+#[test]
+fn offline_readback_rejects_duplicates_and_out_of_scope_ids() {
+    let request = Request {
+        ids: ["one", "two", "three"].map(str::to_owned).to_vec(),
+        max_objects: 3,
+        max_bytes: 64,
+    };
+    for invalid in [["one", "one"], ["one", "unselected"]] {
+        let readback = invalid.map(str::to_owned);
+        assert!(plan_offline_presence(&request, &readback).is_err());
+    }
+}
