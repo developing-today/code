@@ -641,9 +641,9 @@ Layout := {}.{
                         and r.width > 0.U32
                         and r.height > 0.U32
                         and x >= r.x
-                        and x < r.x + r.width
+                        and x - r.x < r.width
                         and y >= r.y
-                        and y < r.y + r.height
+                        and y - r.y < r.height
                     if hit {
                         Ok(slot)
                     } else {
