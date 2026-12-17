@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `740f0d94883ff6a5656826fc5dff45f5ec0dff84bfbfeae0324d6ae64deff433` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `9c7b1812dca04f9481a4802a31c9b9a2118b8720199d84253062b463a7671607` (sorted paths and manifest contents).
 
-Tracked app manifests: **218**.
+Tracked app manifests: **219**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -136,6 +136,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `notion` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `obsidian` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `oh-hell` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `ohms-led-divider` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `orbit` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `orbit-arcade` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `orbit-sweep` | `program/` | roc-world, roc-web-wasm, roc-stdio |
