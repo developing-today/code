@@ -125,3 +125,36 @@ expect match Journal.reopen_at_receipts(genesis, [first_receipt, second_receipt,
     Err(StalePredecessorAt(2)) => Bool.True
     _ => Bool.False
 }
+
+expect match Journal.reopen_at_receipts_with_limit(genesis, [first_receipt, second_receipt], 2) {
+    Ok(last) => last.latest_id == Ok("head-2") and genesis.latest_id == Err(Genesis)
+    _ => Bool.False
+}
+
+expect match Journal.reopen_at_receipts_with_limit(genesis, [first_receipt, second_receipt], 1) {
+    Err(TooManyReceipts) => genesis.latest_id == Err(Genesis)
+    _ => Bool.False
+}
+
+expect match Journal.reopen_at_receipts_with_limit(genesis, [second_receipt, first_receipt], 1) {
+    Err(TooManyReceipts) => Bool.True
+    _ => Bool.False
+}
+
+expect match Journal.reopen_at_receipts_with_limit(genesis, [second_receipt, first_receipt], 2) {
+    Err(StalePredecessorAt(0)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Journal.reopen_at_receipts_with_limit(handle, [], 0) {
+    Ok(last) => last.latest_id == handle.latest_id and last.starting_id == handle.starting_id
+    _ => Bool.False
+}
+
+expect {
+    wrong = receipt("other-root", Ok("head-1"), "unused")
+    match Journal.reopen_at_receipts_with_limit(genesis, [first_receipt, wrong], 2) {
+        Err(DifferentJournalAt(1)) => Bool.True
+        _ => Bool.False
+    }
+}

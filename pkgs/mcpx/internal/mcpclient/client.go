@@ -820,7 +820,7 @@ func (c *Client) handleServerRequest(origin context.Context, id json.RawMessage,
 	}
 	key := idKey(id)
 	ctx, cancel := context.WithTimeout(base, defaults.ElicitHandlerTimeout)
-	q := &askedReq{cancel: cancel}
+	q := &askedReq{cancel: cancel, gen: c.reinitGen.Load()}
 	c.mu.Lock()
 	if c.asked == nil {
 		c.asked = map[string]*askedReq{}
@@ -840,6 +840,13 @@ func (c *Client) handleServerRequest(origin context.Context, id json.RawMessage,
 		c.mu.Unlock()
 		if cancelled {
 			// The server withdrew the question: it expects no answer.
+			return
+		}
+		if q.gen != c.reinitGen.Load() {
+			// The session this question arrived on was replaced while
+			// it was being answered (#26626). Sending the reply now
+			// would put it on the replacement session, where the same
+			// request id may already name a different question.
 			return
 		}
 
@@ -863,6 +870,35 @@ func (c *Client) handleServerRequest(origin context.Context, id json.RawMessage,
 type askedReq struct {
 	cancel    context.CancelFunc
 	cancelled bool
+	// gen is the legacy session generation the request arrived on
+	// (Client.reinitGen at arrival). A recovery replaces the session
+	// and retires every askedReq from an older generation, so a late
+	// reply can never be sent on the replacement session, where the
+	// server may already have reused the request id (#26626).
+	gen uint64
+}
+
+// retireAsked cancels every server request still being answered from
+// before the current session generation. Their handlers see their
+// contexts end, they are marked cancelled so a handler that finishes
+// anyway sends nothing, and they leave the asked map, so a
+// notifications/cancelled for the old session's request cannot reach
+// into the new session's bookkeeping.
+func (c *Client) retireAsked() {
+	gen := c.reinitGen.Load()
+	c.mu.Lock()
+	var stale []*askedReq
+	for key, q := range c.asked {
+		if q.gen != gen {
+			q.cancelled = true
+			delete(c.asked, key)
+			stale = append(stale, q)
+		}
+	}
+	c.mu.Unlock()
+	for _, q := range stale {
+		q.cancel()
+	}
 }
 
 // idKey is a JSON-RPC id in a form two spellings of the same id share.
@@ -1375,6 +1411,10 @@ func (c *Client) reinitializeLegacy(ctx context.Context, gen uint64, resumedFirs
 		return false
 	}
 	c.reinitGen.Add(1)
+	// The replaced session's outstanding server requests are retired:
+	// an old-generation answer must not cross into the new session
+	// (#26626).
+	c.retireAsked()
 	c.resumedSession.Store(false)
 	c.resumedFirstRequest.Store(false)
 	// The recovery has settled: the new session's id and protocol state

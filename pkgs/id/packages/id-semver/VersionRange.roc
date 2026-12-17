@@ -30,6 +30,21 @@ VersionRange := {}.{
         Ok(rules) => evaluate_any(rules, candidate)
     }
 
+    ## Return every qualifying input in original order, including build metadata.
+    ## Branch overlap contributes once per input; malformed inputs reject the batch.
+    matching_any : Str, List(Str) -> Try(List(Str), Failure)
+    matching_any = |range, candidates| match parse_alternatives(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rules) => List.fold(candidates, Ok([]), |acc, candidate| match acc {
+            Err(problem) => Err(problem)
+            Ok(found) => match evaluate_any(rules, candidate) {
+                Err(problem) => Err(problem)
+                Ok(Bool.True) => Ok(List.append(found, candidate))
+                Ok(Bool.False) => Ok(found)
+            }
+        })
+    }
+
     highest_any : Str, List(Str) -> Try(Selection, Failure)
     highest_any = |range, candidates| match parse_alternatives(range) {
         Err(_) => Err(InvalidRange)

@@ -97,6 +97,18 @@ const seated = new Set();
 const clocks = new Map();
 const alarms = new Map(), deadlines = new Map();
 const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
+// Plain-language names for capabilities a local session cannot provide, so
+// the status line never exposes a raw capability name (e.g. "graph.read")
+// or implies the app's local data is unavailable (#25677).
+const capNames = {
+  "boards":"shared boards", "chat.history":"earlier chat history", "chat.say":"posting chat messages",
+  "client.file.read":"files on this device", "document.put":"the shared document workspace",
+  "exec.python":"a Python runtime", "feed":"the shared feed", "graph":"the shared graph workspace",
+  "graph.read":"the shared graph workspace", "http.fetch":"web access", "issues":"the shared issue tracker",
+  "media.put":"the shared media library", "net.connect":"network connections", "notes":"the shared notes workspace",
+  "stream.post":"posting to the shared stream",
+};
+const capName = cap => capNames[cap] || cap.replace(/[._]+/g," ");
 
 const examples = {
   "calc-basic":"0.1 + 0.2", "calc-graph":"plot x^2 - 2", "calc-prog":"set 0xff",
@@ -1306,7 +1318,8 @@ async function start() {
   if (!meta) throw new Error("Unknown app.");
   document.title = $("title").textContent = meta.title;
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
-  const notes = unsupported.length ? "Local session cannot access "+unsupported.join(", ") : "";
+  const notes = unsupported.length ? "This local session can't reach "+unsupported.map(capName).join(", ")+
+    " — the app still works with what's saved in this browser" : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
   const challenge = (game || id==="asteroids") && !edition ? new URL(location.href).searchParams.get("seed") : null;
   const replay=id==="pacifism" && !edition ? pacifismReplay(new URL(location.href)) : undefined;

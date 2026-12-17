@@ -31,6 +31,18 @@ class Catalog(unittest.TestCase):
         self.assertTrue(rows[0]["bundled"])
         self.assertIn("text : Data -> Str", rows[0]["signatures"])
 
+    def test_multiline_signature_keeps_return_type_and_is_searchable(self):
+        expected = (
+            "decode_page : GraphQuery(row), U64, GraphPage -> Try(PageResult(row), "
+            "[CursorMismatch, InvertedPage, StalledPage, TooManyFrames, InvalidRow])"
+        )
+        rows = json.loads(self.search("--all", "--json", "Graph.decode_page").stdout)
+        graph = next(row for row in rows if row["package"] == "id-graph")
+        self.assertIn(expected, graph["signatures"])
+        output = self.search("--all", "Graph.decode_page CursorMismatch").stdout
+        self.assertIn(expected, output)
+        self.assertNotIn("decode_page = ", output)
+
     def test_repository_scope(self):
         # Oracle: a legacy module is discoverable only by explicit opt-in.
         self.search("Qr.to_svg", status=1)
@@ -115,6 +127,24 @@ package [Consumer] {
             fixture.write_text('# stale: "../package.roc"\npackage [Consumer] {}\n',
                                encoding="utf-8")
             self.assertEqual(package_alias(folder / "package.roc"), "example")
+
+    def test_suggested_alias_resolves_equivalent_relative_spelling(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "id-example"
+            (folder / "tests").mkdir(parents=True)
+            sibling = root / "id-sibling"
+            sibling.mkdir()
+            (sibling / "package.roc").write_text("package [Other] {}", encoding="utf-8")
+            entry = folder / "package.roc"
+            entry.write_text("package [Example] {}", encoding="utf-8")
+            fixture = folder / "tests/package.roc"
+            fixture.write_text(
+                'package [Consumer] { foreign: "../../id-sibling/package.roc", '
+                'authored: ".././package.roc" }\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(package_alias(entry), "authored")
 
     def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
         result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],

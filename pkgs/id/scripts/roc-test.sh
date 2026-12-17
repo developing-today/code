@@ -94,8 +94,8 @@ python3 scripts/roc_package_import_policy.py
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
-for app in bill-split bookmarks compound-growth drive-time floor-pack focus-blocks gear-pulley-ratio \
-    lumber-boardfoot paint-plan power-cost print-fit reading-pace recipe-scaler sale-price \
+for app in bill-split bookmarks compound-growth concrete-gravel-calc drive-time floor-pack focus-blocks gear-pulley-ratio \
+    lumber-boardfoot mortgage-refinance paint-plan power-cost print-fit reading-pace recipe-scaler sale-price \
     savings-goal seed-germination-planner shift-hours trip-cost unit-price ups-runtime; do
 for app in bill-split bookmarks drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
     reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price compound-growth password-entropy; do
@@ -142,10 +142,16 @@ echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== skat auction, skat exchange, contracts, scoring, hidden hands and restore (#26265) ==="
+roc test apps/skat/core/main.roc
 echo "=== pinochle auction, meld, tricks, counters, scoring and restore (#26247) ==="
 roc test apps/pinochle/core/main.roc
 echo "=== mexican-train deal, trains, markers, doubles, scoring and restore (#26255) ==="
 roc test apps/mexican-train/core/main.roc
+echo "=== masyu pearls, flips, single loop, hints and restore (#26227) ==="
+roc test apps/masyu/core/main.roc
+echo "=== kakuro shapes, sums, pencil marks, checks, hints and restore (#26129) ==="
+roc test apps/kakuro/core/main.roc
 echo "=== pentomino-tiling orientations, boards, placing, hints and restore (#26212) ==="
 roc test apps/pentomino-tiling/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="

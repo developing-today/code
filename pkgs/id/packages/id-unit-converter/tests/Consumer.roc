@@ -18,3 +18,26 @@ expect match ConversionText.convert("32.001 F -> K") {
     Ok(value) => value == "491671/1800 K"
     Err(_) => Bool.False
 }
+
+delta_is : Try(Conversion.Rational, Conversion.TemperatureFailure), I64, I64 -> Bool
+delta_is = |result, numerator, denominator| match result {
+    Ok(ratio) => ratio.numerator == numerator and ratio.denominator == denominator
+    Err(_) => Bool.False
+}
+
+expect delta_is(Conversion.convert_temperature_delta(9000, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Celsius), 5, 1)
+
+expect delta_is(Conversion.convert_temperature_delta(0 - 1, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Kelvin), 0 - 1, 1800)
+
+expect delta_is(Conversion.convert_temperature_delta(0 - 1, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Fahrenheit), 0 - 9, 5000)
+
+expect delta_is(Conversion.convert_temperature_delta(0, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Fahrenheit), 0, 1) and
+    delta_is(Conversion.convert_temperature_delta(0 - 1000000000, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Celsius), 0 - 1000000, 1)
+
+expect match (
+    Conversion.convert_temperature_delta(1000000001, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Fahrenheit),
+    Conversion.convert_temperature(0 - 1, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Fahrenheit),
+) {
+    (Err(Conversion.TemperatureFailure.TemperatureOutOfRange), Err(Conversion.TemperatureFailure.BelowAbsoluteZero)) => Bool.True
+    _ => Bool.False
+}

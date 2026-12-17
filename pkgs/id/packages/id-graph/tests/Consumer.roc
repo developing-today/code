@@ -228,3 +228,78 @@ expect match Graph.decode_pages(query, 5, List.repeat(same_page, 17)) {
     Err(TooManyPages) => Bool.True
     _ => Bool.False
 }
+
+budget_pages : List(Graph.GraphPage)
+budget_pages = [
+    first_page,
+    { prior: 8, through: 9, frames: [] },
+    { prior: 9, through: 11, frames: [RowRemoved("x"), RowAdded([8])] },
+]
+
+expect match Graph.decode_pages_with_budget(query, 5, budget_pages, 3) {
+    Ok(PageDeltas(result)) => result.next == 11 and List.len(result.deltas) == 3
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_budget(query, 5, budget_pages, 2) {
+    Err(FrameBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_budget(query, 5, [{ prior: 5, through: 8, frames: [] }], 0) {
+    Ok(PageDeltas(result)) => result.next == 8 and List.len(result.deltas) == 0
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_budget(query, 5, [{ prior: 5, through: 8, frames: [RowAdded([])] }], 0) {
+    Err(FrameBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    reset_page : Graph.GraphPage
+    reset_page = { prior: 5, through: 8, frames: [Reset] }
+    reset_refused = match Graph.decode_pages_with_budget(query, 5, [reset_page], 0) {
+        Err(FrameBudgetExceeded) => Bool.True
+        _ => Bool.False
+    }
+    reset_observed = match Graph.decode_pages_with_budget(query, 5, [reset_page], 1) {
+        Ok(PageResetRequired) => Bool.True
+        _ => Bool.False
+    }
+    reset_refused and reset_observed
+}
+
+payload_pages : List(Graph.GraphPage)
+payload_pages = [
+    first_page,
+    { prior: 8, through: 11, frames: [RowRemoved("é")] },
+]
+
+expect match Graph.decode_pages_with_limits(query, 5, payload_pages, { frames: 2, payload_bytes: 3 }) {
+    Ok(PageDeltas(result)) => result.next == 11 and List.len(result.deltas) == 2
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_limits(query, 5, payload_pages, { frames: 2, payload_bytes: 2 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_limits(query, 5, [{ prior: 5, through: 6, frames: [RowAdded([7, 8])] }], { frames: 1, payload_bytes: 1 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_limits(query, 5, [{ prior: 5, through: 6, frames: [] }, { prior: 6, through: 7, frames: [Reset] }], { frames: 1, payload_bytes: 0 }) {
+    Ok(PageResetRequired) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    too_many = { prior: 5, through: 6, frames: List.repeat(RowRemoved(""), 257) }
+    match Graph.decode_pages_with_limits(query, 5, [too_many], { frames: 300, payload_bytes: 0 }) {
+        Err(TooManyFrames) => Bool.True
+        _ => Bool.False
+    }
+}
