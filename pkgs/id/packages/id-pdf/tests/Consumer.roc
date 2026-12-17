@@ -103,3 +103,22 @@ expect {
     output = Pdf.render_str(Pdf.doc("", [Pdf.spacer(12), Pdf.paragraph("Indented vertically")]))
     Str.contains(output, "54 715 Td (Indented vertically)") and Str.contains(output, "/Count 1 >>")
 }
+
+expect {
+    table_rows = [["01"], ["02"], ["03"], ["04"], ["05"], ["06"], ["07"]]
+    output = Pdf.render_str(Pdf.doc_with_size("", { width: 144, height: 100 }, 10,
+        [Pdf.table(["Code"], table_rows)]))
+    page_parts = List.drop_first(Str.split_on(output, "\nstream\n"), 1)
+    stamp_on_every_page = List.all(page_parts, |part| Str.contains(part, "(Code) Tj"))
+    rows_once = List.all(table_rows, |row| {
+        cell = List.first(row) ?? ""
+        List.len(Str.split_on(output, "(${cell}) Tj")) == 2
+    })
+    List.len(page_parts) == 3 and stamp_on_every_page and rows_once and xref_consistent(output)
+}
+expect {
+    output = Pdf.render_str(Pdf.doc_with_size("", { width: 72, height: 72 }, 24,
+        [Pdf.table(["Key"], [["01"], ["02"]])]))
+    Str.contains(output, "/Count 3 >>") and List.len(Str.split_on(output, "(Key) Tj")) == 2
+        and Str.contains(output, "(01) Tj") and Str.contains(output, "(02) Tj")
+}
