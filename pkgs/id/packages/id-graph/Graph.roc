@@ -100,6 +100,32 @@ Graph := {}.{
         }
     }
 
+    ## An optional aggregate frame budget, checked before any row decoder runs.
+    ## Count every frame, including resets; filtered empty pages cost nothing.
+    ## The original per-page and page-count limits still apply.
+    decode_pages_with_budget : GraphQuery(row), U64, List(GraphPage), U64 -> Try(PageResult(row),
+        [TooManyPages, FrameBudgetExceeded, CursorMismatch, InvertedPage, StalledPage, TooManyFrames, InvalidRow])
+    decode_pages_with_budget = |descriptor, saved, pages, max_frames| {
+        if List.len(pages) > 16 {
+            Err(TooManyPages)
+        } else {
+            remaining = List.fold(pages, Ok(max_frames), |state, page| match state {
+                Err(FrameBudgetExceeded) => Err(FrameBudgetExceeded)
+                Ok(left) => {
+                    size = List.len(page.frames)
+                    if size > left { Err(FrameBudgetExceeded) } else { Ok(left - size) }
+                }
+            })
+            match remaining {
+                Err(FrameBudgetExceeded) => Err(FrameBudgetExceeded)
+                Ok(_) => match decode_pages(descriptor, saved, pages) {
+                    Ok(decoded) => Ok(decoded)
+                    Err(reason) => Err(reason)
+                }
+            }
+        }
+    }
+
     ## Pure proposals for id graph. The host checks IDs, object existence,
     ## field bounds and the caller's authority before applying any proposal.
     Operation := [
