@@ -479,7 +479,7 @@ load_lines = |model| {
         rec = recommend(all.cm3)
         needed = div_round(all.cm3 * 5, 4)
         sizes = List.keep_if(catalog, |c| c.box)
-        counts = List.keep_if(List.map(sizes, |c| { name: c.name, n: List.fold(model.entries, 0, |acc, e| if e.item == c.name { acc + e.count } else { acc }) }), |s| s.n > 0)
+        counts = List.keep_if(List.map(sizes, |c| { name: c.name, n: List.fold(model.entries, 0.U64, |acc, e| if e.item == c.name { acc + e.count } else { acc }) }), |s| s.n > 0)
         box_words = Str.join_with(List.map(counts, |s| "${s.n.to_str()} ${s.name}"), ", ")
         boxes_lines = if all.boxes == 0 { [] } else {
             rolls = (all.boxes + 7) / 8
