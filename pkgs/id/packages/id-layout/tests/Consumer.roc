@@ -33,3 +33,20 @@ spans = [0, 1, 2, 3, 4, 37, 100, 101]
 expect List.all(spans, |width| covers_thirds(Bool.False, width, 13))
 expect List.all(spans, |height| covers_thirds(Bool.True, 13, height))
 expect covers_thirds(Bool.True, 0, 101) and covers_thirds(Bool.False, 101, 0)
+
+expect {
+    edge = 4294967295.U32
+    slots = Layout.solve(Layout.preset_single, { x: edge - 2, y: edge - 1, width: 3, height: 2 })
+    match (Layout.hit_test(slots, edge, edge), Layout.hit_test(slots, edge - 3, edge)) {
+        (Ok(hit), Err(NotFound)) => hit.rect.x == edge - 2 and hit.rect.y == edge - 1 and hit.active
+        _ => Bool.False
+    }
+}
+
+expect {
+    slots = Layout.solve(Layout.preset_single, { x: 7, y: 9, width: 3, height: 2 })
+    match (Layout.hit_test(slots, 9, 10), Layout.hit_test(slots, 10, 10), Layout.hit_test(slots, 9, 11)) {
+        (Ok(_), Err(NotFound), Err(NotFound)) => Bool.True
+        _ => Bool.False
+    }
+}
