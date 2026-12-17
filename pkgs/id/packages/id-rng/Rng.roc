@@ -44,4 +44,25 @@ Rng := {}.{
         next = step(state)
         Ok({ state: next, index: next % count })
     }
+
+    ## Reproduce the source-order removal deal used by legacy Bridge/Hearts.
+    ## Supply the caller's existing post-salt RNG state. Step once per card,
+    ## discard the low ten bits, pick by modulo and remove the chosen card.
+    ## This is replay compatibility, not unbiased or secret randomness.
+    legacy_deal_order : U64, List(a) -> Try({ state : U64, cards : List(a) }, [TooManyCards])
+    legacy_deal_order = |state, deck| {
+        count = List.len(deck)
+        if count > 256 {
+            Err(TooManyCards)
+        } else {
+            result = List.fold(deck, { state, left: deck, cards: List.with_capacity(count) }, |acc, fallback| {
+                next = step(acc.state)
+                pick = (next / 1024) % List.len(acc.left)
+                card = List.get(acc.left, pick) ?? fallback
+                rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
+                { state: next, left: rest, cards: List.append(acc.cards, card) }
+            })
+            Ok({ state: result.state, cards: result.cards })
+        }
+    }
 }
