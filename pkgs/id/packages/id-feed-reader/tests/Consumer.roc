@@ -87,3 +87,13 @@ expect {
     result = App.parse_feed("<feed><title>Empty</title><entry xml:lang='en'/><entry /></feed>")
     result == { title: "Empty", entries: [] }
 }
+
+expect {
+    result = App.parse_feed("<!-- migrated from <feed> --><rss><channel><title>Daily<!-- editorial --> Notes</title><!-- <item><title>Draft</title></item> --><item><title>Released</title><guid>one</guid></item></channel></rss>")
+    result == { title: "Daily Notes", entries: [{ title: "Released", link: "", id: "one", summary: "" }] }
+}
+
+expect {
+    result = App.parse_feed("<feed><title>Updates</title><entry><title>Live</title><summary><![CDATA[Keep <!-- this literal text -->]]></summary></entry><!-- <entry><title>Unfinished</title></entry>")
+    result == { title: "Updates", entries: [{ title: "Live", link: "", id: "", summary: "<![CDATA[Keep <!-- this literal text -->]]>" }] }
+}
