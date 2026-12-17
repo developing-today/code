@@ -692,7 +692,10 @@ function paint(preserve = false, steering = false) {
       $("graphics").hidden=false;
       $("records").textContent=raw;
       if (!steering) syncClocks();
-      if (!steering || state.phase==="lost") profile?.finished(state.app_result);
+      if (!steering || state.phase==="lost") {
+        profile?.finished(state.app_result);
+        if (id==="pacifism" && !pair?.live) scorebook?.sync(state);
+      }
       return "screen";
     }
   }
@@ -1449,11 +1452,12 @@ async function start() {
   if(playable) {
     profile=identity($("player-card"),id);
     document.body.dataset.midway = id;
-    if (game) {
-      watchControllers(surface,id,input);
+    if (game) watchControllers(surface,id,input);
+    if (game || id==="pacifism" && !replay) {
       scorebook=mountScorebook({
-        id, game, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
+        id, game:game ?? {name:"Pacifism"}, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
         online:!edition && document.body.dataset.league==="1" && !hasOverride(new URL(location.href).searchParams),
+        ...(id==="pacifism" ? {storage:()=>globalThis.idSaveStorage ?? manualStorage()} : {}),
       });
     }
     gameShelf(instantiate);
