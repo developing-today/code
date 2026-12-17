@@ -99,8 +99,8 @@ roll = |seed, lv, i| randomize(U64.bitwise_xor(randomize(U64.bitwise_xor(randomi
 distance : U64, U64 -> U64
 distance = |a, b| if a < b { b - a } else { a - b }
 
-solid : List(Bool), U64, U64 -> Bool
-solid = |soil, x, y| List.get(soil, cell(x, y)) ?? Bool.True
+soil_solid : List(Bool), U64, U64 -> Bool
+soil_solid = |soil, x, y| List.get(soil, cell(x, y)) ?? Bool.True
 
 level_layout : U64, U64 -> Level
 level_layout = |seed, lv| {
@@ -117,8 +117,8 @@ level_layout = |seed, lv| {
         r = roll(seed, lv, 100 + k)
         x = r % width
         y = 2 + (r / 16) % 7
-        if List.len(acc) < 4 and solid(caves.soil, x, y) and solid(caves.soil, x, y + 1) and
-            solid(caves.soil, x, y - 1) and List.all(acc, |a| distance(a.x, x) + distance(a.y, y) > 1) {
+        if List.len(acc) < 4 and soil_solid(caves.soil, x, y) and soil_solid(caves.soil, x, y + 1) and
+            soil_solid(caves.soil, x, y - 1) and List.all(acc, |a| distance(a.x, x) + distance(a.y, y) > 1) {
             List.append(acc, { id: List.len(acc), x, y, state: 0, wob: 0, fell: 0, crushed: 0 })
         } else { acc }
     })
@@ -152,7 +152,7 @@ pump_target = |m, x, y, remaining| {
     if remaining == 0 { Err(NoHit) }
     else { match neighbor(x, y, m.face) {
         Err(_) => Err(NoHit)
-        Ok(p) => if solid(m.soil, p.x, p.y) or apple_at(m, p.x, p.y) {
+        Ok(p) => if soil_solid(m.soil, p.x, p.y) or apple_at(m, p.x, p.y) {
             Err(NoHit)
         } else {
             match List.get(List.keep_if(m.enemies, |e| e.x == p.x and e.y == p.y), 0) {
@@ -196,7 +196,7 @@ bonus_for = |n| List.get([0.U64, 500, 1000, 2000, 4000, 8000], if n > 5 { 5 } el
 apple_tick : Model, Apple -> { model : Model, killed : Bool }
 apple_tick = |m, a| {
     by = a.y + 1
-    clear = by < height and !solid(m.soil, a.x, by) and !apple_at(m, a.x, by)
+    clear = by < height and !soil_solid(m.soil, a.x, by) and !apple_at(m, a.x, by)
     player = m.px == a.x and m.py == by
     if a.state == 0 {
         { model: if clear and !player { replace_apple(m, { ..a, state: 1, wob: 2 }) } else { m }, killed: Bool.False }
@@ -239,7 +239,7 @@ walk = |m, search, cursor| match List.get(search.queue, cursor) {
             Err(_) => acc
             Ok(n) => {
                 idx = cell(n.x, n.y)
-                if (List.get(acc.values, idx) ?? 999) == 999 and !solid(m.soil, n.x, n.y) and !apple_at(m, n.x, n.y) {
+                if (List.get(acc.values, idx) ?? 999) == 999 and !soil_solid(m.soil, n.x, n.y) and !apple_at(m, n.x, n.y) {
                     { values: set_at(acc.values, idx, base + 1), queue: List.append(acc.queue, n) }
                 } else { acc }
             }
