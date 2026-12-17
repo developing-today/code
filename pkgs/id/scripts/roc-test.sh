@@ -76,6 +76,8 @@ echo "=== SemVer: portable precedence consumer (#26055) ==="
 roc test packages/id-semver/tests/package.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
+echo "=== Playing cards: shared 52-card deck consumer (#26157) ==="
+roc test packages/id-cards/tests/package.roc
 
 echo "=== Hidden view: concealed-hand non-interference (#26103) ==="
 roc test packages/id-hidden-view/tests/package.roc
