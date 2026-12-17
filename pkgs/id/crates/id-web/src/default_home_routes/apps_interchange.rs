@@ -753,7 +753,9 @@ mod tests {
     #[test]
     fn connected_export_objects_are_order_independent_across_selected_components() {
         fn component(prefix: &str, count: usize) -> Vec<String> {
-            (0..count).map(|index| format!("{prefix}-{index:03}")).collect()
+            (0..count)
+                .map(|index| format!("{prefix}-{index:03}"))
+                .collect()
         }
 
         let first = component("first", 120);
@@ -773,8 +775,12 @@ mod tests {
 
         let seeds = HashSet::from([first[64].as_str(), second[0].as_str(), "isolated"]);
         // The fixture defines membership independently of the edge order.
-        let expected: HashSet<_> = first.iter().chain(&second).map(String::as_str)
-            .chain(std::iter::once("isolated")).collect();
+        let expected: HashSet<_> = first
+            .iter()
+            .chain(&second)
+            .map(String::as_str)
+            .chain(std::iter::once("isolated"))
+            .collect();
         assert_eq!(expected.len(), 211);
         assert_eq!(connected_objects(&seeds, &events), expected);
         events.reverse();

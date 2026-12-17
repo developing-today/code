@@ -137,3 +137,35 @@ expect Rng.legacy_deal_prefix(0, ["still here"], 0) == Ok({ state: 0, cards: [],
 
 expect Rng.legacy_deal_prefix(0, [1.U8], 2) == Err(TooManyDraws) and
     Rng.legacy_deal_prefix(0, List.repeat(0.U8, 257), 0) == Err(TooManyCards)
+
+expect {
+    first = Rng.draw_index(0, 3) ?? crash "valid first bound"
+    second = Rng.draw_index(first.state, 17) ?? crash "valid second bound"
+    third = Rng.draw_index(second.state, 1) ?? crash "valid last bound"
+    Rng.draw_indices(0, [3, 17, 1]) == Ok({
+        state: third.state, indices: [first.index, second.index, third.index],
+    })
+}
+
+expect Rng.draw_indices(0, []) == Ok({ state: 0, indices: [] })
+
+expect Rng.draw_indices(0, List.repeat(1, 64)) == Ok({
+    state: replay(0, 64).state, indices: List.repeat(0, 64),
+})
+
+expect Rng.draw_indices(7, [4, 19, 0, 21]) == Err(EmptyRangeAt(2))
+
+expect Rng.draw_indices(7, List.repeat(0, 65)) == Err(TooManyDraws)
+
+expect Rng.draw_balanced_index(1, 0) == Err(EmptyRange)
+expect Rng.draw_balanced_index(1, 1) == Ok({ state: 1082269761, index: 0 })
+expect Rng.draw_balanced_index(1, 18446744073709551615) == Ok({ state: 1082269761, index: 1082269760 })
+expect Rng.draw_balanced_index(0, 6) == Ok({ state: 8748534153485358512, index: 1 })
+
+# The first eleven states are above the admissible bound; the twelfth is
+# returned, so a resumed caller continues from the accepted state.
+expect Rng.draw_balanced_index(9223372036854775808, 9223372036854775809) ==
+    Ok({ state: 4475972310441394344, index: 4475972310441394343 })
+
+expect Rng.draw_balanced_index(14627148655744258612, 9223372036854775809) ==
+    Ok({ state: 5319744963004221134, index: 5319744963004221133 })

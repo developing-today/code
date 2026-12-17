@@ -173,3 +173,48 @@ expect match DenseGrid.wrapped_window(copy_fixture, 0, 0, 0, 5, 20) {
 
 expect dense_over_budget(DenseGrid.wrapped_window(copy_fixture, 3, 2, 5, 4, 19)) and
     dense_over_budget(DenseGrid.wrapped_window(copy_fixture, 0, 0, 65537, 1, 65537))
+
+expect {
+    sample = DenseGrid.from_cells(3, 2, 6, ["a", "b", "c", "d", "e", "f"]) ?? crash "rectangular fixture"
+    horizontal = DenseGrid.flip_horizontal(sample, 6) ?? crash "fits"
+    vertical = DenseGrid.flip_vertical(sample, 6) ?? crash "fits"
+    DenseGrid.dimensions(horizontal) == DenseGrid.dimensions(sample) and
+        DenseGrid.dimensions(vertical) == DenseGrid.dimensions(sample) and
+        DenseGrid.values(horizontal) == ["c", "b", "a", "f", "e", "d"] and
+        DenseGrid.values(vertical) == ["d", "e", "f", "a", "b", "c"] and
+        DenseGrid.values(sample) == ["a", "b", "c", "d", "e", "f"]
+}
+
+expect {
+    sample = DenseGrid.from_cells(1, 3, 3, [10, 20, 30]) ?? crash "single column fixture"
+    horizontal = DenseGrid.flip_horizontal(sample, 3) ?? crash "fits"
+    vertical = DenseGrid.flip_vertical(sample, 3) ?? crash "fits"
+    twice = DenseGrid.flip_vertical(vertical, 3) ?? crash "fits"
+    DenseGrid.values(horizontal) == [10, 20, 30] and
+        DenseGrid.values(vertical) == [30, 20, 10] and
+        DenseGrid.values(twice) == DenseGrid.values(sample) and
+        dense_over_budget(DenseGrid.flip_horizontal(sample, 2)) and
+        dense_over_budget(DenseGrid.flip_vertical(sample, 2))
+}
+
+expect {
+    transposed = DenseGrid.transpose(copy_fixture, 12) ?? crash "fits"
+    DenseGrid.dimensions(transposed) == { columns: 3, rows: 4 } and
+        DenseGrid.values(transposed) == [0, 4, 8, 1, 5, 9, 2, 6, 10, 3, 7, 11] and
+        DenseGrid.values(copy_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+}
+
+expect {
+    first = DenseGrid.transpose(copy_fixture, 12) ?? crash "fits"
+    twice = DenseGrid.transpose(first, 12) ?? crash "fits"
+    DenseGrid.dimensions(twice) == DenseGrid.dimensions(copy_fixture) and
+        DenseGrid.values(twice) == DenseGrid.values(copy_fixture) and
+        dense_over_budget(DenseGrid.transpose(copy_fixture, 11))
+}
+
+expect {
+    strip = DenseGrid.from_cells(1, 3, 3, [2, 3, 5]) ?? crash "exact strip"
+    transposed = DenseGrid.transpose(strip, 3) ?? crash "fits"
+    DenseGrid.dimensions(transposed) == { columns: 3, rows: 1 } and
+        DenseGrid.values(transposed) == [2, 3, 5]
+}

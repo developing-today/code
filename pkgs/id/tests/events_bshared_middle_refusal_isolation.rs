@@ -10,9 +10,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -132,7 +131,13 @@ fn middle_item_gate_refusal_does_not_block_valid_siblings() {
     let shared = SharedEventStore::new(store);
     let outcomes = admission.admit_batch_shared(&shared, &items, 1_000);
     assert_eq!(outcomes.len(), 3);
-    assert!(matches!(outcomes[0], Ok(EventsAdmissionOutcome::Committed { .. })));
+    assert!(matches!(
+        outcomes[0],
+        Ok(EventsAdmissionOutcome::Committed { .. })
+    ));
     assert_eq!(outcomes[1].as_ref().unwrap_err().stage(), "gate");
-    assert!(matches!(outcomes[2], Ok(EventsAdmissionOutcome::Committed { .. })));
+    assert!(matches!(
+        outcomes[2],
+        Ok(EventsAdmissionOutcome::Committed { .. })
+    ));
 }

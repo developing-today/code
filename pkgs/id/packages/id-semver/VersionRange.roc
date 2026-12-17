@@ -1,12 +1,13 @@
 import Semver
 
 Version : { major : Str, minor : Str, patch : Str, prerelease : List(Str) }
-Bound : { version : Version, text : Str, parts : U64 }
+Bound : { version : Version, parts : U64 }
 Comparison : [Below, AtOrBelow, Above, AtOrAbove, EqualTo]
 Comparator : { comparison : Comparison, bound : Bound }
 Rule : [Exact(Bound), Prefix(Bound), AtLeast(Bound, U64), Between(Bound, Bound), Intersection(List(Comparator))]
 Failure : [InvalidRange, InvalidVersion]
 Selection : [Found(Str), NoMatch]
+Best : [Chosen({ text : Str, version : Version }), Unchosen]
 
 ## Supported single npm-style expressions; see the package README for limits.
 VersionRange := {}.{
@@ -19,7 +20,7 @@ VersionRange := {}.{
     highest : Str, List(Str) -> Try(Selection, Failure)
     highest = |range, candidates| match parse_range(range) {
         Err(_) => Err(InvalidRange)
-        Ok(rule) => List.fold(candidates, Ok(NoMatch), |acc, candidate| keep_best(rule, acc, candidate))
+        Ok(rule) => select_matching([rule], candidates, Bool.False)
     }
 
     ## One to eight alternatives separated by the literal " || ".
@@ -46,13 +47,11 @@ VersionRange := {}.{
     }
 
     highest_any : Str, List(Str) -> Try(Selection, Failure)
-    highest_any = |range, candidates| match parse_alternatives(range) {
-        Err(_) => Err(InvalidRange)
-        Ok(rules) => List.fold(candidates, Ok(NoMatch), |acc, candidate| match acc {
-            Err(problem) => Err(problem)
-            Ok(best) => keep_if_matching(evaluate_any(rules, candidate), best, candidate)
-        })
-    }
+    highest_any = |range, candidates| select_any(range, candidates, Bool.False)
+
+    ## Select the lowest matching input, retaining the first input on a tie.
+    lowest_any : Str, List(Str) -> Try(Selection, Failure)
+    lowest_any = |range, candidates| select_any(range, candidates, Bool.True)
 }
 
 wildcard : Str -> Bool
@@ -60,7 +59,7 @@ wildcard = |text| text == "*" or text == "x" or text == "X"
 
 make_bound : Str -> Try(Bound, [InvalidRange])
 make_bound = |text| match Semver.parse(text) {
-    Ok(version) => Ok({ version, text, parts: 3 })
+    Ok(version) => Ok({ version, parts: 3 })
     Err(_) => {
         fields = Str.split_on(text, ".")
         major = List.get(fields, 0) ?? ""
@@ -78,7 +77,7 @@ make_bound = |text| match Semver.parse(text) {
             ], ".")
             match Semver.parse(normalized) {
                 Ok(version) => if List.is_empty(version.prerelease) and !Str.contains(normalized, "+") {
-                    Ok({ version, text: normalized, parts })
+                    Ok({ version, parts })
                 } else { Err(InvalidRange) }
                 Err(_) => Err(InvalidRange)
             }
@@ -124,7 +123,7 @@ parse_comparator = |text| {
             else { (EqualTo, 1) }
         operand = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(text), width))
         match Semver.parse(operand) {
-            Ok(version) => Ok({ comparison, bound: { version, text: operand, parts: 3 } })
+            Ok(version) => Ok({ comparison, bound: { version, parts: 3 } })
             Err(_) => Err(InvalidRange)
         }
     }
@@ -194,76 +193,94 @@ permits_prerelease = |bound, version| {
     !List.is_empty(bound.version.prerelease) and same_prefix(bound.version, version, 3)
 }
 
-is_at_least : Str, Bound -> Bool
-is_at_least = |text, lower| match Semver.compare(text, lower.text) {
-    Ok(Same) => Bool.True
-    Ok(Newer) => Bool.True
-    _ => Bool.False
+is_at_least : Version, Bound -> Bool
+is_at_least = |version, lower| match Semver.compare_parsed(version, lower.version) {
+    Same | Newer => Bool.True
+    Older => Bool.False
 }
 
-is_at_most : Str, Version, Bound -> Bool
-is_at_most = |text, version, upper| {
+is_at_most : Version, Bound -> Bool
+is_at_most = |version, upper| {
     if upper.parts < 3 and same_prefix(version, upper.version, upper.parts) {
         Bool.True
     } else {
-        match Semver.compare(text, upper.text) {
-            Ok(Older) => Bool.True
-            Ok(Same) => Bool.True
-            _ => Bool.False
+        match Semver.compare_parsed(version, upper.version) {
+            Older | Same => Bool.True
+            Newer => Bool.False
         }
     }
 }
 
-matches_comparator : Comparator, Str -> Bool
-matches_comparator = |item, text| match Semver.compare(text, item.bound.text) {
-    Ok(Older) => item.comparison == Below or item.comparison == AtOrBelow
-    Ok(Same) => item.comparison == EqualTo or item.comparison == AtOrBelow or item.comparison == AtOrAbove
-    Ok(Newer) => item.comparison == Above or item.comparison == AtOrAbove
-    Err(_) => Bool.False
+matches_comparator : Comparator, Version -> Bool
+matches_comparator = |item, version| match Semver.compare_parsed(version, item.bound.version) {
+    Older => item.comparison == Below or item.comparison == AtOrBelow
+    Same => item.comparison == EqualTo or item.comparison == AtOrBelow or item.comparison == AtOrAbove
+    Newer => item.comparison == Above or item.comparison == AtOrAbove
 }
 
-matches_rule : Rule, Str, Version -> Bool
-matches_rule = |rule, text, version| {
+matches_rule : Rule, Version -> Bool
+matches_rule = |rule, version| {
     stable = List.is_empty(version.prerelease)
     match rule {
-        Exact(bound) => Semver.compare(text, bound.text) == Ok(Same)
+        Exact(bound) => Semver.compare_parsed(version, bound.version) == Same
         Prefix(bound) => stable and same_prefix(version, bound.version, bound.parts)
         AtLeast(bound, width) =>
-            (stable or permits_prerelease(bound, version)) and same_prefix(version, bound.version, width) and is_at_least(text, bound)
+            (stable or permits_prerelease(bound, version)) and same_prefix(version, bound.version, width) and is_at_least(version, bound)
         Between(lower, upper) =>
             (stable or permits_prerelease(lower, version) or permits_prerelease(upper, version))
-                and is_at_least(text, lower) and is_at_most(text, version, upper)
+                and is_at_least(version, lower) and is_at_most(version, upper)
         Intersection(comparators) =>
             (stable or List.any(comparators, |item| permits_prerelease(item.bound, version)))
-                and !List.any(comparators, |item| !matches_comparator(item, text))
+                and !List.any(comparators, |item| !matches_comparator(item, version))
     }
 }
 
 evaluate : Rule, Str -> Try(Bool, Failure)
 evaluate = |rule, text| match Semver.parse(text) {
     Err(_) => Err(InvalidVersion)
-    Ok(version) => Ok(matches_rule(rule, text, version))
+    Ok(version) => Ok(matches_rule(rule, version))
 }
 
 evaluate_any : List(Rule), Str -> Try(Bool, Failure)
 evaluate_any = |rules, text| match Semver.parse(text) {
     Err(_) => Err(InvalidVersion)
-    Ok(version) => Ok(List.any(rules, |rule| matches_rule(rule, text, version)))
+    Ok(version) => Ok(List.any(rules, |rule| matches_rule(rule, version)))
 }
 
-keep_best : Rule, Try(Selection, Failure), Str -> Try(Selection, Failure)
-keep_best = |rule, acc, candidate| match acc {
-    Err(problem) => Err(problem)
-    Ok(best) => keep_if_matching(evaluate(rule, candidate), best, candidate)
+select_any : Str, List(Str), Bool -> Try(Selection, Failure)
+select_any = |range, candidates, prefer_older| match parse_alternatives(range) {
+    Err(_) => Err(InvalidRange)
+    Ok(rules) => select_matching(rules, candidates, prefer_older)
 }
 
-keep_if_matching : Try(Bool, Failure), Selection, Str -> Try(Selection, Failure)
-keep_if_matching = |matches, best, candidate| match matches {
-    Err(problem) => Err(problem)
-    Ok(accepted) => if !accepted { Ok(best) } else {
-        match best {
-            NoMatch => Ok(Found(candidate))
-            Found(previous) => if Semver.compare(candidate, previous) == Ok(Newer) { Ok(Found(candidate)) } else { Ok(best) }
+select_matching : List(Rule), List(Str), Bool -> Try(Selection, Failure)
+select_matching = |rules, candidates, prefer_older| {
+    preferred = if prefer_older { Older } else { Newer }
+    result : Try(Best, Failure)
+    result = List.fold(candidates, Ok(Unchosen), |acc, candidate| match acc {
+        Err(problem) => Err(problem)
+        Ok(best) => match Semver.parse(candidate) {
+            Err(_) => Err(InvalidVersion)
+            Ok(version) => {
+                if !List.any(rules, |rule| matches_rule(rule, version)) {
+                    Ok(best)
+                } else {
+                    match best {
+                        Unchosen => Ok(Chosen({ text: candidate, version }))
+                        Chosen(previous) =>
+                            if Semver.compare_parsed(version, previous.version) == preferred {
+                                Ok(Chosen({ text: candidate, version }))
+                            } else {
+                                Ok(best)
+                            }
+                    }
+                }
+            }
         }
+    })
+    match result {
+        Err(problem) => Err(problem)
+        Ok(Unchosen) => Ok(NoMatch)
+        Ok(Chosen(best)) => Ok(Found(best.text))
     }
 }

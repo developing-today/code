@@ -90,10 +90,7 @@ export function decodeBrowserWorldTicket(text: string): BrowserWorldTicket {
 }
 
 /** Compare untrusted ticket release pins only with a successfully verified proof. */
-export function matchesVerifiedWorldTicketRelease(
-  ticket: BrowserWorldTicket,
-  release: VerifiedWorldRelease,
-): boolean {
+export function matchesVerifiedWorldTicketRelease(ticket: BrowserWorldTicket, release: VerifiedWorldRelease): boolean {
   return (
     ticket.moduleHash === release.moduleHash.toLowerCase() &&
     ticket.releaseIdentity === release.releaseIdentity.toLowerCase() &&
