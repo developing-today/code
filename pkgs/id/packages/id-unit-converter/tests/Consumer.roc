@@ -234,3 +234,19 @@ rate_is = |amount, from, into, numerator, denominator| match Conversion.convert_
     Ok(ratio) => ratio.numerator == numerator and ratio.denominator == denominator
     Err(_) => Bool.False
 }
+
+power_is : I64, Conversion.PowerUnit, Conversion.PowerUnit, I64, I64 -> Bool
+power_is = |amount, source, destination, numerator, denominator| match Conversion.convert_power(amount, source, destination) {
+    Ok(ratio) => ratio.numerator == numerator and ratio.denominator == denominator
+    Err(_) => Bool.False
+}
+
+expect power_is(1250, Conversion.PowerUnit.Kilowatt, Conversion.PowerUnit.Watt, 1250, 1)
+expect power_is(-1250, Conversion.PowerUnit.Watt, Conversion.PowerUnit.Kilowatt, -1, 800)
+expect power_is(1, Conversion.PowerUnit.Milliwatt, Conversion.PowerUnit.Watt, 1, 1000000)
+expect power_is(1000000, Conversion.PowerUnit.Megawatt, Conversion.PowerUnit.Microwatt, 1000000000000000, 1)
+expect power_is(0, Conversion.PowerUnit.Megawatt, Conversion.PowerUnit.Microwatt, 0, 1)
+expect match Conversion.convert_power(-1000001, Conversion.PowerUnit.Megawatt, Conversion.PowerUnit.Microwatt) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}

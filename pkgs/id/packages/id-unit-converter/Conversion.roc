@@ -8,6 +8,7 @@ Conversion := {}.{
     VolumeUnit := [Milliliter, Liter, UsLiquidGallon, UsCustomaryCup, UsFluidOunce].{}
     DurationUnit := [Microsecond, Millisecond, Second, Minute, Hour, Day, Week].{}
     EnergyUnit := [Joule, Kilojoule, Megajoule, WattHour, KilowattHour].{}
+    PowerUnit := [Microwatt, Milliwatt, Watt, Kilowatt, Megawatt].{}
     PressureUnit := [Pascal, Hectopascal, Kilopascal, Bar, StandardAtmosphere].{}
     CapacityUnit := [Byte, Kilobyte, Megabyte, Gigabyte, Kibibyte, Mebibyte, Gibibyte].{}
     DataRateUnit := [BitPerSecond, KilobitPerSecond, MegabitPerSecond, GigabitPerSecond, BytePerSecond, KilobytePerSecond, MegabytePerSecond, KibibytePerSecond, MebibytePerSecond].{}
@@ -109,6 +110,17 @@ Conversion := {}.{
         }
     }
 
+    ## Exact signed power quantities or differences, not energy. Factors
+    ## are microwatts; the largest scaled numerator is 10^18.
+    convert_power : I64, PowerUnit, PowerUnit -> Try(Rational, Failure)
+    convert_power = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * power_factor(source), 1000 * power_factor(destination)))
+        }
+    }
+
     ## Exact conversion of signed pressure readings or differences. This
     ## applies no reference offset and does not infer gauge versus absolute.
     convert_pressure : I64, PressureUnit, PressureUnit -> Try(Rational, Failure)
@@ -197,6 +209,15 @@ energy_factor = |unit| match unit {
     Conversion.EnergyUnit.Megajoule => 1000000
     Conversion.EnergyUnit.WattHour => 3600
     Conversion.EnergyUnit.KilowattHour => 3600000
+}
+
+power_factor : Conversion.PowerUnit -> I64
+power_factor = |unit| match unit {
+    Conversion.PowerUnit.Microwatt => 1
+    Conversion.PowerUnit.Milliwatt => 1000
+    Conversion.PowerUnit.Watt => 1000000
+    Conversion.PowerUnit.Kilowatt => 1000000000
+    Conversion.PowerUnit.Megawatt => 1000000000000
 }
 
 pressure_factor : Conversion.PressureUnit -> I64
