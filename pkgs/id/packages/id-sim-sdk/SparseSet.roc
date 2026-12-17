@@ -136,6 +136,22 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
         }
     }
 
+    ## Exchange values without moving keys or allocating either component.
+    ## Both keys must exist, even when they are the same.
+    swap_values : SparseSet(a), U64, U64 -> Try(SparseSet(a), [Outside, Missing])
+    swap_values = |store, first, second| match List.get(store.sparse, first) {
+        Err(_) => Err(Outside)
+        Ok(0) => Err(Missing)
+        Ok(a) => match List.get(store.sparse, second) {
+            Err(_) => Err(Outside)
+            Ok(0) => Err(Missing)
+            Ok(b) => match List.swap(store.items, a - 1, b - 1) {
+                Err(_) => Err(Missing)
+                Ok(items) => Ok({ ..store, items })
+            }
+        }
+    }
+
     ## Remove a component and return its value. A non-last removal
     ## repairs the moved key's sparse index before returning.
     remove : SparseSet(a), U64 -> Try({ store : SparseSet(a), value : a }, [Outside, Missing])
