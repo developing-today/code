@@ -124,6 +124,8 @@ echo "=== pinball physics, ramp, lanes, multiball and replay (#26006) ==="
 roc test apps/pinball-table/game/main.roc
 echo "=== metronome tap tempo, beat times and accents (#26174) ==="
 roc test apps/metronome-tap-tempo/core/main.roc
+echo "=== room BTU heating load and equipment size (#26128) ==="
+roc test apps/btu-sizing/core/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="

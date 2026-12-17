@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `3a441ba8c253f6976a6cfec8bf5e98a55e8c902881f7a7e289693a33ba950ed6` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `4353ca7b707c6e87ac4fbaa6a33781c350b32feddbb92baf00a4bda9a9f87d05` (sorted paths and manifest contents).
 
-Tracked app manifests: **188**.
+Tracked app manifests: **189**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -21,6 +21,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `brass-darts` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `bricks` | `program/` | roc-world, roc-web-wasm |
 | `bridge` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `btu-sizing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `burrow` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `burrow-bell` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `cairn` | `program/` | roc-world, roc-web-wasm, roc-stdio |
