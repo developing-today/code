@@ -3,7 +3,7 @@ import Word32
 
 ## A bounded single-operation calculator expression. Binary operators and
 ## unary "~" must be their own ASCII-space-delimited tokens. Words use the
-## chosen radix; logical shift counts are always decimal.
+## chosen radix; shift and rotate counts are always decimal.
 WordExpr := {}.{
     Result := { word : U32, rendered : Str, signed : I64 }.{}
     Failure := [
@@ -57,8 +57,10 @@ binary = |base, lhs, op, rhs| match op {
     "&" => apply_operator(base, lhs, rhs, Word32.Operation.And)
     "|" => apply_operator(base, lhs, rhs, Word32.Operation.Or)
     "^" => apply_operator(base, lhs, rhs, Word32.Operation.Xor)
-    "<<" => apply_shift(base, lhs, rhs, Word32.Shift.Left)
-    ">>" => apply_shift(base, lhs, rhs, Word32.Shift.LogicalRight)
+    "<<" => apply_shift(base, lhs, rhs, Word32.Shift.Left, Bool.False)
+    ">>" => apply_shift(base, lhs, rhs, Word32.Shift.LogicalRight, Bool.False)
+    "rol" => apply_shift(base, lhs, rhs, Word32.Shift.Left, Bool.True)
+    "ror" => apply_shift(base, lhs, rhs, Word32.Shift.LogicalRight, Bool.True)
     _ => Err(WordExpr.Failure.UnsupportedOperator)
 }
 
@@ -71,15 +73,15 @@ apply_operator = |base, lhs, rhs, op| match read_word(base, lhs, 1) {
     }
 }
 
-apply_shift : Radix.Base, Str, Str, Word32.Shift -> Try(U32, WordExpr.Failure)
-apply_shift = |base, lhs, raw_count, direction| match read_word(base, lhs, 1) {
+apply_shift : Radix.Base, Str, Str, Word32.Shift, Bool -> Try(U32, WordExpr.Failure)
+apply_shift = |base, lhs, raw_count, direction, is_rotate| match read_word(base, lhs, 1) {
     Err(reason) => Err(reason)
     Ok(word) => match Radix.parse(Radix.Base.Decimal, raw_count) {
         Err(reason) => Err(WordExpr.Failure.BadShiftCount(reason))
-        Ok(count) => match Word32.shift(direction, word, count.to_u64()) {
+        Ok(count) => if is_rotate { Ok(Word32.rotate(direction, word, count.to_u64())) } else { match Word32.shift(direction, word, count.to_u64()) {
             Err(reason) => Err(WordExpr.Failure.ShiftRejected(reason))
             Ok(output) => Ok(output)
-        }
+        } }
     }
 }
 

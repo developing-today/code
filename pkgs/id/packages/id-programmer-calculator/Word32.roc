@@ -31,6 +31,22 @@ Word32 := {}.{
         }
     }
 
+    ## Rotate all 32 bits; unlike shift, the count wraps modulo 32.
+    rotate : Shift, U32, U64 -> U32
+    rotate = |direction, value, amount| {
+        count = amount % 32
+        if count == 0 {
+            value
+        } else {
+            left = match direction {
+                Shift.Left => count
+                Shift.LogicalRight => 32 - count
+            }
+            U32.bitwise_or(U32.shl_wrap(value, left.to_u8_wrap()),
+                U32.shr_zf_wrap(value, (32 - left).to_u8_wrap()))
+        }
+    }
+
     ## Right shift preserving the high sign bit. This does not change
     ## `shift(LogicalRight, ...)`, which always fills with zeros.
     arithmetic_right : U32, U64 -> Try(U32, Failure)
