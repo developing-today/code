@@ -13,6 +13,11 @@ Kinematics := {}.{
     dot : Vec2, Vec2 -> Try(Fixed, [Overflow])
     dot = |left, right| Fixed.sum_products(left.x, right.x, left.y, right.y)
 
+    ## Signed 2D cross product, left.x*right.y - left.y*right.x.
+    ## Positive means a counterclockwise turn in a y-up coordinate system.
+    cross : Vec2, Vec2 -> Try(Fixed, [Overflow])
+    cross = |left, right| Fixed.difference_products(left.x, right.y, left.y, right.x)
+
     ## Semi-implicit Euler: update velocity, then advance position with
     ## that velocity. All math uses checked Q16.16 and truncates toward
     ## zero. Negative duration is refused. An overflow in either axis
