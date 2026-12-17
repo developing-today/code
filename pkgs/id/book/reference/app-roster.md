@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `374cba975b9a0d87ebd43f4ea52468ec9906152c684d1956120d411e20c31ef8` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `5301cf30a2df840cfaa258ff26c3a2bca08e576060db35df1f47f813cc62300a` (sorted paths and manifest contents).
 
-Tracked app manifests: **222**.
+Tracked app manifests: **235**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -24,6 +24,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `bricks` | `program/` | roc-world, roc-web-wasm |
 | `bridge` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `bridge-builder` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `btu-sizing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `burrow` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `burrow-bell` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `cairn` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -49,6 +50,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `comet-rally` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `compass-flip` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `compound-growth` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `concrete-gravel-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `connect-four` | `program/` | roc-world, roc-web-wasm |
 | `contacts` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `coral-casino` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -62,6 +64,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `decks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `default-view` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `delta-works` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `dipole-antenna` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `dockyard-dash` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `docs-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `domino-docks` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -74,6 +77,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `epidemic-grid` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `epoch-time-convert` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `euchre-table` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `falling-sand-lab` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `farkle` | `program/` | roc-world, roc-web-wasm |
 | `faultline` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `fifteen-puzzle` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -95,6 +99,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `go` | `program/` | roc-world, roc-web-wasm |
 | `gopher-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `graph-explorer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `gravity-slalom` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `hanabi` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `harbor-auction` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `harbor-hex` | `program/` | roc-world |
@@ -127,18 +132,21 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `maze-race` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `media-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `meeting-planner` | `planner.py` | none declared |
+| `metronome-tap-tempo` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `mexican-train` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `mind-map` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `minesweeper` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `mini-crossword` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `moon-wheel` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `morris-mill` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `mortgage-refinance` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `night-ferryman` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `nonogram-picross` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `notebook` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `notion` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `obsidian` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `oh-hell` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `ohms-led-divider` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `orbit` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `orbit-arcade` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `orbit-sweep` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -157,6 +165,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `pentomino-tiling` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `phpbb` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pig-picnic` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `pinball-table` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pinochle` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pinwheel-pier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pipe-puzzle` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -188,6 +197,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `sheets` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shift-hours` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shikaku` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `shogi` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `shutter-nine` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `skat` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sketch` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -214,15 +224,18 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `tide-merge` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `timers` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `tower-defense-grid` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `traffic-flow-sim` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `traffic-jam` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `trio-drop` | `program/` | roc-world, roc-web-wasm |
 | `trip-cost` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `tunnel-digger` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `twin-banco` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `twitter` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `unit-price` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `ups-runtime` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `uuid-ulid-inspect` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `vault-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `vector-tank` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `velvet-twenty-one` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `volt-vault` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `wallpaper-rolls` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

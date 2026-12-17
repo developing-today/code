@@ -49,6 +49,11 @@ preserving build metadata and repeated inputs. A version matching multiple
 branches appears once per input. A malformed range or candidate produces an
 error rather than a partial list.
 
+Use `VersionRange.lowest_any` to test the oldest compatible candidate in an
+existing list. Like `highest_any`, it retains the first input at equal
+precedence and rejects invalid input even after finding a match. It does not
+synthesize versions that are absent from the list.
+
 ```sh
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```

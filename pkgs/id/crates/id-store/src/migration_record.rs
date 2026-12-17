@@ -271,7 +271,9 @@ impl MigrationRecord {
         let mut names = BTreeSet::new();
         for property in &self.properties {
             if !names.insert(property.name.as_str()) {
-                return Err(MigrationRecordError::DuplicateProperty(property.name.clone()));
+                return Err(MigrationRecordError::DuplicateProperty(
+                    property.name.clone(),
+                ));
             }
         }
         for property in &self.properties {

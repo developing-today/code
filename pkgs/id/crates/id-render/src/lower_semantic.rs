@@ -229,7 +229,10 @@ fn document_html_metadata(root: &SemanticDocNode) -> (&str, &'static str) {
             (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
         })
     };
-    let language = attrs.get("lang").map(String::as_str).filter(|value| valid_language(value))
+    let language = attrs
+        .get("lang")
+        .map(String::as_str)
+        .filter(|value| valid_language(value))
         .unwrap_or("en");
     let direction = match attrs.get("dir").map(String::as_str) {
         Some("ltr") => " dir=\"ltr\"",
@@ -1519,7 +1522,10 @@ mod tests {
         assert!(full.contains("<html lang=\"ar-EG\" dir=\"rtl\">"));
         let fragment = lower_semantic_html(
             &doc,
-            &HtmlLowerOptions { full_document: false, ..HtmlLowerOptions::default() },
+            &HtmlLowerOptions {
+                full_document: false,
+                ..HtmlLowerOptions::default()
+            },
         );
         assert!(!fragment.contains("<html"));
 

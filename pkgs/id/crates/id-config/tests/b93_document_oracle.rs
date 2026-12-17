@@ -26,8 +26,14 @@ fn minimal_valid_json() -> String {
 fn field_class_separates_mechanism_from_behavior_and_rejects_unknown() {
     assert_eq!(FIXED_GATE_IDS.len(), 5);
     assert_eq!(field_class("schema_version"), Some(FieldClass::Mechanism));
-    assert_eq!(field_class("ceilings.max_hops"), Some(FieldClass::Mechanism));
-    assert_eq!(field_class("gates.authorization"), Some(FieldClass::Mechanism));
+    assert_eq!(
+        field_class("ceilings.max_hops"),
+        Some(FieldClass::Mechanism)
+    );
+    assert_eq!(
+        field_class("gates.authorization"),
+        Some(FieldClass::Mechanism)
+    );
     assert_eq!(field_class("mode"), Some(FieldClass::Behavior));
     assert_eq!(field_class("peers"), Some(FieldClass::Behavior));
     assert_eq!(field_class("not_a_real_field"), None);
@@ -58,7 +64,10 @@ fn disabled_fixed_gate_and_unknown_field_are_rejected_fail_closed() {
 }}"#
     );
     let doc = ConfigDocument::parse(&disabled_gate).unwrap();
-    assert!(matches!(doc.resolve(), Err(ConfigError::FixedGateDisabled(_))));
+    assert!(matches!(
+        doc.resolve(),
+        Err(ConfigError::FixedGateDisabled(_))
+    ));
 
     let unknown_field = format!(
         r#"{{
@@ -71,5 +80,8 @@ fn disabled_fixed_gate_and_unknown_field_are_rejected_fail_closed() {
   "mystery_key": true
 }}"#
     );
-    assert!(matches!(ConfigDocument::parse(&unknown_field), Err(ConfigError::Parse(_))));
+    assert!(matches!(
+        ConfigDocument::parse(&unknown_field),
+        Err(ConfigError::Parse(_))
+    ));
 }

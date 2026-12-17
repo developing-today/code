@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_config::explain::{SOURCE_DEFAULT, SOURCE_DOCUMENT};
 use id_config::explain;
+use id_config::explain::{SOURCE_DEFAULT, SOURCE_DOCUMENT};
 
 #[test]
 fn explain_reports_peer_remote_storage_tier_and_namespace_sources() {
@@ -44,8 +44,18 @@ fn explain_reports_peer_remote_storage_tier_and_namespace_sources() {
 
     let exp = explain(input).unwrap();
 
-    assert_eq!(exp.entry("peers[\"p1\"].overrides.query.out.adapter").unwrap().value, "iroh");
-    assert_eq!(exp.entry("peers[\"p1\"].overrides.query.out.timeout_ms").unwrap().value, "700");
+    assert_eq!(
+        exp.entry("peers[\"p1\"].overrides.query.out.adapter")
+            .unwrap()
+            .value,
+        "iroh"
+    );
+    assert_eq!(
+        exp.entry("peers[\"p1\"].overrides.query.out.timeout_ms")
+            .unwrap()
+            .value,
+        "700"
+    );
 
     // p1 remote inherits timeout and scope from peers["p1"].
     let r1_t = exp.entry("fanout.remotes[\"p1\"].timeout_ms").unwrap();
@@ -59,12 +69,32 @@ fn explain_reports_peer_remote_storage_tier_and_namespace_sources() {
     let r2_t = exp.entry("fanout.remotes[\"p2\"].timeout_ms").unwrap();
     assert_eq!(r2_t.value, "1500");
     assert_eq!(r2_t.source, "clamped:fanout.deadline_ms");
-    assert_eq!(exp.entry("fanout.remotes[\"p2\"].scope").unwrap().source, SOURCE_DOCUMENT);
+    assert_eq!(
+        exp.entry("fanout.remotes[\"p2\"].scope").unwrap().source,
+        SOURCE_DOCUMENT
+    );
 
     // Explicit null keys report SOURCE_DEFAULT.
-    assert_eq!(exp.entry("storage.local_store.durability").unwrap().source, SOURCE_DEFAULT);
-    assert_eq!(exp.entry("storage.local_store.sync_participation").unwrap().source, SOURCE_DOCUMENT);
-    assert_eq!(exp.entry("tiers.warm.placement").unwrap().source, SOURCE_DEFAULT);
-    assert_eq!(exp.entry("tiers.warm.retention").unwrap().source, SOURCE_DOCUMENT);
-    assert_eq!(exp.entry("namespaces.registry").unwrap().source, SOURCE_DOCUMENT);
+    assert_eq!(
+        exp.entry("storage.local_store.durability").unwrap().source,
+        SOURCE_DEFAULT
+    );
+    assert_eq!(
+        exp.entry("storage.local_store.sync_participation")
+            .unwrap()
+            .source,
+        SOURCE_DOCUMENT
+    );
+    assert_eq!(
+        exp.entry("tiers.warm.placement").unwrap().source,
+        SOURCE_DEFAULT
+    );
+    assert_eq!(
+        exp.entry("tiers.warm.retention").unwrap().source,
+        SOURCE_DOCUMENT
+    );
+    assert_eq!(
+        exp.entry("namespaces.registry").unwrap().source,
+        SOURCE_DOCUMENT
+    );
 }

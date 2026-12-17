@@ -15,6 +15,8 @@ import {
   pagesCacheName,
   parseShellManifest,
   precacheUrls,
+  createRefreshPromptGate,
+  detectShellVersionSkew,
   registerShellServiceWorker,
   type ShellManifest,
   shellCacheName,
@@ -362,9 +364,7 @@ describe("createShellWorker", () => {
       return html("<p>from network</p>");
     });
     const pages = await caches.open(pagesCacheName(MANIFEST));
-    const put = vi.spyOn(pages, "put").mockRejectedValueOnce(
-      new DOMException("storage full", "QuotaExceededError"),
-    );
+    const put = vi.spyOn(pages, "put").mockRejectedValueOnce(new DOMException("storage full", "QuotaExceededError"));
 
     const live = await worker.respond(navigate("/files"));
     expect(put).toHaveBeenCalledOnce();
@@ -479,5 +479,67 @@ describe("registerShellServiceWorker", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await registerShellServiceWorker({ register }, true)).toBe(false);
     warn.mockRestore();
+  });
+});
+
+describe("detectShellVersionSkew (#26254)", () => {
+  const NEWER: ShellManifest = { "main.js": "main.e5f6a7b8.js", "styles.css": "styles.0123abcd.css" };
+
+  it("reports no skew when the active and server builds agree", () => {
+    expect(detectShellVersionSkew(MANIFEST, MANIFEST)).toBeNull();
+    expect(detectShellVersionSkew(MANIFEST, { ...MANIFEST })).toBeNull();
+  });
+
+  it("reports a skew when the server advertises a different main bundle", () => {
+    expect(detectShellVersionSkew(MANIFEST, NEWER)).toEqual({
+      activeBuild: "v1-ab12cd34-0123abcd",
+      serverBuild: "v1-e5f6a7b8-0123abcd",
+    });
+  });
+
+  it("reports a skew when only the stylesheet hash differs", () => {
+    const cssOnly: ShellManifest = { "main.js": MANIFEST["main.js"], "styles.css": "styles.89abcdef.css" };
+    expect(detectShellVersionSkew(MANIFEST, cssOnly)).toEqual({
+      activeBuild: "v1-ab12cd34-0123abcd",
+      serverBuild: "v1-ab12cd34-89abcdef",
+    });
+  });
+
+  it("reports no skew when either side has no manifest (kill switch)", () => {
+    expect(detectShellVersionSkew(null, MANIFEST)).toBeNull();
+    expect(detectShellVersionSkew(MANIFEST, null)).toBeNull();
+    expect(detectShellVersionSkew(null, null)).toBeNull();
+  });
+});
+
+describe("createRefreshPromptGate (#26254)", () => {
+  const NEWER: ShellManifest = { "main.js": "main.e5f6a7b8.js", "styles.css": "styles.0123abcd.css" };
+  const NEWEST: ShellManifest = { "main.js": "main.00112233.js", "styles.css": "styles.0123abcd.css" };
+
+  it("prompts exactly once per distinct skew, and the refresh is draft-safe", () => {
+    const gate = createRefreshPromptGate();
+    const first = gate.consider(MANIFEST, NEWER);
+    expect(first).not.toBeNull();
+    expect(first?.skew).toEqual({ activeBuild: "v1-ab12cd34-0123abcd", serverBuild: "v1-e5f6a7b8-0123abcd" });
+    // Drafts live in IndexedDB, which cache activation never touches.
+    expect(first?.draftsPreserved).toBe(true);
+    expect(gate.consider(MANIFEST, NEWER)).toBeNull();
+    expect(gate.consider(MANIFEST, NEWER)).toBeNull();
+  });
+
+  it("does not prompt when there is no skew", () => {
+    const gate = createRefreshPromptGate();
+    expect(gate.consider(MANIFEST, MANIFEST)).toBeNull();
+    expect(gate.consider(null, NEWER)).toBeNull();
+    expect(gate.consider(MANIFEST, null)).toBeNull();
+  });
+
+  it("prompts again for a newer server build, and again after reset", () => {
+    const gate = createRefreshPromptGate();
+    expect(gate.consider(MANIFEST, NEWER)).not.toBeNull();
+    expect(gate.consider(MANIFEST, NEWEST)).not.toBeNull();
+    expect(gate.consider(MANIFEST, NEWEST)).toBeNull();
+    gate.reset();
+    expect(gate.consider(MANIFEST, NEWEST)).not.toBeNull();
   });
 });

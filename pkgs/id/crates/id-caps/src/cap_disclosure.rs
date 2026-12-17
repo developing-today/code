@@ -238,7 +238,8 @@ mod tests {
             (&all, BTreeSet::new()),
             (&empty, requested.clone()),
         ] {
-            let disclosure = CapabilityDisclosure::from_scan(requested.clone(), Some(derived)).unwrap();
+            let disclosure =
+                CapabilityDisclosure::from_scan(requested.clone(), Some(derived)).unwrap();
             assert_eq!(disclosure.requested_not_observed(), Some(remaining));
             assert_eq!(
                 serde_json::to_value(disclosure).unwrap()["requested"]["caps"],
@@ -249,17 +250,28 @@ mod tests {
 
     #[test]
     fn release_audit_preserves_unknown_and_records_exact_scan_provenance() {
-        let target = ReleaseAuditTarget { release: [1; 32], program: [2; 32] };
-        let missing = ReleaseCapabilityDisclosure::from_bound_scan(target, BTreeSet::new(), None).unwrap();
+        let target = ReleaseAuditTarget {
+            release: [1; 32],
+            program: [2; 32],
+        };
+        let missing =
+            ReleaseCapabilityDisclosure::from_bound_scan(target, BTreeSet::new(), None).unwrap();
         let value = serde_json::to_value(missing).unwrap();
         assert_eq!(value["format"], "id.release-capability-audit.v1");
         assert_eq!(value["release_blake3"], "01".repeat(32));
         assert_eq!(value["program_blake3"], "02".repeat(32));
         assert!(value["analyzer_blake3"].is_null());
-        assert_eq!(value["disclosure"]["discovered_used"], serde_json::json!({"state":"unknown"}));
+        assert_eq!(
+            value["disclosure"]["discovered_used"],
+            serde_json::json!({"state":"unknown"})
+        );
 
         let derived = scan(set(&["time.now"]), true, false);
-        let bound = BoundCapabilityScan { target, analyzer: [3; 32], used: &derived };
+        let bound = BoundCapabilityScan {
+            target,
+            analyzer: [3; 32],
+            used: &derived,
+        };
         let report =
             ReleaseCapabilityDisclosure::from_bound_scan(target, set(&["time.now"]), Some(bound))
                 .unwrap();
@@ -273,15 +285,32 @@ mod tests {
 
     #[test]
     fn release_audit_rejects_a_different_release_or_program() {
-        let target = ReleaseAuditTarget { release: [1; 32], program: [2; 32] };
+        let target = ReleaseAuditTarget {
+            release: [1; 32],
+            program: [2; 32],
+        };
         let derived = scan(set(&["time.now"]), true, false);
         for mismatched in [
-            ReleaseAuditTarget { release: [9; 32], ..target },
-            ReleaseAuditTarget { program: [9; 32], ..target },
+            ReleaseAuditTarget {
+                release: [9; 32],
+                ..target
+            },
+            ReleaseAuditTarget {
+                program: [9; 32],
+                ..target
+            },
         ] {
-            let bound = BoundCapabilityScan { target: mismatched, analyzer: [3; 32], used: &derived };
+            let bound = BoundCapabilityScan {
+                target: mismatched,
+                analyzer: [3; 32],
+                used: &derived,
+            };
             assert_eq!(
-                ReleaseCapabilityDisclosure::from_bound_scan(target, set(&["time.now"]), Some(bound)),
+                ReleaseCapabilityDisclosure::from_bound_scan(
+                    target,
+                    set(&["time.now"]),
+                    Some(bound)
+                ),
                 Err(ReleaseDisclosureError::TargetMismatch),
             );
         }

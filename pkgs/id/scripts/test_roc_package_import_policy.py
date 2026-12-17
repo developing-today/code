@@ -87,6 +87,30 @@ class PackageImportPolicy(unittest.TestCase):
                     "violations": findings,
                 })
 
+    def test_explicit_required_packages_fail_even_if_inventory_has_no_violations(self):
+        rows = [("id-layout", "zero-dependency", []), ("id-a", "unclassified", [])]
+        for required, expected in [
+            (["id-layout"], []),
+            (["id-layout", "id-a", "id-a", "id-missing"], [
+                "id-a: expected zero-dependency classification, found unclassified",
+                "id-missing: required zero-dependency package is missing",
+            ]),
+        ]:
+            args = [flag for name in required for flag in ("--require-zero-dependency", name)]
+            out, err = StringIO(), StringIO()
+            with (
+                self.subTest(required=required),
+                patch("sys.argv", ["roc_package_import_policy.py", "--json", *args]),
+                patch("roc_package_import_policy.inspect_packages", return_value=(rows, [])),
+                redirect_stdout(out),
+                redirect_stderr(err),
+            ):
+                self.assertEqual(main(), int(bool(expected)))
+                payload = json.loads(out.getvalue())
+                self.assertEqual(payload["package_count"], 2)
+                self.assertEqual(payload["violations"], expected)
+                self.assertEqual(err.getvalue(), "")
+
 
 if __name__ == "__main__":
     unittest.main()

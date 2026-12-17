@@ -334,3 +334,75 @@ export async function registerShellServiceWorker(
     return false;
   }
 }
+
+/**
+ * Version skew between the running worker's shell build and the build
+ * the server currently advertises (#26254). Both builds are identified
+ * by the manifest build tag (the hashed asset names), so any difference
+ * in either hashed asset is a skew: the page is running a mixed-version
+ * shell risk — old worker, new page assets or vice versa.
+ */
+export interface ShellVersionSkew {
+  /** Build tag of the shell the active worker was installed with. */
+  activeBuild: string;
+  /** Build tag of the shell the server advertises now. */
+  serverBuild: string;
+}
+
+/**
+ * Compare the active worker's manifest with the server-advertised one.
+ * Returns the skew, or null when there is nothing to act on: the builds
+ * agree, or either side has no valid manifest (the kill switch — a
+ * worker with no manifest passes everything through, and a server
+ * advertising none has no newer build to refresh to).
+ */
+export function detectShellVersionSkew(
+  activeManifest: ShellManifest | null,
+  serverManifest: ShellManifest | null,
+): ShellVersionSkew | null {
+  if (!activeManifest || !serverManifest) return null;
+  const activeBuild = buildTag(activeManifest);
+  const serverBuild = buildTag(serverManifest);
+  if (activeBuild === serverBuild) return null;
+  return { activeBuild, serverBuild };
+}
+
+/** A decision to surface the safe-refresh prompt for one skew. */
+export interface RefreshPrompt {
+  skew: ShellVersionSkew;
+  /**
+   * Always true: drafts live in IndexedDB (the draft store's `drafts`
+   * namespace), and worker activation only deletes CacheStorage caches
+   * this worker owns — it never touches IndexedDB. A refresh prompted
+   * by this gate therefore cannot lose a draft.
+   */
+  draftsPreserved: true;
+}
+
+/**
+ * Gate that turns skew sightings into refresh prompts: exactly one
+ * prompt per distinct skew (active build -> server build pair). A page
+ * that keeps polling the server version must not re-prompt for the
+ * skew the user already saw; a *newer* server build is a new skew and
+ * prompts again. `reset()` forgets every prompted skew (e.g. after the
+ * refresh lands and a fresh worker takes over).
+ */
+export function createRefreshPromptGate(): {
+  consider: (activeManifest: ShellManifest | null, serverManifest: ShellManifest | null) => RefreshPrompt | null;
+  reset: () => void;
+} {
+  const prompted = new Set<string>();
+  return {
+    consider(activeManifest, serverManifest) {
+      const skew = detectShellVersionSkew(activeManifest, serverManifest);
+      if (!skew) return null;
+      const key = `${skew.activeBuild}->${skew.serverBuild}`;
+      if (prompted.has(key)) return null;
+      prompted.add(key);
+      return { skew, draftsPreserved: true };
+    },
+    reset() {
+      prompted.clear();
+    },
+  };
+}

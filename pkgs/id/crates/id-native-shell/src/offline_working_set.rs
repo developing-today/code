@@ -127,7 +127,10 @@ pub fn observations_from_selected_response(
 fn valid_selected_request(request: &Request) -> bool {
     !request.ids.is_empty()
         && request.ids.len() <= 64
-        && request.ids.iter().all(|id| !id.is_empty() && id.len() <= 256)
+        && request
+            .ids
+            .iter()
+            .all(|id| !id.is_empty() && id.len() <= 256)
         && request
             .ids
             .iter()
@@ -151,8 +154,7 @@ pub fn plan_offline_presence(request: &Request, saved_ids: &[String]) -> Result<
     if !valid_selected_request(request) {
         return Err("invalid portable working set selection".to_string());
     }
-    let requested: std::collections::BTreeSet<_> =
-        request.ids.iter().map(String::as_str).collect();
+    let requested: std::collections::BTreeSet<_> = request.ids.iter().map(String::as_str).collect();
     if saved_ids.len() > request.ids.len()
         || saved_ids.iter().any(|id| !requested.contains(id.as_str()))
     {
@@ -319,8 +321,7 @@ mod offline_presence_tests {
     fn offline_presence_requires_bounded_request_and_scoped_unique_readback() {
         assert!(plan_offline_presence(&selected(), &["other".to_string()]).is_err());
         assert!(
-            plan_offline_presence(&selected(), &["note".to_string(), "note".to_string()])
-                .is_err()
+            plan_offline_presence(&selected(), &["note".to_string(), "note".to_string()]).is_err()
         );
         let mut unsupported = selected();
         unsupported.max_objects = 65;

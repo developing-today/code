@@ -7,7 +7,11 @@ use id_directory::directory::{Actor, Directory, Level, Member};
 use proptest::prelude::*;
 
 fn synthetic_account(directory: &mut Directory, seed: u8, name: &str) -> String {
-    let id = hex_encode(&SigningKey::from_bytes(&[seed; 32]).verifying_key().to_bytes());
+    let id = hex_encode(
+        &SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .to_bytes(),
+    );
     directory.sign_up_keyed(&id, name).unwrap();
     id
 }

@@ -88,9 +88,19 @@ def inspect_packages(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--json", action="store_true", help="emit a single structured report")
+    parser.add_argument("--require-zero-dependency", action="append", default=[],
+                        metavar="PACKAGE", help="require a clean documented package; repeat as needed")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1] / "packages"
     rows, violations = inspect_packages(root)
+    by_name = {name: label for name, label, _ in rows}
+    for name in dict.fromkeys(args.require_zero_dependency):
+        if name not in by_name:
+            violations.append(f"{name}: required zero-dependency package is missing")
+            continue
+        label = by_name[name]
+        if label != "zero-dependency":
+            violations.append(f"{name}: expected zero-dependency classification, found {label}")
     if args.json:
         report = {
             "format": "id.roc-package-import-policy.v1",

@@ -3424,6 +3424,19 @@
       "related_issues": [12788]
     },
     {
+      "id": "scripts.proxy-mux-acceptance",
+      "paths": ["scripts/tests/test_proxy_mux_acceptance.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_proxy_mux_acceptance.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "proxy-mux acceptance harness contract tests (#24248)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24248]
+    },
+    {
       "id": "scripts.research-workflow",
       "paths": [
         "scripts/tests/test_research_workflow.py",

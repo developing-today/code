@@ -105,3 +105,33 @@ expect {
         and failure_code(Yearly.preview({ ..rule, excluded: [ { year: 2100, month: 2, day: 29 } ] }, anchor, after, 1)) == 1
         and failure_code(Yearly.preview({ ..rule, excluded: List.repeat(anchor, 367) }, anchor, after, 1)) == 6
 }
+
+## Scan civil years one by one instead of jumping by the interval.
+## Only actual leap dates enter COUNT, including those outside the visible
+## window or explicitly excluded later. In particular, 2100 is not a leap year.
+leap_only_visible : U64, U64, U64 -> List(U64)
+leap_only_visible = |interval, count, first_year| {
+    years = List.map_with_index(List.repeat(0.U8, 37), |_, index| 2096 + index)
+    actual_leaps = List.keep_if(years, |year|
+        (year - 2096) % interval == 0 and year % 4 == 0 and
+            (year % 100 != 0 or year % 400 == 0))
+    counted = List.sublist(actual_leaps, { start: 0, len: count })
+    visible = List.keep_if(counted, |year| year >= first_year and year != 2108)
+    List.map(visible, |year| year * 10000 + 229)
+}
+
+expect List.all([1.U64, 2, 3, 4], |interval| {
+    List.all([1.U64, 3, 7], |count| {
+        List.all([2099.U64, 2108], |first_year| {
+            rule : Yearly.Rule
+            rule = { start: anchor, interval, feb29: Anniversary.Feb29Policy.LeapDayOnly,
+                ending: Yearly.Ending.Count(count), excluded: [{ year: 2108, month: 2, day: 29 }] }
+            from = { year: first_year, month: 1, day: 1 }
+            through = { year: 2132, month: 12, day: 31 }
+            wanted = leap_only_visible(interval, count, first_year)
+            limited = List.sublist(wanted, { start: 0, len: 1 })
+            matches(Yearly.preview(rule, from, through, 10), wanted, Bool.False) and
+                matches(Yearly.preview(rule, from, through, 1), limited, List.len(wanted) > 1)
+        })
+    })
+})

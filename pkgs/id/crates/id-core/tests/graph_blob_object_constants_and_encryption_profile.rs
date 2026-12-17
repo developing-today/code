@@ -38,7 +38,10 @@ fn logical_blob_id_roundtrips_bytes_and_term() {
     let raw = [0x42u8; 32];
     let id = LogicalBlobId::new(raw);
     assert_eq!(id.as_bytes(), &raw);
-    assert_eq!(id.to_term(), Term::typed(LOGICAL_BLOB_TERM_TAG, raw.to_vec()));
+    assert_eq!(
+        id.to_term(),
+        Term::typed(LOGICAL_BLOB_TERM_TAG, raw.to_vec())
+    );
 }
 
 #[test]

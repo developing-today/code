@@ -541,7 +541,8 @@ pub const fn render_editor_offers_json(mode: ContentMode) -> bool {
 /// the `json` API format offered only where a ProseMirror document exists.
 #[must_use]
 fn download_menu_items(hash_escaped: &str, name_escaped: &str, include_json: bool) -> String {
-    const ITEM: &str = "px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap";
+    const ITEM: &str =
+        "px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap";
     let mut html = String::with_capacity(512);
 
     if !hash_escaped.is_empty() {
@@ -2005,7 +2006,13 @@ mod tests {
 
     #[test]
     fn test_render_editor_download_actions_are_distinct() {
-        let html = render_editor_mode("abc123", "test.md", "<p>hello</p>", "testhash123", ContentMode::Rich);
+        let html = render_editor_mode(
+            "abc123",
+            "test.md",
+            "<p>hello</p>",
+            "testhash123",
+            ContentMode::Rich,
+        );
         assert!(
             html.contains("data-dl-action=\"saved\""),
             "saved action should be distinct"
@@ -2030,8 +2037,13 @@ mod tests {
 
     #[test]
     fn test_render_editor_hides_json_action_for_plain_text() {
-        let html =
-            render_editor_mode("abc123", "notes.txt", "<p>hello</p>", "testhash123", ContentMode::Plain);
+        let html = render_editor_mode(
+            "abc123",
+            "notes.txt",
+            "<p>hello</p>",
+            "testhash123",
+            ContentMode::Plain,
+        );
         assert!(
             !html.contains("data-dl-format=\"json\""),
             "plain-text documents must not offer the ProseMirror JSON action"

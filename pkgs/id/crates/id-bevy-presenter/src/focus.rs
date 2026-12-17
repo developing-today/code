@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use bevy::input::ButtonInput;
 use bevy::prelude::{
-    App, Color, Commands, Component, Gamepad, GamepadButton, KeyCode, Local, Message, MessageWriter,
-    Plugin, Query, Res, ResMut, Resource, Sprite, Startup, Text2d, TextColor, TextFont, Transform,
-    Update, Vec2, Window,
+    App, Color, Commands, Component, Gamepad, GamepadButton, KeyCode, Local, Message,
+    MessageWriter, Plugin, Query, Res, ResMut, Resource, Sprite, Startup, Text2d, TextColor,
+    TextFont, Transform, Update, Vec2, Window,
 };
 
 /// One control in the public projection's focus grid.
