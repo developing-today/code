@@ -152,7 +152,10 @@ def record_status(record, selected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    write = sub.add_parser("record")
+    write = sub.add_parser(
+        "record", epilog="For a full capture, first prepare the ignored sprite gallery "
+        "using packages/id-sprites/ensure-gallery.sh in the pinned build environment.",
+    )
     selection = write.add_mutually_exclusive_group(required=True)
     selection.add_argument("--package", action="append",
                            help="Run a named package's dedicated fixture; repeat to verify more packages")
