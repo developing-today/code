@@ -102,6 +102,8 @@ echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
 echo "=== Subnet, CIDR & IPv6 Calculator (#26032) ==="
 roc test apps/subnet-cidr/core/main.roc
+echo "=== LoRa Link-Budget Calculator (#26020) ==="
+roc test apps/lora-link-budget/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
