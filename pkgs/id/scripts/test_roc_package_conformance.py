@@ -173,6 +173,35 @@ class Conformance(unittest.TestCase):
                 self.assertEqual(main(), status)
                 capture.assert_not_called()
 
+    def test_render_cli_requires_named_passes_before_printing_any_table(self):
+        data, _ = self.record({"id-alpha"})
+        for required, expected, error in [
+            ([], 0, ""),
+            (["id-alpha"], 0, ""),
+            (["id-alpha", "id-gamma"], 2, "recorded not-run"),
+            (["id-beta"], 2, "recorded no-dedicated-fixture"),
+            (["id-unlisted"], 2, "unknown required package"),
+        ]:
+            flags = [flag for name in required for flag in ("--require-passed", name)]
+            with (
+                self.subTest(required=required),
+                patch.object(sys, "argv", ["recorder", "render", "evidence.json", *flags]),
+                patch.object(Path, "read_text", return_value=json.dumps(data)),
+                patch("roc_package_conformance.identity", return_value=SOURCE),
+                patch("roc_package_conformance.base_rows", return_value=iter(ROWS)),
+                patch("roc_package_conformance.generate") as capture,
+                redirect_stdout(StringIO()) as output,
+                redirect_stderr(StringIO()) as errors,
+            ):
+                self.assertEqual(main(), expected)
+                capture.assert_not_called()
+                if expected:
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertIn(error, errors.getvalue())
+                else:
+                    self.assertIn("suite-passed (4)", output.getvalue())
+                    self.assertEqual(errors.getvalue(), "")
+
     def test_check_and_render_refuse_ambiguous_evidence_before_verifying(self):
         invalid = [
             ('{"schema": 1, "schema": 1}', "duplicate conformance record field: schema"),

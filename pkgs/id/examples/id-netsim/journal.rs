@@ -25,6 +25,7 @@ pub struct VirtualJournal {
     durable: Vec<Vec<u8>>,
     staged: Option<Staged>,
     offline: bool,
+    torn_prefix_bytes: usize,
 }
 
 impl VirtualJournal {
@@ -113,8 +114,34 @@ impl VirtualJournal {
         self.offline = true;
     }
 
+    /// Model a crash after only a proper prefix of a staged single record
+    /// reached backing storage. No durable record or append index is produced.
+    /// The prefix length is synthetic evidence; this does not model a disk.
+    pub fn crash_during_single_append(&mut self, written: usize) -> Result<(), JournalError> {
+        if self.offline {
+            return Err(JournalError::Offline);
+        }
+        let record = match self.staged.as_ref() {
+            None => return Err(JournalError::NothingStaged),
+            Some(Staged::Batch(_)) => return Err(JournalError::WrongCommitKind),
+            Some(Staged::Single(record)) => record,
+        };
+        if written == 0 || written >= record.len() {
+            return Err(JournalError::InvalidLength);
+        }
+        self.torn_prefix_bytes = written;
+        self.crash();
+        Ok(())
+    }
+
     pub fn reopen(&mut self) {
+        let _ = self.reopen_with_repair();
+    }
+
+    /// Reopen at the durable prefix and report discarded partial bytes once.
+    pub fn reopen_with_repair(&mut self) -> usize {
         self.offline = false;
+        std::mem::take(&mut self.torn_prefix_bytes)
     }
 
     pub fn committed(&self) -> Result<&[Vec<u8>], JournalError> {
@@ -157,6 +184,55 @@ mod tests {
             &[b"first".to_vec(), b"replacement".to_vec()]
         );
         assert_eq!(other.committed().unwrap(), &[b"other peer".to_vec()]);
+    }
+
+    #[test]
+    fn reopening_discards_the_partial_tail_without_advancing_the_record_index() {
+        let mut journal = VirtualJournal::default();
+        journal.stage(b"durable").unwrap();
+        assert_eq!(journal.commit(), Ok(0));
+        journal.stage(b"pending").unwrap();
+        assert_eq!(journal.crash_during_single_append(3), Ok(()));
+        assert_eq!(journal.committed(), Err(JournalError::Offline));
+        assert_eq!(journal.commit(), Err(JournalError::Offline));
+        journal.crash();
+        assert_eq!(journal.reopen_with_repair(), 3);
+        assert_eq!(journal.reopen_with_repair(), 0);
+        assert_eq!(journal.committed().unwrap(), &[b"durable".to_vec()]);
+        assert_eq!(journal.commit(), Err(JournalError::NothingStaged));
+        journal.stage(b"retry").unwrap();
+        assert_eq!(journal.commit(), Ok(1));
+        assert_eq!(
+            journal.committed().unwrap(),
+            &[b"durable".to_vec(), b"retry".to_vec()]
+        );
+    }
+
+    #[test]
+    fn invalid_torn_prefix_or_batch_leaves_the_stage_intact() {
+        let mut journal = VirtualJournal::default();
+        assert_eq!(
+            journal.crash_during_single_append(1),
+            Err(JournalError::NothingStaged)
+        );
+        journal.stage(b"pair").unwrap();
+        assert_eq!(
+            journal.crash_during_single_append(0),
+            Err(JournalError::InvalidLength)
+        );
+        assert_eq!(
+            journal.crash_during_single_append(4),
+            Err(JournalError::InvalidLength)
+        );
+        assert_eq!(journal.commit(), Ok(0));
+        journal.stage_batch(&[b"next", b"last"]).unwrap();
+        assert_eq!(
+            journal.crash_during_single_append(1),
+            Err(JournalError::WrongCommitKind)
+        );
+        assert_eq!(journal.commit_batch(), Ok(1..3));
+        journal.crash();
+        assert_eq!(journal.reopen_with_repair(), 0);
     }
 
     #[test]

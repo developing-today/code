@@ -205,7 +205,7 @@ def show(root, args):
         members = matching_members(row, terms)
         if members is None:
             continue
-        matches.append(row)
+        matches.append(dict(row, signatures=members) if args.json and args.matched_signatures else row)
         if not args.json:
             scope = "" if row["bundled"] else " (source only)"
             label = f"import {row['alias']}.{row['module']}" if members else row["path"]
@@ -213,7 +213,7 @@ def show(root, args):
             for member in members:
                 print(f"    {member}")
     if args.json:
-        # Keep complete module metadata for editors, even on a member lookup.
+        # Keep the full module for editors unless they opt into matched signatures.
         print(json.dumps(matches, indent=2))
     if matches:
         return 0

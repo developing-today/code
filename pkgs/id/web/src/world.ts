@@ -41,6 +41,83 @@ import {
   type ZoomSnapshot,
 } from "./world-viewport";
 
+/* ------------------------------------------------------------------ */
+/* Reconnect backoff + telemetry (#26266).                             */
+/*                                                                     */
+/* Keepalive: this client sends no application-level keepalive — the   */
+/* browser WebSocket API exposes no ping frame, and no empty-string    */
+/* keepalive is sent on this socket. Liveness is the socket's close    */
+/* event; recovery is the reconnect below.                             */
+/*                                                                     */
+/* Backoff: the nominal delay for attempt n is                         */
+/* min(BASE * 2^n, MAX) — the schedule this client has always used —   */
+/* jittered into [nominal / 2, nominal] so a fleet of clients dropped  */
+/* by the same server restart does not retry in lockstep. Delays are   */
+/* therefore always inside those documented bounds.                    */
+/* ------------------------------------------------------------------ */
+
+export const WORLD_RECONNECT_BASE_MS = 500;
+export const WORLD_RECONNECT_MAX_MS = 10_000;
+
+export interface WorldReconnectTelemetry {
+  /** Reconnect attempts since the last successful open. */
+  attempts: number;
+  /** Delay scheduled for the most recent attempt, or null before any. */
+  lastDelayMs: number | null;
+  /** Close code of the most recent disconnect, or null before any. */
+  lastCloseCode: number | null;
+  /** Close reason of the most recent disconnect ("" when none given). */
+  lastCloseReason: string;
+  /** Total reconnect attempts over this page's lifetime. */
+  totalAttempts: number;
+}
+
+export function createWorldReconnectTelemetry(): WorldReconnectTelemetry {
+  return { attempts: 0, lastDelayMs: null, lastCloseCode: null, lastCloseReason: "", totalAttempts: 0 };
+}
+
+/** Nominal (unjittered) backoff for a 0-based attempt, capped. */
+export function worldReconnectNominalDelayMs(attempt: number): number {
+  const n = Number.isFinite(attempt) && attempt > 0 ? Math.floor(attempt) : 0;
+  return Math.min(WORLD_RECONNECT_BASE_MS * 2 ** n, WORLD_RECONNECT_MAX_MS);
+}
+
+/**
+ * Jittered delay for a 0-based attempt, always within
+ * [nominal / 2, nominal]. `random` is injectable for tests.
+ */
+export function worldReconnectDelayMs(attempt: number, random: () => number = Math.random): number {
+  const nominal = worldReconnectNominalDelayMs(attempt);
+  const fraction = Math.min(1, Math.max(0, random()));
+  return Math.round(nominal / 2 + fraction * (nominal / 2));
+}
+
+/**
+ * Record one disconnect: bumps the attempt counters, stores the close
+ * code/reason and the delay about to be scheduled, and returns that
+ * delay. The attempt index used for backoff is the count of attempts
+ * already made since the last open, so the first disconnect waits on
+ * the attempt-0 bounds, exactly as the pre-telemetry code did.
+ */
+export function recordWorldReconnect(
+  telemetry: WorldReconnectTelemetry,
+  close: { code: number | null; reason: string },
+  random: () => number = Math.random,
+): number {
+  const delay = worldReconnectDelayMs(telemetry.attempts, random);
+  telemetry.attempts += 1;
+  telemetry.totalAttempts += 1;
+  telemetry.lastDelayMs = delay;
+  telemetry.lastCloseCode = close.code;
+  telemetry.lastCloseReason = close.reason;
+  return delay;
+}
+
+/** A successful open ends the outage: the backoff attempt count resets. */
+export function noteWorldReconnectOpen(telemetry: WorldReconnectTelemetry): void {
+  telemetry.attempts = 0;
+}
+
 type WorldFrame = {
   type:
     | "snapshot"
@@ -408,7 +485,12 @@ function initWorld(): void {
   let documentsPages = 0;
   let documentsPending = false;
   let documentPending = false;
-  let reconnects = 0;
+  const reconnectTelemetry = createWorldReconnectTelemetry();
+  // Diagnostics exposure (#26266): a live snapshot for the console /
+  // support tooling; updated on every disconnect and successful open.
+  (window as unknown as Record<string, unknown>).idWorldReconnectTelemetry = () => ({
+    ...reconnectTelemetry,
+  });
   let intentionalClose = false;
   let hostMode = false;
   // Bumped when a host-view load starts and when the user leaves host
@@ -1581,7 +1663,7 @@ function initWorld(): void {
     setStatus("Connecting…");
     ws.addEventListener("open", () => {
       if (ws !== socket) return;
-      reconnects = 0;
+      noteWorldReconnectOpen(reconnectTelemetry);
       // #10927 slice 2: a restored offline cursor or disconnected socket
       // carries no proof of journal continuity, so request a fresh host
       // snapshot. Resume tokens are only offered on a continuous live page.
@@ -1623,7 +1705,7 @@ function initWorld(): void {
       renderSavedOfflineWorkingSet(selectedWorld());
       setStatus("World connection failed", "error");
     });
-    ws.addEventListener("close", () => {
+    ws.addEventListener("close", (event) => {
       if (ws !== socket) return;
       socket = null;
       sessionJoined = false;
@@ -1641,7 +1723,14 @@ function initWorld(): void {
       // connection must re-snapshot instead of replaying from this cursor.
       requiresFreshSnapshot = true;
       setStatus("Disconnected; retrying…", "error");
-      const wait = Math.min(500 * 2 ** reconnects++, 10_000);
+      const wait = recordWorldReconnect(reconnectTelemetry, {
+        code: typeof event.code === "number" ? event.code : null,
+        reason: typeof event.reason === "string" ? event.reason : "",
+      });
+      console.info(
+        `[world] reconnect attempt ${reconnectTelemetry.attempts} in ${wait}ms ` +
+          `(close code ${reconnectTelemetry.lastCloseCode ?? "unknown"}${reconnectTelemetry.lastCloseReason ? `: ${reconnectTelemetry.lastCloseReason}` : ""})`,
+      );
       window.setTimeout(() => {
         if (!intentionalClose && socket === null && capability.value.trim()) void connect();
       }, wait);

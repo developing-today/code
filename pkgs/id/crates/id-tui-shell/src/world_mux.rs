@@ -2283,6 +2283,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn explorer_resize_draws_the_retained_selection_above_the_workspace() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut catalog = AppCatalog::empty();
+        for index in 0..20 {
+            catalog.register_bytes(
+                format!("app-{index:02}"),
+                format!("App {index}"),
+                COUNTER_WASM,
+                true,
+            );
+        }
+        let mut mux = WorldPaneMux::new(catalog);
+        mux.set_explorer_open(true);
+        assert!(mux.select_catalog_app("app-17"));
+        let mut state = DefaultViewState::new();
+        state.explorer_lines = vec!["Workspace intact".to_owned()];
+        let draw = |cols, rows| {
+            let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+            terminal
+                .draw(|frame| {
+                    let area = frame.area();
+                    draw_explore_mux_region(frame, area, &state, &mux);
+                })
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..rows)
+                .map(|row| {
+                    (0..cols)
+                        .map(|col| buf[(col, row)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let too_short = draw(32, 8);
+        assert!(too_short.iter().any(|row| row.contains("Workspace intact")));
+        assert!(!too_short.iter().any(|row| row.contains("app-17")));
+        let narrow = draw(32, 9);
+        assert!(narrow[2].contains("> [P] app-17"));
+        assert!(!narrow.iter().any(|row| row.contains("app-16")));
+        assert!(narrow[4].contains("Workspace intact"));
+        let wide = draw(52, 10);
+        assert!(wide.iter().any(|row| row.contains("> [P] app-17")));
+        assert!(wide.iter().any(|row| row.contains("Workspace intact")));
+        assert_eq!(mux.explorer_selected(), 17);
+        mux.shutdown_all().await;
+    }
+
+    #[tokio::test]
     async fn opener_known_set_cleans_up_on_close_rollback_and_shutdown() {
         let mut catalog = AppCatalog::empty();
         catalog.register_bytes("counter", "Counter", COUNTER_WASM, true);
