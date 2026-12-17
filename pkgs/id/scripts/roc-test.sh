@@ -37,6 +37,9 @@ echo "=== Calendar: external recurrence model and consumers (#26120) ==="
 roc test packages/id-calendar-recurrence/tests/package.roc
 echo "=== Personal Calendar: external daily/yearly command oracle (#26120) ==="
 roc test scripts/roc-fixtures/calendar-app/package.roc
+echo "=== Battleship: external checkpoint and public commitment transcript (#26103) ==="
+roc test scripts/roc-fixtures/battleship-transcript/package.roc
+
 echo "=== Mind Map: external rooted-tree and edit-order witness (#23194) ==="
 roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
