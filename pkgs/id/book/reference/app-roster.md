@@ -1,13 +1,14 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `64c0eb0e89b99714666d7f474cae622aa5307faa6b0c27439e2288bcac0c9b1e` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `90b5693d7a7f83832bffdf14713395c5b45b6ecb355a1b8a040462a2d2c675a9` (sorted paths and manifest contents).
 
-Tracked app manifests: **266**.
+Tracked app manifests: **267**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
 | App ID | Program source | Declared hosts |
 | --- | --- | --- |
+| `ant-colony-sim` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `artillery-wind` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `asteroids` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `atc-sequencing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
