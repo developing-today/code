@@ -4000,10 +4000,10 @@ area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/crates/id-import-atproto/src/live.rs:23"]
+status = "landed"
+sources = ["pkgs/id/crates/id-import-atproto/src/live.rs:23", "pkgs/id/crates/id-import-atproto/src/live_verify.rs", "pkgs/id/crates/id-import-atproto/src/mst.rs"]
 depends_on = "full CAR ingest path (landed)"
-unblocks = "stronger trust for live-mirrored records"
+unblocks = "stronger trust for live-mirrored records; op-list completeness (prevData inversion, sync 1.1) is not built"
 issues = [22341]
 
 [[idea]]
