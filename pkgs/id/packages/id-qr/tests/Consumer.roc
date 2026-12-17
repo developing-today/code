@@ -105,3 +105,22 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match Qr.encode("HELLO WORLD", Qr.EcLevel.M) {
+    Err(_) => Bool.False
+    Ok(qr) =>
+        qr.size == 21 and Str.contains(Qr.to_svg(qr), "viewBox=\"0 0 29 29\"") and
+        List.len(Str.split_on(Qr.to_ascii(qr), "\n")) == 29 and
+        List.len(Str.split_on(Qr.to_halfblock(qr), "\n")) == 15
+}
+
+expect match Qr.encode("HELLO WORLD", Qr.EcLevel.M) {
+    Err(_) => Bool.False
+    Ok(qr) => {
+        wrong_side = { ..qr, size: qr.size - 1 }
+        wrong_version = { ..qr, version: qr.version + 1 }
+        missing_module = { ..qr, modules: List.drop_last(qr.modules, 1) }
+        List.all([wrong_side, wrong_version, missing_module], |invalid|
+            Qr.to_svg(invalid) == "" and Qr.to_ascii(invalid) == "" and Qr.to_halfblock(invalid) == "")
+    }
+}
