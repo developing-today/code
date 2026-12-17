@@ -84,3 +84,11 @@ expect VersionRange.lowest_any("^1.2.3", ["1.2.3", "bad"]) == Err(InvalidVersion
 expect VersionRange.matching_any(">=1.2.3-rc.2 <1.2.3 || 2.1.x", [
     "1.2.3-rc.10+build.7", "1.2.3-rc.1", "1.2.3", "1.2.4-rc.3", "2.1.9+ci", "2.2.0",
 ]) == Ok(["1.2.3-rc.10+build.7", "2.1.9+ci"])
+
+expect {
+    versions = ["2.0.0", "1.9.0+first", "1.9.0+later", "1.2.3+old", "1.2.3+alternate"]
+    VersionRange.highest("^1.0.0", versions) == Ok(Found("1.9.0+first")) and
+        VersionRange.highest_any("^1.0.0 || ^0.4.0", versions) == Ok(Found("1.9.0+first")) and
+        VersionRange.lowest_any("^1.0.0 || ^0.4.0", versions) == Ok(Found("1.2.3+old")) and
+        VersionRange.highest("^1.0.0", List.append(versions, "invalid")) == Err(InvalidVersion)
+}
