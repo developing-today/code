@@ -221,6 +221,14 @@ impl Plan {
         Ok(())
     }
 
+    /// Consume this plan, observing arrivals at or before the global tick.
+    /// Use a fork when a later replay should retain the original schedule.
+    /// The prefix keeps insertion sequence numbers and arrival-time outcomes.
+    pub fn trace_through(mut self, inclusive_tick: u64) -> Vec<Observation> {
+        self.pending.retain(|event| event.arrival <= inclusive_tick);
+        self.trace()
+    }
+
     /// Stable (arrival tick, insertion sequence) order. Loss does not enqueue a retry.
     pub fn trace(mut self) -> Vec<Observation> {
         self.pending
@@ -246,8 +254,35 @@ mod tests {
     const B_TO_A: Direction = Direction { from: 2, to: 1 };
 
     #[test]
+    fn inclusive_trace_horizon_preserves_ties_and_partition_outcomes() {
+        let mut plan = Plan::new(0, 0, 0).unwrap();
+        plan.send(u64::MAX, A_TO_B, 40).unwrap();
+        plan.send_with_duplicate(5, A_TO_B, 20, 0).unwrap();
+        plan.send(0, B_TO_A, 10).unwrap();
+        plan.send(6, B_TO_A, 30).unwrap();
+        plan.partition(A_TO_B, 5, 6).unwrap();
+
+        let prefix = plan.fork().trace_through(5);
+        let events = prefix
+            .iter()
+            .map(|e| (e.arrival, e.sequence, e.message_id, e.outcome))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            events,
+            vec![
+                (0, 3, 10, Outcome::Delivered),
+                (5, 1, 20, Outcome::Partitioned),
+                (5, 2, 20, Outcome::Partitioned),
+            ]
+        );
+        assert_eq!(plan.fork().trace_through(0), prefix[..1]);
+        let full = plan.fork().trace();
+        assert_eq!(plan.trace_through(u64::MAX), full);
+    }
+
+    #[test]
     fn staged_delivery_is_only_durable_if_a_retry_survives_the_partition() {
-        use crate::journal::{JournalError, VirtualJournal};
+        use super::journal::{JournalError, VirtualJournal};
 
         fn run(plan: Plan) -> Vec<u64> {
             let mut journal = VirtualJournal::default();

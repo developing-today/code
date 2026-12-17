@@ -90,6 +90,47 @@ pub enum FilingBatchUndoError {
     Repeated { index: usize },
 }
 
+/// A read-only local undo proposal row for an exact intake revision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FilingUndoPreviewRow<'a> {
+    pub relative_path: &'a str,
+    pub blake3_digest: [u8; 32],
+    pub current: &'a FilingLabel,
+    /// None means undo will remove the filing label, not the file.
+    pub restored: Option<&'a FilingLabel>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FilingUndoPreviewError {
+    /// More than 64 requested receipts.
+    TooManyRows,
+    InvalidBatch(FilingBatchUndoError),
+}
+
+/// An owned snapshot of a proposed undo row. It holds metadata, not source bytes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FilingUndoReviewRow {
+    pub relative_path: String,
+    pub blake3_digest: [u8; 32],
+    pub current: FilingLabel,
+    /// None means the filing label would be removed, not the file.
+    pub restored: Option<FilingLabel>,
+}
+
+/// A batch that binds the reviewed rows to exactly the selected receipts.
+/// This proposal is not permission to access or publish files.
+pub struct FilingUndoProposal<'a> {
+    receipts: Vec<&'a FilingReceipt>,
+    rows: Vec<FilingUndoReviewRow>,
+}
+
+impl FilingUndoProposal<'_> {
+    #[must_use]
+    pub fn rows(&self) -> &[FilingUndoReviewRow] {
+        &self.rows
+    }
+}
+
 const MAX_FILING_PREVIEW_ROWS: usize = 64;
 
 /// One row of a local filing batch preview, without source bytes.
@@ -309,6 +350,85 @@ impl LocalFilingBook {
     /// Refuses empty batches, repeated entries, and stale or foreign receipts.
     /// Reported indexes are zero-based in the supplied order.
     pub fn undo_batch(&mut self, receipts: &[&FilingReceipt]) -> Result<(), FilingBatchUndoError> {
+        self.check_undo_batch(receipts)?;
+        for receipt in receipts {
+            self.undo_current(receipt);
+        }
+        Ok(())
+    }
+
+    /// Preview only the selected current receipts in their supplied order.
+    /// Labels are local metadata; the host may not use this to authorize access.
+    /// Apply with undo_batch after explicit confirmation; it rechecks freshness.
+    ///
+    /// # Errors
+    /// Refuses excessive, empty, duplicate, stale, or foreign receipts.
+    pub fn preview_undo_batch<'a>(
+        &'a self,
+        receipts: &[&'a FilingReceipt],
+    ) -> Result<Vec<FilingUndoPreviewRow<'a>>, FilingUndoPreviewError> {
+        if receipts.len() > MAX_FILING_PREVIEW_ROWS {
+            return Err(FilingUndoPreviewError::TooManyRows);
+        }
+        self.check_undo_batch(receipts)
+            .map_err(FilingUndoPreviewError::InvalidBatch)?;
+        receipts
+            .iter()
+            .enumerate()
+            .map(|(index, receipt)| {
+                let row =
+                    self.labels
+                        .get(&receipt.key)
+                        .ok_or(FilingUndoPreviewError::InvalidBatch(
+                            FilingBatchUndoError::NotCurrent { index },
+                        ))?;
+                Ok(FilingUndoPreviewRow {
+                    relative_path: &receipt.key.0,
+                    blake3_digest: receipt.key.1,
+                    current: &row.label,
+                    restored: receipt.before.as_ref().map(|before| &before.label),
+                })
+            })
+            .collect()
+    }
+
+    /// Make a reviewable undo proposal that does not borrow the live book.
+    /// Unrelated edits can proceed while the caller reviews this snapshot.
+    ///
+    /// # Errors
+    /// Refuses anything that the bounded undo preview refuses.
+    pub fn prepare_undo_batch<'a>(
+        &self,
+        receipts: &[&'a FilingReceipt],
+    ) -> Result<FilingUndoProposal<'a>, FilingUndoPreviewError> {
+        let rows = self
+            .preview_undo_batch(receipts)?
+            .into_iter()
+            .map(|row| FilingUndoReviewRow {
+                relative_path: row.relative_path.to_owned(),
+                blake3_digest: row.blake3_digest,
+                current: row.current.clone(),
+                restored: row.restored.cloned(),
+            })
+            .collect();
+        Ok(FilingUndoProposal {
+            receipts: receipts.to_vec(),
+            rows,
+        })
+    }
+
+    /// Undo exactly the reviewed batch after the caller confirms it.
+    ///
+    /// # Errors
+    /// Refuses the entire group if any selected receipt is no longer current.
+    pub fn confirm_undo_preview(
+        &mut self,
+        proposal: FilingUndoProposal<'_>,
+    ) -> Result<(), FilingBatchUndoError> {
+        self.undo_batch(&proposal.receipts)
+    }
+
+    fn check_undo_batch(&self, receipts: &[&FilingReceipt]) -> Result<(), FilingBatchUndoError> {
         if receipts.is_empty() {
             return Err(FilingBatchUndoError::Empty);
         }
@@ -320,9 +440,6 @@ impl LocalFilingBook {
             if !keys.insert(&receipt.key) {
                 return Err(FilingBatchUndoError::Repeated { index });
             }
-        }
-        for receipt in receipts {
-            self.undo_current(receipt);
         }
         Ok(())
     }
@@ -421,6 +538,74 @@ mod tests {
         }])
         .unwrap()
         .remove(0)
+    }
+
+    #[test]
+    fn undo_preview_shows_restore_and_unfile_and_never_overwrites_a_later_edit() {
+        let edited = entry("receipts/same.txt", b"edited");
+        let created = entry("receipts/same.txt", b"created");
+        let old = FilingLabel::new("Previous", "manual").unwrap();
+        let new = FilingLabel::new("Current", "inbox").unwrap();
+        let later = FilingLabel::new("Later", "archive").unwrap();
+        let mut book = LocalFilingBook::new([7; 16]);
+        book.confirm(&edited, old.clone()).unwrap();
+        let first = book.confirm(&edited, new.clone()).unwrap();
+        let second = book.confirm(&created, new.clone()).unwrap();
+
+        let rows = book.preview_undo_batch(&[&second, &first]).unwrap();
+        assert_eq!(rows[0].relative_path, "receipts/same.txt");
+        assert_eq!(rows[0].blake3_digest, created.blake3_digest);
+        assert_eq!(rows[0].current, &new);
+        assert_eq!(rows[0].restored, None);
+        assert_eq!(rows[1].blake3_digest, edited.blake3_digest);
+        assert_eq!(rows[1].restored, Some(&old));
+        drop(rows);
+
+        book.confirm(&edited, later.clone()).unwrap();
+        assert_eq!(
+            book.preview_undo_batch(&[&second, &first]),
+            Err(FilingUndoPreviewError::InvalidBatch(
+                FilingBatchUndoError::NotCurrent { index: 1 }
+            ))
+        );
+        assert_eq!(
+            book.undo_batch(&[&second, &first]),
+            Err(FilingBatchUndoError::NotCurrent { index: 1 })
+        );
+        assert_eq!(book.label_for(&created), Some(&new));
+        assert_eq!(book.label_for(&edited), Some(&later));
+    }
+
+    #[test]
+    fn prepared_undo_binds_rows_and_refuses_a_stale_later_receipt_atomically() {
+        let one = entry("same.pdf", b"first revision");
+        let two = entry("same.pdf", b"second revision");
+        let unrelated = entry("other.pdf", b"other revision");
+        let label = FilingLabel::new("Review", "inbox").unwrap();
+        let later = FilingLabel::new("Later edit", "keep").unwrap();
+        let mut book = LocalFilingBook::new([7; 16]);
+        let a = book.confirm(&one, label.clone()).unwrap();
+        let b = book.confirm(&two, label.clone()).unwrap();
+        let reviewed = book.prepare_undo_batch(&[&a, &b]).unwrap();
+        assert_eq!(reviewed.rows()[0].blake3_digest, one.blake3_digest);
+        assert_eq!(reviewed.rows()[1].blake3_digest, two.blake3_digest);
+        assert_eq!(reviewed.rows()[1].restored, None);
+        let newer = book.confirm(&two, later.clone()).unwrap();
+        assert_eq!(reviewed.rows()[1].current, label);
+        assert_eq!(
+            book.confirm_undo_preview(reviewed),
+            Err(FilingBatchUndoError::NotCurrent { index: 1 }),
+        );
+        assert_eq!(book.label_for(&one), Some(&label));
+        assert_eq!(book.label_for(&two), Some(&later));
+
+        let reviewed = book.prepare_undo_batch(&[&newer, &a]).unwrap();
+        assert_eq!(reviewed.rows()[0].restored.as_ref(), Some(&label));
+        book.confirm(&unrelated, later.clone()).unwrap();
+        assert_eq!(book.confirm_undo_preview(reviewed), Ok(()));
+        assert_eq!(book.label_for(&one), None);
+        assert_eq!(book.label_for(&two), Some(&label));
+        assert_eq!(book.label_for(&unrelated), Some(&later));
     }
 
     #[test]

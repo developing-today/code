@@ -52,6 +52,23 @@ Journal := {}.{
     reopen_at_receipts : JournalHandle(entry), List(AppendReceipt) -> Try(JournalHandle(entry), [DifferentJournalAt(U64), StalePredecessorAt(U64)])
     reopen_at_receipts = |handle, receipts| compare_receipts(handle, receipts, 0)
 
+    ## Compare at most the caller's receipt budget. Refuse an oversized
+    ## batch before inspecting any predecessor; no prefix handle escapes.
+    ## This is not host receipt authentication or content validation.
+    reopen_at_receipts_with_limit : JournalHandle(entry), List(AppendReceipt), U64 -> Try(JournalHandle(entry),
+        [TooManyReceipts, DifferentJournalAt(U64), StalePredecessorAt(U64)])
+    reopen_at_receipts_with_limit = |handle, receipts, max_receipts| {
+        if List.len(receipts) > max_receipts {
+            Err(TooManyReceipts)
+        } else {
+            match reopen_at_receipts(handle, receipts) {
+                Ok(last) => Ok(last)
+                Err(DifferentJournalAt(index)) => Err(DifferentJournalAt(index))
+                Err(StalePredecessorAt(index)) => Err(StalePredecessorAt(index))
+            }
+        }
+    }
+
     compare_receipts : JournalHandle(entry), List(AppendReceipt), U64 -> Try(JournalHandle(entry), [DifferentJournalAt(U64), StalePredecessorAt(U64)])
     compare_receipts = |current, receipts, index| match List.get(receipts, index) {
         Err(_) => Ok(current)
