@@ -4,6 +4,7 @@
 Conversion := {}.{
     Unit := [Millimeter, Centimeter, Meter, Kilometer, Inch, Foot, Mile, Milligram, Gram, Kilogram, Ounce, Pound].{}
     SpeedUnit := [MetersPerSecond, KilometersPerHour, MilesPerHour, FeetPerSecond, Knot].{}
+    AreaUnit := [SquareCentimeter, SquareMeter, SquareInch, SquareFoot, InternationalAcre, Hectare].{}
     VolumeUnit := [Milliliter, Liter, UsLiquidGallon, UsCustomaryCup, UsFluidOunce].{}
     TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
     TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
@@ -45,6 +46,17 @@ Conversion := {}.{
             Err(Failure.OutOfRange)
         } else {
             Ok(reduce_ratio(thousandths * speed_factor(source), 1000 * speed_factor(destination)))
+        }
+    }
+
+    ## Exact whole-unit area, from a signed count of source thousandths.
+    ## The acre and foot use international, not US survey, definitions.
+    convert_area : I64, AreaUnit, AreaUnit -> Try(Rational, Failure)
+    convert_area = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * area_factor(source), 1000 * area_factor(destination)))
         }
     }
 
@@ -137,6 +149,18 @@ speed_factor = |unit| match unit {
     Conversion.SpeedUnit.MilesPerHour => 1609344000000
     Conversion.SpeedUnit.FeetPerSecond => 1097280000000
     Conversion.SpeedUnit.Knot => 1852000000000
+}
+
+# Hundredths of a square millimeter, not a squared linear-conversion
+# scale factor. The largest scaled magnitude is 10^18, below I64 maximum.
+area_factor : Conversion.AreaUnit -> I64
+area_factor = |unit| match unit {
+    Conversion.AreaUnit.SquareCentimeter => 10000
+    Conversion.AreaUnit.SquareMeter => 100000000
+    Conversion.AreaUnit.SquareInch => 64516
+    Conversion.AreaUnit.SquareFoot => 144 * 64516
+    Conversion.AreaUnit.InternationalAcre => 43560 * 144 * 64516
+    Conversion.AreaUnit.Hectare => 1000000000000
 }
 
 # Half-picoliters keep every factor integral. The US gallon is exactly
