@@ -2277,8 +2277,8 @@ mod tests {
         assert_eq!(mux.workspace_rect_for_area(Rect::new(3, 4, 38, 5)), work);
     }
 
-    #[test]
-    fn explorer_resize_draws_the_retained_selection_above_the_workspace() {
+    #[tokio::test]
+    async fn explorer_resize_draws_the_retained_selection_above_the_workspace() {
         use ratatui::{Terminal, backend::TestBackend};
 
         let mut catalog = AppCatalog::empty();
@@ -2320,6 +2320,7 @@ mod tests {
         assert!(wide.iter().any(|row| row.contains("> [P] app-17")));
         assert!(wide.iter().any(|row| row.contains("Workspace intact")));
         assert_eq!(mux.explorer_selected(), 17);
+        mux.shutdown_all().await;
     }
 
     #[tokio::test]
