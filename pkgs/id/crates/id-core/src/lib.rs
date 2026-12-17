@@ -99,6 +99,8 @@ pub mod swarm;
 pub mod swarm_fetch;
 pub mod sync_method;
 pub mod text;
+pub mod threat_feed;
+pub mod threat_feed_state;
 pub mod time;
 pub mod transport_advertisement;
 pub mod triples;
