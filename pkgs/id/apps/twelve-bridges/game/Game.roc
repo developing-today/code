@@ -259,7 +259,7 @@ records = |m| {
 # bridge, a to l. Restore replays every crossing, so an illegal tape is refused.
 snapshot : Model -> Str
 snapshot = |m| {
-    tape = as_text(List.map(m.moves, |e| (97 + e).to_u8_wrap()))
+    tape = as_text(List.map(m.moves, |e| (e + 97).to_u8_wrap()))
     "TB1${(m.seed + 10).to_str()}${m.cursor.to_str()}${tape}"
 }
 
