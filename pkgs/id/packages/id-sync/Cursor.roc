@@ -38,4 +38,24 @@ Cursor := {}.{
         else if committed < pruned_through { Snapshot }
         else { ReplayFrom(committed + 1) }
     }
+
+    ## A bounded inclusive window of retained events to fetch next.
+    ## A zero budget refuses replay only, without concealing a peer that
+    ## needs a snapshot or other state. This does not advance the cursor.
+    replay_window : U64, U64, U64, U64 -> [InvalidBounds, PeerBehind, CaughtUp, Snapshot, EmptyBudget, Replay({ first : U64, last : U64 })]
+    replay_window = |committed, pruned_through, head, limit| match resume(committed, pruned_through, head) {
+        InvalidBounds => InvalidBounds
+        PeerBehind => PeerBehind
+        CaughtUp => CaughtUp
+        Snapshot => Snapshot
+        ReplayFrom(first) => {
+            if limit == 0 {
+                EmptyBudget
+            } else {
+                remaining = head - committed
+                count = if limit < remaining { limit } else { remaining }
+                Replay({ first, last: committed + count })
+            }
+        }
+    }
 }
