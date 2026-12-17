@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `3276ba4b66967587dba3fcc4a4f2a00c6c70fa98f82a7ad02d7d84d37b531f73` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `79564647d8a0029d35a3398ee47de771e6ea54ff4f8d56b2ceca01226628b279` (sorted paths and manifest contents).
 
-Tracked app manifests: **264**.
+Tracked app manifests: **265**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -125,6 +125,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `irc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `jira` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `kakuro` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `knight-tour` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lantern-boxes` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lantern-karts` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lantern-lanes` | `program/` | roc-world, roc-web-wasm, roc-stdio |
