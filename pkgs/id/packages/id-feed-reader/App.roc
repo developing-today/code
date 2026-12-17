@@ -60,7 +60,7 @@ parse_feed_impl = |xml| {
         bytes = Str.to_utf8(xml)
         open = Str.to_utf8("<${kind}")
         close = Str.to_utf8("</${kind}>")
-        first_entry = match find_entry_open(bytes, open, 0) {
+        first_entry = match find_element_open(bytes, open, 0) {
             Err(NoEntry) => List.len(bytes)
             Ok(entry) => entry.start
         }
@@ -71,12 +71,12 @@ parse_feed_impl = |xml| {
     }
 }
 
-EntryOpen : { start : U64, body : U64 }
+ElementOpen : { start : U64, body : U64 }
 
-# Recognize a complete literal or attributed entry start tag. Ignore
-# self-closing entries; they cannot consume the next entry's closing tag.
-find_entry_open : List(U8), List(U8), U64 -> Try(EntryOpen, [NoEntry])
-find_entry_open = |bytes, prefix, cursor| {
+# Recognize a complete unprefixed start tag, with optional quoted attributes.
+# A self-closing element must not consume a later element's closing tag.
+find_element_open : List(U8), List(U8), U64 -> Try(ElementOpen, [NoEntry])
+find_element_open = |bytes, prefix, cursor| {
     start = find_bytes(bytes, prefix, cursor)
     if start >= List.len(bytes) {
         Err(NoEntry)
@@ -87,16 +87,16 @@ find_entry_open = |bytes, prefix, cursor| {
             Ok({ start, body: boundary + 1 })
         } else if xml_space(byte) or byte == 47 {
             match parse_atom_attributes(bytes, boundary, { href: "", relation: "alternate" }) {
-                Err(_) => find_entry_open(bytes, prefix, boundary)
+                Err(_) => find_element_open(bytes, prefix, boundary)
                 Ok(tag) =>
                     if (List.get(bytes, tag.next - 2) ?? 0) == 47 {
-                        find_entry_open(bytes, prefix, tag.next)
+                        find_element_open(bytes, prefix, tag.next)
                     } else {
                         Ok({ start, body: tag.next })
                     }
             }
         } else {
-            find_entry_open(bytes, prefix, boundary)
+            find_element_open(bytes, prefix, boundary)
         }
     }
 }
@@ -108,7 +108,7 @@ collect_entries = |bytes, cursor, open, close, is_atom, acc| {
     if List.len(acc) >= 100 {
         acc
     } else {
-        match find_entry_open(bytes, open, cursor) {
+        match find_element_open(bytes, open, cursor) {
             Err(NoEntry) => acc
             Ok(entry) => {
                 end = find_bytes(bytes, close, entry.body)
@@ -208,20 +208,19 @@ parse_atom_attributes = |bytes, cursor, attrs| {
     }
 }
 
-## Find the first element text. The opening and closing tags must be literal
-## unprefixed XML tags, as in RSS 2.0 and the common Atom representation.
+## Find the first element text in a closed unprefixed field. Ordinary
+## Atom text types and XML language attributes don't change its contents.
 element_text : Str, Str -> Str
 element_text = |xml, tag| {
     bytes = Str.to_utf8(xml)
-    open = Str.to_utf8("<${tag}>")
+    open = Str.to_utf8("<${tag}")
     close = Str.to_utf8("</${tag}>")
-    start = find_bytes(bytes, open, 0)
-    if start >= List.len(bytes) {
-        ""
-    } else {
-        value_start = start + List.len(open)
-        end = find_bytes(bytes, close, value_start)
-        if end >= List.len(bytes) { "" } else { slice(xml, value_start, end - value_start) }
+    match find_element_open(bytes, open, 0) {
+        Err(NoEntry) => ""
+        Ok(field) => {
+            end = find_bytes(bytes, close, field.body)
+            if end >= List.len(bytes) { "" } else { slice(xml, field.body, end - field.body) }
+        }
     }
 }
 
