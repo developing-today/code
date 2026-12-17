@@ -106,7 +106,7 @@ ElementOpen : { start : U64, body : U64 }
 # A self-closing element must not consume a later element's closing tag.
 find_element_open : List(U8), List(U8), U64 -> Try(ElementOpen, [NoEntry])
 find_element_open = |bytes, prefix, cursor| {
-    start = find_bytes(bytes, prefix, cursor)
+    start = find_markup_bytes(bytes, prefix, cursor)
     if start >= List.len(bytes) {
         Err(NoEntry)
     } else {
@@ -140,7 +140,7 @@ collect_entries = |bytes, cursor, open, close, is_atom, acc| {
         match find_element_open(bytes, open, cursor) {
             Err(NoEntry) => acc
             Ok(entry) => {
-                end = find_bytes(bytes, close, entry.body)
+                end = find_markup_bytes(bytes, close, entry.body)
                 if end >= List.len(bytes) {
                     acc
                 } else {
@@ -171,7 +171,7 @@ atom_link = |xml| search_atom_links(Str.to_utf8(xml), 0)
 
 search_atom_links : List(U8), U64 -> Str
 search_atom_links = |bytes, cursor| {
-    start = find_bytes(bytes, Str.to_utf8("<link"), cursor)
+    start = find_markup_bytes(bytes, Str.to_utf8("<link"), cursor)
     boundary = start + 5
     if start >= List.len(bytes) {
         ""
@@ -247,9 +247,28 @@ element_text = |xml, tag| {
     match find_element_open(bytes, open, 0) {
         Err(NoEntry) => ""
         Ok(field) => {
-            end = find_bytes(bytes, close, field.body)
+            end = find_markup_bytes(bytes, close, field.body)
             if end >= List.len(bytes) { "" } else { slice(xml, field.body, end - field.body) }
         }
+    }
+}
+
+# Ordinary tag searches ignore literal markup inside a CDATA section.
+# Retain original byte offsets so text extraction remains unchanged.
+find_markup_bytes : List(U8), List(U8), U64 -> U64
+find_markup_bytes = |hay, needle, at| {
+    size = List.len(hay)
+    if at + List.len(needle) > size {
+        size
+    } else if (List.get(hay, at) ?? 0) != 60 {
+        find_markup_bytes(hay, needle, at + 1)
+    } else if bytes_match(hay, Str.to_utf8("<![CDATA["), at, 0) {
+        closed = find_bytes(hay, Str.to_utf8("]]>"), at + 9)
+        if closed >= size { size } else { find_markup_bytes(hay, needle, closed + 3) }
+    } else if bytes_match(hay, needle, at, 0) {
+        at
+    } else {
+        find_markup_bytes(hay, needle, at + 1)
     }
 }
 
