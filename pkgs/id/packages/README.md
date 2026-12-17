@@ -53,10 +53,10 @@ sources. This prepares the Sprite tests without modifying tracked source.
 Store the evidence outside the checkout:
 
 ```sh
-bash packages/id-sprites/ensure-gallery.sh
-python3 -B scripts/roc_package_conformance.py record --all-dedicated --format json > "$EVIDENCE"
-python3 -B scripts/roc_package_conformance.py check "$EVIDENCE"
-python3 -B scripts/roc_package_conformance.py render "$EVIDENCE"
+bash packages/id-sprites/ensure-gallery.sh && \
+  python3 -B scripts/roc_package_conformance.py record --all-dedicated --format json > "$EVIDENCE" && \
+  python3 -B scripts/roc_package_conformance.py check "$EVIDENCE" && \
+  python3 -B scripts/roc_package_conformance.py render "$EVIDENCE"
 ```
 
 Set `EVIDENCE` to an absolute path outside the checkout. A failing witness makes
