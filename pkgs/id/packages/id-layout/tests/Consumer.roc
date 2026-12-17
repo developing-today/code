@@ -50,3 +50,26 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    edge = 4294967295.U32
+    slots = Layout.solve(Layout.preset_quarters, { x: edge - 1, y: edge - 1, width: 10, height: 10 })
+    match slots {
+        [a, b, c, d] =>
+            a.rect == { x: edge - 1, y: edge - 1, width: 1, height: 1 } and
+                b.rect == { x: edge, y: edge - 1, width: 1, height: 1 } and
+                c.rect == { x: edge - 1, y: edge, width: 1, height: 1 } and
+                d.rect == { x: edge, y: edge, width: 1, height: 1 }
+        _ => Bool.False
+    }
+}
+
+expect {
+    edge = 4294967295.U32
+    slots = Layout.solve(Layout.preset_thirds_h, { x: edge, y: 0, width: 1, height: 1 })
+    match slots {
+        [a, b, c] => a.rect.x == edge and a.rect.width == 1 and
+            b.rect.x == edge and b.rect.width == 0 and c.rect.x == edge and c.rect.width == 0
+        _ => Bool.False
+    }
+}
