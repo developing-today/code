@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `888b59df98dd4442ec7a66a6f92354d60b469f2d8f06e4cec7832b103c9dd430` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `989f309e1ad8f7e90287f8a4a37b4423e4da78a6617febdadb311bd1e1ebce27` (sorted paths and manifest contents).
 
-Tracked app manifests: **203**.
+Tracked app manifests: **204**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -170,6 +170,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `sale-price` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `savings-goal` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `seed-germination-planner` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `set-daily` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sheets` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shift-hours` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shikaku` | `program/` | roc-world, roc-web-wasm, roc-stdio |

@@ -98,6 +98,7 @@ const APP_CATALOG = [
   { id: "futoshiki", exampleLine: "set 1 1 3", name: "Futoshiki", category: "games", wasm: "./apps/futoshiki-web.wasm", subtitle: "Fill a 5x5 grid so rows, columns and the greater-than signs all hold, with one solution per puzzle.", controls: "Place digits with set 2 3 4, mark with pencil 2 3 4, and use check or hint.", caps: ["layout.self"] },
   { id: "mastermind", exampleLine: "guess RGBY", name: "Mastermind", category: "games", wasm: "./apps/mastermind-web.wasm", subtitle: "Break a secret four-peg code of six colours in ten guesses, scored with black and white pegs.", controls: "Guess with guess RGBY or g 1 4 5 3, using colours R O Y G B P.", caps: ["layout.self"] },
   { id: "fifteen-puzzle", exampleLine: "up", name: "Fifteen Puzzle", category: "games", wasm: "./apps/fifteen-puzzle-web.wasm", subtitle: "Slide fifteen numbered tiles in a 4x4 frame back into order.", controls: "Slide with move 9, or with up, down, left and right.", caps: ["layout.self"] },
+  { id: "set-daily", exampleLine: "set A C F", name: "Set Daily", category: "games", wasm: "./apps/set-daily-web.wasm", subtitle: "Find the six sets among twelve cards, each feature all the same or all different.", controls: "Claim a set with set A C F, or ask for a hint.", caps: ["layout.self"] },
 
   // Social (6)
   { id: "irc", name: "Chat", category: "social", wasm: "./apps/irc-web.wasm", subtitle: "Channel chat with /join, /say, /reply, /quote, /hist.", controls: "Type a slash command or choose an action.", caps: ["layout.self", "chat.say", "chat.history"] },

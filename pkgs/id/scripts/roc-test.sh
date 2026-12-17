@@ -129,6 +129,8 @@ echo "=== mastermind scoring, hidden code and restore (#26143) ==="
 roc test apps/mastermind/core/main.roc
 echo "=== fifteen-puzzle solvable deals, slides and restore (#26154) ==="
 roc test apps/fifteen-puzzle/core/main.roc
+echo "=== set-daily six-set deals, the set rule, hints and restore (#26202) ==="
+roc test apps/set-daily/core/main.roc
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
