@@ -65,3 +65,19 @@ expect {
         Str.contains(output, "(Second sheet) Tj") and
         Str.contains(output, "(Third sheet) Tj")
 }
+
+expect {
+    bounded_source = Pdf.doc("é", [Pdf.bullet_list(["a"]), Pdf.table(["b"], [["c"]]), Pdf.page_break])
+    match (Pdf.render_with_budget(bounded_source, { nodes: 7, source_bytes: 5 }),
+        Pdf.render_with_budget(bounded_source, { nodes: 6, source_bytes: 5 }),
+        Pdf.render_with_budget(bounded_source, { nodes: 7, source_bytes: 4 })) {
+        (Ok(rendered), Err(NodeBudgetExceeded), Err(TextBudgetExceeded)) =>
+            rendered == Pdf.render_str(bounded_source) and xref_consistent(rendered)
+        _ => Bool.False
+    }
+}
+
+expect match Pdf.render_with_budget(Pdf.doc("", [Pdf.table([], [[], [], []])]), { nodes: 3, source_bytes: 0 }) {
+    Err(NodeBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
