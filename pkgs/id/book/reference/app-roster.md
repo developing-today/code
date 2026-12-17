@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `5256f34a0adb2b8a87fa4d9fa8f8969b4087c031c628001bf5bac16715d07f5e` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `c99297d53bcb60705619749273d36584bd54c8528e610933714b7d60761dbb5d` (sorted paths and manifest contents).
 
-Tracked app manifests: **250**.
+Tracked app manifests: **251**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -187,6 +187,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `qr` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `quarry-four` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `rain-diver` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `rain-harvest-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `reading-pace` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `recipe-scaler` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `recommendations` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
