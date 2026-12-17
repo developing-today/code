@@ -197,3 +197,10 @@ to a directory containing the 14 built HTML files named by app ID.
 ```sh
 node scripts/test_roc_kit_web.mjs examples/field-notes/dist/field-notes.html bill-split.html recipe-scaler.html
 ```
+
+Search the source catalogue with `python3 scripts/roc-kit.py list` from
+`pkgs/id`. JSON normally retains every signature of each matching module.
+For a smaller response that contains only matching signatures, use
+`python3 scripts/roc-kit.py list --json --matched-signatures History.undo`.
+Module-only lookups still include the full signature list. Use `--all` for
+packages outside the portable kit.
