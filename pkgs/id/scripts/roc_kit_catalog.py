@@ -32,7 +32,7 @@ def package_alias(manifest):
     consumer = folder / "tests/package.roc"
     if consumer.is_file():
         for alias, relative in fixture_alias_bindings(consumer.read_text(encoding="utf-8")):
-            if relative == f"../{manifest.name}":
+            if (consumer.parent / relative).resolve() == manifest.resolve():
                 return alias
     return folder.name[3:].replace("-", "_")
 
@@ -88,7 +88,14 @@ def catalog(root, include_all=False):
             # Layout, Qr and Pdf also define other types with their own methods.
             # Index only the named module, excluding fields and private helpers.
             block = re.search(rf"^{module} := {{}}\.{{\n(.*?)^}}", source, re.M | re.S)
-            members = re.findall(r"^    ([a-z][a-z0-9_]* : .+)$", block[1], re.M) if block else []
+            members = []
+            if block:
+                annotations = re.findall(
+                    r"^    ([a-z][a-z0-9_]* :[^\n]*(?:\n {5,}\S[^\n]*)*)",
+                    uncomment_manifest(block[1]), re.M,
+                )
+                members = [" ".join(line.strip() for line in annotation.splitlines())
+                           for annotation in annotations]
             doc = re.search(r"^## (.+)", source, re.M)
             if bundled and (not doc or not members):
                 raise ValueError(f"missing module summary or signatures for {module}")

@@ -44,6 +44,11 @@ Each branch, including a comparator set, admits prereleases independently.
 A matching branch cannot lend its prerelease eligibility to another branch.
 Loose spacing remains unsupported.
 
+`VersionRange.matching_any` returns all qualifying input versions in input order,
+preserving build metadata and repeated inputs. A version matching multiple
+branches appears once per input. A malformed range or candidate produces an
+error rather than a partial list.
+
 ```sh
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```

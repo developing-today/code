@@ -39,3 +39,23 @@ expect {
     }
     blocked_start and blocked_goal
 }
+
+route_is : U64, List(U64), BitBoard, U64, List(U64) -> Bool
+route_is = |at, goals, passable, expected_steps, expected_moves| match BitBoard.shortest_route(at, bits(goals), passable) {
+    Err(_) => Bool.False
+    Ok(route) =>
+        route.steps == expected_steps and BitBoard.to_mask(route.first_moves) == BitBoard.to_mask(bits(expected_moves))
+}
+
+expect route_is(9, [18], open_board, 2, [10, 17])
+expect route_is(9, [25], bits([9, 8, 16, 24, 25]), 4, [8])
+expect route_is(9, [10, 26], open_board, 1, [10])
+expect route_is(9, [9, 10], open_board, 0, [])
+
+expect match (
+    BitBoard.shortest_route(7, bits([8]), bits([7, 8])),
+    BitBoard.shortest_route(64, bits([0]), open_board),
+) {
+    (Err(Unreachable), Err(Outside)) => Bool.True
+    _ => Bool.False
+}
