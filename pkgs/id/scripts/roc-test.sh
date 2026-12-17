@@ -86,6 +86,8 @@ echo "=== Base encodings: hex, base32, base58 and base64 vectors (#26058) ==="
 roc test packages/id-encoding/package.roc
 echo "=== Hashes: MD5, SHA-1, SHA-256, BLAKE3 and CRC-32 vectors (#26050) ==="
 roc test packages/id-hash/package.roc
+echo "=== JSON text: format, members and string escapes (#26061) ==="
+roc test packages/id-json/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
@@ -97,10 +99,10 @@ echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
 for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
-    cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum \
+    cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum jwt-inspect \
     loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan power-cost print-fit \
     reading-pace recipe-scaler regex-glob-test sale-price savings-goal seed-germination-planner shift-hours \
-    trip-cost unit-price ups-runtime; do
+    trip-cost unit-price ups-runtime wireguard-planner; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
