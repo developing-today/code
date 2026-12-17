@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `740f0d94883ff6a5656826fc5dff45f5ec0dff84bfbfeae0324d6ae64deff433` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `df45a797fd641bac0f74d81fd4d99a89832b3b3ea82b3a4ce98f7bc61b4a6ee4` (sorted paths and manifest contents).
 
-Tracked app manifests: **218**.
+Tracked app manifests: **219**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -120,6 +120,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `lounge` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `lumber-boardfoot` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `mancala` | `program/` | roc-world, roc-web-wasm |
+| `marble-roll` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `mastermind` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `maze-race` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `media-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
