@@ -2258,8 +2258,8 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn wide_short_explorer_keeps_workspace_until_catalogue_has_a_row() {
+    #[tokio::test]
+    async fn wide_short_explorer_keeps_workspace_until_catalogue_has_a_row() {
         let mut mux = WorldPaneMux::new(AppCatalog::empty());
         mux.set_explorer_open(true);
         for height in [0, 1, 2] {
