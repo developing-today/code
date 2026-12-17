@@ -143,3 +143,33 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    blank = ComponentWorld.empty(3, 2) ?? crash "valid world"
+    first = ComponentWorld.spawn(blank) ?? crash "free entity"
+    second = ComponentWorld.spawn(first.world) ?? crash "free entity"
+    with_first = ComponentWorld.put(second.world, first.handle, "target") ?? crash "free component"
+    both = ComponentWorld.put(with_first, second.handle, "neighbor") ?? crash "free component"
+    removed = ComponentWorld.take_component(both, first.handle) ?? crash "take present component"
+    restored = ComponentWorld.put(removed.world, first.handle, "replacement") ?? crash "reinsert using same handle"
+    removed.value == "target"
+        and ComponentWorld.is_live(removed.world, first.handle)
+        and ComponentWorld.entity_count(removed.world) == 2
+        and ComponentWorld.component_count(removed.world) == 1
+        and ComponentWorld.get(removed.world, first.handle) == Err(Missing)
+        and ComponentWorld.get(removed.world, second.handle) == Ok("neighbor")
+        and ComponentWorld.get(restored, first.handle) == Ok("replacement")
+        and ComponentWorld.get(both, first.handle) == Ok("target")
+}
+
+expect {
+    blank = ComponentWorld.empty(1, 1) ?? crash "valid world"
+    old = ComponentWorld.spawn(blank) ?? crash "free entity"
+    retired = ComponentWorld.retire(old.world, old.handle) ?? crash "live entity"
+    current = ComponentWorld.spawn(retired) ?? crash "recycled entity"
+    populated = ComponentWorld.put(current.world, current.handle, "current") ?? crash "free component"
+    match (ComponentWorld.take_component(populated, old.handle), ComponentWorld.take_component(current.world, current.handle)) {
+        (Err(Stale), Err(Missing)) => ComponentWorld.get(populated, current.handle) == Ok("current")
+        _ => Bool.False
+    }
+}
