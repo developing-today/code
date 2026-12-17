@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `451fa887e8a073b908fa1d490a9d038d35ddc1a82550598839ef5f12b57fdd01` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `cbcdd5429bba4f2857d5390d8e3220f9808bb3da01e792f6870ea35a1b73f798` (sorted paths and manifest contents).
 
-Tracked app manifests: **246**.
+Tracked app manifests: **247**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -50,6 +50,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `color-contrast-palette` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `comet-rally` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `compass-flip` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `compost-ratio` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `compound-growth` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `concrete-gravel-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `connect-four` | `program/` | roc-world, roc-web-wasm |
