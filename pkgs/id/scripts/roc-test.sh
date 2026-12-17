@@ -162,6 +162,8 @@ echo "=== joust-flap physics, jousts, eggs, lava troll and a full win (#26051) =
 roc test apps/joust-flap/game/main.roc
 echo "=== horde-survival spawns, weapons, gems, level ups and a full run (#26111) ==="
 roc test apps/horde-survival/game/main.roc
+echo "=== gauntlet-crawl floors, heroes, shots, generators and a full run (#26063) ==="
+roc test apps/gauntlet-crawl/game/main.roc
 echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
 roc test apps/rummy-500/core/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
