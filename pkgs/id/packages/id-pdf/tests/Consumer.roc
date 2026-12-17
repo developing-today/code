@@ -81,3 +81,25 @@ expect match Pdf.render_with_budget(Pdf.doc("", [Pdf.table([], [[], [], []])]), 
     Err(NodeBudgetExceeded) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    output = Pdf.render_str(Pdf.doc("", [Pdf.spacer(2000), Pdf.paragraph("Visible after spacer")]))
+    Str.contains(output, "54 727 Td (Visible after spacer)") and
+        Str.contains(output, "/Count 1 >>") and xref_consistent(output)
+}
+
+expect {
+    output = Pdf.render_str(Pdf.doc("", [
+        Pdf.paragraph("On page one"),
+        Pdf.page_break,
+        Pdf.spacer(2000),
+        Pdf.paragraph("On page two"),
+    ]))
+    Str.contains(output, "54 727 Td (On page two)") and
+        Str.contains(output, "/Count 2 >>") and xref_consistent(output)
+}
+
+expect {
+    output = Pdf.render_str(Pdf.doc("", [Pdf.spacer(12), Pdf.paragraph("Indented vertically")]))
+    Str.contains(output, "54 715 Td (Indented vertically)") and Str.contains(output, "/Count 1 >>")
+}

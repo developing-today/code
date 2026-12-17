@@ -245,10 +245,14 @@ Pdf := {}.{
 
     ensure_space : FlowState, I64 -> FlowState
     ensure_space = |st, needed| {
-        if st.cursor_y - needed < st.margin and !List.is_empty(st.current) {
-            flush_page(st)
-        } else {
+        if st.cursor_y - needed >= st.margin {
             st
+        } else if List.is_empty(st.current) {
+            # Discard overflowing leading whitespace on an otherwise
+            # empty page without emitting another blank page.
+            { ..st, cursor_y: st.page_h - st.margin }
+        } else {
+            flush_page(st)
         }
     }
 
