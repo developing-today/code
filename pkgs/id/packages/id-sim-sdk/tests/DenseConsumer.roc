@@ -153,3 +153,23 @@ expect match DenseGrid.rotate_clockwise(copy_fixture, 11) {
     Err(OverCellBudget) => Bool.True
     Ok(_) => Bool.False
 }
+
+expect match DenseGrid.wrapped_window(copy_fixture, 3, 2, 5, 4, 20) {
+    Err(_) => Bool.False
+    Ok(wrapped) => DenseGrid.dimensions(wrapped) == { columns: 5, rows: 4 } and
+        DenseGrid.values(wrapped) == [11, 8, 9, 10, 11, 3, 0, 1, 2, 3, 7, 4, 5, 6, 7, 11, 8, 9, 10, 11] and
+        DenseGrid.values(copy_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+}
+
+expect match DenseGrid.wrapped_window(copy_fixture, 18446744073709551615, 18446744073709551615, 2, 2, 4) {
+    Err(_) => Bool.False
+    Ok(wrapped) => DenseGrid.values(wrapped) == [3, 0, 7, 4]
+}
+
+expect match DenseGrid.wrapped_window(copy_fixture, 0, 0, 0, 5, 20) {
+    Err(Empty) => Bool.True
+    _ => Bool.False
+}
+
+expect dense_over_budget(DenseGrid.wrapped_window(copy_fixture, 3, 2, 5, 4, 19)) and
+    dense_over_budget(DenseGrid.wrapped_window(copy_fixture, 0, 0, 65537, 1, 65537))

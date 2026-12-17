@@ -69,6 +69,42 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Read a viewport which wraps at each source edge, repeating tiles
+    ## when the requested rectangle is larger than the map. Reduce the
+    ## origin before adding bounded offsets so even the largest origin fits.
+    wrapped_window : DenseGrid(a), U64, U64, U64, U64, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, InvalidSource])
+    wrapped_window = |grid, x, y, width, height, max_cells| match count_cells(width, height, max_cells) {
+        Err(Empty) => Err(Empty)
+        Err(OverCellBudget) => Err(OverCellBudget)
+        Ok(count) => match count_cells(grid.columns, grid.rows, 65536) {
+            Err(_) => Err(InvalidSource)
+            Ok(source_count) => {
+                if List.len(grid.cells) != source_count {
+                    Err(InvalidSource)
+                } else {
+                    start_x = x % grid.columns
+                    start_y = y % grid.rows
+                    copied = List.fold_with_index(List.repeat(Bool.True, count), Ok(List.with_capacity(count)), |result, _, at|
+                        match result {
+                            Err(InvalidSource) => Err(InvalidSource)
+                            Ok(cells) => {
+                                source_x = (start_x + at % width) % grid.columns
+                                source_y = (start_y + at / width) % grid.rows
+                                match List.get(grid.cells, source_y * grid.columns + source_x) {
+                                    Err(_) => Err(InvalidSource)
+                                    Ok(cell) => Ok(List.append(cells, cell))
+                                }
+                            }
+                        })
+                    match copied {
+                        Err(InvalidSource) => Err(InvalidSource)
+                        Ok(cells) => Ok({ columns: width, rows: height, cells })
+                    }
+                }
+            }
+        }
+    }
+
     ## Paste an entire rectangle without wrapping, clipping or modifying the
     ## source. The budget limits changed cells, not the size of the source.
     paste : DenseGrid(a), U64, U64, U64, DenseGrid(a) -> Try(DenseGrid(a), [OverCellBudget, Outside])
