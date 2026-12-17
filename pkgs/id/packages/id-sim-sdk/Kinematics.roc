@@ -58,6 +58,32 @@ Kinematics := {}.{
         }
     }
 
+    ## Inclusive circle intersection with an axis-aligned closed box.
+    ## Degenerate boxes are valid. Inverted bounds are refused before
+    ## radius validation. Clamp first so no coordinate subtraction narrows.
+    circle_intersects_box : Vec2, Fixed, Vec2, Vec2 -> Try(Bool, [InvalidBounds, NegativeRadius])
+    circle_intersects_box = |center, radius, lower, upper| {
+        lo_x = Fixed.to_raw(lower.x)
+        lo_y = Fixed.to_raw(lower.y)
+        hi_x = Fixed.to_raw(upper.x)
+        hi_y = Fixed.to_raw(upper.y)
+        if lo_x > hi_x or lo_y > hi_y {
+            Err(InvalidBounds)
+        } else {
+            near_x = Fixed.from_raw(clamp_raw(Fixed.to_raw(center.x), lo_x, hi_x))
+            near_y = Fixed.from_raw(clamp_raw(Fixed.to_raw(center.y), lo_y, hi_y))
+            match within_radius(center, { x: near_x, y: near_y }, radius) {
+                Err(NegativeRadius) => Err(NegativeRadius)
+                Ok(overlaps) => Ok(overlaps)
+            }
+        }
+    }
+
+    clamp_raw : I32, I32, I32 -> I32
+    clamp_raw = |value, low, high| {
+        if value < low { low } else if value > high { high } else { value }
+    }
+
     ## Semi-implicit Euler: update velocity, then advance position with
     ## that velocity. All math uses checked Q16.16 and truncates toward
     ## zero. Negative duration is refused. An overflow in either axis
