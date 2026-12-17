@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `611985740041218ce26a444d07d4660510fd82878d6eea6e50f923b2549a3864` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `3276ba4b66967587dba3fcc4a4f2a00c6c70fa98f82a7ad02d7d84d37b531f73` (sorted paths and manifest contents).
 
-Tracked app manifests: **263**.
+Tracked app manifests: **264**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -37,6 +37,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `calc-prog` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `calc-sci-rpn` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `calc-units-fx` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `capacitor-code` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `case-slug-convert` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `cave-copter` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `cells` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
