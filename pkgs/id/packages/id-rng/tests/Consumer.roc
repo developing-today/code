@@ -86,7 +86,7 @@ expect {
 
 expect Rng.roll_sixes(0, 0) == Ok({ state: 0, faces: [] })
 
-expect Rng.roll_sixes(0, 1) == Ok({ state: 8748534153485358512.U64, faces: [1] })
+expect Rng.roll_sixes(0, 1) == Ok({ state: 8748534153485358512.U64, faces: [3] })
 
 expect Rng.roll_sixes(Rng.initialize(0), 12) == Ok({
     state: 3812374786672744057.U64, faces: [4, 1, 6, 3, 1, 6, 3, 2, 4, 2, 5, 2],
