@@ -1,8 +1,10 @@
 //! First, isolated slice of ID network simulation (#22018).
 //! Logic-only integer ticks with directed loss windows, per-link latency and
-//! seeded jitter and explicit duplicate delivery. The separate journal model simulates atomic append recovery.
+//! seeded jitter and explicit duplicate delivery. Clock offsets project local
+//! receiver readings; the journal model simulates atomic append recovery.
 //! Neither model opens sockets, touches disk nor runs a real ID peer.
 
+pub mod clock;
 pub mod journal;
 
 const MAX_EVENTS: usize = 4096;

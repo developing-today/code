@@ -123,6 +123,8 @@ echo "=== pentomino-tiling orientations, boards, placing, hints and restore (#26
 roc test apps/pentomino-tiling/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
+echo "=== traffic-jam lots, par solutions, slides and undo (#26206) ==="
+roc test apps/traffic-jam/game/main.roc
 echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
 roc test apps/rummy-500/core/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
