@@ -31,3 +31,11 @@ Track B §5.3 addresses history truncation, checkpoint splicing, and hub rollbac
 - Signal Double Ratchet Algorithm Specification: <https://signal.org/docs/specifications/doubleratchet/>
 - IETF RFC 6962 — Certificate Transparency: <https://datatracker.ietf.org/doc/html/rfc6962>
 - Google Trillian (Verifiable Data Structures): <https://github.com/google/trillian>
+
+---
+
+## 2026-12-17T01-20-00Z Update: where E4–E6 stand in code (#23096)
+
+- **E5, split-view detection: landed.** `pkgs/id/crates/id-core/src/graph/checkpoint_split_view.rs` compares a locally held `JournalCheckpoint` head with one a peer gossiped. Same sequence number with a different entry or chain accumulator returns a `CheckpointSplitView` naming both attestation digests in canonical order and every witness key that validly signed both sides. Heads at different sequence numbers are handed back for the existing chain checks. The rest of E5 (high-water pinning, witness quorum, rollback refusal) was already in `graph/journal.rs` and `id-store`'s `graph_journal_store.rs`. Wiring the comparison into sync gossip is still open.
+- **E4, "unaudited crypto" disclosure: open.** `id-groups`' encryption module carries no audit-status disclosure yet, and no capability or UI flag names it.
+- **E6, erasable payload beside an immutable audit subtree: open.** The journal has no erasure path that keeps the audit hash chain verifiable.

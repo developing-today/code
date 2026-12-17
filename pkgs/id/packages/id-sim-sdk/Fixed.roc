@@ -32,6 +32,24 @@ Fixed := { raw : I32 }.{
     mul : Fixed, Fixed -> Try(Fixed, [Overflow])
     mul = |left, right| checked(I64.div_trunc_by(wide(left) * wide(right), scale))
 
+    ## Add two full-width products before rescaling once toward zero.
+    ## Reject an unrepresentable final value without adding terms that
+    ## could overflow I64. Opposing products may cancel without narrowing.
+    sum_products : Fixed, Fixed, Fixed, Fixed -> Try(Fixed, [Overflow])
+    sum_products = |a, b, c, d| {
+        first = wide(a) * wide(b)
+        second = wide(c) * wide(d)
+        # Exclusive bounds in product units, accounting for signed truncation.
+        # Subtracting a single I32 product from either bound fits in I64.
+        lower = -2147483649 * scale
+        upper = 2147483648 * scale
+        if second <= lower - first or second >= upper - first {
+            Err(Overflow)
+        } else {
+            checked(I64.div_trunc_by(first + second, scale))
+        }
+    }
+
     ## Scale before dividing, and round toward zero. Never saturate or wrap.
     div : Fixed, Fixed -> Try(Fixed, [Overflow, DivideByZero])
     div = |left, right| {
@@ -57,6 +75,24 @@ Fixed := { raw : I32 }.{
                 Ok(result) => Ok(result)
                 Err(Overflow) => Err(Overflow)
             }
+        }
+    }
+
+    ## Euclidean length of two Q16.16 components, floored to one raw unit.
+    ## The square of each signed I32 fits I64. Test the sum against the
+    ## exclusive I32 output bound before adding, even for two minimum axes.
+    hypot : Fixed, Fixed -> Try(Fixed, [Overflow])
+    hypot = |x, y| {
+        left = wide(x)
+        right = wide(y)
+        left_squared = left * left
+        right_squared = right * right
+        limit : I64
+        limit = 4611686018427387904
+        if right_squared >= limit - left_squared {
+            Err(Overflow)
+        } else {
+            checked(floor_root(left_squared + right_squared, 0, 2147483648))
         }
     }
 
