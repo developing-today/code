@@ -14,6 +14,7 @@ export const routes = [
   ["elevator-dispatch","sddsdddddg","won",{p1:1500,wait:64,baseline:114}],
   ["minesweeper","xwwxwxwxaxwxwxwwxaxaxssxaxsxaxaxwxwxwxaxaxdsxsxaxsxssssxdxdxdwxwxdwxdwxdxsxsxaxsxaxddxassxaxaxsxaxaxwxaxdddssxdxdxdxwxassxddxdxdxdxsxaxddxdsxdxsxaxaxsxaxdddxdxdxwxwxwwwwwwwwwwwxwxwxaaxdsxsxaaaaaaaaaaawxssssssssssssssxaxaax","won",{p1:616,opened:216,turns:81}],
   ["reef-rush","ddddddsssxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxxxdddddddddddddwwwwwwwxxxxxxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxx","won",{p1:480,beds:4,swims:48}],
+  ["centipede-trail","d.d.d.x.x.x.w.x....x.a.a.a.x.d.d.x.w.a.x.d.d.d.x.x.x.x.a.a.x.d.x..x.w.x..x.","won",{p1:1622,kills:11,beats:40}],
   ["cave-copter","xx....x.............x................x.............x.............x............x..........x..........x......x.........x............x.......x.......x.......x..........x.........x.........x.........x.........x................x.........x......x.......x.......x..........","won",{p1:2900,distance:240}],
   ["particle-playground","waaaaqp..................................................................","filled",{p1:2670,caught:25,supply:67,ticks:66}],
   ["domino-topple","sffffdfffsfffdfffffaaawfffwfffffwwffffafffffddfffffdddffwfffffwwwwfffafffffx................................","won",{p1:1220,flags:3,pieces:13,ticks:33}],
