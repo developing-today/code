@@ -89,16 +89,43 @@ BitBoard := { mask : U64 }.{
         start = intersect(seeds, passable)
         goal = intersect(destinations, passable)
         if goal.mask == 0 { Err(Unreachable) }
-        else { first_hit(start, start, goal, passable, 0) }
+        else {
+            match first_hit(start, start, goal, passable, 0) {
+                Ok(hit) => Ok(hit.steps)
+                Err(Unreachable) => Err(Unreachable)
+            }
+        }
     }
 
-    first_hit : BitBoard, BitBoard, BitBoard, BitBoard, U64 -> Try(U64, [Unreachable])
+    ## Return every passable cardinal first move on a shortest route to
+    ## any passable destination. If already at a goal, no move is needed.
+    ## Reverse search admits every tie without picking a direction for the caller.
+    shortest_first_moves : U64, BitBoard, BitBoard -> Try(BitBoard, [Outside, Unreachable])
+    shortest_first_moves = |at, destinations, passable| match insert(empty, at) {
+        Err(Outside) => Err(Outside)
+        Ok(start) => {
+            goal = intersect(destinations, passable)
+            if (intersect(start, passable)).mask == 0 or goal.mask == 0 {
+                Err(Unreachable)
+            } else if (intersect(start, goal)).mask != 0 {
+                Ok(empty)
+            } else {
+                candidates = intersect(neighbors(start), passable)
+                match first_hit(goal, goal, candidates, passable, 0) {
+                    Ok(hit) => Ok(hit.cells)
+                    Err(Unreachable) => Err(Unreachable)
+                }
+            }
+        }
+    }
+
+    first_hit : BitBoard, BitBoard, BitBoard, BitBoard, U64 -> Try({ steps : U64, cells : BitBoard }, [Unreachable])
     first_hit = |seen, frontier, goal, passable, steps| {
         hits = intersect(frontier, goal)
         if frontier.mask == 0 {
             Err(Unreachable)
         } else if hits.mask != 0 {
-            Ok(steps)
+            Ok({ steps, cells: hits })
         } else {
             next = unseen_neighbors(frontier, passable, seen)
             first_hit(union(seen, next), next, goal, passable, steps + 1)

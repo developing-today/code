@@ -106,6 +106,30 @@ mod tests {
     }
 
     #[test]
+    fn catalog_reports_phase_boundaries_without_claiming_availability() -> Result<(), Box<dyn Error>> {
+        let input = br#"[
+            {"subject":"app:v1","deprecates_at":10,"sunsets_at":20},
+            {"subject":"app:v2","deprecates_at":10}
+        ]"#;
+        for (at, with_sunset, without_sunset) in [
+            (9, "scheduled", "scheduled"),
+            (10, "deprecated", "deprecated"),
+            (19, "deprecated", "deprecated"),
+            (20, "announced_sunset_reached", "deprecated"),
+            (21, "announced_sunset_reached", "deprecated"),
+        ] {
+            let actual = review_catalog(input, at, &["app:v1", "app:v2"])?;
+            assert_eq!(actual["at"], at);
+            assert_eq!(actual["availability_evaluated"], false);
+            assert_eq!(actual["results"][0]["phase"], with_sunset, "at {at}");
+            assert_eq!(actual["results"][1]["phase"], without_sunset, "at {at}");
+            assert!(actual["results"][0]["sunset"].is_string());
+            assert!(actual["results"][1]["sunset"].is_null());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn refuses_excess_and_unknown_catalog_fields() {
         assert!(review_catalog(b"[]", 0, &["id"; MAX_REQUESTS + 1]).is_err());
         assert!(review_catalog(&vec![b' '; MAX_BYTES as usize + 1], 0, &["id"]).is_err());

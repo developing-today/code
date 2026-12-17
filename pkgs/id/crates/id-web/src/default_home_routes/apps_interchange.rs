@@ -749,4 +749,38 @@ mod tests {
         );
         assert!(connected_objects(&HashSet::new(), &events).is_empty());
     }
+
+    #[test]
+    fn connected_export_objects_are_order_independent_across_selected_components() {
+        fn component(prefix: &str, count: usize) -> Vec<String> {
+            (0..count).map(|index| format!("{prefix}-{index:03}")).collect()
+        }
+
+        let first = component("first", 120);
+        let second = component("second", 90);
+        let unrelated = component("unrelated", 64);
+        let mut events = Vec::new();
+        for chain in [&first, &second, &unrelated] {
+            for (offset, pair) in chain.windows(2).enumerate() {
+                let (from, to) = if offset % 2 == 0 {
+                    (pair[1].as_str(), pair[0].as_str())
+                } else {
+                    (pair[0].as_str(), pair[1].as_str())
+                };
+                events.push(event(from, &[to, to, from]));
+            }
+        }
+
+        let seeds = HashSet::from([first[64].as_str(), second[0].as_str(), "isolated"]);
+        // The fixture defines membership independently of the edge order.
+        let expected: HashSet<_> = first.iter().chain(&second).map(String::as_str)
+            .chain(std::iter::once("isolated")).collect();
+        assert_eq!(expected.len(), 211);
+        assert_eq!(connected_objects(&seeds, &events), expected);
+        events.reverse();
+        assert_eq!(connected_objects(&seeds, &events), expected);
+        let shift = events.len() / 3;
+        events.rotate_left(shift);
+        assert_eq!(connected_objects(&seeds, &events), expected);
+    }
 }
