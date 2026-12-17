@@ -106,6 +106,8 @@ echo "=== Twin-Stick Arena (#26060) ==="
 roc test apps/twinstick-arena/game/main.roc
 echo "=== Rhythm Lanes (#26012) ==="
 roc test apps/rhythm-lanes/game/main.roc
+echo "=== Ant Colony (#26072) ==="
+roc test apps/ant-colony-sim/game/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
