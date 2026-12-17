@@ -78,6 +78,25 @@ Kinematics := {}.{
         }
     }
 
+    ## Return the exact overlap rectangle. Closed boxes may touch on an
+    ## edge or at a single point. Select endpoints without arithmetic.
+    box_intersection : Vec2, Vec2, Vec2, Vec2 -> Try([Disjoint, Intersection({ lower : Vec2, upper : Vec2 })], [InvalidBounds])
+    box_intersection = |a_lower, a_upper, b_lower, b_upper| match boxes_overlap(a_lower, a_upper, b_lower, b_upper) {
+        Err(InvalidBounds) => Err(InvalidBounds)
+        Ok(Bool.False) => Ok(Disjoint)
+        Ok(Bool.True) =>
+            Ok(Intersection({
+                lower: {
+                    x: if Fixed.to_raw(a_lower.x) >= Fixed.to_raw(b_lower.x) { a_lower.x } else { b_lower.x },
+                    y: if Fixed.to_raw(a_lower.y) >= Fixed.to_raw(b_lower.y) { a_lower.y } else { b_lower.y },
+                },
+                upper: {
+                    x: if Fixed.to_raw(a_upper.x) <= Fixed.to_raw(b_upper.x) { a_upper.x } else { b_upper.x },
+                    y: if Fixed.to_raw(a_upper.y) <= Fixed.to_raw(b_upper.y) { a_upper.y } else { b_upper.y },
+                },
+            }))
+    }
+
     ## Nearest point in a closed box, keeping interior points unchanged.
     ## Degenerate boxes are valid; inverted bounds are never normalized.
     nearest_box_point : Vec2, Vec2, Vec2 -> Try(Vec2, [InvalidBounds])

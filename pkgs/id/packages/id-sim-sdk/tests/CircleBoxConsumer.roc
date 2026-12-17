@@ -40,3 +40,21 @@ expect match Kinematics.nearest_box_point(point(0, 0), point(-7, 19), point(11, 
     Err(InvalidBounds) => Bool.True
     Ok(_) => Bool.False
 }
+
+expect match Kinematics.box_intersection(point(-2147483648, -8), point(5, 2147483647), point(-3, -2147483648), point(2147483647, 9)) {
+    Ok(Intersection(region)) => Fixed.to_raw(region.lower.x) == -3 and Fixed.to_raw(region.lower.y) == -8 and
+        Fixed.to_raw(region.upper.x) == 5 and Fixed.to_raw(region.upper.y) == 9
+    _ => Bool.False
+}
+
+expect match Kinematics.box_intersection(point(0, 0), point(4, 3), point(4, 3), point(8, 9)) {
+    Ok(Intersection(region)) => Fixed.to_raw(region.lower.x) == 4 and Fixed.to_raw(region.upper.x) == 4 and
+        Fixed.to_raw(region.lower.y) == 3 and Fixed.to_raw(region.upper.y) == 3
+    _ => Bool.False
+}
+
+expect match (Kinematics.box_intersection(point(0, 0), point(2, 2), point(3, 0), point(4, 2)),
+    Kinematics.box_intersection(point(2, 0), point(0, 2), point(3, 0), point(4, 2))) {
+    (Ok(Disjoint), Err(InvalidBounds)) => Bool.True
+    _ => Bool.False
+}
