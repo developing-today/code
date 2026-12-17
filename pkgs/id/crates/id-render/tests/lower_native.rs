@@ -473,3 +473,33 @@ fn native_control_names_include_authored_phrasing_in_source_order() {
         assert_eq!(link.children[0].kind, "code");
     }
 }
+
+#[test]
+fn native_control_names_collapse_multiline_phrasing_whitespace() {
+    let doc = parse_and_validate(
+        r#"<document version="1">
+        <page title="Account">
+            <button action="open">Open
+               the <text><strong>world</strong></text>   view</button>
+            <link to="/guide"><code>Account  guide</code></link>
+        </page>
+    </document>"#,
+    )
+    .expect("semantic source validates");
+    for platform in ["mac", "windows", "gnome"] {
+        let target = id_render::compose::TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: Default::default(),
+        };
+        let composed = id_render::compose::compose(&doc, &target, &Default::default())
+            .expect("native composition succeeds");
+        let (artefact, _) = lower_native(&doc, &composed).expect("native lowering succeeds");
+        let page = &artefact.a11y.children[0];
+        assert_eq!(page.name, "Account");
+        assert_eq!(page.children[0].name, "Open the world view");
+        assert_eq!(page.children[0].role, "button");
+        assert_eq!(page.children[1].name, "Account guide");
+        assert_eq!(page.children[1].role, "link");
+    }
+}
