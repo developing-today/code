@@ -9,6 +9,10 @@ Kinematics := {}.{
     magnitude : Vec2 -> Try(Fixed, [Overflow])
     magnitude = |vector| Fixed.hypot(vector.x, vector.y)
 
+    ## Dot product rounded toward zero once after summing both products.
+    dot : Vec2, Vec2 -> Try(Fixed, [Overflow])
+    dot = |left, right| Fixed.sum_products(left.x, right.x, left.y, right.y)
+
     ## Semi-implicit Euler: update velocity, then advance position with
     ## that velocity. All math uses checked Q16.16 and truncates toward
     ## zero. Negative duration is refused. An overflow in either axis
