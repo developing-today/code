@@ -193,3 +193,10 @@ expect {
     Dict.get(maxima, "a") == Ok(9) and Dict.get(maxima, "b") == Ok(7)
     and Dict.get(maxima, "absent") == Err(KeyNotFound)
 }
+
+expect Cursor.contiguous_through(0, [4, 0, 2, 1, 2]) == 2
+expect Cursor.contiguous_through(7, [10, 8, 9, 8, 12, 6]) == 10
+expect Cursor.contiguous_through(7, [6, 7, 9]) == 7
+expect Cursor.contiguous_through(30, []) == 30
+expect Cursor.contiguous_through(18446744073709551614, [18446744073709551615, 0]) == 18446744073709551615
+expect Cursor.contiguous_through(18446744073709551615, [0, 1]) == 18446744073709551615
