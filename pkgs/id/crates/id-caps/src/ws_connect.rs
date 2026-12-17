@@ -1,10 +1,10 @@
 //! The `ws.connect` and `net.connect` request contracts (#21547).
 //!
-//! `net.connect` is in the catalog but has no executor, and there is
-//! no capability for an outbound WebSocket at all. Protocol viewers
-//! and bridges reach remote sockets through host-side proxy routes
-//! instead. This module is the pure half of both capabilities: what
-//! a program may ask to dial, checked before any connection is made.
+//! Protocol viewers and bridges used to reach remote sockets only
+//! through host-side proxy routes. This module is the pure half of
+//! both capabilities and their `send` and `close` companions: what a
+//! program may ask to dial or write, checked before any connection is
+//! made. id-worlds runs them (`world/ws_client.rs`).
 //!
 //! Both reuse the `http.fetch` operator allowlist (#1062) and its
 //! exact `host[:port]` match. A `ws://` URL is matched as `http://`
@@ -303,6 +303,56 @@ pub fn net_entry_admits(entry: &str, target: &NetConnect) -> bool {
     validate_http_fetch_entry(entry).is_ok_and(|canonical| canonical == target.entry)
 }
 
+/// The capability that writes bytes to an open outbound raw socket.
+pub const NET_SEND_CAP: &str = "net.send";
+
+/// The capability that closes an outbound raw socket.
+pub const NET_CLOSE_CAP: &str = "net.close";
+
+/// The most bytes one `net.send` may write.
+pub const MAX_NET_SEND_BYTES: usize = 64 * 1024;
+
+/// The most bytes one inbound `net` event carries. A longer read is
+/// split across events.
+pub const MAX_NET_READ_CHUNK_BYTES: usize = 16 * 1024;
+
+/// The arguments a program sends with a `net.send`: the socket the
+/// `net.connect` result named and the bytes, standard base64.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetSendArgs {
+    /// The socket id from the `net.connect` result.
+    pub socket: u64,
+    /// The bytes to write, standard base64.
+    pub data: String,
+}
+
+/// Check a `net.send` and return the socket and the still-encoded
+/// bytes. The executor decodes them.
+///
+/// # Errors
+///
+/// A bad-args [`CapError`] whose reason is `malformed_args` or
+/// `message_too_large`.
+pub fn validate_net_send(args: &serde_json::Value) -> Result<(u64, String), CapError> {
+    let args: NetSendArgs = serde_json::from_value(args.clone())
+        .map_err(|_error| CapError::bad_args_with("malformed_args"))?;
+    if args.data.len() / 4 * 3 > MAX_NET_SEND_BYTES {
+        return Err(CapError::bad_args_with("message_too_large"));
+    }
+    Ok((args.socket, args.data))
+}
+
+/// Check a `net.close` and return the socket it names. The shape is
+/// the same as `ws.close`.
+///
+/// # Errors
+///
+/// A bad-args [`CapError`] whose reason is `malformed_args`.
+pub fn validate_net_close(args: &serde_json::Value) -> Result<u64, CapError> {
+    validate_ws_close(args)
+}
+
 /// The capability that sends one message on an open outbound WebSocket.
 pub const WS_SEND_CAP: &str = "ws.send";
 
@@ -396,7 +446,7 @@ pub fn validate_ws_close(args: &serde_json::Value) -> Result<u64, CapError> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use serde_json::json;
 
@@ -404,6 +454,33 @@ mod tests {
 
     fn ws_refusal(args: &serde_json::Value) -> CapError {
         validate_ws_connect(args).expect_err("connect must be refused")
+    }
+
+    #[test]
+    fn net_send_takes_base64_within_the_cap() {
+        assert_eq!(
+            validate_net_send(&serde_json::json!({"socket": 2, "data": "aGk="})).unwrap(),
+            (2, "aGk=".to_owned())
+        );
+        let huge = "A".repeat((MAX_NET_SEND_BYTES / 3 + 1) * 4);
+        assert_eq!(
+            validate_net_send(&serde_json::json!({"socket": 2, "data": huge}))
+                .unwrap_err()
+                .reason()
+                .map(String::as_str),
+            Some("message_too_large")
+        );
+        assert_eq!(
+            validate_net_send(&serde_json::json!({"socket": 2, "text": "hi"}))
+                .unwrap_err()
+                .reason()
+                .map(String::as_str),
+            Some("malformed_args")
+        );
+        assert_eq!(
+            validate_net_close(&serde_json::json!({"socket": 4})).unwrap(),
+            4
+        );
     }
 
     #[test]

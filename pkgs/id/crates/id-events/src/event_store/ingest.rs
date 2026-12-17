@@ -1692,7 +1692,7 @@ pub(super) fn present_in(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::event_store::waiting_rows::{self, Row};
     use crate::groups::event::encode as encode_group_event;
@@ -1706,11 +1706,11 @@ mod tests {
 
     const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 
-    fn key(n: u8) -> SigningKey {
+    pub(in crate::event_store) fn key(n: u8) -> SigningKey {
         SigningKey::from_bytes(&[n; 32])
     }
 
-    fn author(key: &SigningKey) -> AuthorKey {
+    pub(in crate::event_store) fn author(key: &SigningKey) -> AuthorKey {
         *key.verifying_key().as_bytes()
     }
 
@@ -1750,7 +1750,7 @@ mod tests {
         events
     }
 
-    fn open() -> (tempfile::TempDir, EventStore) {
+    pub(in crate::event_store) fn open() -> (tempfile::TempDir, EventStore) {
         open_with(WaitingLimits::default())
     }
 
@@ -1760,7 +1760,7 @@ mod tests {
         (dir, store)
     }
 
-    fn ingest(store: &mut EventStore, event: &Event) -> Ingest {
+    pub(in crate::event_store) fn ingest(store: &mut EventStore, event: &Event) -> Ingest {
         store.ingest(&event.bytes, 0).unwrap()
     }
 
@@ -3467,6 +3467,182 @@ mod tests {
         store.check_invariants().unwrap();
     }
 
+    /// The memo contract under concurrent readers (#26883): readers on
+    /// several threads share the store's read lock and fill both memos
+    /// while a membership removal commits under the write lock. Every
+    /// reader's sequence of rosters is linearizable against that one
+    /// write: it sees the two-member roster, then the one-member roster,
+    /// and never the old roster again once it has seen the new one. After
+    /// the write, every read on every thread sees it.
+    #[test]
+    fn test_concurrent_roster_readers_see_a_later_write() {
+        use id_store::store_traits::SharedEventStore;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (alice, bob) = (key(71), key(72));
+        let (_dir, mut store) = open();
+        let create = GroupAction::Create {
+            initial_members: vec![
+                (individual(&alice), p2panda_auth::Access::manage()),
+                (individual(&bob), p2panda_auth::Access::read()),
+            ],
+        };
+        let (create_event, create_body) = group_op(&alice, 0, None, vec![], None, &create);
+        let group = create_event.id;
+        ingest_op(&mut store, &create_event, &create_body);
+        let remove_bob = GroupAction::Remove {
+            member: individual(&bob),
+        };
+        let (remove_event, remove_body) = group_op(
+            &alice,
+            1,
+            Some(create_event.id),
+            vec![create_event.id],
+            Some(group),
+            &remove_bob,
+        );
+        let mut both = vec![author(&alice), author(&bob)];
+        both.sort_unstable();
+        let only_alice = vec![author(&alice)];
+
+        let shared = SharedEventStore::new(store);
+        let written = AtomicBool::new(false);
+        let read_roster = |shared: &SharedEventStore<EventStore>| {
+            let mut roster = shared
+                .read(|store| Ok(store.roster(&group)))
+                .unwrap()
+                .unwrap();
+            roster.sort_unstable();
+            roster
+        };
+        let read_create = |shared: &SharedEventStore<EventStore>| {
+            shared
+                .read(|store| Ok(store.event_by_id(&group)))
+                .unwrap()
+                .unwrap()
+                .map(|event| event.id)
+        };
+
+        std::thread::scope(|scope| {
+            let readers: Vec<_> = (0..6)
+                .map(|_| {
+                    let shared = shared.clone();
+                    let (both, only_alice, written) = (&both, &only_alice, &written);
+                    scope.spawn(move || {
+                        let mut seen_new = false;
+                        for _ in 0..200 {
+                            // Read the flag before the roster: a reader that
+                            // saw the write committed must see its effect.
+                            let committed = written.load(Ordering::SeqCst);
+                            let roster = read_roster(&shared);
+                            assert_eq!(read_create(&shared), Some(group));
+                            if roster == *only_alice {
+                                seen_new = true;
+                            } else {
+                                assert_eq!(roster, *both, "a roster no history produces");
+                                assert!(!seen_new, "the old roster came back after the new one");
+                                assert!(!committed, "a read after the write saw the old roster");
+                            }
+                        }
+                    })
+                })
+                .collect();
+            let writer = scope.spawn(|| {
+                std::thread::yield_now();
+                let outcome = shared
+                    .ingest(&remove_event.bytes, Some(&remove_body), 0)
+                    .unwrap();
+                assert!(matches!(outcome, Ingest::Accepted { .. }), "{outcome:?}");
+                written.store(true, Ordering::SeqCst);
+            });
+            writer.join().unwrap();
+            for reader in readers {
+                reader.join().unwrap();
+            }
+        });
+
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                let shared = shared.clone();
+                let only_alice = &only_alice;
+                scope.spawn(move || {
+                    for _ in 0..20 {
+                        assert_eq!(read_roster(&shared), *only_alice);
+                    }
+                });
+            }
+        });
+        shared
+            .read(|store| Ok(store.check_invariants()))
+            .unwrap()
+            .unwrap();
+    }
+
+    /// Compaction leaves the store generation alone (#26883), which is
+    /// sound only because it changes no roster: it keeps membership
+    /// actions and every applied event's residue. Oracle: a roster
+    /// memoized before compaction is still served after it, without a
+    /// new fold, and equals the roster a fresh store resolves from the
+    /// compacted file after a reopen.
+    #[test]
+    fn test_roster_memo_survives_compaction() {
+        let (alice, bob) = (key(73), key(74));
+        let (dir, mut store) = open();
+        let create = GroupAction::Create {
+            initial_members: vec![
+                (individual(&alice), p2panda_auth::Access::manage()),
+                (individual(&bob), p2panda_auth::Access::read()),
+            ],
+        };
+        let (create_event, create_body) = group_op(&alice, 0, None, vec![], None, &create);
+        let group = create_event.id;
+        ingest_op(&mut store, &create_event, &create_body);
+        let mut backlink = Some(create_event.id);
+        for seq in 1..5 {
+            let message = event(&alice, seq, backlink, Vec::new(), "message");
+            backlink = Some(message.id);
+            assert!(matches!(
+                ingest(&mut store, &message),
+                Ingest::Accepted { .. }
+            ));
+        }
+
+        let mut before = store.roster(&group).unwrap();
+        before.sort_unstable();
+        let resolutions = store.roster_resolutions();
+
+        let policy = super::super::CompactionPolicy {
+            live_kinds: ["message", "group.op"]
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            retain_recent: 0,
+        };
+        let compacted = store.compact(&policy).unwrap();
+        assert!(
+            compacted >= 1,
+            "the test needs compaction to reclaim something"
+        );
+        assert!(store.event_applied(&group).unwrap(), "the group op is kept");
+
+        let mut memoized = store.roster(&group).unwrap();
+        memoized.sort_unstable();
+        assert_eq!(memoized, before);
+        assert_eq!(
+            store.roster_resolutions(),
+            resolutions,
+            "served from the memo"
+        );
+        store.check_invariants().unwrap();
+
+        drop(store);
+        let reopened = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let mut fresh = reopened.roster(&group).unwrap();
+        fresh.sort_unstable();
+        assert_eq!(fresh, memoized, "the memo answer matches a fresh resolve");
+        assert_eq!(reopened.roster_resolutions(), 1);
+    }
+
     /// The fold gate is a function of the stored set, so it survives a reopen (replay) and a
     /// manager's removal of a plain member — an operation the fold allows — still applies.
     #[test]
@@ -4936,7 +5112,7 @@ mod tests {
     /// shuffled from `seed`. Their `after` hashes name the anchor chain, of `key(23)`, which has no
     /// fork. A fourth author's events name any event generated before them, rivals included, so an
     /// `after` hash can name a fork proof header, and a later fork at a lower point can supersede it.
-    fn scenario(seed: u64) -> Vec<Event> {
+    pub(in crate::event_store) fn scenario(seed: u64) -> Vec<Event> {
         let mut rng = Rng(seed);
         let mut all: Vec<Event> = Vec::new();
         let anchor_key = key(23);
