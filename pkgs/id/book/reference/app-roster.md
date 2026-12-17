@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `1ecb28b4c5fb09a2ba6ef2ae21cb48ec3f6695a779d3f119123f9e626ccdd216` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `374cba975b9a0d87ebd43f4ea52468ec9906152c684d1956120d411e20c31ef8` (sorted paths and manifest contents).
 
-Tracked app manifests: **221**.
+Tracked app manifests: **222**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -189,6 +189,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `shift-hours` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shikaku` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `shutter-nine` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `skat` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sketch` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sky-courier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `slipstream-sleds` | `program/` | roc-world, roc-web-wasm, roc-stdio |
