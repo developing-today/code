@@ -9,7 +9,8 @@ the first entry; an untitled feed is not named after one of its entries.
 The first nonempty Atom `link` with `rel="alternate"` or no `rel` supplies
 the entry link ([RFC 4287 §4.2.7.2](https://www.rfc-editor.org/rfc/rfc4287#section-4.2.7.2)).
 Relations such as `self` and `enclosure` are not treated as article links.
-URLs are returned as source text, not fetched or validated.
+Entry URLs decode `&amp;` once so query separators are preserved; other
+references and percent escapes are unchanged. Links are not fetched or validated.
 
 Alias `package.roc` as `feed` in a consumer manifest, then use
 `import feed.App` and `App.parse_feed(xml)`.
