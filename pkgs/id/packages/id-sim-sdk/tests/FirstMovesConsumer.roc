@@ -59,3 +59,25 @@ expect match (
     (Err(Unreachable), Err(Outside)) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    axes = [0.U64, 1, 2, 3, 4, 5, 6, 7]
+    positions = List.fold(axes, [], |acc, row| List.concat(acc, List.map(axes, |column| row * 8 + column)))
+    List.all(positions, |at| {
+        expected = List.keep_if(positions, |candidate| {
+            x0 = at % 8
+            y0 = at / 8
+            x1 = candidate % 8
+            y1 = candidate / 8
+            at != candidate and x0 <= x1 + 1 and x1 <= x0 + 1 and y0 <= y1 + 1 and y1 <= y0 + 1
+        })
+        found = BitBoard.neighbors_eight(bits([at]))
+        BitBoard.to_mask(found) == BitBoard.to_mask(bits(expected))
+    })
+}
+
+expect {
+    diagonal = BitBoard.neighbors_eight(bits([0, 63]))
+    BitBoard.to_mask(diagonal) == BitBoard.to_mask(bits([1, 8, 9, 54, 55, 62]))
+        and BitBoard.to_mask(BitBoard.neighbors(bits([0, 63]))) == BitBoard.to_mask(bits([1, 8, 55, 62]))
+}
