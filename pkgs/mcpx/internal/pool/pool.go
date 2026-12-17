@@ -362,20 +362,23 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.mu.Unlock()
 
 			in, err := p.startLane(ctx, legacy, rs)
-			if !legacy && stdinContaminatedRefusal(err) {
-				// The predecessor's stdin pump can fail after the pool entry is
-				// retired. The supervisor rejects another attach until its child
-				// is restarted; restart it here instead of recording a start
-				// failure and putting the pool into cooldown.
-				in, err = p.startLaneMode(ctx, legacy, rs, dialRestart)
-			}
-			if !legacy && alreadyAttachedRefusal(err) {
+			if !legacy {
 				// A supervisor can still have the previous transport attached
-				// briefly after its pool entry was retired. That refusal is
-				// transient: retry before recording a pool-wide start failure
-				// and making the next caller trip over restart cooldown.
+				// briefly after its pool entry was retired. Once it detaches, its
+				// stdin pump may report a partial write and mark the child dirty.
+				// Retry that refusal by restarting the child; both refusals are
+				// transient handoff states, not pool-wide start failures.
 				deadline := time.Now().Add(probeRedialBudget)
-				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) {
+				for time.Now().Before(deadline) {
+					if stdinContaminatedRefusal(err) {
+						in, err = p.startLaneMode(ctx, legacy, rs, dialRestart)
+						if err == nil {
+							break
+						}
+					}
+					if !alreadyAttachedRefusal(err) {
+						break
+					}
 					select {
 					case <-ctx.Done():
 					case <-time.After(probeRedialInterval):
