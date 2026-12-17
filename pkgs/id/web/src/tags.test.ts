@@ -190,7 +190,7 @@ describe("loadFileTags response validation (#7841)", () => {
 
     vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, json: async () => ({}) }));
     try {
-      await window.idApp.loadFileTags("other.md");
+      await window.idApp.loadFileTags("test.md");
     } finally {
       vi.unstubAllGlobals();
     }
