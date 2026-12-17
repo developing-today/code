@@ -151,6 +151,7 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
   let owner, slot, row, previousSession = true, active = false;
   let localTimer, cloudTimer, lastUpload = 0, retry = 0;
   let ready = false, pending = false, pendingDisk = 0, busy = false, reading = false;
+  let checkpointOnDevice = false;
   let stopped = "", warning = "", remote, changes = 0;
   let saved = Promise.resolve(), manualOpened = false, parked;
 
@@ -158,7 +159,7 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     const clash = remote && row?.copy && remote.head !== row.base;
     const locked = !ready || !!stopped || busy || reading;
     const note = stopped || warning || (!ready ? "Opening…" :
-      pendingDisk || pending ? "Saving on device…" :
+      !checkpointOnDevice && (pendingDisk || pending) ? "Saving on device…" :
       owner && !allowed() ? (row.copy ? "Saved locally · " : "")+"Cloud backups paused" :
       clash ? "Changed on another device" :
       !row.copy && remote?.head ? "Backup available" :
@@ -197,7 +198,11 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     pendingDisk++;
     // Requests in one database are sequenced in creation order. Enqueue
     // immediately so a pagehide flush can finish after the document exits.
-    saved = slot(revision,row).catch(error=>{
+    const next = row;
+    saved = slot(revision,next).then(()=>{
+      // Report the durable checkpoint, not each brief write during live play.
+      checkpointOnDevice = !!next.copy;
+    }).catch(error=>{
       if (!stopped) stop(error.message === conflict ? conflict : "Device storage unavailable. Save manually.");
     }).finally(()=>{pendingDisk--;draw();});
     draw();
@@ -436,6 +441,7 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     slot = await openSlot([namespace,meta.id,meta.version],automatic && !!owner && device);
     const existing = await slot();
     row = existing ?? {revision:0,base:null,enabled:false,unsent:false};
+    checkpointOnDevice = !!row.copy;
     // Legacy sessions had no explicit preference marker. A disabled
     // account with prior backup history must stay disabled. A new or
     // never-backed-up working copy now follows the host default.
