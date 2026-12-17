@@ -105,7 +105,7 @@ apply = |model, words| {
 
 ## Parse a whole number from ASCII digits only (no sign, no decimals);
 ## an empty or non-digit string is an error, never a silent zero.
-parse_km : Str -> Result(U64, [Invalid])
+parse_km : Str -> Try(U64, [Invalid])
 parse_km = |text| {
     bytes = Str.to_utf8(text)
     if List.is_empty(bytes) or List.any(bytes, |b| b < 48 or b > 57) {
@@ -117,7 +117,7 @@ parse_km = |text| {
 }
 
 ## Parse one time field: ASCII digits only, zero allowed.
-parse_field : Str -> Result(U64, [Invalid])
+parse_field : Str -> Try(U64, [Invalid])
 parse_field = |text| {
     bytes = Str.to_utf8(text)
     if List.is_empty(bytes) or List.any(bytes, |b| b < 48 or b > 57) {
@@ -131,7 +131,7 @@ parse_field = |text| {
 ## Parse "mm:ss" or "h:mm:ss" into total seconds; every field must be
 ## ASCII digits, minutes and seconds fields must be under 60 when a
 ## larger field precedes them, and the total must be positive.
-parse_time : Str -> Result(U64, [Invalid])
+parse_time : Str -> Try(U64, [Invalid])
 parse_time = |text| {
     parts = Str.split_on(text, ":")
     if List.len(parts) == 2 or List.len(parts) == 3 {
