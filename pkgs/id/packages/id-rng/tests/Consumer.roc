@@ -186,3 +186,21 @@ expect {
 expect Rng.draw_balanced_indices(0, []) == Ok({ state: 0, indices: [] })
 expect Rng.draw_balanced_indices(1, [7, 0, 6]) == Err(EmptyRangeAt(1))
 expect Rng.draw_balanced_indices(1, List.repeat(0, 65)) == Err(TooManyDraws)
+
+expect {
+    initial = 9223372036854775808.U64
+    wide_bound = 9223372036854775809.U64
+    first_part = [wide_bound]
+    rest = List.repeat(3.U64, 63)
+    match (Rng.draw_balanced_indices(initial, first_part), Rng.draw_balanced_indices(initial, List.concat(first_part, rest))) {
+        (Ok(prefix), Ok(whole)) => match Rng.draw_balanced_indices(prefix.state, rest) {
+            Ok(suffix) => prefix.state == 4475972310441394344 and
+                whole.state == suffix.state and whole.indices == List.concat(prefix.indices, suffix.indices) and
+                List.len(whole.indices) == 64
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect Rng.draw_balanced_indices(1, List.append(List.repeat(1.U64, 63), 0)) == Err(EmptyRangeAt(63))
