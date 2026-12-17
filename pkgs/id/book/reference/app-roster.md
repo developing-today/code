@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `c959fd820386bfe7842e9deba4b872f5e16f4b51c08d61a5aefbd5cee3ad6e42` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `c363a006b3534c8cc3045d462794a6ad308ff87ffbc53c63b27197b32bb42903` (sorted paths and manifest contents).
 
-Tracked app manifests: **223**.
+Tracked app manifests: **224**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -155,6 +155,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `pastebin` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pastebin-snippet` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `patience` | `program/` | roc-world, roc-web-wasm |
+| `paycheck-estimator` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pebble-sow` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `peg-solitaire` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pentomino-tiling` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
