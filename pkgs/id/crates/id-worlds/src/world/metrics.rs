@@ -537,6 +537,6 @@ mod tests {
         assert_eq!(snapshot.hotness.band, HotnessBand::Warning);
         assert_eq!(snapshot.hotness.samples, 3);
         let json = serde_json::to_value(&snapshot).unwrap();
-        assert_eq!(json["hotness"]["band"], "critical");
+        assert_eq!(json["hotness"]["band"], "warning");
     }
 }
