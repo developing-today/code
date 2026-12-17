@@ -7,6 +7,7 @@ Conversion := {}.{
     AreaUnit := [SquareCentimeter, SquareMeter, SquareInch, SquareFoot, InternationalAcre, Hectare].{}
     VolumeUnit := [Milliliter, Liter, UsLiquidGallon, UsCustomaryCup, UsFluidOunce].{}
     DurationUnit := [Microsecond, Millisecond, Second, Minute, Hour, Day, Week].{}
+    EnergyUnit := [Joule, Kilojoule, Megajoule, WattHour, KilowattHour].{}
     TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
     TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
     Rational := { numerator : I64, denominator : I64 }.{}
@@ -83,6 +84,17 @@ Conversion := {}.{
         }
     }
 
+    ## Signed thousandths of source energy to exact whole destination energy.
+    ## Ratios use joules, so 1 Wh = 3,600 J and the cap keeps all products in I64.
+    convert_energy : I64, EnergyUnit, EnergyUnit -> Try(Rational, Failure)
+    convert_energy = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * energy_factor(source), 1000 * energy_factor(destination)))
+        }
+    }
+
     ## Convert signed thousandths of a source degree; output is the exact
     ## number of whole destination degrees as a reduced signed fraction.
     ## Both source signs are bounded to 1,000,000,000 thousandths; actual
@@ -140,6 +152,15 @@ duration_factor = |unit| match unit {
     Conversion.DurationUnit.Hour => 3600000000
     Conversion.DurationUnit.Day => 86400000000
     Conversion.DurationUnit.Week => 604800000000
+}
+
+energy_factor : Conversion.EnergyUnit -> I64
+energy_factor = |unit| match unit {
+    Conversion.EnergyUnit.Joule => 1
+    Conversion.EnergyUnit.Kilojoule => 1000
+    Conversion.EnergyUnit.Megajoule => 1000000
+    Conversion.EnergyUnit.WattHour => 3600
+    Conversion.EnergyUnit.KilowattHour => 3600000
 }
 
 UnitInfo : { is_length : Bool, factor : I64 }
