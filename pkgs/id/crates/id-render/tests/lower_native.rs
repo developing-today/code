@@ -475,13 +475,12 @@ fn native_control_names_include_authored_phrasing_in_source_order() {
 }
 
 #[test]
-fn native_control_names_collapse_multiline_phrasing_whitespace() {
+fn native_images_use_authored_alt_not_the_source_location() {
     let doc = parse_and_validate(
         r#"<document version="1">
-        <page title="Account">
-            <button action="open">Open
-               the <text><strong>world</strong></text>   view</button>
-            <link to="/guide"><code>Account  guide</code></link>
+        <page title="Report">
+            <image src="chart.png" alt="May sales chart"></image>
+            <image src="border.png" alt=""></image>
         </page>
     </document>"#,
     )
@@ -496,10 +495,9 @@ fn native_control_names_collapse_multiline_phrasing_whitespace() {
             .expect("native composition succeeds");
         let (artefact, _) = lower_native(&doc, &composed).expect("native lowering succeeds");
         let page = &artefact.a11y.children[0];
-        assert_eq!(page.name, "Account");
-        assert_eq!(page.children[0].name, "Open the world view");
-        assert_eq!(page.children[0].role, "button");
-        assert_eq!(page.children[1].name, "Account guide");
-        assert_eq!(page.children[1].role, "link");
+        assert_eq!(page.children[0].role, "img");
+        assert_eq!(page.children[0].name, "May sales chart");
+        assert_eq!(page.children[1].role, "img");
+        assert_eq!(page.children[1].name, "");
     }
 }
