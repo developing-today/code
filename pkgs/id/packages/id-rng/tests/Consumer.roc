@@ -156,3 +156,16 @@ expect Rng.draw_indices(0, List.repeat(1, 64)) == Ok({
 expect Rng.draw_indices(7, [4, 19, 0, 21]) == Err(EmptyRangeAt(2))
 
 expect Rng.draw_indices(7, List.repeat(0, 65)) == Err(TooManyDraws)
+
+expect Rng.draw_balanced_index(1, 0) == Err(EmptyRange)
+expect Rng.draw_balanced_index(1, 1) == Ok({ state: 1082269761, index: 0 })
+expect Rng.draw_balanced_index(1, 18446744073709551615) == Ok({ state: 1082269761, index: 1082269760 })
+expect Rng.draw_balanced_index(0, 6) == Ok({ state: 8748534153485358512, index: 1 })
+
+# The first eleven states are above the admissible bound; the twelfth is
+# returned, so a resumed caller continues from the accepted state.
+expect Rng.draw_balanced_index(9223372036854775808, 9223372036854775809) ==
+    Ok({ state: 4475972310441394344, index: 4475972310441394343 })
+
+expect Rng.draw_balanced_index(14627148655744258612, 9223372036854775809) ==
+    Ok({ state: 5319744963004221134, index: 5319744963004221133 })
