@@ -19,6 +19,36 @@ Fixed := { raw : I32 }.{
     to_int : Fixed -> I64
     to_int = |value| I64.div_trunc_by(wide(value), scale)
 
+    ## Round toward negative infinity, for example to the containing cell.
+    floor_int : Fixed -> I64
+    floor_int = |value| {
+        whole = to_int(value)
+        if wide(value) < whole * scale { whole - 1 } else { whole }
+    }
+
+    ## Round toward positive infinity. The widened integer can hold 32768.
+    ceil_int : Fixed -> I64
+    ceil_int = |value| {
+        whole = to_int(value)
+        if wide(value) > whole * scale { whole + 1 } else { whole }
+    }
+
+    ## Round to the closest integer without floats; exact halves choose even.
+    round_int_even : Fixed -> I64
+    round_int_even = |value| {
+        whole = to_int(value)
+        fraction = wide(value) - whole * scale
+        magnitude = if fraction < 0 { 0 - fraction } else { fraction }
+        half = scale / 2
+        if magnitude < half or (magnitude == half and whole % 2 == 0) {
+            whole
+        } else if fraction < 0 {
+            whole - 1
+        } else {
+            whole + 1
+        }
+    }
+
     add : Fixed, Fixed -> Try(Fixed, [Overflow])
     add = |left, right| checked(wide(left) + wide(right))
 
