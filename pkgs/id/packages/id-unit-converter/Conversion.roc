@@ -6,6 +6,7 @@ Conversion := {}.{
     SpeedUnit := [MetersPerSecond, KilometersPerHour, MilesPerHour, FeetPerSecond, Knot].{}
     AreaUnit := [SquareCentimeter, SquareMeter, SquareInch, SquareFoot, InternationalAcre, Hectare].{}
     VolumeUnit := [Milliliter, Liter, UsLiquidGallon, UsCustomaryCup, UsFluidOunce].{}
+    DurationUnit := [Microsecond, Millisecond, Second, Minute, Hour, Day, Week].{}
     TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
     TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
     Rational := { numerator : I64, denominator : I64 }.{}
@@ -71,6 +72,17 @@ Conversion := {}.{
         }
     }
 
+    ## Fixed elapsed durations, not civil time. A day is 24 hours and a
+    ## week is seven days. One million input thousandths still fits I64.
+    convert_duration : I64, DurationUnit, DurationUnit -> Try(Rational, Failure)
+    convert_duration = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * duration_factor(source), 1000 * duration_factor(destination)))
+        }
+    }
+
     ## Convert signed thousandths of a source degree; output is the exact
     ## number of whole destination degrees as a reduced signed fraction.
     ## Both source signs are bounded to 1,000,000,000 thousandths; actual
@@ -117,6 +129,17 @@ Conversion := {}.{
             Ok(reduce_ratio(delta_ninths, denominator))
         }
     }
+}
+
+duration_factor : Conversion.DurationUnit -> I64
+duration_factor = |unit| match unit {
+    Conversion.DurationUnit.Microsecond => 1
+    Conversion.DurationUnit.Millisecond => 1000
+    Conversion.DurationUnit.Second => 1000000
+    Conversion.DurationUnit.Minute => 60000000
+    Conversion.DurationUnit.Hour => 3600000000
+    Conversion.DurationUnit.Day => 86400000000
+    Conversion.DurationUnit.Week => 604800000000
 }
 
 UnitInfo : { is_length : Bool, factor : I64 }
