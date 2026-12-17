@@ -109,6 +109,8 @@ echo "=== nonogram-picross deals, unique-solution check and moves (#26126) ==="
 roc test apps/nonogram-picross/game/main.roc
 echo "=== sudoku deals, unique-solution carving and moves (#26159) ==="
 roc test apps/sudoku/game/main.roc
+echo "=== hitori deals, shading rules and moves (#26231) ==="
+roc test apps/hitori/game/main.roc
 echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
 roc test apps/slitherlink/game/main.roc
 echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
