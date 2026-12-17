@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `29e3cdddfd678b53f25e654e060c8f50e79b50b82e9b36b2a2df29f42ff5c85e` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `840c0489e0d71df665fc01325d57f110c0bba2e897e9b077530fee51618cafaf` (sorted paths and manifest contents).
 
-Tracked app manifests: **284**.
+Tracked app manifests: **288**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -10,6 +10,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | --- | --- | --- |
 | `akari-lightup` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `anagram-arena` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `ant-colony-sim` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `artillery-wind` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `asteroids` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `atc-sequencing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -221,6 +222,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `rent-affordability` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `resistor-code` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `reversi` | `program/` | roc-world, roc-web-wasm |
+| `rhythm-lanes` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `ribbon-rush` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `river-crossing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `roof-pitch-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -275,7 +277,9 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `trio-drop` | `program/` | roc-world, roc-web-wasm |
 | `trip-cost` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `tunnel-digger` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `twelve-bridges` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `twin-banco` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `twinstick-arena` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `twitter` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `tyre-size-compare` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `unit-price` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
