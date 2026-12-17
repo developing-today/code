@@ -156,6 +156,9 @@ roc test apps/set-daily/core/main.roc
 echo "=== ohms-led-divider Ohm's law, LED resistor and divider fixtures (#26013) ==="
 roc test apps/ohms-led-divider/core/main.roc
 
+echo "=== dipole-antenna dipole, vertical and folded length fixtures (#26023) ==="
+roc test apps/dipole-antenna/core/main.roc
+
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="

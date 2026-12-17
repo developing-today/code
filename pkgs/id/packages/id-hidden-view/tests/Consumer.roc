@@ -31,3 +31,22 @@ expect HiddenView.by_visibility(3, team_mask, hands) == HiddenView.concealed(han
 expect HiddenView.by_visibility(0, [Bool.True, Bool.True], hands) == HiddenView.concealed(hands)
 expect HiddenView.by_visibility(0, [Bool.True, Bool.True, Bool.True, Bool.True], hands) == HiddenView.concealed(hands)
 expect HiddenView.by_visibility(1, [Bool.False, Bool.False, Bool.False], hands) == HiddenView.concealed(hands)
+
+expect HiddenView.by_card_visibility(1, [[Bool.True, Bool.False], [], [Bool.False, Bool.True]],
+    [["A", "private-1"], [], ["private-2", "K"]]) ==
+    [[FaceUp("A"), FaceDown], [], [FaceDown, FaceUp("K")]]
+
+expect {
+    flags = [[Bool.True, Bool.False], [Bool.False]]
+    HiddenView.by_card_visibility(0, flags, [["A", "x"], ["y"]]) ==
+    HiddenView.by_card_visibility(0, flags, [["A", "changed"], ["also changed"]])
+}
+
+expect {
+    card_hands = [["A"], [], ["K", "Q"]]
+    closed = [[FaceDown], [], [FaceDown, FaceDown]]
+    HiddenView.by_card_visibility(0, [[Bool.True], [], [Bool.True]], card_hands) == closed
+    and HiddenView.by_card_visibility(4, [[Bool.True], [], [Bool.True, Bool.True]], card_hands) == closed
+    and HiddenView.by_card_visibility(0, [[Bool.True], [Bool.True], [Bool.True, Bool.True]], card_hands) == closed
+    and HiddenView.by_card_visibility(0, [[Bool.True], []], card_hands) == closed
+}

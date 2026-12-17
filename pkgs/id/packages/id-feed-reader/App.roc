@@ -12,21 +12,84 @@ empty_feed = { title: "", entries: [] }
 ## It is intentionally a small feed subset, not a general-purpose XML parser.
 App := {}.{
     parse_feed : Str -> Feed
-    parse_feed = |xml| parse_feed_impl(xml)
+    parse_feed = |xml| parse_feed_impl(without_comments(xml))
+}
+
+# Ignore XML comment contents before scanning any tags. Preserve CDATA
+# verbatim here: comment delimiters inside it are text, not markup.
+without_comments : Str -> Str
+without_comments = |xml| {
+    if Str.contains(xml, "<!--") {
+        Str.from_utf8_lossy(keep_xml(Str.to_utf8(xml), 0, 0, []))
+    } else {
+        xml
+    }
+}
+
+keep_xml : List(U8), U64, U64, List(U8) -> List(U8)
+keep_xml = |bytes, kept_from, cursor, result| {
+    size = List.len(bytes)
+    at = find_bytes(bytes, [60, 33], cursor)
+    if at >= size {
+        List.concat(result, List.sublist(bytes, { start: kept_from, len: size - kept_from }))
+    } else if bytes_match(bytes, Str.to_utf8("<!--"), at, 0) {
+        kept = List.concat(result, List.sublist(bytes, { start: kept_from, len: at - kept_from }))
+        closed = find_bytes(bytes, Str.to_utf8("-->"), at + 4)
+        if closed >= size { kept }
+        else { keep_xml(bytes, closed + 3, closed + 3, kept) }
+    } else if bytes_match(bytes, Str.to_utf8("<![CDATA["), at, 0) {
+        closed = find_bytes(bytes, Str.to_utf8("]]>"), at + 9)
+        if closed >= size {
+            List.concat(result, List.sublist(bytes, { start: kept_from, len: size - kept_from }))
+        } else {
+            keep_xml(bytes, kept_from, closed + 3, result)
+        }
+    } else {
+        keep_xml(bytes, kept_from, at + 2, result)
+    }
+}
+
+# This reader accepts an optional UTF-8 BOM and XML declaration. The
+# first element, not a nested tag or a longer name, chooses the format.
+document_root : List(U8) -> U64
+document_root = |bytes| {
+    bom = [239, 187, 191]
+    start = if bytes_match(bytes, bom, 0, 0) { 3 } else { 0 }
+    first = skip_xml_space(bytes, start)
+    if bytes_match(bytes, Str.to_utf8("<?xml"), first, 0) and xml_space(List.get(bytes, first + 5) ?? 0) {
+        end = find_bytes(bytes, Str.to_utf8("?>"), first + 5)
+        if end >= List.len(bytes) { end } else { skip_xml_space(bytes, end + 2) }
+    } else {
+        first
+    }
+}
+
+root_matches : List(U8), U64, Str -> Bool
+root_matches = |bytes, root, tag| {
+    prefix = Str.to_utf8("<${tag}")
+    if bytes_match(bytes, prefix, root, 0) {
+        match find_element_open(bytes, prefix, root) {
+            Ok(element) => element.start == root
+            Err(NoEntry) => Bool.False
+        }
+    } else {
+        Bool.False
+    }
 }
 
 parse_feed_impl : Str -> Feed
 parse_feed_impl = |xml| {
-    is_atom = Str.contains(xml, "<feed")
-    is_rss = Str.contains(xml, "<rss")
+    bytes = Str.to_utf8(xml)
+    root = document_root(bytes)
+    is_atom = root_matches(bytes, root, "feed")
+    is_rss = root_matches(bytes, root, "rss")
     kind = if is_atom { "entry" } else { "item" }
     if is_atom or is_rss {
         # Feed metadata in the supported subset comes before the first
         # literal entry. An entry title is not a fallback for the feed.
-        bytes = Str.to_utf8(xml)
         open = Str.to_utf8("<${kind}")
         close = Str.to_utf8("</${kind}>")
-        first_entry = match find_entry_open(bytes, open, 0) {
+        first_entry = match find_element_open(bytes, open, 0) {
             Err(NoEntry) => List.len(bytes)
             Ok(entry) => entry.start
         }
@@ -37,13 +100,13 @@ parse_feed_impl = |xml| {
     }
 }
 
-EntryOpen : { start : U64, body : U64 }
+ElementOpen : { start : U64, body : U64 }
 
-# Recognize a complete literal or attributed entry start tag. Ignore
-# self-closing entries; they cannot consume the next entry's closing tag.
-find_entry_open : List(U8), List(U8), U64 -> Try(EntryOpen, [NoEntry])
-find_entry_open = |bytes, prefix, cursor| {
-    start = find_bytes(bytes, prefix, cursor)
+# Recognize a complete unprefixed start tag, with optional quoted attributes.
+# A self-closing element must not consume a later element's closing tag.
+find_element_open : List(U8), List(U8), U64 -> Try(ElementOpen, [NoEntry])
+find_element_open = |bytes, prefix, cursor| {
+    start = find_markup_bytes(bytes, prefix, cursor)
     if start >= List.len(bytes) {
         Err(NoEntry)
     } else {
@@ -53,16 +116,16 @@ find_entry_open = |bytes, prefix, cursor| {
             Ok({ start, body: boundary + 1 })
         } else if xml_space(byte) or byte == 47 {
             match parse_atom_attributes(bytes, boundary, { href: "", relation: "alternate" }) {
-                Err(_) => find_entry_open(bytes, prefix, boundary)
+                Err(_) => find_element_open(bytes, prefix, boundary)
                 Ok(tag) =>
                     if (List.get(bytes, tag.next - 2) ?? 0) == 47 {
-                        find_entry_open(bytes, prefix, tag.next)
+                        find_element_open(bytes, prefix, tag.next)
                     } else {
                         Ok({ start, body: tag.next })
                     }
             }
         } else {
-            find_entry_open(bytes, prefix, boundary)
+            find_element_open(bytes, prefix, boundary)
         }
     }
 }
@@ -74,10 +137,10 @@ collect_entries = |bytes, cursor, open, close, is_atom, acc| {
     if List.len(acc) >= 100 {
         acc
     } else {
-        match find_entry_open(bytes, open, cursor) {
+        match find_element_open(bytes, open, cursor) {
             Err(NoEntry) => acc
             Ok(entry) => {
-                end = find_bytes(bytes, close, entry.body)
+                end = find_markup_bytes(bytes, close, entry.body)
                 if end >= List.len(bytes) {
                     acc
                 } else {
@@ -108,7 +171,7 @@ atom_link = |xml| search_atom_links(Str.to_utf8(xml), 0)
 
 search_atom_links : List(U8), U64 -> Str
 search_atom_links = |bytes, cursor| {
-    start = find_bytes(bytes, Str.to_utf8("<link"), cursor)
+    start = find_markup_bytes(bytes, Str.to_utf8("<link"), cursor)
     boundary = start + 5
     if start >= List.len(bytes) {
         ""
@@ -174,20 +237,38 @@ parse_atom_attributes = |bytes, cursor, attrs| {
     }
 }
 
-## Find the first element text. The opening and closing tags must be literal
-## unprefixed XML tags, as in RSS 2.0 and the common Atom representation.
+## Find the first element text in a closed unprefixed field. Ordinary
+## Atom text types and XML language attributes don't change its contents.
 element_text : Str, Str -> Str
 element_text = |xml, tag| {
     bytes = Str.to_utf8(xml)
-    open = Str.to_utf8("<${tag}>")
+    open = Str.to_utf8("<${tag}")
     close = Str.to_utf8("</${tag}>")
-    start = find_bytes(bytes, open, 0)
-    if start >= List.len(bytes) {
-        ""
+    match find_element_open(bytes, open, 0) {
+        Err(NoEntry) => ""
+        Ok(field) => {
+            end = find_markup_bytes(bytes, close, field.body)
+            if end >= List.len(bytes) { "" } else { slice(xml, field.body, end - field.body) }
+        }
+    }
+}
+
+# Ordinary tag searches ignore literal markup inside a CDATA section.
+# Retain original byte offsets so text extraction remains unchanged.
+find_markup_bytes : List(U8), List(U8), U64 -> U64
+find_markup_bytes = |hay, needle, at| {
+    size = List.len(hay)
+    if at + List.len(needle) > size {
+        size
+    } else if (List.get(hay, at) ?? 0) != 60 {
+        find_markup_bytes(hay, needle, at + 1)
+    } else if bytes_match(hay, Str.to_utf8("<![CDATA["), at, 0) {
+        closed = find_bytes(hay, Str.to_utf8("]]>"), at + 9)
+        if closed >= size { size } else { find_markup_bytes(hay, needle, closed + 3) }
+    } else if bytes_match(hay, needle, at, 0) {
+        at
     } else {
-        value_start = start + List.len(open)
-        end = find_bytes(bytes, close, value_start)
-        if end >= List.len(bytes) { "" } else { slice(xml, value_start, end - value_start) }
+        find_markup_bytes(hay, needle, at + 1)
     }
 }
 

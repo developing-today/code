@@ -9,6 +9,11 @@ Semver := {}.{
     parse : Str -> Try(Version, [InvalidVersion])
     parse = |text| parse_version(text)
 
+    ## Compare fields already validated by parse; no string reparsing.
+    ## Use compare for unvalidated version strings.
+    compare_parsed : Version, Version -> Precedence
+    compare_parsed = |left, right| order(left, right)
+
     compare : Str, Str -> Try(Precedence, [InvalidLeft, InvalidRight])
     compare = |left, right| match parse_version(left) {
         Err(_) => Err(InvalidLeft)

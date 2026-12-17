@@ -2,6 +2,7 @@
 ## Redacted values expose length only. This is not authentication: a trusted
 ## caller must bind the viewer seat, and must not serialize the original model.
 Hand(a) : [Visible(List(a)), Redacted(U64)]
+Slot(a) : [FaceUp(a), FaceDown]
 
 HiddenView := {}.{
     ## Poker/Bridge-style visibility; only the viewer can see their own hand.
@@ -32,6 +33,29 @@ HiddenView := {}.{
                 { seat: acc.seat + 1, result: List.append(acc.result, row) }
             })
             final.result
+        }
+    }
+
+    ## Trusted per-card visibility. Preserve seat/card order, but conceal all
+    ## values if even one mask is malformed; partial policy never reveals a face.
+    by_card_visibility : U64, List(List(Bool)), List(List(a)) -> List(List(Slot(a)))
+    by_card_visibility = |viewer, visibility, hands| {
+        valid = viewer < List.len(hands) and List.len(visibility) == List.len(hands) and
+            List.fold_with_index(hands, Bool.True, |ok, hand, seat| {
+                flags = List.get(visibility, seat) ?? []
+                ok and List.len(flags) == List.len(hand)
+            })
+        if !valid {
+            List.map(hands, |hand| List.map(hand, |_| FaceDown))
+        } else {
+            List.fold_with_index(hands, [], |result, hand, seat| {
+                flags = List.get(visibility, seat) ?? []
+                row = List.fold_with_index(hand, [], |slots, card, position| {
+                    slot = if (List.get(flags, position) ?? Bool.False) { FaceUp(card) } else { FaceDown }
+                    List.append(slots, slot)
+                })
+                List.append(result, row)
+            })
         }
     }
 
