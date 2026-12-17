@@ -62,5 +62,8 @@ expect match Conversion.convert_speed(0, Conversion.SpeedUnit.Knot, Conversion.S
     Ok(value) => value.numerator == 0 and value.denominator == 1
     Err(_) => Bool.False
 }
-expect Conversion.convert_speed(1000001, Conversion.SpeedUnit.MetersPerSecond,
-    Conversion.SpeedUnit.MilesPerHour) == Err(Conversion.Failure.OutOfRange)
+expect match Conversion.convert_speed(1000001, Conversion.SpeedUnit.MetersPerSecond,
+    Conversion.SpeedUnit.MilesPerHour) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
