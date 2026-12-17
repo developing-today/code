@@ -218,3 +218,16 @@ expect {
     DenseGrid.dimensions(transposed) == { columns: 3, rows: 1 } and
         DenseGrid.values(transposed) == [2, 3, 5]
 }
+
+expect {
+    half = DenseGrid.rotate_half_turn(copy_fixture, 12) ?? crash "fits"
+    quarter = DenseGrid.rotate_clockwise(copy_fixture, 12) ?? crash "fits"
+    two_quarters = DenseGrid.rotate_clockwise(quarter, 12) ?? crash "fits"
+    restored = DenseGrid.rotate_half_turn(half, 12) ?? crash "fits"
+    DenseGrid.dimensions(half) == { columns: 4, rows: 3 } and
+        DenseGrid.values(half) == [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0] and
+        DenseGrid.values(half) == DenseGrid.values(two_quarters) and
+        DenseGrid.values(restored) == DenseGrid.values(copy_fixture) and
+        DenseGrid.values(copy_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] and
+        dense_over_budget(DenseGrid.rotate_half_turn(copy_fixture, 11))
+}
