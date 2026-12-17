@@ -62,6 +62,7 @@ binary : Radix.Base, Str, Str, Str -> Try(U32, WordExpr.Failure)
 binary = |base, lhs, op, rhs| match op {
     "+" => apply_operator(base, lhs, rhs, Word32.Operation.Add)
     "-" => apply_operator(base, lhs, rhs, Word32.Operation.Subtract)
+    "*" => apply_transform(base, lhs, rhs, Word32.multiply)
     "&" => apply_operator(base, lhs, rhs, Word32.Operation.And)
     "|" => apply_operator(base, lhs, rhs, Word32.Operation.Or)
     "^" => apply_operator(base, lhs, rhs, Word32.Operation.Xor)
@@ -74,11 +75,14 @@ binary = |base, lhs, op, rhs| match op {
 }
 
 apply_operator : Radix.Base, Str, Str, Word32.Operation -> Try(U32, WordExpr.Failure)
-apply_operator = |base, lhs, rhs, op| match read_word(base, lhs, 1) {
+apply_operator = |base, lhs, rhs, op| apply_transform(base, lhs, rhs, |left, right| Word32.apply(op, left, right))
+
+apply_transform : Radix.Base, Str, Str, (U32, U32 -> U32) -> Try(U32, WordExpr.Failure)
+apply_transform = |base, lhs, rhs, transform| match read_word(base, lhs, 1) {
     Err(reason) => Err(reason)
     Ok(left) => match read_word(base, rhs, 2) {
         Err(reason) => Err(reason)
-        Ok(right) => Ok(Word32.apply(op, left, right))
+        Ok(right) => Ok(transform(left, right))
     }
 }
 
@@ -129,7 +133,7 @@ expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "  ~  ") {
     Err(WordExpr.Failure.InvalidShape) => Bool.True
     _ => Bool.False
 }
-expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "10 * 2") {
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "10 / 2") {
     Err(WordExpr.Failure.UnsupportedOperator) => Bool.True
     _ => Bool.False
 }
