@@ -37,6 +37,9 @@ echo "=== Calendar: external recurrence model and consumers (#26120) ==="
 roc test packages/id-calendar-recurrence/tests/package.roc
 echo "=== Personal Calendar: external daily/yearly command oracle (#26120) ==="
 roc test scripts/roc-fixtures/calendar-app/package.roc
+echo "=== Battleship: external checkpoint and public commitment transcript (#26103) ==="
+roc test scripts/roc-fixtures/battleship-transcript/package.roc
+
 echo "=== Mind Map: external rooted-tree and edit-order witness (#23194) ==="
 roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
@@ -99,6 +102,8 @@ echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
+echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
+roc test apps/pwm-frequency/core/main.roc
 echo "=== Serial Baud & UART Timing (#26086) ==="
 roc test apps/serial-baud-timing/core/main.roc
 echo "=== HTTP Status & Header Reference (#26079) ==="
@@ -117,6 +122,8 @@ echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== pinochle auction, meld, tricks, counters, scoring and restore (#26247) ==="
+roc test apps/pinochle/core/main.roc
 echo "=== mexican-train deal, trains, markers, doubles, scoring and restore (#26255) ==="
 roc test apps/mexican-train/core/main.roc
 echo "=== pentomino-tiling orientations, boards, placing, hints and restore (#26212) ==="
