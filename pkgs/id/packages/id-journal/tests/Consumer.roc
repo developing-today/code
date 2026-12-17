@@ -208,3 +208,24 @@ expect match Journal.reopen_to_expected_head(genesis, [second_receipt], 2, Ok("h
     Err(StalePredecessorAt(0)) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    suffix = [
+        receipt("another-root", Ok("existing-head"), "resumed-1"),
+        receipt("another-root", Ok("resumed-1"), "resumed-2"),
+    ]
+    match Journal.reopen_to_expected_head(handle, suffix, 2, Ok("resumed-2")) {
+        Ok(last) => {
+            before = Journal.append(handle, { title: "Café", ordinal: 19 })
+            after = Journal.append(last, { title: "Café", ordinal: 19 })
+            before.previous_id == Ok("existing-head") and after.previous_id == Ok("resumed-2") and
+                after.starting_id == "another-root" and after.entry_cbor == [67, 97, 102, 195, 169, 19]
+        }
+        _ => Bool.False
+    }
+}
+
+expect match Journal.reopen_to_expected_head(handle, [first_receipt, second_receipt], 2, Ok("head-2")) {
+    Err(StalePredecessorAt(0)) => handle.latest_id == Ok("existing-head")
+    _ => Bool.False
+}
