@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `63d0ff20696296dad5e4e954d4eb12f860c564996145eda4add166d3c61b8d5a` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `64c0eb0e89b99714666d7f474cae622aa5307faa6b0c27439e2288bcac0c9b1e` (sorted paths and manifest contents).
 
-Tracked app manifests: **265**.
+Tracked app manifests: **266**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -204,6 +204,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `rent-affordability` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `resistor-code` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `reversi` | `program/` | roc-world, roc-web-wasm |
+| `rhythm-lanes` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `ribbon-rush` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `river-crossing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `roof-pitch-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

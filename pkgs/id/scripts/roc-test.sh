@@ -104,6 +104,8 @@ echo "=== Date Difference & Business Days (#26192) ==="
 roc test apps/date-business-days/core/main.roc
 echo "=== Twin-Stick Arena (#26060) ==="
 roc test apps/twinstick-arena/game/main.roc
+echo "=== Rhythm Lanes (#26012) ==="
+roc test apps/rhythm-lanes/game/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
