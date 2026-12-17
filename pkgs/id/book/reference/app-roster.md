@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `971499e62328c917082c82b51557f426e06f5af9df76a708f2bd29cdc71b8327` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `3907310f715a969de3d97bbf56d645862518950086371c24a15971fb77e81a19` (sorted paths and manifest contents).
 
-Tracked app manifests: **212**.
+Tracked app manifests: **213**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -17,6 +17,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `basalt-borough` | `web/` | roc-web-wasm |
 | `battleship` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `bellhop-peak` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `berzerk-rooms` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `bill-split` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `binairo` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `bookmarks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
