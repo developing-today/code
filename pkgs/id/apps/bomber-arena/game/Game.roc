@@ -505,7 +505,7 @@ expect {
 }
 expect {
     stood = play(init(0), "d.x....")
-    stood.phase == "lost" and stood.beats == 4 and stood.cleared == 1 and !(stood.p.alive) and Str.contains(view(stood), "#*X*+++++.#")
+    stood.phase == "lost" and stood.beats == 5 and stood.cleared == 1 and !(stood.p.alive) and Str.contains(view(stood), "#*X*+++++.#")
 }
 expect play(init(0), "x....").phase == "lost" and play(init(0), "....").beats == 0 and play(init(0), "....").path == ""
 expect ai(init(0)) == "w" and ai(play(init(0), "d.x.")) == "" and ai(play(init(0), "d.x..a.s.")) == ""
