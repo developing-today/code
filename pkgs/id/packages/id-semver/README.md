@@ -55,6 +55,10 @@ A rejected prerelease belongs in `excluded`; malformed input refuses both
 lists. Each alternative still applies its own prerelease eligibility, and
 an empty candidate list still validates the entire range.
 
+For large version lists, `VersionRange.partition_bounded` takes a maximum
+candidate count. It validates the range first, then refuses an oversized
+list before parsing its candidates. It returns no partial results.
+
 Use `VersionRange.lowest_any` to test the oldest compatible candidate in an
 existing list. Like `highest_any`, it retains the first input at equal
 precedence and rejects invalid input even after finding a match. It does not

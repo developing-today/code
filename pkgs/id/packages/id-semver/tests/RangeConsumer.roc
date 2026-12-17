@@ -115,3 +115,24 @@ expect match VersionRange.partition_any("1.* || malformed", []) {
     Err(InvalidRange) => Bool.True
     _ => Bool.False
 }
+
+expect match VersionRange.partition_bounded("^1.2.0", ["1.2.0+one", "3.0.0", "1.2.0+one"], 3) {
+    Ok(groups) => groups.matching == ["1.2.0+one", "1.2.0+one"] and groups.excluded == ["3.0.0"]
+    Err(_) => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0", ["1.2.0", "not-a-version"], 1) {
+    Err(CandidateBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0", ["1.2.0", "not-a-version"], 2) {
+    Err(InvalidVersion) => Bool.True
+    _ => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0 || nope", ["1.2.0"], 0) {
+    Err(InvalidRange) => Bool.True
+    _ => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0", [], 0) {
+    Ok(groups) => List.is_empty(groups.matching) and List.is_empty(groups.excluded)
+    Err(_) => Bool.False
+}
