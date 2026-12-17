@@ -298,11 +298,12 @@ fn badge_line(
     text: Option<&str>,
     children: &[SemanticDocNode],
 ) -> String {
-    let body = inline_text(text, children);
-    match tone(attrs) {
-        Some(t) if body.is_empty() => format!("[{t}]"),
-        Some(t) => format!("[{t}] {body}"),
-        None => format!("[{body}]"),
+    let body = one_line_text(&inline_text(text, children));
+    match (tone(attrs), body.as_deref()) {
+        (Some(tone), Some(text)) => format!("[{tone}] {text}"),
+        (Some(tone), None) => format!("[{tone}]"),
+        (None, Some(text)) => format!("[{text}]"),
+        (None, None) => "[Status]".to_owned(),
     }
 }
 
@@ -606,6 +607,23 @@ mod tests {
         let mut k = Vec::new();
         kinds(&d, &mut k);
         assert_eq!(k, ["alert"]);
+    }
+
+    #[test]
+    fn native_status_text_is_readable_when_blank_or_multiline() {
+        let empty = el("badge", &[], Some("\u{202e}\n"), vec![]);
+        let tone_only = el("toast", &[("tone", "warning")], Some("\u{0007}"), vec![]);
+        let authored = el(
+            "toast",
+            &[("tone", "success")],
+            Some("  \u{202e}تم\n"),
+            vec![SemanticDocNode::Text("الحفظ  ".into())],
+        );
+        for charset in [Charset::Unicode, Charset::Ascii] {
+            assert_eq!(text_of(&degrade(&empty, charset)), "[Status]");
+            assert_eq!(text_of(&degrade(&tone_only, charset)), "[warning]");
+            assert_eq!(text_of(&degrade(&authored, charset)), "[success] تم الحفظ");
+        }
     }
 
     #[test]
