@@ -169,3 +169,10 @@ expect Validate.natural_with_limit("é1", 0, 9, 2) == Err(TooLong)
 expect Validate.natural_with_limit("é1", 0, 9, 3) == Err(BadDigits)
 expect Validate.natural_with_limit("42", 0, 41, 2) == Err(OutOfRange)
 expect Validate.natural_with_limit("0", 9, 1, 1) == Err(InvalidBounds)
+
+expect Focus.reconcile([Bool.True, Bool.False, Bool.True], At(1)) == At(2)
+expect Focus.reconcile([Bool.True, Bool.False, Bool.False], At(2)) == At(0)
+expect Focus.reconcile([Bool.True, Bool.True, Bool.False], At(1)) == At(1)
+expect Focus.reconcile([Bool.True, Bool.False], At(18446744073709551615)) == At(0)
+expect Focus.reconcile([Bool.True], None) == None
+expect Focus.reconcile([Bool.False, Bool.False], At(1)) == None
