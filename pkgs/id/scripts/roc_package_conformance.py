@@ -161,6 +161,19 @@ def record_status(record, selected):
     return int(not requested or any(row["status"] != "suite-passed" for row in requested))
 
 
+def unique_record_object(pairs):
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError(f"duplicate conformance record field: {name}")
+        result[name] = value
+    return result
+
+
+def reject_nonfinite_record_value(value):
+    raise ValueError(f"non-finite conformance record value: {value}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -187,7 +200,11 @@ def main():
             record = generate(ROOT, selected)
             print(json.dumps(record, indent=2) if args.format == "json" else markdown(record))
             return record_status(record, selected)
-        evidence = json.loads(args.record.read_text(encoding="utf-8"))
+        evidence = json.loads(
+            args.record.read_text(encoding="utf-8"),
+            object_pairs_hook=unique_record_object,
+            parse_constant=reject_nonfinite_record_value,
+        )
         if args.action == "render":
             print(render_checked(ROOT, evidence))
             return 0

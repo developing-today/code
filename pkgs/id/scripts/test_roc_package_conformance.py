@@ -173,6 +173,28 @@ class Conformance(unittest.TestCase):
                 self.assertEqual(main(), status)
                 capture.assert_not_called()
 
+    def test_check_and_render_refuse_ambiguous_evidence_before_verifying(self):
+        invalid = [
+            ('{"schema": 1, "schema": 1}', "duplicate conformance record field: schema"),
+            ('{"packages": [{"status": "failed", "status": "suite-passed"}]}',
+             "duplicate conformance record field: status"),
+            ('{"packages": [{"aggregate_tests": NaN}]}', "non-finite conformance record value: NaN"),
+        ]
+        for action in ("check", "render"):
+            for raw, diagnostic in invalid:
+                with (
+                    self.subTest(action=action, diagnostic=diagnostic),
+                    patch.object(sys, "argv", ["recorder", action, "evidence.json"]),
+                    patch.object(Path, "read_text", return_value=raw),
+                    patch("roc_package_conformance.identity") as source,
+                    redirect_stdout(StringIO()) as output,
+                    redirect_stderr(StringIO()) as errors,
+                ):
+                    self.assertEqual(main(), 2)
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertIn(diagnostic, errors.getvalue())
+                    source.assert_not_called()
+
     def test_timeout_is_a_failure_not_zero_test_pass(self):
         def timeout():
             raise subprocess.TimeoutExpired(["roc"], 120)
