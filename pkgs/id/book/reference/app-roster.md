@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `16ea1b5beaff1a55c146b12b15e445b92cab90a806f489b7e16d34b3401f9fbf` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `eee37794310758ae7b072156ecd7ae86ca952f6ab2ab8263280a00c6175e315e` (sorted paths and manifest contents).
 
-Tracked app manifests: **239**.
+Tracked app manifests: **240**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -237,6 +237,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `twitter` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `unit-price` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `ups-runtime` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `url-codec` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `uuid-ulid-inspect` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `vault-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `vector-tank` | `program/` | roc-world, roc-web-wasm, roc-stdio |
