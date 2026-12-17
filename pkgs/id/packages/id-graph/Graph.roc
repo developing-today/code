@@ -246,6 +246,18 @@ Graph := {}.{
         }
     }
 
+    ## Bound a proposal by both operation count and final UTF-8 bytes.
+    ## The caller count can lower but never raise the SDK hard cap.
+    ## Refuse excessive operations before creating JSON fragments.
+    plan_with_limits : List(Operation), { operations : U64, bytes : U64 } -> Try(Str, [TooManyOperations, RequestTooLarge])
+    plan_with_limits = |operations, limits| {
+        if List.len(operations) > limits.operations {
+            Err(TooManyOperations)
+        } else {
+            plan_with_budget(operations, limits.bytes)
+        }
+    }
+
     ## Quoting never shrinks these fields. Refuse a raw oversize operation
     ## before creating its escaped JSON fragment.
     raw_fields_fit : Operation, U64 -> Bool
