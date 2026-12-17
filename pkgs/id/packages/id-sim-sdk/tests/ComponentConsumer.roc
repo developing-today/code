@@ -116,3 +116,30 @@ expect {
         }
     }
 }
+
+expect {
+    swap_a = spawn_component_entity(new_component_world(2, 2))
+    swap_b = spawn_component_entity(swap_a.world)
+    swap_ac = put_component(swap_b.world, swap_a.handle, "a")
+    swap_bc = put_component(swap_ac, swap_b.handle, "b")
+    match (ComponentWorld.swap_components(swap_ac, swap_a.handle, swap_b.handle),
+        ComponentWorld.swap_components(swap_bc, swap_a.handle, swap_b.handle)) {
+        (Err(Missing), Ok(exchanged)) =>
+            ComponentWorld.component_count(exchanged) == 2 and ComponentWorld.get(exchanged, swap_a.handle) == Ok("b") and
+                ComponentWorld.get(exchanged, swap_b.handle) == Ok("a") and ComponentWorld.get(swap_bc, swap_b.handle) == Ok("b")
+        _ => Bool.False
+    }
+}
+
+expect {
+    old_swap_actor = spawn_component_entity(new_component_world(2, 2))
+    swap_peer = spawn_component_entity(old_swap_actor.world)
+    removed_swap_actor = retire_component_entity(swap_peer.world, old_swap_actor.handle)
+    reused_swap_actor = spawn_component_entity(removed_swap_actor)
+    swap_live_world = put_component(put_component(reused_swap_actor.world, reused_swap_actor.handle, "new"), swap_peer.handle, "peer")
+    match (ComponentWorld.swap_components(swap_live_world, old_swap_actor.handle, swap_peer.handle),
+        ComponentWorld.swap_components(swap_live_world, swap_peer.handle, old_swap_actor.handle)) {
+        (Err(Stale), Err(Stale)) => ComponentWorld.get(swap_live_world, reused_swap_actor.handle) == Ok("new")
+        _ => Bool.False
+    }
+}
