@@ -32,7 +32,7 @@ def package_alias(manifest):
     consumer = folder / "tests/package.roc"
     if consumer.is_file():
         for alias, relative in fixture_alias_bindings(consumer.read_text(encoding="utf-8")):
-            if relative == f"../{manifest.name}":
+            if (consumer.parent / relative).resolve() == manifest.resolve():
                 return alias
     return folder.name[3:].replace("-", "_")
 

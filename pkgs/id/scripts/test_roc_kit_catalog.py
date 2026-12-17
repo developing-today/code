@@ -116,6 +116,24 @@ package [Consumer] {
                                encoding="utf-8")
             self.assertEqual(package_alias(folder / "package.roc"), "example")
 
+    def test_suggested_alias_resolves_equivalent_relative_spelling(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "id-example"
+            (folder / "tests").mkdir(parents=True)
+            sibling = root / "id-sibling"
+            sibling.mkdir()
+            (sibling / "package.roc").write_text("package [Other] {}", encoding="utf-8")
+            entry = folder / "package.roc"
+            entry.write_text("package [Example] {}", encoding="utf-8")
+            fixture = folder / "tests/package.roc"
+            fixture.write_text(
+                'package [Consumer] { foreign: "../../id-sibling/package.roc", '
+                'authored: ".././package.roc" }\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(package_alias(entry), "authored")
+
     def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
         result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],
                                 text=True, capture_output=True)
