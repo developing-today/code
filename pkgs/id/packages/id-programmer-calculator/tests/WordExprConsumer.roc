@@ -72,3 +72,21 @@ expect match WordExpr.evaluate(Radix.Base.Decimal, "2 * bad") {
     Err(WordExpr.Failure.BadWord(problem)) => problem.operand == 2
     _ => Bool.False
 }
+
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "bswap 0x0102_0304") {
+    Ok(result) => result.word == 0x0403_0201 and result.rendered == "4030201"
+    _ => Bool.False
+}
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "bswap 80") {
+    Ok(result) => result.word == 0x8000_0000 and result.signed == -2147483648
+    _ => Bool.False
+}
+expect match WordExpr.evaluate(Radix.Base.Decimal, "bswap 1") {
+    Ok(result) => result.word == 16777216 and result.rendered == "16777216"
+    _ => Bool.False
+}
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "bswap") {
+    Err(WordExpr.Failure.InvalidShape) => Bool.True
+    _ => Bool.False
+}
+expect Word32.swap_bytes(Word32.swap_bytes(0xCAFE_BABE)) == 0xCAFE_BABE
