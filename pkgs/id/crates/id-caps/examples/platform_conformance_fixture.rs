@@ -56,6 +56,10 @@ const FIXTURE_CASES: &[(ConformanceSuite, &str)] = &[
     (C4PreflightExpressionOracle, "c4.prefer_left_to_right"),
     (
         C4PreflightExpressionOracle,
+        "c4.optional_preferences_degrade_without_blocking",
+    ),
+    (
+        C4PreflightExpressionOracle,
         "c4.time_tick_interval_direction",
     ),
     (

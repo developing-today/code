@@ -89,13 +89,18 @@ python3 scripts/roc_package_import_policy.py
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
-for app in bill-split bookmarks drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
-    reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price compound-growth ups-runtime lumber-boardfoot gear-pulley-ratio; do
+for app in bill-split bookmarks compound-growth drive-time floor-pack focus-blocks gear-pulley-ratio \
+    lumber-boardfoot paint-plan power-cost print-fit reading-pace recipe-scaler sale-price \
+    savings-goal seed-germination-planner shift-hours trip-cost unit-price ups-runtime; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
 echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
+echo "=== Wallpaper Roll Estimator (#26119) ==="
+roc test apps/wallpaper-rolls/core/main.roc
+echo "=== HTTP Status & Header Reference (#26079) ==="
+roc test apps/http-status-ref/core/main.roc
 echo "=== word-search seeded state and adapter contract (#26190) ==="
 roc test apps/word-search/program/main.roc
 echo "=== nonogram-picross deals, unique-solution check and moves (#26126) ==="
@@ -104,8 +109,24 @@ echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
 roc test apps/slitherlink/game/main.roc
 echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
 roc test apps/sokoban/game/main.roc
+echo "=== peg-solitaire jumps, undo, finish tiers and restore (#26141) ==="
+roc test apps/peg-solitaire/game/main.roc
+echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
+roc test apps/pair-paths/game/main.roc
+echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
+roc test apps/oh-hell/core/main.roc
+echo "=== mexican-train deal, trains, markers, doubles, scoring and restore (#26255) ==="
+roc test apps/mexican-train/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
+echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
+roc test apps/rummy-500/core/main.roc
+echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
+roc test apps/freecell/core/main.roc
+echo "=== spider-solitaire deals, runs, hidden cards and restore (#26273) ==="
+roc test apps/spider-solitaire/core/main.roc
+echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
+roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
 roc test apps/cube-drills/game/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="

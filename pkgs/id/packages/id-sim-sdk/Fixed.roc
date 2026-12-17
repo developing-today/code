@@ -44,6 +44,54 @@ Fixed := { raw : I32 }.{
         }
     }
 
+    ## Square root rounded down to the nearest representable Q16.16 value.
+    ## The nonnegative I32 raw input times scale is below 2^47. The trial
+    ## interval uses an exclusive 2^24 upper bound; its squares fit in I64.
+    sqrt : Fixed -> Try(Fixed, [NegativeInput, Overflow])
+    sqrt = |value| {
+        if value.raw < 0 {
+            Err(NegativeInput)
+        } else {
+            root = floor_root(wide(value) * scale, 0, 16777216)
+            match checked(root) {
+                Ok(result) => Ok(result)
+                Err(Overflow) => Err(Overflow)
+            }
+        }
+    }
+
+    ## Euclidean length of two Q16.16 components, floored to one raw unit.
+    ## The square of each signed I32 fits I64. Test the sum against the
+    ## exclusive I32 output bound before adding, even for two minimum axes.
+    hypot : Fixed, Fixed -> Try(Fixed, [Overflow])
+    hypot = |x, y| {
+        left = wide(x)
+        right = wide(y)
+        left_squared = left * left
+        right_squared = right * right
+        limit : I64
+        limit = 4611686018427387904
+        if right_squared >= limit - left_squared {
+            Err(Overflow)
+        } else {
+            checked(floor_root(left_squared + right_squared, 0, 2147483648))
+        }
+    }
+
+    floor_root : I64, I64, I64 -> I64
+    floor_root = |target, lower, upper| {
+        if upper - lower <= 1 {
+            lower
+        } else {
+            middle = lower + I64.div_trunc_by(upper - lower, 2)
+            if middle * middle <= target {
+                floor_root(target, middle, upper)
+            } else {
+                floor_root(target, lower, middle)
+            }
+        }
+    }
+
     wide : Fixed -> I64
     wide = |value| I32.to_i64(value.raw)
 

@@ -5,7 +5,17 @@ const bends = Array.from({length:32}, (_, i) =>
 ).join("");
 export const routes = [
   ["orbit-sweep","aawddwddwaaw".repeat(2),"won",{p1:1132}],
+  ["artillery-wind","xxddddddx","won",{p1:640,volley:3}],
+  ["binairo","xxdxxdxddxxasxxaaaxsxxdxddddxxasxxaxxaxaaxsxxdxdxxdxdxxdsxxaxaxxaxaxxax","won",{p1:600,marks:38,blanks:24}],
+  ["tents-and-trees","xddxddddxaasxaaaasxdddddddxaaaaaassxddddddxaaaaaaassxddddxddsxaaaax","won",{p1:620,presses:12,trees:12}],
+  ["shikaku","xdsssxdwwwxsxdwxssxdwwxssssxdwwwwxsssxdwwwxssxaaaaxsssxdwwxssxdddwwxsxaaaaaaxdsxddddwxssxawxsxddwxsxaaaaaaxdxdxdx","won",{p1:650,presses:30,clues:15}],
+  ["elevator-dispatch","sddsdddddg","won",{p1:1500,wait:64,baseline:114}],
+  ["minesweeper","xwwxwxwxaxwxwxwwxaxaxssxaxsxaxaxwxwxwxaxaxdsxsxaxsxssssxdxdxdwxwxdwxdwxdxsxsxaxsxaxddxassxaxaxsxaxaxwxaxdddssxdxdxdxwxassxddxdxdxdxsxaxddxdsxdxsxaxaxsxaxdddxdxdxwxwxwwwwwwwwwwwxwxwxaaxdsxsxaaaaaaaaaaawxssssssssssssssxaxaax","won",{p1:616,opened:216,turns:81}],
+  ["reef-rush","ddddddsssxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxxxdddddddddddddwwwwwwwxxxxxxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxx","won",{p1:480,beds:4,swims:48}],
+  ["cave-copter","xx....x.............x................x.............x.............x............x..........x..........x......x.........x............x.......x.......x.......x..........x.........x.........x.........x.........x................x.........x......x.......x.......x..........","won",{p1:2900,distance:240}],
+  ["maze-race","d.s.a.s.d.d.d.d.d.d.w.d.s.d.w.w.a.a.a.s.a.w.a.s.w.d.s.d.w.d.d.d.s.s.s.a.s.s.a.s.a.w.w.d.w.a.a.s.a.s.d.s.a.a.w.a.s.a.w.w.d.w.d.a.s.a.s.s.d.w.d.s.d.d.w.a.w.d.w.d.d.s.a.s.s.d.d.d","won",{p1:1450,keys:2,beats:87}],
   ["river-crossing","w.w.w.w.a.w.a..w.w.wa.d.w.w.w.w.w.d.d.d.w.w.a.ww.w.d.d.w.w.a.a.a.a.w.w.a.w.w","won",{p1:1156,homes:3,lives:3}],
+  ["tower-defense-grid","aaaassxddwxaawxf..............xf................................xf..................ddsxxf...................aasxxf....................f........................","won",{p1:635,lives:9,wave:6,kills:38}],
   ["orbit-arcade","w..sx.sx.w...sx.wwx...ssx...........wx....","won",{p1:1118,kills:6,fuel:2,hull:3}],
   ["ice-crown","uuu"+"x".repeat(16),"p3",{p1:11,p2:9}],
   ["domino-docks","uuu"+"x".repeat(24),"p3",{p1:42,p2:28,p3:46,p4:33,turns:24}],

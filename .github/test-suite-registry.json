@@ -641,6 +641,7 @@
         "pkgs/id/examples/roc-stdio/host/src/roc_platform_abi.zig",
         "pkgs/id/scripts/roc_package_import_policy.py",
         "pkgs/id/scripts/test_roc_package_import_policy.py",
+        "pkgs/id/apps/seed-germination-planner/**",
         "pkgs/id/packages/**",
         "pkgs/id/examples/roc-kit-starter/**"
       ],
@@ -5320,6 +5321,7 @@
         "pm-stack/opencode-claimant/test_harness_safety.py",
         "pm-stack/opencode-claimant/test_poll_transport.py",
         "pm-stack/opencode-claimant/test_babysitter.py",
+        "pm-stack/opencode-claimant/test_babysitter_report.py",
         "pm-stack/opencode-claimant/test_nudges.py",
         "pm-stack/opencode-claimant/test_prompt_constants.py",
         "pm-stack/opencode-claimant/test_scheduled_bootstrap.py"
@@ -5922,6 +5924,27 @@
       "status": "mapped",
       "related_issues": [24400],
       "notes": "After build-starter.sh, opens the exact packaged stable id=unit-price at 360px, checks all three visible lines for the documented 3.75/12 versus 6.50/24 comparison, and reports target checkout SHA plus stable app ID (not runner GITHUB_SHA)."
+    },
+    {
+      "id": "id-explorer.seed-germination-planner-browser",
+      "paths": [
+        "pkgs/id/scripts/test_roc_kit_web.mjs",
+        "pkgs/id-explorer/catalog.py",
+        "pkgs/id-explorer/test/seed-germination-catalog.test.mjs",
+        "pkgs/id/apps/seed-germination-planner/app.toml",
+        "pkgs/id/apps/seed-germination-planner/core/App.roc",
+        "pkgs/id/apps/seed-germination-planner/web/build.sh"
+      ],
+      "invocation": "cd pkgs/id-explorer && npm install --no-save --no-audit --no-fund playwright-core@1.63.0 && python3 catalog.py --write && node --test test/seed-germination-catalog.test.mjs && nix-shell starter-tools.nix --run 'cd ../id && python3 scripts/roc-kit.py build apps/seed-germination-planner --target web' && PLAYWRIGHT_CORE=\"$PWD/node_modules/playwright-core/index.mjs\" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN=\"$(command -v chromium)\" node ../id/scripts/test_roc_kit_web.mjs --seed-germination ../id/apps/seed-germination-planner/dist/seed-germination-planner.html'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check Seed Germination Planner browser fixture",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26137],
+      "notes": "Builds the exact app manifest and Roc web adapter, then opens the standalone page in offline Chromium at 360px and asserts the 2026-02-18 sow date, 2026-02-25 germination, 2026-06-19 maturity and 43 of 50 expected seedlings."
     },
     {
       "id": "id.peer-explorer.view",
