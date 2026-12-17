@@ -58,6 +58,22 @@ Kinematics := {}.{
         }
     }
 
+    ## Inclusive L1 radius for orthogonal movement. Widen before
+    ## subtracting so the two maximum raw distances still fit in I64.
+    within_manhattan_radius : Vec2, Vec2, Fixed -> Try(Bool, [NegativeRadius])
+    within_manhattan_radius = |left, right, radius| {
+        limit = I32.to_i64(Fixed.to_raw(radius))
+        if limit < 0 {
+            Err(NegativeRadius)
+        } else {
+            dx = I32.to_i64(Fixed.to_raw(left.x)) - I32.to_i64(Fixed.to_raw(right.x))
+            dy = I32.to_i64(Fixed.to_raw(left.y)) - I32.to_i64(Fixed.to_raw(right.y))
+            x_distance = if dx < 0 { 0 - dx } else { dx }
+            y_distance = if dy < 0 { 0 - dy } else { dy }
+            Ok(x_distance + y_distance <= limit)
+        }
+    }
+
     ## Inclusive intersection of two axis-aligned closed boxes.
     ## Degenerate boxes are valid; inverted bounds are not normalized.
     ## Compare Q16.16 endpoints directly, without subtracting extremes.
