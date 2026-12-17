@@ -3,6 +3,7 @@
 ## reduced rational in whole destination units with positive denominator.
 Conversion := {}.{
     Unit := [Millimeter, Centimeter, Meter, Kilometer, Inch, Foot, Mile, Milligram, Gram, Kilogram, Ounce, Pound].{}
+    SpeedUnit := [MetersPerSecond, KilometersPerHour, MilesPerHour, FeetPerSecond, Knot].{}
     TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
     TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
     Rational := { numerator : I64, denominator : I64 }.{}
@@ -35,6 +36,17 @@ Conversion := {}.{
         }
     }
 
+    ## Exact whole-unit speed, from a signed count of source thousandths.
+    ## Bounds prevent overflow before the ratio is reduced.
+    convert_speed : I64, SpeedUnit, SpeedUnit -> Try(Rational, Failure)
+    convert_speed = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * speed_factor(source), 1000 * speed_factor(destination)))
+        }
+    }
+
     ## Convert signed thousandths of a source degree; output is the exact
     ## number of whole destination degrees as a reduced signed fraction.
     ## Both source signs are bounded to 1,000,000,000 thousandths; actual
@@ -54,9 +66,9 @@ Conversion := {}.{
             else {
                 celsius_ninths = kelvin_ninths - 2458350
                 output = match destination {
-                    TemperatureUnit.Kelvin => temperature_ratio(kelvin_ninths, 9000)
-                    TemperatureUnit.Celsius => temperature_ratio(celsius_ninths, 9000)
-                    TemperatureUnit.Fahrenheit => temperature_ratio(celsius_ninths + 160000, 5000)
+                    TemperatureUnit.Kelvin => reduce_ratio(kelvin_ninths, 9000)
+                    TemperatureUnit.Celsius => reduce_ratio(celsius_ninths, 9000)
+                    TemperatureUnit.Fahrenheit => reduce_ratio(celsius_ninths + 160000, 5000)
                 }
                 Ok(output)
             }
@@ -78,7 +90,7 @@ Conversion := {}.{
                 TemperatureUnit.Fahrenheit => 5000
                 TemperatureUnit.Celsius | TemperatureUnit.Kelvin => 9000
             }
-            Ok(temperature_ratio(delta_ninths, denominator))
+            Ok(reduce_ratio(delta_ninths, denominator))
         }
     }
 }
@@ -102,6 +114,17 @@ unit_info = |unit| match unit {
     Conversion.Unit.Kilogram => { is_length: Bool.False, factor: 1000000000000 }
     Conversion.Unit.Ounce => { is_length: Bool.False, factor: 28349523125 }
     Conversion.Unit.Pound => { is_length: Bool.False, factor: 453592370000 }
+}
+
+# Exact nanometers per hour. The maximum magnitude after scaling
+# by the input cap is 3,600,000,000,000,000,000, below I64 maximum.
+speed_factor : Conversion.SpeedUnit -> I64
+speed_factor = |unit| match unit {
+    Conversion.SpeedUnit.MetersPerSecond => 3600000000000
+    Conversion.SpeedUnit.KilometersPerHour => 1000000000000
+    Conversion.SpeedUnit.MilesPerHour => 1609344000000
+    Conversion.SpeedUnit.FeetPerSecond => 1097280000000
+    Conversion.SpeedUnit.Knot => 1852000000000
 }
 
 gcd : I64, I64 -> I64
@@ -142,10 +165,10 @@ expect match Conversion.convert(0 - 1000001, Conversion.Unit.Pound, Conversion.U
 }
 
 
-# The public guard limits the largest intermediate to less than 10^10,
-# so absolute value and reduction cannot overflow the I64 accumulator.
-temperature_ratio : I64, I64 -> Conversion.Rational
-temperature_ratio = |numerator, denominator| {
+# Callers guarantee a positive denominator and a numerator above I64
+# minimum (speed is bounded by 3.6e18), so this absolute value is safe.
+reduce_ratio : I64, I64 -> Conversion.Rational
+reduce_ratio = |numerator, denominator| {
     magnitude = if numerator < 0 { 0 - numerator } else { numerator }
     divisor = gcd(magnitude, denominator)
     { numerator: numerator / divisor, denominator: denominator / divisor }

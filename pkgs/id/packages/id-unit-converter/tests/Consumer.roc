@@ -41,3 +41,40 @@ expect match (
     (Err(Conversion.TemperatureFailure.TemperatureOutOfRange), Err(Conversion.TemperatureFailure.BelowAbsoluteZero)) => Bool.True
     _ => Bool.False
 }
+
+expect match Conversion.convert_speed(3600, Conversion.SpeedUnit.KilometersPerHour, Conversion.SpeedUnit.MetersPerSecond) {
+    Ok(value) => value.numerator == 1 and value.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(1000, Conversion.SpeedUnit.Knot, Conversion.SpeedUnit.KilometersPerHour) {
+    Ok(value) => value.numerator == 463 and value.denominator == 250
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(0 - 1000, Conversion.SpeedUnit.MilesPerHour, Conversion.SpeedUnit.FeetPerSecond) {
+    Ok(value) => value.numerator == 0 - 22 and value.denominator == 15
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(1000000, Conversion.SpeedUnit.MetersPerSecond, Conversion.SpeedUnit.KilometersPerHour) {
+    Ok(value) => value.numerator == 3600 and value.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(0, Conversion.SpeedUnit.Knot, Conversion.SpeedUnit.MilesPerHour) {
+    Ok(value) => value.numerator == 0 and value.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(1000001, Conversion.SpeedUnit.MetersPerSecond,
+    Conversion.SpeedUnit.MilesPerHour) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+expect match Conversion.convert_speed(0 - 1000000, Conversion.SpeedUnit.MetersPerSecond,
+    Conversion.SpeedUnit.KilometersPerHour) {
+    Ok(value) => value.numerator == 0 - 3600 and value.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(0 - 1000001, Conversion.SpeedUnit.MetersPerSecond,
+    Conversion.SpeedUnit.MilesPerHour) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
