@@ -78,3 +78,16 @@ expect match Conversion.convert_speed(0 - 1000001, Conversion.SpeedUnit.MetersPe
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+expect Conversion.convert_volume(1000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter) == Ok({ numerator: 473176473, denominator: 125000000 })
+expect Conversion.convert_volume(1000, Conversion.VolumeUnit.UsFluidOunce, Conversion.VolumeUnit.Milliliter) == Ok({ numerator: 473176473, denominator: 16000000 })
+expect Conversion.convert_volume(1000, Conversion.VolumeUnit.UsCustomaryCup, Conversion.VolumeUnit.UsFluidOunce) == Ok({ numerator: 8, denominator: 1 })
+expect Conversion.convert_volume(1000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.UsFluidOunce) == Ok({ numerator: 128, denominator: 1 })
+expect Conversion.convert_volume(1, Conversion.VolumeUnit.Milliliter, Conversion.VolumeUnit.Liter) == Ok({ numerator: 1, denominator: 1000000 })
+expect Conversion.convert_volume(0, Conversion.VolumeUnit.Liter, Conversion.VolumeUnit.UsLiquidGallon) == Ok({ numerator: 0, denominator: 1 })
+expect Conversion.convert_volume(1000000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter) == Ok({ numerator: 473176473, denominator: 125000 })
+expect Conversion.convert_volume(0 - 1000000, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter) == Ok({ numerator: 0 - 473176473, denominator: 125000 })
+expect match Conversion.convert_volume(1000001, Conversion.VolumeUnit.UsLiquidGallon, Conversion.VolumeUnit.Liter) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}

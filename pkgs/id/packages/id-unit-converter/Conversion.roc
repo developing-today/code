@@ -4,6 +4,7 @@
 Conversion := {}.{
     Unit := [Millimeter, Centimeter, Meter, Kilometer, Inch, Foot, Mile, Milligram, Gram, Kilogram, Ounce, Pound].{}
     SpeedUnit := [MetersPerSecond, KilometersPerHour, MilesPerHour, FeetPerSecond, Knot].{}
+    VolumeUnit := [Milliliter, Liter, UsLiquidGallon, UsCustomaryCup, UsFluidOunce].{}
     TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
     TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
     Rational := { numerator : I64, denominator : I64 }.{}
@@ -44,6 +45,17 @@ Conversion := {}.{
             Err(Failure.OutOfRange)
         } else {
             Ok(reduce_ratio(thousandths * speed_factor(source), 1000 * speed_factor(destination)))
+        }
+    }
+
+    ## Exact whole-unit volume, from a signed count of source thousandths.
+    ## US liquid measures are customary, not imperial or labelling units.
+    convert_volume : I64, VolumeUnit, VolumeUnit -> Try(Rational, Failure)
+    convert_volume = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * volume_factor(source), 1000 * volume_factor(destination)))
         }
     }
 
@@ -127,6 +139,18 @@ speed_factor = |unit| match unit {
     Conversion.SpeedUnit.Knot => 1852000000000
 }
 
+# Half-picoliters keep every factor integral. The US gallon is exactly
+# 231 cubic international inches; there are 16 customary cups and 128
+# US fluid ounces per gallon. Scaled numerator magnitude stays below 7.572e18.
+volume_factor : Conversion.VolumeUnit -> I64
+volume_factor = |unit| match unit {
+    Conversion.VolumeUnit.Milliliter => 2000000000
+    Conversion.VolumeUnit.Liter => 2000000000000
+    Conversion.VolumeUnit.UsLiquidGallon => 7570823568000
+    Conversion.VolumeUnit.UsCustomaryCup => 7570823568000 / 16
+    Conversion.VolumeUnit.UsFluidOunce => 7570823568000 / 128
+}
+
 gcd : I64, I64 -> I64
 gcd = |a, b| if b == 0 { a } else { gcd(b, a % b) }
 
@@ -166,7 +190,7 @@ expect match Conversion.convert(0 - 1000001, Conversion.Unit.Pound, Conversion.U
 
 
 # Callers guarantee a positive denominator and a numerator above I64
-# minimum (speed is bounded by 3.6e18), so this absolute value is safe.
+# minimum, so this absolute value is safe.
 reduce_ratio : I64, I64 -> Conversion.Rational
 reduce_ratio = |numerator, denominator| {
     magnitude = if numerator < 0 { 0 - numerator } else { numerator }
