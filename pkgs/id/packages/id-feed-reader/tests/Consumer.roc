@@ -138,3 +138,14 @@ expect {
         entries: [{ title: "Real", link: "/article", id: "real", summary: "<![CDATA[<link href='/not-a-link'/>]]>" }],
     }
 }
+
+expect {
+    xml = "<feed><title>Real feed</title><entry><id>first</id><summary><![CDATA[Not </feed> yet]]></summary></entry></feed><feed><entry><id>trailing</id></entry></feed>"
+    result = App.parse_feed(xml)
+    result.title == "Real feed" and List.map(result.entries, |entry| entry.id) == ["first"]
+}
+
+expect {
+    xml = "<rss><channel></channel></rss><title>Trailer</title><item><guid>trailing</guid></item>"
+    App.parse_feed(xml) == { title: "", entries: [] }
+}

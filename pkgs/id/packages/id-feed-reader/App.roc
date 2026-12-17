@@ -79,12 +79,17 @@ root_matches = |bytes, root, tag| {
 
 parse_feed_impl : Str -> Feed
 parse_feed_impl = |xml| {
-    bytes = Str.to_utf8(xml)
-    root = document_root(bytes)
-    is_atom = root_matches(bytes, root, "feed")
-    is_rss = root_matches(bytes, root, "rss")
+    source = Str.to_utf8(xml)
+    root = document_root(source)
+    is_atom = root_matches(source, root, "feed")
+    is_rss = root_matches(source, root, "rss")
     kind = if is_atom { "entry" } else { "item" }
     if is_atom or is_rss {
+        # Do not read a second document or trailer as part of this feed.
+        # At EOF, keep the historical recovery of fully closed entries.
+        root_close = if is_atom { "</feed>" } else { "</rss>" }
+        end = find_markup_bytes(source, Str.to_utf8(root_close), root)
+        bytes = List.take_first(source, end)
         # Feed metadata in the supported subset comes before the first
         # literal entry. An entry title is not a fallback for the feed.
         open = Str.to_utf8("<${kind}")
