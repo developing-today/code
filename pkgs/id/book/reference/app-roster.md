@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `79564647d8a0029d35a3398ee47de771e6ea54ff4f8d56b2ceca01226628b279` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `bd38ba2c18777fd687d30c7d207948d7ad0f9f84f8b71d1d85155fe078706cb7` (sorted paths and manifest contents).
 
-Tracked app manifests: **265**.
+Tracked app manifests: **266**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -78,6 +78,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `domino-topple` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `drift-salvage` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `drive-time` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `eight-queens` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `eights` | `program/` | roc-world |
 | `elevator-dispatch` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `emberhold` | `program/` | roc-world, roc-web-wasm, roc-stdio |
