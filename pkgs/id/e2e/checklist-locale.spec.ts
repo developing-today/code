@@ -105,6 +105,7 @@ async function expectChecklistReady(page: import("@playwright/test").Page) {
 }
 
 test("Checklist browser switches the packaged guest locale and preserves identity", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1600 });
   await page.goto(`${baseUrl}/apps/checklist/tests/web-locale.html`);
   await expectWasmReady(page);
   await expectChecklistReady(page);
