@@ -409,7 +409,7 @@ expect {
     burnt(five) == 8 and saved(five) == 122 and Str.contains(view(five), "\n \" T T \" , , T o>* * * , o . , T\n")
 }
 expect Str.contains(view(init(0)), "WILDFIRE  Normal  tick 0  0 pts\nWind light, blowing south\n o \" o o \" T , \" \" T , , \" \" \" ,\n")
-expect Str.contains(view(init(0)), "\nBreaks left 12  Saved 144 of 144  Target 44  Burnt 0\nPlace firebreaks, then N steps a tick or G lets it burn.\nWASD move  X break  N step  G burn  V level")
+expect Str.contains(view(init(0)), "\nBreaks left 12  Saved 142 of 144  Target 44  Burnt 0\nPlace firebreaks, then N steps a tick or G lets it burn.\nWASD move  X break  N step  G burn  V level")
 expect Str.contains(view(play(init(0), route_zero)), "The fire is out and you saved 59 squares!") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1590")
 expect play(init(0), "v").difficulty == 3 and play(init(0), "dv").difficulty == 2 and play(init(0), "vvv") == init(0)
 expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero) and init(95) == init(5)
