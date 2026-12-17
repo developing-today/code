@@ -263,20 +263,15 @@ fn meter_bar(min: f64, value: f64, max: f64, charset: Charset) -> String {
 }
 
 fn meter_line(attrs: &BTreeMap<String, String>, charset: Charset) -> String {
-    let label = attrs
-        .get("label")
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty())
-        .unwrap_or("Meter");
-    let unit = attrs.get("unit").map(|u| u.trim()).unwrap_or_default();
+    let label = attrs.get("label").and_then(|label| one_line_text(label));
+    let label = label.as_deref().unwrap_or("Meter");
     let Some((min, value, max)) = meter_values(attrs) else {
         return format!("{label}: unknown");
     };
-    let unit = if unit.is_empty() {
-        String::new()
-    } else {
-        format!(" {unit}")
-    };
+    let unit = attrs
+        .get("unit")
+        .and_then(|unit| one_line_text(unit))
+        .map_or_else(String::new, |unit| format!(" {unit}"));
     format!(
         "{label}: {} {}/{}{unit} ({}%)",
         meter_bar(min, value, max, charset),
@@ -554,6 +549,36 @@ mod tests {
         let ascii = degrade(&m, Charset::Ascii);
         assert_eq!(text_of(&ascii), "Disk: [###-------] 3/10 GB (30%)");
         assert!(text_of(&ascii).is_ascii());
+    }
+
+    #[test]
+    fn native_meter_normalizes_label_and_unit_without_losing_words() {
+        let authored = el(
+            "meter",
+            &[
+                ("label", "  \u{202e}مساحة\nالقرص "),
+                ("unit", " GiB /\tث \u{0007}"),
+                ("value", "3"),
+                ("max", "10"),
+            ],
+            None,
+            vec![],
+        );
+        let blank_unit = el(
+            "meter",
+            &[("unit", "\u{0007}\u{202e}"), ("value", "10"), ("max", "10")],
+            None,
+            vec![],
+        );
+        let unknown = el("meter", &[("label", "\u{202e}\n")], None, vec![]);
+        for charset in [Charset::Unicode, Charset::Ascii] {
+            let shown = degrade(&authored, charset);
+            assert!(text_of(&shown).starts_with("مساحة القرص: "));
+            assert!(text_of(&shown).ends_with(" 3/10 GiB / ث (30%)"));
+            assert!(!text_of(&shown).chars().any(char::is_control));
+            assert!(text_of(&degrade(&blank_unit, charset)).ends_with(" 10/10 (100%)"));
+            assert_eq!(text_of(&degrade(&unknown, charset)), "Meter: unknown");
+        }
     }
 
     #[test]
