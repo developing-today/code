@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `ac9ce2cfeaf5700168c8622c59084f5d6b8077fc9b40d507654f55e4c935ab73` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `0edfe3ae3628aabf9a9b1435212a89c3b80880c82e769cf0f2d660be9aa9af7e` (sorted paths and manifest contents).
 
-Tracked app manifests: **218**.
+Tracked app manifests: **221**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -76,6 +76,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `eights` | `program/` | roc-world |
 | `elevator-dispatch` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `emberhold` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `epidemic-grid` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `epoch-time-convert` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `euchre-table` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `farkle` | `program/` | roc-world, roc-web-wasm |
@@ -154,6 +155,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `patience` | `program/` | roc-world, roc-web-wasm |
 | `pebble-sow` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `peg-solitaire` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `pentomino-tiling` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `phpbb` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `pig-picnic` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pinwheel-pier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -180,6 +182,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `sale-price` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `savings-goal` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `seed-germination-planner` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `serial-baud-timing` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sheets` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shift-hours` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shikaku` | `program/` | roc-world, roc-web-wasm, roc-stdio |
