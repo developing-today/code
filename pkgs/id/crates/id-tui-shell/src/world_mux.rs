@@ -68,8 +68,9 @@ const DEFAULT_WASM_SEED: u64 = 7;
 /// At narrow widths, keep one catalogue row above the workspace if both can be
 /// legible. Very short panes retain the full workspace.
 fn explorer_regions(inner: Rect, open: bool) -> (Option<Rect>, Rect) {
-    // Two borders plus the six-cell selection/purity prefix and one name cell.
-    if !open || inner.width < 9 {
+    // A catalogue needs one row between its borders, and a selection/purity
+    // prefix plus one name cell between its side borders.
+    if !open || inner.width < 9 || inner.height < 3 {
         return (None, inner);
     }
     if inner.width >= MIN_SIDEBAR_WORKSPACE_WIDTH {
@@ -2255,6 +2256,25 @@ mod tests {
         assert_eq!(explorer_regions(first_legible, true), (
             Some(Rect::new(4, 5, 9, 3)), Rect::new(4, 8, 9, 4),
         ));
+    }
+
+    #[tokio::test]
+    async fn wide_short_explorer_keeps_workspace_until_catalogue_has_a_row() {
+        let mut mux = WorldPaneMux::new(AppCatalog::empty());
+        mux.set_explorer_open(true);
+        for height in [0, 1, 2] {
+            let inner = Rect::new(4, 5, 36, height);
+            assert_eq!(explorer_regions(inner, true), (None, inner));
+            assert_eq!(
+                mux.workspace_rect_for_area(Rect::new(3, 4, 38, height + 2)),
+                inner
+            );
+        }
+        assert!(mux.is_explorer_open());
+        let inner = Rect::new(4, 5, 36, 3);
+        let work = Rect::new(28, 5, 12, 3);
+        assert_eq!(explorer_regions(inner, true), (Some(Rect::new(4, 5, 24, 3)), work));
+        assert_eq!(mux.workspace_rect_for_area(Rect::new(3, 4, 38, 5)), work);
     }
 
     #[tokio::test]
