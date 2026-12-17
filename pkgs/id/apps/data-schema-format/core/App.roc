@@ -188,7 +188,7 @@ settled = |previous, next| match settle(next) {
 
 ## The output and message depend only on the syntax, the lines and the
 ## action, so a restored snapshot reads exactly like the session that made it.
-settle : Model -> Result(Model, Str)
+settle : Model -> Try(Model, Str)
 settle = |model| {
     name = syntax_name(model.syntax)
     count = List.len(model.lines)
@@ -250,7 +250,7 @@ located = |bytes, problem| {
     "Line ${line.to_str()}, column ${column.to_str()}: ${problem.msg}."
 }
 
-parse_value : U64, List(Str) -> Result(Value, Str)
+parse_value : U64, List(Str) -> Try(Value, Str)
 parse_value = |syntax, lines| {
     bytes = document(lines)
     if syntax == 2 {
@@ -267,7 +267,7 @@ parse_value = |syntax, lines| {
     }
 }
 
-formatted : U64, List(Str) -> Result(List(Str), Str)
+formatted : U64, List(Str) -> Try(List(Str), Str)
 formatted = |syntax, lines| {
     bytes = document(lines)
     if syntax == 2 {
@@ -288,7 +288,7 @@ formatted = |syntax, lines| {
     }
 }
 
-minified : U64, List(Str) -> Result(Str, Str)
+minified : U64, List(Str) -> Try(Str, Str)
 minified = |syntax, lines| {
     bytes = document(lines)
     if syntax == 1 {
@@ -306,7 +306,7 @@ minified = |syntax, lines| {
     }
 }
 
-checked : U64, List(Str) -> Result(Str, Str)
+checked : U64, List(Str) -> Try(Str, Str)
 checked = |syntax, lines| {
     bytes = document(lines)
     if syntax == 2 {
@@ -326,7 +326,7 @@ checked = |syntax, lines| {
     }
 }
 
-convert : U64, U64, List(Str) -> Result(List(Str), Str)
+convert : U64, U64, List(Str) -> Try(List(Str), Str)
 convert = |from, target, lines| match parse_value(from, lines) {
     Ok(value) =>
         if target == 1 {
@@ -358,7 +358,7 @@ value_depth = |value| match value {
 
 # --- JSON -----------------------------------------------------------------------
 
-json_document : List(U8) -> Result(Value, Problem)
+json_document : List(U8) -> Try(Value, Problem)
 json_document = |b| {
     start = json_ws(b, 0)
     if start >= List.len(b) {
@@ -377,7 +377,7 @@ json_document = |b| {
 json_ws : List(U8), U64 -> U64
 json_ws = |b, i| if i < List.len(b) and is_space(byte(b, i)) { json_ws(b, i + 1) } else { i }
 
-json_value : List(U8), U64, U64 -> Result({ value : Value, next : U64 }, Problem)
+json_value : List(U8), U64, U64 -> Try({ value : Value, next : U64 }, Problem)
 json_value = |b, i, depth| {
     c = byte(b, i)
     if i >= List.len(b) {
@@ -411,7 +411,7 @@ json_value = |b, i, depth| {
     }
 }
 
-json_members : List(U8), U64, U64, List({ key : Str, value : Value }) -> Result({ value : Value, next : U64 }, Problem)
+json_members : List(U8), U64, U64, List({ key : Str, value : Value }) -> Try({ value : Value, next : U64 }, Problem)
 json_members = |b, i, depth, acc| {
     if byte(b, i) != 34 {
         Err({ at: i, msg: "expected a key in double quotes" })
@@ -444,7 +444,7 @@ json_members = |b, i, depth, acc| {
     }
 }
 
-json_items : List(U8), U64, U64, List(Value) -> Result({ value : Value, next : U64 }, Problem)
+json_items : List(U8), U64, U64, List(Value) -> Try({ value : Value, next : U64 }, Problem)
 json_items = |b, i, depth, acc| match json_value(b, i, depth + 1) {
     Ok(parsed) => {
         items = List.append(acc, parsed.value)
@@ -522,10 +522,10 @@ json_quote = |text| {
 
 ## Read a double-quoted string starting at its opening quote. JSON allows
 ## \uXXXX, TOML also \UXXXXXXXX, and KDL \u{X..}; KDL strings may span lines.
-quoted : List(U8), U64, U8 -> Result({ value : Str, next : U64 }, Problem)
+quoted : List(U8), U64, U8 -> Try({ value : Str, next : U64 }, Problem)
 quoted = |b, i, flavor| quoted_loop(b, i + 1, i, flavor, [])
 
-quoted_loop : List(U8), U64, U64, U8, List(U8) -> Result({ value : Str, next : U64 }, Problem)
+quoted_loop : List(U8), U64, U64, U8, List(U8) -> Try({ value : Str, next : U64 }, Problem)
 quoted_loop = |b, j, start, flavor, acc| {
     c = byte(b, j)
     multiline = flavor == 2
@@ -620,7 +620,7 @@ utf8 = |code|
 ## A plain decimal number: an optional minus, an integer part without
 ## leading zeros, an optional fraction and an optional exponent. Returns the
 ## offset just past it.
-decimal : List(U8), U64 -> Result(U64, Problem)
+decimal : List(U8), U64 -> Try(U64, Problem)
 decimal = |b, i| {
     j = if byte(b, i) == 45 { i + 1 } else { i }
     whole = if byte(b, j) == 48 { j + 1 } else { digit_run(b, j) }
@@ -652,7 +652,7 @@ digit_run = |b, i| if is_digit(byte(b, i)) { digit_run(b, i + 1) } else { i }
 is_digit = |c| c >= 48 and c <= 57
 
 ## TOML and KDL numbers must also be plain decimals that JSON can hold.
-plain_number : List(U8), U64 -> Result({ value : Value, next : U64 }, Problem)
+plain_number : List(U8), U64 -> Try({ value : Value, next : U64 }, Problem)
 plain_number = |b, i| {
     unsigned = if byte(b, i) == 45 { i + 1 } else { i }
     run = digit_run(b, unsigned)
@@ -684,7 +684,7 @@ word_at = |b, i, word| {
 
 TomlState : { root : Value, current : List(Str), defined : List(Str) }
 
-toml_document : List(U8) -> Result(Value, Problem)
+toml_document : List(U8) -> Try(Value, Problem)
 toml_document = |b| toml_statements(b, 0, { root: Value.Obj([]), current: [], defined: [] })
 
 toml_space : List(U8), U64 -> U64
@@ -711,7 +711,7 @@ toml_blank = |b, i| {
 line_end : List(U8), U64 -> U64
 line_end = |b, i| if i >= List.len(b) or byte(b, i) == 10 { i } else { line_end(b, i + 1) }
 
-toml_eol : List(U8), U64 -> Result(U64, Problem)
+toml_eol : List(U8), U64 -> Try(U64, Problem)
 toml_eol = |b, i| {
     j = toml_space(b, i)
     k = if byte(b, j) == 35 { line_end(b, j) } else { j }
@@ -727,7 +727,7 @@ toml_eol = |b, i| {
     }
 }
 
-toml_statements : List(U8), U64, TomlState -> Result(Value, Problem)
+toml_statements : List(U8), U64, TomlState -> Try(Value, Problem)
 toml_statements = |b, i, state| {
     j = toml_blank(b, i)
     if j >= List.len(b) {
@@ -800,10 +800,10 @@ toml_statements = |b, i, state| {
 }
 
 ## A dotted key: simple keys separated by dots.
-toml_key : List(U8), U64 -> Result({ value : List(Str), next : U64 }, Problem)
+toml_key : List(U8), U64 -> Try({ value : List(Str), next : U64 }, Problem)
 toml_key = |b, i| toml_key_parts(b, i, [])
 
-toml_key_parts : List(U8), U64, List(Str) -> Result({ value : List(Str), next : U64 }, Problem)
+toml_key_parts : List(U8), U64, List(Str) -> Try({ value : List(Str), next : U64 }, Problem)
 toml_key_parts = |b, i, acc| match toml_simple_key(b, i) {
     Ok(part) => {
         parts = List.append(acc, part.value)
@@ -813,7 +813,7 @@ toml_key_parts = |b, i, acc| match toml_simple_key(b, i) {
     Err(problem) => Err(problem)
 }
 
-toml_simple_key : List(U8), U64 -> Result({ value : Str, next : U64 }, Problem)
+toml_simple_key : List(U8), U64 -> Try({ value : Str, next : U64 }, Problem)
 toml_simple_key = |b, i| {
     c = byte(b, i)
     if c == 34 {
@@ -832,7 +832,7 @@ bare_run = |b, i| {
     if is_word_byte(c) or c == 45 { bare_run(b, i + 1) } else { i }
 }
 
-literal : List(U8), U64 -> Result({ value : Str, next : U64 }, Problem)
+literal : List(U8), U64 -> Try({ value : Str, next : U64 }, Problem)
 literal = |b, i| {
     end = literal_end(b, i + 1)
     c = byte(b, end)
@@ -849,7 +849,7 @@ literal_end = |b, i| {
     if i >= List.len(b) or c == 39 or c == 10 or c == 13 { i } else { literal_end(b, i + 1) }
 }
 
-toml_keyval : List(U8), U64, U64 -> Result({ key : List(Str), value : Value, next : U64 }, Problem)
+toml_keyval : List(U8), U64, U64 -> Try({ key : List(Str), value : Value, next : U64 }, Problem)
 toml_keyval = |b, i, depth| match toml_key(b, i) {
     Ok(key) => {
         eq = toml_space(b, key.next)
@@ -865,7 +865,7 @@ toml_keyval = |b, i, depth| match toml_key(b, i) {
     Err(problem) => Err(problem)
 }
 
-toml_value : List(U8), U64, U64 -> Result({ value : Value, next : U64 }, Problem)
+toml_value : List(U8), U64, U64 -> Try({ value : Value, next : U64 }, Problem)
 toml_value = |b, i, depth| {
     c = byte(b, i)
     if i >= List.len(b) or c == 10 or c == 13 {
@@ -909,7 +909,7 @@ toml_value = |b, i, depth| {
     }
 }
 
-toml_items : List(U8), U64, U64, List(Value) -> Result({ value : Value, next : U64 }, Problem)
+toml_items : List(U8), U64, U64, List(Value) -> Try({ value : Value, next : U64 }, Problem)
 toml_items = |b, i, depth, acc| match toml_value(b, i, depth + 1) {
     Ok(parsed) => {
         items = List.append(acc, parsed.value)
@@ -927,7 +927,7 @@ toml_items = |b, i, depth, acc| match toml_value(b, i, depth + 1) {
     Err(problem) => Err(problem)
 }
 
-toml_inline : List(U8), U64, U64, Value -> Result({ value : Value, next : U64 }, Problem)
+toml_inline : List(U8), U64, U64, Value -> Try({ value : Value, next : U64 }, Problem)
 toml_inline = |b, i, depth, table| match toml_keyval(b, i, depth + 1) {
     Ok(pair) =>
         match modify(table, List.drop_last(pair.key, 1), |t| add_key(t, List.last(pair.key) ?? "", pair.value)) {
@@ -949,7 +949,7 @@ toml_inline = |b, i, depth, table| match toml_keyval(b, i, depth + 1) {
 
 ## Walk to the table at `path`, creating missing tables and stepping into the
 ## last table of an array of tables, then apply `change` to it.
-modify : Value, List(Str), (Value -> Result(Value, Str)) -> Result(Value, Str)
+modify : Value, List(Str), (Value -> Try(Value, Str)) -> Try(Value, Str)
 modify = |node, path, change| match List.first(path) {
     Err(_) => change(node)
     Ok(head) =>
@@ -973,7 +973,7 @@ modify = |node, path, change| match List.first(path) {
         }
 }
 
-step_into : Value, Str, List(Str), (Value -> Result(Value, Str)) -> Result(Value, Str)
+step_into : Value, Str, List(Str), (Value -> Try(Value, Str)) -> Try(Value, Str)
 step_into = |existing, head, rest, change| match existing {
     Value.Obj(_) => modify(existing, rest, change)
     Value.Arr(items) =>
@@ -992,7 +992,7 @@ step_into = |existing, head, rest, change| match existing {
     _ => Err("'${head}' is not a table")
 }
 
-add_key : Value, Str, Value -> Result(Value, Str)
+add_key : Value, Str, Value -> Try(Value, Str)
 add_key = |table, key, value| match table {
     Value.Obj(fields) =>
         match lookup(fields, key) {
@@ -1002,7 +1002,7 @@ add_key = |table, key, value| match table {
     _ => Err("'${key}' is not inside a table")
 }
 
-push_table : Value, Str -> Result(Value, Str)
+push_table : Value, Str -> Try(Value, Str)
 push_table = |table, key| match table {
     Value.Obj(fields) =>
         match lookup(fields, key) {
@@ -1016,7 +1016,7 @@ push_table = |table, key| match table {
     _ => Err("'${key}' is not inside a table")
 }
 
-lookup : List({ key : Str, value : Value }), Str -> Result(Value, [Missing])
+lookup : List({ key : Str, value : Value }), Str -> Try(Value, [Missing])
 lookup = |fields, key| match List.find_first(fields, |f| f.key == key) {
     Ok(found) => Ok(found.value)
     Err(_) => Err(Missing)
@@ -1027,7 +1027,7 @@ replace_field = |fields, key, value| List.map(fields, |f| if f.key == key { { ke
 
 ## TOML output: plain keys first, then each sub-table under its own header.
 ## Arrays, including arrays of tables, are written inline.
-toml_out : Value -> Result(List(Str), Str)
+toml_out : Value -> Try(List(Str), Str)
 toml_out = |value| match value {
     Value.Obj(fields) =>
         if has_null(value) {
@@ -1092,7 +1092,7 @@ toml_key_text = |key| {
 
 # --- KDL ------------------------------------------------------------------------
 
-kdl_document : List(U8) -> Result(List(KNode), Problem)
+kdl_document : List(U8) -> Try(List(KNode), Problem)
 kdl_document = |b| match kdl_nodes(b, 0, 0, Bool.False, []) {
     Ok(parsed) => Ok(parsed.value)
     Err(problem) => Err(problem)
@@ -1142,7 +1142,7 @@ kdl_gap = |b, i| {
     }
 }
 
-kdl_nodes : List(U8), U64, U64, Bool, List(KNode) -> Result({ value : List(KNode), next : U64 }, Problem)
+kdl_nodes : List(U8), U64, U64, Bool, List(KNode) -> Try({ value : List(KNode), next : U64 }, Problem)
 kdl_nodes = |b, i, depth, nested, acc| {
     j = kdl_gap(b, i)
     c = byte(b, j)
@@ -1162,7 +1162,7 @@ kdl_nodes = |b, i, depth, nested, acc| {
     }
 }
 
-kdl_entries : List(U8), U64, U64, Str, List(Value), List({ key : Str, value : Value }) -> Result({ value : KNode, next : U64 }, Problem)
+kdl_entries : List(U8), U64, U64, Str, List(Value), List({ key : Str, value : Value }) -> Try({ value : KNode, next : U64 }, Problem)
 kdl_entries = |b, i, depth, name, args, props| {
     j = kdl_space(b, i)
     c = byte(b, j)
@@ -1211,7 +1211,7 @@ kdl_entries = |b, i, depth, name, args, props| {
     }
 }
 
-kdl_value : List(U8), U64 -> Result({ value : Value, next : U64 }, Problem)
+kdl_value : List(U8), U64 -> Try({ value : Value, next : U64 }, Problem)
 kdl_value = |b, i| {
     c = byte(b, i)
     if c == 34 {
@@ -1248,7 +1248,7 @@ keyword_at = |b, i, word| {
     List.sublist(b, { start: i, len: List.len(want) }) == want and !kdl_ident_byte(byte(b, i + List.len(want)))
 }
 
-kdl_name : List(U8), U64 -> Result({ value : Str, next : U64 }, Problem)
+kdl_name : List(U8), U64 -> Try({ value : Str, next : U64 }, Problem)
 kdl_name = |b, i|
     if byte(b, i) == 34 {
         quoted(b, i, 2)
@@ -1364,13 +1364,13 @@ kdl_depth = |node| match node {
 ## argument is that value, with several arguments a list, with properties an
 ## object, and with children an object, or a list when every child is named
 ## `-`. The mapping refuses anything it could not turn back the same way.
-kdl_to_value : List(KNode) -> Result(Value, Str)
+kdl_to_value : List(KNode) -> Try(Value, Str)
 kdl_to_value = |nodes| match kdl_fields(nodes) {
     Ok(fields) => Ok(Value.Obj(fields))
     Err(message) => Err(message)
 }
 
-kdl_fields : List(KNode) -> Result(List({ key : Str, value : Value }), Str)
+kdl_fields : List(KNode) -> Try(List({ key : Str, value : Value }), Str)
 kdl_fields = |nodes| List.fold(nodes, Ok([]), |acc, node| match acc {
     Ok(fields) =>
         match node {
@@ -1387,7 +1387,7 @@ kdl_fields = |nodes| List.fold(nodes, Ok([]), |acc, node| match acc {
     Err(message) => Err(message)
 })
 
-node_value : KNode -> Result(Value, Str)
+node_value : KNode -> Try(Value, Str)
 node_value = |node| match node {
     KNode.Node(name, args, props, kids, block) =>
         if !List.is_empty(props) {
@@ -1424,7 +1424,7 @@ node_value = |node| match node {
         }
 }
 
-map_items : Result(List(Value), Str) -> Result(Value, Str)
+map_items : Try(List(Value), Str) -> Try(Value, Str)
 map_items = |result| match result {
     Ok(items) => Ok(Value.Arr(items))
     Err(message) => Err(message)
@@ -1438,13 +1438,13 @@ kdl_node_name = |node| match node {
 dedupe : List(Str) -> List(Str)
 dedupe = |items| List.fold(items, [], |acc, item| if List.contains(acc, item) { acc } else { List.append(acc, item) })
 
-value_to_kdl : Value -> Result(List(KNode), Str)
+value_to_kdl : Value -> Try(List(KNode), Str)
 value_to_kdl = |value| match value {
     Value.Obj(fields) => fields_to_kdl(fields)
     _ => Err("KDL needs an object at the top level.")
 }
 
-fields_to_kdl : List({ key : Str, value : Value }) -> Result(List(KNode), Str)
+fields_to_kdl : List({ key : Str, value : Value }) -> Try(List(KNode), Str)
 fields_to_kdl = |fields| List.fold(fields, Ok([]), |acc, f| match acc {
     Ok(nodes) =>
         if List.any(nodes, |n| kdl_node_name(n) == f.key) {
@@ -1458,7 +1458,7 @@ fields_to_kdl = |fields| List.fold(fields, Ok([]), |acc, f| match acc {
     Err(message) => Err(message)
 })
 
-value_node : Str, Value -> Result(KNode, Str)
+value_node : Str, Value -> Try(KNode, Str)
 value_node = |name, value| match value {
     Value.Obj(fields) =>
         if !List.is_empty(fields) and List.all(fields, |f| f.key == "-") {
@@ -1543,7 +1543,7 @@ restore = |text| match json_document(Str.to_utf8(text)) {
     Err(_) => init(0)
 }
 
-text_of : Result(Value, [Missing]) -> Str
+text_of : Try(Value, [Missing]) -> Str
 text_of = |found| match found {
     Ok(Value.Text(text)) => text
     _ => ""

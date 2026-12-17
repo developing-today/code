@@ -534,7 +534,7 @@ head = |bike| {
 }
 
 ## The best run's middle point at the current time, sampled every four ticks.
-ghost : Model -> Result({ x : I64, y : I64 }, [None])
+ghost : Model -> Try({ x : I64, y : I64 }, [None])
 ghost = |model| {
     points = List.len(model.best_trace) / 2
     if points == 0 {

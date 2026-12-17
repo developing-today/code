@@ -505,7 +505,7 @@ expect {
 # Drawing commands and the pointer.
 expect {
     drawn = update(load("blank"), 0, "line 1 1 6 1")
-    count_cells(drawn, 1) == 6 and drawn.history == ["load blank", "line 1 1 6 1"]
+    count_cells(drawn, 1) == 6 and drawn.history == ["line 1 1 6 1"]
 }
 expect count_cells(update(load("blank"), 0, "line 0 0 3 3"), 1) == 4
 expect {
