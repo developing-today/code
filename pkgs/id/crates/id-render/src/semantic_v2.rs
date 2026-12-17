@@ -346,6 +346,16 @@ pub fn sparkline_summary(points: &[f64]) -> Option<(f64, f64, f64)> {
     Some((lo, hi, last))
 }
 
+// The summary is compact, but the point list must preserve every parsed
+// value. Keep extreme magnitudes short without rounding small values to zero.
+fn format_sparkline_point(value: f64) -> String {
+    if value != 0.0 && !(1e-3..1e21).contains(&value.abs()) {
+        format!("{value:e}")
+    } else {
+        value.to_string()
+    }
+}
+
 fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> SemanticDocNode {
     let title = attrs.get("title").and_then(|title| one_line_text(title));
     let title = title.as_deref().unwrap_or("Series");
@@ -364,7 +374,7 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
         if i > 0 {
             values.push(' ');
         }
-        let _ = write!(values, "{}", format_number(*v));
+        let _ = write!(values, "{}", format_sparkline_point(*v));
     }
     element(
         "section",
@@ -678,6 +688,29 @@ mod tests {
         let a = text_of(&degrade(&s, Charset::Ascii));
         assert!(a.is_ascii(), "{a}");
         assert!(a.contains("_-.#"), "{a}");
+    }
+
+    #[test]
+    fn native_sparkline_raw_values_round_trip_without_summary_rounding() {
+        let encoded = "0.00004,-0,1.23456789,-1e308,5e-324";
+        let node = el("sparkline", &[("points", encoded)], None, vec![]);
+        let expected: Vec<_> = parse_points(encoded)
+            .unwrap()
+            .into_iter()
+            .map(f64::to_bits)
+            .collect();
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let SemanticDocNode::Element { children, .. } = degrade(&node, charset) else {
+                panic!("expected a sparkline section");
+            };
+            let raw = text_of(&children[1]);
+            assert!(raw.is_ascii(), "{raw}");
+            let actual: Vec<_> = raw
+                .split_whitespace()
+                .map(|word| word.parse::<f64>().unwrap().to_bits())
+                .collect();
+            assert_eq!(actual, expected, "{raw}");
+        }
     }
 
     #[test]
