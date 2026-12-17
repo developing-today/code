@@ -234,3 +234,24 @@ expect match Cursor.replay_window(4, 1, 12, 3) {
     }
     _ => Bool.False
 }
+
+expect {
+    queued = Outbox.restore(10, ["one", "two", "unsent"], 3) ?? crash "valid queue"
+    first_send = Outbox.replay(queued, 2) ?? crash "two rows"
+    sent_through = first_send.first + List.len(first_send.items) - 1
+    match (Outbox.acknowledge_sent(queued, sent_through, 13), Outbox.acknowledge_sent(queued, sent_through, 12)) {
+        (Err(BeyondSent), Ok(rest)) => match Outbox.replay(rest, 3) {
+            Ok(retry) => queued.through == 10 and retry.first == 13 and retry.items == ["unsent"]
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    queued = Outbox.restore(10, ["pending"], 1) ?? crash "valid queue"
+    match (Outbox.acknowledge_sent(queued, 9, 10), Outbox.acknowledge_sent(queued, 13, 13)) {
+        (Ok(unchanged), Err(BeyondTail)) => unchanged.through == 10 and unchanged.pending == ["pending"]
+        _ => Bool.False
+    }
+}
