@@ -14,10 +14,10 @@ import lib.RocJson
 ##   four suits. The ten ranks between the king and the ace.
 ## - Seats `p1` and `p3` play against `p2` and `p4`. Each gets twelve cards.
 ##   The deal moves one seat on each hand, starting with `p1`.
-## - The auction starts left of the dealer. A bid is at least 50 and higher
+## - The auction starts left of the dealer. A bid is at least 20 and higher
 ##   than the bid before it. A seat that passes is out of the auction, which
 ##   ends when one bid is left standing. When all four pass the dealer is
-##   held to 50.
+##   held to 20.
 ## - The winner of the auction names trump, every seat shows its meld, and
 ##   the winner leads the first trick.
 ## - Meld: a run in trump (ace, ten, king, queen, jack) 15, a double run 150,
@@ -104,10 +104,10 @@ game_target : I64
 game_target = 150
 
 min_bid : U64
-min_bid = 50
+min_bid = 20
 
 max_bid : U64
-max_bid = 500
+max_bid = 200
 
 max_journal : U64
 max_journal = 200
@@ -995,32 +995,32 @@ expect {
     and m.turn == 1 and m.phase == "bid" and init(42).hands == m.hands and init(43).hands != m.hands
 }
 
-# The auction: bids rise from 50, passing leaves it, the last bid standing
+# The auction: bids rise from 20, passing leaves it, the last bid standing
 # names trump.
 expect {
     m = init(42)
-    low = run(m, ["as p2", "bid 40"])
-    first = run(m, ["as p2", "bid 50"])
-    under = run(first, ["as p3", "bid 50"])
+    low = run(m, ["as p2", "bid 10"])
+    first = run(m, ["as p2", "bid 20"])
+    under = run(first, ["as p3", "bid 20"])
     won = run(first, ["as p3", "pass", "as p4", "pass", "as p1", "pass"])
-    low.last_msg == "ERROR: bid_too_low" and run(m, ["bid 60"]).last_msg == "ERROR: not_your_turn"
+    low.last_msg == "ERROR: bid_too_low" and run(m, ["bid 30"]).last_msg == "ERROR: not_your_turn"
     and first.turn == 2 and under.last_msg == "ERROR: bid_too_low" and run(first, ["as p3", "bid 600"]).last_msg == "ERROR: bid_too_high"
-    and won.phase == "trump" and won.turn == 1 and won.bidder == 1 and won.high_bid == 50
+    and won.phase == "trump" and won.turn == 1 and won.bidder == 1 and won.high_bid == 20
     and run(won, ["as p2", "play AS"]).last_msg == "ERROR: not_playing"
 }
 
-# A passed seat is skipped, and when all four pass the dealer is held to 50.
+# A passed seat is skipped, and when all four pass the dealer is held to 20.
 expect {
     m = init(42)
-    skip = run(m, ["as p2", "bid 50", "as p3", "pass", "as p4", "bid 51", "as p1", "pass"])
+    skip = run(m, ["as p2", "bid 20", "as p3", "pass", "as p4", "bid 21", "as p1", "pass"])
     held = run(m, ["as p2", "pass", "as p3", "pass", "as p4", "pass", "as p1", "pass"])
     skip.turn == 1 and skip.phase == "bid"
-    and held.phase == "trump" and held.bidder == 0 and held.high_bid == 50 and held.turn == 0
+    and held.phase == "trump" and held.bidder == 0 and held.high_bid == 20 and held.turn == 0
 }
 
 # Naming trump shows every meld, and the winner leads.
 expect {
-    m = run(init(42), ["as p2", "bid 50", "as p3", "pass", "as p4", "pass", "as p1", "pass"])
+    m = run(init(42), ["as p2", "bid 20", "as p3", "pass", "as p4", "pass", "as p1", "pass"])
     named = run(m, ["as p2", "trump hearts"])
     named.trump == 3 and named.phase == "play" and named.turn == 1
     and named.melds == List.map(seq(seats), |s| meld_of(hand_of(m, s), 3).points)

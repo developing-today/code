@@ -8,7 +8,7 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 
 1. The deck holds two of every nine, jack, queen, king, ten and ace in the four suits. The ten ranks between the king and the ace.
 2. `p1` and `p3` play against `p2` and `p4`. Each seat gets twelve cards. `p1` deals the first hand and the deal moves one seat on each hand.
-3. The auction opens left of the dealer. `bid <points>` must be at least 50 and higher than the bid before it, and `pass` leaves the auction. It ends when one bid is left standing. When all four seats pass, the dealer is held to 50.
+3. The auction opens left of the dealer. `bid <points>` must be at least 20 and higher than the bid before it, and `pass` leaves the auction. It ends when one bid is left standing. When all four seats pass, the dealer is held to 20.
 4. The winner of the auction names trump with `trump <suit>`. Every seat's meld is shown and scored, and the winner leads the first trick.
 5. `play <card>` plays a card. Follow suit, and beat the best card of the suit led when you can. With none of that suit, play a trump, and beat the best trump when you can. Otherwise play anything. Of two equal cards the first one played wins.
 
