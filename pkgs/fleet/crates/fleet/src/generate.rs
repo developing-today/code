@@ -55,6 +55,8 @@ mod bigint;
 use bigint::{BigUint, SignedBig};
 
 mod id_encoding;
+#[cfg(test)]
+use id_encoding::decode_base64_nopad_std;
 pub use id_encoding::{ID_ENCODING_REGISTRY_VERSION, IdEncoding, IdEncodingError, id_encodings};
 use id_encoding::{decode_base64url_nopad, encode_base64url_nopad};
 
