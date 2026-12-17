@@ -118,3 +118,30 @@ expect {
     matches(Monthly.preview(rule, from, through, 2), [20240831, 20241031], Bool.False) and
         matches(Monthly.preview(rule, from, through, 1), [20240831], Bool.True)
 }
+
+## Jan–Jun 2100 ends: this literal table is independent of the expander.
+## Use run bounds immediately around February and April month ends.
+until_model : U64, Bool, U64, U64 -> List(U64)
+until_model = |interval, clamp, from, stop| {
+    ends = [21000131.U64, 21000228, 21000331, 21000430, 21000531, 21000630]
+    dates = List.map_with_index(ends, |date, i| { date, i })
+    active = List.keep_if(dates, |row| row.i % interval == 0 and
+        (clamp or row.date % 100 == 31) and row.date >= from and
+        row.date <= stop and row.date != 21000331)
+    List.map(active, |row| row.date)
+}
+
+until_case : U64, Recurrence.MonthEnd, Recurrence.Date, Recurrence.Date, U64 -> Bool
+until_case = |interval, policy, from, stop, limit| {
+    rule : Monthly.Rule
+    rule = { start, interval, month_end: policy, ending: Monthly.Ending.Until(stop), excluded: [d(3, 31)] }
+    expected = until_model(interval, policy == Recurrence.MonthEnd.LastDay, k(from), k(stop))
+    matches(Monthly.preview(rule, from, d(6, 30), limit),
+        List.take_first(expected, limit), List.len(expected) > limit)
+}
+
+expect List.all([1.U64, 2, 3], |interval|
+    List.all([Recurrence.MonthEnd.LastDay, Recurrence.MonthEnd.SkipMonth], |policy|
+        List.all([d(2, 1), d(2, 28), d(4, 1)], |from|
+            List.all([d(2, 27), d(2, 28), d(4, 29), d(4, 30), d(6, 30)], |stop|
+                List.all([1.U64, 2, 5], |limit| until_case(interval, policy, from, stop, limit))))))
