@@ -135,7 +135,11 @@ until_case : U64, Recurrence.MonthEnd, Recurrence.Date, Recurrence.Date, U64 -> 
 until_case = |interval, policy, from, stop, limit| {
     rule : Monthly.Rule
     rule = { start, interval, month_end: policy, ending: Monthly.Ending.Until(stop), excluded: [d(3, 31)] }
-    expected = until_model(interval, policy == Recurrence.MonthEnd.LastDay, k(from), k(stop))
+    clamp = match policy {
+        Recurrence.MonthEnd.LastDay => Bool.True
+        Recurrence.MonthEnd.SkipMonth => Bool.False
+    }
+    expected = until_model(interval, clamp, k(from), k(stop))
     matches(Monthly.preview(rule, from, d(6, 30), limit),
         List.take_first(expected, limit), List.len(expected) > limit)
 }
