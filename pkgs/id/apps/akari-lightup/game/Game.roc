@@ -153,7 +153,7 @@ shuffle = |n, start| {
         j = r % (i + 1)
         a = List.get(acc.order, i) ?? 0
         b = List.get(acc.order, j) ?? 0
-        { order: List.set(List.set(acc.order, i, b), j, a), r: r }
+        { order: set_at(set_at(acc.order, i, b), j, a), r: r }
     })
 }
 
@@ -163,7 +163,7 @@ make_puzzle : U64 -> Puzzle
 make_puzzle = |number| {
     walls = List.fold(List.map_with_index(List.repeat(0, 25), |_zero, i| i), { black: List.repeat(Bool.False, cell_count), r: U64.bitwise_xor(number, 7046029254386353131) }, |acc, c| {
         r = xorshift(acc.r)
-        if r % 4 == 0 { { black: List.set(List.set(acc.black, c, Bool.True), 48 - c, Bool.True), r: r } } else { { black: acc.black, r: r } }
+        if r % 4 == 0 { { black: set_at(set_at(acc.black, c, Bool.True), 48 - c, Bool.True), r: r } } else { { black: acc.black, r: r } }
     })
     black = walls.black
     rays = List.map(all_cells, |c| if List.get(black, c) ?? Bool.True { [] } else { rays_from(black, c) })
@@ -172,7 +172,7 @@ make_puzzle = |number| {
         dark = !(List.get(black, c) ?? Bool.True) and !(List.get(acc.lit, c) ?? Bool.True)
         if dark {
             shone = List.fold(List.get(rays, c) ?? [], List.set(acc.lit, c, Bool.True), |lit, k| List.set(lit, k, Bool.True))
-            { bulbs: List.set(acc.bulbs, c, Bool.True), lit: shone }
+            { bulbs: set_at(acc.bulbs, c, Bool.True), lit: shone }
         } else {
             acc
         }
@@ -211,10 +211,10 @@ count_from = |made, white, state, i, found| {
                     if seen {
                         found
                     } else {
-                        lit_state = List.set(state, c, 1)
+                        lit_state = set_at(state, c, 1)
                         if feasible(made, white, lit_state, i + 1) { count_from(made, white, lit_state, i + 1, found) } else { found }
                     }
-                empty_state = List.set(state, c, 2)
+                empty_state = set_at(state, c, 2)
                 if feasible(made, white, empty_state, i + 1) { count_from(made, white, empty_state, i + 1, with_bulb) } else { with_bulb }
             }
         }
@@ -320,7 +320,7 @@ apply = |model, command| match command {
         } else {
             match List.last(model.undo) {
                 Ok(entry) => {
-                    marks = List.set(model.marks, entry.cell, entry.mark)
+                    marks = set_at(model.marks, entry.cell, entry.mark)
                     { ..model, marks: marks, undo: List.drop_last(model.undo, 1), message: "Undid the change to ${cell_name(entry.cell)}." }
                 }
                 Err(_) => model
@@ -337,7 +337,7 @@ set_mark = |model, cell, mark| {
     if model.won or is_wall(model, cell) or old == mark {
         model
     } else {
-        marked = { ..model, marks: List.set(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
+        marked = { ..model, marks: set_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
         name = cell_name(cell)
         if solved(marked) {
             { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
@@ -587,6 +587,11 @@ solve_commands = |model| List.map(List.keep_if(all_cells, |c| List.get(model.bul
 
 answer_text : Model -> Str
 answer_text = |model| Str.join_with(List.map(model.bulbs, |b| if b { "@" } else { "." }), "")
+
+
+## List.set reports an index out of range; every index here is in range.
+set_at : List(a), U64, a -> List(a)
+set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect {
     m = init(0)

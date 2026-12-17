@@ -398,7 +398,7 @@ after_meld = |model, held, ms, black, msg| {
     } else if black and List.len(held) > 1 {
         model
     } else {
-        stored = { ..model, hands: List.set(model.hands, seat, held), melds: List.set(model.melds, team(seat), ms), message: msg }
+        stored = { ..model, hands: set_at(model.hands, seat, held), melds: set_at(model.melds, team(seat), ms), message: msg }
         if List.len(held) == 0 { end_hand({ ..stored, went: seat }, "${name_at(seats, seat)} went out.") } else { stored }
     }
 }
@@ -434,7 +434,7 @@ play = |model, command| {
                 if !got.ok or (List.len(got.left) == 0 and !has_canasta(melds_of(model, t))) {
                     model
                 } else {
-                    stored = { ..model, hands: List.set(model.hands, seat, got.left), pile: List.append(model.pile, card) }
+                    stored = { ..model, hands: set_at(model.hands, seat, got.left), pile: List.append(model.pile, card) }
                     if List.len(got.left) == 0 {
                         end_hand({ ..stored, went: seat }, "${me} discarded ${card_name(card)} and went out.")
                     } else {
@@ -461,8 +461,8 @@ draw = |model| {
         {
             ..model,
             next: drawn.next,
-            red3: List.set(model.red3, t, red3_of(model, t) + drawn.reds),
-            hands: List.set(model.hands, seat, held),
+            red3: set_at(model.red3, t, red3_of(model, t) + drawn.reds),
+            hands: set_at(model.hands, seat, held),
             phase: "play",
             message: msg,
         }
@@ -508,7 +508,7 @@ pickup = |model, names| {
             rest = List.drop_last(model.pile, 1)
             reds = List.count_if(rest, is_red3)
             held = List.fold(rest, got.left, |acc, c| if is_red3(c) { acc } else { insert(acc, c) })
-            taken = { ..model, pile: [], red3: List.set(model.red3, t, red3_of(model, t) + reds), phase: "play" }
+            taken = { ..model, pile: [], red3: set_at(model.red3, t, red3_of(model, t) + reds), phase: "play" }
             after_meld(taken, held, next_melds, Bool.False, "${name_at(seats, seat)} picked up the pile of ${plural(List.len(model.pile), "card")} with ${card_name(top)}.")
         }
     }
@@ -635,9 +635,9 @@ parse_groups = |tokens| {
         if token == "/" {
             { ..acc, groups: List.append(acc.groups, []) }
         } else if c != "" {
-            { ..acc, groups: List.set(acc.groups, List.len(acc.groups) - 1, List.append(current, c)) }
+            { ..acc, groups: set_at(acc.groups, List.len(acc.groups) - 1, List.append(current, c)) }
         } else if r != 0 {
-            { ..acc, groups: List.set(acc.groups, List.len(acc.groups) - 1, List.append(current, name_at(rank_names, r))) }
+            { ..acc, groups: set_at(acc.groups, List.len(acc.groups) - 1, List.append(current, name_at(rank_names, r))) }
         } else {
             { ..acc, ok: Bool.False }
         }
@@ -830,6 +830,11 @@ line_at = |model, i| List.get(Str.split_on(view(model), "\n"), i) ?? ""
 ## The first thirty moves of seed 0 as the reference player made them.
 opening : List(Str)
 opening = List.take_first(hand_one, 30)
+
+
+## List.set reports an index out of range; every index here is in range.
+set_at : List(a), U64, a -> List(a)
+set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect {
     m = init(0)

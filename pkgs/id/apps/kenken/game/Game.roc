@@ -99,7 +99,7 @@ shuffle = |n, start| {
         j = r % (i + 1)
         a = List.get(acc.order, i) ?? 0
         b = List.get(acc.order, j) ?? 0
-        { order: List.set(List.set(acc.order, i, b), j, a), r: r }
+        { order: set_at(set_at(acc.order, i, b), j, a), r: r }
     })
 }
 
@@ -121,7 +121,7 @@ generate = |puzzle| {
             roll = r % 20
             size = if roll < 2 { 1 } else if roll < 11 { 2 } else if roll < 18 { 3 } else { 4 }
             id = List.len(acc.groups).to_u8_wrap()
-            out = grow({ owner: List.set(acc.owner, cell, id), cells: [cell], r: r }, size, id)
+            out = grow({ owner: set_at(acc.owner, cell, id), cells: [cell], r: r }, size, id)
             { owner: out.owner, groups: List.append(acc.groups, out.cells), r: out.r }
         }
     })
@@ -180,7 +180,7 @@ grow = |state, size, id| {
         } else {
             r = xorshift(state.r)
             pick = List.get(candidates, r % List.len(candidates)) ?? 0
-            grow({ owner: List.set(state.owner, pick, id), cells: List.append(state.cells, pick), r: r }, size, id)
+            grow({ owner: set_at(state.owner, pick, id), cells: List.append(state.cells, pick), r: r }, size, id)
         }
     }
 }
@@ -275,7 +275,7 @@ apply = |model, command| match command {
             model
         } else {
             entry = { cell: cell, value: 0, notes: current }
-            { ..model, notes: List.set(model.notes, cell, U8.bitwise_xor(current, mask)), undo: List.append(model.undo, entry), message: "Pencil marks in ${cell_name(cell)}: ${mask_digits(U8.bitwise_xor(current, mask))}." }
+            { ..model, notes: set_at(model.notes, cell, U8.bitwise_xor(current, mask)), undo: List.append(model.undo, entry), message: "Pencil marks in ${cell_name(cell)}: ${mask_digits(U8.bitwise_xor(current, mask))}." }
         }
     }
     Select(cell) => if cell == model.selected { model } else { { ..model, selected: cell, message: "Selected ${cell_name(cell)}." } }
@@ -285,8 +285,8 @@ apply = |model, command| match command {
         } else {
             match List.last(model.undo) {
                 Ok(entry) => {
-                    values = List.set(model.values, entry.cell, entry.value)
-                    notes = List.set(model.notes, entry.cell, entry.notes)
+                    values = set_at(model.values, entry.cell, entry.value)
+                    notes = set_at(model.notes, entry.cell, entry.notes)
                     { ..model, values: values, notes: notes, undo: List.drop_last(model.undo, 1), message: "Undid the last change to ${cell_name(entry.cell)}." }
                 }
                 Err(_) => model
@@ -303,7 +303,7 @@ place = |model, cell, digit| {
     if model.won or old == digit {
         model
     } else {
-        values = List.set(model.values, cell, digit)
+        values = set_at(model.values, cell, digit)
         entry = { cell: cell, value: old, notes: List.get(model.notes, cell) ?? 0 }
         placed = { ..model, values: values, undo: List.append(model.undo, entry), moves: model.moves + 1 }
         if solved(placed) {
@@ -607,6 +607,11 @@ digits = |values| Str.join_with(List.map(values, |v| v.to_str()), "")
 
 cage_texts : Model -> List(Str)
 cage_texts = |model| List.map(model.cages, |cage| "${Str.join_with(List.map(cage.cells, cell_name), " ")}: ${cage_label(cage)}")
+
+
+## List.set reports an index out of range; every index here is in range.
+set_at : List(a), U64, a -> List(a)
+set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect digits(init(0).solution) == "546132365421614253253614421365132546"
 expect digits(init(7).solution) == "451263234156325641162435613524546312"

@@ -115,7 +115,7 @@ neighbours = |c| {
 ## Every cell reachable from start through cells that pass ok, in index order.
 component : U64, (U64 -> Bool) -> List(U64)
 component = |start, ok| {
-    seen = flood([start], List.set(List.repeat(Bool.False, cell_count), start, Bool.True), ok)
+    seen = flood([start], set_at(List.repeat(Bool.False, cell_count), start, Bool.True), ok)
     List.keep_if(all_cells, |c| List.get(seen, c) ?? Bool.False)
 }
 
@@ -127,7 +127,7 @@ flood = |frontier, seen, ok| {
         out = List.fold(frontier, { seen: seen, next: [] }, |acc, c|
             List.fold(neighbours(c), acc, |a, n| {
                 fresh = ok(n) and !(List.get(a.seen, n) ?? Bool.True)
-                if fresh { { seen: List.set(a.seen, n, Bool.True), next: List.append(a.next, n) } } else { a }
+                if fresh { { seen: set_at(a.seen, n, Bool.True), next: List.append(a.next, n) } } else { a }
             }))
         flood(out.next, out.seen, ok)
     }
@@ -187,9 +187,9 @@ try_land = |state, c| {
         { ok: Bool.False, grow: state }
     } else {
         id = if List.len(adj) == 1 { joined } else { List.len(state.sizes).to_u8_wrap() }
-        owner = List.set(state.owner, c, id)
+        owner = set_at(state.owner, c, id)
         if sea_connected(owner) {
-            sizes = if List.len(adj) == 1 { List.set(state.sizes, joined.to_u64(), joined_size + 1) } else { List.append(state.sizes, 1) }
+            sizes = if List.len(adj) == 1 { set_at(state.sizes, joined.to_u64(), joined_size + 1) } else { List.append(state.sizes, 1) }
             { ok: Bool.True, grow: { owner: owner, sizes: sizes } }
         } else {
             { ok: Bool.False, grow: state }
@@ -374,7 +374,7 @@ apply = |model, command| match command {
         } else {
             match List.last(model.undo) {
                 Ok(entry) => {
-                    marks = List.set(model.marks, entry.cell, entry.mark)
+                    marks = set_at(model.marks, entry.cell, entry.mark)
                     { ..model, marks: marks, undo: List.drop_last(model.undo, 1), message: "Undid the change to ${cell_name(entry.cell)}." }
                 }
                 Err(_) => model
@@ -391,7 +391,7 @@ set_mark = |model, cell, mark| {
     if model.won or clue_at(model, cell) > 0 or old == mark {
         model
     } else {
-        marked = { ..model, marks: List.set(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
+        marked = { ..model, marks: set_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
         if solved(marked) {
             { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
         } else if mark == 1 {
@@ -632,6 +632,11 @@ layout_text = |model| Str.join_with(List.map(model.owner, |o| if o == sea_owner 
 
 clue_texts : Model -> List(Str)
 clue_texts = |model| List.map(clue_cells(model), |c| "${cell_name(c)} ${clue_at(model, c).to_str()}")
+
+
+## List.set reports an index out of range; every index here is in range.
+set_at : List(a), U64, a -> List(a)
+set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect clue_texts(init(0)) == ["A4 5", "B2 4", "C5 2", "D7 4", "E2 7"]
 expect layout_text(init(0)) == "###....#..###.#..#.######.#.#...##.#...#..#.#####"

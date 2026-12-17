@@ -140,7 +140,7 @@ shuffle = |n, start| {
         j = r % (i + 1)
         a = List.get(acc.order, i) ?? 0
         b = List.get(acc.order, j) ?? 0
-        { order: List.set(List.set(acc.order, i, b), j, a), r: r }
+        { order: set_at(set_at(acc.order, i, b), j, a), r: r }
     })
 }
 
@@ -191,7 +191,7 @@ make_cages = |solution, start| {
             roll = r % 20
             size = if roll < 7 { 2 } else if roll < 14 { 3 } else if roll < 18 { 4 } else { 5 }
             id = List.len(acc.groups).to_u8_wrap()
-            out = grow(solution, { owner: List.set(acc.owner, cell, id), cells: [cell], r: r }, size, id)
+            out = grow(solution, { owner: set_at(acc.owner, cell, id), cells: [cell], r: r }, size, id)
             { owner: out.owner, groups: List.append(acc.groups, out.cells), r: out.r }
         }
     })
@@ -215,7 +215,7 @@ grow = |solution, state, size, id| {
         } else {
             r = xorshift(state.r)
             chosen = List.get(options, r % List.len(options)) ?? 0
-            grow(solution, { owner: List.set(state.owner, chosen, id), cells: List.append(state.cells, chosen), r: r }, size, id)
+            grow(solution, { owner: set_at(state.owner, chosen, id), cells: List.append(state.cells, chosen), r: r }, size, id)
         }
     }
 }
@@ -252,7 +252,7 @@ settle = |made, round| {
         first = List.get(found, 0) ?? []
         other = if first == made.solution { List.get(found, 1) ?? [] } else { first }
         differs = List.fold(all_cells, no_cell, |at, c| if at == no_cell and (List.get(other, c) ?? 0) != (List.get(made.solution, c) ?? 0) { c } else { at })
-        settle({ ..made, givens: List.set(made.givens, differs, Bool.True) }, round + 1)
+        settle({ ..made, givens: set_at(made.givens, differs, Bool.True) }, round + 1)
     }
 }
 
@@ -277,7 +277,7 @@ put = |made, grid, c, d| {
     b = bit(d)
     o = (List.get(made.owner, c) ?? 0).to_u64()
     {
-        vals: List.set(grid.vals, c, d),
+        vals: set_at(grid.vals, c, d),
         rows: or_at(grid.rows, c / 9, b),
         cols: or_at(grid.cols, c % 9, b),
         boxes: or_at(grid.boxes, box_of(c), b),
@@ -444,7 +444,7 @@ apply = |model, command| match command {
         } else {
             entry = { cell: cell, value: 0, notes: current }
             toggled = U64.bitwise_xor(current, mask)
-            { ..model, notes: List.set(model.notes, cell, toggled), undo: List.append(model.undo, entry), message: "Pencil marks in ${cell_name(cell)}: ${mask_digits(toggled)}." }
+            { ..model, notes: set_at(model.notes, cell, toggled), undo: List.append(model.undo, entry), message: "Pencil marks in ${cell_name(cell)}: ${mask_digits(toggled)}." }
         }
     }
     Select(cell) => if cell == model.selected { model } else { { ..model, selected: cell, message: "Selected ${cell_name(cell)}." } }
@@ -454,8 +454,8 @@ apply = |model, command| match command {
         } else {
             match List.last(model.undo) {
                 Ok(entry) => {
-                    values = List.set(model.values, entry.cell, entry.value)
-                    notes = List.set(model.notes, entry.cell, entry.notes)
+                    values = set_at(model.values, entry.cell, entry.value)
+                    notes = set_at(model.notes, entry.cell, entry.notes)
                     { ..model, values: values, notes: notes, undo: List.drop_last(model.undo, 1), message: "Undid the last change to ${cell_name(entry.cell)}." }
                 }
                 Err(_) => model
@@ -473,7 +473,7 @@ place = |model, cell, digit| {
         model
     } else {
         entry = { cell: cell, value: old, notes: List.get(model.notes, cell) ?? 0 }
-        placed = { ..model, values: List.set(model.values, cell, digit), undo: List.append(model.undo, entry), moves: model.moves + 1 }
+        placed = { ..model, values: set_at(model.values, cell, digit), undo: List.append(model.undo, entry), moves: model.moves + 1 }
         name = cell_name(cell)
         if solved(placed) {
             { ..placed, won: Bool.True, message: "Solved in ${placed.moves.to_str()} moves." }
@@ -798,6 +798,11 @@ cage_targets = |model| List.map(model.cages, |cage| "${Str.join_with(List.map(ca
 
 given_names : Model -> List(Str)
 given_names = |model| List.map(List.keep_if(all_cells, |c| is_given(model, c)), cell_name)
+
+
+## List.set reports an index out of range; every index here is in range.
+set_at : List(a), U64, a -> List(a)
+set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect {
     m = init(0)

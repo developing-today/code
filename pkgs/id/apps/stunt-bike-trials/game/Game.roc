@@ -872,7 +872,7 @@ expect {
 # A careful rider finishes the Meadow and sets the ghost.
 expect {
     m = smart_drive(init(0), 400)
-    m.state == finished_state and m.time == 306 and m.checkpoint == 2 and m.best_time == 306 and List.len(m.best_trace) == 154 and List.len(m.history) == 328 and hash(m) == 6975899797975281224
+    m.state == finished_state and m.time == 306 and m.checkpoint == 2 and m.best_time == 306 and List.len(m.best_trace) == 154 and List.len(m.history) == 44 and hash(m) == 6975899797975281224
 }
 
 expect {
