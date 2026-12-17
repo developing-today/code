@@ -31,6 +31,18 @@ class Catalog(unittest.TestCase):
         self.assertTrue(rows[0]["bundled"])
         self.assertIn("text : Data -> Str", rows[0]["signatures"])
 
+    def test_multiline_signature_keeps_return_type_and_is_searchable(self):
+        expected = (
+            "decode_page : GraphQuery(row), U64, GraphPage -> Try(PageResult(row), "
+            "[CursorMismatch, InvertedPage, StalledPage, TooManyFrames, InvalidRow])"
+        )
+        rows = json.loads(self.search("--all", "--json", "Graph.decode_page").stdout)
+        graph = next(row for row in rows if row["package"] == "id-graph")
+        self.assertIn(expected, graph["signatures"])
+        output = self.search("--all", "Graph.decode_page CursorMismatch").stdout
+        self.assertIn(expected, output)
+        self.assertNotIn("decode_page = ", output)
+
     def test_repository_scope(self):
         # Oracle: a legacy module is discoverable only by explicit opt-in.
         self.search("Qr.to_svg", status=1)
