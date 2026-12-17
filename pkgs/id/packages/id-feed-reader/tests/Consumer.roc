@@ -32,3 +32,15 @@ expect {
         entries: [{ title: "Complete", link: "", id: "", summary: "" }],
     }
 }
+
+expect {
+    result = App.parse_feed("<rss><channel><item><title>First item</title></item></channel></rss>")
+    result == { title: "", entries: [{ title: "First item", link: "", id: "", summary: "" }] }
+}
+
+expect {
+    result = App.parse_feed("<feed><entry><title>First Atom entry</title><id>one</id></entry></feed>")
+    result == { title: "", entries: [{ title: "First Atom entry", link: "", id: "one", summary: "" }] }
+}
+
+expect App.parse_feed("<feed><title>Quiet feed</title></feed>") == { title: "Quiet feed", entries: [] }
