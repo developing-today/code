@@ -28,6 +28,25 @@ Outbox := {}.{
         else { Ok({ first: queue.through + 1, items: List.take_first(queue.pending, limit) }) }
     }
 
+    ## Page a retained queue using the caller's local send cursor,
+    ## without acknowledging anything. After a reconnect use replay
+    ## unless the host can establish which page to resume.
+    replay_after : Queue(payload), U64, U64 -> Try(Batch(payload), [Empty, ZeroLimit, Exhausted, BeyondTail])
+    replay_after = |queue, sent_through, limit| {
+        pending_count = List.len(queue.pending)
+        if limit == 0 { Err(ZeroLimit) }
+        else if pending_count > 18446744073709551615 - queue.through { Err(Exhausted) }
+        else {
+            skipped = if sent_through > queue.through { sent_through - queue.through } else { 0 }
+            if skipped > pending_count { Err(BeyondTail) }
+            else if skipped == pending_count { Err(Empty) }
+            else {
+                remaining = List.drop_first(queue.pending, skipped)
+                Ok({ first: queue.through + skipped + 1, items: List.take_first(remaining, limit) })
+            }
+        }
+    }
+
     ## Only pass a cumulative receipt for this queue and stream.
     acknowledge : Queue(payload), U64 -> Try(Queue(payload), [BeyondTail])
     acknowledge = |queue, confirmed| {

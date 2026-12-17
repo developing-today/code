@@ -292,3 +292,27 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    page_queue = Outbox.restore(10, ["a", "b", "c", "d"], 4) ?? crash "valid queued rows"
+    first_page = Outbox.replay_after(page_queue, 10, 2) ?? crash "first page"
+    second_page = Outbox.replay_after(page_queue, 12, 1) ?? crash "second page"
+    original = Outbox.replay(page_queue, 8) ?? crash "all rows remain"
+    first_page.first == 11 and first_page.items == ["a", "b"]
+        and second_page.first == 13 and second_page.items == ["c"]
+        and original.first == 11 and original.items == ["a", "b", "c", "d"]
+}
+expect {
+    page_queue = Outbox.restore(10, ["a", "b"], 2) ?? crash "valid queued rows"
+    match (Outbox.replay_after(page_queue, 8, 5), Outbox.replay_after(page_queue, 12, 1), Outbox.replay_after(page_queue, 13, 1), Outbox.replay_after(page_queue, 10, 0)) {
+        (Ok(batch), Err(Empty), Err(BeyondTail), Err(ZeroLimit)) => batch.first == 11 and batch.items == ["a", "b"]
+        _ => Bool.False
+    }
+}
+expect {
+    page_queue = Outbox.restore(18446744073709551613, ["penultimate", "last"], 2) ?? crash "terminal queue"
+    match (Outbox.replay_after(page_queue, 18446744073709551614, 2), Outbox.replay_after(page_queue, 18446744073709551615, 2)) {
+        (Ok(batch), Err(Empty)) => batch.first == 18446744073709551615 and batch.items == ["last"]
+        _ => Bool.False
+    }
+}
