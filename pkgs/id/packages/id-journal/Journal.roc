@@ -44,4 +44,21 @@ Journal := {}.{
             Ok(open(handle.starting_id, Ok(receipt.appended_id), handle.encode_cbor))
         }
     }
+
+    ## Compare an already authenticated and validated batch in supplied order.
+    ## Return only the final handle, or the first mismatching zero-based index.
+    ## An empty batch returns the original handle. This does not authenticate,
+    ## validate content identity, or execute any append.
+    reopen_at_receipts : JournalHandle(entry), List(AppendReceipt) -> Try(JournalHandle(entry), [DifferentJournalAt(U64), StalePredecessorAt(U64)])
+    reopen_at_receipts = |handle, receipts| compare_receipts(handle, receipts, 0)
+
+    compare_receipts : JournalHandle(entry), List(AppendReceipt), U64 -> Try(JournalHandle(entry), [DifferentJournalAt(U64), StalePredecessorAt(U64)])
+    compare_receipts = |current, receipts, index| match List.get(receipts, index) {
+        Err(_) => Ok(current)
+        Ok(receipt) => match reopen_at_receipt(current, receipt) {
+            Err(DifferentJournal) => Err(DifferentJournalAt(index))
+            Err(StalePredecessor) => Err(StalePredecessorAt(index))
+            Ok(next) => compare_receipts(next, receipts, index + 1)
+        }
+    }
 }
