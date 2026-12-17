@@ -44,6 +44,37 @@ Register := {}.{
         }
     }
 
+    ## Bound incoming UTF-8 text scanned during a checked register import.
+    ## Charge repeated payloads separately and no bytes for tombstones.
+    ## The already-held winner is not charged; this is not a wire-size limit.
+    merge_checked_with_limits : Entry, List(Entry), { changes : U64, text_bytes : U64 } ->
+        Try(Entry, [TooManyChanges, TextBudgetExceeded, StampReused])
+    merge_checked_with_limits = |current, changes, limits| {
+        if List.len(changes) > limits.changes or List.len(changes) > 256 {
+            Err(TooManyChanges)
+        } else {
+            remaining = List.fold_until(changes, Ok(limits.text_bytes), |progress, entry| match progress {
+                Err(TextBudgetExceeded) => Break(Err(TextBudgetExceeded))
+                Ok(left) => {
+                    size = match entry.content {
+                        Deleted => 0
+                        Present(value) => Str.count_utf8_bytes(value)
+                    }
+                    if size > left { Break(Err(TextBudgetExceeded)) } else { Continue(Ok(left - size)) }
+                }
+            })
+            match remaining {
+                Err(TextBudgetExceeded) => Err(TextBudgetExceeded)
+                Ok(_) => match merge_checked(current, changes, limits.changes) {
+                    Ok(winner) => Ok(winner)
+                    Err(TooManyChanges) => Err(TooManyChanges)
+                    Err(StampReused) => Err(StampReused)
+                }
+            }
+        }
+    }
+
+
 }
 
 stamp_key : LogicalClock.Stamp -> Str
