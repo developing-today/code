@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `4ecc6171398d7419102036d085b14242928db73b7d374cf07bbc5a4b0252b68b` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `d2c810b2cd1193ed47bd8fa279fd81a754594a177a491bccc36460f3149a492d` (sorted paths and manifest contents).
 
-Tracked app manifests: **232**.
+Tracked app manifests: **233**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -103,6 +103,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `hanabi` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `harbor-auction` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `harbor-hex` | `program/` | roc-world |
+| `hashi-bridges` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `hearts` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `hitori` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `holdem` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
