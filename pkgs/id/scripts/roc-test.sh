@@ -99,6 +99,8 @@ echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
+echo "=== Serial Baud & UART Timing (#26086) ==="
+roc test apps/serial-baud-timing/core/main.roc
 echo "=== HTTP Status & Header Reference (#26079) ==="
 roc test apps/http-status-ref/core/main.roc
 echo "=== word-search seeded state and adapter contract (#26190) ==="
@@ -119,8 +121,12 @@ echo "=== pinochle auction, meld, tricks, counters, scoring and restore (#26247)
 roc test apps/pinochle/core/main.roc
 echo "=== mexican-train deal, trains, markers, doubles, scoring and restore (#26255) ==="
 roc test apps/mexican-train/core/main.roc
+echo "=== pentomino-tiling orientations, boards, placing, hints and restore (#26212) ==="
+roc test apps/pentomino-tiling/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
+echo "=== traffic-jam lots, par solutions, slides and undo (#26206) ==="
+roc test apps/traffic-jam/game/main.roc
 echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
 roc test apps/rummy-500/core/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
