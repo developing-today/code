@@ -449,7 +449,13 @@ fn tree_items(children: &[SemanticDocNode], charset: Charset) -> Vec<SemanticDoc
             SemanticDocNode::Element { kind, .. } if kind == "tree-item" => {
                 Some(degrade(child, charset))
             }
-            SemanticDocNode::Text(s) if s.trim().is_empty() => None,
+            SemanticDocNode::Text(s)
+                if !s.chars().any(|ch| {
+                    !ch.is_whitespace() && !ch.is_control() && !is_directional_formatting(ch)
+                }) =>
+            {
+                None
+            }
             other => Some(element(
                 "item",
                 BTreeMap::new(),
@@ -802,6 +808,37 @@ mod tests {
             SemanticDocNode::Text(_) => None,
         };
         assert_eq!(title.as_deref(), Some("Files"));
+    }
+
+    #[test]
+    fn native_tree_omits_nonrendering_text_items_without_losing_labels() {
+        let node = el(
+            "tree",
+            &[],
+            None,
+            vec![
+                SemanticDocNode::Text(" \t\u{202e}\u{0007} ".to_owned()),
+                SemanticDocNode::Text("ملفات".to_owned()),
+                el(
+                    "tree-item",
+                    &[("label", "Branch")],
+                    None,
+                    vec![SemanticDocNode::Text("\u{2067}\n\u{2069}".to_owned())],
+                ),
+            ],
+        );
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let SemanticDocNode::Element { children, .. } = degrade(&node, charset) else {
+                panic!("expected a tree list");
+            };
+            assert_eq!(children.len(), 2);
+            assert_eq!(text_of(&children[0]), "ملفات");
+            let SemanticDocNode::Element { text, children, .. } = &children[1] else {
+                panic!("expected the branch item");
+            };
+            assert_eq!(text.as_deref(), Some("Branch"));
+            assert!(children.is_empty());
+        }
     }
 
     #[test]
