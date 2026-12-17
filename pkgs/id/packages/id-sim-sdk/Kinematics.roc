@@ -18,6 +18,26 @@ Kinematics := {}.{
     cross : Vec2, Vec2 -> Try(Fixed, [Overflow])
     cross = |left, right| Fixed.difference_products(left.x, right.y, left.y, right.x)
 
+    ## Interpolate between two vectors using a fraction in [0, 1].
+    ## Weighted products combine before one truncation per axis, so even
+    ## opposite extreme endpoints do not overflow during subtraction.
+    lerp : Vec2, Vec2, Fixed -> Try(Vec2, [InvalidFraction, Overflow])
+    lerp = |start, finish, fraction| {
+        raw = Fixed.to_raw(fraction)
+        if raw < 0 or raw > 65536 {
+            Err(InvalidFraction)
+        } else {
+            left_weight = Fixed.from_raw(65536 - raw)
+            match Fixed.sum_products(start.x, left_weight, finish.x, fraction) {
+                Err(Overflow) => Err(Overflow)
+                Ok(x) => match Fixed.sum_products(start.y, left_weight, finish.y, fraction) {
+                    Err(Overflow) => Err(Overflow)
+                    Ok(y) => Ok({ x, y })
+                }
+            }
+        }
+    }
+
     ## Semi-implicit Euler: update velocity, then advance position with
     ## that velocity. All math uses checked Q16.16 and truncates toward
     ## zero. Negative duration is refused. An overflow in either axis
