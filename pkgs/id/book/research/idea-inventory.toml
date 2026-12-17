@@ -462,7 +462,9 @@ area = "store-and-data"
 kind = "half-design"
 size = "XL"
 tier = 2
-status = "open-issue"
+# The worlds runtime (id-worlds host, Wasmtime sandbox, world_caps protocol) runs the roc-* examples and packaged
+# apps; #22088 closed as delivered, remaining worlds work tracked under #5955.
+status = "landed"
 sources = ["pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "capability protocol, Plaza ABI"
 unblocks = "all world apps, shells, agents in worlds; IDEA-0549, IDEA-0553, IDEA-0609"
@@ -1029,8 +1031,8 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/research/charter.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/charter.md", "pkgs/id/crates/id-core/src/fresh_host_import.rs"]
 depends_on = "export/import, federation"
 unblocks = "federation acceptance, hosted parity; IDEA-0647"
 issues = [22124]
@@ -1647,7 +1649,9 @@ area = "authority-and-trust"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "open-issue"
+# #22172 slice 1 added id-worlds world::release_change: release identity by publisher and content hash, and the
+# post-commit downgrade planner (exact restore, reverse migration, or restore with a visible branch). Wiring remains.
+status = "partially-landed"
 sources = ["pkgs/id/book/research/lifecycle.md"]
 depends_on = "program bundle, upgrade helper"
 unblocks = "app distribution, update channels #8546"
@@ -1885,7 +1889,9 @@ area = "identity"
 kind = "todo"
 size = "L"
 tier = 3
-status = "open-issue"
+# Delivered: CustodyProfile variants, recovery codes, guardian recovery (#2382), keyset log (#2380), issuer_rotation
+# and graph cross_signing (#10240); #22196 closed.
+status = "landed"
 sources = ["pkgs/id/book/design/identity-directory-groups.md"]
 depends_on = "keysets, seed-phrase recovery, key envelope"
 unblocks = "hosted account recovery, mainstream onboarding; IDEA-0638"
@@ -2333,7 +2339,7 @@ area = "store-and-data"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/crates/id-import-notion/src/comments.rs:25"]
 depends_on = "importer blob pipeline (§4)"
 unblocks = "complete Notion comment import fidelity"
@@ -2681,8 +2687,8 @@ area = "sync-and-transport"
 kind = "open-question"
 size = "L"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/TODO.md"]
+status = "partially-landed"
+sources = ["pkgs/id/TODO.md", "doc/2026-12-17T00-12-57Z_design_id22256_alternative_transports/2026-12-17T00-12-57Z_design_id22256_alternative_transports.md"]
 depends_on = "Transport negotiation"
 unblocks = "Transport resilience and privacy options"
 issues = [22256]
@@ -6305,8 +6311,8 @@ area = "clients-and-shells"
 kind = "idea"
 size = "M"
 tier = 3
-status = "inferred"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
+status = "partially-landed"
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/platforms/fantasy-console/minimal-profile.toml"]
 depends_on = "—"
 unblocks = "—; IDEA-0491, IDEA-0532"
 

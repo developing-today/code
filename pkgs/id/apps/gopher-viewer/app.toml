@@ -18,4 +18,4 @@ default_surface = "text"
 line_mode = true
 wasm_bundle = "web/gopher-viewer-web.wasm"
 purity = "impure"
-permissions = ["net.connect"]
+permissions = ["net.connect", "net.send"]

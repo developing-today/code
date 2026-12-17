@@ -21,7 +21,12 @@ parse_feed_impl = |xml| {
     is_rss = Str.contains(xml, "<rss")
     kind = if is_atom { "entry" } else { "item" }
     if is_atom or is_rss {
-        { title: element_text(xml, "title"), entries: collect_entries(xml, kind, []) }
+        # Feed metadata in the supported subset comes before the first
+        # literal entry. An entry title is not a fallback for the feed.
+        bytes = Str.to_utf8(xml)
+        first_entry = find_bytes(bytes, Str.to_utf8("<${kind}>"), 0)
+        header = slice(xml, 0, first_entry)
+        { title: element_text(header, "title"), entries: collect_entries(xml, kind, []) }
     } else {
         empty_feed
     }

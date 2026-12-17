@@ -1,9 +1,13 @@
 """Test the Roc source inventory without invoking the pinned compiler."""
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from roc_package_import_policy import ZERO_DEPENDENCY_KIT, inspect_packages
+from roc_package_import_policy import ZERO_DEPENDENCY_KIT, inspect_packages, main
 
 
 class PackageImportPolicy(unittest.TestCase):
@@ -57,6 +61,31 @@ class PackageImportPolicy(unittest.TestCase):
         self.write("id-sync", "Model.roc", "import world.RocCap\n")
         _, errors = inspect_packages(self.root)
         self.assertIn("id-sync [zero-dependency]: Model.roc:1: import world.RocCap", errors)
+
+    def test_json_report_keeps_package_order_and_policy_exit_status(self):
+        rows = [
+            ("id-a", "unclassified", ["main.roc: package alias lib"]),
+            ("id-b", "zero-dependency", []),
+        ]
+        for findings in ([], ["id-a: diagnostic"]):
+            with self.subTest(findings=findings):
+                out, err = StringIO(), StringIO()
+                with patch("sys.argv", ["roc_package_import_policy.py", "--json"]), \
+                        patch("roc_package_import_policy.inspect_packages", return_value=(rows, findings)), \
+                        redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(main(), int(bool(findings)), "JSON mode must preserve policy status")
+                self.assertEqual(err.getvalue(), "")
+                self.assertEqual(json.loads(out.getvalue()), {
+                    "format": "id.roc-package-import-policy.v1",
+                    "package_count": 2,
+                    "packages": [
+                        {"name": "id-a", "classification": "unclassified",
+                         "dependencies": ["main.roc: package alias lib"]},
+                        {"name": "id-b", "classification": "zero-dependency",
+                         "dependencies": []},
+                    ],
+                    "violations": findings,
+                })
 
 
 if __name__ == "__main__":
