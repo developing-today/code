@@ -231,3 +231,14 @@ expect {
         DenseGrid.values(copy_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] and
         dense_over_budget(DenseGrid.rotate_half_turn(copy_fixture, 11))
 }
+
+expect {
+    turned = DenseGrid.rotate_counterclockwise(copy_fixture, 12) ?? crash "fits"
+    restored = DenseGrid.rotate_clockwise(turned, 12) ?? crash "fits"
+    DenseGrid.dimensions(turned) == { columns: 3, rows: 4 } and
+        DenseGrid.values(turned) == [3, 7, 11, 2, 6, 10, 1, 5, 9, 0, 4, 8] and
+        DenseGrid.dimensions(restored) == DenseGrid.dimensions(copy_fixture) and
+        DenseGrid.values(restored) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] and
+        DenseGrid.values(copy_fixture) == DenseGrid.values(restored) and
+        dense_over_budget(DenseGrid.rotate_counterclockwise(copy_fixture, 11))
+}
