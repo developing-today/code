@@ -165,8 +165,8 @@ expect match Conversion.convert(0 - 1000001, Conversion.Unit.Pound, Conversion.U
 }
 
 
-# The public guard limits the largest intermediate to less than 10^10,
-# so absolute value and reduction cannot overflow the I64 accumulator.
+# Callers guarantee a positive denominator and a numerator above I64
+# minimum (speed is bounded by 3.6e18), so this absolute value is safe.
 reduce_ratio : I64, I64 -> Conversion.Rational
 reduce_ratio = |numerator, denominator| {
     magnitude = if numerator < 0 { 0 - numerator } else { numerator }

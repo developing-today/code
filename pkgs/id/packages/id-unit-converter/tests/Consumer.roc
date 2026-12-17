@@ -67,3 +67,14 @@ expect match Conversion.convert_speed(1000001, Conversion.SpeedUnit.MetersPerSec
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+expect match Conversion.convert_speed(0 - 1000000, Conversion.SpeedUnit.MetersPerSecond,
+    Conversion.SpeedUnit.KilometersPerHour) {
+    Ok(value) => value.numerator == 0 - 3600 and value.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Conversion.convert_speed(0 - 1000001, Conversion.SpeedUnit.MetersPerSecond,
+    Conversion.SpeedUnit.MilesPerHour) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
