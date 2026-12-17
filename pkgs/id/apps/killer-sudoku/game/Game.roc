@@ -2,7 +2,7 @@ import lib.RocJson
 
 # Killer Sudoku: a seeded 9x9 sudoku with cages. The seed shuffles bands, rows,
 # stacks, columns and digits of a pattern grid into a hidden solution, grows
-# cages of two to five orthogonally connected cells with no repeated digit and
+# cages of up to five orthogonally connected cells with no repeated digit and
 # labels each with its total. Twelve cells are given at random, and a solver
 # adds one more given wherever a second answer differs until the answer is
 # unique. The player wins when every row, column, box and cage holds no
@@ -180,7 +180,8 @@ neighbours = |m| {
 }
 
 ## Cages of two to five cells grown from each free cell in reading order, never
-## taking a cell whose digit the cage already holds.
+## taking a cell whose digit the cage already holds. A cage with no free
+## neighbour to take stays smaller, down to a single cell.
 make_cages : List(U8), U64 -> { owner : List(U8), cages : List(Cage), r : U64 }
 make_cages = |solution, start| {
     grown = List.fold(all_cells, { owner: List.repeat(255, 81), groups: [], r: start }, |acc, cell| {
@@ -815,13 +816,14 @@ expect {
 }
 
 # Every seeded deal is a sudoku whose cages hold over it, cover all 81 cells
-# with two to five cells each, and whose givens leave exactly one answer.
+# with one to five cells each, and whose givens leave exactly one answer. A
+# cage stays at one cell when every neighbour is taken or repeats its digit.
 expect List.all([0, 1, 2, 42], |seed| {
     m = init(seed)
     made = { solution: m.solution, owner: m.owner, cages: m.cages, givens: m.givens }
     start = List.map_with_index(m.solution, |d, c| if is_given(m, c) { d } else { 0 })
     full = { ..m, values: m.solution }
-    sizes = List.all(m.cages, |cage| List.len(cage.cells) >= 2 and List.len(cage.cells) <= 5)
+    sizes = List.all(m.cages, |cage| List.len(cage.cells) >= 1 and List.len(cage.cells) <= 5)
     covered = List.fold(m.cages, 0, |n, cage| n + List.len(cage.cells)) == 81
     solved(full) and sizes and covered and solve(made, start) == [m.solution]
 })
