@@ -858,7 +858,7 @@ expect {
 expect {
     m = init(11)
     box = run({ ..m, clues: List.repeat(46, List.len(m.clues)) }, ["link 0 0 right", "link 0 1 down", "link 1 1 left", "link 1 0 up"])
-    two = run({ ..m, clues: List.repeat(46, List.len(m.clues)) }, ["link 0 0 right", "link 0 1 down", "link 1 1 left", "link 1 0 up", "link 3 3 right", "link 3 4 down", "link 4 4 left", "link 4 3 up"])
+    two = run({ ..m, clues: List.repeat(46, List.len(m.clues)) }, ["link 0 0 right", "link 0 1 down", "link 1 1 left", "link 3 3 right", "link 3 4 down", "link 4 4 left", "link 4 3 up", "link 1 0 up"])
     box.phase == "done" and two.phase == "draw" and loop_length(two, 0) == 4
     and run(m, ["link 0 0 right", "link 0 1 down", "link 1 1 left", "link 1 0 up"]).phase == "draw"
 }
