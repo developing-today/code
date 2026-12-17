@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `1271e0a5cfc02a496cfceb01853cf8f406f95498f4835522b095d724a6606945` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `837c1f21d690b68b169314fa9c67b6a45800b66e761cb5c4f3731f5989a465e9` (sorted paths and manifest contents).
 
-Tracked app manifests: **203**.
+Tracked app manifests: **204**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -61,6 +61,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `decks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `default-view` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `delta-works` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `diff-patch-view` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `dockyard-dash` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `docs-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `domino-docks` | `program/` | roc-world, roc-web-wasm, roc-stdio |
