@@ -44,3 +44,14 @@ expect {
 }
 
 expect App.parse_feed("<feed><title>Quiet feed</title></feed>") == { title: "Quiet feed", entries: [] }
+
+first_entry_link : Str -> Str
+first_entry_link = |xml| match List.first(App.parse_feed(xml).entries) {
+    Ok(entry) => entry.link
+    Err(_) => "(no entry)"
+}
+
+expect first_entry_link("<feed><entry><link rel=\"self\" href=\"/api\"/><link href=\"/mp3\" rel=\"enclosure\"/><link rel=\"alternate\" href=\"/article\"/></entry></feed>") == "/article"
+expect first_entry_link("<feed><entry><summary><a href=\"/other\">Other</a></summary><linker href=\"/wrong\"/><link data-href=\"/not\" title='x > y' href = '/correct'/></entry></feed>") == "/correct"
+expect first_entry_link("<feed><entry><link rel=\"via\" href=\"/external\"/></entry></feed>") == ""
+expect first_entry_link("<feed><entry><link href=\"/first\"/><link rel=\"alternate\" href=\"/second\"/></entry></feed>") == "/first"
