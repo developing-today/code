@@ -15,6 +15,10 @@ Word32 := {}.{
         Operation.Subtract => U32.minus_wrap(lhs, rhs)
     }
 
+    ## Widen the factors, then retain exactly the low 32 product bits.
+    multiply : U32, U32 -> U32
+    multiply = |left, right| (left.to_u64() * right.to_u64()).to_u32_wrap()
+
     invert : U32 -> U32
     invert = |value| U32.bitwise_xor(value, 0xFFFF_FFFF)
 

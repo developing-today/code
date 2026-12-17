@@ -57,3 +57,18 @@ expect match WordExpr.evaluate(Radix.Base.Decimal, "popcnt 0") {
     Ok(answer) => answer.word == 0
     _ => Bool.False
 }
+
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "ffffffff * ffffffff") {
+    Ok(answer) => answer.word == 1 and answer.rendered == "1" and answer.signed == 1
+    _ => Bool.False
+}
+
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "7fffffff * 2") {
+    Ok(answer) => answer.word == 0xFFFF_FFFE and answer.rendered == "fffffffe" and answer.signed == -2
+    _ => Bool.False
+}
+
+expect match WordExpr.evaluate(Radix.Base.Decimal, "2 * bad") {
+    Err(WordExpr.Failure.BadWord(problem)) => problem.operand == 2
+    _ => Bool.False
+}
