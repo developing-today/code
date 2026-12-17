@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `484b8baed948be04c67c767db8f9a6e0a1cc02e63115ef0ec48c90d0d7070938` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `834accb39ec8ed6531607531e2f9ec60d488f23d9304239884d989b66262b539` (sorted paths and manifest contents).
 
-Tracked app manifests: **204**.
+Tracked app manifests: **205**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -69,6 +69,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `eights` | `program/` | roc-world |
 | `elevator-dispatch` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `emberhold` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `epidemic-grid` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `epoch-time-convert` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `euchre-table` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `farkle` | `program/` | roc-world, roc-web-wasm |
