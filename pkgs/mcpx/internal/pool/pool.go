@@ -362,6 +362,13 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.mu.Unlock()
 
 			in, err := p.startLane(ctx, legacy, rs)
+			if !legacy && stdinContaminatedRefusal(err) {
+				// The predecessor's stdin pump can fail after the pool entry is
+				// retired. The supervisor rejects another attach until its child
+				// is restarted; restart it here instead of recording a start
+				// failure and putting the pool into cooldown.
+				in, err = p.startLaneMode(ctx, legacy, rs, dialRestart)
+			}
 			if !legacy && alreadyAttachedRefusal(err) {
 				// A supervisor can still have the previous transport attached
 				// briefly after its pool entry was retired. That refusal is
@@ -450,6 +457,11 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 func alreadyAttachedRefusal(err error) bool {
 	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
 		strings.Contains(err.Error(), "already attached")
+}
+
+func stdinContaminatedRefusal(err error) bool {
+	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
+		strings.Contains(err.Error(), "child stdin stream contaminated")
 }
 
 // followLegacy reports whether this acquisition should get a legacy-only
