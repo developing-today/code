@@ -2,7 +2,7 @@ import Radix
 import Word32
 
 ## A bounded single-operation calculator expression. Binary operators and
-## unary "~" and "popcnt" must be their own ASCII-space-delimited tokens. Words use the
+## unary "~", "popcnt" and "bswap" must be their own ASCII-space-delimited tokens. Words use the
 ## chosen radix; shift and rotate counts are always decimal.
 WordExpr := {}.{
     Result := { word : U32, rendered : Str, signed : I64 }.{}
@@ -22,7 +22,7 @@ WordExpr := {}.{
             match List.len(words) {
                 1 => {
                     raw = List.get(words, 0) ?? ""
-                    if raw == "~" { Err(Failure.InvalidShape) }
+                    if raw == "~" or raw == "bswap" { Err(Failure.InvalidShape) }
                     else { show(base, read_word(base, raw, 1)) }
                 }
                 2 => {
@@ -30,6 +30,7 @@ WordExpr := {}.{
                     match List.get(words, 0) ?? "" {
                         "~" => unary(base, operand, Word32.invert)
                         "popcnt" => unary(base, operand, Word32.count_ones)
+                        "bswap" => unary(base, operand, Word32.swap_bytes)
                         _ => Err(Failure.InvalidShape)
                     }
                 }

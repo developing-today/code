@@ -19,6 +19,16 @@ Word32 := {}.{
     multiply : U32, U32 -> U32
     multiply = |left, right| (left.to_u64() * right.to_u64()).to_u32_wrap()
 
+    ## Reverse exactly four byte lanes, independent of host byte order.
+    swap_bytes : U32 -> U32
+    swap_bytes = |value| {
+        high = U32.shl_wrap(U32.bitwise_and(value, 0x0000_00FF), 24)
+        upper = U32.shl_wrap(U32.bitwise_and(value, 0x0000_FF00), 8)
+        lower = U32.shr_zf_wrap(U32.bitwise_and(value, 0x00FF_0000), 8)
+        low = U32.shr_zf_wrap(value, 24)
+        U32.bitwise_or(U32.bitwise_or(high, upper), U32.bitwise_or(lower, low))
+    }
+
     invert : U32 -> U32
     invert = |value| U32.bitwise_xor(value, 0xFFFF_FFFF)
 
