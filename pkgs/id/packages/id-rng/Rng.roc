@@ -94,6 +94,30 @@ Rng := {}.{
         }
     }
 
+    ## At most 64 balanced draws, in caller order. Each draw starts from
+    ## the previous accepted state. A failure reports its zero-based index
+    ## without yielding partial results; this is not secret randomness.
+    draw_balanced_indices : U64, List(U64) -> Try(
+        { state : U64, indices : List(U64) }, [TooManyDraws, EmptyRangeAt(U64), RejectionLimitAt(U64)])
+    draw_balanced_indices = |state, bounds| {
+        count = List.len(bounds)
+        if count > 64 {
+            Err(TooManyDraws)
+        } else {
+            List.fold_with_index(bounds, Ok({ state, indices: List.with_capacity(count) }), |acc, bound, index|
+                match acc {
+                    Err(EmptyRangeAt(at)) => Err(EmptyRangeAt(at))
+                    Err(RejectionLimitAt(at)) => Err(RejectionLimitAt(at))
+                    Err(TooManyDraws) => Err(TooManyDraws)
+                    Ok(previous) => match draw_balanced_index(previous.state, bound) {
+                        Err(EmptyRange) => Err(EmptyRangeAt(index))
+                        Err(RejectionLimit) => Err(RejectionLimitAt(index))
+                        Ok(draw) => Ok({ state: draw.state, indices: List.append(previous.indices, draw.index) })
+                    }
+                })
+        }
+    }
+
     ## Reproduce the source-order removal deal used by legacy Bridge/Hearts.
     ## Supply the caller's existing post-salt RNG state. Step once per card,
     ## discard the low ten bits, pick by modulo and remove the chosen card.
@@ -122,6 +146,32 @@ Rng := {}.{
         } else {
             result = draw_legacy_prefix(state, deck, count)
             Ok({ state: result.state, cards: result.cards, remaining: result.left })
+        }
+    }
+
+    ## Draw without replacement for new deterministic games. Keep both
+    ## the accepted RNG state and ordered survivors to resume. This is
+    ## not the old bridge/heart deal or a source of secret randomness.
+    balanced_deal_prefix : U64, List(a), U64 -> Try({ state : U64, cards : List(a), remaining : List(a) },
+        [TooManyCards, TooManyDraws, RejectionLimitAt(U64)])
+    balanced_deal_prefix = |state, deck, count| {
+        size = List.len(deck)
+        if size > 256 { Err(TooManyCards) }
+        else if count > size { Err(TooManyDraws) }
+        else {
+            List.fold_with_index(List.take_first(deck, count), Ok({ state, cards: [], remaining: deck }), |prior, fallback, index|
+                match prior {
+                    Err(reason) => Err(reason)
+                    Ok(current) => match draw_balanced_index(current.state, List.len(current.remaining)) {
+                        Err(_) => Err(RejectionLimitAt(index))
+                        Ok(draw) => {
+                            card = List.get(current.remaining, draw.index) ?? fallback
+                            survivors = List.concat(List.take_first(current.remaining, draw.index),
+                                List.drop_first(current.remaining, draw.index + 1))
+                            Ok({ state: draw.state, cards: List.append(current.cards, card), remaining: survivors })
+                        }
+                    }
+                })
         }
     }
 

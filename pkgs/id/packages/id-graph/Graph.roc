@@ -171,6 +171,20 @@ Graph := {}.{
         }
     }
 
+    ## Validate continuity and budgets, then require the independently
+    ## expected final cursor. Reset still requires a new projection.
+    ## This is not authentication of the host or either watermark.
+    decode_to_expected_cursor : GraphQuery(row), U64, U64, List(GraphPage), { pages : U64, frames : U64, payload_bytes : U64 } -> Try(PageResult(row),
+        [TooManyPages, FrameBudgetExceeded, PayloadBudgetExceeded, CursorMismatch, InvertedPage, StalledPage, TooManyFrames, InvalidRow, UnexpectedFinalCursor])
+    decode_to_expected_cursor = |descriptor, saved, expected, pages, limits| match decode_pages_with_page_limit(descriptor, saved, pages, limits) {
+        Err(reason) => Err(reason)
+        Ok(PageResetRequired) => Ok(PageResetRequired)
+        Ok(PageDeltas(result)) => {
+            if result.next == expected { Ok(PageDeltas(result)) }
+            else { Err(UnexpectedFinalCursor) }
+        }
+    }
+
     remaining_frame_budget : List(GraphPage), U64 -> Try(U64, [FrameBudgetExceeded])
     remaining_frame_budget = |pages, max_frames| List.fold(pages, Ok(max_frames), |state, page| match state {
         Err(FrameBudgetExceeded) => Err(FrameBudgetExceeded)

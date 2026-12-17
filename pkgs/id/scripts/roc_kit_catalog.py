@@ -87,7 +87,11 @@ def catalog(root, include_all=False):
             source = module_path.read_text(encoding="utf-8")
             # Layout, Qr and Pdf also define other types with their own methods.
             # Index only the named module, excluding fields and private helpers.
-            block = re.search(rf"^{module} := {{}}\.{{\n(.*?)^}}", source, re.M | re.S)
+            declaration = (
+                rf"^{re.escape(module)}(?:\([^()\n]*\))? := "
+                r"\{[^\n]*\}\.\{\n(.*?)^\}"
+            )
+            block = re.search(declaration, source, re.M | re.S)
             members = []
             if block:
                 annotations = re.findall(

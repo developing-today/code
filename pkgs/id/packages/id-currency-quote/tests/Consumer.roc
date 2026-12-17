@@ -21,3 +21,29 @@ expect match Quote.estimate(synthetic, { ..request, source: "ZZZ", target: "XXX"
     Err(Quote.Failure.DifferentDirection) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    left : Quote.Rate
+    left = { source: "AAA", target: "BBB", numerator: 6, denominator: 8, source_id: "sample-a", issued: 100, expires: 200 }
+    comparison_request : Quote.Request
+    comparison_request = { source: "AAA", target: "BBB", source_minor: 7, at_second: 100 }
+    right = { ..left, numerator: 7, denominator: 9, source_id: "sample-b" }
+    match (Quote.compare_captures(left, right, comparison_request),
+        Quote.compare_captures(right, left, comparison_request),
+        Quote.compare_captures(left, { ..left, numerator: 3, denominator: 4 }, comparison_request)) {
+        (Ok(LeftLower), Ok(LeftHigher), Ok(Same)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    valid : Quote.Rate
+    valid = { source: "AAA", target: "BBB", numerator: 1, denominator: 1, source_id: "sample", issued: 100, expires: 200 }
+    comparison_request : Quote.Request
+    comparison_request = { source: "AAA", target: "BBB", source_minor: 7, at_second: 100 }
+    match (Quote.compare_captures(valid, { ..valid, issued: 90, expires: 100 }, comparison_request),
+        Quote.compare_captures({ ..valid, source: "BBB", target: "AAA" }, valid, comparison_request)) {
+        (Err(RightRefused(Quote.Failure.Expired)), Err(LeftRefused(Quote.Failure.DifferentDirection))) => Bool.True
+        _ => Bool.False
+    }
+}

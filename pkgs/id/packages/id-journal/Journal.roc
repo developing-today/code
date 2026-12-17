@@ -79,6 +79,20 @@ Journal := {}.{
         }
     }
 
+    ## Check both chain continuity and the caller's independently expected
+    ## final cursor. A valid prefix is not sufficient. The caller must still
+    ## authenticate the receipts and expected head.
+    reopen_to_expected_head : JournalHandle(entry), List(AppendReceipt), U64, Try(Str, [Genesis]) ->
+        Try(JournalHandle(entry), [TooManyReceipts, DifferentJournalAt(U64), StalePredecessorAt(U64), UnexpectedHead])
+    reopen_to_expected_head = |handle, receipts, max_receipts, expected| {
+        match reopen_at_receipts_with_limit(handle, receipts, max_receipts) {
+            Err(TooManyReceipts) => Err(TooManyReceipts)
+            Err(DifferentJournalAt(index)) => Err(DifferentJournalAt(index))
+            Err(StalePredecessorAt(index)) => Err(StalePredecessorAt(index))
+            Ok(last) => if last.latest_id == expected { Ok(last) } else { Err(UnexpectedHead) }
+        }
+    }
+
     compare_receipts : JournalHandle(entry), List(AppendReceipt), U64 -> Try(JournalHandle(entry), [DifferentJournalAt(U64), StalePredecessorAt(U64)])
     compare_receipts = |current, receipts, index| match List.get(receipts, index) {
         Err(_) => Ok(current)

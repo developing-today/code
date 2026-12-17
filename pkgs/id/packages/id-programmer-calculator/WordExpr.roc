@@ -2,8 +2,8 @@ import Radix
 import Word32
 
 ## A bounded single-operation calculator expression. Binary operators and
-## unary "~" must be their own ASCII-space-delimited tokens. Words use the
-## chosen radix; logical shift counts are always decimal.
+## unary "~" and "popcnt" must be their own ASCII-space-delimited tokens. Words use the
+## chosen radix; shift and rotate counts are always decimal.
 WordExpr := {}.{
     Result := { word : U32, rendered : Str, signed : I64 }.{}
     Failure := [
@@ -25,12 +25,14 @@ WordExpr := {}.{
                     if raw == "~" { Err(Failure.InvalidShape) }
                     else { show(base, read_word(base, raw, 1)) }
                 }
-                2 =>
-                    if (List.get(words, 0) ?? "") != "~" { Err(Failure.InvalidShape) }
-                    else { match read_word(base, List.get(words, 1) ?? "", 1) {
-                        Err(reason) => Err(reason)
-                        Ok(word) => show(base, Ok(Word32.invert(word)))
-                    } }
+                2 => {
+                    operand = List.get(words, 1) ?? ""
+                    match List.get(words, 0) ?? "" {
+                        "~" => unary(base, operand, Word32.invert)
+                        "popcnt" => unary(base, operand, Word32.count_ones)
+                        _ => Err(Failure.InvalidShape)
+                    }
+                }
                 3 => show(base, binary(base, List.get(words, 0) ?? "", List.get(words, 1) ?? "", List.get(words, 2) ?? ""))
                 _ => Err(Failure.InvalidShape)
             }
@@ -42,6 +44,12 @@ read_word : Radix.Base, Str, U64 -> Try(U32, WordExpr.Failure)
 read_word = |base, text, operand| match Radix.parse(base, text) {
     Err(reason) => Err(WordExpr.Failure.BadWord({ operand, reason }))
     Ok(word) => Ok(word)
+}
+
+unary : Radix.Base, Str, (U32 -> U32) -> Try(WordExpr.Result, WordExpr.Failure)
+unary = |base, operand, op| match read_word(base, operand, 1) {
+    Err(reason) => Err(reason)
+    Ok(word) => show(base, Ok(op(word)))
 }
 
 show : Radix.Base, Try(U32, WordExpr.Failure) -> Try(WordExpr.Result, WordExpr.Failure)
@@ -57,8 +65,11 @@ binary = |base, lhs, op, rhs| match op {
     "&" => apply_operator(base, lhs, rhs, Word32.Operation.And)
     "|" => apply_operator(base, lhs, rhs, Word32.Operation.Or)
     "^" => apply_operator(base, lhs, rhs, Word32.Operation.Xor)
-    "<<" => apply_shift(base, lhs, rhs, Word32.Shift.Left)
-    ">>" => apply_shift(base, lhs, rhs, Word32.Shift.LogicalRight)
+    "<<" => apply_shift(base, lhs, rhs, ShiftWord(Word32.Shift.Left))
+    ">>" => apply_shift(base, lhs, rhs, ShiftWord(Word32.Shift.LogicalRight))
+    "rol" => apply_shift(base, lhs, rhs, RotateWord(Word32.Shift.Left))
+    "ror" => apply_shift(base, lhs, rhs, RotateWord(Word32.Shift.LogicalRight))
+    "sar" => apply_shift(base, lhs, rhs, SignedRight)
     _ => Err(WordExpr.Failure.UnsupportedOperator)
 }
 
@@ -71,14 +82,24 @@ apply_operator = |base, lhs, rhs, op| match read_word(base, lhs, 1) {
     }
 }
 
-apply_shift : Radix.Base, Str, Str, Word32.Shift -> Try(U32, WordExpr.Failure)
-apply_shift = |base, lhs, raw_count, direction| match read_word(base, lhs, 1) {
+BitMotion : [ShiftWord(Word32.Shift), RotateWord(Word32.Shift), SignedRight]
+
+apply_shift : Radix.Base, Str, Str, BitMotion -> Try(U32, WordExpr.Failure)
+apply_shift = |base, lhs, raw_count, motion| match read_word(base, lhs, 1) {
     Err(reason) => Err(reason)
     Ok(word) => match Radix.parse(Radix.Base.Decimal, raw_count) {
         Err(reason) => Err(WordExpr.Failure.BadShiftCount(reason))
-        Ok(count) => match Word32.shift(direction, word, count.to_u64()) {
-            Err(reason) => Err(WordExpr.Failure.ShiftRejected(reason))
-            Ok(output) => Ok(output)
+        Ok(count) => {
+            amount = count.to_u64()
+            result = match motion {
+                ShiftWord(direction) => Word32.shift(direction, word, amount)
+                RotateWord(direction) => Ok(Word32.rotate(direction, word, amount))
+                SignedRight => Word32.arithmetic_right(word, amount)
+            }
+            match result {
+                Err(reason) => Err(WordExpr.Failure.ShiftRejected(reason))
+                Ok(output) => Ok(output)
+            }
         }
     }
 }

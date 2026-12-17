@@ -138,3 +138,34 @@ expect {
         is_selection(Selection.after_remove(4, Selected({ anchor: 0, cursor: 0 }), 0), 0, 0) and
         is_selection(Selection.after_remove(4, Selected({ anchor: 10, cursor: 9 }), 4), 3, 3)
 }
+
+expect {
+    # Virtual page 2 (rows 8..11) vanishes when focused row 8 is removed.
+    selection = Selection.after_remove(9, Selected({ anchor: 8, cursor: 8 }), 8)
+    match selection {
+        Selected(span) => match Page.reveal(8, 4, span.cursor) {
+            Ok(view) => span.cursor == 7 and span.anchor == 7 and view.page == 1 and view.start == 4 and view.end == 8
+            Err(_) => Bool.False
+        }
+        Empty => Bool.False
+    }
+}
+
+expect {
+    # A backwards drag keeps its anchor on the later page when an earlier row goes away.
+    selection = Selection.after_remove(9, Selected({ anchor: 8, cursor: 4 }), 1)
+    match selection {
+        Selected(span) => match Page.reveal(8, 4, span.cursor) {
+            Ok(view) => span.anchor == 7 and span.cursor == 3 and view.start == 0 and view.end == 4
+            Err(_) => Bool.False
+        }
+        Empty => Bool.False
+    }
+}
+
+expect Validate.natural_with_limit("0007", 5, 9, 4) == Ok(7)
+expect Validate.natural_with_limit("0007", 5, 9, 3) == Err(TooLong)
+expect Validate.natural_with_limit("é1", 0, 9, 2) == Err(TooLong)
+expect Validate.natural_with_limit("é1", 0, 9, 3) == Err(BadDigits)
+expect Validate.natural_with_limit("42", 0, 41, 2) == Err(OutOfRange)
+expect Validate.natural_with_limit("0", 9, 1, 1) == Err(InvalidBounds)

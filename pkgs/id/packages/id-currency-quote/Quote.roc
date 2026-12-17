@@ -45,6 +45,28 @@ Quote := {}.{
             })
         }
     }
+    ## Compare exact estimates for the same request; not a payment quote.
+    ## A refusal identifies the first invalid capture without comparing it.
+    compare_captures : Rate, Rate, Request -> Try([LeftLower, Same, LeftHigher], [LeftRefused(Failure), RightRefused(Failure)])
+    compare_captures = |left, right, request| match estimate(left, request) {
+        Err(reason) => Err(LeftRefused(reason))
+        Ok(a) => match estimate(right, request) {
+            Err(reason) => Err(RightRefused(reason))
+            Ok(b) => {
+                # Each remainder and divisor is at most one million.
+                l = a.remainder * b.divisor
+                r = b.remainder * a.divisor
+                if a.target_whole_minor < b.target_whole_minor or (a.target_whole_minor == b.target_whole_minor and l < r) {
+                    Ok(LeftLower)
+                } else if a.target_whole_minor == b.target_whole_minor and l == r {
+                    Ok(Same)
+                } else {
+                    Ok(LeftHigher)
+                }
+            }
+        }
+    }
+
 }
 
 code : Str -> Bool
