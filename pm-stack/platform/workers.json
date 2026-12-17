@@ -37,10 +37,10 @@
       "does": "The hosted pm-dispatch control plane (#16850): health/version, a read-only jobs API over the D1 fleet-dispatch-jobs store (via the d1-gateway binding), the driver door (single-driver lease, cycle records), and the 15-minute wake-cycle cron. The hosted plane holds the scheduling authority under the lease and records wake evaluations; it never launches.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "pm-dispatch-hosted-deploy.yml",
       "address": "https://pm-dispatch-hosted.developing-today.workers.dev",
       "next": "Wake-decision slice (lane 2137-C, 2026-12-01): the cron claims the dispatch_driver lease as hosted and records dispatch_wake_cycles evaluations; the driver door serves fallback claimants. Serving version + drill evidence on #16850. Remainder: the laptop host process claiming through the door for real (needs the laptop leg back).",
-      "lastDeployedCommit": "e4170e28b9b8fa81e4f5b5ae93ffe856eb8eaa79"
+      "lastDeployedCommit": "aa926542455e40a4a4075a9805bddcbc2335c357"
     },
     {
       "name": "message-bridge",
