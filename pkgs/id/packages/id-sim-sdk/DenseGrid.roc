@@ -206,6 +206,22 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Exchange rows and columns without reversing either axis. The
+    ## source stays intact and every output cell counts toward the budget.
+    transpose : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
+    transpose = |grid, max_cells| {
+        count = List.len(grid.cells)
+        if count > max_cells {
+            Err(OverCellBudget)
+        } else {
+            cells = List.fold_with_index(grid.cells, List.with_capacity(count), |collected, at_same_index, at| {
+                source_at = (at % grid.rows) * grid.columns + (at / grid.rows)
+                List.append(collected, List.get(grid.cells, source_at) ?? at_same_index)
+            })
+            Ok({ columns: grid.rows, rows: grid.columns, cells })
+        }
+    }
+
     ## Reverse columns within each row; retain dimensions and the source.
     flip_horizontal : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
     flip_horizontal = |grid, max_cells| reflect(grid, max_cells, Bool.True)
