@@ -49,15 +49,44 @@ keep_xml = |bytes, kept_from, cursor, result| {
     }
 }
 
+# This reader accepts an optional UTF-8 BOM and XML declaration. The
+# first element, not a nested tag or a longer name, chooses the format.
+document_root : List(U8) -> U64
+document_root = |bytes| {
+    bom = [239, 187, 191]
+    start = if bytes_match(bytes, bom, 0, 0) { 3 } else { 0 }
+    first = skip_xml_space(bytes, start)
+    if bytes_match(bytes, Str.to_utf8("<?xml"), first, 0) and xml_space(List.get(bytes, first + 5) ?? 0) {
+        end = find_bytes(bytes, Str.to_utf8("?>"), first + 5)
+        if end >= List.len(bytes) { end } else { skip_xml_space(bytes, end + 2) }
+    } else {
+        first
+    }
+}
+
+root_matches : List(U8), U64, Str -> Bool
+root_matches = |bytes, root, tag| {
+    prefix = Str.to_utf8("<${tag}")
+    if bytes_match(bytes, prefix, root, 0) {
+        match find_element_open(bytes, prefix, root) {
+            Ok(element) => element.start == root
+            Err(NoEntry) => Bool.False
+        }
+    } else {
+        Bool.False
+    }
+}
+
 parse_feed_impl : Str -> Feed
 parse_feed_impl = |xml| {
-    is_atom = Str.contains(xml, "<feed")
-    is_rss = Str.contains(xml, "<rss")
+    bytes = Str.to_utf8(xml)
+    root = document_root(bytes)
+    is_atom = root_matches(bytes, root, "feed")
+    is_rss = root_matches(bytes, root, "rss")
     kind = if is_atom { "entry" } else { "item" }
     if is_atom or is_rss {
         # Feed metadata in the supported subset comes before the first
         # literal entry. An entry title is not a fallback for the feed.
-        bytes = Str.to_utf8(xml)
         open = Str.to_utf8("<${kind}")
         close = Str.to_utf8("</${kind}>")
         first_entry = match find_element_open(bytes, open, 0) {

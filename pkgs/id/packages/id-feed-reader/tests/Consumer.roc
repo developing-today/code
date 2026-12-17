@@ -107,3 +107,13 @@ expect {
     result = App.parse_feed("<rss><channel><title xml:lang='en'>Daily news</title><item><title xml:lang='en'>Morning edition</title><guid>one</guid><description xml:lang='en'>Contents</description></item></channel></rss>")
     result == { title: "Daily news", entries: [{ title: "Morning edition", link: "", id: "one", summary: "Contents" }] }
 }
+
+expect App.parse_feed("<rssArchive><item><title>Not a feed</title></item></rssArchive>") == { title: "", entries: [] }
+
+expect App.parse_feed("<html><feed><entry><title>Nested example</title></entry></feed></html>") == { title: "", entries: [] }
+
+expect {
+    xml = "﻿  <?xml version='1.0' encoding='UTF-8'?>\n<!-- source note --><rss version='2.0'><channel><title>Real feed</title><item><title>First</title></item></channel></rss>"
+    result = App.parse_feed(xml)
+    result == { title: "Real feed", entries: [{ title: "First", link: "", id: "", summary: "" }] }
+}
