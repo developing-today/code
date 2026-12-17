@@ -117,3 +117,24 @@ expect {
     result = App.parse_feed(xml)
     result == { title: "Real feed", entries: [{ title: "First", link: "", id: "", summary: "" }] }
 }
+
+expect {
+    xml = "<rss><channel><title>News</title><item><title>First</title><description><![CDATA[A </item> B </description> C]]></description><guid>first</guid></item><item><title>Next</title><guid>next</guid></item></channel></rss>"
+    result = App.parse_feed(xml)
+    result == {
+        title: "News",
+        entries: [
+            { title: "First", link: "", id: "first", summary: "<![CDATA[A </item> B </description> C]]>" },
+            { title: "Next", link: "", id: "next", summary: "" },
+        ],
+    }
+}
+
+expect {
+    xml = "<feed><title>Updates</title><subtitle><![CDATA[<entry><id>ghost</id></entry>]]></subtitle><entry><title>Real</title><id>real</id><summary><![CDATA[<link href='/not-a-link'/>]]></summary><link href='/article'/></entry></feed>"
+    result = App.parse_feed(xml)
+    result == {
+        title: "Updates",
+        entries: [{ title: "Real", link: "/article", id: "real", summary: "<![CDATA[<link href='/not-a-link'/>]]>" }],
+    }
+}
