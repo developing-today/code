@@ -29,7 +29,17 @@ expect match Pig.start(2) {
 expect {
     tape = [Pig.Action.Roll(Pig.Player.First), Pig.Action.Roll(Pig.Player.Second)]
     match (Pig.replay_bounded(37, tape, 2), Pig.replay(37, tape)) {
-        (Ok(bounded), Ok(original)) => bounded.state == original.state and bounded.accepted == original.accepted
+        (Ok(bounded), Ok(original)) =>
+            bounded.state.rng == original.state.rng and
+            bounded.state.sequence == original.state.sequence and
+            bounded.state.held == original.state.held and
+            match bounded.accepted {
+                [first, second] => match (first.result, second.result) {
+                    (Pig.Result.Rolled(1), Pig.Result.Rolled(3)) => first.ordinal == 1 and second.ordinal == 2
+                    _ => Bool.False
+                }
+                _ => Bool.False
+            }
         _ => Bool.False
     }
 }
