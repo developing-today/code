@@ -116,3 +116,28 @@ expect match Conversion.convert_area(0 - 1000001, Conversion.AreaUnit.Hectare, C
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+expect match Conversion.convert_duration(1000, Conversion.DurationUnit.Week, Conversion.DurationUnit.Hour) {
+    Ok(ratio) => ratio.numerator == 168 and ratio.denominator == 1
+    _ => Bool.False
+}
+
+expect match Conversion.convert_duration(-1250, Conversion.DurationUnit.Minute, Conversion.DurationUnit.Hour) {
+    Ok(ratio) => ratio.numerator == -1 and ratio.denominator == 48
+    _ => Bool.False
+}
+
+expect match Conversion.convert_duration(1, Conversion.DurationUnit.Microsecond, Conversion.DurationUnit.Week) {
+    Ok(ratio) => ratio.numerator == 1 and ratio.denominator == 604800000000000
+    _ => Bool.False
+}
+
+expect match Conversion.convert_duration(1000000, Conversion.DurationUnit.Week, Conversion.DurationUnit.Microsecond) {
+    Ok(ratio) => ratio.numerator == 604800000000000 and ratio.denominator == 1
+    _ => Bool.False
+}
+
+expect match Conversion.convert_duration(1000001, Conversion.DurationUnit.Day, Conversion.DurationUnit.Hour) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
