@@ -36,6 +36,7 @@ pub mod cbor_time;
 pub mod cap_area;
 pub mod connectivity;
 pub mod content_id;
+pub mod cose_key_thumbprint;
 pub mod custody;
 pub mod deprecation_notice;
 pub mod discovery;
