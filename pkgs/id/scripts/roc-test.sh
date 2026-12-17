@@ -117,6 +117,8 @@ echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== pinochle auction, meld, tricks, counters, scoring and restore (#26247) ==="
+roc test apps/pinochle/core/main.roc
 echo "=== mexican-train deal, trains, markers, doubles, scoring and restore (#26255) ==="
 roc test apps/mexican-train/core/main.roc
 echo "=== pentomino-tiling orientations, boards, placing, hints and restore (#26212) ==="
