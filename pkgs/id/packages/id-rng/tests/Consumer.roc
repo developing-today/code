@@ -169,3 +169,20 @@ expect Rng.draw_balanced_index(9223372036854775808, 9223372036854775809) ==
 
 expect Rng.draw_balanced_index(14627148655744258612, 9223372036854775809) ==
     Ok({ state: 5319744963004221134, index: 5319744963004221133 })
+
+expect {
+    start = 9223372036854775808.U64
+    wide = 9223372036854775809.U64
+    match Rng.draw_balanced_index(4475972310441394344, 6) {
+        Err(_) => Bool.False
+        Ok(second) => match Rng.draw_balanced_indices(start, [wide, 6, 1]) {
+            Err(_) => Bool.False
+            Ok(batch) => batch.indices == [4475972310441394343, second.index, 0] and
+                batch.state == Rng.step(second.state)
+        }
+    }
+}
+
+expect Rng.draw_balanced_indices(0, []) == Ok({ state: 0, indices: [] })
+expect Rng.draw_balanced_indices(1, [7, 0, 6]) == Err(EmptyRangeAt(1))
+expect Rng.draw_balanced_indices(1, List.repeat(0, 65)) == Err(TooManyDraws)
