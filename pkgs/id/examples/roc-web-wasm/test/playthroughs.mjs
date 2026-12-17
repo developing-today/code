@@ -15,6 +15,7 @@ export const routes = [
   ["minesweeper","xwwxwxwxaxwxwxwwxaxaxssxaxsxaxaxwxwxwxaxaxdsxsxaxsxssssxdxdxdwxwxdwxdwxdxsxsxaxsxaxddxassxaxaxsxaxaxwxaxdddssxdxdxdxwxassxddxdxdxdxsxaxddxdsxdxsxaxaxsxaxdddxdxdxwxwxwwwwwwwwwwwxwxwxaaxdsxsxaaaaaaaaaaawxssssssssssssssxaxaax","won",{p1:616,opened:216,turns:81}],
   ["reef-rush","ddddddsssxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxxxdddddddddddddwwwwwwwxxxxxxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxx","won",{p1:480,beds:4,swims:48}],
   ["cave-copter","xx....x.............x................x.............x.............x............x..........x..........x......x.........x............x.......x.......x.......x..........x.........x.........x.........x.........x................x.........x......x.......x.......x..........","won",{p1:2900,distance:240}],
+  ["particle-playground","waaaaqp..................................................................","filled",{p1:2670,caught:25,supply:67,ticks:66}],
   ["maze-race","d.s.a.s.d.d.d.d.d.d.w.d.s.d.w.w.a.a.a.s.a.w.a.s.w.d.s.d.w.d.d.d.s.s.s.a.s.s.a.s.a.w.w.d.w.a.a.s.a.s.d.s.a.a.w.a.s.a.w.w.d.w.d.a.s.a.s.s.d.w.d.s.d.d.w.a.w.d.w.d.d.s.a.s.s.d.d.d","won",{p1:1450,keys:2,beats:87}],
   ["river-crossing","w.w.w.w.a.w.a..w.w.wa.d.w.w.w.w.w.d.d.d.w.w.a.ww.w.d.d.w.w.a.a.a.a.w.w.a.w.w","won",{p1:1156,homes:3,lives:3}],
   ["tower-defense-grid","aaaassxddwxaawxf..............xf................................xf..................ddsxxf...................aasxxf....................f........................","won",{p1:635,lives:9,wave:6,kills:38}],

@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `1ddb7e5738878ece609a83ffc3d4e7f81516fbfc4e6212db27ed17fc2d9afa38` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `9ab0ef7f3d85528aefb1861c75cd9e2cd54763ab49c7b1fe4076dd73930628d8` (sorted paths and manifest contents).
 
-Tracked app manifests: **207**.
+Tracked app manifests: **208**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -140,6 +140,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `pair-paths` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pairs-parlor` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `paper-comet` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `particle-playground` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pastebin` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `patience` | `program/` | roc-world, roc-web-wasm |
 | `pebble-sow` | `program/` | roc-world, roc-web-wasm, roc-stdio |
