@@ -480,7 +480,11 @@ fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) ->
             let name_from_content = matches!(el.kind.as_str(), "button" | "link");
             collect_name_text(&el.children, name_from_content, &mut texts);
             if name_from_content {
-                texts.into_iter().flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ")
+                texts
+                    .into_iter()
+                    .flat_map(str::split_whitespace)
+                    .collect::<Vec<_>>()
+                    .join(" ")
             } else {
                 texts.join(" ")
             }
