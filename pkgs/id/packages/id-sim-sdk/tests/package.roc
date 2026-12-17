@@ -1,1 +1,1 @@
-package [Consumer, ComponentConsumer, DenseConsumer, EntitiesConsumer, FixedConsumer, KinematicsConsumer, MotionConsumer, SparseConsumer, DistanceConsumer, FixedSqrtConsumer, MagnitudeConsumer] { sim: "../package.roc" }
+package [Consumer, ComponentConsumer, DenseConsumer, EntitiesConsumer, FixedConsumer, KinematicsConsumer, MotionConsumer, SparseConsumer, DistanceConsumer, FixedSqrtConsumer, MagnitudeConsumer, DotConsumer] { sim: "../package.roc" }
