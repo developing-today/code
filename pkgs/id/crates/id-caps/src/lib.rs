@@ -25,6 +25,7 @@ pub mod cap_diff;
 pub mod cap_disclosure;
 pub mod cap_expr;
 pub mod cap_notice;
+pub mod cap_profile;
 pub mod cap_state;
 pub mod ceiling_audit;
 pub mod composition_purity;
