@@ -200,3 +200,13 @@ expect Cursor.contiguous_through(7, [6, 7, 9]) == 7
 expect Cursor.contiguous_through(30, []) == 30
 expect Cursor.contiguous_through(18446744073709551614, [18446744073709551615, 0]) == 18446744073709551615
 expect Cursor.contiguous_through(18446744073709551615, [0, 1]) == 18446744073709551615
+
+expect Cursor.replay_window(3, 3, 9, 2) == Replay({ first: 4, last: 5 })
+expect Cursor.replay_window(5, 3, 9, 20) == Replay({ first: 6, last: 9 })
+expect Cursor.replay_window(18446744073709551614, 3, 18446744073709551615, 18446744073709551615) ==
+    Replay({ first: 18446744073709551615, last: 18446744073709551615 })
+expect Cursor.replay_window(3, 3, 9, 0) == EmptyBudget
+expect Cursor.replay_window(3, 4, 9, 0) == Snapshot
+expect Cursor.replay_window(9, 3, 9, 0) == CaughtUp
+expect Cursor.replay_window(10, 3, 9, 0) == PeerBehind
+expect Cursor.replay_window(3, 10, 9, 0) == InvalidBounds
