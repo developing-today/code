@@ -183,3 +183,28 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect match Journal.reopen_to_expected_head(genesis, [first_receipt, second_receipt], 2, Ok("head-2")) {
+    Ok(last) => (Journal.append(last, { title: "n", ordinal: 9 })).previous_id == Ok("head-2")
+    _ => Bool.False
+}
+
+expect match Journal.reopen_to_expected_head(genesis, [first_receipt], 2, Ok("head-2")) {
+    Err(UnexpectedHead) => genesis.latest_id == Err(Genesis)
+    _ => Bool.False
+}
+
+expect match Journal.reopen_to_expected_head(genesis, [], 0, Err(Genesis)) {
+    Ok(last) => last.latest_id == Err(Genesis)
+    _ => Bool.False
+}
+
+expect match Journal.reopen_to_expected_head(genesis, [second_receipt, first_receipt], 1, Ok("head-9")) {
+    Err(TooManyReceipts) => Bool.True
+    _ => Bool.False
+}
+
+expect match Journal.reopen_to_expected_head(genesis, [second_receipt], 2, Ok("head-9")) {
+    Err(StalePredecessorAt(0)) => Bool.True
+    _ => Bool.False
+}
