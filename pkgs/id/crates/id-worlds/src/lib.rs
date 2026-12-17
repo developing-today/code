@@ -68,6 +68,10 @@
 //!   folds through the bridge above (step 4 parked it in the facade
 //!   to move together with the bridge; it cannot live in `id-groups`,
 //!   which is below this crate and must not name world types).
+//! - [`capacity_honesty`]: the operator's capacity report — distance
+//!   to cap, measured trend and time-to-cap for members, storage and
+//!   fan-out, with unmeasured or stale dimensions reported as
+//!   unavailable (#23054).
 //! - [`capture_bridge`]: the flat-file high-frequency capture bridge —
 //!   a MAC-chained local ring whose frames seal into compressed
 //!   `id.blob/v1` segments, each committed by one signed journal entry
@@ -90,6 +94,7 @@ pub use id_core::port;
 pub mod account_charge;
 pub mod attachment_dispatch;
 pub mod blob_gate;
+pub mod capacity_honesty;
 pub mod capture_bridge;
 pub mod chat_anchor_render;
 pub mod creator_announcements;
