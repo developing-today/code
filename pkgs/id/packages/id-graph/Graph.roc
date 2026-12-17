@@ -78,6 +78,95 @@ Graph := {}.{
         }
     }
 
+    ## Decode at most 16 host-supplied pages from one saved cursor.
+    ## If a page refuses or resets, no prefix deltas or cursor are returned.
+    ## Like decode_page, this neither authenticates nor fetches the pages.
+    decode_pages : GraphQuery(row), U64, List(GraphPage) -> Try(PageResult(row),
+        [TooManyPages, CursorMismatch, InvertedPage, StalledPage, TooManyFrames, InvalidRow])
+    decode_pages = |descriptor, saved, pages| {
+        if List.len(pages) > 16 {
+            Err(TooManyPages)
+        } else {
+            List.fold(pages, Ok(PageDeltas({ next: saved, deltas: [] })), |state, page| match state {
+                Err(reason) => Err(reason)
+                Ok(PageResetRequired) => Ok(PageResetRequired)
+                Ok(PageDeltas(prefix)) => match decode_page(descriptor, prefix.next, page) {
+                    Err(reason) => Err(reason)
+                    Ok(PageResetRequired) => Ok(PageResetRequired)
+                    Ok(PageDeltas(decoded)) =>
+                        Ok(PageDeltas({ next: decoded.next, deltas: List.concat(prefix.deltas, decoded.deltas) }))
+                }
+            })
+        }
+    }
+
+    ## An optional aggregate frame budget, checked before any row decoder runs.
+    ## Count every frame, including resets; filtered empty pages cost nothing.
+    ## The original per-page and page-count limits still apply.
+    decode_pages_with_budget : GraphQuery(row), U64, List(GraphPage), U64 -> Try(PageResult(row),
+        [TooManyPages, FrameBudgetExceeded, CursorMismatch, InvertedPage, StalledPage, TooManyFrames, InvalidRow])
+    decode_pages_with_budget = |descriptor, saved, pages, max_frames| {
+        if List.len(pages) > 16 {
+            Err(TooManyPages)
+        } else {
+            match remaining_frame_budget(pages, max_frames) {
+                Err(FrameBudgetExceeded) => Err(FrameBudgetExceeded)
+                Ok(_) => match decode_pages(descriptor, saved, pages) {
+                    Ok(decoded) => Ok(decoded)
+                    Err(reason) => Err(reason)
+                }
+            }
+        }
+    }
+
+    ## Further bound the payload bytes which a caller is prepared to decode.
+    ## Charge raw added-row bytes and UTF-8 removal IDs, not wire overhead or
+    ## decoded objects. Refuse an oversized batch before running any decoder.
+    decode_pages_with_limits : GraphQuery(row), U64, List(GraphPage), { frames : U64, payload_bytes : U64 } -> Try(PageResult(row),
+        [TooManyPages, FrameBudgetExceeded, PayloadBudgetExceeded, CursorMismatch, InvertedPage, StalledPage, TooManyFrames, InvalidRow])
+    decode_pages_with_limits = |descriptor, saved, pages, limits| {
+        if List.len(pages) > 16 {
+            Err(TooManyPages)
+        } else if List.any(pages, |page| List.len(page.frames) > 256) {
+            Err(TooManyFrames)
+        } else {
+            match remaining_frame_budget(pages, limits.frames) {
+                Err(FrameBudgetExceeded) => Err(FrameBudgetExceeded)
+                Ok(_) => {
+                    remaining = List.fold(pages, Ok(limits.payload_bytes), |state, page|
+                        List.fold(page.frames, state, |frame_state, frame| match frame_state {
+                            Err(PayloadBudgetExceeded) => Err(PayloadBudgetExceeded)
+                            Ok(left) => {
+                                bytes = match frame {
+                                    RowAdded(encoded) => List.len(encoded)
+                                    RowRemoved(id) => Str.count_utf8_bytes(id)
+                                    Reset => 0
+                                }
+                                if bytes > left { Err(PayloadBudgetExceeded) } else { Ok(left - bytes) }
+                            }
+                        })
+                    )
+                    match remaining {
+                        Err(PayloadBudgetExceeded) => Err(PayloadBudgetExceeded)
+                        Ok(_) => match decode_pages(descriptor, saved, pages) {
+                            Ok(result) => Ok(result)
+                            Err(reason) => Err(reason)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    remaining_frame_budget : List(GraphPage), U64 -> Try(U64, [FrameBudgetExceeded])
+    remaining_frame_budget = |pages, max_frames| List.fold(pages, Ok(max_frames), |state, page| match state {
+        Err(FrameBudgetExceeded) => Err(FrameBudgetExceeded)
+        Ok(left) => {
+            size = List.len(page.frames)
+            if size > left { Err(FrameBudgetExceeded) } else { Ok(left - size) }
+        }
+    })
+
     ## Pure proposals for id graph. The host checks IDs, object existence,
     ## field bounds and the caller's authority before applying any proposal.
     Operation := [

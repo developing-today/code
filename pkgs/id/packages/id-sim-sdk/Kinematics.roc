@@ -9,6 +9,81 @@ Kinematics := {}.{
     magnitude : Vec2 -> Try(Fixed, [Overflow])
     magnitude = |vector| Fixed.hypot(vector.x, vector.y)
 
+    ## Dot product rounded toward zero once after summing both products.
+    dot : Vec2, Vec2 -> Try(Fixed, [Overflow])
+    dot = |left, right| Fixed.sum_products(left.x, right.x, left.y, right.y)
+
+    ## Signed 2D cross product, left.x*right.y - left.y*right.x.
+    ## Positive means a counterclockwise turn in a y-up coordinate system.
+    cross : Vec2, Vec2 -> Try(Fixed, [Overflow])
+    cross = |left, right| Fixed.difference_products(left.x, right.y, left.y, right.x)
+
+    ## Interpolate between two vectors using a fraction in [0, 1].
+    ## Weighted products combine before one truncation per axis, so even
+    ## opposite extreme endpoints do not overflow during subtraction.
+    lerp : Vec2, Vec2, Fixed -> Try(Vec2, [InvalidFraction, Overflow])
+    lerp = |start, finish, fraction| {
+        raw = Fixed.to_raw(fraction)
+        if raw < 0 or raw > 65536 {
+            Err(InvalidFraction)
+        } else {
+            left_weight = Fixed.from_raw(65536 - raw)
+            match Fixed.sum_products(start.x, left_weight, finish.x, fraction) {
+                Err(Overflow) => Err(Overflow)
+                Ok(x) => match Fixed.sum_products(start.y, left_weight, finish.y, fraction) {
+                    Err(Overflow) => Err(Overflow)
+                    Ok(y) => Ok({ x, y })
+                }
+            }
+        }
+    }
+
+    ## Test an inclusive radius without flooring a distance or narrowing
+    ## the difference between opposite signed endpoints. Reject an axis
+    ## beyond the radius before squaring, so each square fits in I64.
+    within_radius : Vec2, Vec2, Fixed -> Try(Bool, [NegativeRadius])
+    within_radius = |left, right, radius| {
+        limit = I32.to_i64(Fixed.to_raw(radius))
+        if limit < 0 {
+            Err(NegativeRadius)
+        } else {
+            dx = I32.to_i64(Fixed.to_raw(left.x)) - I32.to_i64(Fixed.to_raw(right.x))
+            dy = I32.to_i64(Fixed.to_raw(left.y)) - I32.to_i64(Fixed.to_raw(right.y))
+            low = 0 - limit
+            if dx < low or dx > limit or dy < low or dy > limit {
+                Ok(Bool.False)
+            } else {
+                Ok(dx * dx <= limit * limit - dy * dy)
+            }
+        }
+    }
+
+    ## Inclusive circle intersection with an axis-aligned closed box.
+    ## Degenerate boxes are valid. Inverted bounds are refused before
+    ## radius validation. Clamp first so no coordinate subtraction narrows.
+    circle_intersects_box : Vec2, Fixed, Vec2, Vec2 -> Try(Bool, [InvalidBounds, NegativeRadius])
+    circle_intersects_box = |center, radius, lower, upper| {
+        lo_x = Fixed.to_raw(lower.x)
+        lo_y = Fixed.to_raw(lower.y)
+        hi_x = Fixed.to_raw(upper.x)
+        hi_y = Fixed.to_raw(upper.y)
+        if lo_x > hi_x or lo_y > hi_y {
+            Err(InvalidBounds)
+        } else {
+            near_x = Fixed.from_raw(clamp_raw(Fixed.to_raw(center.x), lo_x, hi_x))
+            near_y = Fixed.from_raw(clamp_raw(Fixed.to_raw(center.y), lo_y, hi_y))
+            match within_radius(center, { x: near_x, y: near_y }, radius) {
+                Err(NegativeRadius) => Err(NegativeRadius)
+                Ok(overlaps) => Ok(overlaps)
+            }
+        }
+    }
+
+    clamp_raw : I32, I32, I32 -> I32
+    clamp_raw = |value, low, high| {
+        if value < low { low } else if value > high { high } else { value }
+    }
+
     ## Semi-implicit Euler: update velocity, then advance position with
     ## that velocity. All math uses checked Q16.16 and truncates toward
     ## zero. Negative duration is refused. An overflow in either axis

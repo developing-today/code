@@ -1,4 +1,5 @@
 """Focus checks for the opt-in Roc compiler and Wasm provenance receipt."""
+import argparse
 import json
 from pathlib import Path
 import subprocess
@@ -120,6 +121,25 @@ class Provenance(unittest.TestCase):
         with self.mock(), self.assertRaises(FileExistsError):
             tool.build(self.compiler, PIN, self.source, self.bundle)
         self.assertEqual(preserve.read_text(), "keep")
+
+    def test_memory_option_accepts_only_the_declared_bounds(self):
+        self.assertEqual(tool.memory_value("1"), 1)
+        self.assertEqual(tool.memory_value("4294967296"), 4294967296)
+        for text in ("0", "-1", "4294967297"):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(argparse.ArgumentTypeError, "Wasm memory must be in"):
+                    tool.memory_value(text)
+
+    def test_build_forwards_only_explicit_memory(self):
+        with self.mock() as run:
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            baseline_args = run.call_args.args[0]
+            self.assertEqual(baseline_args[5:], [])
+            explicit = self.root / "explicit-bundle"
+            tool.build(self.compiler, PIN, self.source, explicit, memory=65536)
+            explicit_args = run.call_args.args[0]
+            self.assertEqual(explicit_args[5:], ["--wasm-memory=65536"])
+            self.assertTrue((explicit / tool.RECEIPT).is_file())
 
     def test_wrong_pin_never_builds(self):
         with self.mock() as run:

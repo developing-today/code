@@ -667,6 +667,13 @@ async function exercise() {
   }
   {
     await open("obsidian");
+    // Regression (#25677): the capability banner names the unavailable
+    // shared workspaces in plain language, never the raw capability name,
+    // and makes clear local notes remain available.
+    const vaultStatus=await page.textContent("#status");
+    assert.match(vaultStatus,/can't reach the shared notes workspace, the shared graph workspace/);
+    assert.match(vaultStatus,/still works with what's saved in this browser/);
+    assert.ok(!vaultStatus.includes("graph.read"),vaultStatus);
     const editor=page.locator('form[data-form-id="save_note"]');
     const name=editor.locator('[name="name"]');
     const body=editor.locator('[name="content"]');

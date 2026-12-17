@@ -37,6 +37,9 @@ echo "=== Calendar: external recurrence model and consumers (#26120) ==="
 roc test packages/id-calendar-recurrence/tests/package.roc
 echo "=== Personal Calendar: external daily/yearly command oracle (#26120) ==="
 roc test scripts/roc-fixtures/calendar-app/package.roc
+echo "=== Battleship: external checkpoint and public commitment transcript (#26103) ==="
+roc test scripts/roc-fixtures/battleship-transcript/package.roc
+
 echo "=== Mind Map: external rooted-tree and edit-order witness (#23194) ==="
 roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
@@ -89,8 +92,8 @@ python3 scripts/roc_package_import_policy.py
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
-for app in bill-split bookmarks compound-growth drive-time floor-pack focus-blocks gear-pulley-ratio \
-    lumber-boardfoot paint-plan power-cost print-fit reading-pace recipe-scaler sale-price \
+for app in bill-split bookmarks compound-growth concrete-gravel-calc drive-time floor-pack focus-blocks gear-pulley-ratio \
+    lumber-boardfoot mortgage-refinance paint-plan power-cost print-fit reading-pace recipe-scaler sale-price \
     savings-goal seed-germination-planner shift-hours trip-cost unit-price ups-runtime; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
@@ -99,6 +102,8 @@ echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
+echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
+roc test apps/pwm-frequency/core/main.roc
 echo "=== Serial Baud & UART Timing (#26086) ==="
 roc test apps/serial-baud-timing/core/main.roc
 echo "=== HTTP Status & Header Reference (#26079) ==="
@@ -117,8 +122,16 @@ echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== skat auction, skat exchange, contracts, scoring, hidden hands and restore (#26265) ==="
+roc test apps/skat/core/main.roc
+echo "=== pinochle auction, meld, tricks, counters, scoring and restore (#26247) ==="
+roc test apps/pinochle/core/main.roc
 echo "=== mexican-train deal, trains, markers, doubles, scoring and restore (#26255) ==="
 roc test apps/mexican-train/core/main.roc
+echo "=== masyu pearls, flips, single loop, hints and restore (#26227) ==="
+roc test apps/masyu/core/main.roc
+echo "=== kakuro shapes, sums, pencil marks, checks, hints and restore (#26129) ==="
+roc test apps/kakuro/core/main.roc
 echo "=== pentomino-tiling orientations, boards, placing, hints and restore (#26212) ==="
 roc test apps/pentomino-tiling/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
@@ -131,6 +144,18 @@ echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
 roc test apps/freecell/core/main.roc
 echo "=== spider-solitaire deals, runs, hidden cards and restore (#26273) ==="
 roc test apps/spider-solitaire/core/main.roc
+echo "=== futoshiki unique puzzles, signs, conflicts and restore (#26182) ==="
+roc test apps/futoshiki/core/main.roc
+echo "=== mastermind scoring, hidden code and restore (#26143) ==="
+roc test apps/mastermind/core/main.roc
+echo "=== fifteen-puzzle solvable deals, slides and restore (#26154) ==="
+roc test apps/fifteen-puzzle/core/main.roc
+echo "=== set-daily six-set deals, the set rule, hints and restore (#26202) ==="
+roc test apps/set-daily/core/main.roc
+
+echo "=== ohms-led-divider Ohm's law, LED resistor and divider fixtures (#26013) ==="
+roc test apps/ohms-led-divider/core/main.roc
+
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
@@ -177,6 +202,24 @@ echo "=== Kuromasu (#26173) ==="
 roc test apps/kuromasu/game/main.roc
 echo "=== Hashi Bridges (#26149) ==="
 roc test apps/hashi-bridges/game/main.roc
+echo "=== shogi rules, drops and checkmate (#26282) ==="
+roc test apps/shogi/game/main.roc
+echo "=== falling sand elements, burning and replay (#26090) ==="
+roc test apps/falling-sand-lab/game/main.roc
+echo "=== traffic flow signals, cars and scoring (#26078) ==="
+roc test apps/traffic-flow-sim/game/main.roc
+echo "=== gravity slalom physics, gates and replay (#26102) ==="
+roc test apps/gravity-slalom/game/main.roc
+echo "=== tunnel digger digging, pumping, apples and bot wins (#26054) ==="
+roc test apps/tunnel-digger/game/main.roc
+echo "=== vector tank movement, shells, enemies and bot wins (#26066) ==="
+roc test apps/vector-tank/game/main.roc
+echo "=== pinball physics, ramp, lanes, multiball and replay (#26006) ==="
+roc test apps/pinball-table/game/main.roc
+echo "=== metronome tap tempo, beat times and accents (#26174) ==="
+roc test apps/metronome-tap-tempo/core/main.roc
+echo "=== room BTU heating load and equipment size (#26128) ==="
+roc test apps/btu-sizing/core/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="

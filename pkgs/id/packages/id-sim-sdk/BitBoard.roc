@@ -86,19 +86,60 @@ BitBoard := { mask : U64 }.{
     ## A seed overlapping a passable target has distance zero. No wrap.
     shortest_steps : BitBoard, BitBoard, BitBoard -> Try(U64, [Unreachable])
     shortest_steps = |seeds, destinations, passable| {
+        match shortest_goals(seeds, destinations, passable) {
+            Ok(hit) => Ok(hit.steps)
+            Err(Unreachable) => Err(Unreachable)
+        }
+    }
+
+    ## Return the distance and all passable destinations at that distance.
+    ## Blocked seeds and goals are ignored. Equal nearest goals stay tied.
+    shortest_goals : BitBoard, BitBoard, BitBoard -> Try({ steps : U64, cells : BitBoard }, [Unreachable])
+    shortest_goals = |seeds, destinations, passable| {
         start = intersect(seeds, passable)
         goal = intersect(destinations, passable)
         if goal.mask == 0 { Err(Unreachable) }
         else { first_hit(start, start, goal, passable, 0) }
     }
 
-    first_hit : BitBoard, BitBoard, BitBoard, BitBoard, U64 -> Try(U64, [Unreachable])
+    ## Return every passable cardinal first move on a shortest route to
+    ## any passable destination. If already at a goal, no move is needed.
+    ## Reverse search admits every tie without picking a direction for the caller.
+    shortest_first_moves : U64, BitBoard, BitBoard -> Try(BitBoard, [Outside, Unreachable])
+    shortest_first_moves = |at, destinations, passable| match shortest_route(at, destinations, passable) {
+        Err(Outside) => Err(Outside)
+        Err(Unreachable) => Err(Unreachable)
+        Ok(route) => Ok(route.first_moves)
+    }
+
+    ## Distance and every optimal first move from one reverse search.
+    ## At a passable goal, distance is zero and the move mask is empty.
+    shortest_route : U64, BitBoard, BitBoard -> Try({ steps : U64, first_moves : BitBoard }, [Outside, Unreachable])
+    shortest_route = |at, destinations, passable| match insert(empty, at) {
+        Err(Outside) => Err(Outside)
+        Ok(start) => {
+            goal = intersect(destinations, passable)
+            if (intersect(start, passable)).mask == 0 or goal.mask == 0 {
+                Err(Unreachable)
+            } else if (intersect(start, goal)).mask != 0 {
+                Ok({ steps: 0, first_moves: empty })
+            } else {
+                candidates = intersect(neighbors(start), passable)
+                match first_hit(goal, goal, candidates, passable, 0) {
+                    Ok(hit) => Ok({ steps: hit.steps + 1, first_moves: hit.cells })
+                    Err(Unreachable) => Err(Unreachable)
+                }
+            }
+        }
+    }
+
+    first_hit : BitBoard, BitBoard, BitBoard, BitBoard, U64 -> Try({ steps : U64, cells : BitBoard }, [Unreachable])
     first_hit = |seen, frontier, goal, passable, steps| {
         hits = intersect(frontier, goal)
         if frontier.mask == 0 {
             Err(Unreachable)
         } else if hits.mask != 0 {
-            Ok(steps)
+            Ok({ steps, cells: hits })
         } else {
             next = unseen_neighbors(frontier, passable, seen)
             first_hit(union(seen, next), next, goal, passable, steps + 1)

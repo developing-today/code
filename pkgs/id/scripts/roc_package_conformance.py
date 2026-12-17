@@ -15,6 +15,8 @@ PASS = re.compile(r"^All \(([1-9][0-9]*)\) tests passed in .+$", re.MULTILINE)
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 STATUSES = {"suite-passed", "failed", "not-run", "no-dedicated-fixture"}
 DEDICATED_EXTERNAL = {"id-portions": "scripts/roc-fixtures/portions/package.roc"}
+# This package exists specifically to execute cross-package public-API witnesses.
+STANDALONE_WITNESSES = {"id-starter-witness": "packages/id-starter-witness/package.roc"}
 
 
 def invoke(root, args, *, timeout=20):
@@ -51,6 +53,9 @@ def base_rows(root):
         candidates = (own, DEDICATED_EXTERNAL.get(item["package"]))
         fixture = next((path for path in candidates if path and
                         path in item["consumer_manifests"]), None)
+        standalone = STANDALONE_WITNESSES.get(item["package"])
+        if fixture is None and standalone == item["manifest"] and (root / standalone).is_file():
+            fixture = standalone
         yield {
             "package": item["package"],
             "modules": item["modules"],
@@ -71,7 +76,9 @@ def verdict(result):
 def generate(root, selected, *, run=invoke):
     source = identity(root)
     rows = list(base_rows(root))
-    unknown = set(selected) - {row["package"] for row in rows}
+    selected = ({row["package"] for row in rows if row["fixture"] is not None}
+                if selected is None else set(selected))
+    unknown = selected - {row["package"] for row in rows}
     if unknown:
         raise ValueError("unknown package(s): " + ", ".join(sorted(unknown)))
     for row in rows:
@@ -94,9 +101,11 @@ def generate(root, selected, *, run=invoke):
     return {"schema": 1, **source, "packages": rows}
 
 
-def check(root, data):
+def check(root, data, *, required=()):
     if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
         raise ValueError("unknown conformance record schema")
+    if set(data) != {"schema", "revision", "roc", "packages"}:
+        raise ValueError("unexpected conformance record fields")
     source = identity(root)
     if any(data.get(key) != value for key, value in source.items()):
         raise ValueError("stale record: Git revision or compiler differs")
@@ -107,6 +116,8 @@ def check(root, data):
     for row, facts in zip(actual, expected):
         if not isinstance(row, dict) or any(row.get(key) != value for key, value in facts.items()):
             raise ValueError("stale record: recorded package surface differs")
+        if set(row) != (facts.keys() | {"status", "aggregate_tests"}):
+            raise ValueError("unexpected conformance package fields")
         status, tests = row.get("status"), row.get("aggregate_tests")
         if not isinstance(status, str) or status not in STATUSES:
             raise ValueError("invalid witness status")
@@ -117,6 +128,13 @@ def check(root, data):
                 raise ValueError("a passing suite needs a positive aggregate test count")
         elif tests is not None:
             raise ValueError("only passing suites have aggregate test counts")
+
+    statuses = {row["package"]: row["status"] for row in actual}
+    for name in required:
+        if name not in statuses:
+            raise ValueError(f"unknown required package: {name}")
+        if statuses[name] != "suite-passed":
+            raise ValueError(f"{name}: required passing witness, recorded {statuses[name]}")
 
 
 def markdown(record):
@@ -139,30 +157,62 @@ def render_checked(root, record):
     return markdown(record)
 
 
+def record_status(record, selected):
+    """A capture succeeds only when at least one requested witness passed and none failed."""
+    rows = record["packages"]
+    requested = [row for row in rows if
+                 (row["fixture"] is not None if selected is None else row["package"] in selected)]
+    return int(not requested or any(row["status"] != "suite-passed" for row in requested))
+
+
+def unique_record_object(pairs):
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError(f"duplicate conformance record field: {name}")
+        result[name] = value
+    return result
+
+
+def reject_nonfinite_record_value(value):
+    raise ValueError(f"non-finite conformance record value: {value}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    write = sub.add_parser("record")
-    write.add_argument("--package", action="append", required=True,
-                       help="Run a named package's dedicated fixture; repeat to verify more packages")
+    write = sub.add_parser(
+        "record", epilog="For a full capture, first prepare the ignored sprite gallery "
+        "using packages/id-sprites/ensure-gallery.sh in the pinned build environment.",
+    )
+    selection = write.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--package", action="append",
+                           help="Run a named package's dedicated fixture; repeat to verify more packages")
+    selection.add_argument("--all-dedicated", action="store_true",
+                           help="Run every discovered dedicated fixture; list missing fixtures as unverified")
     write.add_argument("--format", choices=("json", "markdown"), default="markdown")
     verify = sub.add_parser("check")
     verify.add_argument("record", type=Path, help="JSON evidence generated by record --format json")
+    verify.add_argument("--require-passed", action="append", default=[], metavar="PACKAGE",
+                        help="Require a passing recorded witness (repeat for more packages)")
     render = sub.add_parser("render")
     render.add_argument("record", type=Path, help="Render fresh JSON evidence without rerunning suites")
     args = parser.parse_args()
     try:
         if args.action == "record":
-            record = generate(ROOT, set(args.package))
+            selected = None if args.all_dedicated else set(args.package)
+            record = generate(ROOT, selected)
             print(json.dumps(record, indent=2) if args.format == "json" else markdown(record))
-            bad = {"failed", "no-dedicated-fixture"}
-            return int(any(row["package"] in args.package and row["status"] in bad
-                           for row in record["packages"]))
-        evidence = json.loads(args.record.read_text(encoding="utf-8"))
+            return record_status(record, selected)
+        evidence = json.loads(
+            args.record.read_text(encoding="utf-8"),
+            object_pairs_hook=unique_record_object,
+            parse_constant=reject_nonfinite_record_value,
+        )
         if args.action == "render":
             print(render_checked(ROOT, evidence))
             return 0
-        check(ROOT, evidence)
+        check(ROOT, evidence, required=args.require_passed)
         print("Roc conformance evidence matches this revision and compiler.")
         return 0
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
