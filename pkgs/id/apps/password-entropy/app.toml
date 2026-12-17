@@ -1,0 +1,21 @@
+[app]
+id = "password-entropy"
+name = "Password Entropy"
+version = "0.1.0"
+description = "Estimate password entropy from length and character classes, make passphrases from a bundled 7,776-word list with a seeded generator, and see average guess times at stated rates."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/password-entropy"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/password-entropy-web.wasm"
+purity = "pure"
+permissions = []
