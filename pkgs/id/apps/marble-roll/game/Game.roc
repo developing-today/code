@@ -230,8 +230,8 @@ init = |seed| start(seed, 2)
 par : Model -> U64
 par = |m| 4 * m.length
 
-platform : Model, U64 -> U64
-platform = |m, t| if List.is_empty(m.gap) { missing } else { List.get(m.gap, (t / period(m.difficulty)) % 2) ?? missing }
+lift_at : Model, U64 -> U64
+lift_at = |m, t| if List.is_empty(m.gap) { missing } else { List.get(m.gap, (t / period(m.difficulty)) % 2) ?? missing }
 
 tile : I64, I64 -> U64
 tile = |px, py|
@@ -260,8 +260,8 @@ tick : Model -> Model
 tick = |m| {
     t = m.clock
     here = tile(m.x, m.y)
-    p0 = platform(m, t)
-    p1 = platform(m, t + 1)
+    p0 = lift_at(m, t)
+    p1 = lift_at(m, t + 1)
     vx0 = clamp(m.vx + m.tx - cut(m.vx + m.tx, 8))
     vy0 = clamp(m.vy + m.ty - cut(m.vy + m.ty, 8))
     across = tile(m.x + vx0, m.y)
@@ -329,7 +329,7 @@ glyph : Model, U64 -> Str
 glyph = |m, c| {
     k = kind_at(m, c)
     if c == tile(m.x, m.y) { "O" }
-    else if c == platform(m, m.clock) { "=" }
+    else if c == lift_at(m, m.clock) { "=" }
     else if k == ground { height_at(m, c).to_str() }
     else if k == rim { "#" }
     else if k == checkpoint { "C" }
