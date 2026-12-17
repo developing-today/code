@@ -76,25 +76,25 @@ pub fn verify_firehose_commit(
     let event = crate::live::parse_firehose_frame(frame)?;
     if event.kind != LiveEventKind::Commit {
         return Err(Error::Live(
-            "only #commit frames carry a signed commit to verify".to_string(),
+            "only #commit frames carry a signed commit to verify".to_owned(),
         ));
     }
     if event.too_big {
         return Err(Error::Live(
-            "a tooBig commit carries no complete proof; fall back to a full CAR ingest".to_string(),
+            "a tooBig commit carries no complete proof; fall back to a full CAR ingest".to_owned(),
         ));
     }
     let did = event
         .did
         .as_deref()
-        .ok_or_else(|| Error::Live("commit frame names no repo DID".to_string()))?;
+        .ok_or_else(|| Error::Live("commit frame names no repo DID".to_owned()))?;
     let rev = event
         .rev
         .as_deref()
-        .ok_or_else(|| Error::Live("commit frame names no rev".to_string()))?;
+        .ok_or_else(|| Error::Live("commit frame names no rev".to_owned()))?;
     let commit_cid = event
         .commit
-        .ok_or_else(|| Error::Commit("commit frame names no commit CID".to_string()))?;
+        .ok_or_else(|| Error::Commit("commit frame names no commit CID".to_owned()))?;
 
     // The frame's blocks slice, read again from the body: the parsed
     // event keeps only each op's record bytes.
@@ -108,7 +108,7 @@ pub fn verify_firehose_commit(
     };
     if blocks.is_empty() {
         return Err(Error::Commit(
-            "commit frame carries no blocks to verify against".to_string(),
+            "commit frame carries no blocks to verify against".to_owned(),
         ));
     }
     let car = CarArchive::read(blocks)?;
@@ -191,7 +191,7 @@ pub fn verify_firehose_commit(
 }
 
 fn describe(cid: Option<Cid>) -> String {
-    cid.map_or_else(|| "nothing".to_string(), |cid| cid.to_string())
+    cid.map_or_else(|| "nothing".to_owned(), |cid| cid.to_string())
 }
 
 impl LiveFollow {
@@ -250,8 +250,8 @@ mod tests {
 
     fn record(text: &str) -> Value {
         Value::Map(vec![
-            ("$type".to_string(), Value::Text(COLLECTION.to_string())),
-            ("text".to_string(), Value::Text(text.to_string())),
+            ("$type".to_owned(), Value::Text(COLLECTION.to_string())),
+            ("text".to_owned(), Value::Text(text.to_string())),
         ])
     }
 
@@ -326,9 +326,9 @@ mod tests {
                     cid_value
                 };
                 op_values.push(Value::Map(vec![
-                    ("action".to_string(), Value::Text((*action).to_string())),
-                    ("path".to_string(), Value::Text(key)),
-                    ("cid".to_string(), cid_value),
+                    ("action".to_owned(), Value::Text((*action).to_string())),
+                    ("path".to_owned(), Value::Text(key)),
+                    ("cid".to_owned(), cid_value),
                 ]));
             }
 
@@ -343,17 +343,17 @@ mod tests {
                 DID
             };
             let unsigned = Value::Map(vec![
-                ("data".to_string(), Value::Link(root)),
-                ("did".to_string(), Value::Text(commit_did.to_string())),
-                ("prev".to_string(), Value::Null),
-                ("rev".to_string(), Value::Text(rev.to_string())),
-                ("version".to_string(), Value::Int(3)),
+                ("data".to_owned(), Value::Link(root)),
+                ("did".to_owned(), Value::Text(commit_did.to_string())),
+                ("prev".to_owned(), Value::Null),
+                ("rev".to_owned(), Value::Text(rev.to_string())),
+                ("version".to_owned(), Value::Int(3)),
             ]);
             let digest: [u8; 32] = Sha256::digest(unsigned.encode_canonical().unwrap()).into();
             let raw_sig: p256::ecdsa::Signature = self.sk.sign_prehash(&digest).unwrap();
             let sig = raw_sig.normalize_s();
             let mut commit_entries = unsigned.as_map().unwrap().clone();
-            commit_entries.push(("sig".to_string(), Value::Bytes(sig.to_bytes().to_vec())));
+            commit_entries.push(("sig".to_owned(), Value::Bytes(sig.to_bytes().to_vec())));
             let commit_bytes = Value::Map(commit_entries).encode_canonical().unwrap();
             let commit_cid = Cid::for_bytes(&commit_bytes);
 
@@ -400,18 +400,18 @@ mod tests {
                 rev.to_string()
             };
             let body = Value::Map(vec![
-                ("seq".to_string(), Value::Int(seq)),
-                ("rebase".to_string(), Value::Bool(false)),
-                ("tooBig".to_string(), Value::Bool(false)),
-                ("repo".to_string(), Value::Text(DID.to_string())),
-                ("commit".to_string(), Value::Link(commit_cid)),
-                ("rev".to_string(), Value::Text(body_rev)),
-                ("since".to_string(), Value::Null),
-                ("blocks".to_string(), Value::Bytes(car_bytes)),
-                ("ops".to_string(), Value::Array(op_values)),
+                ("seq".to_owned(), Value::Int(seq)),
+                ("rebase".to_owned(), Value::Bool(false)),
+                ("tooBig".to_owned(), Value::Bool(false)),
+                ("repo".to_owned(), Value::Text(DID.to_string())),
+                ("commit".to_owned(), Value::Link(commit_cid)),
+                ("rev".to_owned(), Value::Text(body_rev)),
+                ("since".to_owned(), Value::Null),
+                ("blocks".to_owned(), Value::Bytes(car_bytes)),
+                ("ops".to_owned(), Value::Array(op_values)),
                 (
-                    "time".to_string(),
-                    Value::Text("2026-12-17T00:00:00.000Z".to_string()),
+                    "time".to_owned(),
+                    Value::Text("2026-12-17T00:00:00.000Z".to_owned()),
                 ),
             ]);
             frame(&body, "#commit")
@@ -420,8 +420,8 @@ mod tests {
 
     fn frame(body: &Value, kind: &str) -> Vec<u8> {
         let header = Value::Map(vec![
-            ("op".to_string(), Value::Int(1)),
-            ("t".to_string(), Value::Text(kind.to_string())),
+            ("op".to_owned(), Value::Int(1)),
+            ("t".to_owned(), Value::Text(kind.to_string())),
         ]);
         let mut frame = header.encode_canonical().unwrap();
         frame.extend_from_slice(&body.encode_canonical().unwrap());
@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn frames_without_a_proof_are_refused() {
         let identity = frame(
-            &Value::Map(vec![("did".to_string(), Value::Text(DID.to_string()))]),
+            &Value::Map(vec![("did".to_owned(), Value::Text(DID.to_string()))]),
             "#identity",
         );
         assert!(matches!(
@@ -526,12 +526,12 @@ mod tests {
         ));
         let bare = frame(
             &Value::Map(vec![
-                ("seq".to_string(), Value::Int(1)),
-                ("repo".to_string(), Value::Text(DID.to_string())),
-                ("commit".to_string(), Value::Link(Cid::for_bytes(b"c"))),
-                ("rev".to_string(), Value::Text("3kaaaaaaaaa01".to_string())),
-                ("blocks".to_string(), Value::Bytes(Vec::new())),
-                ("ops".to_string(), Value::Array(Vec::new())),
+                ("seq".to_owned(), Value::Int(1)),
+                ("repo".to_owned(), Value::Text(DID.to_string())),
+                ("commit".to_owned(), Value::Link(Cid::for_bytes(b"c"))),
+                ("rev".to_owned(), Value::Text("3kaaaaaaaaa01".to_owned())),
+                ("blocks".to_owned(), Value::Bytes(Vec::new())),
+                ("ops".to_owned(), Value::Array(Vec::new())),
             ]),
             "#commit",
         );
@@ -606,7 +606,7 @@ mod tests {
         let mut store = MemoryRecordStore::new();
         let mut follow = LiveFollow::new(DID, None, None);
         let identity = frame(
-            &Value::Map(vec![("did".to_string(), Value::Text(DID.to_string()))]),
+            &Value::Map(vec![("did".to_owned(), Value::Text(DID.to_string()))]),
             "#identity",
         );
         assert!(
