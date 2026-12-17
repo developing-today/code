@@ -36,9 +36,15 @@ Fixed := { raw : I32 }.{
     ## Reject an unrepresentable final value without adding terms that
     ## could overflow I64. Opposing products may cancel without narrowing.
     sum_products : Fixed, Fixed, Fixed, Fixed -> Try(Fixed, [Overflow])
-    sum_products = |a, b, c, d| {
-        first = wide(a) * wide(b)
-        second = wide(c) * wide(d)
+    sum_products = |a, b, c, d| round_products(wide(a) * wide(b), wide(c) * wide(d))
+
+    ## Compute a*b - c*d before one rescaling toward zero. Negating a
+    ## widened product is safe even when a fixed-point operand is I32 min.
+    difference_products : Fixed, Fixed, Fixed, Fixed -> Try(Fixed, [Overflow])
+    difference_products = |a, b, c, d| round_products(wide(a) * wide(b), 0 - (wide(c) * wide(d)))
+
+    round_products : I64, I64 -> Try(Fixed, [Overflow])
+    round_products = |first, second| {
         # Exclusive bounds in product units, accounting for signed truncation.
         # Subtracting a single I32 product from either bound fits in I64.
         lower = -2147483649 * scale
