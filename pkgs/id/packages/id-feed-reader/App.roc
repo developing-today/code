@@ -67,19 +67,78 @@ parse_entry = |xml, is_atom| {
     { title, link, id, summary }
 }
 
-## Atom links carry the URL in an href attribute. This minimal reader
-## selects the first href without distinguishing link relations.
+## In this literal-tag subset, only an Atom link element can supply the
+## entry URL. A missing rel is alternate; unrelated relations are skipped.
+AtomAttributes : { href : Str, relation : Str }
+
 atom_link : Str -> Str
-atom_link = |xml| {
-    bytes = Str.to_utf8(xml)
-    marker = Str.to_utf8("href=\"")
-    start = find_bytes(bytes, marker, 0)
+atom_link = |xml| search_atom_links(Str.to_utf8(xml), 0)
+
+search_atom_links : List(U8), U64 -> Str
+search_atom_links = |bytes, cursor| {
+    start = find_bytes(bytes, Str.to_utf8("<link"), cursor)
+    boundary = start + 5
     if start >= List.len(bytes) {
         ""
+    } else if !xml_space(List.get(bytes, boundary) ?? 0) {
+        search_atom_links(bytes, boundary)
     } else {
-        value_start = start + List.len(marker)
-        end = find_byte(bytes, 34, value_start)
-        if end >= List.len(bytes) { "" } else { slice(xml, value_start, end - value_start) }
+        match parse_atom_attributes(bytes, boundary, { href: "", relation: "alternate" }) {
+            Ok(link) =>
+                if link.attrs.relation == "alternate" and link.attrs.href != "" { link.attrs.href }
+                else { search_atom_links(bytes, link.next) }
+            Err(_) => search_atom_links(bytes, boundary)
+        }
+    }
+}
+
+xml_space : U8 -> Bool
+xml_space = |b| b == 32 or b == 9 or b == 10 or b == 13
+
+skip_xml_space : List(U8), U64 -> U64
+skip_xml_space = |bytes, cursor| {
+    if xml_space(List.get(bytes, cursor) ?? 0) { skip_xml_space(bytes, cursor + 1) }
+    else { cursor }
+}
+
+atom_attr_end : List(U8), U64 -> U64
+atom_attr_end = |bytes, cursor| match List.get(bytes, cursor) {
+    Err(_) => cursor
+    Ok(b) =>
+        if xml_space(b) or b == 61 or b == 47 or b == 62 or b == 60 or b == 34 or b == 39 { cursor }
+        else { atom_attr_end(bytes, cursor + 1) }
+}
+
+parse_atom_attributes : List(U8), U64, AtomAttributes -> Try({ attrs : AtomAttributes, next : U64 }, [MalformedTag])
+parse_atom_attributes = |bytes, cursor, attrs| {
+    at = skip_xml_space(bytes, cursor)
+    b = List.get(bytes, at) ?? 0
+    if b == 62 {
+        Ok({ attrs, next: at + 1 })
+    } else if b == 47 and (List.get(bytes, at + 1) ?? 0) == 62 {
+        Ok({ attrs, next: at + 2 })
+    } else {
+        name_end = atom_attr_end(bytes, at)
+        equals_at = skip_xml_space(bytes, name_end)
+        quote_at = skip_xml_space(bytes, equals_at + 1)
+        quote = List.get(bytes, quote_at) ?? 0
+        if name_end == at or (List.get(bytes, equals_at) ?? 0) != 61 or (quote != 34 and quote != 39) {
+            Err(MalformedTag)
+        } else {
+            content_start = quote_at + 1
+            content_end = find_byte(bytes, quote, content_start)
+            after = List.get(bytes, content_end + 1) ?? 0
+            if content_end >= List.len(bytes) or (!xml_space(after) and after != 47 and after != 62) {
+                Err(MalformedTag)
+            } else {
+                name = Str.from_utf8_lossy(List.sublist(bytes, { start: at, len: name_end - at }))
+                value = Str.from_utf8_lossy(List.sublist(bytes, { start: content_start, len: content_end - content_start }))
+                updated = if name == "href" { { href: value, relation: attrs.relation } }
+                    else if name == "rel" { { href: attrs.href, relation: value } }
+                    else { attrs }
+                parse_atom_attributes(bytes, content_end + 1, updated)
+            }
+        }
     }
 }
 
