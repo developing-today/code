@@ -19,6 +19,8 @@ mod function_tick;
 mod membership;
 mod moderation;
 mod portal;
+#[cfg(test)]
+mod socket_tests;
 
 // Re-exported so `execution::DeliveryOutcome` paths keep working (#16255 slice 8).
 pub(in crate::world::actor) use delivery::DeliveryOutcome;
