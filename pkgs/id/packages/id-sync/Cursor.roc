@@ -19,6 +19,19 @@ Cursor := {}.{
         advance(committed, known)
     }
 
+    ## Advance only inside a caller-selected replay window. Pass verified
+    ## sequence IDs, not untrusted advertisements. A bound at or behind the
+    ## saved cursor cannot move it backwards.
+    contiguous_in_window : U64, U64, List(U64) -> U64
+    contiguous_in_window = |committed, through, sequences| {
+        if through <= committed {
+            committed
+        } else {
+            relevant = List.keep_if(sequences, |sequence| sequence > committed and sequence <= through)
+            contiguous_through(committed, relevant)
+        }
+    }
+
     advance : U64, Dict(U64, Bool) -> U64
     advance = |committed, known| {
         if committed == 18446744073709551615 { committed }
