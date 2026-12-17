@@ -1,12 +1,17 @@
 """Conformance evidence must not turn a skipped or stale test into a pass."""
 
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+from io import StringIO
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
-from roc_package_conformance import base_rows, check, generate, markdown, render_checked, verdict
+from roc_package_conformance import (
+    base_rows, check, generate, main, markdown, record_status, render_checked, verdict,
+)
 
 ROOT = Path(".")
 SOURCE = {"revision": "a" * 40, "roc": "pinned"}
@@ -92,6 +97,33 @@ class Conformance(unittest.TestCase):
         self.assertEqual(data["packages"][1]["status"], "no-dedicated-fixture")
         with self.assertRaisesRegex(ValueError, "unknown package"):
             self.record({"nonexistent"})
+
+    def test_all_dedicated_runs_each_fixture_once_and_not_missing_ones(self):
+        data, calls = self.record(None)
+        self.assertEqual([args[-1] for _, args, _ in calls],
+                         [ROWS[0]["fixture"], ROWS[2]["fixture"]])
+        self.assertEqual([row["status"] for row in data["packages"]],
+                         ["suite-passed", "no-dedicated-fixture", "suite-passed"])
+        self.assertEqual(record_status(data, None), 0)
+        self.assertEqual(record_status(data, {"id-alpha", "id-beta"}), 1)
+        self.assertEqual(record_status({"packages": [data["packages"][1]]}, None), 1)
+        data["packages"][2]["status"] = "failed"
+        self.assertEqual(record_status(data, None), 1)
+
+    def test_cli_keeps_all_dedicated_mutually_exclusive_from_named_packages(self):
+        data, _ = self.record(None)
+        with patch.object(sys, "argv", ["recorder", "record", "--all-dedicated",
+                                       "--format", "json"]), \
+             patch("roc_package_conformance.generate", return_value=data) as capture, \
+             redirect_stdout(StringIO()) as output:
+            self.assertEqual(main(), 0)
+            self.assertIn("no-dedicated-fixture", output.getvalue())
+            capture.assert_called_once_with(Path(__file__).resolve().parents[1], None)
+        for flags in ([], ["--package", "id-alpha", "--all-dedicated"]):
+            with self.subTest(flags=flags), patch.object(sys, "argv", ["recorder", "record", *flags]), \
+                 redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
+                main()
+            self.assertEqual(raised.exception.code, 2)
 
     def test_timeout_is_a_failure_not_zero_test_pass(self):
         def timeout():
