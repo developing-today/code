@@ -150,6 +150,26 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Rotate the complete grid a quarter turn clockwise. Dimensions swap,
+    ## every source cell appears once, and the source snapshot stays intact.
+    rotate_clockwise : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
+    rotate_clockwise = |grid, max_cells| {
+        count = List.len(grid.cells)
+        if count > max_cells {
+            Err(OverCellBudget)
+        } else {
+            cells = List.fold_with_index(grid.cells, List.with_capacity(count), |collected, at_same_index, at| {
+                # A valid grid has positive dimensions and exactly columns * rows cells.
+                # Convert the destination's row-major index to its source coordinate.
+                source_x = at / grid.rows
+                source_y = grid.rows - 1 - (at % grid.rows)
+                source_at = source_y * grid.columns + source_x
+                List.append(collected, List.get(grid.cells, source_at) ?? at_same_index)
+            })
+            Ok({ columns: grid.rows, rows: grid.columns, cells })
+        }
+    }
+
     count_cells : U64, U64, U64 -> Try(U64, [Empty, OverCellBudget])
     count_cells = |columns, rows, max_cells| {
         limit = if max_cells < 65536 { max_cells } else { 65536 }
