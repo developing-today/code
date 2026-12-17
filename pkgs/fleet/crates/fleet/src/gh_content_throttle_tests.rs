@@ -98,39 +98,87 @@ fn comment() -> Vec<String> {
 }
 
 #[test]
-fn only_issue_comments_are_gated() {
-    assert_eq!(target(&comment()), Some("o/r".to_string()));
+fn every_create_shape_is_gated_and_reads_are_not() {
+    let gated = |words: &[&str]| target(&args(words));
+    // The #18375 shapes keep their exact (repo, kind).
     assert_eq!(
-        target(&args(&[
+        gated(&["issue", "comment", "5", "--repo", "o/r", "--body", "hi"]),
+        Some(("o/r".to_string(), "issue_comment"))
+    );
+    assert_eq!(
+        gated(&[
             "api",
             "-X",
             "POST",
             "repos/o/r/issues/5/comments",
             "-f",
             "body=hi"
-        ])),
-        Some("o/r".to_string())
+        ]),
+        Some(("o/r".to_string(), "issue_comment"))
+    );
+    // The #2227 remainder shapes: every other classified create.
+    assert_eq!(
+        gated(&["issue", "create", "--repo", "o/r", "--title", "t"]),
+        Some(("o/r".to_string(), "issue"))
     );
     assert_eq!(
-        target(&args(&[
-            "pr", "comment", "5", "--repo", "o/r", "--body", "x"
-        ])),
-        None
+        gated(&["pr", "create", "--repo", "o/r", "--title", "t"]),
+        Some(("o/r".to_string(), "pr"))
     );
     assert_eq!(
-        target(&args(&["issue", "create", "--repo", "o/r", "--title", "t"])),
-        None
+        gated(&["pr", "comment", "5", "--repo", "o/r", "--body", "x"]),
+        Some(("o/r".to_string(), "pr_comment"))
     );
     assert_eq!(
-        target(&args(&["api", "repos/o/r/issues/5/comments"])),
+        gated(&["pr", "review", "5", "--repo", "o/r", "--approve"]),
+        Some(("o/r".to_string(), "review"))
+    );
+    assert_eq!(
+        gated(&["release", "create", "v1", "--repo", "o/r"]),
+        Some(("o/r".to_string(), "release"))
+    );
+    assert_eq!(
+        gated(&["gist", "create", "f.txt"]),
+        Some(("unknown".to_string(), "gist"))
+    );
+    // The api POST routes that create the same objects.
+    assert_eq!(
+        gated(&["api", "-X", "POST", "repos/o/r/issues", "-f", "title=t"]),
+        Some(("o/r".to_string(), "issue"))
+    );
+    assert_eq!(
+        gated(&["api", "-X", "POST", "repos/o/r/pulls", "-f", "title=t"]),
+        Some(("o/r".to_string(), "pr"))
+    );
+    assert_eq!(
+        gated(&["api", "-X", "POST", "repos/o/r/pulls/5/reviews"]),
+        Some(("o/r".to_string(), "review"))
+    );
+    assert_eq!(
+        gated(&["api", "-X", "POST", "repos/o/r/releases"]),
+        Some(("o/r".to_string(), "release"))
+    );
+    assert_eq!(
+        gated(&["api", "-X", "POST", "gists", "-f", "public=false"]),
+        Some(("unknown".to_string(), "gist"))
+    );
+    // Reads and in-place POSTs stay ungated.
+    assert_eq!(
+        gated(&["api", "repos/o/r/issues/5/comments"]),
         None,
-        "a GET read is not a comment"
+        "a GET read is not a create"
     );
     assert_eq!(
-        target(&args(&["api", "-X", "POST", "repos/o/r/issues/5/labels"])),
-        None
+        gated(&["api", "-X", "POST", "repos/o/r/issues/5/labels"]),
+        None,
+        "an in-place POST is ledger-only"
     );
-    assert_eq!(target(&args(&["issue", "view", "5"])), None);
+    assert_eq!(gated(&["issue", "view", "5"]), None);
+    assert_eq!(
+        gated(&["pr", "review", "5", "--repo", "o/r"]),
+        None,
+        "a bare interactive review files nothing"
+    );
 }
 
 #[test]
@@ -335,6 +383,74 @@ fn a_dropped_slot_is_released_as_failed() {
         .expect("a comment");
     drop(slot);
     assert_eq!(slot_rows(&s)[0].2.as_deref(), Some("released: failed"));
+}
+
+#[test]
+fn a_create_takes_a_slot_of_its_own_kind() {
+    let s = settings("create-kind", None, 1800.0);
+    let mut clock = FakeClock::new();
+    let create = args(&["issue", "create", "--repo", "o/r", "--title", "t"]);
+    let code = run_gated(&s, &mut clock, &create, || (0, None)).expect("granted");
+    assert_eq!(code, 0);
+    let slots = slot_rows(&s);
+    assert_eq!(slots[0].0, "issue");
+    assert_eq!(slots[0].2.as_deref(), Some("released: created"));
+    assert_eq!(
+        ledger_rows(&s),
+        vec![("issue".to_string(), "created".to_string())]
+    );
+}
+
+fn meta_value(settings: &Settings, key: &str) -> Option<String> {
+    let conn = open_state(&settings.state_path).expect("state");
+    meta_get(&conn, key).expect("get")
+}
+
+#[test]
+fn five_rate_limited_outcomes_open_the_circuit_and_alert() {
+    let s = settings("breaker", None, 1800.0);
+    let mut clock = FakeClock::new();
+    for i in 1..BREAKER_FAILURES {
+        let opened = record_outcome(&s, "rate_limited", clock.now).expect("record");
+        assert_eq!(opened, None, "failure {i} must not open the circuit");
+        assert_eq!(
+            meta_value(&s, "consecutive_failures").as_deref(),
+            Some(i.to_string().as_str())
+        );
+    }
+    let (failures, open_until) = record_outcome(&s, "rate_limited", clock.now)
+        .expect("record")
+        .expect("the fifth failure opens the circuit");
+    assert_eq!(failures, BREAKER_FAILURES);
+    assert_eq!(open_until, clock.now + BREAKER_OPEN_SECONDS);
+    // The reference's alert record landed beside the state file.
+    let alerts = std::fs::read_to_string(s.alerts_log_path()).expect("alerts log");
+    let lines: Vec<serde_json::Value> = alerts
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("json"))
+        .collect();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["event"], "circuit_open");
+    assert_eq!(lines[0]["failures"], BREAKER_FAILURES);
+    // And the open circuit now refuses a gated create in warn mode.
+    let refusal = run_gated(&s, &mut clock, &comment(), || (0, None)).expect_err("circuit open");
+    assert_eq!(refusal.exit_code(), EXIT_CIRCUIT_OPEN);
+}
+
+#[test]
+fn a_created_outcome_resets_the_failure_count() {
+    let s = settings("breaker-reset", None, 1800.0);
+    let mut clock = FakeClock::new();
+    for _ in 0..3 {
+        record_outcome(&s, "rate_limited", clock.now).expect("record");
+    }
+    assert_eq!(meta_value(&s, "consecutive_failures").as_deref(), Some("3"));
+    record_outcome(&s, "created", clock.now).expect("record");
+    assert_eq!(meta_value(&s, "consecutive_failures").as_deref(), Some("0"));
+    // A plain failure records nothing in the breaker.
+    record_outcome(&s, "failed", clock.now).expect("record");
+    assert_eq!(meta_value(&s, "consecutive_failures").as_deref(), Some("0"));
+    assert!(!s.alerts_log_path().exists());
 }
 
 #[test]

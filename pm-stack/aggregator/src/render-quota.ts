@@ -44,6 +44,7 @@ import {
   cardCommentHtml,
   triageActionsHtml,
   whyUserBadge,
+  actboxHtml,
   needsUserBodyHtml,
   needsUserFormsHtml,
   sessionActionsHtml,
@@ -454,7 +455,7 @@ ${analytics ? analyticsSectionHtml(analytics, display) : ""}
 ${paygCardHtml(usage)}
 <h2>SaaS &amp; services</h2>${groups || '<p class="muted">No services extracted yet.</p>'}${uninstrumentedServicesHtml(usage.uninstrumentedServices ?? [])}
 ${chargesStripHtml(usage)}
-<h2>Sources</h2><div class="card"><div>Research records behind the cards on this page that carry provenance — all in <code>~/workspace/ai-subscriptions/</code>:</div><div>· evidence baseline: <code>evidence-and-interpretation-baseline-2026-10-20.md</code> (dated official pricing wording + interpretation notes)</div><div>· master tracker: the tracker behind <code>quota-view.md</code> Part (b) — each card with a tracker row cites its Summary (b) row and service section</div><div>· candidate evaluations: <code>free-services-to-check.md</code></div><div class="muted">Per-service provenance (tracker row or its absence, baseline, quota-view section) is on each service's detail page.</div></div>
+<h2>Sources</h2><div class="card"><div>Research records behind the cards on this page (read-only source documents):</div><div>· <a href="/quota/research/baseline">evidence baseline</a>: <code>evidence-and-interpretation-baseline-2026-10-20.md</code> (dated official pricing wording + interpretation notes)</div><div>· <a href="/quota/research/tracker">master tracker</a>: <code>master-tracker.md</code>, the tracker behind <code>quota-view.md</code> Part (b) — each card with a tracker row cites its Summary (b) row and service section</div><div>· <a href="/quota/research/free-services">candidate evaluations</a>: <code>free-services-to-check.md</code></div><div class="muted">Per-service provenance (tracker row or its absence, baseline, quota-view section) is on each service's detail page. Unavailable records are reported explicitly; these links do not refresh vendor meters.</div></div>
 ${burnAndChoices}`,
     provenance,
     "/quota",
@@ -589,7 +590,10 @@ export function sessionCard(
     identities?: AuthorIdentity[];
     commentsByObject?: Map<string, DashComment[]>;
     commentOpts?: CommentFormOpts;
+    /** Stale published contracts disable only their tier-item controls. */
+    publishedTierDisabledReason?: string;
   },
+  occurrence: readonly string[] = ["session"],
 ): string {
   const src = SESSION_SOURCE_LABELS[sourceOf(e)];
   const sub =
@@ -609,7 +613,7 @@ export function sessionCard(
   const orch = e.orchestratorNote ? `<div class="orch-note">${esc(e.orchestratorNote)}</div>` : "";
   const kids = children.get(e.sessionId) ?? [];
   const kidsHtml = kids.length
-    ? `<details class="kids"><summary>${kids.length} sub-session${kids.length === 1 ? "" : "s"}</summary>${kids.map((k) => sessionCard(k, children, depth + 1, counts, act)).join("")}</details>`
+    ? `<details class="kids"><summary>${kids.length} sub-session${kids.length === 1 ? "" : "s"}</summary>${kids.map((k) => sessionCard(k, children, depth + 1, counts, act, [...occurrence, sessionObjectRef(e.sessionId), "children"])).join("")}</details>`
     : "";
   const cmt = counts ? commentBadge(sessionObjectRef(e.sessionId), counts) : "";
   // #1156 + #1152: session actions (poke/answer/stop by source support)
@@ -629,6 +633,29 @@ export function sessionCard(
         : "";
     controls = `${sessionBox}${triageBox}`;
   }
+  // A matched published Needs User item carries a separate action object
+  // (orch:/gh:), so render its contract and actions beside the session
+  // controls rather than losing its survey/proposal payload in TieredEntry.
+  const publishedItem = e.tier === "needs-drew" ? e.publishedTierItem : undefined;
+  const publishedObjectRef = publishedItem ? tierItemObjectRef(publishedItem) : undefined;
+  const publishedActions = publishedObjectRef ? act?.actionsByObject?.get(publishedObjectRef) : undefined;
+  const publishedState = cardState(publishedActions, Date.now(), publishedItem);
+  // All sessions remains visible even when its published queue item is
+  // hidden; do not leave that hidden contract's controls actionable there.
+  const publishedContract =
+    publishedItem && !publishedState.suppressed
+      ? `${needsUserBodyHtml(publishedItem, publishedActions)}${
+          act?.identities && publishedObjectRef
+            ? actboxHtml(
+                {
+                  identities: act.identities,
+                  ...(act.publishedTierDisabledReason ? { disabledReason: act.publishedTierDisabledReason } : {}),
+                },
+                needsUserFormsHtml(publishedItem, publishedObjectRef, Date.now(), publishedState),
+              )
+            : ""
+        }`
+      : "";
   // #1445/#1446: inline detail (state + full action history) and the
   // per-card comment box ride the session card too.
   const detail = `<details class="carddetail"><summary>Details &amp; history</summary><dl><dt>Session</dt><dd><code>${esc(e.sessionId)}</code></dd><dt>State</dt><dd>${esc(STATE_LABELS[e.state] ?? e.state)}</dd><dt>Last activity</dt><dd>${esc(fmtDate(e.lastActivityAt))}</dd><dt>Ref</dt><dd><code>${esc(objectRef)}</code></dd></dl>${actionHistoryHtml(own)}</details>`;
@@ -636,7 +663,7 @@ export function sessionCard(
     act?.identities && act.commentOpts
       ? cardCommentHtml(objectRef, undefined, act.commentsByObject?.get(objectRef), act.commentOpts)
       : "";
-  return `<div class="card${cs.acked ? " acked" : ""}" id="${cardDomId(objectRef)}"><div class="attention-card-header"><strong><a href="/sessions?id=${encodeURIComponent(e.sessionId)}#${encodeURIComponent(e.sessionId)}">${esc(e.title ?? e.sessionId)}</a></strong> <span class="badge src">${esc(src)}</span> <span class="badge ${esc(e.state)}">${esc(STATE_LABELS[e.state])}</span>${tierBadge}${cs.acked ? ` <span class="badge acked">Acknowledged</span>` : ""}${sub}${cmt}${badges}</div><span class="muted">${esc(e.sessionId)} · ${esc(e.directory ?? "—")}${e.branch ? ` · ${esc(e.branch)}` : ""} · ${esc(e.model ?? "—")}${e.provider ? ` / ${esc(e.provider)}` : ""} · last activity ${fmtDate(e.lastActivityAt)} · ${esc(e.messageCount ?? "—")} msgs${e.outcome ? ` · outcome: ${esc(e.outcome)}` : ""}</span><br>${esc(evidence)}${reason}${orch}${controls}${detail}${commentBox}${kidsHtml}</div>`;
+  return `<div class="card${cs.acked ? " acked" : ""}" id="${cardDomId(objectRef, occurrence)}"><div class="attention-card-header"><strong><a href="/sessions?id=${encodeURIComponent(e.sessionId)}#${encodeURIComponent(e.sessionId)}">${esc(e.title ?? e.sessionId)}</a></strong> <span class="badge src">${esc(src)}</span> <span class="badge ${esc(e.state)}">${esc(STATE_LABELS[e.state])}</span>${tierBadge}${cs.acked ? ` <span class="badge acked">Acknowledged</span>` : ""}${sub}${cmt}${badges}</div><span class="muted">${esc(e.sessionId)} · ${esc(e.directory ?? "—")}${e.branch ? ` · ${esc(e.branch)}` : ""} · ${esc(e.model ?? "—")}${e.provider ? ` / ${esc(e.provider)}` : ""} · last activity ${fmtDate(e.lastActivityAt)} · ${esc(e.messageCount ?? "—")} msgs${e.outcome ? ` · outcome: ${esc(e.outcome)}` : ""}</span><br>${esc(evidence)}${reason}${orch}${publishedContract}${controls}${detail}${commentBox}${kidsHtml}</div>`;
 }
 
 /** A #899 tier item that is not a live session — a decision, task, or gap. */
@@ -651,6 +678,7 @@ export function tierItemCard(
     comments?: DashComment[];
     commentOpts?: CommentFormOpts;
   },
+  occurrence: readonly string[] = ["tier-item"],
 ): string {
   const blocked = item.blockedBy?.length
     ? `<br><strong>Blocked by:</strong> ${item.blockedBy
@@ -679,7 +707,17 @@ export function tierItemCard(
   // options / survey / delegation / dismiss forms in the actbox.
   const isUserTier = whyLabel === "Why you";
   const objectRef = tierItemObjectRef(item);
-  const cs = cardState(act?.actions);
+  const cs = cardState(act?.actions, Date.now(), item);
+  // #24434: a resurfaced card cites the new material fact that brought
+  // it back (or explains the legacy-baseline resurface) — never a
+  // silent return.
+  const resurfacedHtml = cs.resurfaced
+    ? `<div class="resurfaced"><strong>Resurfaced after your dismissal</strong> — ${
+        cs.resurfaced.legacy
+          ? "that dismissal predates material-fact snapshots, so this item resurfaces once rather than staying hidden on possibly-new facts; dismissing it again records the current facts as the new baseline."
+          : `new material fact since dismissal: ${cs.resurfaced.changed.map((c) => esc(c)).join("; ")}`
+      }</div>`
+    : "";
   const extBody = isUserTier ? needsUserBodyHtml(item, act?.actions) : "";
   const extForms = isUserTier ? needsUserFormsHtml(item, objectRef, Date.now(), cs) : "";
   // #1152: the triage control set. Section-derived items disable with
@@ -716,5 +754,5 @@ export function tierItemCard(
   const detail = `<details class="carddetail"><summary>Details &amp; history</summary><dl><dt>Source</dt><dd>${esc(item.source)} · ${esc(item.kind)}${item.state ? ` · state ${esc(item.state)}` : ""}</dd><dt>Since</dt><dd>${esc(fmtDate(item.since))}</dd><dt>Last seen</dt><dd>${esc(fmtDate(item.lastSeenAt))}</dd>${item.horizon ? `<dt>Horizon</dt><dd>${esc(item.horizon)}</dd>` : ""}<dt>Ref</dt><dd><code>${esc(objectRef)}</code>${item.ref ? ` · ${refLink}` : ""}</dd>${item.blockedBy?.length ? `<dt>Blocked by</dt><dd>${item.blockedBy.map((d) => esc(`${d.task} (${d.status}${d.workerLabel ? `, ${d.workerLabel}` : ""})`)).join("; ")}</dd>` : ""}${questionPayload}</dl>${actionHistoryHtml(act?.actions)}</details>`;
   const commentBox =
     act?.identities && act.commentOpts ? cardCommentHtml(objectRef, item.ref, act.comments, act.commentOpts) : "";
-  return `<div class="card${cs.acked ? " acked" : ""}" id="${cardDomId(objectRef)}"><div class="attention-card-header"><span class="badge src">${esc(item.source)}</span> <span class="badge">${esc(item.kind)}</span>${isUserTier ? whyUserBadge(item) : ""}${cs.acked ? ` <span class="badge acked">Acknowledged</span>` : ""} <strong>${titleHtml}</strong>${cmt}${badges}</div><br><strong>${esc(whyLabel)}:</strong> ${esc(item.reason)}${question}${blocked}${action}${extBody}${ref}${controls}${detail}${commentBox}</div>`;
+  return `<div class="card${cs.acked ? " acked" : ""}" id="${cardDomId(objectRef, occurrence)}"><div class="attention-card-header"><span class="badge src">${esc(item.source)}</span> <span class="badge">${esc(item.kind)}</span>${isUserTier ? whyUserBadge(item) : ""}${cs.acked ? ` <span class="badge acked">Acknowledged</span>` : ""} <strong>${titleHtml}</strong>${cmt}${badges}</div><br><strong>${esc(whyLabel)}:</strong> ${esc(item.reason)}${resurfacedHtml}${question}${blocked}${action}${extBody}${ref}${controls}${detail}${commentBox}</div>`;
 }

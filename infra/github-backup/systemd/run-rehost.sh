@@ -42,11 +42,11 @@ for item in json.load(sys.stdin):
     if item.get("key") == key:
         print(item.get("value", "")); break' "$1"
 }
-access_key="$(secret cloudflare.r2-backups-access-key-id)"
-secret_key="$(secret cloudflare.r2-backups-secret-access-key)"
+access_key="$(secret cloudflare.r2-rehost-access-key-id)"
+secret_key="$(secret cloudflare.r2-rehost-secret-access-key)"
 endpoint="$(secret cloudflare.r2-endpoint)"
 [[ -n $access_key && -n $secret_key && -n $endpoint ]] || {
-  echo "github-backup-rehost: R2 credentials incomplete in Bitwarden" >&2
+  echo "github-backup-rehost: rehost R2 credentials incomplete in Bitwarden" >&2
   exit 1
 }
 case "$endpoint" in http://* | https://*) ;; *) endpoint="https://$endpoint" ;; esac

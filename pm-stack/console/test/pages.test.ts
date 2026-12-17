@@ -446,6 +446,28 @@ test("a report says when its numbers are not whole, and sets nothing against day
   expect(reports.route).toBe("more/reports");
 });
 
+test("Reports delegates its copy button to the shared app-frame builder", async () => {
+  // Oracle: the page-module render contract; the injected builder records
+  // exactly what Reports asks the shared copy action to copy and display.
+  const trendsDoc = doc(7, 14);
+  const calls: [string, string, string][] = [];
+  const page = domPage();
+  const sharedButton = page.createElement("button") as El;
+  sharedButton.append("Copy");
+  const out = (await reports.view(undefined, {
+    api: async () => trendsDoc,
+    freshly: (path: string) => path,
+    counts: () => null,
+    copyButton: (text: string, label: string, cls: string) => {
+      calls.push([text, label, cls]);
+      return sharedButton;
+    },
+  })) as unknown as El[];
+
+  expect(calls).toEqual([[reportOf(trendsDoc).text, "Copy", "ghost small"]]);
+  expect(out.flatMap((el) => el.all(() => true))).toContain(sharedButton);
+});
+
 test("components page (#14433): the census names every shared element, and the page draws each drawable one once with its shared class", async () => {
   // Oracle: the issue's own list (card, chip, row, tile, link, option,
   // seg, sheet, stat, toast, the chart kit) against ELEMENTS, and the

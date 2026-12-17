@@ -56,6 +56,12 @@ import { createDispatchWorktree, worktreeNotice } from "./worktree.ts";
 import { WorktreeRegistry, cleanupDispatchWorktree, sweepDispatchWorktrees } from "./worktree_cleanup.ts";
 import { enforcePlacementGuard } from "./placement-guard.ts";
 import { DEFAULT_PM_DISPATCH_HOSTED_URL, runLaptopDriverProbe } from "./hosted_driver_cycle.ts";
+import {
+  defaultSessionIdempotencyDirectory,
+  IdempotencyError,
+  requestDigest,
+  SessionIdempotencyStore,
+} from "./session_idempotency.ts";
 
 const cfg: Config = loadConfig();
 // #9028: the queue client talks to the fleet queue broker. Its token
@@ -75,6 +81,7 @@ const queue = brokerToken ? new QueueClient(cfg.queueBrokerUrl, brokerToken) : n
 const github = new GitHubClient(cfg.githubAppId, cfg.githubAppPrivateKeyPem);
 const opencode = new OpenCodeClient(cfg.opencodeUrl, cfg.opencodeAuthFile);
 const worktreeRegistry = new WorktreeRegistry(cfg.worktreeRegistryFile);
+const sessionIdempotency = new SessionIdempotencyStore(defaultSessionIdempotencyDirectory());
 
 /** Best-effort periodic cleanup. A failed upstream read or unsafe tree is
  * retained by the cleanup module; cleanup outcomes never affect dispatch. */
@@ -139,6 +146,7 @@ export class LaunchLog {
   private legStartedAt = this.startedAt;
   private readonly legs: string[] = [];
   private failure: string | null = null;
+  private upstreamStatus: number | null = null;
 
   leg(name: string): void {
     const now = performance.now();
@@ -152,6 +160,7 @@ export class LaunchLog {
   fail(e: unknown): void {
     const msg = e instanceof Error ? e.message : String(e);
     this.failure = msg.replace(/\s+/g, " ").trim().slice(0, 200);
+    this.upstreamStatus = e instanceof QueueError ? (e.upstreamStatus ?? null) : null;
   }
 
   done(method: string, path: string, status: number, taskId?: number | null, sessionId?: string | null): void {
@@ -160,6 +169,7 @@ export class LaunchLog {
     console.info(
       `[dispatch-request] ${method} ${path} status=${status} total=${total}ms` +
         (this.legs.length ? ` legs: ${this.legs.join(" ")}` : "") +
+        (this.upstreamStatus !== null ? ` upstream_status=${this.upstreamStatus}` : "") +
         (ids.length ? ` ${ids.join(" ")}` : "") +
         (this.failure ? ` error="${this.failure}"` : ""),
     );
@@ -437,16 +447,14 @@ async function launchSession(
   return session.id;
 }
 
-async function handleSessions(req: Request, caller: CallerIdentity): Promise<Response> {
+async function dispatchSessionBody(
+  caller: CallerIdentity,
+  body: SessionRequest,
+  directory: string,
+  title: string,
+): Promise<Response> {
   const log = new LaunchLog();
-  const body = parseSessionRequest(await readJsonBody(req));
-  assertCallerRepo(caller, body.repo, cfg.repoAllowlist);
   const warnings: string[] = [];
-  // Directory scoping (issue #2903) runs before ANY side effect: the
-  // tracking issue, queue task and session below are all created after
-  // this line, so a rejected directory leaves nothing behind.
-  const directory = resolveSessionDirectory(caller.type, body.repo, body.directory, REPO_DIRS);
-  const title = body.title ?? titleFromPrompt(body.prompt);
 
   // 1. Tracking issue (default on).
   let issue: IssueRef | null = null;
@@ -574,6 +582,28 @@ async function handleSessions(req: Request, caller: CallerIdentity): Promise<Res
     status: "claimed",
     ...(warnings.length ? { warnings } : {}),
   });
+}
+
+async function handleSessions(req: Request, caller: CallerIdentity): Promise<Response> {
+  const body = parseSessionRequest(await readJsonBody(req));
+  assertCallerRepo(caller, body.repo, cfg.repoAllowlist);
+  // Directory scoping (issue #2903) runs before ANY side effect: the
+  // tracking issue, queue task and session below are all created after
+  // this line, so a rejected directory leaves nothing behind.
+  const directory = resolveSessionDirectory(caller.type, body.repo, body.directory, REPO_DIRS);
+  const title = body.title ?? titleFromPrompt(body.prompt);
+  const key = req.headers.get("idempotency-key");
+  if (key === null) return dispatchSessionBody(caller, body, directory, title);
+  try {
+    const receipt = await sessionIdempotency.run(key, body.repo, requestDigest(body.repo, body), async () => {
+      const response = await dispatchSessionBody(caller, body, directory, title);
+      return { status: response.status, body: (await response.json()) as unknown };
+    });
+    return json(receipt.status, receipt.body);
+  } catch (error) {
+    if (error instanceof IdempotencyError) return json(error.status, { error: error.message });
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -782,6 +812,7 @@ async function handleTasks(req: Request, caller: CallerIdentity): Promise<Respon
     });
   } catch (e) {
     log.leg("enqueue");
+    log.fail(e);
     // #4917: compensate an issue THIS request created (never an attach
     // target) on either enqueue failure shape.
     const createdIssueNumber = body.issueNumber === undefined ? (issue?.number ?? null) : null;

@@ -29,6 +29,13 @@ class_name = "TenantOpsDO"
 name = "PUBLIC_PLANE"
 class_name = "PublicPlaneDO"
 
+# #15538: the authenticated front door dispatches D1 tenants into
+# per-tenant User Worker scripts. Each script is uploaded with only its
+# own TENANT_DB D1 binding; its name is derived from tenant_db.database_id.
+[[dispatch_namespaces]]
+binding = "TENANT_WORKERS"
+namespace = "id-tenant-workers"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UserDO"]
@@ -75,3 +82,18 @@ bucket_name = "id-hosted-blobs-eu"
 [[r2_buckets]]
 binding = "BLOBS_FEDRAMP"
 bucket_name = "id-hosted-blobs-fedramp"
+
+# #9935: world-owned blobs use separate jurisdiction buckets and must not
+# share the per-user BLOBS_* objects. These names are local scaffolding only;
+# no production R2 resources are provisioned or authorized here.
+[[r2_buckets]]
+binding = "WORLD_BLOBS_US"
+bucket_name = "id-world-blobs-us"
+
+[[r2_buckets]]
+binding = "WORLD_BLOBS_EU"
+bucket_name = "id-world-blobs-eu"
+
+[[r2_buckets]]
+binding = "WORLD_BLOBS_FEDRAMP"
+bucket_name = "id-world-blobs-fedramp"

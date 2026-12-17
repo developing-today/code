@@ -1,0 +1,187 @@
+import {
+  identityNeedsRefresh,
+  meResponseCarriesName,
+  parseIdentityMeResponse,
+  parseIdentityNameResponse,
+  parseIdentityRegisterResponse,
+} from "./identity-refresh";
+
+const IDENTITY_TOKEN_KEY = "id_identity_token";
+const IDENTITY_NAME_KEY = "id_identity_name";
+const IDENTITY_CLIENT_ID_KEY = "id_identity_client_id";
+const IDENTITY_REFRESHED_AT_KEY = "id_identity_refreshed_at";
+
+/** How often to re-validate identity with the server (milliseconds). */
+const IDENTITY_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+/** Stored identity state from localStorage. */
+export interface IdentityState {
+  token: string;
+  clientId: string;
+  name: string | null;
+}
+
+// A restricted WebView can throw on the localStorage getter itself.
+// Keep a complete identity for the page lifetime if persistence fails.
+let temporary: IdentityState | null = null;
+let temporarySince = 0;
+
+export function isTemporaryIdentity(): boolean {
+  return temporary !== null;
+}
+
+export function getStoredIdentity(): IdentityState | null {
+  if (temporary) return { ...temporary };
+  try {
+    const token = localStorage.getItem(IDENTITY_TOKEN_KEY);
+    const clientId = localStorage.getItem(IDENTITY_CLIENT_ID_KEY);
+    if (!token || !clientId) return null;
+    return { token, clientId, name: localStorage.getItem(IDENTITY_NAME_KEY) };
+  } catch {
+    return null;
+  }
+}
+
+function writeName(name: string | null): void {
+  if (name) localStorage.setItem(IDENTITY_NAME_KEY, name);
+  else localStorage.removeItem(IDENTITY_NAME_KEY);
+}
+
+export function saveIdentity(token: string, clientId: string, name: string | null): void {
+  const now = Date.now();
+  try {
+    // Avoid pairing a new token with a previous client ID on a partial write.
+    if (localStorage.getItem(IDENTITY_CLIENT_ID_KEY) !== clientId) {
+      localStorage.removeItem(IDENTITY_TOKEN_KEY);
+      localStorage.setItem(IDENTITY_CLIENT_ID_KEY, clientId);
+    }
+    localStorage.setItem(IDENTITY_TOKEN_KEY, token);
+    writeName(name);
+    localStorage.setItem(IDENTITY_REFRESHED_AT_KEY, now.toString());
+    temporary = null;
+  } catch {
+    temporary = { token, clientId, name };
+    temporarySince = now;
+  }
+}
+
+function updateStoredName(name: string | null): void {
+  if (temporary) {
+    temporary.name = name;
+    return;
+  }
+  try {
+    writeName(name);
+  } catch {
+    // The server already confirmed this change. The active session can
+    // use the new name even when the local cache cannot be updated.
+  }
+}
+
+export function needsRefresh(): boolean {
+  try {
+    const stamp = temporary ? String(temporarySince) : localStorage.getItem(IDENTITY_REFRESHED_AT_KEY);
+    return identityNeedsRefresh(stamp, Date.now(), IDENTITY_REFRESH_INTERVAL_MS);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Ensure we have a valid identity. Checks localStorage first,
+ * validates with server, registers if needed.
+ * Returns the identity state or null on failure.
+ */
+export async function ensureIdentity(): Promise<IdentityState | null> {
+  // Check localStorage for existing identity
+  const stored = getStoredIdentity();
+  if (stored) {
+    // Validate token with server
+    try {
+      const resp = await fetch(`/api/identity/me?token=${encodeURIComponent(stored.token)}`);
+      if (resp.ok) {
+        const rawBody: unknown = await resp.json();
+        const data = parseIdentityMeResponse(rawBody);
+        // A wrong-shape me body carrying no name field at all must not
+        // wipe the stored display name (#7838): the parser maps an
+        // absent name to null, so presence is checked on the raw body.
+        const nameCarried = meResponseCarriesName(rawBody);
+        // Server returns a refreshed token on each validation, resetting the
+        // 30-day expiry clock. Save it so the client stays authenticated as
+        // long as they visit within every 30 days.
+        if (data.token) {
+          stored.token = data.token;
+          saveIdentity(stored.token, stored.clientId, nameCarried ? data.name : stored.name);
+        }
+        // Update name from server (may have changed via another tab/session)
+        const serverName = data.name;
+        if (nameCarried && serverName !== stored.name) {
+          updateStoredName(serverName);
+          stored.name = serverName;
+        }
+        console.log("[id] Identity validated:", stored.clientId, stored.name);
+        return stored;
+      }
+      // The server reports an invalid/expired token with 401. Outages,
+      // rate limits and proxy errors must never rotate our client ID.
+      if (resp.status !== 401) return stored;
+      // Token invalid — fall through to register
+      console.log("[id] Stored token invalid, re-registering");
+    } catch (err) {
+      console.warn("[id] Identity check failed:", err);
+      // Network error — use stored identity optimistically
+      return stored;
+    }
+  }
+
+  // Register new identity
+  try {
+    const resp = await fetch("/api/identity/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: null }),
+    });
+    if (!resp.ok) {
+      console.error("[id] Identity registration failed:", resp.status);
+      return null;
+    }
+    const data = parseIdentityRegisterResponse(await resp.json());
+    const identity: IdentityState = {
+      token: data.token,
+      clientId: data.clientId,
+      name: data.name,
+    };
+    saveIdentity(identity.token, identity.clientId, identity.name);
+    console.log("[id] New identity registered:", identity.clientId);
+    return identity;
+  } catch (err) {
+    console.error("[id] Identity registration error:", err);
+    return null;
+  }
+}
+
+/**
+ * Update the display name on the server and in localStorage.
+ * A confirmed clear has name: null. A failed request returns null.
+ */
+export async function updateDisplayName(token: string, name: string | null): Promise<{ name: string | null } | null> {
+  try {
+    const resp = await fetch("/api/identity/name", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, name: name || null }),
+    });
+    if (!resp.ok) {
+      console.error("[id] Name update failed:", resp.status);
+      return null;
+    }
+    const data = parseIdentityNameResponse(await resp.json());
+    const updatedName = data.name;
+    updateStoredName(updatedName);
+    console.log("[id] Display name updated:", updatedName);
+    return data;
+  } catch (err) {
+    console.error("[id] Name update error:", err);
+    return null;
+  }
+}

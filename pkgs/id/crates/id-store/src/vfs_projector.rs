@@ -457,6 +457,46 @@ impl ScopeState {
         self.previous.as_ref()
     }
 
+    /// The presentation table the rows project from.
+    #[must_use]
+    pub const fn presentations(&self) -> &PresentationTable {
+        &self.presentations
+    }
+
+    /// Every folded record's id, by fold position: the persisted
+    /// form a store writes so a reloaded projector still recognizes
+    /// a replayed record as already folded.
+    #[must_use]
+    pub const fn folded(&self) -> &BTreeMap<EpochKey, String> {
+        &self.folded
+    }
+
+    /// Reassembles a state from its persisted parts, as a store's
+    /// load returns it: the index rebuilt from the §3.1 tables, the
+    /// presentations, the folded record ids, the unsealed records,
+    /// the outbox and the last sealed manifest. The layout is
+    /// derived from the index's scope.
+    #[must_use]
+    pub fn from_parts(
+        index: LocationIndex,
+        presentations: PresentationTable,
+        folded: BTreeMap<EpochKey, String>,
+        unsealed: Vec<ManifestRecord>,
+        outbox: Vec<ReferenceSignal>,
+        previous: Option<PreviousManifest>,
+    ) -> Self {
+        let layout = Layout::new(index.namespace_id(), index.tenant_scope());
+        Self {
+            layout,
+            index,
+            presentations,
+            folded,
+            unsealed,
+            outbox,
+            previous,
+        }
+    }
+
     /// Drops the delivered signals from the outbox.
     pub fn acknowledge(&mut self, delivered: &[ReferenceSignal]) {
         self.outbox.retain(|signal| {

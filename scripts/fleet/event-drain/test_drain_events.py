@@ -47,6 +47,9 @@ Quota-file oracles (#17131 — live-mode quota sourcing):
 - test_quota_file_malformed_is_a_usage_error — an unreadable or
   malformed quota file exits 2 with a named error, never a silent
   fall back to the unavailable lines.
+- test_report_names_configured_store_endpoint — issue #22556: the next
+  read-only event-drain report exposes the configured route identity
+  (scheme/host/path) without credential, query, or fragment material.
 """
 
 from __future__ import annotations
@@ -107,10 +110,15 @@ class TestTursoTransport(unittest.TestCase):
             ]
         }
         curl_result = subprocess.CompletedProcess(
-            args=["curl"], returncode=0, stdout=json.dumps(response).encode(), stderr=b""
+            args=["curl"],
+            returncode=0,
+            stdout=json.dumps(response).encode(),
+            stderr=b"",
         )
         urllib_response = MagicMock()
-        urllib_response.__enter__.return_value.read.return_value = json.dumps(response).encode()
+        urllib_response.__enter__.return_value.read.return_value = json.dumps(
+            response
+        ).encode()
         request = [
             {
                 "sql": "SELECT * FROM events WHERE repo = ? AND id > ?",
@@ -120,12 +128,13 @@ class TestTursoTransport(unittest.TestCase):
                 ],
             }
         ]
-        with patch("urllib.request.urlopen", return_value=urllib_response) as urlopen, patch(
-            "subprocess.run", return_value=curl_result
-        ) as run:
-            results = TursoStore("https://d1-gateway.example/db/fleet-queue", token)._pipeline(
-                request
-            )
+        with (
+            patch("urllib.request.urlopen", return_value=urllib_response) as urlopen,
+            patch("subprocess.run", return_value=curl_result) as run,
+        ):
+            results = TursoStore(
+                "https://d1-gateway.example/db/fleet-queue", token
+            )._pipeline(request)
 
         self.assertEqual(results, response["results"])
         urlopen.assert_not_called()
@@ -140,7 +149,9 @@ class TestTursoTransport(unittest.TestCase):
             if " = " in line:
                 key, value = line.split(" = ", 1)
                 fields[key] = json.loads(value)
-        self.assertEqual(fields["url"], "https://d1-gateway.example/db/fleet-queue/v2/pipeline")
+        self.assertEqual(
+            fields["url"], "https://d1-gateway.example/db/fleet-queue/v2/pipeline"
+        )
         self.assertEqual(fields["request"], "POST")
         body = json.loads(fields["data"])
         self.assertEqual(
@@ -155,7 +166,9 @@ class TestTursoTransport(unittest.TestCase):
             with self.assertRaises(StoreError):
                 TursoStore('https://gateway.example/"--data=@/tmp/pwn', "token")
             with self.assertRaises(StoreError):
-                TursoStore("https://gateway.example/db/fleet-queue", "token\nheader = bad")
+                TursoStore(
+                    "https://gateway.example/db/fleet-queue", "token\nheader = bad"
+                )
         run.assert_not_called()
 
     def test_curl_failure_and_invalid_utf8_are_sanitized(self):
@@ -171,7 +184,9 @@ class TestTursoTransport(unittest.TestCase):
                 )
         self.assertNotIn("credential-echo", str(error.exception))
 
-        invalid = subprocess.CompletedProcess(args=["curl"], returncode=0, stdout=b"\xff", stderr=b"")
+        invalid = subprocess.CompletedProcess(
+            args=["curl"], returncode=0, stdout=b"\xff", stderr=b""
+        )
         with patch("subprocess.run", return_value=invalid):
             with self.assertRaises(StoreError):
                 TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
@@ -202,11 +217,16 @@ class TestTursoTransport(unittest.TestCase):
             },
         ):
             completed = subprocess.CompletedProcess(
-                args=["curl"], returncode=0, stdout=json.dumps(response).encode(), stderr=b""
+                args=["curl"],
+                returncode=0,
+                stdout=json.dumps(response).encode(),
+                stderr=b"",
             )
             with patch("subprocess.run", return_value=completed):
                 with self.assertRaises(StoreError):
-                    TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
+                    TursoStore(
+                        "https://gateway.example/db/fleet-queue", "token"
+                    )._pipeline(
                         [{"sql": "UPDATE agent_watermarks SET value = '1'", "args": []}]
                     )
 
@@ -216,13 +236,16 @@ class TestTursoTransport(unittest.TestCase):
         for error in ("credential-echo", {"message": "credential-echo"}):
             response = {"results": [{"type": "error", "error": error}]}
             completed = subprocess.CompletedProcess(
-                args=["curl"], returncode=0, stdout=json.dumps(response).encode(), stderr=b""
+                args=["curl"],
+                returncode=0,
+                stdout=json.dumps(response).encode(),
+                stderr=b"",
             )
             with patch("subprocess.run", return_value=completed):
                 with self.assertRaises(StoreError) as caught:
-                    TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
-                        [{"sql": "SELECT 1"}]
-                    )
+                    TursoStore(
+                        "https://gateway.example/db/fleet-queue", "token"
+                    )._pipeline([{"sql": "SELECT 1"}])
             self.assertNotIn("credential-echo", str(caught.exception))
 
 
@@ -508,6 +531,45 @@ class TestOtherKindsDrain(unittest.TestCase):
         )
         self.assertIn("no C4 prediction available yet", format_report(report2))
 
+    def test_report_names_configured_store_endpoint_without_credentials(self):
+        # Oracle: the report exposes the validated D1 gateway route needed for
+        # #22556's next live invocation check, but never the separate token.
+        token = "fixture-only-event-drain-token"
+        store = TursoStore(
+            "https://d1-gateway.example/db/fleet-queue",
+            token,
+        )
+        report = run_drain(store, RecordingEnqueuer(), NOW, run=False, kinds=[])
+        text = format_report(report)
+        self.assertIn(
+            "store endpoint: https://d1-gateway.example/db/fleet-queue",
+            text,
+        )
+        self.assertNotIn(token, text)
+
+        # Oracle: nonstandard paths are not echoed even if a URL carries a
+        # path segment that looks like a credential.
+        private_path_store = TursoStore(
+            "https://queue.example/customer-secret/opaque-value", token
+        )
+        private_path_report = run_drain(
+            private_path_store, RecordingEnqueuer(), NOW, run=False, kinds=[]
+        )
+        private_path_text = format_report(private_path_report)
+        self.assertIn(
+            "store endpoint: https://queue.example/<redacted-path>", private_path_text
+        )
+        self.assertNotIn("customer-secret", private_path_text)
+        self.assertNotIn("opaque-value", private_path_text)
+
+        # Oracle: query parameters are rejected by the existing URL boundary,
+        # so report serialization cannot reveal URL-carried credentials.
+        with self.assertRaisesRegex(StoreError, "invalid turso URL"):
+            TursoStore(
+                "https://d1-gateway.example/db/fleet-queue?token=fixture-secret",
+                token,
+            )
+
 
 class TestQuotaFile(unittest.TestCase):
     """#17131: live-mode quota lines source from a quota record
@@ -588,6 +650,64 @@ class TestQuotaFile(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 2)
+
+
+class TestMalformedInputsFailClosed(unittest.TestCase):
+    """#23869: malformed fixtures crashed with tracebacks; garbage or
+    future --now stamps, duplicate kinds/options, and newline quota
+    values were accepted into the report."""
+
+    def _write(self, obj) -> str:
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        tmp.write(obj if isinstance(obj, str) else json.dumps(obj))
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink, missing_ok=True)
+        return tmp.name
+
+    def _main(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_malformed_fixtures_are_usage_errors(self):
+        for fixture in (
+            [1, 2],
+            {"events": "x", "watermarks": {}},
+            {"events": [{"kind": "issue_new"}], "watermarks": {}},
+            {"events": [{"id": "abc", "kind": "issue_new"}], "watermarks": {}},
+            {"events": [{"id": -5, "kind": "issue_new"}], "watermarks": {}},
+            {"events": [], "watermarks": {"drain:issue_new": 3}},
+        ):
+            rc, out, err = self._main(["--fixture", self._write(fixture), "--now", NOW])
+            self.assertEqual(rc, 2, fixture)
+            self.assertEqual(out, "", fixture)
+            self.assertIn("fixture malformed", err)
+
+    def test_garbage_and_future_now_are_usage_errors(self):
+        fixture = self._write({"events": [], "watermarks": {}})
+        for now in ("garbage", "2999-01-01T00:00:00Z", "2026-11-30T00:00:00"):
+            rc, out, _ = self._main(["--fixture", fixture, "--now", now])
+            self.assertEqual(rc, 2, now)
+            self.assertEqual(out, "", now)
+
+    def test_duplicate_kind_and_all_kinds_conflict(self):
+        fixture = self._write({"events": [], "watermarks": {}})
+        for argv in (
+            ["--fixture", fixture, "--kind", "issue_new", "--kind", "issue_new"],
+            ["--fixture", fixture, "--all-kinds", "--kind", "issue_new"],
+            ["--fixture", ""],
+        ):
+            rc, out, _ = self._main(argv + ["--now", NOW])
+            self.assertEqual(rc, 2, argv)
+            self.assertEqual(out, "", argv)
+
+    def test_newline_quota_value_is_refused_and_zero_prints(self):
+        with self.assertRaises(QuotaError):
+            load_quota_record(self._write({"current": "x\ntotals: forged"}))
+        lines = quota_lines({"current": 0, "projected": 0})
+        self.assertIn("quota current: 0", lines)
+        self.assertIn("quota projected: 0", lines)
 
 
 if __name__ == "__main__":

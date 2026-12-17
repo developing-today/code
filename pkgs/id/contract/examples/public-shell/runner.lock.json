@@ -1,0 +1,10 @@
+{
+  "runner": "id-world-contract-checker",
+  "version": "0.1.0",
+  "contract": {
+    "version": 1,
+    "revision": 28,
+    "digest": "blake3:f9f177eb5532e21b897114af3d42c0faa68453acbcaa16bc7d590abc2c565acf"
+  },
+  "runtime_dependencies": []
+}

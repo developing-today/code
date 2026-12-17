@@ -9,176 +9,263 @@
     clippy::similar_names
 )]
 
-use std::sync::Arc;
+mod default_home_support;
 
-use axum::Router;
-use axum::body::{Body, to_bytes};
-use axum::http::{HeaderMap, Request, StatusCode, header};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64_STD;
-use ed25519_dalek::{Signer as _, SigningKey};
-use id_web::default_home::DefaultHomeState;
-use id_web::{AppState, WebSecurity, create_router};
-use iroh_blobs::store::mem::MemStore;
-use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
-use tower::ServiceExt as _;
+use std::fmt::Write as _;
+use std::io::Write as _;
 
-const ED25519_SPKI_PREFIX: [u8; 12] = [
-    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
-];
+use default_home_support::*;
+use flate2::write::{DeflateEncoder, ZlibEncoder};
+use flate2::{Compression, Crc};
 
-// Minimal valid 1x1 PNG (67 bytes, valid IHDR + IDAT + IEND)
-const SAMPLE_1X1_PNG: &[u8] = &[
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
-    0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
-    0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
-    0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
-    0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
-];
-
-fn spki_pem(sk: &SigningKey) -> String {
-    let mut der = Vec::with_capacity(44);
-    der.extend_from_slice(&ED25519_SPKI_PREFIX);
-    der.extend_from_slice(sk.verifying_key().as_bytes());
-    let b64 = BASE64_STD.encode(&der);
-    format!("-----BEGIN PUBLIC KEY-----\n{b64}\n-----END PUBLIC KEY-----\n")
+fn ieee_crc32(data: &[u8]) -> u32 {
+    let mut crc = Crc::new();
+    crc.update(data);
+    crc.sum()
 }
 
-fn canonical_json(v: &Value) -> String {
-    match v {
-        Value::Null => "null".to_owned(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => n.to_string(),
-        Value::String(s) => serde_json::to_string(s).unwrap(),
-        Value::Array(arr) => {
-            let parts: Vec<String> = arr.iter().map(canonical_json).collect();
-            format!("[{}]", parts.join(","))
+fn png_chunk(tag: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + data.len());
+    out.extend_from_slice(&(u32::try_from(data.len()).unwrap()).to_be_bytes());
+    out.extend_from_slice(&tag);
+    out.extend_from_slice(data);
+    let mut crc_in = Vec::with_capacity(4 + data.len());
+    crc_in.extend_from_slice(&tag);
+    crc_in.extend_from_slice(data);
+    out.extend_from_slice(&ieee_crc32(&crc_in).to_be_bytes());
+    out
+}
+
+fn build_tiff_exif(little_endian: bool, orientation: u16, color_space: u16) -> Vec<u8> {
+    let push_u16 = |buf: &mut Vec<u8>, v: u16| {
+        if little_endian {
+            buf.extend_from_slice(&v.to_le_bytes());
+        } else {
+            buf.extend_from_slice(&v.to_be_bytes());
         }
-        Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            let parts: Vec<String> = keys
-                .into_iter()
-                .map(|k| format!("{}:{}", serde_json::to_string(k).unwrap(), canonical_json(&map[k])))
-                .collect();
-            format!("{{{}}}", parts.join(","))
+    };
+    let push_u32 = |buf: &mut Vec<u8>, v: u32| {
+        if little_endian {
+            buf.extend_from_slice(&v.to_le_bytes());
+        } else {
+            buf.extend_from_slice(&v.to_be_bytes());
+        }
+    };
+    let mut tiff = Vec::new();
+    tiff.extend_from_slice(if little_endian { b"II" } else { b"MM" });
+    push_u16(&mut tiff, 0x002A);
+    push_u32(&mut tiff, 8);
+    // IFD0 at offset 8: 2 entries (Orientation 0x0112 + ExifIFDPointer 0x8769)
+    // IFD0 size = 2 + 2*12 + 4 = 30 => SubIFD starts at 38
+    push_u16(&mut tiff, 2);
+    push_u16(&mut tiff, 0x0112);
+    push_u16(&mut tiff, 3);
+    push_u32(&mut tiff, 1);
+    push_u16(&mut tiff, orientation);
+    push_u16(&mut tiff, 0);
+    push_u16(&mut tiff, 0x8769);
+    push_u16(&mut tiff, 4);
+    push_u32(&mut tiff, 1);
+    push_u32(&mut tiff, 38);
+    push_u32(&mut tiff, 0);
+    // Exif SubIFD at offset 38: 1 entry (ColorSpace 0xA001)
+    push_u16(&mut tiff, 1);
+    push_u16(&mut tiff, 0xA001);
+    push_u16(&mut tiff, 3);
+    push_u32(&mut tiff, 1);
+    push_u16(&mut tiff, color_space);
+    push_u16(&mut tiff, 0);
+    push_u32(&mut tiff, 0);
+    tiff
+}
+
+fn build_test_png(
+    width: u32,
+    height: u32,
+    srgb: bool,
+    exif: Option<&[u8]>,
+    pixel_fn: impl Fn(u32, u32) -> [u8; 3],
+) -> Vec<u8> {
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    out.extend_from_slice(&png_chunk(*b"IHDR", &ihdr));
+    if srgb {
+        out.extend_from_slice(&png_chunk(*b"sRGB", &[0]));
+    }
+    if let Some(exif_bytes) = exif {
+        out.extend_from_slice(&png_chunk(*b"eXIf", exif_bytes));
+    }
+    let mut raw_rows = Vec::with_capacity((height as usize) * (1 + (width as usize) * 3));
+    for y in 0..height {
+        raw_rows.push(0);
+        for x in 0..width {
+            raw_rows.extend_from_slice(&pixel_fn(x, y));
         }
     }
+    let mut zenc = ZlibEncoder::new(Vec::new(), Compression::default());
+    zenc.write_all(&raw_rows).unwrap();
+    let idat = zenc.finish().unwrap();
+    out.extend_from_slice(&png_chunk(*b"IDAT", &idat));
+    out.extend_from_slice(&png_chunk(*b"IEND", &[]));
+    out
 }
 
-fn sign_canonical_b64(sk: &SigningKey, v: &Value) -> String {
-    let sig = sk.sign(canonical_json(v).as_bytes());
-    BASE64_STD.encode(sig.to_bytes())
-}
+fn build_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut cd = Vec::new();
+    for &(name, data, deflate) in entries {
+        let local_offset = u32::try_from(out.len()).unwrap();
+        let crc = ieee_crc32(data);
+        let (method, comp): (u16, Vec<u8>) = if deflate {
+            let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+            enc.write_all(data).unwrap();
+            (8, enc.finish().unwrap())
+        } else {
+            (0, data.to_vec())
+        };
+        let name_b = name.as_bytes();
+        let comp_len = u32::try_from(comp.len()).unwrap();
+        let uncomp_len = u32::try_from(data.len()).unwrap();
+        let name_len = u16::try_from(name_b.len()).unwrap();
 
-fn sha256_hex(data: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(data);
-    let dig = h.finalize();
-    let mut s = String::with_capacity(64);
-    for b in dig {
-        use std::fmt::Write as _;
-        let _ = write!(s, "{b:02x}");
+        // Local file header
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&method.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&comp_len.to_le_bytes());
+        out.extend_from_slice(&uncomp_len.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name_b);
+        out.extend_from_slice(&comp);
+
+        // Central Directory header
+        cd.extend_from_slice(b"PK\x01\x02");
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&method.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&crc.to_le_bytes());
+        cd.extend_from_slice(&comp_len.to_le_bytes());
+        cd.extend_from_slice(&uncomp_len.to_le_bytes());
+        cd.extend_from_slice(&name_len.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&local_offset.to_le_bytes());
+        cd.extend_from_slice(name_b);
     }
-    s
+    let cd_offset = u32::try_from(out.len()).unwrap();
+    let cd_size = u32::try_from(cd.len()).unwrap();
+    let count = u16::try_from(entries.len()).unwrap();
+    out.extend_from_slice(&cd);
+    out.extend_from_slice(b"PK\x05\x06");
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
 }
 
-async fn make_router() -> (Router, tempfile::TempDir) {
-    let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .relay_mode(iroh::RelayMode::Disabled)
-        .bind()
-        .await
-        .unwrap();
-    let store: iroh_blobs::api::Store = MemStore::new().into();
-    let gossip = iroh_gossip::net::Gossip::builder().spawn(endpoint.clone());
-    let docs = iroh_docs::protocol::Docs::memory()
-        .spawn(endpoint, store.clone(), gossip)
-        .await
-        .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let tag_store = Arc::new(
-        id_store::tags::TagStore::init_in(&docs, "routes-integ-test", dir.path().join("meta"))
-            .await
-            .unwrap(),
+fn build_test_epub(
+    title: &str,
+    author: &str,
+    chapters: &[&str],
+    deflate: bool,
+    epub3_nav: bool,
+) -> Vec<u8> {
+    let container_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">\
+<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles>\
+</container>";
+    let mut manifest_items = String::new();
+    let mut spine_refs = String::new();
+    let mut files: Vec<(String, Vec<u8>, bool)> = vec![
+        (
+            "mimetype".to_owned(),
+            b"application/epub+zip".to_vec(),
+            false,
+        ),
+        (
+            "META-INF/container.xml".to_owned(),
+            container_xml.as_bytes().to_vec(),
+            deflate,
+        ),
+    ];
+    for (idx, ch) in chapters.iter().enumerate() {
+        let num = idx + 1;
+        let _ = write!(
+            manifest_items,
+            "<item id=\"ch{num}\" href=\"ch{num}.xhtml\" media-type=\"application/xhtml+xml\"/>"
+        );
+        let _ = write!(spine_refs, "<itemref idref=\"ch{num}\"/>");
+        let xhtml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>{ch}</title></head><body><h1>{ch}</h1><p>Body {num}</p></body></html>"
+        );
+        files.push((format!("OEBPS/ch{num}.xhtml"), xhtml.into_bytes(), deflate));
+    }
+    let spine_attr = if epub3_nav {
+        manifest_items.push_str(
+            "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>",
+        );
+        let mut lis = String::new();
+        for (idx, ch) in chapters.iter().enumerate() {
+            let num = idx + 1;
+            let _ = write!(lis, "<li><a href=\"ch{num}.xhtml\">{ch}</a></li>");
+        }
+        let nav_xhtml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><body><nav epub:type=\"toc\"><ol>{lis}</ol></nav></body></html>"
+        );
+        files.push((
+            "OEBPS/nav.xhtml".to_owned(),
+            nav_xhtml.into_bytes(),
+            deflate,
+        ));
+        ""
+    } else {
+        manifest_items.push_str(
+            "<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>",
+        );
+        let mut navpoints = String::new();
+        for (idx, ch) in chapters.iter().enumerate() {
+            let num = idx + 1;
+            let _ = write!(
+                navpoints,
+                "<navPoint id=\"np{num}\" playOrder=\"{num}\"><navLabel><text>{ch}</text></navLabel><content src=\"ch{num}.xhtml\"/></navPoint>"
+            );
+        }
+        let ncx = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\"><navMap>{navpoints}</navMap></ncx>"
+        );
+        files.push(("OEBPS/toc.ncx".to_owned(), ncx.into_bytes(), deflate));
+        " toc=\"ncx\""
+    };
+    let opf = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\">\
+<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{title}</dc:title><dc:creator>{author}</dc:creator><dc:language>en</dc:language></metadata>\
+<manifest>{manifest_items}</manifest>\
+<spine{spine_attr}>{spine_refs}</spine>\
+</package>"
     );
-    let state = AppState::new(
-        store,
-        None,
-        "test-node".to_owned(),
-        tag_store,
-        [7u8; 32],
-        dir.path().join("identities.redb"),
-    )
-    .await
-    .unwrap();
-    (create_router(state, WebSecurity::default()), dir)
-}
-
-async fn make_router_with_scoped_fs(scoped_root: std::path::PathBuf) -> (Router, tempfile::TempDir) {
-    let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .relay_mode(iroh::RelayMode::Disabled)
-        .bind()
-        .await
-        .unwrap();
-    let store: iroh_blobs::api::Store = MemStore::new().into();
-    let gossip = iroh_gossip::net::Gossip::builder().spawn(endpoint.clone());
-    let docs = iroh_docs::protocol::Docs::memory()
-        .spawn(endpoint, store.clone(), gossip)
-        .await
-        .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let tag_store = Arc::new(
-        id_store::tags::TagStore::init_in(&docs, "routes-scoped-test", dir.path().join("meta"))
-            .await
-            .unwrap(),
-    );
-    let mut state = AppState::new(
-        store,
-        None,
-        "test-node".to_owned(),
-        tag_store,
-        [7u8; 32],
-        dir.path().join("identities.redb"),
-    )
-    .await
-    .unwrap();
-    state.set_default_home(Arc::new(
-        DefaultHomeState::new().with_scoped_fs_root(scoped_root),
-    ));
-    (create_router(state, WebSecurity::default()), dir)
-}
-
-async fn send(router: &Router, req: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
-    let resp = router.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let headers = resp.headers().clone();
-    let bytes = to_bytes(resp.into_body(), 4 * 1024 * 1024)
-        .await
-        .unwrap()
-        .to_vec();
-    (status, headers, bytes)
-}
-
-async fn get_req(router: &Router, uri: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
-    send(router, Request::builder().uri(uri).body(Body::empty()).unwrap()).await
-}
-
-async fn post_json(router: &Router, uri: &str, body: Value) -> (StatusCode, Value, String) {
-    let (status, _, bytes) = send(
-        router,
-        Request::builder()
-            .method("POST")
-            .uri(uri)
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, "application/json")
-            .body(Body::from(serde_json::to_vec(&body).unwrap()))
-            .unwrap(),
-    )
-    .await;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    let val = serde_json::from_str(&text).unwrap_or(Value::Null);
-    (status, val, text)
+    files.push(("OEBPS/content.opf".to_owned(), opf.into_bytes(), deflate));
+    let refs: Vec<(&str, &[u8], bool)> = files
+        .iter()
+        .map(|(n, d, c)| (n.as_str(), d.as_slice(), *c))
+        .collect();
+    build_zip(&refs)
 }
 
 #[tokio::test]
@@ -229,6 +316,102 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(j["error"], "corrupt_pdf");
 
+    // 1b. Genuine EPUB parser (stored EPUB2 NCX, deflated EPUB3 Nav, fake stub & corrupt CRC rejection)
+    let epub_ncx = build_test_epub(
+        "Genuine NCX Book",
+        "Ada Lovelace",
+        &[
+            "Prologue: Genuine OCF Archive",
+            "Chapter Two: Real OPF Spine",
+        ],
+        false,
+        false,
+    );
+    let (s, j, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "epub", "bytesBase64": BASE64_STD.encode(&epub_ncx) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["ok"], true);
+    assert_eq!(j["title"], "Genuine NCX Book");
+    assert_eq!(j["author"], "Ada Lovelace");
+    assert_eq!(j["spineCount"], 2);
+    assert_eq!(
+        j["toc"],
+        json!([
+            "Prologue: Genuine OCF Archive",
+            "Chapter Two: Real OPF Spine"
+        ])
+    );
+
+    let epub_nav = build_test_epub(
+        "Deflated EPUB3 Book",
+        "Grace Hopper",
+        &[
+            "Part Alpha: Deflated Nav",
+            "Part Beta: Spine Two",
+            "Part Gamma: Epilogue",
+        ],
+        true,
+        true,
+    );
+    let (s, j2, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "epub", "bytesBase64": BASE64_STD.encode(&epub_nav) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j2["title"], "Deflated EPUB3 Book");
+    assert_eq!(
+        j2["toc"],
+        json!([
+            "Part Alpha: Deflated Nav",
+            "Part Beta: Spine Two",
+            "Part Gamma: Epilogue"
+        ])
+    );
+
+    // Reject 32-byte fake ZIP stub, bad CRC, and ZIP without container.xml
+    let stub_32 = [b"PK\x03\x04".as_slice(), b"mimetypeapplication/epub+zip"].concat();
+    let (s, j_stub, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "epub", "bytesBase64": BASE64_STD.encode(&stub_32) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(j_stub["error"], "corrupt_epub");
+
+    let mut bad_crc = epub_ncx.clone();
+    // Flip a byte inside stored mimetype data so CRC fails
+    if let Some(pos) = bad_crc
+        .windows(20)
+        .position(|w| w == b"application/epub+zip")
+    {
+        bad_crc[pos] ^= 0x01;
+    }
+    let (s, j_crc, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "epub", "bytesBase64": BASE64_STD.encode(&bad_crc) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(j_crc["error"], "corrupt_epub");
+
+    let no_container = build_zip(&[("mimetype", b"application/epub+zip", false)]);
+    let (s, j_nc, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "epub", "bytesBase64": BASE64_STD.encode(&no_container) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(j_nc["error"], "corrupt_epub");
+
     // 2. Decks clamp
     let (s, _, b) = get_req(&router, "/api/decks/slide?index=-5").await;
     assert_eq!(s, StatusCode::OK);
@@ -239,7 +422,7 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     let over: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!(over["clampedIndex"], 2);
 
-    // 3. Image inspect valid + MIME spoof 415 + pixel ceiling 413
+    // 3. Genuine binary image inspect: plain PNG (null EXIF), PNG w/ sRGB+eXIf, JPEG BE EXIF, GIF, WebP, spoof 415, ceiling 413
     let (s, j, _) = post_json(
         &router,
         "/api/image/inspect",
@@ -253,6 +436,95 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(j["ok"], true);
+    assert_eq!(j["parsedWidth"], 1);
+    assert_eq!(j["parsedHeight"], 1);
+    assert_eq!(j["exif"]["present"], false);
+    assert_eq!(j["exif"]["colorSpace"], Value::Null);
+    assert_eq!(j["exif"]["orientation"], Value::Null);
+
+    let exif_le = build_tiff_exif(true, 6, 1);
+    let png_with_exif = build_test_png(3, 4, true, Some(&exif_le), |_, _| [200, 100, 50]);
+    let (s, j_exif, _) = post_json(
+        &router,
+        "/api/image/inspect",
+        json!({
+            "declaredMime": "image/png",
+            "bytesBase64": BASE64_STD.encode(&png_with_exif),
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_exif["parsedWidth"], 3);
+    assert_eq!(j_exif["parsedHeight"], 4);
+    assert_eq!(j_exif["exif"]["present"], true);
+    assert_eq!(j_exif["exif"]["colorSpace"], "sRGB");
+    assert_eq!(j_exif["exif"]["orientation"], 6);
+
+    // Minimal JPEG with APP1 Exif (big-endian TIFF, orientation=3, ColorSpace=0xFFFF Uncalibrated) + SOF0 (7x5)
+    let exif_be = build_tiff_exif(false, 3, 0xFFFF);
+    let mut app1_payload = b"Exif\0\0".to_vec();
+    app1_payload.extend_from_slice(&exif_be);
+    let app1_len = u16::try_from(app1_payload.len() + 2).unwrap();
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    jpeg.extend_from_slice(&app1_len.to_be_bytes());
+    jpeg.extend_from_slice(&app1_payload);
+    // SOF0: len=17, precision=8, height=5, width=7, components=3
+    jpeg.extend_from_slice(&[
+        0xFF, 0xC0, 0x00, 0x11, 8, 0x00, 5, 0x00, 7, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF,
+        0xD9,
+    ]);
+    let (s, j_jpg, _) = post_json(
+        &router,
+        "/api/image/inspect",
+        json!({
+            "declaredMime": "image/jpeg",
+            "bytesBase64": BASE64_STD.encode(&jpeg),
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_jpg["parsedWidth"], 7);
+    assert_eq!(j_jpg["parsedHeight"], 5);
+    assert_eq!(j_jpg["exif"]["present"], true);
+    assert_eq!(j_jpg["exif"]["orientation"], 3);
+    assert_eq!(j_jpg["exif"]["colorSpace"], "Uncalibrated");
+
+    // Minimal GIF89a (11x9)
+    let gif: [u8; 14] = [
+        b'G', b'I', b'F', b'8', b'9', b'a', 11, 0, 9, 0, 0x70, 0, 0, 0x3B,
+    ];
+    let (s, j_gif, _) = post_json(
+        &router,
+        "/api/image/inspect",
+        json!({ "declaredMime": "image/gif", "bytesBase64": BASE64_STD.encode(gif) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_gif["parsedWidth"], 11);
+    assert_eq!(j_gif["parsedHeight"], 9);
+    assert_eq!(j_gif["exif"]["colorSpace"], Value::Null);
+
+    // Minimal WebP VP8L (13x7 -> (0x0C) | (0x06 << 14))
+    let vp8l_bits: u32 = 0x0C_u32 | (0x06_u32 << 14);
+    let mut vp8l_data = vec![0x2F];
+    vp8l_data.extend_from_slice(&vp8l_bits.to_le_bytes());
+    vp8l_data.push(0); // pad to even 6 bytes
+    let mut webp = b"RIFF".to_vec();
+    webp.extend_from_slice(&(4u32 + 8 + 6).to_le_bytes());
+    webp.extend_from_slice(b"WEBP");
+    webp.extend_from_slice(b"VP8L");
+    webp.extend_from_slice(&5u32.to_le_bytes());
+    webp.extend_from_slice(&vp8l_data);
+    let (s, j_webp, _) = post_json(
+        &router,
+        "/api/image/inspect",
+        json!({ "declaredMime": "image/webp", "bytesBase64": BASE64_STD.encode(&webp) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_webp["parsedWidth"], 13);
+    assert_eq!(j_webp["parsedHeight"], 7);
+    assert_eq!(j_webp["exif"]["colorSpace"], Value::Null);
 
     let (s, j, _) = post_json(
         &router,
@@ -321,28 +593,162 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     assert_eq!(j["error"], "Oversize");
     assert_eq!(j["bufferedBytes"], 268_435_456u64);
 
-    let (s, j, _) = post_json(&router, "/api/media/stream/abort", json!({ "streamId": sid })).await;
+    let (s, j, _) = post_json(
+        &router,
+        "/api/media/stream/abort",
+        json!({ "streamId": sid }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(j["discarded"], true);
 
-    // 5. Terminal ladder strips ESC/OSC/Kitty APC cleanly
-    let (s, j, _) = post_json(
+    // 5. Genuine pixel-derived terminal ladder + caption ESC/OSC/Kitty APC stripping
+    let (s, j_none, _) = post_json(
         &router,
         "/api/media/terminal-ladder",
         json!({ "guest_caption": "hello \x1b[31mred\x1b[0m \x1b_Gf=24;AAAA\x1b\\ world" }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    assert!(!j["rendered_text"].as_str().unwrap().contains('\x1b'));
+    assert_eq!(j_none["source"], "none");
+    assert_eq!(j_none["halfblock_preview"], "");
+    assert_eq!(j_none["ascii_preview"], "");
+    assert!(!j_none["rendered_text"].as_str().unwrap().contains('\x1b'));
 
-    // 6. HTML viewer XSS neutralization + Web ABI v1 WASM delivery
-    let (s, _, b) = get_req(&router, "/apps/html-viewer?doc=xss").await;
+    let png_top_bright = build_test_png(4, 4, false, None, |_, y| {
+        if y < 2 { [255, 255, 255] } else { [0, 0, 0] }
+    });
+    let png_bot_bright = build_test_png(4, 4, false, None, |_, y| {
+        if y < 2 { [0, 0, 0] } else { [255, 255, 255] }
+    });
+    let (s, j_la, _) = post_json(
+        &router,
+        "/api/media/terminal-ladder",
+        json!({
+            "image_b64": BASE64_STD.encode(&png_top_bright),
+            "guest_caption": "top bright"
+        }),
+    )
+    .await;
+    let (s2, j_lb, _) = post_json(
+        &router,
+        "/api/media/terminal-ladder",
+        json!({
+            "image_b64": BASE64_STD.encode(&png_bot_bright),
+            "guest_caption": "bot bright"
+        }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
-    let xss_html = String::from_utf8(b).unwrap().to_ascii_lowercase();
-    assert!(!xss_html.contains("javascript:"));
-    assert!(!xss_html.contains("vbscript:"));
-    assert!(!xss_html.contains("<script"));
+    assert_eq!(s2, StatusCode::OK);
+    assert_eq!(j_la["source"], "image");
+    assert_eq!(j_la["pixel_width"], 4);
+    assert_eq!(j_la["pixel_height"], 4);
+    assert_ne!(j_la["halfblock_preview"].as_str().unwrap(), "");
+    assert_ne!(j_la["ascii_preview"].as_str().unwrap(), "");
+    assert_ne!(j_la["halfblock_preview"], j_lb["halfblock_preview"]);
+    assert_ne!(j_la["ascii_preview"], j_lb["ascii_preview"]);
+
+    // 6. Genuine HTML5 allowlist sanitizer (`?html=...`, POST, API) + strict CSP + Web ABI v1 WASM delivery
+    let hostile = concat!(
+        "<a id=\"bad-js\" href=\"javascript:window.__xss=1\">JS</a>",
+        "<a id=\"bad-ent\" href=\"&#106;avascript:window.__xss=9\">Ent</a>",
+        "<a id=\"bad-vbs\" href=\"vbscript:msgbox(1)\">VBS</a>",
+        "<a id=\"safe-docs\" href=\"/apps/docs-viewer\">Docs</a>",
+        "<img src=x alt=\">\" onerror=\"window.__xss=5\">",
+        "<svg onload=\"window.__xss=6\"><svg></svg><script>window.__xss=7</script></svg>",
+        "<iframe src=\"javascript:window.__xss=8\"></iframe>",
+        "<button id=\"bad-btn\" onclick=\"window.__xss=3\">Click</button>",
+        "<script>window.__xss=4;</script>",
+        "<p>Safe <strong>content</strong></p>"
+    );
+    let encoded_html = urlencoding::encode(hostile);
+    let (s, h_xss, b) = get_req(&router, &format!("/apps/html-viewer?html={encoded_html}")).await;
+    assert_eq!(s, StatusCode::OK);
+    let csp = h_xss
+        .get(header::CONTENT_SECURITY_POLICY)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(csp.contains("script-src 'none'"));
+    let xss_html = String::from_utf8(b).unwrap();
+    let xss_lower = xss_html.to_ascii_lowercase();
+    assert!(!xss_lower.contains("javascript:"));
+    assert!(!xss_lower.contains("vbscript:"));
+    assert!(!xss_lower.contains("<script"));
+    assert!(!xss_lower.contains("<svg"));
+    assert!(!xss_lower.contains("<iframe"));
+    assert!(!xss_lower.contains("onclick"));
+    assert!(!xss_lower.contains("onerror"));
     assert!(xss_html.contains("id=\"bad-btn\""));
+    assert!(xss_html.contains("href=\"/apps/docs-viewer\""));
+    assert!(xss_html.contains("<p>Safe <strong>content</strong></p>"));
+
+    // `?doc=xss` must NOT trigger any hardcoded XSS branch (renders clean default article)
+    let (s, _, b_doc) = get_req(&router, "/apps/html-viewer?doc=xss").await;
+    assert_eq!(s, StatusCode::OK);
+    let doc_html = String::from_utf8(b_doc).unwrap();
+    assert!(doc_html.contains("Clean Article"));
+    assert!(!doc_html.contains("id=\"bad-btn\""));
+
+    // `POST /api/html-viewer/sanitize` structured sanitizer response
+    let (s, j_san, _) = post_json(
+        &router,
+        "/api/html-viewer/sanitize",
+        json!({ "html": hostile }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_san["ok"], true);
+    assert!(j_san["stripped_attrs"].as_u64().unwrap() >= 2);
+    assert!(j_san["neutralized_urls"].as_u64().unwrap() >= 4);
+
+    // WHATWG HTML5 slash-before-attribute tokenization: `<script/x>alert(1)</script>` must
+    // enter rawtext drop mode and emit "" (zero "alert(1)" text), while void tags `<br/>`
+    // and `<img src="/a.png" alt="ok"/>` remain valid.
+    let (s, j_slash, _) = post_json(
+        &router,
+        "/api/html-viewer/sanitize",
+        json!({ "html": "<script/x>alert(1)</script>" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_slash["ok"], true);
+    assert_eq!(j_slash["sanitized_html"], "");
+
+    let (s, j_void, _) = post_json(
+        &router,
+        "/api/html-viewer/sanitize",
+        json!({ "html": "<p>Line<br/><img src=\"/a.png\" alt=\"ok\"/></p>" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        j_void["sanitized_html"],
+        "<p>Line<br><img src=\"/a.png\" alt=\"ok\"></p>"
+    );
+
+    // Hermetic WASM fixture (#18697): the real `<app>-web.wasm` modules are
+    // Roc build artifacts (gitignored — see `apps/<app>/web/build.sh`), so a
+    // fresh checkout has none on disk and the disk-delivery route below
+    // correctly answers 404. Point `ID_APPS_DIR` at a fixture tree holding
+    // synthetic valid modules (magic + version header, >10_000 bytes) so the
+    // route's oracle — 200, `application/wasm`, magic header, size floor,
+    // 404 for unknown apps, 400 for traversal slugs — is exercised
+    // identically on any machine, with or without a Roc toolchain build.
+    // Oracle: `find_disk_web_wasm`'s `ID_APPS_DIR` scoped search accepts
+    // `<dir>/<app>-web.wasm` confined to the canonicalized fixture dir.
+    let apps_fixture = tempfile::tempdir().unwrap();
+    for app in ["chess", "html-viewer"] {
+        let mut bytes = b"\0asm\x01\x00\x00\x00".to_vec();
+        bytes.resize(10_001, 0);
+        std::fs::write(apps_fixture.path().join(format!("{app}-web.wasm")), bytes).unwrap();
+    }
+    // SAFETY: this test is the only one in this binary that requests
+    // `*-web.wasm` routes, and the variable is removed again before the
+    // test ends, so no concurrently running test can observe the scoped
+    // directory through `find_disk_web_wasm`.
+    unsafe { std::env::set_var("ID_APPS_DIR", apps_fixture.path()) };
 
     let (s, h, wasm_bytes) = get_req(&router, "/static/chess-web.wasm").await;
     assert_eq!(s, StatusCode::OK);
@@ -370,6 +776,10 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let bad_slug2: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!(bad_slug2["error"], "invalid_wasm_slug");
+
+    // SAFETY: see the `set_var` above — restores the pre-test environment
+    // so the scoped fixture cannot leak into other tests.
+    unsafe { std::env::remove_var("ID_APPS_DIR") };
 }
 
 #[tokio::test]
@@ -481,13 +891,53 @@ async fn idbundle_v1_verify_before_merge_and_transport_revocation_work() {
 }
 
 #[tokio::test]
+async fn qr_decode_endpoint_rejects_unsupported_svg_dimensions_then_recovers() {
+    let (router, _dir) = make_router().await;
+    let uri = format!("id://any/graph/v2/obj/raw-blake3-256.{}", "a".repeat(64));
+    let (status, encoded, _) = post_json(&router, "/api/qr/encode", json!({ "uri": uri })).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Quiet zone 4 leaves a 181-module symbol, just above QR version 40.
+    // This is large enough to exercise the supported-dimension boundary
+    // without constructing an allocation-sized malicious viewBox.
+    let unsupported_svg = r#"<svg viewBox="0 0 189 189"><path d=""/></svg>"#;
+    let (status, error, _) =
+        post_json(&router, "/api/qr/decode", json!({ "svg": unsupported_svg })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["ok"], false);
+    assert_eq!(error["error"], "InvalidMatrixSize");
+
+    // The same router still accepts a valid decode after rejecting the SVG.
+    let (status, decoded, _) =
+        post_json(&router, "/api/qr/decode", json!({ "svg": encoded["svg"] })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(decoded["ok"], true);
+    assert_eq!(decoded["text"], uri.to_ascii_uppercase());
+}
+
+#[tokio::test]
 async fn layout_caps_d1_qr_and_drafts_routes_work() {
     let (router, _dir) = make_router().await;
 
-    // 1. Layout responsive & workspace pages
+    // 1. Layout responsive, workspace, and default-home pages (real <roc-wasm-app> + defaultSessionPool)
     let (s, _, b) = get_req(&router, "/layout/workspace").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(String::from_utf8(b).unwrap().contains("window.__layoutPool"));
+    let ws_html = String::from_utf8(b).unwrap();
+    assert!(ws_html.contains("/static/roc-web-wasm/embed.mjs"));
+    assert!(ws_html.contains("<roc-wasm-app"));
+    assert!(ws_html.contains("defaultSessionPool"));
+    assert!(ws_html.contains("window.__idWorkspace"));
+    assert!(!ws_html.contains("window.__layoutPool"));
+
+    let (s, _, b) = get_req(&router, "/").await;
+    assert_eq!(s, StatusCode::OK);
+    let home_html = String::from_utf8(b).unwrap();
+    assert!(home_html.contains("/static/roc-web-wasm/embed.mjs"));
+    assert!(home_html.contains("defaultSessionPool"));
+    assert!(home_html.contains("window.__idWasmHost"));
+    assert!(!home_html.contains("window.__idSessionPool"));
+    assert!(!home_html.contains("window.__idBgSession"));
+    assert!(!home_html.contains("window.__tickSessions"));
 
     // 2. Layout solve depth > 16 rejection
     let mut deep = json!({ "kind": "Leaf", "slot_id": "d", "app_id": "obsidian" });
@@ -503,19 +953,140 @@ async fn layout_caps_d1_qr_and_drafts_routes_work() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(j["error"], "depth_limit_exceeded");
 
-    // 3. Layout introspect Tier 0..3
-    let (s, _, _) = post_json(&router, "/api/layout/introspect", json!({ "tier": 0, "grants": [] })).await;
+    // 3. Real host-session layout introspect Tier 0..3 & manifest-backed workspace purity (V-3.5)
+    for sess in [
+        json!({
+            "session_id": "sess-obs-test",
+            "app_id": "obsidian",
+            "slot_id": "obsidian-slot",
+            "page_id": "workspace",
+            "status": "foreground",
+            "x": 0, "y": 0, "width": 600, "height": 400,
+            "focused": true
+        }),
+        json!({
+            "session_id": "sess-chess-test",
+            "app_id": "chess",
+            "slot_id": "games-chess",
+            "page_id": "games",
+            "status": "foreground",
+            "x": 0, "y": 0, "width": 720, "height": 720
+        }),
+        json!({
+            "session_id": "sess-irc-bg-test",
+            "app_id": "irc",
+            "slot_id": "bg-irc",
+            "page_id": "workspace",
+            "status": "background",
+            "escalated": true
+        }),
+    ] {
+        let (s_reg, _, _) = post_json(&router, "/api/sessions", sess).await;
+        assert_eq!(s_reg, StatusCode::CREATED);
+    }
+
+    let (s, t0, _) = post_json(
+        &router,
+        "/api/layout/introspect",
+        json!({ "tier": 0, "grants": [], "slot_id": "obsidian-slot" }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
-    let (s, _, _) = post_json(&router, "/api/layout/introspect", json!({ "tier": 3, "grants": ["*"] })).await;
+    assert_eq!(
+        t0["own_rect"],
+        json!({ "x": 0, "y": 0, "w": 600, "h": 400 })
+    );
+
+    let (s, t1, _) = post_json(
+        &router,
+        "/api/layout/introspect",
+        json!({ "tier": 1, "grants": ["layout.inspect.page"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let t1_slots = t1["slots"].as_array().unwrap();
+    assert!(
+        t1_slots
+            .iter()
+            .any(|sl| sl["app_id"] == "obsidian" && sl["width"] == 600)
+    );
+
+    let (s, t2, _) = post_json(
+        &router,
+        "/api/layout/introspect",
+        json!({ "tier": 2, "grants": ["layout.inspect.pages"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let t2_pages = t2["pages"].as_array().unwrap();
+    assert!(t2_pages.iter().any(|p| p["page_id"] == "workspace"));
+    assert!(t2_pages.iter().any(|p| p["page_id"] == "games"));
+
+    let (s, _, _) = post_json(
+        &router,
+        "/api/layout/introspect",
+        json!({ "tier": 3, "grants": ["*"] }),
+    )
+    .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
-    let (s, j, _) = post_json(
+
+    let (s, t3, _) = post_json(
         &router,
         "/api/layout/introspect",
         json!({ "tier": 3, "grants": ["layout.inspect.background"] }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["background_sessions"].as_array().unwrap().len(), 2);
+    let bg_list = t3["background_sessions"].as_array().unwrap();
+    assert_eq!(bg_list.len(), 1);
+    assert_eq!(bg_list[0]["session_id"], "sess-irc-bg-test");
+    assert_eq!(bg_list[0]["app_id"], "irc");
+    assert_eq!(bg_list[0]["escalated"], true);
+
+    // Real manifest-backed /api/layout/workspace purity + host session ticking
+    let (s, ws_embed, _) = post_json(
+        &router,
+        "/api/layout/workspace",
+        json!({ "preset": "quarters", "mode": "embed", "child_apps": ["irc", "chess"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(ws_embed["host_pure"], true);
+    let tick_before = ws_embed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["session_id"] == "sess-irc-bg-test")
+        .unwrap()["ticks"]
+        .as_u64()
+        .unwrap();
+
+    let (s, ws_int_pure, _) = post_json(
+        &router,
+        "/api/layout/workspace",
+        json!({ "preset": "quarters", "mode": "integrate", "child_apps": ["docs-viewer"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(ws_int_pure["host_pure"], true);
+
+    let (s, ws_int_impure, _) = post_json(
+        &router,
+        "/api/layout/workspace",
+        json!({ "preset": "quarters", "mode": "integrate", "child_apps": ["irc"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(ws_int_impure["host_pure"], false);
+    let tick_after = ws_int_impure["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["session_id"] == "sess-irc-bg-test")
+        .unwrap()["ticks"]
+        .as_u64()
+        .unwrap();
+    assert!(tick_after > tick_before);
 
     // 4. Real id-caps endpoints
     let (s, j, _) = post_json(
@@ -574,19 +1145,48 @@ async fn layout_caps_d1_qr_and_drafts_routes_work() {
     assert_eq!(j["code"], "import_requirement_unmet");
     assert_eq!(j["excess"].as_array().unwrap().len(), 3);
 
-    // 5. QR encode/decode with 10-bit corruption -> ReedSolomonError
+    // 5. Genuine ISO/IEC 18004 QR encode/decode + format decoders + 48-module RS corruption
     let uri = format!("id://any/graph/v2/obj/raw-blake3-256.{}", "a".repeat(64));
     let (s, enc, _) = post_json(&router, "/api/qr/encode", json!({ "uri": uri })).await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(enc["qrForm"], uri.to_ascii_uppercase());
+    let expected_upper = uri.to_ascii_uppercase();
+    assert_eq!(enc["qrForm"], expected_upper);
+    assert_eq!(enc["version"], 5);
+    assert_eq!(enc["size"], 37);
     assert!(enc["svg"].as_str().unwrap().contains("<path"));
+    assert_eq!(
+        id_core::qr::decode_svg(enc["svg"].as_str().unwrap()).unwrap(),
+        expected_upper
+    );
+    assert_eq!(
+        id_core::qr::decode_halfblock(enc["halfblock"].as_str().unwrap()).unwrap(),
+        expected_upper
+    );
+    assert_eq!(
+        id_core::qr::decode_ascii(enc["ascii"].as_str().unwrap()).unwrap(),
+        expected_upper
+    );
 
     let mut mat = enc["matrix"].as_array().unwrap().clone();
-    let mut row15 = mat[15].as_array().unwrap().clone();
-    for cell in row15.iter_mut().take(20).skip(10) {
-        *cell = json!(i32::from(!cell.as_bool().unwrap()));
+    // Verify genuine ISO/IEC 18004 timing pattern on row 6 (cols 8..29) and dark module (8, 4*5+9=29)
+    let timing_row = mat[6].as_array().unwrap();
+    for (col, val) in timing_row.iter().enumerate().take(29).skip(8) {
+        let cell = val.as_bool().unwrap();
+        assert_eq!(cell, col % 2 == 0, "timing pattern mismatch at (6, {col})");
     }
-    mat[15] = Value::Array(row15);
+    assert!(
+        mat[29][8].as_bool().unwrap(),
+        "ISO 18004 dark module (8, 29) must be dark"
+    );
+
+    // Flip 3 rows x 16 cols (48 pure data/EC modules, exceeding GF(256) t=12 per block)
+    for r in [15usize, 19, 23] {
+        let mut row = mat[r].as_array().unwrap().clone();
+        for cell in row.iter_mut().take(26).skip(10) {
+            *cell = json!(i32::from(!cell.as_bool().unwrap()));
+        }
+        mat[r] = Value::Array(row);
+    }
     let (s, bad_dec, _) = post_json(&router, "/api/qr/decode", json!({ "matrix": mat })).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(bad_dec["error"], "ReedSolomonError");
@@ -642,7 +1242,8 @@ async fn games_social_knowledge_d2_interchange_talk_and_collab_routes_work() {
     assert_eq!(j["error"], "wrong_turn_signer");
 
     // 2. AppResult Stream PEM+b64 witness verification -> badge: "verified"
-    let sig_payload = json!({ "app_id": "chess", "result_kind": "match", "outcome": "1-0", "score": 100 });
+    let sig_payload =
+        json!({ "app_id": "chess", "result_kind": "match", "outcome": "1-0", "score": 100 });
     let (s, j, _) = post_json(
         &router,
         "/api/stream",
@@ -685,12 +1286,38 @@ async fn games_social_knowledge_d2_interchange_talk_and_collab_routes_work() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(j["error"], "MisplacedNode");
 
-    let (s, _, b) = get_req(&router, "/obsidian/editor?doc=%3C/script%3E%3Cimg%20src=x%3E").await;
+    let (s, _, b) = get_req(
+        &router,
+        "/obsidian/editor?doc=%3C/script%3E%3Cimg%20src=x%3E",
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     let ed_html = String::from_utf8(b).unwrap();
     assert!(!ed_html.contains("</script><img"));
 
     // 4. Core Graph D2 A10 byte-for-byte identity & zero secret leak
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/object",
+        json!({ "id": "pub-post", "title": "Public Post", "body": "Public body", "owner": "alice", "object_policy": "public" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/object",
+        json!({ "id": "priv-doc", "title": "SECRET-PROJECT-OMEGA", "body": "TOP-SECRET-TOKEN-99421", "owner": "bob", "area": "area:vault-7", "object_policy": "private", "managers": ["bob"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/object",
+        json!({ "id": "jira-priv-42", "title": "Private Security Incident #42", "body": "Rotate keys.", "owner": "security-ops", "area": "area:security-ops", "object_policy": ["authorized-member"], "managers": ["security-ops"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
     let now = 1_700_000_000i64;
     let (s1, _, raw_no_grant) = post_json(
         &router,
@@ -727,6 +1354,28 @@ async fn games_social_knowledge_d2_interchange_talk_and_collab_routes_work() {
     assert!(!raw_with_grant.contains("SECRET-PROJECT-OMEGA"));
 
     // 5. Interchange R11 fail-closed writes 0 files
+    let (s, _, _) = post_json(
+        &router,
+        "/api/interchange/object",
+        json!({ "id": "p1", "namespace": "work", "title": "Doc 1", "body": "Ref [[p2]]", "owner": "alice", "object_policy": "public" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = post_json(
+        &router,
+        "/api/interchange/object",
+        json!({ "id": "page-p4-secret", "namespace": "vault", "title": "PRIVATE-P4-SECRET", "body": "CLASSIFIED-BODY-P4", "owner": "bob", "object_policy": "private" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = post_json(
+        &router,
+        "/api/interchange/event",
+        json!({ "object_id": "p1", "refs": ["page-p4-secret"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
     let nat_dir = tempfile::tempdir().unwrap();
     let (s, _, txt) = post_json(
         &router,
@@ -750,22 +1399,61 @@ async fn games_social_knowledge_d2_interchange_talk_and_collab_routes_work() {
     let (s, red, _) = post_json(&router, "/api/talk/redact", json!({ "post_id": tid })).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(red["entry"]["body"], Value::Null);
-    let (s, ver_ok, _) = post_json(&router, "/api/talk/verify-chain", json!({ "object_id": "doc-x" })).await;
+    let (s, ver_ok, _) = post_json(
+        &router,
+        "/api/talk/verify-chain",
+        json!({ "object_id": "doc-x" }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(ver_ok["ok"], true);
     let mut tampered = red["entry"].clone();
     tampered["author"] = Value::String("mallory".to_owned());
-    let (s, ver_bad, _) = post_json(&router, "/api/talk/verify-chain", json!({ "entries": [tampered] })).await;
+    let (s, ver_bad, _) = post_json(
+        &router,
+        "/api/talk/verify-chain",
+        json!({ "entries": [tampered] }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(ver_bad["ok"], false);
     assert_eq!(ver_bad["error"], "chain_tamper_detected");
 
-    let (s, cyc, _) = post_json(&router, "/api/collab/jira/link", json!({ "from": "JIRA-3", "to": "JIRA-1" })).await;
+    let (s, _, _) = post_json(
+        &router,
+        "/api/collab/jira/link",
+        json!({ "from": "JIRA-1", "to": "JIRA-2" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = post_json(
+        &router,
+        "/api/collab/jira/link",
+        json!({ "from": "JIRA-2", "to": "JIRA-3" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, cyc, _) = post_json(
+        &router,
+        "/api/collab/jira/link",
+        json!({ "from": "JIRA-3", "to": "JIRA-1" }),
+    )
+    .await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(cyc["error"], "dag_cycle_detected");
 
-    let (s1, _, t1) = post_json(&router, "/api/d5/graph/query", json!({ "focus": "jira-priv-42", "viewer": "outsider" })).await;
-    let (s2, _, t2) = post_json(&router, "/api/d5/graph/query", json!({ "focus": "nonexistent-999", "viewer": "outsider" })).await;
+    let (s1, _, t1) = post_json(
+        &router,
+        "/api/d5/graph/query",
+        json!({ "focus": "jira-priv-42", "viewer": "outsider" }),
+    )
+    .await;
+    let (s2, _, t2) = post_json(
+        &router,
+        "/api/d5/graph/query",
+        json!({ "focus": "nonexistent-999", "viewer": "outsider" }),
+    )
+    .await;
     assert_eq!(s1, StatusCode::NOT_FOUND);
     assert_eq!(s1, s2);
     assert_eq!(t1, t2);
@@ -855,7 +1543,12 @@ async fn irc_phpbb_twitter_instagram_didit_proxy_notion_and_interchange_work() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(p2["status"], "delta");
 
-    let (s, p_bad, _) = post_json(&router, "/api/phpbb/poll", json!({ "token": { "view_id": "phpbb:t-1", "token_cbor_b64": "AAAA" } })).await;
+    let (s, p_bad, _) = post_json(
+        &router,
+        "/api/phpbb/poll",
+        json!({ "token": { "view_id": "phpbb:t-1", "token_cbor_b64": "AAAA" } }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(p_bad["status"], "resync");
 
@@ -910,7 +1603,12 @@ async fn irc_phpbb_twitter_instagram_didit_proxy_notion_and_interchange_work() {
     assert_eq!(h.get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
     assert_eq!(b, SAMPLE_1X1_PNG);
 
-    let (s, _, _) = post_json(&router, "/api/sticky-didit/expectation", json!({ "id": "e1", "target_count": 2 })).await;
+    let (s, _, _) = post_json(
+        &router,
+        "/api/sticky-didit/expectation",
+        json!({ "id": "e1", "target_count": 2 }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     let rec_payload = json!({ "id": "r1", "expectation_id": "e1", "author": "A", "raw_cbor_b64": BASE64_STD.encode(b"cbor") });
     let (s, _, _) = post_json(
@@ -969,10 +1667,48 @@ async fn irc_phpbb_twitter_instagram_didit_proxy_notion_and_interchange_work() {
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    let (s, _, b) = get_req(&router, "/api/notion/page?id=np-1&actor=bob&server_config=deny").await;
+    let (s, _, b) = get_req(
+        &router,
+        "/api/notion/page?id=np-1&actor=bob&server_config=deny",
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     let np: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!(np["level"], "user");
+
+    let (s, _, _) = post_json(
+        &router,
+        "/api/interchange/object",
+        json!({
+            "id": "p1",
+            "namespace": "work",
+            "title": "Café / 東京",
+            "body": "Hello [[p2]]",
+            "tags": ["notes"],
+            "owner": "alice",
+            "object_policy": "public",
+            "revision": "rev-1",
+            "attachment": { "name": "diagram.txt", "body": "Diagram content" }
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = post_json(
+        &router,
+        "/api/interchange/object",
+        json!({
+            "id": "p2",
+            "namespace": "personal",
+            "title": "Café / 東京",
+            "body": "Same title in second namespace",
+            "tags": ["notes"],
+            "owner": "alice",
+            "object_policy": "public",
+            "revision": "rev-2"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
 
     let exp_dir = tempfile::tempdir().unwrap();
     let (s, exp, _) = post_json(
@@ -999,6 +1735,15 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     let (router, _dir) = make_router().await;
 
     // 1. Violation 1: D5 graph query genuinely backed by CoreGraphState + read_authority
+    for obj in [
+        json!({ "id": "jira-priv-42", "title": "Private Security Incident #42", "body": "Rotate keys.", "owner": "security-ops", "area": "area:security-ops", "object_policy": ["authorized-member"], "managers": ["security-ops"] }),
+        json!({ "id": "priv-doc", "title": "SECRET-PROJECT-OMEGA", "body": "TOP-SECRET-TOKEN-99421", "owner": "bob", "area": "area:vault-7", "object_policy": "private", "managers": ["bob"] }),
+        json!({ "id": "pub-focus", "title": "Root Note", "body": "Public graph focus note", "owner": "alice", "object_policy": "public" }),
+    ] {
+        let (s, _, _) = post_json(&router, "/api/core-graph/object", obj).await;
+        assert_eq!(s, StatusCode::OK);
+    }
+
     let (s_priv, _, t_priv) = post_json(
         &router,
         "/api/d5/graph/query",
@@ -1109,7 +1854,7 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     assert_eq!(j["nodes"][0]["id"], "pub-focus");
     assert_eq!(j["edges"].as_array().unwrap().len(), 0);
 
-    // 2. Violation 2: D2 render genuinely backed by CoreGraphState + M1 d2/grant window >= 1
+    // 2. V-3.1 Stateful D2 transclusion: grant mint, exact-pin, nested deny, revoke, and real embedder revocation
     let (s, _, b) = get_req(
         &router,
         "/api/d2/render?note=totally-random-nonexistent-note&viewer=authorized-member",
@@ -1119,53 +1864,160 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     let txt = String::from_utf8_lossy(&b);
     assert!(!txt.contains("jira-priv-42"));
 
-    let (s, _, b) = get_req(&router, "/api/d2/render?note=public-note-1&viewer=outsider").await;
+    // Dynamically create isolated CoreGraph objects for D2 transclusion
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/object",
+        json!({
+            "id": "dyn-d2-inner",
+            "title": "Inner Secret",
+            "body": "Nested secret body",
+            "owner": "sec-ops",
+            "object_policy": "private"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/object",
+        json!({
+            "id": "dyn-d2-target",
+            "title": "Scoped Incident Report",
+            "body": "Initial pinned incident summary.",
+            "owner": "sec-ops",
+            "managers": ["sec-ops"],
+            "object_policy": ["authorized-member", "alice"],
+            "inner_embeds": [{ "link_id": "in-1", "target_id": "dyn-d2-inner", "kind": "snapshot" }]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/object",
+        json!({
+            "id": "dyn-d2-note",
+            "title": "Public Postmortem Note",
+            "body": "Embeds dyn-d2-target",
+            "owner": "alice",
+            "object_policy": "public",
+            "inner_embeds": [{ "link_id": "dl1", "target_id": "dyn-d2-target", "kind": "snapshot" }]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Outsider sees strictly unavailable & embedder_revoked_unaffected == false
+    let (s, _, b) = get_req(&router, "/api/d2/render?note=dyn-d2-note&viewer=outsider").await;
     assert_eq!(s, StatusCode::OK);
     let d2_out: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!(d2_out["transclusions"], json!([{ "state": "unavailable" }]));
+    assert_eq!(d2_out["embedder_revoked_unaffected"], false);
+
+    // Mint genuine stateful delegated snapshot grant for guest-bob
+    let (s, grant, _) = post_json(
+        &router,
+        "/api/d2/grant",
+        json!({
+            "mode": "snapshot",
+            "grantor_role": "manager",
+            "grantor": "sec-ops",
+            "window_days": 3,
+            "note_id": "dyn-d2-note",
+            "object_id": "dyn-d2-target",
+            "embedder_id": "alice",
+            "recipient_id": "guest-bob"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let gid = grant["grant_id"].as_str().unwrap().to_owned();
+    let pinned_hash = grant["pinned_hash"].as_str().unwrap().to_owned();
+    assert_eq!(pinned_hash.len(), 64);
+    assert_eq!(grant["nested_allowed"], false);
+
+    // Delegated render succeeds for recipient with exact pin
+    let (s, _, b) = get_req(
+        &router,
+        &format!("/api/d2/render?note=dyn-d2-note&viewer=guest-bob&grant_id={gid}&pinned_hash={pinned_hash}"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let d2_del: Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!(d2_del["transclusions"][0]["state"], "available");
+    assert_eq!(d2_del["transclusions"][0]["access"], "delegated_snapshot");
+    assert_eq!(
+        d2_del["transclusions"][0]["body"],
+        "Initial pinned incident summary."
+    );
+
+    // Wrong pinned_hash and nested=true both fail closed to unavailable
+    let (s, _, b) = get_req(
+        &router,
+        &format!(
+            "/api/d2/render?note=dyn-d2-note&viewer=guest-bob&grant_id={gid}&pinned_hash={}",
+            "0".repeat(64)
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&b).unwrap()["transclusions"],
+        json!([{ "state": "unavailable" }])
+    );
 
     let (s, _, b) = get_req(
         &router,
-        "/api/d2/render?note=public-note-1&viewer=authorized-member&embedder_revoked=true",
+        &format!("/api/d2/render?note=dyn-d2-note&viewer=guest-bob&grant_id={gid}&nested=true"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&b).unwrap()["transclusions"],
+        json!([{ "state": "unavailable" }])
+    );
+
+    // Revoke grant -> guest-bob immediately gets unavailable
+    let (s, _, _) = post_json(&router, "/api/d2/revoke", json!({ "grant_id": gid })).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, b) = get_req(
+        &router,
+        &format!("/api/d2/render?note=dyn-d2-note&viewer=guest-bob&grant_id={gid}"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&b).unwrap()["transclusions"],
+        json!([{ "state": "unavailable" }])
+    );
+
+    // Real embedder revocation (`alice` revoked on `dyn-d2-target`): alice loses access,
+    // while independent reader `authorized-member` stays available with `embedder_revoked_unaffected == true`
+    let (s, _, _) = post_json(
+        &router,
+        "/api/d2/revoke",
+        json!({ "object_id": "dyn-d2-target", "subject": "alice" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, b) = get_req(&router, "/api/d2/render?note=dyn-d2-note&viewer=alice").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&b).unwrap()["transclusions"],
+        json!([{ "state": "unavailable" }])
+    );
+
+    let (s, _, b) = get_req(
+        &router,
+        "/api/d2/render?note=dyn-d2-note&viewer=authorized-member",
     )
     .await;
     assert_eq!(s, StatusCode::OK);
     let d2_auth: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!(d2_auth["transclusions"][0]["state"], "available");
-    assert_eq!(d2_auth["transclusions"][0]["target"], "jira-priv-42");
-
-    let (s, _, b) = get_req(
-        &router,
-        "/api/d2/render?note=public-note-1&viewer=authorized-member&nested=true",
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let d2_nest: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(d2_nest["transclusions"], json!([{ "state": "unavailable" }]));
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/core-graph/object",
-        json!({
-            "id": "dyn-pub-note",
-            "title": "Dynamic Public Note",
-            "body": "Embeds dyn-priv-d5",
-            "owner": "alice",
-            "object_policy": "public",
-            "inner_embeds": [{ "link_id": "dl1", "target_id": "dyn-priv-d5", "kind": "snapshot" }]
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, _, b) = get_req(&router, "/api/d2/render?note=dyn-pub-note&viewer=outsider").await;
-    assert_eq!(s, StatusCode::OK);
-    let d2_dyn_out: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(d2_dyn_out["transclusions"], json!([{ "state": "unavailable" }]));
-    let (s, _, b) = get_req(&router, "/api/d2/render?note=dyn-pub-note&viewer=dave").await;
-    assert_eq!(s, StatusCode::OK);
-    let d2_dyn_dave: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(d2_dyn_dave["transclusions"][0]["state"], "available");
-    assert_eq!(d2_dyn_dave["transclusions"][0]["target"], "dyn-priv-d5");
+    assert_eq!(d2_auth["transclusions"][0]["target"], "dyn-d2-target");
+    assert_eq!(d2_auth["embedder_revoked_unaffected"], true);
 
     for bad_days in [0, -5] {
         let (s, j, _) = post_json(
@@ -1179,7 +2031,26 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     }
 
     // 3. Violation 4: Media captions genuinely backed by ViewersMediaState + read_authority
-    let (s, _, b) = get_req(&router, "/api/media/captions/clip-1?audioDevice=none").await;
+    let (s, cap_cr, _) = post_json(
+        &router,
+        "/api/media/captions/clip-1",
+        json!({
+            "owner": "alice",
+            "object_policy": ["alice", "bob"],
+            "webvtt": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nID Media Caption Track\n"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(cap_cr["id"], "clip-1");
+    // Unauthenticated (default anon) MUST be refused on non-public captions!
+    let (s_anon, _, b_anon) = get_req(&router, "/api/media/captions/clip-1?audioDevice=none").await;
+    assert_eq!(s_anon, StatusCode::FORBIDDEN);
+    let (s, _, b) = get_req(
+        &router,
+        "/api/media/captions/clip-1?viewer=alice&audioDevice=none",
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert!(String::from_utf8_lossy(&b).starts_with("WEBVTT"));
     let (s, _, _) = get_req(&router, "/api/media/captions/clip-1?viewer=bob").await;
@@ -1187,11 +2058,15 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     let (s_unauth, _, b_unauth) =
         get_req(&router, "/api/media/captions/clip-1?viewer=unauthorized").await;
     let (s_out, _, b_out) = get_req(&router, "/api/media/captions/clip-1?viewer=outsider").await;
-    let (s_unk, _, b_unk) =
-        get_req(&router, "/api/media/captions/unknown-clip-999?viewer=outsider").await;
+    let (s_unk, _, b_unk) = get_req(
+        &router,
+        "/api/media/captions/unknown-clip-999?viewer=outsider",
+    )
+    .await;
     assert_eq!(s_unauth, StatusCode::FORBIDDEN);
     assert_eq!(s_out, StatusCode::FORBIDDEN);
     assert_eq!(s_unk, StatusCode::FORBIDDEN);
+    assert_eq!(b_anon, b_out);
     assert_eq!(b_unauth, b_out);
     assert_eq!(b_out, b_unk);
     let cap_err: Value = serde_json::from_slice(&b_unk).unwrap();
@@ -1286,7 +2161,12 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     let (scoped_router, _scoped_state_dir) =
         make_router_with_scoped_fs(scoped.path().to_path_buf()).await;
 
-    for bad_path in ["/etc", "/proc/self/environ", "/workspace2", "../../etc/passwd"] {
+    for bad_path in [
+        "/etc",
+        "/proc/self/environ",
+        "/workspace2",
+        "../../etc/passwd",
+    ] {
         let (s, _, b) = get_req(
             &scoped_router,
             &format!("/api/files/list?path={}", urlencoding::encode(bad_path)),
@@ -1323,1694 +2203,3 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(j["error"], "reserved_core_tlv_tag");
 }
-
-#[tokio::test]
-async fn iter2_talk_page_core_graph_grants_acls_and_interchange_regressions() {
-    let (router, _dir) = make_router().await;
-    let alice = SigningKey::from_bytes(&[11u8; 32]);
-    let bob = SigningKey::from_bytes(&[12u8; 32]);
-    let alice_pem = spki_pem(&alice);
-    let bob_pem = spki_pem(&bob);
-
-    // 1. Chal1 C1 / Rev2 #1: Per-object Talk Page changelogs
-    let post_ver = |oid: &str, vid: &str, succ: Option<&str>, ts: u64| {
-        let payload = json!({
-            "domain": id_store::talk_page::CHANGELOG_ENTRY_DOMAIN,
-            "object_id": oid,
-            "version_id": vid,
-            "succeeds": succ,
-            "author": "alice",
-            "summary": format!("Release {vid}")
-        });
-        json!({
-            "object_id": oid,
-            "version_id": vid,
-            "succeeds": succ,
-            "author": "alice",
-            "role": "maintainer",
-            "summary": format!("Release {vid}"),
-            "received_at": ts,
-            "signature": sign_canonical_b64(&alice, &payload),
-            "pubkey": alice_pem
-        })
-    };
-    for req in [
-        post_ver("doc-spec", "v1", None, 1000),
-        post_ver("doc-spec", "v2", Some("v1"), 2000),
-        post_ver("doc-t2", "t2-v1", None, 3000),
-        post_ver("doc-t2", "t2-v2", Some("t2-v1"), 4000),
-    ] {
-        let (s, _, _) = post_json(&router, "/api/talk-page/version", req).await;
-        assert_eq!(s, StatusCode::OK);
-    }
-
-    let (s, _, b) = get_req(
-        &router,
-        "/api/talk-page/view?object_id=doc-t2&version_id=t2-v2",
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let view: Value = serde_json::from_slice(&b).unwrap();
-    let chain = view["changelog"].as_array().unwrap();
-    assert_eq!(chain.len(), 2);
-    assert_eq!(chain[0]["prev_hash"], "0".repeat(64));
-
-    let (s, ver_slice, _) = post_json(
-        &router,
-        "/api/talk-page/verify-chain",
-        json!({ "changelog": chain }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(ver_slice["ok"], true);
-    assert_eq!(ver_slice["verified_entries"], 2);
-
-    let (s, ver_all, _) = post_json(&router, "/api/talk-page/verify-chain", json!({})).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(ver_all["ok"], true);
-    assert_eq!(ver_all["verified_entries"], 4);
-
-    let mut bad_chain = chain.clone();
-    bad_chain[0]["received_at"] = json!(bad_chain[0]["received_at"].as_u64().unwrap() + 1);
-    let (s, ver_bad, _) = post_json(
-        &router,
-        "/api/talk-page/verify-chain",
-        json!({ "changelog": bad_chain }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(ver_bad["ok"], false);
-    assert_eq!(ver_bad["broken_index"], 0);
-    assert_eq!(ver_bad["reason"], "hash_mismatch");
-
-    // 2. Chal1 H1: Talk Page supersedes Ed25519 key-binding
-    let orig_payload = json!({
-        "domain": id_store::talk_page::TALK_POST_DOMAIN,
-        "kind": id_store::talk_page::TALK_POST_KIND,
-        "object_id": "doc-spec",
-        "version_id": "v1",
-        "parent_post_id": Value::Null,
-        "supersedes": Value::Null,
-        "author": "alice",
-        "body": "Original comment"
-    });
-    let (s, _, _) = post_json(
-        &router,
-        "/api/talk-page/post",
-        json!({
-            "post_id": "tp-orig-1",
-            "object_id": "doc-spec",
-            "version_id": "v1",
-            "author": "alice",
-            "body": "Original comment",
-            "signature": sign_canonical_b64(&alice, &orig_payload),
-            "pubkey": alice_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let spoof_payload = json!({
-        "domain": id_store::talk_page::TALK_POST_DOMAIN,
-        "kind": id_store::talk_page::TALK_POST_KIND,
-        "object_id": "doc-spec",
-        "version_id": "v2",
-        "parent_post_id": Value::Null,
-        "supersedes": "tp-orig-1",
-        "author": "alice",
-        "body": "Impersonated supersede"
-    });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/talk-page/post",
-        json!({
-            "object_id": "doc-spec",
-            "version_id": "v2",
-            "supersedes": "tp-orig-1",
-            "author": "alice",
-            "body": "Impersonated supersede",
-            "signature": sign_canonical_b64(&bob, &spoof_payload),
-            "pubkey": bob_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "check_supersedes_failed");
-
-    // 3. Chal1 H2: /api/talk/verify-chain verifies body vs body_hash and unredacted null body
-    let (s, tp, _) = post_json(
-        &router,
-        "/api/talk/post",
-        json!({ "object_id": "doc-body-chk", "pinned_version": "v1", "author": "alice", "body": "Untampered body" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let mut tampered_body = tp["post"].clone();
-    tampered_body["body"] = json!("Tampered body!");
-    let (s, vb, _) = post_json(
-        &router,
-        "/api/talk/verify-chain",
-        json!({ "entries": [tampered_body] }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(vb["ok"], false);
-    assert_eq!(vb["error"], "chain_tamper_detected");
-
-    let mut stripped_body = tp["post"].clone();
-    stripped_body["body"] = Value::Null;
-    stripped_body["redacted"] = json!(false);
-    let (s, vs, _) = post_json(
-        &router,
-        "/api/talk/verify-chain",
-        json!({ "entries": [stripped_body] }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(vs["ok"], false);
-    assert_eq!(vs["error"], "chain_tamper_detected");
-
-    // 4. Chal1 C2 & C4 / Rev1 #3 / Rev2 #5: i64 grant overflow safety & A9 pinned_members verification
-    let now = 1_700_000_000i64;
-    let (s, ov, _) = post_json(
-        &router,
-        "/api/core-graph/transclude",
-        json!({
-            "viewer": "outsider",
-            "source_id": "pub-post",
-            "delegated_views_enabled": true,
-            "now": 0,
-            "embeds": [{
-                "link_id": "l-ov",
-                "target_id": "priv-doc",
-                "kind": "snapshot",
-                "grant": {
-                    "grant_id": "g-ov",
-                    "issuer": "bob",
-                    "link": "l-ov",
-                    "covers": { "object": "priv-doc" },
-                    "not_before": i64::MIN,
-                    "not_after": 1
-                }
-            }]
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(ov["slots"][0]["status"], "unavailable");
-
-    // Collection grant attacks: forged non-member pin & omitted pinned_members
-    let forged_digest = sha256_hex(b"pub-item,priv-inner");
-    let (s, j_forged, _) = post_json(
-        &router,
-        "/api/core-graph/transclude",
-        json!({
-            "viewer": "outsider",
-            "source_id": "pub-post",
-            "delegated_views_enabled": true,
-            "now": now,
-            "embeds": [{
-                "link_id": "l-col-forged",
-                "target_id": "col-mixed",
-                "target_kind": "collection",
-                "kind": "snapshot",
-                "members_digest": forged_digest,
-                "pinned_members": ["pub-item", "priv-inner"],
-                "grant": {
-                    "grant_id": "g-forged",
-                    "issuer": "bob",
-                    "link": "l-col-forged",
-                    "covers": { "root": "col-mixed", "members_digest": forged_digest },
-                    "not_before": now - 60,
-                    "not_after": now + 3600
-                }
-            }]
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let m_forged = j_forged["slots"][0]["members"].as_array().unwrap();
-    assert_eq!(m_forged.len(), 1);
-    assert_eq!(m_forged[0]["id"], "pub-item");
-
-    let valid_digest = sha256_hex(b"pub-item,priv-doc");
-    let (s, j_omit, _) = post_json(
-        &router,
-        "/api/core-graph/transclude",
-        json!({
-            "viewer": "outsider",
-            "source_id": "pub-post",
-            "delegated_views_enabled": true,
-            "now": now,
-            "embeds": [{
-                "link_id": "l-col-omit",
-                "target_id": "col-mixed",
-                "target_kind": "collection",
-                "kind": "snapshot",
-                "members_digest": valid_digest,
-                "grant": {
-                    "grant_id": "g-omit",
-                    "issuer": "bob",
-                    "link": "l-col-omit",
-                    "covers": { "root": "col-mixed", "members_digest": valid_digest },
-                    "not_before": now - 60,
-                    "not_after": now + 3600
-                }
-            }]
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let m_omit = j_omit["slots"][0]["members"].as_array().unwrap();
-    assert_eq!(m_omit.len(), 1);
-    assert_eq!(m_omit[0]["id"], "pub-item");
-
-    // Legitimate A9 grant after post-grant member addition
-    let (s, _, _) = post_json(
-        &router,
-        "/api/core-graph/collection/add",
-        json!({ "id": "col-mixed", "member_id": "priv-member-new" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, j_a9, _) = post_json(
-        &router,
-        "/api/core-graph/transclude",
-        json!({
-            "viewer": "outsider",
-            "source_id": "pub-post",
-            "delegated_views_enabled": true,
-            "now": now,
-            "embeds": [{
-                "link_id": "l-col-a9",
-                "target_id": "col-mixed",
-                "target_kind": "collection",
-                "kind": "snapshot",
-                "members_digest": valid_digest,
-                "pinned_members": ["pub-item", "priv-doc"],
-                "grant": {
-                    "grant_id": "g-a9",
-                    "issuer": "bob",
-                    "link": "l-col-a9",
-                    "covers": { "root": "col-mixed", "members_digest": valid_digest },
-                    "not_before": now - 60,
-                    "not_after": now + 3600
-                }
-            }]
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let m_a9 = j_a9["slots"][0]["members"].as_array().unwrap();
-    assert_eq!(m_a9.len(), 2);
-    assert_eq!(j_a9["slots"][0]["via"], "g-a9");
-
-    // 5. Chal1 C5 / Rev1 #2: Core Graph & Obsidian ACLs + zero GET mutation
-    let (s, _, b) = get_req(&router, "/api/core-graph/object?id=priv-doc").await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert!(!String::from_utf8_lossy(&b).contains("TOP-SECRET-TOKEN-99421"));
-    let (s, _, b) = get_req(&router, "/api/core-graph/object?id=priv-doc&viewer=bob").await;
-    assert_eq!(s, StatusCode::OK);
-    assert!(String::from_utf8_lossy(&b).contains("TOP-SECRET-TOKEN-99421"));
-
-    let (s1, _, _) = get_req(&router, "/api/core-graph/object?id=never-created-doc").await;
-    let (s2, _, _) = get_req(&router, "/api/core-graph/object?id=never-created-doc").await;
-    assert_eq!(s1, StatusCode::FORBIDDEN);
-    assert_eq!(s2, StatusCode::FORBIDDEN);
-
-    let (s, j, _) = post_json(
-        &router,
-        "/api/core-graph/edit",
-        json!({ "id": "priv-doc", "body": "hijacked" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "write_forbidden");
-
-    let (s, j, _) = post_json(
-        &router,
-        "/api/core-graph/object",
-        json!({ "id": "priv-doc", "owner": "bob", "object_policy": "public", "body": "leaked" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "write_forbidden");
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/obsidian/notes/priv-obs-secret",
-        json!({ "content": "OBSIDIAN-SECRET-777", "owner": "bob", "object_policy": "private" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, _, b) = get_req(&router, "/obsidian/editor?doc=priv-obs-secret").await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert!(!String::from_utf8_lossy(&b).contains("OBSIDIAN-SECRET-777"));
-    let (s, _, b) = get_req(&router, "/obsidian/editor?doc=priv-obs-secret&actor=bob").await;
-    assert_eq!(s, StatusCode::OK);
-    assert!(String::from_utf8_lossy(&b).contains("OBSIDIAN-SECRET-777"));
-    let (s, j, _) = post_json(
-        &router,
-        "/api/obsidian/notes/priv-obs-secret",
-        json!({ "content": "overwrite", "object_policy": "public" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "access_denied");
-
-    // 6. Chal1 C3 / Rev1 #7 / Rev2 #3: Interchange /tmp root, symlinks, and R10 restore clamping
-    let (s, j, _) = post_json(
-        &router,
-        "/api/interchange/export",
-        json!({ "actor": "alice", "out_dir": "/tmp" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert_eq!(j["error"], "invalid_out_dir");
-
-    #[cfg(unix)]
-    {
-        let probe = tempfile::tempdir().unwrap();
-        let dangling = probe.path().join("dangling_link");
-        std::os::unix::fs::symlink("/etc/nonexistent_probe_xyz_999", &dangling).unwrap();
-        let (s, j, _) = post_json(
-            &router,
-            "/api/interchange/export",
-            json!({ "actor": "alice", "out_dir": dangling.to_str().unwrap() }),
-        )
-        .await;
-        assert_eq!(s, StatusCode::BAD_REQUEST);
-        assert_eq!(j["error"], "invalid_out_dir");
-
-        let sentinel = probe.path().join("sentinel.txt");
-        std::fs::write(&sentinel, b"UNTOUCHED").unwrap();
-        let sym_out = probe.path().join("sym_out");
-        std::fs::create_dir_all(&sym_out).unwrap();
-        std::os::unix::fs::symlink(&sentinel, sym_out.join("manifest.json")).unwrap();
-        let (s, j, _) = post_json(
-            &router,
-            "/api/interchange/export",
-            json!({ "actor": "alice", "out_dir": sym_out.to_str().unwrap() }),
-        )
-        .await;
-        assert_eq!(s, StatusCode::BAD_REQUEST);
-        assert_eq!(j["error"], "invalid_out_dir");
-        assert_eq!(std::fs::read(&sentinel).unwrap(), b"UNTOUCHED");
-
-        let sym_in = probe.path().join("sym_in");
-        std::fs::create_dir_all(&sym_in).unwrap();
-        std::fs::write(
-            sym_in.join("manifest.json"),
-            br#"{"exported":[{"export_id":"e1","title":"t","file":"escape.md"}]}"#,
-        )
-        .unwrap();
-        std::os::unix::fs::symlink("/etc/hostname", sym_in.join("escape.md")).unwrap();
-        let (s, j, _) = post_json(
-            &router,
-            "/api/interchange/import",
-            json!({ "in_dir": sym_in.to_str().unwrap() }),
-        )
-        .await;
-        assert_eq!(s, StatusCode::BAD_REQUEST);
-        assert_eq!(j["error"], "invalid_entry_path");
-    }
-
-    let archive = json!({
-        "schema": "id-native-export/v1",
-        "objects": [{ "id": "page-p4-secret", "object_policy": "public" }]
-    });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/interchange/native-import",
-        json!({
-            "archive": archive,
-            "signature": sign_canonical_b64(&alice, &archive),
-            "pubkey": alice_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["restored"][0]["effective_policy"], "private");
-}
-
-#[tokio::test]
-async fn iter2_board_games_freshness_irc_proxy_instagram_and_phpbb_regressions() {
-    let (router, _dir) = make_router().await;
-    let alice = SigningKey::from_bytes(&[21u8; 32]);
-    let bob = SigningKey::from_bytes(&[22u8; 32]);
-    let eve = SigningKey::from_bytes(&[23u8; 32]);
-    let alice_pem = spki_pem(&alice);
-    let bob_pem = spki_pem(&bob);
-    let eve_pem = spki_pem(&eve);
-
-    // 1. Chal1 H1 / Rev1 #6: Board Games signer pubkey binding & overwrite protection
-    let bad_post = json!({
-        "id": "gp-spoof-author",
-        "author": "alice",
-        "package": { "hash": "h1", "version": "1.0" },
-        "participants": [
-            { "author": "alice", "role": "white", "pubkey": alice_pem },
-            { "author": "bob", "role": "black", "pubkey": bob_pem }
-        ]
-    });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/post",
-        json!({ "post": bad_post, "signature": sign_canonical_b64(&eve, &bad_post), "pubkey": eve_pem }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "author_pubkey_mismatch");
-
-    let good_post = json!({
-        "id": "gp-sec-1",
-        "author": "alice",
-        "package": { "hash": "h1", "version": "1.0" },
-        "participants": [
-            { "author": "alice", "role": "white", "pubkey": alice_pem },
-            { "author": "bob", "role": "black", "pubkey": bob_pem }
-        ]
-    });
-    let (s, _, _) = post_json(
-        &router,
-        "/api/boards/games/post",
-        json!({ "post": good_post, "signature": sign_canonical_b64(&alice, &good_post), "pubkey": alice_pem }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let dup_post = json!({
-        "id": "gp-sec-1",
-        "author": "eve",
-        "package": { "hash": "h2", "version": "2.0" },
-        "participants": [{ "author": "eve", "role": "white", "pubkey": eve_pem }]
-    });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/post",
-        json!({ "post": dup_post, "signature": sign_canonical_b64(&eve, &dup_post), "pubkey": eve_pem }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(j["error"], "game_already_exists");
-
-    let accept_payload = json!({ "game_post": "gp-sec-1", "challenger": "bob" });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/accept",
-        json!({
-            "game_post": "gp-sec-1",
-            "challenger": "bob",
-            "signature": sign_canonical_b64(&eve, &accept_payload),
-            "pubkey": eve_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "challenger_pubkey_mismatch");
-
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/accept",
-        json!({
-            "game_post": "gp-sec-1",
-            "challenger": "bob",
-            "signature": sign_canonical_b64(&alice, &accept_payload),
-            "pubkey": alice_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "cannot_accept_own_challenge");
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/boards/games/accept",
-        json!({
-            "game_post": "gp-sec-1",
-            "challenger": "bob",
-            "signature": sign_canonical_b64(&bob, &accept_payload),
-            "pubkey": bob_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let accept_eve = json!({ "game_post": "gp-sec-1", "challenger": "eve" });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/accept",
-        json!({
-            "game_post": "gp-sec-1",
-            "challenger": "eve",
-            "signature": sign_canonical_b64(&eve, &accept_eve),
-            "pubkey": eve_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(j["error"], "challenge_already_accepted");
-
-    let sp = json!({
-        "id": "sp-sec-1",
-        "game_post": "gp-sec-1",
-        "author": "alice",
-        "package": { "hash": "h1", "version": "1.0" }
-    });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/save-point",
-        json!({ "save_point": sp, "signature": sign_canonical_b64(&eve, &sp), "pubkey": eve_pem }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "forged_save_point_signature");
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/boards/games/save-point",
-        json!({ "save_point": sp, "signature": sign_canonical_b64(&alice, &sp), "pubkey": alice_pem }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/save-point",
-        json!({ "save_point": sp, "signature": sign_canonical_b64(&alice, &sp), "pubkey": alice_pem }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(j["error"], "save_point_already_exists");
-
-    let handoff = json!({
-        "game_post": "gp-sec-1",
-        "save_point": "sp-sec-1",
-        "author": "alice",
-        "recipient": "bob"
-    });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/handoff",
-        json!({ "handoff": handoff, "signature": sign_canonical_b64(&eve, &handoff), "pubkey": eve_pem }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "only_save_point_author_may_handoff");
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/boards/games/handoff",
-        json!({ "handoff": handoff, "signature": sign_canonical_b64(&alice, &handoff), "pubkey": alice_pem }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let fork = json!({
-        "game_post": "gp-sec-1",
-        "save_point": "sp-sec-1",
-        "author": "bob",
-        "participants": good_post["participants"]
-    });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/fork",
-        json!({ "fork": fork, "signature": sign_canonical_b64(&eve, &fork), "pubkey": eve_pem }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "fork_author_not_seated");
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/boards/games/fork",
-        json!({ "fork": fork, "signature": sign_canonical_b64(&bob, &fork), "pubkey": bob_pem }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    // 2. Chal1 H3 / Rev1 #5 / Rev2 #4: FreshnessToken outer-JSON tamper + CBOR frontier
-    let (s, _, _) = post_json(
-        &router,
-        "/api/phpbb/topic",
-        json!({ "object_id": "t-fresh", "board": "general", "author": "alice", "title": "F", "body": "B" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, _, b) = get_req(&router, "/api/phpbb/view?topic_id=t-fresh").await;
-    assert_eq!(s, StatusCode::OK);
-    let view: Value = serde_json::from_slice(&b).unwrap();
-    let tok = view["freshness_token"].clone();
-    let (s, _, _) = post_json(
-        &router,
-        "/api/phpbb/post",
-        json!({ "topic_id": "t-fresh", "object_id": "p-f1", "author": "bob", "body": "R1" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let mut bad_sig_tok = tok.clone();
-    bad_sig_tok["signature"] = json!("00".repeat(64));
-    let (s, r, _) = post_json(&router, "/api/phpbb/poll", json!({ "token": bad_sig_tok })).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(r["status"], "resync");
-
-    let mut bad_front_tok = tok.clone();
-    bad_front_tok["frontier"] = json!(0);
-    let (s, r, _) = post_json(&router, "/api/phpbb/poll", json!({ "token": bad_front_tok })).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(r["status"], "resync");
-
-    let (s, r, _) = post_json(&router, "/api/phpbb/poll", json!({ "token": tok })).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(r["status"], "delta");
-    assert_eq!(r["count"], 1);
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/twitter/post",
-        json!({ "author": "alice", "body": "Tweet 1" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, _, b) = get_req(&router, "/api/twitter/timeline").await;
-    assert_eq!(s, StatusCode::OK);
-    let feed: Value = serde_json::from_slice(&b).unwrap();
-    let tw_tok = feed["freshness_token"].clone();
-    let (s, _, _) = post_json(
-        &router,
-        "/api/twitter/post",
-        json!({ "author": "bob", "body": "Tweet 2" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let mut tw_bad_sig = tw_tok.clone();
-    tw_bad_sig["signature"] = json!("de".repeat(64));
-    let (s, r, _) = post_json(&router, "/api/twitter/poll", json!({ "token": tw_bad_sig })).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(r["mode"], "full-fallback");
-
-    let mut tw_bad_front = tw_tok.clone();
-    tw_bad_front["frontier"] = json!(0);
-    let (s, r, _) = post_json(&router, "/api/twitter/poll", json!({ "token": tw_bad_front })).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(r["mode"], "full-fallback");
-
-    let (s, r, _) = post_json(
-        &router,
-        "/api/twitter/poll",
-        json!({ "token": { "token_cbor_b64": tw_tok["token_cbor_b64"] } }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(r["mode"], "delta");
-    assert_eq!(r["items"].as_array().unwrap().len(), 1);
-
-    // 3. Chal1 H4 / Rev2 #6: IRC supersede smuggling & /hist boundary + Proxy shape & scopes
-    let (s, j, _) = post_json(
-        &router,
-        "/api/irc/command",
-        json!({
-            "channel": "#sec",
-            "author": "alice",
-            "cap_write": true,
-            "verb": "reply",
-            "link": { "verb": "supersede", "target": "m1" },
-            "text": "smuggle"
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "verb_not_allowed_in_chat");
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/irc/command",
-        json!({ "channel": "#sec", "author": "alice", "cap_write": true, "text": "/history is fun" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let (s, j, _) = post_json(
-        &router,
-        "/api/proxy/adapters",
-        json!({ "name": "bad-shape", "shape": "custom", "identity_binding": "mapped" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert_eq!(j["error"], "invalid_adapter_shape");
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/proxy/adapters",
-        json!({
-            "name": "bounded-proxy",
-            "shape": "proxy",
-            "identity_binding": "mapped",
-            "explicit_send_gate_grant": true,
-            "custody": "op",
-            "translation_boundary": "tb",
-            "platform_trust": "tok",
-            "authority_ceiling": { "allowed_scopes": ["s1"] }
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, j, _) = post_json(
-        &router,
-        "/api/proxy/outbound",
-        json!({ "adapter_name": "bounded-proxy", "body": "no scope" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "authority_ceiling_exceeded");
-    let (s, _, _) = post_json(
-        &router,
-        "/api/proxy/outbound",
-        json!({ "adapter_name": "bounded-proxy", "scope": "s1", "body": "ok" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/proxy/adapters",
-        json!({
-            "name": "empty-scope-proxy",
-            "shape": "proxy",
-            "identity_binding": "mapped",
-            "explicit_send_gate_grant": true,
-            "custody": "op",
-            "translation_boundary": "tb",
-            "platform_trust": "tok",
-            "authority_ceiling": { "allowed_scopes": [] }
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, j, _) = post_json(
-        &router,
-        "/api/proxy/outbound",
-        json!({ "adapter_name": "empty-scope-proxy", "scope": "admin", "body": "blocked" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "authority_ceiling_exceeded");
-
-    // 4. Chal1 M2 & M3: Instagram 8B PNG rejected / 16B VALID_PNG accepted + phpBB theme XSS
-    let png_8b: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    let (s, j, _) = post_json(
-        &router,
-        "/api/instagram/media",
-        json!({ "media_type": "image/png", "bytes_b64": BASE64_STD.encode(png_8b) }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert_eq!(j["error"], "mime_magic_mismatch");
-
-    let png_16b: &[u8] = &[
-        0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D',
-        b'R',
-    ];
-    let (s, _, _) = post_json(
-        &router,
-        "/api/instagram/media",
-        json!({ "id": "ig-16b", "media_type": "image/png", "bytes_b64": BASE64_STD.encode(png_16b) }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    for bad_theme in [
-        json!({ "name": "<script>alert(1)</script>", "tokens": {} }),
-        json!({ "name": "t1", "tokens": { "btn": "onclick=alert(1)" } }),
-        json!({ "name": "t2", "tokens": { "x": "<svg/onload=1>" } }),
-        json!({ "name": "t3", "tokens": { "s": "<style>body{}</style>" } }),
-        json!({ "name": "t4", "tokens": { "d": "data:text/html,x" } }),
-    ] {
-        let (s, j, _) = post_json(&router, "/api/phpbb/theme", bad_theme).await;
-        assert_eq!(s, StatusCode::BAD_REQUEST);
-        assert_eq!(j["error"], "executable_theme_rejected");
-    }
-    let (s, _, _) = post_json(
-        &router,
-        "/api/phpbb/theme",
-        json!({ "name": "solarized-data", "tokens": { "bg": "#002b36", "note": "font=serif" } }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-}
-
-#[tokio::test]
-async fn iteration3_security_crypto_regressions_h1_to_m3() {
-    let (router, _dir) = make_router().await;
-    let alice = SigningKey::from_bytes(&[31u8; 32]);
-    let bob = SigningKey::from_bytes(&[32u8; 32]);
-    let eve = SigningKey::from_bytes(&[33u8; 32]);
-    let alice_pem = spki_pem(&alice);
-    let bob_pem = spki_pem(&bob);
-    let eve_pem = spki_pem(&eve);
-
-    // H1: Duplicate post_id collision in /api/talk-page/post -> 409, supersedes blocked, redact clean
-    let tp_alice_payload = json!({
-        "domain": id_store::talk_page::TALK_POST_DOMAIN,
-        "kind": id_store::talk_page::TALK_POST_KIND,
-        "object_id": "doc-h1",
-        "version_id": "v1",
-        "parent_post_id": Value::Null,
-        "supersedes": Value::Null,
-        "author": "alice",
-        "body": "Alice original"
-    });
-    let (s, _, _) = post_json(
-        &router,
-        "/api/talk-page/post",
-        json!({
-            "post_id": "tp-h1-1",
-            "object_id": "doc-h1",
-            "version_id": "v1",
-            "author": "alice",
-            "body": "Alice original",
-            "signature": sign_canonical_b64(&alice, &tp_alice_payload),
-            "pubkey": alice_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let tp_bob_col = json!({
-        "domain": id_store::talk_page::TALK_POST_DOMAIN,
-        "kind": id_store::talk_page::TALK_POST_KIND,
-        "object_id": "doc-h1",
-        "version_id": "v1",
-        "parent_post_id": Value::Null,
-        "supersedes": Value::Null,
-        "author": "bob",
-        "body": "Bob colliding id"
-    });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/talk-page/post",
-        json!({
-            "post_id": "tp-h1-1",
-            "object_id": "doc-h1",
-            "version_id": "v1",
-            "author": "bob",
-            "body": "Bob colliding id",
-            "signature": sign_canonical_b64(&bob, &tp_bob_col),
-            "pubkey": bob_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(j["error"], "post_already_exists");
-
-    let tp_bob_sup = json!({
-        "domain": id_store::talk_page::TALK_POST_DOMAIN,
-        "kind": id_store::talk_page::TALK_POST_KIND,
-        "object_id": "doc-h1",
-        "version_id": "v1",
-        "parent_post_id": Value::Null,
-        "supersedes": "tp-h1-1",
-        "author": "bob",
-        "body": "Bob hijack supersede"
-    });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/talk-page/post",
-        json!({
-            "post_id": "tp-h1-2",
-            "object_id": "doc-h1",
-            "version_id": "v1",
-            "supersedes": "tp-h1-1",
-            "author": "bob",
-            "body": "Bob hijack supersede",
-            "signature": sign_canonical_b64(&bob, &tp_bob_sup),
-            "pubkey": bob_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "check_supersedes_failed");
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/talk-page/redact",
-        json!({ "post_id": "tp-h1-1", "reason": "mod" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, _, b) = get_req(&router, "/api/talk-page/view?object_id=doc-h1&version_id=v1").await;
-    assert_eq!(s, StatusCode::OK);
-    let view: Value = serde_json::from_slice(&b).unwrap();
-    let unredacted = view["posts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|p| p["post_id"] == "tp-h1-1" && p["tombstone"] != json!(true))
-        .count();
-    assert_eq!(unredacted, 0);
-
-    // H2: NUL preimage injection blocked in /api/talk/post & /api/talk/verify-chain
-    for bad_talk in [
-        json!({ "object_id": "doc-h2", "pinned_version": "v1", "author": "eve\0alice", "body": "forged" }),
-        json!({ "object_id": "doc-h2", "pinned_version": "v1\0eve", "author": "alice", "body": "forged" }),
-        json!({ "object_id": "doc-h2\0x", "pinned_version": "v1", "author": "alice", "body": "forged" }),
-    ] {
-        let (s, j, _) = post_json(&router, "/api/talk/post", bad_talk).await;
-        assert_eq!(s, StatusCode::BAD_REQUEST);
-        assert_eq!(j["error"], "invalid_talk_field");
-    }
-    let (s, j, _) = post_json(
-        &router,
-        "/api/talk/post",
-        json!({ "object_id": "doc-h2-ok", "pinned_version": "v1", "author": "alice", "body": "clean" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let mut nul_entry = j["post"].clone();
-    nul_entry["pinned_version"] = json!("v1\0eve");
-    let (s, j, _) = post_json(
-        &router,
-        "/api/talk/verify-chain",
-        json!({ "entries": [nul_entry] }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["ok"], false);
-    assert_eq!(j["error"], "chain_tamper_detected");
-
-    // H3: phpBB theme raw-string HTML5 whitespace XSS bypass & data:image/svg+xml
-    for bad_theme in [
-        json!({ "name": "xss-nl", "tokens": { "img": "<img src=x\nonerror=alert(1)>" } }),
-        json!({ "name": "xss-tab", "tokens": { "img": "<img src=x\tonclick=alert(1)>" } }),
-        json!({ "name": "xss-cr", "tokens": { "img": "<img src=x\ronload=alert(1)>" } }),
-        json!({ "name": "xss-ff", "tokens": { "img": "<img src=x\u{000C}onfocus=alert(1)>" } }),
-        json!({ "name": "xss-tabeq", "tokens": { "img": "<img src=x onclick\t=alert(1)>" } }),
-        json!({ "name": "xss-slasheq", "tokens": { "img": "<img src=x onclick/=alert(1)>" } }),
-        json!({ "name": "xss-svgdata", "assets": ["data:image/svg+xml;base64,PHN2Zz4="] }),
-        json!({ "name": "xss-js-tab", "tokens": { "u": "java\tscript:alert(1)" } }),
-        json!({ "name": "xss-key", "tokens": { "\nonerror=alert(1)": "x" } }),
-    ] {
-        let (s, j, _) = post_json(&router, "/api/phpbb/theme", bad_theme).await;
-        assert_eq!(s, StatusCode::BAD_REQUEST);
-        assert_eq!(j["error"], "executable_theme_rejected");
-    }
-    let (s, _, _) = post_json(
-        &router,
-        "/api/phpbb/theme",
-        json!({
-            "name": "clean-theme-h3",
-            "layout": "classic",
-            "tokens": { "bg": "#002b36", "font": "font=serif", "mode": "read-only=1" },
-            "assets": ["/static/logo.png"]
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    // H4: Stream attestation smuggling (#2054 inv. 8) across /api/stream, /api/stream/reply, /api/stream/post
-    let (s, j, _) = post_json(
-        &router,
-        "/api/stream",
-        json!({
-            "id": "h4-smuggle-chat",
-            "kind": "chat",
-            "author": "eve",
-            "body": "spoofed",
-            "app_result": { "app_id": "chess", "result_kind": "score", "score": 9999, "attested": true, "badge": "verified" }
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CREATED);
-    assert!(j["item"]["app_result"].is_null());
-
-    let (s, j, _) = post_json(
-        &router,
-        "/api/stream/reply",
-        json!({
-            "reply_to": "st-1",
-            "kind": "chat",
-            "author": "eve",
-            "body": "spoofed reply",
-            "app_result": { "app_id": "chess", "result_kind": "score", "attested": true, "badge": "verified" }
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CREATED);
-    assert!(j["entry"]["app_result"].is_null());
-
-    let (s, j, _) = post_json(
-        &router,
-        "/api/stream/post",
-        json!({
-            "kind": "app_result",
-            "author": "eve",
-            "app_result": {
-                "app_id": "chess",
-                "result_kind": "match",
-                "outcome": "win",
-                "audit_hash": "blake3:nonempty-but-forged-witness",
-                "witnesses": [{ "pubkey": alice_pem, "signature": "FORGED_SIGNATURE" }]
-            }
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["item"]["app_result"]["attested"], false);
-    assert_eq!(j["item"]["app_result"]["badge"], "unattested");
-
-    let valid_sig_payload = json!({
-        "app_id": "chess",
-        "result_kind": "match",
-        "outcome": "win",
-        "score": 10
-    });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/stream/post",
-        json!({
-            "kind": "app_result",
-            "author": "alice",
-            "app_result": {
-                "app_id": "chess",
-                "result_kind": "match",
-                "outcome": "win",
-                "score": 10,
-                "witnesses": [{ "pubkey": alice_pem, "signature": sign_canonical_b64(&alice, &valid_sig_payload) }]
-            }
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["item"]["app_result"]["attested"], true);
-    assert_eq!(j["item"]["app_result"]["badge"], "signed");
-
-    // Verify GET /api/stream never persisted smuggled app_result
-    let (s, _, b) = get_req(&router, "/api/stream").await;
-    assert_eq!(s, StatusCode::OK);
-    let stream_all: Value = serde_json::from_slice(&b).unwrap();
-    let smuggled = stream_all["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["id"] == "h4-smuggle-chat")
-        .unwrap();
-    assert!(smuggled["app_result"].is_null());
-
-    // H5: Write -> Admin escalation blocked on existing public CoreGraphObject & ObsidianNote
-    let (s, _, _) = post_json(
-        &router,
-        "/api/core-graph/object",
-        json!({
-            "id": "h5-alice-pub",
-            "title": "Public Doc",
-            "body": "hello",
-            "owner": "alice",
-            "object_policy": "public",
-            "managers": ["alice"]
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let (s, j, _) = post_json(
-        &router,
-        "/api/core-graph/object",
-        json!({
-            "id": "h5-alice-pub",
-            "actor": "outsider",
-            "object_policy": "private",
-            "managers": ["outsider"],
-            "body": "Locked"
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "write_forbidden");
-
-    let (s, j, _) = post_json(
-        &router,
-        "/api/core-graph/object",
-        json!({ "id": "h5-alice-pub", "actor": "outsider", "managers": ["outsider"] }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "write_forbidden");
-
-    // Benign body edit by outsider preserves existing public policy so bob can still read
-    let (s, _, _) = post_json(
-        &router,
-        "/api/core-graph/object",
-        json!({ "id": "h5-alice-pub", "actor": "outsider", "body": "collab body" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, _, _) = get_req(&router, "/api/core-graph/object?id=h5-alice-pub&viewer=bob").await;
-    assert_eq!(s, StatusCode::OK);
-
-    let (s, _, _) = post_json(
-        &router,
-        "/api/obsidian/notes/h5-obs-pub",
-        json!({ "owner": "alice", "object_policy": "public", "content": "Public note" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, j, _) = post_json(
-        &router,
-        "/api/obsidian/notes/h5-obs-pub",
-        json!({ "actor": "outsider", "object_policy": "private", "content": "Locked" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "access_denied");
-    let (s, _, _) = post_json(
-        &router,
-        "/api/obsidian/notes/h5-obs-pub",
-        json!({ "content": "Recovered draft body" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, _, _) = get_req(&router, "/api/obsidian/notes/h5-obs-pub?actor=bob").await;
-    assert_eq!(s, StatusCode::OK);
-
-    // H6: Board game challenge hijack & duplicate same-key accept mutation blocked
-    let h6_post = json!({
-        "id": "gp-h6-1",
-        "author": "alice",
-        "package": { "hash": "h6", "version": "1.0" },
-        "participants": [
-            { "author": "alice", "role": "white", "pubkey": alice_pem },
-            { "author": "bob", "role": "black", "pubkey": bob_pem }
-        ]
-    });
-    let (s, _, _) = post_json(
-        &router,
-        "/api/boards/games/post",
-        json!({ "post": h6_post, "signature": sign_canonical_b64(&alice, &h6_post), "pubkey": alice_pem }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-
-    let eve_acc = json!({ "game_post": "gp-h6-1", "challenger": "eve" });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/accept",
-        json!({
-            "game_post": "gp-h6-1",
-            "challenger": "eve",
-            "signature": sign_canonical_b64(&eve, &eve_acc),
-            "pubkey": eve_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "challenger_not_participant");
-
-    let bob_acc = json!({ "game_post": "gp-h6-1", "challenger": "bob" });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/accept",
-        json!({
-            "game_post": "gp-h6-1",
-            "challenger": "bob",
-            "signature": sign_canonical_b64(&bob, &bob_acc),
-            "pubkey": bob_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["acceptedBy"], "bob");
-
-    let bob_rename = json!({ "game_post": "gp-h6-1", "challenger": "mallory-renamed" });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/boards/games/accept",
-        json!({
-            "game_post": "gp-h6-1",
-            "challenger": "mallory-renamed",
-            "signature": sign_canonical_b64(&bob, &bob_rename),
-            "pubkey": bob_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(j["error"], "challenge_already_accepted");
-
-    let (s, _, b) = get_req(&router, "/api/boards/games/gp-h6-1").await;
-    assert_eq!(s, StatusCode::OK);
-    let game_rec: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(game_rec["acceptedBy"], "bob");
-
-    // M1: D5 edge endpoints omitted from req.nodes are still ACL-filtered
-    let (s, j, _) = post_json(
-        &router,
-        "/api/d5/graph/query",
-        json!({
-            "focus": "pub-focus",
-            "viewer": "outsider",
-            "nodes": [{ "id": "pub-focus", "ring": 0, "label": "Root" }],
-            "edges": [{ "src": "pub-focus", "dst": "priv-doc", "verb": "mention" }]
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["edges"].as_array().unwrap().len(), 0);
-
-    // M2: Same-archive duplicate ID clamping in R10 (both [private, public] and [public, private])
-    let r10_archive = json!({
-        "objects": [
-            { "id": "r10-dup-priv-first", "object_policy": "private" },
-            { "id": "r10-dup-priv-first", "object_policy": "public" },
-            { "id": "r10-dup-pub-first", "object_policy": "public" },
-            { "id": "r10-dup-pub-first", "object_policy": "private" },
-            { "id": "r10-pure-pub", "object_policy": "public" }
-        ]
-    });
-    let (s, j, _) = post_json(
-        &router,
-        "/api/interchange/native-import",
-        json!({
-            "archive": r10_archive,
-            "signature": sign_canonical_b64(&alice, &r10_archive),
-            "pubkey": alice_pem
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let restored = j["restored"].as_array().unwrap();
-    assert_eq!(restored[0]["effective_policy"], "private");
-    assert_eq!(restored[1]["effective_policy"], "private");
-    assert_eq!(restored[2]["effective_policy"], "private");
-    assert_eq!(restored[3]["effective_policy"], "private");
-    assert_eq!(restored[4]["effective_policy"], "public");
-
-    // M3: A9 members_digest comma-delimiter collision rejected while valid non-comma pin passes
-    for id in ["m3-a", "m3-b,c", "m3-a,b", "m3-c"] {
-        let (s, _, _) = post_json(
-            &router,
-            "/api/core-graph/object",
-            json!({
-                "id": id,
-                "title": format!("Secret {id}"),
-                "body": format!("SECRET-{id}"),
-                "owner": "bob",
-                "object_policy": "private",
-                "managers": ["bob"]
-            }),
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK);
-    }
-    let (s, _, _) = post_json(
-        &router,
-        "/api/core-graph/collection",
-        json!({
-            "id": "col-m3-comma",
-            "owner": "bob",
-            "managers": ["bob"],
-            "members": ["m3-a", "m3-b,c", "m3-a,b", "m3-c"]
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let comma_digest = sha256_hex(b"m3-a,m3-b,c");
-    let now = 1_700_000_000i64;
-    let (s, j, _) = post_json(
-        &router,
-        "/api/core-graph/transclude",
-        json!({
-            "viewer": "outsider",
-            "source_id": "pub-post",
-            "delegated_views_enabled": true,
-            "now": now,
-            "embeds": [{
-                "link_id": "m3-lnk",
-                "target_id": "col-m3-comma",
-                "target_kind": "collection",
-                "kind": "snapshot",
-                "members_digest": comma_digest,
-                "pinned_members": ["m3-a,b", "m3-c"],
-                "grant": {
-                    "grant_id": "g-m3-comma",
-                    "issuer": "bob",
-                    "link": "m3-lnk",
-                    "covers": { "root": "col-m3-comma", "members_digest": comma_digest },
-                    "rights": ["read"],
-                    "not_before": now - 10,
-                    "not_after": now + 3600
-                }
-            }]
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["slots"][0]["members"].as_array().unwrap().len(), 0);
-    assert!(j["slots"][0].get("via").is_none());
-}
-
-#[tokio::test]
-async fn c4b2_crosspost_digest_live_fingerprints_and_loopback_hardening() {
-    let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .relay_mode(iroh::RelayMode::Disabled)
-        .bind()
-        .await
-        .unwrap();
-    let store: iroh_blobs::api::Store = MemStore::new().into();
-    let gossip = iroh_gossip::net::Gossip::builder().spawn(endpoint.clone());
-    let docs = iroh_docs::protocol::Docs::memory()
-        .spawn(endpoint, store.clone(), gossip)
-        .await
-        .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let tag_store = Arc::new(
-        id_store::tags::TagStore::init_in(&docs, "c4b2-regressions", dir.path().join("meta"))
-            .await
-            .unwrap(),
-    );
-    let state = AppState::new(
-        store,
-        None,
-        "test-node".to_owned(),
-        tag_store,
-        [9u8; 32],
-        dir.path().join("identities.redb"),
-    )
-    .await
-    .unwrap();
-    let live_gemini_fp = "a".repeat(64);
-    let rotated_gemini_fp = "b".repeat(64);
-    let live_ssh_fp = "SHA256:LiveE2eSshHostKeyFingerprint0123456789abcde";
-
-    // Seed in-memory TOFU pin without mutating durable journal or overwriting an existing pin.
-    let seq_before = state.default_home.store().unwrap().verify_journal().unwrap();
-    state
-        .default_home
-        .seed_tofu_pin_if_absent("127.0.0.1", 19650, &live_gemini_fp);
-    state
-        .default_home
-        .seed_tofu_pin_if_absent("127.0.0.1", 19650, &rotated_gemini_fp);
-    let seq_after = state.default_home.store().unwrap().verify_journal().unwrap();
-    assert_eq!(
-        seq_before, seq_after,
-        "seed_tofu_pin_if_absent must never write to durable journal"
-    );
-
-    // Seed default SSH expected fingerprint (ignoring empty input).
-    state.default_home.set_default_ssh_expected_fp(live_ssh_fp);
-    state.default_home.set_default_ssh_expected_fp("   ");
-
-    let router = create_router(state, WebSecurity::default());
-
-    // 1. Crosspost digest matches canonical `raw-blake3-256.<64-hex>` without `content/` prefix.
-    let (s, j, _) = post_json(
-        &router,
-        "/api/collab/crosspost",
-        json!({ "target_app": "twitter", "quote_text": "hello crosspost digest" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let digest = j["snapshot"]["digest"].as_str().unwrap();
-    assert!(
-        digest.starts_with("raw-blake3-256.") && !digest.starts_with("content/"),
-        "expected raw-blake3-256.<64-hex>, got {digest}"
-    );
-    let hex_part = digest.strip_prefix("raw-blake3-256.").unwrap();
-    assert_eq!(hex_part.len(), 64);
-    assert!(hex_part.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
-
-    // 2. Seeded Gemini TOFU pin matches original cert and rejects rotated cert with 403 tofu_mismatch.
-    let (s, j, _) = post_json(
-        &router,
-        "/api/gemini-viewer/check",
-        json!({
-            "action": "verify_tofu",
-            "host": "127.0.0.1",
-            "port": 19650,
-            "actualFingerprint": live_gemini_fp
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["ok"], true);
-    let (s, j, _) = post_json(
-        &router,
-        "/api/gemini-viewer/check",
-        json!({
-            "action": "verify_tofu",
-            "host": "127.0.0.1",
-            "port": 19650,
-            "actualFingerprint": rotated_gemini_fp
-        }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "tofu_mismatch");
-    assert_eq!(j["halted"], true);
-
-    // 3. Seeded SSH expected fingerprint accepts matching key and rejects mismatch.
-    let (s, j, _) = post_json(
-        &router,
-        "/api/ssh-viewer/connect",
-        json!({ "presentedFingerprint": live_ssh_fp }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["hostKeyVerified"], true);
-    let (s, j, _) = post_json(
-        &router,
-        "/api/ssh-viewer/connect",
-        json!({ "presentedFingerprint": "SHA256:wrong" }),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(j["error"], "host_key_mismatch");
-
-    // 4. Hardened is_loopback_host rejects spoofed 127.* hostnames while permitting valid loopbacks.
-    for allowed_host in ["localhost", "127.0.0.1", "127.1.2.3", "::1", "[::1]"] {
-        let (s, j, _) = post_json(
-            &router,
-            "/api/telnet-viewer/connect",
-            json!({ "host": allowed_host }),
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK, "expected loopback allowed for {allowed_host}");
-        assert_eq!(j["gate"]["loopback"], true);
-    }
-    for spoofed_host in ["127.evil.com", "127.0.0.1.evil.com", "[::1", "example.com"] {
-        let (s, j, _) = post_json(
-            &router,
-            "/api/telnet-viewer/connect",
-            json!({ "host": spoofed_host }),
-        )
-        .await;
-        assert_eq!(
-            s,
-            StatusCode::FORBIDDEN,
-            "expected plaintext_gate_refused for {spoofed_host}"
-        );
-        assert_eq!(j["error"], "plaintext_gate_refused");
-        assert_eq!(j["gate"]["loopback"], false);
-    }
-}
-
-#[tokio::test]
-async fn c4b2_pdf_parse_content_roundtrip_and_escapes() {
-    let (router, _dir) = make_router().await;
-
-    // 1. Two distinct equal-length PDFs must roundtrip distinct title & text with exact byteLength.
-    let req_a = json!({ "title": "EQUAL_LEN_AAA_1111", "blocks": ["Body AAA 1111"] });
-    let req_b = json!({ "title": "EQUAL_LEN_BBB_2222", "blocks": ["Body BBB 2222"] });
-    let (sa, _, bytes_a) = send(
-        &router,
-        Request::builder()
-            .method("POST")
-            .uri("/api/docs/pdf")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(serde_json::to_vec(&req_a).unwrap()))
-            .unwrap(),
-    )
-    .await;
-    let (sb, _, bytes_b) = send(
-        &router,
-        Request::builder()
-            .method("POST")
-            .uri("/api/docs/pdf")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(serde_json::to_vec(&req_b).unwrap()))
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(sa, StatusCode::OK);
-    assert_eq!(sb, StatusCode::OK);
-    assert_eq!(bytes_a.len(), bytes_b.len());
-    assert_ne!(bytes_a, bytes_b);
-
-    let (pa_s, pa, _) = post_json(
-        &router,
-        "/api/docs/parse",
-        json!({ "kind": "pdf", "bytesBase64": BASE64_STD.encode(&bytes_a) }),
-    )
-    .await;
-    let (pb_s, pb, _) = post_json(
-        &router,
-        "/api/docs/parse",
-        json!({ "kind": "pdf", "bytesBase64": BASE64_STD.encode(&bytes_b) }),
-    )
-    .await;
-    assert_eq!(pa_s, StatusCode::OK);
-    assert_eq!(pb_s, StatusCode::OK);
-    assert_eq!(pa["ok"], true);
-    assert_eq!(pa["kind"], "pdf");
-    assert_eq!(pa["pages"], 1);
-    assert_eq!(pa["byteLength"], bytes_a.len());
-    assert_eq!(pa["title"], "EQUAL_LEN_AAA_1111");
-    assert_eq!(pa["text"], "EQUAL_LEN_AAA_1111\nBody AAA 1111");
-    assert_eq!(pb["byteLength"], bytes_b.len());
-    assert_eq!(pb["title"], "EQUAL_LEN_BBB_2222");
-    assert_eq!(pb["text"], "EQUAL_LEN_BBB_2222\nBody BBB 2222");
-    assert_ne!(pa, pb);
-
-    // 2. Escaped parentheses and backslashes roundtrip cleanly through /api/docs/pdf -> /api/docs/parse.
-    let esc_req = json!({
-        "title": "Report (escaped) a\\b",
-        "blocks": ["Path C:\\tmp\\(demo)", "Q4 Revenue = 120"]
-    });
-    let (se, _, bytes_e) = send(
-        &router,
-        Request::builder()
-            .method("POST")
-            .uri("/api/docs/pdf")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(serde_json::to_vec(&esc_req).unwrap()))
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(se, StatusCode::OK);
-    let (pe_s, pe, _) = post_json(
-        &router,
-        "/api/docs/parse",
-        json!({ "kind": "pdf", "bytesBase64": BASE64_STD.encode(&bytes_e) }),
-    )
-    .await;
-    assert_eq!(pe_s, StatusCode::OK);
-    assert_eq!(pe["title"], "Report (escaped) a\\b");
-    assert_eq!(
-        pe["text"],
-        "Report (escaped) a\\b\nPath C:\\tmp\\(demo)\nQ4 Revenue = 120"
-    );
-
-    // 3. Nested balanced parentheses and [...] TJ kerning arrays parse cleanly.
-    let tj_pdf = b"%PDF-1.4\n1 0 obj\n<< /Length 74 >>\nstream\nBT\n(Outer (nested) Title) Tj\n[(Kerning ) -20 (Array \\(ok\\) \\\\done)] TJ\nET\nendstream\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n130\n%%EOF\n";
-    let (ptj_s, ptj, _) = post_json(
-        &router,
-        "/api/docs/parse",
-        json!({ "kind": "pdf", "bytesBase64": BASE64_STD.encode(tj_pdf) }),
-    )
-    .await;
-    assert_eq!(ptj_s, StatusCode::OK);
-    assert_eq!(ptj["title"], "Outer (nested) Title");
-    assert_eq!(ptj["text"], "Outer (nested) Title\nKerning Array (ok) \\done");
-
-    // 4. Corrupt PDF still returns 422 corrupt_pdf.
-    let (bad_s, bad_j, _) = post_json(
-        &router,
-        "/api/docs/parse",
-        json!({ "kind": "pdf", "bytesBase64": BASE64_STD.encode(b"NOT_A_PDF_AT_ALL") }),
-    )
-    .await;
-    assert_eq!(bad_s, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(bad_j["ok"], false);
-    assert_eq!(bad_j["error"], "corrupt_pdf");
-}
-
-#[tokio::test]
-async fn static_roc_web_wasm_allowlist_and_archive_list_symmetry() {
-    let (router, _dir) = make_router().await;
-
-    // 1. Allowlisted roc-web-wasm browser host assets return 200 with exact headers
-    for (file, expected_ct, needle) in [
-        ("embed.mjs", "text/javascript; charset=utf-8", "registerRocWasmApp"),
-        ("runtime.mjs", "text/javascript; charset=utf-8", "WebWasmApp"),
-        ("renderer.mjs", "text/javascript; charset=utf-8", "renderSurface"),
-        ("styles.css", "text/css; charset=utf-8", ":root"),
-    ] {
-        let (status, headers, body) = get_req(&router, &format!("/static/roc-web-wasm/{file}")).await;
-        assert_eq!(status, StatusCode::OK, "expected 200 for {file}");
-        assert_eq!(
-            headers
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()),
-            Some(expected_ct)
-        );
-        assert_eq!(
-            headers
-                .get(header::X_CONTENT_TYPE_OPTIONS)
-                .and_then(|v| v.to_str().ok()),
-            Some("nosniff")
-        );
-        assert_eq!(
-            headers
-                .get(header::CACHE_CONTROL)
-                .and_then(|v| v.to_str().ok()),
-            Some("no-cache")
-        );
-        let text = String::from_utf8(body).unwrap();
-        assert!(text.contains(needle), "expected {needle} in {file}");
-        if file == "embed.mjs" {
-            assert!(text.contains("data-app"));
-            assert!(text.contains("data-mode"));
-        }
-    }
-
-    // 2. Non-allowlisted / traversal paths return 404 with nosniff
-    for rejected in ["does-not-exist.mjs", "app.mjs", "index.html", "..%2fCargo.toml"] {
-        let (status, headers, _) = get_req(&router, &format!("/static/roc-web-wasm/{rejected}")).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "expected 404 for {rejected}");
-        assert_eq!(
-            headers
-                .get(header::X_CONTENT_TYPE_OPTIONS)
-                .and_then(|v| v.to_str().ok()),
-            Some("nosniff")
-        );
-    }
-
-    // 3. /embed/tic-tac-toe references /static/roc-web-wasm/embed.mjs and /static/tic-tac-toe-web.wasm
-    let (embed_s, _, embed_body) = get_req(&router, "/embed/tic-tac-toe").await;
-    assert_eq!(embed_s, StatusCode::OK);
-    let embed_html = String::from_utf8(embed_body).unwrap();
-    assert!(embed_html.contains("src=\"/static/roc-web-wasm/embed.mjs\""));
-    assert!(embed_html.contains("data-app=\"tic-tac-toe\""));
-    assert!(embed_html.contains("data-slot=\"main\""));
-    assert!(embed_html.contains("data-mode=\"embed\""));
-    assert!(embed_html.contains("src=\"/static/tic-tac-toe-web.wasm\""));
-
-    // 4. Scoped FS listing excludes .archive.N files symmetrically with /api/files/read 403
-    let scoped = tempfile::tempdir().unwrap();
-    std::fs::write(scoped.path().join("notes.md"), "visible note").unwrap();
-    std::fs::write(scoped.path().join("notes.md.archive.1"), "archived secret").unwrap();
-    let (scoped_router, _dir2) = make_router_with_scoped_fs(scoped.path().to_path_buf()).await;
-
-    let (list_s, _, list_body) =
-        get_req(&scoped_router, "/api/files/list?grant=client.file.read").await;
-    assert_eq!(list_s, StatusCode::OK);
-    let list_json: Value = serde_json::from_slice(&list_body).unwrap();
-    let local_names: Vec<&str> = list_json["localFiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|e| e["name"].as_str())
-        .collect();
-    assert!(local_names.contains(&"notes.md"));
-    assert!(!local_names.contains(&"notes.md.archive.1"));
-
-    let (read_s, _, _) = get_req(
-        &scoped_router,
-        "/api/files/read?path=notes.md.archive.1&grant=client.file.read",
-    )
-    .await;
-    assert_eq!(read_s, StatusCode::FORBIDDEN);
-}
-
-
-

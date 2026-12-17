@@ -21,10 +21,17 @@
 //! session, only the right to present the second factor within
 //! [`PENDING_AUTH_TTL_SECS`], once, for the same relying-party flow.
 //!
-//! The self-configuration surface (enable / change / clear from the
-//! account session, with the full-satisfaction rule for changes) is
-//! slice 2 of #13974; this module exposes the store operations it
-//! will call.
+//! The self-configuration surface (slice 2 of #13974) is at the end
+//! of this module: `GET /account/factors` shows the account's policy,
+//! the sign-in paths it holds and the policy history, and
+//! `POST /account/factors/set` and `/account/factors/clear` enable,
+//! change and clear the policy from the account session. While a
+//! policy is active, changing or clearing it needs a session whose
+//! own sign-in satisfied that policy, so a single-factor compromise
+//! cannot strip the second factor. A new policy must be completable
+//! by two distinct paths the account holds, so enabling two-factor
+//! never locks the account out of signing in. Every change takes
+//! effect on the next sign-in.
 
 use crate::flow::{FlowState, denied, err_json, issue_code, with_session_cookie};
 use crate::registry::{now_unix, random_b64url};
@@ -564,6 +571,107 @@ impl PendingAuthStore {
     }
 }
 
+/// A sign-in path an account holds, as the gate would see it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldPath {
+    pub factor: Factor,
+    /// For a path-bound passkey (#13973 §5.3): the provider it speaks
+    /// for. As a second factor it only serves a sign-in that started
+    /// on that provider.
+    pub bound_provider: Option<String>,
+}
+
+impl HeldPath {
+    pub fn provider(provider: &str, subject: &str) -> Self {
+        HeldPath {
+            factor: Factor::provider(provider, subject),
+            bound_provider: None,
+        }
+    }
+
+    pub fn passkey(credential_id: &str, bound_provider: Option<&str>) -> Self {
+        HeldPath {
+            factor: Factor::passkey(credential_id),
+            bound_provider: bound_provider.map(str::to_string),
+        }
+    }
+}
+
+/// The specific path a slot names, when it names one.
+fn named_factor(slot: &FactorRef) -> Option<Factor> {
+    match slot {
+        FactorRef::Provider { provider, subject } => Some(Factor::provider(provider, subject)),
+        FactorRef::Passkey { credential_id } => Some(Factor::passkey(credential_id)),
+        FactorRef::AnyPasskey | FactorRef::AnyOtherProvider => None,
+    }
+}
+
+/// Refuse a proposed policy the account could never complete with
+/// the sign-in paths it holds: a slot naming a path the account does
+/// not hold, or a pair no two distinct held paths can fill. Today a
+/// sign-in starts at a provider door (a passkey is never the first
+/// factor of an authorization sign-in), and a path-bound passkey as
+/// the second factor serves only a sign-in that started on its
+/// provider; the check follows the same shape, so a policy that
+/// passes it can be completed by an actual sign-in.
+pub fn check_satisfiable(
+    slot_a: &FactorRef,
+    slot_b: &FactorRef,
+    held: &[HeldPath],
+) -> Result<(), String> {
+    validate_slots(slot_a, slot_b)?;
+    for slot in [slot_a, slot_b] {
+        if let Some(factor) = named_factor(slot) {
+            if !held.iter().any(|h| h.factor == factor) {
+                return Err(format!(
+                    "{} is not an active sign-in path of this account",
+                    slot.as_string()
+                ));
+            }
+        }
+    }
+    let policy = FactorPolicy {
+        account_id: String::new(),
+        slot_a: slot_a.clone(),
+        slot_b: slot_b.clone(),
+        updated_at: 0,
+    };
+    let completes = held
+        .iter()
+        .filter(|first| matches!(first.factor, Factor::Provider { .. }))
+        .any(|first| {
+            held.iter().any(|second| {
+                if second.factor.key() == first.factor.key() {
+                    return false;
+                }
+                if let (Some(bound), Factor::Provider { provider, .. }) =
+                    (&second.bound_provider, &first.factor)
+                {
+                    if bound != provider {
+                        return false;
+                    }
+                }
+                evaluate(&policy, &[first.factor.clone(), second.factor.clone()])
+                    == Evaluation::Complete
+            })
+        });
+    if completes {
+        Ok(())
+    } else {
+        Err(
+            "no sign-in this account can make today completes this policy: it needs a provider \
+             sign-in for the first step and a distinct path the account holds for the second"
+                .to_string(),
+        )
+    }
+}
+
+/// Whether a session's own sign-in satisfied `policy`: both slots
+/// filled by distinct factors.
+pub fn session_satisfies(policy: &FactorPolicy, session: &crate::session::Session) -> bool {
+    evaluate(policy, &session.factors) == Evaluation::Complete
+}
+
 // ----------------------------------------------------------------
 // The evaluation gate in front of token issuance, and the passkey
 // second step (#13974, slice 1).
@@ -607,6 +715,7 @@ fn finish(
     account_id: &str,
     identity_key: &str,
     audit_endpoint: &str,
+    satisfied: Vec<Factor>,
 ) -> Response {
     let code = match issue_code(
         flow,
@@ -629,7 +738,7 @@ fn finish(
     let response = (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
     with_session_cookie(
         response,
-        flow.establish_session_cookie(identity_key, account_id),
+        flow.establish_session_cookie(identity_key, account_id, satisfied),
     )
 }
 
@@ -703,6 +812,7 @@ pub(crate) fn complete_sign_in(flow: &FlowState, s: SignIn<'_>) -> Response {
                     s.account_id,
                     s.identity_key,
                     s.audit_endpoint,
+                    vec![s.factor.clone()],
                 );
             }
             Err(_) => {
@@ -745,6 +855,7 @@ pub(crate) fn complete_sign_in(flow: &FlowState, s: SignIn<'_>) -> Response {
                     s.account_id,
                     &pending.first_identity_key,
                     s.audit_endpoint,
+                    vec![pending.first.clone(), s.factor.clone()],
                 )
             }
             Evaluation::Denied { reason } => denied(
@@ -780,6 +891,7 @@ pub(crate) fn complete_sign_in(flow: &FlowState, s: SignIn<'_>) -> Response {
                 s.account_id,
                 s.identity_key,
                 s.audit_endpoint,
+                vec![s.factor.clone()],
             );
         }
         Err(_) => {
@@ -1094,6 +1206,298 @@ pub async fn passkey_step_finish(
     )
 }
 
+// ----------------------------------------------------------------
+// The self-configuration surface (#13974, slice 2).
+//
+// On the account-session discipline of `account.rs`: no session is
+// a denial and is audited, and every attempt is rate-limited per
+// account before any store work. Enabling needs any account
+// session. While a policy is active, changing or clearing it needs
+// a session whose sign-in satisfied that policy (see
+// [`session_satisfies`]); a session established before the policy
+// existed, or by one factor alone, cannot alter it.
+// ----------------------------------------------------------------
+
+/// The actor stamped into the factor-policy history for changes made
+/// from the account surface.
+const SELF_CONFIG_ACTOR: &str = "established-session";
+const FACTORS_ENDPOINT: &str = "account/factors";
+
+/// The sign-in paths `account_id` holds: its active provider
+/// identities, then its active passkeys.
+fn held_paths(
+    flow: &FlowState,
+    account_id: &str,
+) -> Result<(Vec<HeldPath>, Vec<crate::passkeys::PasskeyRow>), String> {
+    let mut held: Vec<HeldPath> = flow
+        .identities
+        .active_for_account(account_id)?
+        .into_iter()
+        .map(|row| HeldPath::provider(&row.provider, &row.subject))
+        .collect();
+    let passkeys: Vec<_> = flow
+        .passkeys
+        .store()
+        .list_for_account(account_id)?
+        .into_iter()
+        .filter(|row| row.status == crate::passkeys::STATUS_ACTIVE)
+        .collect();
+    for row in &passkeys {
+        let bound = (row.binding == crate::passkeys::BINDING_PATH)
+            .then_some(row.bound_provider.as_deref())
+            .flatten();
+        held.push(HeldPath::passkey(&row.credential_id, bound));
+    }
+    Ok((held, passkeys))
+}
+
+fn policy_json(policy: &FactorPolicy) -> serde_json::Value {
+    serde_json::json!({
+        "slot_a": policy.slot_a.as_string(),
+        "slot_b": policy.slot_b.as_string(),
+        "updated_at": policy.updated_at,
+    })
+}
+
+fn server_error(description: &str) -> Response {
+    err_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "server_error",
+        description,
+    )
+}
+
+fn audit_allowed(
+    flow: &FlowState,
+    session: &crate::session::Session,
+    reason: &str,
+) -> Result<(), Response> {
+    flow.audit
+        .record(
+            FACTORS_ENDPOINT,
+            "allowed",
+            reason,
+            "",
+            &session.identity_key,
+        )
+        .map_err(|_| server_error("audit write failed"))
+}
+
+/// Session, rate limit and store, in that order, for every act.
+fn surface<'a>(
+    st: &'a crate::AppState,
+    headers: &axum::http::HeaderMap,
+) -> Result<
+    (
+        &'a FlowState,
+        crate::session::Session,
+        &'a FactorPolicyStore,
+    ),
+    Response,
+> {
+    let flow = crate::account::flow_or_503(st)?;
+    let session = crate::account::require_session(flow, headers)?;
+    crate::account::rate_limit(flow, &session)?;
+    let store = flow
+        .factor_policies
+        .as_deref()
+        .ok_or_else(|| server_error("factor policy store unavailable"))?;
+    Ok((flow, session, store))
+}
+
+/// While a policy is active, only a session that satisfied it may
+/// change or clear it.
+fn require_full_session(
+    flow: &FlowState,
+    session: &crate::session::Session,
+    current: Option<&FactorPolicy>,
+) -> Result<(), Response> {
+    match current {
+        Some(policy) if !session_satisfies(policy, session) => Err(denied(
+            flow,
+            FACTORS_ENDPOINT,
+            "factor_change_requires_full_session",
+            "",
+            &session.identity_key,
+            StatusCode::FORBIDDEN,
+            "access_denied",
+            "changing an active two-factor policy needs a session signed in with both of its factors",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// `GET /account/factors`: the account's policy (or `null` when it
+/// signs in single-factor), whether this session satisfied it, the
+/// sign-in paths a policy can name, and the policy history.
+pub async fn factors_get(
+    State(st): State<crate::AppState>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let (flow, session, store) = match surface(&st, &headers) {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
+    let Ok(policy) = store.policy(&session.account_id) else {
+        return server_error("factor policy could not be read");
+    };
+    let Ok((held, passkeys)) = held_paths(flow, &session.account_id) else {
+        return server_error("sign-in paths could not be read");
+    };
+    let Ok(history) = store.history(&session.account_id) else {
+        return server_error("factor policy history could not be read");
+    };
+    if let Err(resp) = audit_allowed(flow, &session, "factor_policy_listed") {
+        return resp;
+    }
+    let paths: Vec<_> = held
+        .iter()
+        .map(|h| match &h.factor {
+            Factor::Provider { .. } => serde_json::json!({
+                "ref": h.factor.key(),
+                "kind": "provider",
+            }),
+            Factor::Passkey { credential_id } => {
+                let name = passkeys
+                    .iter()
+                    .find(|row| &row.credential_id == credential_id)
+                    .map(|row| row.name.clone());
+                serde_json::json!({
+                    "ref": h.factor.key(),
+                    "kind": "passkey",
+                    "name": name,
+                    "bound_provider": h.bound_provider,
+                })
+            }
+        })
+        .collect();
+    Json(serde_json::json!({
+        "account_id": session.account_id,
+        "policy": policy.as_ref().map(policy_json),
+        "session_satisfies_policy": policy.as_ref().map(|p| session_satisfies(p, &session)),
+        "paths": paths,
+        "history": history.iter().map(|e| serde_json::json!({
+            "ts_unix": e.ts_unix,
+            "event": e.event,
+            "slot_a": e.slot_a,
+            "slot_b": e.slot_b,
+            "actor": e.actor,
+        })).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct FactorPolicySetParams {
+    pub slot_a: Option<String>,
+    pub slot_b: Option<String>,
+}
+
+/// `POST /account/factors/set`: enable two-factor, or change the
+/// pair. Takes effect on the account's next sign-in.
+pub async fn factors_set(
+    State(st): State<crate::AppState>,
+    headers: axum::http::HeaderMap,
+    axum::Form(p): axum::Form<FactorPolicySetParams>,
+) -> Response {
+    let (flow, session, store) = match surface(&st, &headers) {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
+    let parsed = (
+        FactorRef::parse(p.slot_a.as_deref().unwrap_or("")),
+        FactorRef::parse(p.slot_b.as_deref().unwrap_or("")),
+    );
+    let (slot_a, slot_b) = match parsed {
+        (Ok(a), Ok(b)) => (a, b),
+        _ => {
+            return denied(
+                flow,
+                FACTORS_ENDPOINT,
+                "factor_ref_invalid",
+                "",
+                &session.identity_key,
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "slot_a and slot_b must each be a factor reference",
+            );
+        }
+    };
+    let Ok(current) = store.policy(&session.account_id) else {
+        return server_error("factor policy could not be read");
+    };
+    if let Err(resp) = require_full_session(flow, &session, current.as_ref()) {
+        return resp;
+    }
+    let Ok((held, _)) = held_paths(flow, &session.account_id) else {
+        return server_error("sign-in paths could not be read");
+    };
+    if let Err(reason) = check_satisfiable(&slot_a, &slot_b, &held) {
+        return denied(
+            flow,
+            FACTORS_ENDPOINT,
+            "factor_policy_unsatisfiable",
+            "",
+            &session.identity_key,
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            &reason,
+        );
+    }
+    let event = match store.set_policy(&session.account_id, &slot_a, &slot_b, SELF_CONFIG_ACTOR) {
+        Ok(event) => event,
+        Err(_) => return server_error("factor policy write failed"),
+    };
+    if let Err(resp) = audit_allowed(flow, &session, event) {
+        return resp;
+    }
+    Json(serde_json::json!({
+        "account_id": session.account_id,
+        "event": event,
+        "policy": {
+            "slot_a": slot_a.as_string(),
+            "slot_b": slot_b.as_string(),
+        },
+        "effective": "next_sign_in",
+    }))
+    .into_response()
+}
+
+/// `POST /account/factors/clear`: back to single-factor sign-in.
+pub async fn factors_clear(
+    State(st): State<crate::AppState>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let (flow, session, store) = match surface(&st, &headers) {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
+    let Ok(current) = store.policy(&session.account_id) else {
+        return server_error("factor policy could not be read");
+    };
+    if let Err(resp) = require_full_session(flow, &session, current.as_ref()) {
+        return resp;
+    }
+    let cleared = match store.clear_policy(&session.account_id, SELF_CONFIG_ACTOR) {
+        Ok(cleared) => cleared,
+        Err(_) => return server_error("factor policy write failed"),
+    };
+    let reason = if cleared {
+        EVENT_CLEAR
+    } else {
+        "factor_policy_clear_noop"
+    };
+    if let Err(resp) = audit_allowed(flow, &session, reason) {
+        return resp;
+    }
+    Json(serde_json::json!({
+        "account_id": session.account_id,
+        "cleared": cleared,
+        "effective": "next_sign_in",
+    }))
+    .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1263,5 +1667,85 @@ mod tests {
         let h = store.park(expired).unwrap();
         assert!(store.peek(&h).is_none());
         assert!(store.take(&h).is_none());
+    }
+
+    fn r(s: &str) -> FactorRef {
+        FactorRef::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_policy_must_name_held_paths() {
+        let held = [
+            HeldPath::provider("google", "g1"),
+            HeldPath::passkey("k1", None),
+        ];
+        assert!(check_satisfiable(&r("provider:google:g1"), &r("any-passkey"), &held).is_ok());
+        assert!(check_satisfiable(&r("provider:google:g1"), &r("passkey:k1"), &held).is_ok());
+        // A path the account does not hold.
+        assert!(check_satisfiable(&r("provider:github:h1"), &r("any-passkey"), &held).is_err());
+        assert!(check_satisfiable(&r("provider:google:g1"), &r("passkey:k2"), &held).is_err());
+    }
+
+    #[test]
+    fn a_policy_must_be_completable_by_two_distinct_held_paths() {
+        // One provider, no passkey: nothing can fill a passkey slot.
+        let held = [HeldPath::provider("google", "g1")];
+        assert!(check_satisfiable(&r("provider:google:g1"), &r("any-passkey"), &held).is_err());
+        // Two identities at one provider are not two SSOs.
+        let held = [
+            HeldPath::provider("google", "g1"),
+            HeldPath::provider("google", "g2"),
+        ];
+        assert!(
+            check_satisfiable(&r("any-other-provider"), &r("any-other-provider"), &held).is_err()
+        );
+        let held = [
+            HeldPath::provider("google", "g1"),
+            HeldPath::provider("github", "h1"),
+        ];
+        assert!(
+            check_satisfiable(&r("any-other-provider"), &r("any-other-provider"), &held).is_ok()
+        );
+    }
+
+    #[test]
+    fn passkey_pairs_need_a_provider_first_step_today() {
+        // Two passkeys and no provider identity: no sign-in can start.
+        let held = [HeldPath::passkey("k1", None), HeldPath::passkey("k2", None)];
+        assert!(check_satisfiable(&r("any-passkey"), &r("any-passkey"), &held).is_err());
+        // A path-bound passkey serves only its own provider's sign-in.
+        let held = [
+            HeldPath::provider("google", "g1"),
+            HeldPath::passkey("k1", Some("github")),
+        ];
+        assert!(check_satisfiable(&r("provider:google:g1"), &r("any-passkey"), &held).is_err());
+        let held = [
+            HeldPath::provider("google", "g1"),
+            HeldPath::passkey("k1", Some("google")),
+        ];
+        assert!(check_satisfiable(&r("provider:google:g1"), &r("any-passkey"), &held).is_ok());
+    }
+
+    #[test]
+    fn only_a_session_that_satisfied_the_policy_satisfies_it() {
+        let p = policy("provider:google:g1", "any-passkey");
+        let session = |factors: Vec<Factor>| crate::session::Session {
+            account_id: "acct".into(),
+            identity_key: "google:g1".into(),
+            expires_at: i64::MAX,
+            factors,
+        };
+        assert!(session_satisfies(
+            &p,
+            &session(vec![
+                Factor::provider("google", "g1"),
+                Factor::passkey("k1")
+            ])
+        ));
+        assert!(!session_satisfies(
+            &p,
+            &session(vec![Factor::provider("google", "g1")])
+        ));
+        assert!(!session_satisfies(&p, &session(vec![])));
     }
 }

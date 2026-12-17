@@ -38,6 +38,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "../../../examples/id-netsim/lib.rs"]
+mod netsim;
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
@@ -643,4 +646,72 @@ fn a_node_restarts_with_what_it_had() {
             }
         );
     });
+}
+
+// Only the in-process link schedule is simulated. Each delivered envelope
+// goes through the same signed replica receive path as anti-entropy transfer.
+#[test]
+fn seeded_directional_partition_heals_signed_replicas() {
+    use netsim::{Direction, Outcome, Plan};
+
+    let forward = Direction { from: 1, to: 2 };
+    let reverse = Direction { from: 2, to: 1 };
+    for seed in [0, 42, 65535] {
+        let mut a = node("node-a");
+        let mut b = node("node-b");
+        let (base, _) = publish(&mut a, ALICE, &note(b"before disconnect"), &[], START);
+        reconcile(&mut a, &mut b, &link(), START + 1);
+        let (edit_a, _) = publish(&mut a, ALICE, &note(b"offline A"), &[base.event], START + 2);
+        let (edit_b, _) = publish(&mut b, BOB, &note(b"offline B"), &[base.event], START + 2);
+
+        let mut plan = Plan::new(seed, 2, 2).unwrap();
+        plan.partition(forward, 4, 10).unwrap();
+        plan.send(2, forward, 1).unwrap();
+        plan.send(2, reverse, 2).unwrap();
+        plan.send(8, forward, 3).unwrap();
+        let trace = plan.trace();
+        assert_eq!(trace.len(), 3);
+        assert_eq!(trace.last().unwrap().message_id, 3);
+
+        for event in trace {
+            let when = START + event.arrival;
+            match event.message_id {
+                1 => assert_eq!(event.outcome, Outcome::Partitioned),
+                2 => {
+                    assert_eq!(event.outcome, Outcome::Delivered);
+                    let envelope = b.envelope(&edit_b.event).unwrap();
+                    a.receive(IngressPath::Internal, envelope, b.name(), when)
+                        .unwrap();
+                }
+                3 => {
+                    assert_eq!(event.outcome, Outcome::Delivered);
+                    assert!((10..=12).contains(&event.arrival));
+                    assert_eq!(
+                        read(&b, &edit_a.address("node-b")),
+                        Err(Unreadable::NotHeld)
+                    );
+                    assert_eq!(read(&a, &edit_b.address("node-a")).unwrap(), edit_b.signed);
+                    let envelope = a.envelope(&edit_a.event).unwrap();
+                    b.receive(IngressPath::Internal, envelope, a.name(), when)
+                        .unwrap();
+                }
+                id => panic!("unexpected synthetic packet {id}"),
+            }
+        }
+
+        let expected = BTreeSet::from([edit_a.event, edit_b.event]);
+        assert_eq!(heads(&a), expected);
+        assert_eq!(heads(&b), expected);
+        for (replica, name) in [(&a, "node-a"), (&b, "node-b")] {
+            for record in [&base, &edit_a, &edit_b] {
+                let opened = read(replica, &record.address(name)).unwrap();
+                assert_eq!(
+                    opened.envelope.canonical_bytes().unwrap(),
+                    record.signed.envelope.canonical_bytes().unwrap(),
+                );
+            }
+        }
+        assert!(reconcile(&mut a, &mut b, &link(), START + 13).is_quiet());
+        assert!(reconcile(&mut b, &mut a, &link(), START + 14).is_quiet());
+    }
 }

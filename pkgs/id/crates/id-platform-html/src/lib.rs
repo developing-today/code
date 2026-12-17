@@ -239,12 +239,27 @@ async fn index_handler(State(state): State<HtmlPlatformState>) -> Html<String> {
             kind: "page".to_owned(),
             attrs: BTreeMap::from([("title".to_owned(), "Native HTML Apps".to_owned())]),
             text: None,
-            children: vec![SemanticDocNode::Element {
-                kind: "list".to_owned(),
-                attrs: BTreeMap::from([("kind".to_owned(), "unordered".to_owned())]),
-                text: None,
-                children: items,
-            }],
+            children: vec![
+                // #18621 surface declaration, visible before a client
+                // opens any app: this platform is a separate, non-world
+                // surface.
+                SemanticDocNode::Element {
+                    kind: "text".to_owned(),
+                    attrs: BTreeMap::new(),
+                    text: Some(
+                        "Standalone app surface - not a world session: apps here run \
+                         outside any world, with no world authority, history, or journal."
+                            .to_owned(),
+                    ),
+                    children: Vec::new(),
+                },
+                SemanticDocNode::Element {
+                    kind: "list".to_owned(),
+                    attrs: BTreeMap::from([("kind".to_owned(), "unordered".to_owned())]),
+                    text: None,
+                    children: items,
+                },
+            ],
         },
         actions: Vec::new(),
     };
@@ -420,10 +435,7 @@ mod tests {
         }
     }
 
-    async fn http_exchange(
-        addr: std::net::SocketAddr,
-        request: &[u8],
-    ) -> std::io::Result<String> {
+    async fn http_exchange(addr: std::net::SocketAddr, request: &[u8]) -> std::io::Result<String> {
         let stream = tokio::net::TcpStream::connect(addr).await?;
         let mut written = 0usize;
         while written < request.len() {
@@ -461,6 +473,8 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let handle = tokio::spawn(serve_html(listener, state));
 
+        // #18621: the index, visible before a client opens any app,
+        // declares this platform a separate, non-world surface.
         let index = http_exchange(
             addr,
             b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
@@ -469,6 +483,11 @@ mod tests {
         .unwrap();
         assert!(index.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(index.contains("/native/plain"));
+        assert!(
+            index.contains("not a world session"),
+            "index must declare the non-world surface: {index}"
+        );
+        assert!(index.contains("no world authority, history, or journal"));
         assert!(!index.contains("<script"));
         assert!(!index.contains("WebAssembly"));
 
@@ -512,9 +531,21 @@ mod tests {
         let app = html_platform_router(HtmlPlatformState::new());
 
         for (file, expected_ct, needle) in [
-            ("embed.mjs", "text/javascript; charset=utf-8", "registerRocWasmApp"),
-            ("runtime.mjs", "text/javascript; charset=utf-8", "WebWasmApp"),
-            ("renderer.mjs", "text/javascript; charset=utf-8", "renderSurface"),
+            (
+                "embed.mjs",
+                "text/javascript; charset=utf-8",
+                "registerRocWasmApp",
+            ),
+            (
+                "runtime.mjs",
+                "text/javascript; charset=utf-8",
+                "WebWasmApp",
+            ),
+            (
+                "renderer.mjs",
+                "text/javascript; charset=utf-8",
+                "renderSurface",
+            ),
             ("styles.css", "text/css; charset=utf-8", ":root"),
         ] {
             let resp = app
@@ -555,7 +586,12 @@ mod tests {
             assert!(body.contains(needle), "expected {needle} in {file}");
         }
 
-        for rejected in ["does-not-exist.mjs", "app.mjs", "index.html", "..%2fCargo.toml"] {
+        for rejected in [
+            "does-not-exist.mjs",
+            "app.mjs",
+            "index.html",
+            "..%2fCargo.toml",
+        ] {
             let resp = app
                 .clone()
                 .oneshot(
@@ -577,5 +613,36 @@ mod tests {
                 Some("nosniff")
             );
         }
+    }
+
+    #[test]
+    fn semantic_v2_tables_agree_between_core_and_render() {
+        assert_eq!(
+            id_core::world_presentation::ALLOWED_SEMANTIC_V2_KINDS,
+            id_render::semantic_v2::SEMANTIC_V2_KINDS
+        );
+        assert_eq!(
+            id_core::world_presentation::SEMANTIC_TONES,
+            id_render::semantic_v2::TONES
+        );
+        assert_eq!(
+            id_core::world_presentation::MAX_SPARKLINE_POINTS,
+            id_render::semantic_v2::MAX_SPARKLINE_POINTS
+        );
+    }
+
+    #[test]
+    fn semantic_v2_view_renders_natively_end_to_end() {
+        let view = r#"{"kind":"semantic","version":2,"title":"Ops","root":{"kind":"page","children":[
+            {"kind":"meter","attrs":{"label":"Queue","value":7,"max":20}},
+            {"kind":"sparkline","attrs":{"title":"Latency","points":"3,1,2"}}
+        ]},"actions":[]}"#;
+        let html = render_view_to_html("ops", view, "/ops/action");
+        assert!(
+            html.contains("<meter min=\"0\" max=\"20\" value=\"7\" aria-label=\"Queue\">"),
+            "{html}"
+        );
+        assert!(html.contains("<figure class=\"id-sparkline\">"), "{html}");
+        assert!(html.contains("<tr><td>3</td><td>2</td></tr>"), "{html}");
     }
 }

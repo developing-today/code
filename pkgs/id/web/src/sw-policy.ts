@@ -129,14 +129,18 @@ export function classifyRequest(request: RoutableRequest, origin: string): Route
   return "passthrough";
 }
 
+function forbidsStorage(response: Response): boolean {
+  const cacheControl = response.headers.get("cache-control") ?? "";
+  return /(^|[\s,])no-store($|[\s,])/i.test(cacheControl);
+}
+
 /** Only a plain, final, storable HTML 200 is kept for offline reading. */
 export function isCacheablePageResponse(response: Response): boolean {
   if (response.status !== 200 || response.redirected) return false;
   if (response.type !== "basic" && response.type !== "default") return false;
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().includes("text/html")) return false;
-  const cacheControl = (response.headers.get("cache-control") ?? "").toLowerCase();
-  return !/(^|[\s,])no-store($|[\s,])/.test(cacheControl);
+  return !forbidsStorage(response);
 }
 
 /**
@@ -270,12 +274,22 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
       const pages = await caches.open(pagesCacheName(manifest));
       return (await pages.match(key)) ?? offlineResponse();
     }
-    if (isCacheablePageResponse(response)) {
+    if (forbidsStorage(response)) {
+      // The origin withdrew offline storage for this URL. A former visit
+      // must not reappear when the connection is later unavailable.
       const pages = await caches.open(pagesCacheName(manifest));
-      // Re-insert so the entry counts as most recent for trimming.
       await pages.delete(key);
-      await pages.put(key, response.clone());
-      await trimCache(pages, MAX_CACHED_PAGES);
+    } else if (isCacheablePageResponse(response)) {
+      try {
+        const pages = await caches.open(pagesCacheName(manifest));
+        // Re-insert so the entry counts as most recent for trimming.
+        await pages.delete(key);
+        await pages.put(key, response.clone());
+        await trimCache(pages, MAX_CACHED_PAGES);
+      } catch {
+        // Offline history is opportunistic. A full or unavailable cache
+        // must not turn a successful network navigation into an error.
+      }
     }
     return response;
   }
@@ -319,4 +333,76 @@ export async function registerShellServiceWorker(
     console.warn("[id] service worker registration failed:", err);
     return false;
   }
+}
+
+/**
+ * Version skew between the running worker's shell build and the build
+ * the server currently advertises (#26254). Both builds are identified
+ * by the manifest build tag (the hashed asset names), so any difference
+ * in either hashed asset is a skew: the page is running a mixed-version
+ * shell risk — old worker, new page assets or vice versa.
+ */
+export interface ShellVersionSkew {
+  /** Build tag of the shell the active worker was installed with. */
+  activeBuild: string;
+  /** Build tag of the shell the server advertises now. */
+  serverBuild: string;
+}
+
+/**
+ * Compare the active worker's manifest with the server-advertised one.
+ * Returns the skew, or null when there is nothing to act on: the builds
+ * agree, or either side has no valid manifest (the kill switch — a
+ * worker with no manifest passes everything through, and a server
+ * advertising none has no newer build to refresh to).
+ */
+export function detectShellVersionSkew(
+  activeManifest: ShellManifest | null,
+  serverManifest: ShellManifest | null,
+): ShellVersionSkew | null {
+  if (!activeManifest || !serverManifest) return null;
+  const activeBuild = buildTag(activeManifest);
+  const serverBuild = buildTag(serverManifest);
+  if (activeBuild === serverBuild) return null;
+  return { activeBuild, serverBuild };
+}
+
+/** A decision to surface the safe-refresh prompt for one skew. */
+export interface RefreshPrompt {
+  skew: ShellVersionSkew;
+  /**
+   * Always true: drafts live in IndexedDB (the draft store's `drafts`
+   * namespace), and worker activation only deletes CacheStorage caches
+   * this worker owns — it never touches IndexedDB. A refresh prompted
+   * by this gate therefore cannot lose a draft.
+   */
+  draftsPreserved: true;
+}
+
+/**
+ * Gate that turns skew sightings into refresh prompts: exactly one
+ * prompt per distinct skew (active build -> server build pair). A page
+ * that keeps polling the server version must not re-prompt for the
+ * skew the user already saw; a *newer* server build is a new skew and
+ * prompts again. `reset()` forgets every prompted skew (e.g. after the
+ * refresh lands and a fresh worker takes over).
+ */
+export function createRefreshPromptGate(): {
+  consider: (activeManifest: ShellManifest | null, serverManifest: ShellManifest | null) => RefreshPrompt | null;
+  reset: () => void;
+} {
+  const prompted = new Set<string>();
+  return {
+    consider(activeManifest, serverManifest) {
+      const skew = detectShellVersionSkew(activeManifest, serverManifest);
+      if (!skew) return null;
+      const key = `${skew.activeBuild}->${skew.serverBuild}`;
+      if (prompted.has(key)) return null;
+      prompted.add(key);
+      return { skew, draftsPreserved: true };
+    },
+    reset() {
+      prompted.clear();
+    },
+  };
 }

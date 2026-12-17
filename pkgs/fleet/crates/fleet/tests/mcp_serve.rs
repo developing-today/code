@@ -137,8 +137,13 @@ fn default_mode_without_mcpx_names_standalone() {
     let dir = scratch("default");
     // stdin stays open: a started server would block, so a prompt exit
     // shows no server was started.
+    // No mcpx on PATH, so the default mode cannot reach one.
+    let empty = dir.join("no-bin");
+    fs::create_dir_all(&empty).unwrap();
     let mut child = fleet(&dir)
         .args(["mcp", "serve"])
+        .env("PATH", &empty)
+        .env_remove("FLEET_MCPX_ENDPOINT")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -226,8 +231,12 @@ impl Session {
             "sh '{}'",
             script.display().to_string().replace('\'', "'\\''")
         );
+        Session::start_endpoint(dir, &endpoint, extra)
+    }
+
+    fn start_endpoint(dir: &Path, endpoint: &str, extra: &[&str]) -> Session {
         let mut child = fleet(dir)
-            .args(["mcp", "serve", "--standalone", "--attach-mcpx", &endpoint])
+            .args(["mcp", "serve", "--standalone", "--attach-mcpx", endpoint])
             .args(extra)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -371,6 +380,206 @@ fn upstream_list_changed_relays_once() {
     session.finish();
 }
 
+/// What the fake HTTP upstream saw.
+#[cfg(feature = "mcp-http")]
+#[derive(Default)]
+struct HttpSeen {
+    /// Messages after `initialize` that came without the session id.
+    without_session: usize,
+    /// The session was ended with DELETE.
+    deleted: bool,
+}
+
+/// The same fake upstream as [`FAKE_UPSTREAM`], over MCP Streamable
+/// HTTP on a loopback port: `initialize` hands out session `s-1`,
+/// `tools/list` answers as an SSE stream that carries the
+/// `list_changed` notification before the response, and `tools/call`
+/// answers as plain JSON. Each connection serves one request.
+#[cfg(feature = "mcp-http")]
+fn fake_http_upstream() -> (String, std::sync::Arc<std::sync::Mutex<HttpSeen>>) {
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(HttpSeen::default()));
+    let record = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        let mut lists = 0;
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request_line = String::new();
+            if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+                continue;
+            }
+            let mut length = 0;
+            let mut session = None;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                let header = header.trim_end();
+                if header.is_empty() {
+                    break;
+                }
+                let (name, value) = header.split_once(':').unwrap();
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.trim().parse().unwrap(),
+                    "mcp-session-id" => session = Some(value.trim().to_string()),
+                    _ => {}
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let respond = |stream: &mut std::net::TcpStream,
+                           status: &str,
+                           kind: &str,
+                           extra: &str,
+                           body: &str| {
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            };
+            if request_line.starts_with("DELETE") {
+                record.lock().unwrap().deleted = session.as_deref() == Some("s-1");
+                respond(&mut stream, "200 OK", "text/plain", "", "");
+                continue;
+            }
+            let message: Value = serde_json::from_slice(&body).unwrap();
+            let method = message["method"].as_str().unwrap_or_default().to_string();
+            if method != "initialize" && session.as_deref() != Some("s-1") {
+                record.lock().unwrap().without_session += 1;
+                respond(
+                    &mut stream,
+                    "400 Bad Request",
+                    "text/plain",
+                    "",
+                    "no session",
+                );
+                continue;
+            }
+            let id = message["id"].clone();
+            match method.as_str() {
+                "initialize" => respond(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    "Mcp-Session-Id: s-1\r\n",
+                    &serde_json::json!({"jsonrpc":"2.0","id":id,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"fake-http","version":"0"}}}).to_string(),
+                ),
+                "notifications/initialized" => respond(&mut stream, "202 Accepted", "text/plain", "", ""),
+                "tools/list" => {
+                    lists += 1;
+                    let mut tools = vec![serde_json::json!({"name":"a","inputSchema":{"type":"object"}})];
+                    if lists > 1 {
+                        tools.push(serde_json::json!({"name":"b","inputSchema":{"type":"object"}}));
+                    }
+                    let mut events = String::new();
+                    if lists <= 2 {
+                        events.push_str("event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n");
+                    }
+                    events.push_str(&format!(
+                        "event: message\ndata: {}\n\n",
+                        serde_json::json!({"jsonrpc":"2.0","id":id,"result":{"tools":tools}})
+                    ));
+                    respond(&mut stream, "200 OK", "text/event-stream", "", &events);
+                }
+                "tools/call" => respond(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    "",
+                    &serde_json::json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":"fake ran over http"}]}}).to_string(),
+                ),
+                _ => respond(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    "",
+                    &serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"no"}}).to_string(),
+                ),
+            }
+        }
+    });
+    (url, seen)
+}
+
+#[cfg(feature = "mcp-http")]
+#[test]
+fn http_upstream_attaches_relays_once_and_ends_its_session() {
+    let dir = scratch("http");
+    let (url, seen) = fake_http_upstream();
+    let mut session = Session::start_endpoint(&dir, &url, &[]);
+    session.handshake();
+    // Two list_changed notifications arrive inside tools/list replies;
+    // only the first changes the merged list.
+    session.drain(Duration::from_secs(3));
+    assert_eq!(
+        session.notifications, 1,
+        "one real change, one notification"
+    );
+
+    let names = session.tool_names(2);
+    assert!(names.contains("mcpx_a"), "{names:?}");
+    assert!(names.contains("mcpx_b"), "{names:?}");
+
+    session.send(
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mcpx_b","arguments":{}}}"#,
+    );
+    let call = session.reply();
+    assert_eq!(call["id"], 3);
+    assert_eq!(
+        call["result"]["content"][0]["text"], "fake ran over http",
+        "{call}"
+    );
+    session.finish();
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen.without_session, 0,
+        "every message after initialize carried the session"
+    );
+    assert!(seen.deleted, "the session was ended with DELETE");
+}
+
+#[cfg(feature = "mcp-http")]
+#[test]
+fn http_upstream_that_refuses_initialize_fails_the_attach() {
+    let dir = scratch("http-refused");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                if line == "\r\n" {
+                    break;
+                }
+                line.clear();
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    });
+    let output = fleet(&dir)
+        .args(["mcp", "serve", "--standalone", "--attach-id", &url])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(69));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot attach id"), "{stderr}");
+    assert!(stderr.contains("HTTP 503"), "{stderr}");
+}
+
 #[test]
 fn refresh_never_attaches_new_provider() {
     let dir = scratch("refresh");
@@ -424,4 +633,199 @@ fn attach_failure_names_the_alias_and_starts_nothing() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("cannot attach id"), "stderr: {stderr}");
     assert!(output.stdout.is_empty());
+}
+
+// ---------------------------------------------------------------------
+// The default mode against a stand-in mcpx (design #10393, slice S1).
+// The stand-in keeps its server entries in a file and answers the three
+// surfaces fleet uses: `--json servers list`, `servers add` and `serve`.
+
+const FAKE_MCPX: &str = r#"#!/bin/sh
+state='@STATE@'
+[ "$1" = "--json" ] && shift
+case "$1" in
+servers)
+  case "$2" in
+  list)
+    printf '{"servers":['
+    sep=''
+    if [ -f "$state/entries" ]; then
+      while IFS='|' read -r name command args; do
+        printf '%s{"name":"%s","namespace":"%s","command":"%s","args":[' "$sep" "$name" "$name" "$command"
+        asep=''
+        for a in $args; do printf '%s"%s"' "$asep" "$a"; asep=','; done
+        printf ']}'
+        sep=','
+      done < "$state/entries"
+    fi
+    printf ']}\n'
+    ;;
+  add)
+    shift 2
+    name=''
+    replace=no
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+      case "$1" in
+      --scope|--description) shift 2 ;;
+      --replace) replace=yes; shift ;;
+      *) name=$1; shift ;;
+      esac
+    done
+    shift
+    command=$1
+    shift
+    echo "$name $replace" >> "$state/adds"
+    if [ "$replace" = yes ] && [ -f "$state/entries" ]; then
+      grep -v "^$name|" "$state/entries" > "$state/entries.new"
+      mv "$state/entries.new" "$state/entries"
+    fi
+    echo "$name|$command|$*" >> "$state/entries"
+    echo "added $name"
+    ;;
+  *) echo "stand-in mcpx: unexpected servers $2" >&2; exit 2 ;;
+  esac
+  ;;
+serve)
+  while IFS= read -r line; do
+    id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+    case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"stand-in-mcpx","version":"0"}}}\n' "$id" ;;
+    *'"method":"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"execute","description":"code mode","inputSchema":{"type":"object"}},{"name":"search","description":"find a tool","inputSchema":{"type":"object"}}]}}\n' "$id" ;;
+    esac
+  done
+  ;;
+*) echo "stand-in mcpx: unexpected $*" >&2; exit 2 ;;
+esac
+"#;
+
+/// A scratch dir with the stand-in mcpx installed in `bin/`.
+fn with_fake_mcpx(name: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch(name);
+    let state = dir.join("mcpx-state");
+    fs::create_dir_all(&state).unwrap();
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = bin.join("mcpx");
+    fs::write(
+        &script,
+        FAKE_MCPX.replace("@STATE@", state.to_str().unwrap()),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    dir
+}
+
+/// `fleet mcp serve` (default mode) with the stand-in first on PATH.
+fn default_mode(dir: &Path) -> Command {
+    let path = std::env::var("PATH").unwrap_or_default();
+    let mut command = fleet(dir);
+    command
+        .args(["mcp", "serve"])
+        .env("PATH", format!("{}:{path}", dir.join("bin").display()))
+        .env_remove("FLEET_MCPX_ENDPOINT")
+        .env_remove("MCPX_DAEMON_ENDPOINT");
+    command
+}
+
+fn entries(dir: &Path) -> Vec<String> {
+    fs::read_to_string(dir.join("mcpx-state/entries"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn register_into_mcpx_is_idempotent() {
+    let dir = with_fake_mcpx("register");
+    for run in 0..2 {
+        let output = default_mode(&dir).stdin(Stdio::null()).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "run {run} stderr: {stderr}");
+        let expected = if run == 0 {
+            "registered fleet in mcpx as `fleet`"
+        } else {
+            "fleet is registered in mcpx as `fleet` (unchanged)"
+        };
+        assert!(stderr.contains(expected), "run {run} stderr: {stderr}");
+    }
+    let listed = entries(&dir);
+    assert_eq!(listed.len(), 1, "entries: {listed:?}");
+    let exe = env!("CARGO_BIN_EXE_fleet");
+    assert_eq!(listed[0], format!("fleet|{exe}|mcp serve --standalone"));
+    let adds = fs::read_to_string(dir.join("mcpx-state/adds")).unwrap();
+    assert_eq!(adds.lines().count(), 1, "adds: {adds}");
+}
+
+#[test]
+fn registration_takes_hostname_namespace_on_collision() {
+    let dir = with_fake_mcpx("collision");
+    let foreign = "fleet|/usr/bin/other-tool|serve";
+    fs::write(dir.join("mcpx-state/entries"), format!("{foreign}\n")).unwrap();
+    let output = default_mode(&dir).stdin(Stdio::null()).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "stderr: {stderr}");
+    let listed = entries(&dir);
+    assert_eq!(listed.len(), 2, "entries: {listed:?}");
+    assert_eq!(listed[0], foreign, "the foreign entry is never overwritten");
+    let namespace = listed[1].split('|').next().unwrap();
+    assert!(
+        namespace.starts_with("fleet_") && namespace != "fleet",
+        "namespace: {namespace}"
+    );
+    assert!(
+        namespace[6..]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$'),
+        "namespace is a TypeScript identifier: {namespace}"
+    );
+    assert!(
+        stderr.contains(&format!("registered fleet in mcpx as `{namespace}`")),
+        "the receipt names the namespace: {stderr}"
+    );
+}
+
+#[test]
+fn shim_forwards_tools_list_to_mcpx() {
+    let dir = with_fake_mcpx("shim");
+    let mut child = default_mode(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{{"name":"t","version":"0"}}}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+        )
+        .unwrap();
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list"}}"#).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "stderr: {stderr}");
+    let replies: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 2, "replies: {replies:?}");
+    assert_eq!(replies[0]["result"]["serverInfo"]["name"], "stand-in-mcpx");
+    let names: Vec<&str> = replies[1]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    // Exactly the daemon's list: nothing of fleet's own is mixed in.
+    assert_eq!(names, ["execute", "search"]);
 }

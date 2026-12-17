@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, userStub } from "../src/routing.ts";
+import { readFileSync } from "node:fs";
+import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, tenantWorkerStub, userStub } from "../src/routing.ts";
+import {
+  mintWorldBlobReadCapability,
+  verifyWorldBlobReadCapability,
+  worldBlobObjectKey,
+  worldBlobsBindingFor,
+} from "../src/world-blob-plane.ts";
+import { tenantWorkerBindings, tenantWorkerScriptName } from "../src/tenant-worker-binding.ts";
 import {
   createHostedAccountRecord,
   HostedAccountDirectory,
@@ -264,12 +272,59 @@ test("userStub fails closed when restriction is unavailable", () => {
   );
 });
 
+test("a tenant D1 id selects its own Workers for Platforms script and binding", async () => {
+  const dbA = "11111111-2222-3333-4444-555555555555";
+  const dbB = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const calls: string[] = [];
+  const workers = {
+    get(name: string) {
+      calls.push(name);
+      return { fetch: async () => new Response(name) };
+    },
+  };
+
+  const a = await tenantWorkerStub(workers, dbA).fetch(new Request("https://tenant.example/v1/state"));
+  const b = await tenantWorkerStub(workers, dbB).fetch(new Request("https://tenant.example/v1/state"));
+  assert.equal(await a.text(), tenantWorkerScriptName(dbA));
+  assert.equal(await b.text(), tenantWorkerScriptName(dbB));
+  assert.deepEqual(calls, [tenantWorkerScriptName(dbA), tenantWorkerScriptName(dbB)]);
+  assert.deepEqual(tenantWorkerBindings(dbA, "us", "tenant-us"), [
+    { type: "d1", name: "TENANT_DB", database_id: dbA },
+    { type: "plain_text", name: "TENANT_DB_ID", text: dbA },
+    { type: "durable_object_namespace", name: "USERS", class_name: "UserDO" },
+    { type: "r2_bucket", name: "BLOBS_US", bucket_name: "tenant-us" },
+  ]);
+  assert.deepEqual(tenantWorkerBindings(dbB, "eu", "tenant-eu"), [
+    { type: "d1", name: "TENANT_DB", database_id: dbB },
+    { type: "plain_text", name: "TENANT_DB_ID", text: dbB },
+    { type: "durable_object_namespace", name: "USERS", class_name: "UserDO" },
+    { type: "r2_bucket", name: "BLOBS_EU", bucket_name: "tenant-eu" },
+  ]);
+});
+
+test("tenant D1 dispatch fails closed for a missing namespace or invalid database id", () => {
+  assert.throws(
+    () => tenantWorkerStub(undefined, "11111111-2222-3333-4444-555555555555"),
+    (e: unknown) => e instanceof FailClosed && e.code === "tenant_worker_unavailable",
+  );
+  assert.throws(
+    () => tenantWorkerStub({ get: () => ({ fetch: async () => new Response("wrong") }) }, "not-a-database-id"),
+    (e: unknown) => e instanceof FailClosed && e.code === "invalid_tenant_database_id",
+  );
+  assert.throws(() => tenantWorkerBindings("", "us", "tenant-us"), Error);
+  assert.throws(
+    () => tenantWorkerBindings("11111111-2222-3333-4444-555555555555", "us", " "),
+    /jurisdiction's blob bucket binding/,
+  );
+});
+
 function fakeBucket() {
   return {
     head: async () => null,
     get: async () => null,
     put: async () => {},
     delete: async () => {},
+    list: async () => ({ objects: [], truncated: false }),
   };
 }
 
@@ -291,5 +346,99 @@ test("blobsBindingFor fails closed on a missing binding with no fallback", () =>
   assert.throws(
     () => blobsBindingFor({}, "us"),
     (e: unknown) => e instanceof FailClosed && (e as FailClosed).code === "blobs_unavailable",
+  );
+});
+
+test("world blob binding follows the immutable world jurisdiction", () => {
+  const us = fakeBucket();
+  const eu = fakeBucket();
+  const fedramp = fakeBucket();
+  const env = { WORLD_BLOBS_US: us, WORLD_BLOBS_EU: eu, WORLD_BLOBS_FEDRAMP: fedramp };
+
+  assert.equal(worldBlobsBindingFor(env, { jurisdiction: "us", name: "alpha" }), us);
+  assert.equal(worldBlobsBindingFor(env, { jurisdiction: "eu", name: "alpha" }), eu);
+  assert.equal(worldBlobsBindingFor(env, { jurisdiction: "fedramp", name: "alpha" }), fedramp);
+});
+
+test("Wrangler scaffolds declare distinct world blob buckets per jurisdiction", () => {
+  for (const [file, bucketPrefix] of [
+    ["../wrangler.toml", "id-world-blobs"],
+    ["../wrangler.test.toml", "id-world-blobs-test"],
+  ] as const) {
+    const config = readFileSync(new URL(file, import.meta.url), "utf8");
+    for (const jurisdiction of ["us", "eu", "fedramp"]) {
+      assert.match(
+        config,
+        new RegExp(`\\[\\[r2_buckets\\]\\]\\s+binding = "WORLD_BLOBS_${jurisdiction.toUpperCase()}"\\s+bucket_name = "${bucketPrefix}-${jurisdiction}"`),
+        `${file} declares its own ${jurisdiction} world bucket`,
+      );
+    }
+  }
+});
+
+test("world blob binding fails closed on an unverified jurisdiction before bucket access", () => {
+  const calls: string[] = [];
+  const bucket = {
+    head: async () => { calls.push("head"); return null; },
+    get: async () => { calls.push("get"); return null; },
+    put: async () => { calls.push("put"); },
+    delete: async () => { calls.push("delete"); },
+  };
+  const env = { WORLD_BLOBS_US: bucket, WORLD_BLOBS_EU: bucket, WORLD_BLOBS_FEDRAMP: bucket };
+
+  for (const jurisdiction of [null, "", "apac"]) {
+    assert.throws(
+      () => worldBlobsBindingFor(env, { jurisdiction, name: "alpha" }),
+      (e: unknown) => e instanceof FailClosed,
+      `unverified jurisdiction ${String(jurisdiction)} refuses`,
+    );
+  }
+  assert.deepEqual(calls, [], "binding selection does not touch an R2 bucket");
+});
+
+test("world blob binding has no cross-jurisdiction fallback", () => {
+  const us = fakeBucket();
+  assert.throws(
+    () => worldBlobsBindingFor({ WORLD_BLOBS_US: us }, { jurisdiction: "eu", name: "alpha" }),
+    (e: unknown) => e instanceof FailClosed && (e as FailClosed).code === "world_blobs_unavailable",
+  );
+});
+
+test("world blob keys isolate equal content IDs by jurisdiction and world", () => {
+  const contentId = "a".repeat(64);
+  assert.equal(worldBlobObjectKey({ jurisdiction: "us", name: "alpha" }, contentId), `worlds/us/alpha/${contentId}`);
+  assert.notEqual(
+    worldBlobObjectKey({ jurisdiction: "us", name: "alpha" }, contentId),
+    worldBlobObjectKey({ jurisdiction: "us", name: "beta" }, contentId),
+  );
+  assert.notEqual(
+    worldBlobObjectKey({ jurisdiction: "us", name: "alpha" }, contentId),
+    worldBlobObjectKey({ jurisdiction: "eu", name: "alpha" }, contentId),
+  );
+  assert.throws(() => worldBlobObjectKey({ jurisdiction: "us", name: "../alpha" }, contentId), FailClosed);
+});
+
+test("world blob read capabilities bind world, jurisdiction, content, and expiry", async () => {
+  const key = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
+  const world = { jurisdiction: "us", name: "alpha" };
+  const contentId = "b".repeat(64);
+  const cap = await mintWorldBlobReadCapability(key, world, contentId, "2030-01-01T00:00:00.000Z");
+
+  await verifyWorldBlobReadCapability(key, world, contentId, cap, "2029-12-31T23:59:59.000Z");
+  await assert.rejects(
+    verifyWorldBlobReadCapability(key, { jurisdiction: "us", name: "beta" }, contentId, cap, "2029-12-31T23:59:59.000Z"),
+    (error: unknown) => error instanceof FailClosed && error.code === "capability_wrong_world",
+  );
+  await assert.rejects(
+    verifyWorldBlobReadCapability(key, { jurisdiction: "eu", name: "alpha" }, contentId, cap, "2029-12-31T23:59:59.000Z"),
+    (error: unknown) => error instanceof FailClosed && error.code === "capability_wrong_world",
+  );
+  await assert.rejects(
+    verifyWorldBlobReadCapability(key, world, contentId, { ...cap, contentId: "c".repeat(64) }, "2029-12-31T23:59:59.000Z"),
+    (error: unknown) => error instanceof FailClosed && error.code === "capability_wrong_object",
+  );
+  await assert.rejects(
+    verifyWorldBlobReadCapability(key, world, contentId, cap, "2030-01-01T00:00:00.000Z"),
+    (error: unknown) => error instanceof FailClosed && error.code === "capability_expired",
   );
 });

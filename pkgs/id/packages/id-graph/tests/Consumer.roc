@@ -1,0 +1,355 @@
+import graph.Graph
+
+Consumer := {}.{}
+
+Row := { score : U8 }.{}
+
+decode : List(U8) -> Try(Row, [InvalidRow])
+decode = |bytes| match bytes {
+    [value] => Ok({ score: value })
+    _ => Err(InvalidRow)
+}
+
+query : Graph.GraphQuery(Row)
+query = Graph.query([7, 21, 29], decode)
+
+is_invalid : Try(Graph.GraphDelta(Row), [InvalidRow]) -> Bool
+is_invalid = |result| match result {
+    Err(InvalidRow) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    matches = match Graph.decode_delta(query, RowAdded([42])) {
+        Ok(Added(row)) => row.score == 42
+        _ => Bool.False
+    }
+    matches and query.descriptor_bytes == [7, 21, 29]
+}
+
+expect {
+    is_invalid(Graph.decode_delta(query, RowAdded([]))) and
+        is_invalid(Graph.decode_delta(query, RowAdded([4, 2])))
+}
+
+expect {
+    is_removal = match Graph.decode_delta(query, RowRemoved("row-42")) {
+        Ok(Removed(id)) => id == "row-42"
+        _ => Bool.False
+    }
+    is_reset = match Graph.decode_delta(query, Reset) {
+        Ok(ResetRequired) => Bool.True
+        _ => Bool.False
+    }
+    is_removal and is_reset
+}
+
+expect match Graph.decode_batch(query, [RowAdded([5]), RowRemoved("row-5")]) {
+    Ok(BatchDeltas([Added(row), Removed(id)])) => row.score == 5 and id == "row-5"
+    _ => Bool.False
+}
+
+expect match Graph.decode_batch(query, [RowAdded([5]), RowAdded([])]) {
+    Err(InvalidRow) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_batch(query, [RowAdded([]), Reset, RowAdded([5])]) {
+    Ok(BatchResetRequired) => Bool.True
+    _ => Bool.False
+}
+
+# Shape oracle: only lower-case 32-byte descriptor identifiers are eligible.
+expect {
+    Graph.is_descriptor_id("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") and
+        !Graph.is_descriptor_id("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") and
+        !Graph.is_descriptor_id("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaA") and
+        !Graph.is_descriptor_id("id://content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+}
+
+# Wire oracle: ordered typed operations. Quoted text stays inside its field.
+expect {
+    proposed = Graph.plan([
+        Link("a", "cites", "b", "title \"quoted\"\nend", Bool.True),
+        TextProperty("a", "topic", "α\\β"),
+        IntProperty("a", "n", -3),
+        BoolProperty("b", "visible", Bool.False),
+    ])
+    match proposed {
+        Ok(json) => json == "{\"operations\":[{\"op\":\"link\",\"from\":\"a\",\"relation\":\"cites\",\"to\":\"b\",\"note\":\"title \\\"quoted\\\"\\nend\",\"undirected\":true},{\"op\":\"property\",\"subject\":\"a\",\"key\":\"topic\",\"value\":\"α\\\\β\"},{\"op\":\"property\",\"subject\":\"a\",\"key\":\"n\",\"value\":-3},{\"op\":\"property\",\"subject\":\"b\",\"key\":\"visible\",\"value\":false}]}"
+        Err(_) => Bool.False
+    }
+}
+
+# A request beyond the host limit must never become a truncated batch.
+expect match Graph.plan(List.repeat(BoolProperty("a", "visible", Bool.True), 1025)) {
+    Err(TooManyOperations) => Bool.True
+    _ => Bool.False
+}
+
+# Oracle: a text proposal preserves newlines and quotes inside string fields.
+expect {
+    proposed = Graph.plan([Document("note", "a\n\"b")])
+    match proposed {
+        Ok(json) => json == "{\"operations\":[{\"op\":\"document\",\"format\":\"text\",\"label\":\"note\",\"text\":\"a\\n\\\"b\"}]}"
+        Err(_) => Bool.False
+    }
+}
+
+expect match Graph.decode_page(query, 5, { prior: 5, through: 12, frames: [RowAdded([7]), RowRemoved("row-4")] }) {
+    Ok(PageDeltas(page)) => match page.deltas {
+        [Added(row), Removed(id)] => row.score == 7 and id == "row-4" and page.next == 12
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect {
+    checkpoint = match Graph.decode_page(query, 12, { prior: 12, through: 18, frames: [] }) {
+        Ok(PageDeltas(page)) => page.next == 18 and List.len(page.deltas) == 0
+        _ => Bool.False
+    }
+    heartbeat = match Graph.decode_page(query, 18, { prior: 18, through: 18, frames: [] }) {
+        Ok(PageDeltas(page)) => page.next == 18 and List.len(page.deltas) == 0
+        _ => Bool.False
+    }
+    checkpoint and heartbeat
+}
+
+expect {
+    gap = match Graph.decode_page(query, 5, { prior: 6, through: 8, frames: [] }) {
+        Err(CursorMismatch) => Bool.True
+        _ => Bool.False
+    }
+    reverse = match Graph.decode_page(query, 5, { prior: 5, through: 4, frames: [] }) {
+        Err(InvertedPage) => Bool.True
+        _ => Bool.False
+    }
+    stalled = match Graph.decode_page(query, 5, { prior: 5, through: 5, frames: [RowAdded([7])] }) {
+        Err(StalledPage) => Bool.True
+        _ => Bool.False
+    }
+    oversized = match Graph.decode_page(query, 5, { prior: 5, through: 7, frames: List.repeat(RowRemoved("row-4"), 257) }) {
+        Err(TooManyFrames) => Bool.True
+        _ => Bool.False
+    }
+    gap and reverse and stalled and oversized
+}
+
+expect {
+    reset = match Graph.decode_page(query, 5, { prior: 5, through: 8, frames: [RowAdded([7]), Reset] }) {
+        Ok(PageResetRequired) => Bool.True
+        _ => Bool.False
+    }
+    refused = match Graph.decode_page(query, 5, { prior: 5, through: 8, frames: [RowAdded([7]), RowAdded([])] }) {
+        Err(InvalidRow) => Bool.True
+        _ => Bool.False
+    }
+    reset and refused
+}
+
+
+expect {
+    ops = [Document("α", "quote: \"\n"), BoolProperty("node", "visible", Bool.True)]
+    match Graph.plan(ops) {
+        Err(_) => Bool.False
+        Ok(json) => {
+            size = List.len(Str.to_utf8(json))
+            Graph.plan_with_budget(ops, size) == Ok(json) and
+                Graph.plan_with_budget(ops, size - 1) == Err(RequestTooLarge)
+        }
+    }
+}
+
+expect {
+    empty = "{\"operations\":[]}"
+    size = List.len(Str.to_utf8(empty))
+    Graph.plan_with_budget([], size) == Ok(empty) and
+        Graph.plan_with_budget([], size - 1) == Err(RequestTooLarge) and
+        Graph.plan_with_budget([Document("long", "more than six bytes")], size + 6) == Err(RequestTooLarge)
+}
+
+expect Graph.plan_with_budget(List.repeat(BoolProperty("a", "visible", Bool.True), 1025), 0) == Err(TooManyOperations)
+
+first_page : Graph.GraphPage
+first_page = { prior: 5, through: 8, frames: [RowAdded([7])] }
+
+expect match Graph.decode_pages(query, 5, [
+    first_page,
+    { prior: 8, through: 10, frames: [] },
+    { prior: 10, through: 12, frames: [RowRemoved("row-4"), RowAdded([9])] },
+]) {
+    Ok(PageDeltas(result)) => match result.deltas {
+        [Added(first), Removed(id), Added(last)] =>
+            result.next == 12 and first.score == 7 and id == "row-4" and last.score == 9
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages(query, 5, [
+    first_page, { prior: 5, through: 10, frames: [RowRemoved("row-4")] },
+]) {
+    Err(CursorMismatch) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages(query, 5, [
+    first_page, { prior: 8, through: 10, frames: [RowAdded([])] },
+]) {
+    Err(InvalidRow) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages(query, 5, [
+    first_page, { prior: 8, through: 10, frames: [Reset] },
+    { prior: 10, through: 12, frames: [RowAdded([9])] },
+]) {
+    Ok(PageResetRequired) => Bool.True
+    _ => Bool.False
+}
+
+same_page : Graph.GraphPage
+same_page = { prior: 5, through: 5, frames: [] }
+
+expect {
+    empty = match Graph.decode_pages(query, 5, []) {
+        Ok(PageDeltas(result)) => result.next == 5 and List.len(result.deltas) == 0
+        _ => Bool.False
+    }
+    bounded = match Graph.decode_pages(query, 5, List.repeat(same_page, 16)) {
+        Ok(PageDeltas(result)) => result.next == 5 and List.len(result.deltas) == 0
+        _ => Bool.False
+    }
+    empty and bounded
+}
+
+expect match Graph.decode_pages(query, 5, List.repeat(same_page, 17)) {
+    Err(TooManyPages) => Bool.True
+    _ => Bool.False
+}
+
+budget_pages : List(Graph.GraphPage)
+budget_pages = [
+    first_page,
+    { prior: 8, through: 9, frames: [] },
+    { prior: 9, through: 11, frames: [RowRemoved("x"), RowAdded([8])] },
+]
+
+expect match Graph.decode_pages_with_budget(query, 5, budget_pages, 3) {
+    Ok(PageDeltas(result)) => result.next == 11 and List.len(result.deltas) == 3
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_budget(query, 5, budget_pages, 2) {
+    Err(FrameBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_budget(query, 5, [{ prior: 5, through: 8, frames: [] }], 0) {
+    Ok(PageDeltas(result)) => result.next == 8 and List.len(result.deltas) == 0
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_budget(query, 5, [{ prior: 5, through: 8, frames: [RowAdded([])] }], 0) {
+    Err(FrameBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    reset_page : Graph.GraphPage
+    reset_page = { prior: 5, through: 8, frames: [Reset] }
+    reset_refused = match Graph.decode_pages_with_budget(query, 5, [reset_page], 0) {
+        Err(FrameBudgetExceeded) => Bool.True
+        _ => Bool.False
+    }
+    reset_observed = match Graph.decode_pages_with_budget(query, 5, [reset_page], 1) {
+        Ok(PageResetRequired) => Bool.True
+        _ => Bool.False
+    }
+    reset_refused and reset_observed
+}
+
+payload_pages : List(Graph.GraphPage)
+payload_pages = [
+    first_page,
+    { prior: 8, through: 11, frames: [RowRemoved("é")] },
+]
+
+expect match Graph.decode_pages_with_limits(query, 5, payload_pages, { frames: 2, payload_bytes: 3 }) {
+    Ok(PageDeltas(result)) => result.next == 11 and List.len(result.deltas) == 2
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_limits(query, 5, payload_pages, { frames: 2, payload_bytes: 2 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_limits(query, 5, [{ prior: 5, through: 6, frames: [RowAdded([7, 8])] }], { frames: 1, payload_bytes: 1 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_limits(query, 5, [{ prior: 5, through: 6, frames: [] }, { prior: 6, through: 7, frames: [Reset] }], { frames: 1, payload_bytes: 0 }) {
+    Ok(PageResetRequired) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    too_many = { prior: 5, through: 6, frames: List.repeat(RowRemoved(""), 257) }
+    match Graph.decode_pages_with_limits(query, 5, [too_many], { frames: 300, payload_bytes: 0 }) {
+        Err(TooManyFrames) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match Graph.decode_pages_with_page_limit(query, 5, [], { pages: 0, frames: 0, payload_bytes: 0 }) {
+    Ok(PageDeltas(result)) => result.next == 5 and List.is_empty(result.deltas)
+    _ => Bool.False
+}
+
+expect {
+    page : Graph.GraphPage
+    page = { prior: 5, through: 7, frames: [] }
+    accepted = match Graph.decode_pages_with_page_limit(query, 5, [page], { pages: 1, frames: 0, payload_bytes: 0 }) {
+        Ok(PageDeltas(result)) => result.next == 7 and List.is_empty(result.deltas)
+        _ => Bool.False
+    }
+    refused = match Graph.decode_pages_with_page_limit(query, 5, [page], { pages: 0, frames: 0, payload_bytes: 0 }) {
+        Err(TooManyPages) => Bool.True
+        _ => Bool.False
+    }
+    accepted and refused
+}
+
+expect match Graph.decode_pages_with_page_limit(query, 5, [
+    { prior: 5, through: 7, frames: [RowAdded([])] },
+    { prior: 7, through: 8, frames: [] },
+], { pages: 1, frames: 0, payload_bytes: 0 }) {
+    Err(TooManyPages) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_pages_with_page_limit(query, 5, List.repeat(same_page, 17),
+    { pages: 18, frames: 0, payload_bytes: 0 }) {
+    Err(TooManyPages) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    ops = [Document("notes", "é"), BoolProperty("notes", "visible", Bool.True)]
+    match Graph.plan(ops) {
+        Err(_) => Bool.False
+        Ok(json) => {
+            bytes = List.len(Str.to_utf8(json))
+            Graph.plan_with_limits(ops, { operations: 2, bytes }) == Ok(json) and
+                Graph.plan_with_limits(ops, { operations: 2, bytes: bytes - 1 }) == Err(RequestTooLarge)
+        }
+    }
+}
+
+expect Graph.plan_with_limits([], { operations: 0, bytes: 64 }) == Graph.plan([])
+expect Graph.plan_with_limits([Document("one", "value")], { operations: 0, bytes: 1024 }) == Err(TooManyOperations)
+expect Graph.plan_with_limits([Document("one", "value"), Document("two", "value")], { operations: 1, bytes: 0 }) == Err(TooManyOperations)
+expect Graph.plan_with_limits(List.repeat(BoolProperty("a", "visible", Bool.True), 1025), { operations: 1025, bytes: 0 }) == Err(TooManyOperations)

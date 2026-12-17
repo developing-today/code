@@ -27,6 +27,7 @@ world-mux = [
 
 [dependencies]
 anyhow = { version = "1", optional = true }
+base64 = "0.23"
 id = { path = "../..", default-features = false, features = ["world"] }
 id-caps = { path = "../id-caps", default-features = false, optional = true }
 id-core = { path = "../id-core", default-features = false, features = ["world"], optional = true }
@@ -49,6 +50,9 @@ tokio = { version = "1", features = ["full"], optional = true }
 id-worlds = { path = "../id-worlds", default-features = false, features = [
   "sandbox",
 ] }
+# The release preflight tests (tests/release_preflight.rs) sign a
+# program bundle with a fixed key, as id-web's preflight test does.
+ed25519-dalek = "3"
 iroh = "1"
 iroh-blobs = "0.103"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
@@ -69,10 +73,13 @@ unused_lifetimes = "warn"
 unused_qualifications = "warn"
 
 [lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
+cargo = { level = "warn", priority = -2 }
 multiple_crate_versions = "allow"
 cargo_common_metadata = "allow"
 # Mirrors pkgs/id/Cargo.toml:384 (Clippy 1.99 nursery false positives on `WorldLease` holders).

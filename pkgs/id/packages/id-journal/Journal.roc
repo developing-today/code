@@ -1,0 +1,105 @@
+## Pure request descriptors, not a storage, signature, or capability verifier.
+## Object IDs are opaque host identifiers. The caller supplies CBOR encoding.
+Journal := {}.{
+    JournalHandle(entry) := {
+        starting_id : Str,
+        latest_id : Try(Str, [Genesis]),
+        encode_cbor : (entry -> List(U8)),
+    }.{}
+
+    AppendRequest := {
+        starting_id : Str,
+        previous_id : Try(Str, [Genesis]),
+        entry_cbor : List(U8),
+    }.{}
+
+    AppendReceipt := {
+        starting_id : Str,
+        previous_id : Try(Str, [Genesis]),
+        appended_id : Str,
+    }.{}
+
+    ## Bind an entry type through its encoder; no reflection is required.
+    open : Str, Try(Str, [Genesis]), (entry -> List(U8)) -> JournalHandle(entry)
+    open = |starting_id, latest_id, encode_cbor| { starting_id, latest_id, encode_cbor }
+
+    ## Does not advance latest_id. Only an authenticated host response may
+    ## supply the cursor for a subsequently opened handle.
+    append : JournalHandle(entry), entry -> AppendRequest
+    append = |handle, entry| {
+        starting_id: handle.starting_id,
+        previous_id: handle.latest_id,
+        entry_cbor: (handle.encode_cbor)(entry),
+    }
+
+    ## Check the encoded payload's byte budget before returning a descriptor.
+    ## This still calls the encoder first. It does not cap encoding work,
+    ## validate CBOR, mutate the handle, authenticate a host or perform I/O.
+    append_with_limit : JournalHandle(entry), entry, U64 -> Try(AppendRequest, [EntryTooLarge(U64)])
+    append_with_limit = |handle, entry, max_bytes| {
+        request = append(handle, entry)
+        size = List.len(request.entry_cbor)
+        if size > max_bytes { Err(EntryTooLarge(size)) } else { Ok(request) }
+    }
+
+    ## Call only with an already authenticated and validated host receipt.
+    ## This is a cursor comparison, not signature or authority validation.
+    reopen_at_receipt : JournalHandle(entry), AppendReceipt -> Try(JournalHandle(entry), [DifferentJournal, StalePredecessor])
+    reopen_at_receipt = |handle, receipt| {
+        if receipt.starting_id != handle.starting_id {
+            Err(DifferentJournal)
+        } else if receipt.previous_id != handle.latest_id {
+            Err(StalePredecessor)
+        } else {
+            Ok(open(handle.starting_id, Ok(receipt.appended_id), handle.encode_cbor))
+        }
+    }
+
+    ## Compare an already authenticated and validated batch in supplied order.
+    ## Return only the final handle, or the first mismatching zero-based index.
+    ## An empty batch returns the original handle. This does not authenticate,
+    ## validate content identity, or execute any append.
+    reopen_at_receipts : JournalHandle(entry), List(AppendReceipt) -> Try(JournalHandle(entry), [DifferentJournalAt(U64), StalePredecessorAt(U64)])
+    reopen_at_receipts = |handle, receipts| compare_receipts(handle, receipts, 0)
+
+    ## Compare at most the caller's receipt budget. Refuse an oversized
+    ## batch before inspecting any predecessor; no prefix handle escapes.
+    ## This is not host receipt authentication or content validation.
+    reopen_at_receipts_with_limit : JournalHandle(entry), List(AppendReceipt), U64 -> Try(JournalHandle(entry),
+        [TooManyReceipts, DifferentJournalAt(U64), StalePredecessorAt(U64)])
+    reopen_at_receipts_with_limit = |handle, receipts, max_receipts| {
+        if List.len(receipts) > max_receipts {
+            Err(TooManyReceipts)
+        } else {
+            match reopen_at_receipts(handle, receipts) {
+                Ok(last) => Ok(last)
+                Err(DifferentJournalAt(index)) => Err(DifferentJournalAt(index))
+                Err(StalePredecessorAt(index)) => Err(StalePredecessorAt(index))
+            }
+        }
+    }
+
+    ## Check both chain continuity and the caller's independently expected
+    ## final cursor. A valid prefix is not sufficient. The caller must still
+    ## authenticate the receipts and expected head.
+    reopen_to_expected_head : JournalHandle(entry), List(AppendReceipt), U64, Try(Str, [Genesis]) ->
+        Try(JournalHandle(entry), [TooManyReceipts, DifferentJournalAt(U64), StalePredecessorAt(U64), UnexpectedHead])
+    reopen_to_expected_head = |handle, receipts, max_receipts, expected| {
+        match reopen_at_receipts_with_limit(handle, receipts, max_receipts) {
+            Err(TooManyReceipts) => Err(TooManyReceipts)
+            Err(DifferentJournalAt(index)) => Err(DifferentJournalAt(index))
+            Err(StalePredecessorAt(index)) => Err(StalePredecessorAt(index))
+            Ok(last) => if last.latest_id == expected { Ok(last) } else { Err(UnexpectedHead) }
+        }
+    }
+
+    compare_receipts : JournalHandle(entry), List(AppendReceipt), U64 -> Try(JournalHandle(entry), [DifferentJournalAt(U64), StalePredecessorAt(U64)])
+    compare_receipts = |current, receipts, index| match List.get(receipts, index) {
+        Err(_) => Ok(current)
+        Ok(receipt) => match reopen_at_receipt(current, receipt) {
+            Err(DifferentJournal) => Err(DifferentJournalAt(index))
+            Err(StalePredecessor) => Err(StalePredecessorAt(index))
+            Ok(next) => compare_receipts(next, receipts, index + 1)
+        }
+    }
+}

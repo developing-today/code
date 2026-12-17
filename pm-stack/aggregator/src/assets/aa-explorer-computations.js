@@ -90,10 +90,30 @@ export function logEdges(vals, n) {
   return edges;
 }
 
-export function scoreEdges(rows, n) {
+export function normalizeBandFractions(value) {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 9) return null;
+  var fractions = value.map(Number);
+  if (fractions[0] !== 0 || fractions[fractions.length - 1] !== 1) return null;
+  for (var i = 0; i < fractions.length; i++) {
+    if (!isFinite(fractions[i]) || fractions[i] < 0 || fractions[i] > 1) return null;
+    if (i > 0 && fractions[i] <= fractions[i - 1]) return null;
+  }
+  return fractions;
+}
+
+export function uniformBandFractions(count) {
+  var n = Math.max(1, Math.min(8, Math.floor(Number(count) || 3)));
+  var fractions = [];
+  for (var i = 0; i <= n; i++) fractions.push(i / n);
+  return fractions;
+}
+
+export function scoreEdges(rows, n, bandFractions) {
   var xs = rows.map(function (p) { return p.score; }).filter(function (v) { return v != null; });
   if (!xs.length) return [];
   var mn = Math.min.apply(null, xs), mx = Math.max.apply(null, xs);
+  var fractions = normalizeBandFractions(bandFractions);
+  if (fractions) return fractions.map(function (fraction) { return mn + ((mx - mn) * fraction); });
   var edges = [];
   for (var i = 0; i <= n; i++) edges.push(mn + ((mx - mn) * i) / n);
   return edges;
@@ -104,6 +124,63 @@ export function bandIndex(v, edges) {
     if (v >= edges[i] && (i === edges.length - 2 ? v <= edges[i + 1] : v < edges[i + 1])) return i;
   }
   return -1;
+}
+
+/**
+ * Split a populated score band at the median gap between distinct visible
+ * scores. The reference partitioner is `bandIndex`: both sides must still
+ * contain at least one visible score after the new boundary is inserted.
+ */
+export function splitScoreBand(rows, bandFractions, index) {
+  var fractions = normalizeBandFractions(bandFractions);
+  if (!fractions) return { ok: false, reason: "Score-band boundaries are invalid." };
+  var count = fractions.length - 1;
+  if (!Number.isInteger(index) || index < 0 || index >= count) {
+    return { ok: false, reason: "Select a score band to split." };
+  }
+  if (count >= 8) return { ok: false, reason: "A maximum of 8 score bands is supported." };
+
+  var scores = rows
+    .filter(function (row) { return row.score != null && isFinite(Number(row.score)); })
+    .map(function (row) { return Number(row.score); });
+  if (scores.length < 2) return { ok: false, reason: "This band needs at least two visible scores to split." };
+  var minimum = Math.min.apply(null, scores), maximum = Math.max.apply(null, scores);
+  if (!(maximum > minimum)) return { ok: false, reason: "This band has no distinct visible scores to split." };
+
+  var edges = scoreEdges(rows, count, fractions);
+  var selected = scores
+    .filter(function (score) { return bandIndex(score, edges) === index; })
+    .sort(function (a, b) { return a - b; });
+  var unique = selected.filter(function (score, position) { return position === 0 || score !== selected[position - 1]; });
+  if (unique.length < 2) return { ok: false, reason: "This band needs two distinct visible scores to split." };
+
+  var gap = Math.floor((unique.length - 1) / 2);
+  var lower = unique[gap], upper = unique[gap + 1];
+  var cut = lower + (upper - lower) / 2;
+  // Adjacent floating-point values may have no representable midpoint;
+  // placing the cut at the upper value is still non-empty under bandIndex's
+  // left-inclusive/right-exclusive partition rule.
+  if (!(cut > lower && cut < upper)) cut = upper;
+  var fraction = (cut - minimum) / (maximum - minimum);
+  if (!(fraction > fractions[index] && fraction < fractions[index + 1])) {
+    return { ok: false, reason: "No interior score boundary keeps both bands non-empty." };
+  }
+  var nextFractions = fractions.slice(0, index + 1).concat([fraction], fractions.slice(index + 1));
+  var nextEdges = scoreEdges(rows, count + 1, nextFractions);
+  var leftCount = scores.filter(function (score) { return bandIndex(score, nextEdges) === index; }).length;
+  var rightCount = scores.filter(function (score) { return bandIndex(score, nextEdges) === index + 1; }).length;
+  if (!leftCount || !rightCount) {
+    return { ok: false, reason: "That boundary would make one of the score bands empty." };
+  }
+  return { ok: true, fractions: nextFractions, cut: cut, leftCount: leftCount, rightCount: rightCount };
+}
+
+/** Remove the shared boundary between adjacent bands, keeping at least two. */
+export function mergeScoreBands(bandFractions, boundaryIndex) {
+  var fractions = normalizeBandFractions(bandFractions);
+  if (!fractions || fractions.length <= 3) return null;
+  if (!Number.isInteger(boundaryIndex) || boundaryIndex <= 0 || boundaryIndex >= fractions.length - 1) return null;
+  return fractions.slice(0, boundaryIndex).concat(fractions.slice(boundaryIndex + 1));
 }
 
 function cmpDesc(a, b) {
@@ -157,29 +234,47 @@ export function bandSettings(R, overrides, tier) {
   return { settings: out, overridden: changed };
 }
 
-export function computeRecommendations(rows, R0, bandCount, scoreName, overrides) {
+export function computeRecommendations(rows, R0, bandCount, scoreName, overrides, bandFractions, planPerspective) {
   var scored = rows.filter(function (p) { return p.score != null; });
   if (!scored.length) return { bands: [], empty: "No scored configurations are visible under the current filters." };
   var lo = Math.min.apply(null, scored.map(function (p) { return p.score; }));
   var hi = Math.max.apply(null, scored.map(function (p) { return p.score; }));
-  var n = Math.max(2, Math.min(8, Number(bandCount) || 3));
+  var customFractions = normalizeBandFractions(bandFractions);
+  var n = customFractions ? customFractions.length - 1 : Math.max(2, Math.min(8, Number(bandCount) || 3));
+  var edges = customFractions ? scoreEdges(scored, n, customFractions) : null;
   var w = (hi - lo) / n || 1;
   var bands = [];
   for (var i = 0; i < n; i++) {
-    var bLo = lo + i * w, bHi = i === n - 1 ? hi : lo + (i + 1) * w;
-    var members = scored.filter(function (p) { return p.score >= bLo && (i === n - 1 ? p.score <= bHi : p.score < bHi); });
-    if (!members.length) continue;
+    var bLo = customFractions ? edges[i] : lo + i * w;
+    var bHi = customFractions ? edges[i + 1] : (i === n - 1 ? hi : lo + (i + 1) * w);
+    var members = scored.filter(function (p) {
+      return customFractions
+        ? bandIndex(p.score, edges) === i
+        : p.score >= bLo && (i === n - 1 ? p.score <= bHi : p.score < bHi);
+    });
+    if (!members.length) {
+      if (customFractions) {
+        var emptyTuned = bandSettings(R0, overrides, i);
+        bands.push({
+          label: "Score band " + (i + 1) + " · " + scoreName + " " + fmtN(bLo, 2) + (i === n - 1 ? " to ≤ " : " to < ") + fmtN(bHi, 2),
+          members: [], best: null, ref: null, picks: [], decision: {},
+          priceCeil: null, timeCeil: null, floor: null,
+          tier: i, settings: emptyTuned.settings, overridden: emptyTuned.overridden,
+        });
+      }
+      continue;
+    }
     var tuned = bandSettings(R0, overrides, i);
     var R = tuned.settings;
     var best = Math.max.apply(null, members.map(function (p) { return p.score; }));
     var decision = {};
     var candidates = [];
     members.forEach(function (p) {
-      if (p.cost == null || p.time == null) decision[p.key] = "Missing selected cost or speed";
+      if (p.time == null || (!planPerspective && p.cost == null)) decision[p.key] = planPerspective ? "Missing selected speed" : "Missing selected cost or speed";
       else candidates.push(p);
     });
-    var ref = candidates.slice().sort(function (a, b) { return cmpDesc(a.score, b.score) || cmpAsc(a.cost, b.cost); })[0] || null;
-    var maxCost = R.maxCost === "" || R.maxCost == null ? null : Number(R.maxCost);
+    var ref = candidates.slice().sort(function (a, b) { return cmpDesc(a.score, b.score) || (planPerspective ? 0 : cmpAsc(a.cost, b.cost)); })[0] || null;
+    var maxCost = planPerspective || R.maxCost === "" || R.maxCost == null ? null : Number(R.maxCost);
     var maxTime = R.maxSec === "" || R.maxSec == null ? null : Number(R.maxSec);
     var nearTop = [];
     candidates.forEach(function (p) {
@@ -191,13 +286,13 @@ export function computeRecommendations(rows, R0, bandCount, scoreName, overrides
     var picks = [];
     var cheapest = null, fastest = null, priceCeil = null, timeCeil = null;
     if (nearTop.length) {
-      cheapest = Math.min.apply(null, nearTop.map(function (p) { return p.cost; }));
+      if (!planPerspective) cheapest = Math.min.apply(null, nearTop.map(function (p) { return p.cost; }));
       fastest = Math.min.apply(null, nearTop.map(function (p) { return p.time; }));
-      priceCeil = cheapest * (1 + Number(R.priceAllow) / 100);
+      if (!planPerspective) priceCeil = cheapest * (1 + Number(R.priceAllow) / 100);
       timeCeil = fastest * Number(R.slowAllow);
       var survivors = [];
       nearTop.forEach(function (p) {
-        if (p.cost > priceCeil) decision[p.key] = "Above relative price allowance";
+        if (!planPerspective && p.cost > priceCeil) decision[p.key] = "Above relative price allowance";
         else if (p.time > timeCeil) decision[p.key] = "Slower than relative speed limit";
         else survivors.push(p);
       });
@@ -206,14 +301,21 @@ export function computeRecommendations(rows, R0, bandCount, scoreName, overrides
         var dominated = survivors.some(function (q) {
           if (q === p) return false;
           if (R.dominance === "lab" && q.creator !== p.creator) return false;
-          return q.score >= p.score && q.cost <= p.cost && q.time <= p.time && (q.score > p.score || q.cost < p.cost || q.time < p.time);
+          return planPerspective
+            ? q.score >= p.score && q.time <= p.time && (q.score > p.score || q.time < p.time)
+            : q.score >= p.score && q.cost <= p.cost && q.time <= p.time && (q.score > p.score || q.cost < p.cost || q.time < p.time);
         });
-        if (dominated) decision[p.key] = R.dominance === "lab" ? "Dominated within its lab" : "Dominated on score, price and speed";
+        if (dominated) decision[p.key] = planPerspective
+          ? (R.dominance === "lab" ? "Dominated within its lab" : "Dominated on score and speed")
+          : (R.dominance === "lab" ? "Dominated within its lab" : "Dominated on score, price and speed");
         return !dominated;
       });
       var sw = Number(R.speedPriority) / 100;
+      var bestScorePerSecond = planPerspective ? Math.max.apply(null, kept.map(function (p) { return p.score / p.time; })) : null;
       var ranked = kept.map(function (p) {
-        return { p: p, factor: Math.pow(p.time / fastest, sw) * Math.pow(p.cost / cheapest, 1 - sw) };
+        return { p: p, factor: planPerspective
+          ? bestScorePerSecond / (p.score / p.time)
+          : Math.pow(p.time / fastest, sw) * Math.pow(p.cost / cheapest, 1 - sw) };
       }).sort(function (a, b) { return a.factor - b.factor || cmpDesc(a.p.score, b.p.score); });
       var bestFactor = ranked.length ? ranked[0].factor : null;
       var pickedLabs = {};
@@ -237,8 +339,9 @@ export function computeRecommendations(rows, R0, bandCount, scoreName, overrides
         else decision[r.p.key] = "Not selected — band cap reached";
       });
     }
+    var displayBandNumber = customFractions ? i + 1 : bands.length + 1;
     bands.push({
-      label: "Score band " + (bands.length + 1) + " · " + scoreName + " " + fmtN(bLo, 2) + (i === n - 1 ? " to ≤ " : " to < ") + fmtN(bHi, 2),
+      label: "Score band " + displayBandNumber + " · " + scoreName + " " + fmtN(bLo, 2) + (i === n - 1 ? " to ≤ " : " to < ") + fmtN(bHi, 2),
       members: members, best: best, ref: ref, picks: picks, decision: decision,
       priceCeil: priceCeil, timeCeil: timeCeil, floor: best - Number(R.allow),
       tier: i, settings: R, overridden: tuned.overridden,
@@ -253,6 +356,15 @@ export function normName(s) {
   return t.replace(/\s+/g, " ");
 }
 
+export function fastestPercentileThreshold(times, percentile) {
+  var sorted = (times || []).filter(function (time) { return time != null && isFinite(Number(time)); })
+    .map(Number).sort(function (a, b) { return a - b; });
+  if (!sorted.length) return null;
+  var q = Math.max(0, Math.min(100, Number(percentile) || 0));
+  var index = Math.max(0, Math.ceil(((100 - q) / 100) * sorted.length) - 1);
+  return sorted[index];
+}
+
 function pjBand(e, settings) {
   if (!e.rate || !e.rate.bands.length) return null;
   var bands = e.rate.bands;
@@ -264,7 +376,7 @@ function pjBand(e, settings) {
     var b = pool[i];
     if ((b.minTokens == null || input >= b.minTokens) && (b.maxTokens == null || input < b.maxTokens)) return b;
   }
-  return pool[pool.length - 1];
+  return null;
 }
 
 function pjTiming(e, aaPoints, caiPoints) {
@@ -295,7 +407,11 @@ export function projectTask(e, settings, aaPoints, caiPoints) {
   }
   var timing = pjTiming(e, aaPoints, caiPoints);
   var time = null;
-  if (timing && timing.tps) time = turns * ((timing.ttft || 0) + answer / timing.tps + (Number(settings.overheadSec) || 0));
+  if (timing && timing.tps) {
+    var throughputFactor = Number(settings.throughputFactor) || 1;
+    var latencyFactor = Number(settings.latencyFactor) || 1;
+    time = turns * (((timing.ttft || 0) * latencyFactor) + answer / (timing.tps * throughputFactor) + (Number(settings.overheadSec) || 0));
+  }
   return { cost: cost, time: time, band: band };
 }
 
@@ -698,6 +814,27 @@ export function capPointsPerBand(rows, maxPer, bandOf) {
     seen[b]++;
     return true;
   });
+}
+
+// The Model Explorer's user-pinned comparison tray is a bounded,
+// order-preserving set of catalog keys. Keep this transition pure so the
+// browser and its model-based oracle exercise the same six-item rule.
+export function toggleCompareSelection(selected, modelId, limit) {
+  var rawLimit = Number(limit);
+  var max = limit == null || !isFinite(rawLimit) ? 6 : Math.max(0, Math.floor(rawLimit));
+  var out = [];
+  var seen = Object.create(null);
+  if (Array.isArray(selected)) {
+    selected.forEach(function (id) {
+      if (typeof id !== "string" || !id || seen[id] || out.length >= max) return;
+      seen[id] = true;
+      out.push(id);
+    });
+  }
+  if (typeof modelId !== "string" || !modelId) return out;
+  if (out.indexOf(modelId) >= 0) return out.filter(function (id) { return id !== modelId; });
+  if (out.length >= max) return out;
+  return out.concat([modelId]);
 }
 
 export function resolveMagnify(mag) {

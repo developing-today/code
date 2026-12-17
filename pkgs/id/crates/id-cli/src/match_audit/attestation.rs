@@ -224,7 +224,7 @@ pub fn attestation_report(
     Ok(report)
 }
 
-#[cfg(all(test, feature = "sandbox"))]
+#[cfg(all(test, feature = "sandbox-exec"))]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 

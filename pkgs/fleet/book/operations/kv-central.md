@@ -126,6 +126,65 @@ fleet kv blob gc eu/standard
   through the door. It exits 0 when the door, the credential and the
   primary all work.
 
+## Validate the KV bindings before deployment (#19872)
+
+The authoritative deployment shape is `pkgs/fleet/hosted-worker/wrangler.toml`,
+released through `.github/workflows/cf-worker-versions-release.yml` (the
+staged, exact-commit Cloudflare versions gate). The four KV settings map
+to their sources as follows — the same split as the "Wire the door"
+table above:
+
+| Setting                       | Source                                                                                                                                                         |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `KV_LIBSQL_URL`               | `[vars]` in `wrangler.toml` (per environment)                                                                                                                  |
+| `KV_LIBSQL_AUTH_TOKEN`        | Worker secret, installed by name at deployment (`wrangler versions secret put`); the value is minted when the primary is provisioned and never lives in a file |
+| `KV_GROUP_LIBSQL_URLS`        | `[vars]` in `wrangler.toml` (per environment)                                                                                                                  |
+| `KV_GROUP_LIBSQL_AUTH_TOKENS` | Worker secret, installed by name at deployment; one entry per provisioned group database                                                                       |
+
+Before pointing traffic at an environment, run the preflight against
+that environment's exported vars and secrets:
+
+```sh
+cd pkgs/fleet/hosted-worker
+npm run kv-preflight
+```
+
+It prints a JSON assessment (primary configured or not, group
+databases counted and named, problems as stable codes) and exits 1
+when the bindings are not ready — an absent primary reports
+`kv_primary_not_configured`, the door's own refusal code, and
+malformed group maps are named per entry instead of being silently
+dropped the way the door's runtime parse drops them. The output never
+contains a configured value, so it is safe to paste into an issue or
+a deploy log.
+
+Non-production verification, in an isolated environment (a wrangler
+`--env` target or a preview version — never production):
+
+1. With the four settings absent, `GET /health` reports
+   `kv.primary_configured` false and `kv.groups_configured` 0, and
+   the kv door answers 503 `kv_primary_not_configured` — the
+   documented fail-closed response.
+2. Set the four settings for that environment only, redeploy that
+   environment, and re-check: the preflight exits 0, `/health`
+   reports `kv.primary_configured` true and `kv.groups_configured`
+   equal to the wired group count, and `fleet kv sync` from a wired
+   host exits 0.
+3. Rollback is removing only these four settings from that
+   environment and redeploying; no other door's configuration is
+   touched. Production deployment remains a separate hands action
+   after this verification is on record.
+
+The repeatable manual check is `.github/workflows/fleet-hosted-kv-nonprod.yml`.
+It creates a run-specific Worker from the isolated
+`wrangler.kv-preview-*.toml` configs, with no production service, D1, KV
+namespace, route or data binding. The configured pass uses reserved `.invalid`
+URLs and randomly generated short-lived tokens; the workflow checks readiness
+and `/health`, then deletes the preview Worker in its exit cleanup. It never
+connects to a database or sends a KV write.
+
+**Recorded verification (2026-12-05):** [preview run #47473845291](https://github.com/developing-today/code/actions/runs/47473845291) observed `kv_primary_not_configured` with primary false and zero groups, then passed preflight with primary true and one configured/authenticated group; `/health` reported the same count, and cleanup deleted the temporary Worker. The focused [Fleet test run #47470828239](https://github.com/dezren39/fleet/actions/runs/47470828239) passed 31 KV route and preflight tests with zero failures. This establishes fail-closed configuration and readiness reporting; it does not claim that a Turso primary or group database was reachable. Production remains unchanged.
+
 ## What the door refuses
 
 The door forwards only the statements in
@@ -175,3 +234,17 @@ carries blobs.
 ## Not covered yet
 
 - Blobs (Phase 3, #13318).
+
+## Grant admission readiness
+
+Grant admission stays disabled until a production tenancy backend can
+answer current membership by canonical `bindingId` and normalized group
+ID, record operator-authorized membership changes in an append-only
+audit trail, and establish namespace ownership. The current fixture
+membership contract is for tests and local development only. Do not use
+`grants.upsert` through the hosted KV pipeline as an admission path: the
+door returns `kv_membership_unavailable` before forwarding it, including
+for callers with `kv-admin`. Membership removal must be checked on each
+admission and group-door authorization; existing grant rows remain
+stored until explicitly revoked, but removal must stop that member's
+group-door access once the authoritative source is connected.

@@ -15,3 +15,9 @@ paths:
     ignore:
       - message: 'unexpected key "queue" for "concurrency" section'
         kind: syntax-check
+
+# Self-hosted runner labels used by this repo's workflows. bws-freshness
+# runs its live check on the laptop runner that carries this label (#18218).
+self-hosted-runner:
+  labels:
+    - bws-freshness

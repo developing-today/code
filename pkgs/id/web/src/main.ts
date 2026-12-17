@@ -4,8 +4,9 @@
  */
 
 import "@starfederation/datastar";
+import { bindFileBatch } from "./file-batch";
+import { bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
 import { initHome } from "./home";
-import "./world";
 import "./world";
 import { AutoSaveManager, type SaveResult } from "./auto-save";
 import { DraftStore, restoreOfflineDraftState } from "./draft-store";
@@ -13,28 +14,25 @@ import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
 import { updateHeaderSubtitle } from "./header-subtitle";
 import {
-  identityNeedsRefresh,
-  meResponseCarriesName,
-  parseIdentityMeResponse,
-  parseIdentityNameResponse,
-  parseIdentityRegisterResponse,
-} from "./identity-refresh";
+  ensureIdentity,
+  getStoredIdentity,
+  type IdentityState,
+  isTemporaryIdentity,
+  needsRefresh,
+  saveIdentity,
+  updateDisplayName,
+} from "./identity-session";
 import { clientIdForDisplay } from "./settings-identity";
 import { closeDownloadMenu, toggleDownloadMenu } from "./download-menu";
 import { closeImageBrowser } from "./image-browser";
 import { createNavigation } from "./navigation";
 import { resolveSaveFilename } from "./save-filename";
-import { parseTagsResponse, parseTagWsEvent } from "./tags-response";
-import {
-  isCopyFileResponse,
-  isNewFileResponse,
-  isRenameFileResponse,
-  isSaveFileResponse,
-  isSendFileResponse,
-} from "./file-op-responses";
+import { type FileTag, fileOrigin, parseTagsResponse, parseTagWsEvent, shortId, tagProvenance } from "./tags-response";
+import { createEditorTagLoadGuard } from "./editor-tag-load";
+import { isCopyFileResponse, isNewFileResponse, isRenameFileResponse, isSaveFileResponse } from "./file-op-responses";
 import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
-import { cycleTheme, initTheme, setTheme, type Theme } from "./theme";
+import { cycleTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
 
 /**
  * The offline-draft store (#16808), opened lazily on first use.
@@ -76,7 +74,7 @@ interface IdApp {
   connectTagsWs: () => void;
   disconnectTagsWs: () => void;
   loadFileTags: (filename: string) => Promise<void>;
-  renderEditorTags: (tags: Array<{ key: string; value: string | null }>) => void;
+  renderEditorTags: (tags: FileTag[], origin?: string | null) => void;
   renderEditorTagsLoadError: () => void;
   addTagInline: () => Promise<void>;
   removeTag: (subject: string, key: string, value: string | null) => Promise<void>;
@@ -100,171 +98,13 @@ interface IdApp {
 // Client Identity Management
 // =============================================================================
 
-const IDENTITY_TOKEN_KEY = "id_identity_token";
-const IDENTITY_NAME_KEY = "id_identity_name";
-const IDENTITY_CLIENT_ID_KEY = "id_identity_client_id";
-const IDENTITY_REFRESHED_AT_KEY = "id_identity_refreshed_at";
-
-/** How often to re-validate identity with the server (milliseconds). */
-const IDENTITY_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
-
-/** Stored identity state from localStorage. */
-interface IdentityState {
-  token: string;
-  clientId: string;
-  name: string | null;
-}
-
-/** Read identity from localStorage (if exists). */
-function getStoredIdentity(): IdentityState | null {
-  const token = localStorage.getItem(IDENTITY_TOKEN_KEY);
-  const clientId = localStorage.getItem(IDENTITY_CLIENT_ID_KEY);
-  if (!token || !clientId) return null;
-  return {
-    token,
-    clientId,
-    name: localStorage.getItem(IDENTITY_NAME_KEY),
-  };
-}
-
-/** Save identity to localStorage. Also records the current time as last refresh. */
-function saveIdentity(token: string, clientId: string, name: string | null): void {
-  localStorage.setItem(IDENTITY_TOKEN_KEY, token);
-  localStorage.setItem(IDENTITY_CLIENT_ID_KEY, clientId);
-  localStorage.setItem(IDENTITY_REFRESHED_AT_KEY, Date.now().toString());
-  if (name) {
-    localStorage.setItem(IDENTITY_NAME_KEY, name);
-  } else {
-    localStorage.removeItem(IDENTITY_NAME_KEY);
-  }
-}
-
-/** Update the display name in localStorage (keeps token/clientId). */
-function updateStoredName(name: string | null): void {
-  if (name) {
-    localStorage.setItem(IDENTITY_NAME_KEY, name);
-  } else {
-    localStorage.removeItem(IDENTITY_NAME_KEY);
-  }
-}
-
-/** Check if the identity token needs refreshing (older than 24h). */
-function needsRefresh(): boolean {
-  return identityNeedsRefresh(
-    localStorage.getItem(IDENTITY_REFRESHED_AT_KEY),
-    Date.now(),
-    IDENTITY_REFRESH_INTERVAL_MS,
-  );
-}
-
-/**
- * Called when the server sends a refreshed token via WS AUTH_OK.
- * Saves the new token to localStorage without a full re-validation.
- */
+/** A refreshed socket token belongs to this tab's active identity. */
 function handleTokenRefresh(freshToken: string): void {
+  if (!currentIdentity) return;
+  currentIdentity.token = freshToken;
   const stored = getStoredIdentity();
-  if (stored) {
+  if (stored?.clientId === currentIdentity.clientId) {
     saveIdentity(freshToken, stored.clientId, stored.name);
-    if (currentIdentity) {
-      currentIdentity.token = freshToken;
-    }
-    console.log("[id] Token refreshed via WS AUTH_OK");
-  }
-}
-
-/**
- * Ensure we have a valid identity. Checks localStorage first,
- * validates with server, registers if needed.
- * Returns the identity state or null on failure.
- */
-async function ensureIdentity(): Promise<IdentityState | null> {
-  // Check localStorage for existing identity
-  const stored = getStoredIdentity();
-  if (stored) {
-    // Validate token with server
-    try {
-      const resp = await fetch(`/api/identity/me?token=${encodeURIComponent(stored.token)}`);
-      if (resp.ok) {
-        const rawBody: unknown = await resp.json();
-        const data = parseIdentityMeResponse(rawBody);
-        // A wrong-shape me body carrying no name field at all must not
-        // wipe the stored display name (#7838): the parser maps an
-        // absent name to null, so presence is checked on the raw body.
-        const nameCarried = meResponseCarriesName(rawBody);
-        // Server returns a refreshed token on each validation, resetting the
-        // 30-day expiry clock. Save it so the client stays authenticated as
-        // long as they visit within every 30 days.
-        if (data.token) {
-          stored.token = data.token;
-          saveIdentity(stored.token, stored.clientId, nameCarried ? data.name : stored.name);
-        }
-        // Update name from server (may have changed via another tab/session)
-        const serverName = data.name;
-        if (nameCarried && serverName !== stored.name) {
-          updateStoredName(serverName);
-          stored.name = serverName;
-        }
-        console.log("[id] Identity validated:", stored.clientId, stored.name);
-        return stored;
-      }
-      // Token invalid — fall through to register
-      console.log("[id] Stored token invalid, re-registering");
-    } catch (err) {
-      console.warn("[id] Identity check failed:", err);
-      // Network error — use stored identity optimistically
-      return stored;
-    }
-  }
-
-  // Register new identity
-  try {
-    const resp = await fetch("/api/identity/register", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: null }),
-    });
-    if (!resp.ok) {
-      console.error("[id] Identity registration failed:", resp.status);
-      return null;
-    }
-    const data = parseIdentityRegisterResponse(await resp.json());
-    const identity: IdentityState = {
-      token: data.token,
-      clientId: data.clientId,
-      name: data.name,
-    };
-    saveIdentity(identity.token, identity.clientId, identity.name);
-    console.log("[id] New identity registered:", identity.clientId);
-    return identity;
-  } catch (err) {
-    console.error("[id] Identity registration error:", err);
-    return null;
-  }
-}
-
-/**
- * Update the display name on the server and in localStorage.
- * Returns the updated name or null on failure.
- */
-async function updateDisplayName(token: string, name: string | null): Promise<string | null> {
-  try {
-    const resp = await fetch("/api/identity/name", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token, name: name || null }),
-    });
-    if (!resp.ok) {
-      console.error("[id] Name update failed:", resp.status);
-      return null;
-    }
-    const data = parseIdentityNameResponse(await resp.json());
-    const updatedName = data.name;
-    updateStoredName(updatedName);
-    console.log("[id] Display name updated:", updatedName);
-    return updatedName;
-  } catch (err) {
-    console.error("[id] Name update error:", err);
-    return null;
   }
 }
 
@@ -428,6 +268,12 @@ function updateBackLink(navHistory: string[], currentPath: string): void {
   }
 }
 
+// The SSR button cannot submit until its inline handler has a live app.
+function enableReadyFileCreate(): void {
+  const submit = document.querySelector<HTMLButtonElement>("#new-file-form button[type='submit']");
+  if (submit && typeof window.idApp?.createFile === "function") submit.disabled = false;
+}
+
 /**
  * Initialize file filter: search input and show-auto checkbox.
  * Filters .file-item elements based on data-name and data-kind attributes.
@@ -471,8 +317,8 @@ let scrollCleanup: (() => void) | null = null;
 // Track peers auto-refresh interval
 let peersRefreshInterval: ReturnType<typeof setInterval> | null = null;
 
-// Track search debounce timer
-let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let fileBatch: ReturnType<typeof bindFileBatch>;
+let clearFileSearch: (() => void) | undefined;
 
 // Navigation + partial swaps live in navigation.ts, with supersession
 // (#1462): only the most recently issued request may write the DOM, push
@@ -487,6 +333,8 @@ const { fetchPartial, navigateTo } = createNavigation({ onPartialSwapped, onMain
 function onMainSwapped(): void {
   const app = (window as unknown as Record<string, IdApp>).idApp;
   if (!app) return;
+  syncThemeButtons();
+  enableReadyFileCreate();
 
   // Refresh identity token if it's been more than 24 hours since last refresh.
   // This keeps the 30-day token alive for users who navigate via SPA (no full
@@ -522,6 +370,11 @@ function onMainSwapped(): void {
   const editorContainer = document.getElementById("editor-container");
   const docId = editorContainer?.dataset.docId;
 
+  // Dispose work even when navigating directly to the editor.
+  fileBatch = undefined;
+  clearFileSearch?.();
+  initPeersAutoRefresh();
+
   // Clean up previous scroll handler
   if (scrollCleanup) {
     scrollCleanup();
@@ -542,9 +395,7 @@ function onMainSwapped(): void {
     // Re-initialize bulk select checkboxes
     app.initBulkSelect();
     // Re-initialize search debounce (new DOM elements)
-    initSearchDebounce();
-    // Re-initialize peers auto-refresh if on peers page
-    initPeersAutoRefresh();
+    clearFileSearch = bindFileSearch((url) => void fetchPartial(url, "#file-list-content"));
     // Populate display name input on settings page
     initSettingsIdentity();
   }
@@ -555,63 +406,12 @@ function onMainSwapped(): void {
  * Called after a partial content swap (e.g. #file-list-content).
  * Re-initializes filters and other UI state for the swapped content.
  */
-function onPartialSwapped(_targetSelector: string): void {
-  // Re-apply show-auto filter after file-list-content swaps
+function onPartialSwapped(targetSelector: string): void {
+  if (targetSelector !== "#file-list-content") return;
+  hydratePager();
+  // Re-apply show-auto before reconciling visible selections.
   initFileFilter();
-}
-
-/**
- * Initialize search debounce for file search input and show-deleted checkbox.
- * Search triggers after 300ms of inactivity; checkbox triggers immediately.
- */
-/**
- * Current file-list query params: search + show-deleted + the #4973
- * sort/origin controls. Every partial refresh (search debounce,
- * show-deleted toggle, tag WebSocket events) must carry all of them, or
- * the refresh silently drops the sort order and origin filter while the
- * controls still show them selected (Codex review, PR #5191).
- */
-function currentFileListParams(): URLSearchParams {
-  const searchInput = document.getElementById("file-search") as HTMLInputElement | null;
-  const showDeletedCheckbox = document.getElementById("show-deleted") as HTMLInputElement | null;
-  const sortSelect = document.getElementById("file-sort") as HTMLSelectElement | null;
-  const originInput = document.getElementById("file-origin") as HTMLInputElement | null;
-  const params = new URLSearchParams();
-  if (searchInput?.value) params.set("search", searchInput.value);
-  if (showDeletedCheckbox?.checked) params.set("show_deleted", "true");
-  if (sortSelect?.value) params.set("sort", sortSelect.value);
-  if (originInput?.value) params.set("origin", originInput.value);
-  return params;
-}
-
-function initSearchDebounce(): void {
-  const searchInput = document.getElementById("file-search") as HTMLInputElement | null;
-  const showDeletedCheckbox = document.getElementById("show-deleted") as HTMLInputElement | null;
-
-  if (!searchInput && !showDeletedCheckbox) return;
-
-  const doSearch = () => {
-    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = setTimeout(() => {
-      const qs = currentFileListParams().toString();
-      const url = qs ? `/api/files?${qs}` : "/api/files";
-      fetchPartial(url, "#file-list-content");
-    }, 300);
-  };
-
-  if (searchInput) {
-    searchInput.addEventListener("keyup", doSearch);
-    searchInput.addEventListener("search", doSearch); // For clearing via X button
-  }
-  if (showDeletedCheckbox) {
-    showDeletedCheckbox.addEventListener("change", () => {
-      // Immediate on checkbox change (no debounce)
-      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
-      const qs = currentFileListParams().toString();
-      const url = qs ? `/api/files?${qs}` : "/api/files";
-      fetchPartial(url, "#file-list-content");
-    });
-  }
+  fileBatch?.refresh();
 }
 
 /**
@@ -630,7 +430,7 @@ function initPeersAutoRefresh(): void {
 
   const interval = parseInt(peersContent.getAttribute("data-auto-refresh") || "10", 10) * 1000;
   peersRefreshInterval = setInterval(() => {
-    fetchPartial("/api/peers", "#peers-content");
+    if (!document.hidden && peersContent.isConnected) fetchPartial("/api/peers", "#peers-content");
   }, interval);
 }
 
@@ -651,6 +451,9 @@ function refreshSettingsClientId(): void {
   const clientIdEl = document.getElementById("client-id-value");
   if (clientIdEl) {
     clientIdEl.textContent = clientIdForDisplay(currentIdentity?.clientId, getStoredIdentity()?.clientId);
+    if (isTemporaryIdentity()) {
+      clientIdEl.append(" (temporary, browser storage unavailable)");
+    }
   }
 }
 
@@ -660,12 +463,19 @@ function initSettingsIdentity(): void {
   const input = document.getElementById("display-name-input") as HTMLInputElement | null;
   if (!input) return; // Not on settings page
 
+  document.getElementById("display-name-status")?.setAttribute("role", "status");
+
   // Populate with current display name
   if (currentIdentity?.name) {
     input.value = currentIdentity.name;
   }
 
-  // Show warning for long names (> 4 chars)
+  input.addEventListener("input", () => {
+    const status = document.getElementById("display-name-status");
+    if (status) status.textContent = "";
+  });
+
+  // Show warning for long names (> 8 chars)
   const warning = document.getElementById("display-name-warning");
   function updateWarning() {
     if (warning) {
@@ -713,6 +523,8 @@ async function init(): Promise<void> {
   // Initialize client identity (register if needed, validate if stored)
   currentIdentity = programSurface ? null : await ensureIdentity();
 
+  const beginEditorTagLoad = createEditorTagLoadGuard(() => document.getElementById("editor-tag-panel"));
+
   // Create app API
   const app: IdApp = {
     collab: null,
@@ -748,9 +560,7 @@ async function init(): Promise<void> {
         // restores the current state rather than only resuming future events.
         const fileListContent = document.getElementById("file-list-content");
         if (fileListContent) {
-          const qs = currentFileListParams().toString();
-          const url = qs ? `/api/files?${qs}` : "/api/files";
-          fetchPartial(url, "#file-list-content");
+          fetchPartial(fileListUrl(), "#file-list-content");
         }
         const editorContainer = document.getElementById("editor-container");
         if (editorContainer) {
@@ -779,9 +589,7 @@ async function init(): Promise<void> {
             const lastRefresh = (window as unknown as Record<string, number>).__tagRefreshTs || 0;
             if (now - lastRefresh > 500) {
               (window as unknown as Record<string, number>).__tagRefreshTs = now;
-              const qs = currentFileListParams().toString();
-              const url = qs ? `/api/files?${qs}` : "/api/files";
-              fetchPartial(url, "#file-list-content");
+              fetchPartial(fileListUrl(), "#file-list-content");
             }
           }
 
@@ -829,14 +637,18 @@ async function init(): Promise<void> {
      * Load tags for a file from the REST API and render them in the editor tag panel.
      */
     async loadFileTags(filename: string): Promise<void> {
+      const isCurrent = beginEditorTagLoad(filename);
+      if (!isCurrent) return;
       try {
         const response = await fetch(`/api/tags?subject=${encodeURIComponent(filename)}`);
+        if (!isCurrent()) return;
         if (!response.ok) {
           console.error(`[id] Failed to load file tags for ${filename}: HTTP ${response.status}`);
           this.renderEditorTagsLoadError();
           return;
         }
         const raw: unknown = await response.json();
+        if (!isCurrent()) return;
         // API may return { tags: [...] } or a flat array. Validate the
         // shape at the fetch boundary (#7841): a wrong-shape 200 fails
         // closed into the explicit load-failure state — never a false
@@ -848,13 +660,19 @@ async function init(): Promise<void> {
           this.renderEditorTagsLoadError();
           return;
         }
-        // Filter out system tags (created, modified, deleted, archive.*)
+        // Filter out system tags (created, modified, deleted, origin,
+        // archive.*); the upload origin gets its own line (#26228).
         const userTags = tags.filter(
           (t: { key: string }) =>
-            t.key !== "created" && t.key !== "modified" && t.key !== "deleted" && !t.key.startsWith("archive."),
+            t.key !== "created" &&
+            t.key !== "modified" &&
+            t.key !== "deleted" &&
+            t.key !== "origin" &&
+            !t.key.startsWith("archive."),
         );
-        this.renderEditorTags(userTags);
+        this.renderEditorTags(userTags, fileOrigin(tags));
       } catch (err) {
+        if (!isCurrent()) return;
         console.error("[id] Failed to load file tags:", err);
         this.renderEditorTagsLoadError();
       }
@@ -880,7 +698,7 @@ async function init(): Promise<void> {
     /**
      * Render tag pills in the editor tag panel.
      */
-    renderEditorTags(tags: Array<{ key: string; value: string | null }>): void {
+    renderEditorTags(tags: FileTag[], origin: string | null = null): void {
       const list = document.getElementById("editor-tag-list");
       if (!list) return;
 
@@ -893,6 +711,13 @@ async function init(): Promise<void> {
         pill.className = "tag-pill-removable";
         const label = tag.value ? `${tag.key}: ${tag.value}` : tag.key;
         pill.textContent = label;
+        // Provenance (#26228): who applied the tag and when, with the
+        // full author id, on hover and for assistive tech.
+        const provenance = tagProvenance(tag);
+        if (provenance) {
+          pill.title = tag.author ? `${provenance} (author ${tag.author})` : provenance;
+          pill.dataset.provenance = provenance;
+        }
 
         // Add remove button
         const removeBtn = document.createElement("button");
@@ -916,6 +741,16 @@ async function init(): Promise<void> {
         empty.textContent = "none";
         empty.style.fontSize = "9px";
         list.appendChild(empty);
+      }
+
+      // Uploaded-file origin (#26228): the node the file came from.
+      if (origin) {
+        const line = document.createElement("span");
+        line.className = "tag-origin text-muted";
+        line.textContent = `origin: ${shortId(origin)}`;
+        line.title = `Uploaded from node ${origin}`;
+        line.style.fontSize = "9px";
+        list.appendChild(line);
       }
     },
 
@@ -981,140 +816,20 @@ async function init(): Promise<void> {
       }
     },
 
-    /**
-     * Bulk add a tag to all selected files on the home page.
-     */
     async bulkAddTag(): Promise<void> {
-      const keyInput = document.getElementById("bulk-tag-key") as HTMLInputElement | null;
-      const valueInput = document.getElementById("bulk-tag-value") as HTMLInputElement | null;
-      if (!keyInput) return;
-
-      const key = keyInput.value.trim();
-      if (!key) return;
-      const value = valueInput?.value.trim() || null;
-
-      const checkboxes = document.querySelectorAll(".file-select:checked") as NodeListOf<HTMLInputElement>;
-      const subjects: string[] = [];
-      checkboxes.forEach((cb) => {
-        const name = cb.dataset.name;
-        if (name) subjects.push(name);
-      });
-
-      if (subjects.length === 0) return;
-
-      let successCount = 0;
-      for (const subject of subjects) {
-        try {
-          const body: Record<string, string> = { subject, key };
-          if (value) body.value = value;
-
-          const response = await fetch("/api/tags", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          });
-          if (response.ok) successCount++;
-        } catch {
-          // continue with others
-        }
-      }
-
-      console.log(`[id] Bulk tag: added "${key}" to ${successCount}/${subjects.length} files`);
-      keyInput.value = "";
-      if (valueInput) valueInput.value = "";
-      // Tags WS will refresh the file list
+      await fileBatch?.run("tag");
     },
 
-    /**
-     * Send each selected file to another server (#5346).
-     *
-     * One POST /api/files/send per selected file: the browser carries
-     * only the file name and the destination node ID — this server
-     * performs each transfer itself, server-to-server. A file counts
-     * as sent only when the response is OK *and* carries a well-shaped
-     * receipt (the server answers 200 only after the destination
-     * confirmed the send); every other outcome is reported as failed
-     * for that file, never as success.
-     */
     async bulkSendToServer(): Promise<void> {
-      const destInput = document.getElementById("bulk-send-dest") as HTMLInputElement | null;
-      if (!destInput) return;
-
-      const dest = destInput.value.trim();
-      if (!dest) return;
-
-      const checkboxes = document.querySelectorAll(".file-select:checked") as NodeListOf<HTMLInputElement>;
-      const subjects: string[] = [];
-      checkboxes.forEach((cb) => {
-        const name = cb.dataset.name;
-        if (name) subjects.push(name);
-      });
-
-      if (subjects.length === 0) return;
-
-      let successCount = 0;
-      const failures: string[] = [];
-      for (const name of subjects) {
-        try {
-          const response = await fetch("/api/files/send", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name, dest }),
-          });
-          const result: unknown = await response.json().catch(() => null);
-          if (response.ok && isSendFileResponse(result)) {
-            successCount++;
-          } else {
-            failures.push(name);
-            console.error("[id] Send failed for", name, result);
-          }
-        } catch (err) {
-          failures.push(name);
-          console.error("[id] Send error for", name, err);
-        }
-      }
-
-      console.log(
-        `[id] Bulk send: sent ${successCount}/${subjects.length} files to ${dest}` +
-          (failures.length > 0 ? `; failed: ${failures.join(", ")}` : ""),
-      );
+      await fileBatch?.run("send");
     },
 
-    /**
-     * Clear all file selection checkboxes on the home page.
-     */
     bulkClearSelection(): void {
-      const checkboxes = document.querySelectorAll(".file-select:checked") as NodeListOf<HTMLInputElement>;
-      checkboxes.forEach((cb) => {
-        cb.checked = false;
-      });
-      const bar = document.getElementById("bulk-action-bar");
-      if (bar) bar.style.display = "none";
+      fileBatch?.clear();
     },
 
-    /**
-     * Initialize bulk select checkbox listeners on file list items.
-     */
     initBulkSelect(): void {
-      // Use event delegation on the file list content
-      const container = document.getElementById("file-list-content");
-      if (!container) return;
-
-      container.addEventListener("change", (event: Event) => {
-        const target = event.target as HTMLInputElement;
-        if (!target.classList.contains("file-select")) return;
-
-        const checked = document.querySelectorAll(".file-select:checked");
-        const bar = document.getElementById("bulk-action-bar");
-        const countEl = document.getElementById("bulk-count");
-
-        if (checked.length > 0) {
-          if (bar) bar.style.display = "flex";
-          if (countEl) countEl.textContent = `${checked.length} selected`;
-        } else {
-          if (bar) bar.style.display = "none";
-        }
-      });
+      fileBatch = bindFileBatch(() => void fetchPartial(fileListUrl(), "#file-list-content"));
     },
 
     async openEditor(docId: string): Promise<void> {
@@ -1467,6 +1182,9 @@ async function init(): Promise<void> {
       event.preventDefault();
       const input = document.getElementById("new-file-name") as HTMLInputElement | null;
       if (!input) return;
+      const status = document.getElementById("new-file-status");
+      const failure = "Could not create the file. Try again.";
+      if (status) status.textContent = "";
 
       const name = input.value.trim();
       if (!name) return;
@@ -1481,12 +1199,17 @@ async function init(): Promise<void> {
         if (!response.ok) {
           const errorText = await response.text();
           console.error("[id] Create file failed:", errorText);
+          if (status) {
+            status.textContent =
+              response.status === 409 ? "A file with that name already exists. Choose a different name." : failure;
+          }
           return;
         }
 
         const result: unknown = await response.json();
         if (!isNewFileResponse(result)) {
           console.error("[id] Create file failed: unexpected /api/new response shape", result);
+          if (status) status.textContent = failure;
           return;
         }
         console.log("[id] File created:", result);
@@ -1499,6 +1222,7 @@ async function init(): Promise<void> {
         await navigateTo(editUrl);
       } catch (err) {
         console.error("[id] Create file error:", err);
+        if (status) status.textContent = failure;
       }
     },
 
@@ -1738,6 +1462,7 @@ async function init(): Promise<void> {
   };
 
   window.idApp = app;
+  enableReadyFileCreate();
 
   // Event delegation for theme buttons (handles both header and settings page buttons)
   document.body.addEventListener("click", (event: MouseEvent) => {
@@ -1755,30 +1480,20 @@ async function init(): Promise<void> {
     if (target.id === "display-name-save" || target.closest("#display-name-save")) {
       const input = document.getElementById("display-name-input") as HTMLInputElement | null;
       const status = document.getElementById("display-name-status");
-      if (input && currentIdentity?.token) {
-        const newName = input.value.trim() || null;
+      if (!currentIdentity?.token) {
+        if (status) status.textContent = "Identity unavailable. Reconnect and try again.";
+      } else if (input) {
+        const identity = currentIdentity;
         const btn = document.getElementById("display-name-save") as HTMLButtonElement | null;
         if (btn) btn.disabled = true;
-        if (status) status.textContent = "saving...";
-
-        updateDisplayName(currentIdentity.token, newName).then((updatedName) => {
+        if (status) status.textContent = "Saving…";
+        updateDisplayName(identity.token, input.value.trim() || null).then((result) => {
           if (btn) btn.disabled = false;
-          if (updatedName !== null || newName === null) {
-            // Success: update local state
-            if (currentIdentity) currentIdentity.name = updatedName;
-            if (status) {
-              status.textContent = "saved!";
-              setTimeout(() => {
-                if (status) status.textContent = "";
-              }, 2000);
-            }
-          } else {
-            if (status) {
-              status.textContent = "failed";
-              setTimeout(() => {
-                if (status) status.textContent = "";
-              }, 2000);
-            }
+          if (result && currentIdentity?.clientId === identity.clientId) {
+            currentIdentity.name = result.name;
+            if (status) status.textContent = "Saved";
+          } else if (status) {
+            status.textContent = "Could not save. Try again.";
           }
         });
       }
@@ -1831,12 +1546,25 @@ async function init(): Promise<void> {
       } else if (target.id === "bulk-tag-key" || target.id === "bulk-tag-value") {
         event.preventDefault();
         app.bulkAddTag();
+      } else if (target.id === "bulk-send-dest") {
+        event.preventDefault();
+        app.bulkSendToServer();
       }
     }
   });
 
   // SPA navigation: click delegation for [data-nav] links
   document.addEventListener("click", (event: MouseEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
     const link = (event.target as Element)?.closest<HTMLAnchorElement>("a[data-nav]");
     if (link) {
       event.preventDefault();
@@ -1854,7 +1582,7 @@ async function init(): Promise<void> {
       const url = pageBtn.getAttribute("data-page-nav");
       const target = pageBtn.getAttribute("data-target") || "#file-list-content";
       if (url) {
-        fetchPartial(url, target);
+        fetchPartial(target === "#file-list-content" ? fileListUrl(url) : url, target);
       }
     }
   });
@@ -1884,7 +1612,7 @@ async function init(): Promise<void> {
   // Initialize bulk select checkboxes on main page
   app.initBulkSelect();
   // Initialize search debounce for file search input
-  initSearchDebounce();
+  clearFileSearch = bindFileSearch((url) => void fetchPartial(url, "#file-list-content"));
   // Initialize auto-refresh for peers page
   initPeersAutoRefresh();
   // Populate display name on settings page (if direct navigation)

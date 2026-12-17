@@ -42,7 +42,7 @@
 //! event: the connection closes with an application code, and the peer's next read fails.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -164,12 +164,34 @@ impl Tally {
 /// The events one side has committed, shared between the two sides of a loopback session so
 /// a cut can wait for a commit instead of guessing from a record count. Test plumbing only:
 /// production sessions ([`sync_over`]) never create one.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct CommitSignal {
     count: Arc<AtomicUsize>,
+    pause_after: Option<usize>,
+    cut_complete: Arc<AtomicBool>,
+    cut_notified: Arc<tokio::sync::Notify>,
+}
+
+impl Default for CommitSignal {
+    fn default() -> Self {
+        Self {
+            count: Arc::new(AtomicUsize::new(0)),
+            pause_after: None,
+            cut_complete: Arc::new(AtomicBool::new(false)),
+            cut_notified: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
 }
 
 impl CommitSignal {
+    /// Test signal that pauses the receiver after the first matching committed batch until the sender cuts.
+    fn pause_after(committed: usize) -> Self {
+        Self {
+            pause_after: Some(committed),
+            ..Self::default()
+        }
+    }
+
     /// Records that `events` more events were committed, in one batch.
     fn note(&self, events: usize) {
         self.count.fetch_add(events, Ordering::SeqCst);
@@ -178,6 +200,25 @@ impl CommitSignal {
     /// How many events have been committed so far.
     fn committed(&self) -> usize {
         self.count.load(Ordering::SeqCst)
+    }
+
+    /// Hold a test receiver at its first qualifying page until the concurrent sender cuts the connection.
+    async fn wait_for_cut(&self) -> Result<()> {
+        if !self
+            .pause_after
+            .is_some_and(|count| self.committed() >= count)
+        {
+            return Ok(());
+        }
+        if !self.cut_complete.load(Ordering::SeqCst) {
+            self.cut_notified.notified().await;
+        }
+        bail!("test cut after committed batch");
+    }
+
+    fn complete_cut(&self) {
+        self.cut_complete.store(true, Ordering::SeqCst);
+        self.cut_notified.notify_one();
     }
 }
 
@@ -270,6 +311,60 @@ pub async fn sync_over_shared(
     deadline: Duration,
     gate: &PullGate,
 ) -> Result<Outcome> {
+    sync_over_shared_inner(
+        store,
+        conn,
+        initiator,
+        params,
+        now_ms,
+        deadline,
+        gate,
+        Cut::Never,
+        None,
+    )
+    .await
+}
+
+/// Test support for interrupting the acceptor after it commits a received event,
+/// but before it sends its first offered event or the completion frame.
+pub(crate) async fn sync_over_shared_with_commit_cut(
+    store: &mut Shared,
+    conn: &Connection,
+    params: Params,
+    now_ms: u64,
+    deadline: Duration,
+    gate: &PullGate,
+) -> Result<Outcome> {
+    let signal = CommitSignal::pause_after(1);
+    sync_over_shared_inner(
+        store,
+        conn,
+        false,
+        params,
+        now_ms,
+        deadline,
+        gate,
+        Cut::AfterRecordsWhenCommitted {
+            records: 0,
+            signal: signal.clone(),
+            committed: 1,
+        },
+        Some(signal),
+    )
+    .await
+}
+
+async fn sync_over_shared_inner(
+    store: &mut Shared,
+    conn: &Connection,
+    initiator: bool,
+    params: Params,
+    now_ms: u64,
+    deadline: Duration,
+    gate: &PullGate,
+    cut: Cut,
+    commits: Option<CommitSignal>,
+) -> Result<Outcome> {
     match tokio::time::timeout(
         deadline,
         run(
@@ -278,9 +373,9 @@ pub async fn sync_over_shared(
             initiator,
             params,
             now_ms,
-            Cut::Never,
+            cut,
             gate,
-            None,
+            commits,
             BATCH_BYTES,
         ),
     )
@@ -839,6 +934,9 @@ async fn run_session<S: RangeStore>(
                     if let Some(conn) = conn {
                         conn.close(1u32.into(), b"cut");
                     }
+                    if let Some((signal, _)) = wait {
+                        signal.complete_cut();
+                    }
                     bail!("cut before event {}", sent + 1);
                 }
             }
@@ -936,21 +1034,21 @@ async fn receive_data<S: RangeStore>(
         // always takes the event, so one larger than the bound forms a batch of
         // its own rather than being refused.
         if !pending.is_empty() && pending_bytes + record_len > batch_bytes {
-            flush(store, &mut pending, now_ms, &mut tally, commits)?;
+            flush(store, &mut pending, now_ms, &mut tally, commits).await?;
             pending_bytes = 0;
         }
         pending.push((event, body));
         pending_bytes += record_len;
         if pending.len() == BATCH_EVENTS {
-            flush(store, &mut pending, now_ms, &mut tally, commits)?;
+            flush(store, &mut pending, now_ms, &mut tally, commits).await?;
             pending_bytes = 0;
         }
     }
-    flush(store, &mut pending, now_ms, &mut tally, commits)?;
+    flush(store, &mut pending, now_ms, &mut tally, commits).await?;
     Ok((count, tally))
 }
 
-fn flush<S: RangeStore>(
+async fn flush<S: RangeStore>(
     store: &Mutex<&mut S>,
     pending: &mut Vec<(Event, Option<Vec<u8>>)>,
     now_ms: u64,
@@ -962,12 +1060,16 @@ fn flush<S: RangeStore>(
     }
     let events = std::mem::take(pending);
     let committed = events.len();
-    let mut guard = lock(store)?;
-    apply_batch(&mut **guard, events, now_ms, tally)?;
+    {
+        let mut guard = lock(store)?;
+        apply_batch(&mut **guard, events, now_ms, tally)?;
+    }
     // Only a batch that committed is reported: an error above ends the batch, and
-    // nothing in it commits.
+    // nothing in it commits. The test-only signal can hold this receiver here so the
+    // concurrent sender closes the session before another batch is read.
     if let Some(signal) = commits {
         signal.note(committed);
+        signal.wait_for_cut().await?;
     }
     Ok(())
 }
@@ -1326,6 +1428,184 @@ mod tests {
         for event in &events {
             assert_eq!(b.event_body(&event.id).unwrap(), body.as_slice());
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn range_sync_retains_signed_writer_objects_and_repairs_legacy_index() {
+        use crate::event_store::WRITER_SET_BODIES;
+        use crate::idset::{
+            Entry, Excludes, RESCIND_KIND, Rescind, SetRef, VIEW_KIND, ViewDescriptor, WRITER_KIND,
+            WriterSet, encode_rescind_body, encode_view_body, encode_writer_body,
+        };
+        use std::num::NonZeroUsize;
+
+        let (_source_dir, mut source) = open();
+        let (peer_dir, mut peer) = open();
+        let key = signer(78);
+        let owner = *key.verifying_key().as_bytes();
+        let set_id = Hash::digest(b"writer-object set");
+        let set = WriterSet {
+            set_id,
+            version: 0,
+            owner,
+            scope: None,
+            entries: vec![],
+            excludes: Excludes::default(),
+        };
+        let set_body = encode_writer_body(&set).unwrap();
+        let publish = |seq, backlink, kind: &str, body: &[u8]| {
+            chain::sign(
+                &key,
+                seq,
+                backlink,
+                Some(body),
+                ChainExt {
+                    kind: kind.to_owned(),
+                    group: None,
+                    after: vec![],
+                    tag: None,
+                    document: None,
+                    removes: None,
+                    note: None,
+                    link: None,
+                    checkpoint: None,
+                    rotation: None,
+                    chat: None,
+                    anchor: None,
+                    thread: None,
+                },
+            )
+            .unwrap()
+        };
+        let set_event = publish(0, None, WRITER_KIND, &set_body);
+        let rescind = Rescind {
+            set_id,
+            from_version: 0,
+            target: Entry::Public {
+                include_history: false,
+            },
+            through: None,
+        };
+        let rescind_body = encode_rescind_body(&rescind).unwrap();
+        let rescind_event = publish(1, Some(set_event.id), RESCIND_KIND, &rescind_body);
+        let view = ViewDescriptor {
+            view_id: Hash::digest(b"writer-object view"),
+            owner,
+            set_ref: SetRef {
+                set_id,
+                seq: 0,
+                head_hash: set_event.id,
+            },
+            config_hash: Hash::digest(b"writer-object config"),
+            frontier: vec![rescind_event.id],
+        };
+        let view_body = encode_view_body(&view).unwrap();
+        let view_event = publish(2, Some(rescind_event.id), VIEW_KIND, &view_body);
+
+        for (event, body) in [
+            (&set_event, &set_body),
+            (&rescind_event, &rescind_body),
+            (&view_event, &view_body),
+        ] {
+            assert!(matches!(
+                source
+                    .ingest_with_body(&event.bytes, Some(body), NOW)
+                    .unwrap(),
+                Ingest::Accepted { .. }
+            ));
+        }
+        let (dialer, acceptor) = loopback(
+            &mut source,
+            &mut peer,
+            Params::default(),
+            Params::default(),
+            Cut::Never,
+        )
+        .await
+        .unwrap();
+        dialer.unwrap();
+        acceptor.unwrap();
+
+        let resolution = Hash::digest(b"writer-object resolution");
+        let verify = |store: &EventStore| {
+            assert_eq!(
+                store.stored_writer_set(&set_event.id).unwrap().as_ref(),
+                Some(&set)
+            );
+            assert_eq!(
+                store.stored_rescind(&rescind_event.id).unwrap().as_ref(),
+                Some(&rescind)
+            );
+            assert_eq!(
+                store
+                    .stored_view_descriptor(&view_event.id)
+                    .unwrap()
+                    .as_ref(),
+                Some(&view)
+            );
+            let hits = store.discover_writer_sets(None, &resolution).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].event_id, set_event.id);
+        };
+        verify(&peer);
+        drop(peer);
+        let peer = EventStore::open(peer_dir.path(), WaitingLimits::default(), NOW).unwrap();
+        verify(&peer);
+
+        // Model a pre-fix store: the retained generic payload exists, but a
+        // writer body was never indexed. Point reads work and a bounded
+        // maintenance pass restores discovery without reopening/replaying.
+        let txn = peer.db.begin_write().unwrap();
+        txn.open_table(WRITER_SET_BODIES)
+            .unwrap()
+            .remove(set_event.id.as_bytes().as_slice())
+            .unwrap();
+        txn.commit().unwrap();
+        assert_eq!(
+            peer.stored_writer_set(&set_event.id).unwrap().as_ref(),
+            Some(&set)
+        );
+        assert!(
+            peer.discover_writer_sets(None, &resolution)
+                .unwrap()
+                .is_empty()
+        );
+        let mut cursor = None;
+        let mut repaired = 0;
+        let limit = NonZeroUsize::new(1).unwrap();
+        for _ in 0..4 {
+            let (rows, next) = peer
+                .reindex_writer_bodies_page(cursor.as_ref(), limit)
+                .unwrap();
+            repaired += rows;
+            cursor = next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert!(cursor.is_none());
+        assert_eq!(repaired, 1);
+        verify(&peer);
+
+        // The ordinary receiver's duplicate-event path also attaches an
+        // authenticated body that follows an already accepted header.
+        let (_late_dir, mut late) = open();
+        assert!(matches!(
+            late.ingest(&set_event.bytes, NOW).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+        assert!(late.stored_writer_set(&set_event.id).unwrap().is_none());
+        assert!(matches!(
+            late.ingest_events_with_bodies(vec![(set_event.clone(), Some(set_body))], NOW)
+                .unwrap()
+                .as_slice(),
+            [Ingest::Duplicate { .. }]
+        ));
+        assert_eq!(late.stored_writer_set(&set_event.id).unwrap(), Some(set));
+        assert_eq!(
+            late.discover_writer_sets(None, &resolution).unwrap().len(),
+            1
+        );
     }
 
     /// The invariant behind the record framing (#14907): an event with an empty payload has
@@ -1754,8 +2034,17 @@ mod tests {
             let (la, lb) = lengths(seed as u32);
             let (_da, mut a) = open();
             let (_db, mut b) = open();
-            populate(&mut a, &la);
-            populate(&mut b, &lb);
+            // Both sides hold prefixes of the same chains: sign each chain
+            // once at the longer length and fill each side with its own
+            // prefix, instead of signing every chain twice (#15142). The
+            // events are byte-identical to the two separate signings —
+            // `chain_of` is deterministic — so the stores, the difference
+            // and every assertion below are unchanged.
+            for ((n, len_a), (_, len_b)) in la.iter().zip(lb.iter()) {
+                let chain = chain_of(*n, (*len_a).max(*len_b), b"body");
+                fill(&mut a, &chain[..*len_a as usize]);
+                fill(&mut b, &chain[..*len_b as usize]);
+            }
             let truth = difference(&a, &b);
             let union: HashSet<Id> = ids(&a).union(&ids(&b)).copied().collect();
             let label = format!("A K={ka} T={ta}, B K={kb} T={tb}");

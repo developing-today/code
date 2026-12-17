@@ -1,0 +1,7 @@
+# UPS Runtime
+
+Estimate how long a UPS or battery bank keeps a load running. A 1000 Wh battery feeding a 200 W load through an 85% efficient inverter, discharged to 80% depth, runs about 3 h 24 min (3.4 hours): 1000 × 0.85 × 0.80 = 680 Wh usable, divided by 200 W. The panel also shows the usable energy and the runtime at half, one and a half, double and triple the load.
+
+Enter `runtime 1000 200 85 80` on the line-based host. Efficiency and depth of discharge are optional and default to 85 and 80 percent, so `runtime 1000 200` gives the same answer. The `example`, `help` and `reset` commands work across hosts.
+
+Enter battery capacity in watt-hours (volts times amp-hours) from 0.1 to 999999.9, the load in watts from 0.01 to 999999.99, and efficiency and depth of discharge above 0 and up to 100 percent with one decimal. All arithmetic is in integers and each runtime is rounded once, half up, to the minute. The estimate assumes a steady load; real batteries deliver less under heavy loads, in the cold and as they age. It makes no network requests.

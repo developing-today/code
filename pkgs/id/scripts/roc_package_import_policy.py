@@ -1,0 +1,125 @@
+"""Inventory Roc package imports and enforce documented zero-dependency claims.
+
+This is a source guard for the shipped syntax and package roster, not a Roc
+parser, an effects analyzer, or a runtime capability grant.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+# packages/README.md promises that the first six portable kit libraries have
+# no external imports. Additional packages opt in through their header prose.
+ZERO_DEPENDENCY_KIT = frozenset({
+    "id-foundation", "id-interaction", "id-runtime", "id-scene", "id-sync", "id-live",
+})
+ZERO_DEPENDENCY = re.compile(r"\bzero[- ]dependenc(?:y|ies)\b", re.I)
+# Keep newlines so tokens hidden in comments/strings cannot become imports
+# and diagnostics can point to the exact offending line.
+NON_CODE = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|#[^\n]*')
+HEADER = re.compile(r"(?m)^\s*package\s+\[[^\]]*\]\s*\{([^}]*)\}")
+IMPORT = re.compile(r'(?m)^[ \t]*import[ \t]+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|"")')
+ALIAS = re.compile(r"\b([a-zA-Z_]\w*)\s*:")
+NON_SOURCE = frozenset({"test", "tests", "dist", "target", "build"})
+
+
+def mask(source):
+    def replacement(match):
+        token = match.group()
+        blank = "".join("\n" if c == "\n" else " " for c in token)
+        return blank if token.startswith("#") or "\n" in token else '""' + blank[2:]
+    return NON_CODE.sub(replacement, source)
+
+
+def inspect_packages(root):
+    """Return one inventory row per package and oracle-ready diagnostics."""
+    rows, violations = [], []
+    for folder in sorted(root.iterdir()):
+        if not folder.is_dir() or not folder.name.startswith("id-"):
+            continue
+        manifest = next((folder / name for name in ("package.roc", "main.roc")
+                         if (folder / name).is_file()), None)
+        if manifest is None:
+            violations.append(f"{folder.name}: no package.roc or main.roc manifest")
+            continue
+        source = manifest.read_text(encoding="utf-8")
+        code = mask(source)
+        header = HEADER.search(code)
+        if header is None:
+            violations.append(f"{folder.name}/{manifest.name}: unsupported Roc package header")
+            continue
+        leading = source[:header.start(1)].splitlines()
+        documented = folder.name in ZERO_DEPENDENCY_KIT or any(
+            line.lstrip().startswith("#") and ZERO_DEPENDENCY.search(line) for line in leading
+        )
+        label = "zero-dependency" if documented else "unclassified"
+        dependencies = []
+        aliases = ALIAS.findall(header.group(1))
+        if header.group(1).strip() and not aliases:
+            aliases = ["<unparsed package dependency>"]
+        for alias in aliases:
+            dependencies.append(f"{manifest.name}: package alias {alias}")
+        for path in sorted(folder.rglob("*.roc")):
+            rel = path.relative_to(folder)
+            if any(part.startswith(".") or part in NON_SOURCE for part in rel.parts[:-1]):
+                continue
+            code = mask(path.read_text(encoding="utf-8"))
+            for match in IMPORT.finditer(code):
+                name = match.group(1)
+                if re.fullmatch(r"[A-Z]\w*", name) and (
+                    (path.parent / (name + ".roc")).is_file()
+                    or (folder / (name + ".roc")).is_file()
+                ):
+                    continue
+                line = code.count("\n", 0, match.start()) + 1
+                dependencies.append(f"{rel.as_posix()}:{line}: import {name}")
+        rows.append((folder.name, label, dependencies))
+        if documented:
+            violations.extend(f"{folder.name} [zero-dependency]: {item}"
+                              for item in dependencies)
+    if not rows:
+        violations.append("no Roc packages were inspected")
+    if missing := ZERO_DEPENDENCY_KIT.difference(name for name, _, _ in rows):
+        violations.append("missing documented portable packages: " + ", ".join(sorted(missing)))
+    return rows, violations
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--json", action="store_true", help="emit a single structured report")
+    parser.add_argument("--require-zero-dependency", action="append", default=[],
+                        metavar="PACKAGE", help="require a clean documented package; repeat as needed")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1] / "packages"
+    rows, violations = inspect_packages(root)
+    by_name = {name: label for name, label, _ in rows}
+    for name in dict.fromkeys(args.require_zero_dependency):
+        if name not in by_name:
+            violations.append(f"{name}: required zero-dependency package is missing")
+            continue
+        label = by_name[name]
+        if label != "zero-dependency":
+            violations.append(f"{name}: expected zero-dependency classification, found {label}")
+    if args.json:
+        report = {
+            "format": "id.roc-package-import-policy.v1",
+            "package_count": len(rows),
+            "packages": [
+                {"name": name, "classification": label, "dependencies": dependencies}
+                for name, label, dependencies in rows
+            ],
+            "violations": violations,
+        }
+        print(json.dumps(report))
+        return int(bool(violations))
+    for name, label, dependencies in rows:
+        print(f"{name} [{label}]: {', '.join(dependencies) or 'no external imports found'}")
+    print(f"Inspected {len(rows)} Roc packages")
+    for violation in violations:
+        print(violation, file=sys.stderr)
+    return int(bool(violations))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

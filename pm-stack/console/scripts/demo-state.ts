@@ -8,6 +8,7 @@ import { readConfig } from "../src/config.ts";
 import { Devices, Limiter } from "../src/devices.ts";
 import { Docs } from "../src/docs.ts";
 import { fileStore } from "../src/file-store.ts";
+import { claimPriority, filingOptions } from "../src/filing.ts";
 import { Named } from "../src/named.ts";
 import { type Fetch, Ops, type Run } from "../src/ops.ts";
 import { Plan } from "../src/plan.ts";
@@ -772,7 +773,7 @@ const done = (kind: string, result: unknown) => ({
         console.error(`demo act log ${actLog} not writable: ${error}`);
       }
     }
-    return result;
+    return typeof result === "function" ? result(args) : result;
   },
   touch: [] as string[],
   audit: () => ({}),
@@ -810,7 +811,18 @@ const table = new Proxy({} as Record<string, ReturnType<typeof done>>, {
     const canned = done(
       name,
       name === "ask.send"
-        ? { issue: 12503, queued: true }
+        ? // Answered as the real one answers: where his choices put its
+          // task, and whether it waits for what he named.
+          (args: Record<string, unknown>) => {
+            const o = filingOptions(args, cfg.repo);
+            return {
+              issue: 12503,
+              url: "https://github.com/developing-today/code/issues/12503",
+              priority: claimPriority(o.urgency, o.importance),
+              queued: true,
+              ...(o.blockers.length ? { waiting: true } : {}),
+            };
+          }
         : name === "questions.accept"
           ? { applied: 2, refused: [] }
           : { ok: true },

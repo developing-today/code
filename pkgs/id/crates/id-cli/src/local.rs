@@ -75,8 +75,25 @@ impl LocalNode {
         Self::open_with_key(ephemeral, key).await
     }
 
+    /// Open without importing legacy metadata or creating unrelated tags.
+    ///
+    /// Explicit-consent flows use this so opening their store cannot silently
+    /// apply metadata writes before the user accepts an individual operation.
+    pub async fn open_without_legacy_migration(ephemeral: bool) -> Result<Self> {
+        let key = if ephemeral {
+            SecretKey::generate()
+        } else {
+            load_or_create_keypair(KEY_FILE).await?
+        };
+        Self::open_with_key_options(ephemeral, key, false).await
+    }
+
     /// Like [`LocalNode::open`] with an explicit node key.
     pub async fn open_with_key(ephemeral: bool, key: SecretKey) -> Result<Self> {
+        Self::open_with_key_options(ephemeral, key, true).await
+    }
+
+    async fn open_with_key_options(ephemeral: bool, key: SecretKey, migrate: bool) -> Result<Self> {
         let node_id = key.public();
         let store = open_store(ephemeral).await?;
         let blobs = store.as_store();
@@ -115,9 +132,11 @@ impl LocalNode {
             }
             None => TagStore::init(&docs, &node_id.to_string()).await?,
         };
-        let imported = tags.migrate_legacy_meta(&blobs).await?;
-        if imported > 0 {
-            tracing::info!("imported {imported} legacy metadata tag(s) into iroh-docs");
+        if migrate {
+            let imported = tags.migrate_legacy_meta(&blobs).await?;
+            if imported > 0 {
+                tracing::info!("imported {imported} legacy metadata tag(s) into iroh-docs");
+            }
         }
 
         let tags = Arc::new(tags);

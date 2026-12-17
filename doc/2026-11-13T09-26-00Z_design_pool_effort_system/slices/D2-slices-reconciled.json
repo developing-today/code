@@ -1,0 +1,510 @@
+{
+  "schema": "pool-effort-design-slices-reconciled/v1",
+  "program_issue": "developing-today/code#9399",
+  "tracking_issue": "developing-today/code#20096",
+  "design_source": {
+    "repo": "developing-today/code",
+    "pr": 19507,
+    "commit": "c258fd7bb5ab82c85fea50f14bce9492a984c0cd",
+    "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/slices/D2-slices.json"
+  },
+  "source_heads": {
+    "developing-today/code": {
+      "ref": "main",
+      "commit": "b269d9a48c81ce23bb9effe3899d5c67154ce9ea"
+    },
+    "developing-today-forks/openchamber": {
+      "ref": "main",
+      "commit": "3722679a03adf97feaf38cb2c8cfb4f9923a3ec5"
+    },
+    "developing-today-forks/opencode": {
+      "ref": "main",
+      "commit": "187ca48cb11dd9869762143b4c8f9e9e99962e4b"
+    }
+  },
+  "category_contract": {
+    "openchamber_current_builtin_ids": ["trivial", "research", "implement", "review", "hard"],
+    "docs_ops_status": "proposed and absent from current BUILTIN_CATEGORIES",
+    "description_limit": {
+      "path": "developing-today-forks/openchamber:packages/web/server/lib/routing/model-routes.js",
+      "constant": "MAX_DESCRIPTION_LENGTH",
+      "value": 200
+    },
+    "criteria": {
+      "docs": {
+        "text": "Write or edit explanatory prose: README, changelog, comments, docs, or release notes. Not for code changes, design decisions, or docs about behavior changed in this request (implement or hard).",
+        "characters": 193
+      },
+      "ops": {
+        "text": "Operate infrastructure or the repo: CI, deploys, branches/merges, dependency upgrades, or env/secret wiring. Not app logic; destructive work (force-push, data deletion, production changes) is hard.",
+        "characters": 197
+      }
+    },
+    "effective_shape": "A default docs/ops category is builtin=true with model, variant, and agent null. routing.json stores deviations only; built-in overrides use builtin=true, user-created categories use builtin=false.",
+    "fallback": "runtime.ts selects a category model when present; otherwise it uses the configured fallback model and variant. Auto is not ready without a configured fallback.",
+    "legacy_custom_collision": "runtime.test.js currently uses a custom category id docs. Adding docs/ops must migrate any legacy builtin=false docs/ops entries to built-in overrides without losing name, description, model, variant, agent, or enabled state; update the test fixture to a unique custom id."
+  },
+  "resolved_prerequisites": [
+    {
+      "slice": "D1-S1",
+      "issue": "developing-today/code#20058",
+      "pr": "developing-today-forks/opencode#3017",
+      "merge_commit": "187ca48cb11dd9869762143b4c8f9e9e99962e4b",
+      "status": "complete",
+      "note": "The canonical low/medium/high route-tier interface is now on OpenCode fork main."
+    }
+  ],
+  "status": "D2-S5 is settled and published as a native issue plus live queue task. Other slices retain explicit source mappings and are deferred, blocked by their prerequisites, contingent, or hands-only; no issue is filed against an absent current file.",
+  "code_main_source_check": "Code main was rechecked at b269d9a48c81ce23bb9effe3899d5c67154ce9ea. Changes since the initial path scan include D1/D4 reconciliation, PM, backup, Fleet queue, and documentation work; none touch the mapped D2 code paths or guards.",
+  "slices": [
+    {
+      "id": "D2-S1",
+      "title": "Live check: one Auto send routes, and category variants reach pools (or do not)",
+      "repo": "developing-today-forks/openchamber",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "research",
+      "statements": ["B1.3", "B1.1", "Q9"],
+      "current_sources": [
+        "packages/web/server/lib/routing/runtime.ts",
+        "packages/web/server/lib/routing/jev.ts",
+        "packages/web/server/lib/routing/model-routes.js",
+        "packages/web/server/lib/routing/runtime.test.js"
+      ],
+      "oracle": "Record three live decisions, the model.list variants, and route_usage; verify selected category/pool and whether the pool variant survives.",
+      "test": "Manual live probe; no automated test substitutes for Settings, catalog, and route_usage evidence.",
+      "depends_on": [],
+      "status": "hands-deferred",
+      "issue_task": null,
+      "reason": "A live OpenChamber session and route_usage read are required; do not turn this into an implementation issue."
+    },
+    {
+      "id": "D2-S2",
+      "title": "Provider-free Auto send smoke test with a logged decision",
+      "repo": "developing-today-forks/openchamber",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "statements": ["B1.3", "B1.4"],
+      "current_sources": [
+        "packages/web/server/lib/routing/runtime.ts:createRoutingRuntime injection points",
+        "packages/web/server/lib/routing/runtime.test.js"
+      ],
+      "owned_paths": ["packages/web/server/lib/routing/auto-smoke.test.js (new)"],
+      "test": "bun run --cwd packages/web vitest run server/lib/routing/auto-smoke.test.js",
+      "depends_on": [
+        { "slice": "D2-S3", "kind": "hard", "reason": "The smoke oracle reads the persisted decision line." }
+      ],
+      "status": "blocked",
+      "issue_task": null,
+      "reason": "The current test runner is Vitest, not node --test; the logging contract must land first."
+    },
+    {
+      "id": "D2-S3",
+      "title": "Persist Auto decisions and dropped variants in append-only JSONL",
+      "repo": "developing-today-forks/openchamber",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "statements": ["B1.3", "B1.4", "S9"],
+      "current_sources": [
+        "packages/web/server/lib/routing/store.ts: bounded files, data-dir paths, and auto-sessions storage",
+        "packages/web/server/lib/routing/runtime.ts: decision construction, withKnownVariant, and openchamber:routing.decision broadcast",
+        "packages/web/server/lib/routing/defaults.ts"
+      ],
+      "owned_paths": [
+        "packages/web/server/lib/routing/store.ts",
+        "packages/web/server/lib/routing/runtime.ts",
+        "packages/web/server/lib/routing/runtime.test.js (extend)",
+        "packages/web/server/lib/routing/store.test.js (extend)"
+      ],
+      "test": "bun run --cwd packages/web vitest run server/lib/routing/runtime.test.js server/lib/routing/store.test.js",
+      "depends_on": [
+        {
+          "external_contract": "D6 AD7 decision_record schema",
+          "kind": "hard",
+          "reason": "The JSONL line is an importable representation of the D6 decision record."
+        }
+      ],
+      "status": "deferred-contract",
+      "issue_task": null,
+      "reason": "No decision-record schema reconciliation exists yet; record the shared contract before routing logging work to an issue."
+    },
+    {
+      "id": "D2-S4",
+      "title": "Call-time classifier failover chain and fallback build agent",
+      "repo": "developing-today-forks/openchamber",
+      "version": "V2",
+      "tier": "recommended",
+      "kind": "implement",
+      "statements": ["B1.2", "B2.4"],
+      "current_sources": [
+        "packages/web/server/lib/routing/classifier.ts:FALLBACK_ORDER and resolveClassifier currently choose a usable source at config time",
+        "packages/web/server/lib/routing/runtime.ts: single current Jev call and fallback selection",
+        "packages/web/server/lib/routing/defaults.ts",
+        "packages/web/server/lib/routing/store.ts:fallback schema currently has model and variant"
+      ],
+      "owned_paths": [
+        "packages/web/server/lib/routing/classifier.ts",
+        "packages/web/server/lib/routing/runtime.ts",
+        "packages/web/server/lib/routing/defaults.ts",
+        "packages/web/server/lib/routing/store.ts",
+        "packages/web/server/lib/routing/runtime.test.js (extend)"
+      ],
+      "test": "bun run --cwd packages/web vitest run server/lib/routing/runtime.test.js",
+      "depends_on": [
+        {
+          "slice": "D2-S3",
+          "kind": "hard",
+          "reason": "Attempt index and answering source must fit the persisted decision contract."
+        }
+      ],
+      "status": "blocked",
+      "issue_task": null,
+      "reason": "The current source has only config-time fallback selection; call-time retries need the shared decision-line contract first."
+    },
+    {
+      "id": "D2-S5",
+      "title": "Built-in docs and ops categories with criteria text",
+      "repo": "developing-today-forks/openchamber",
+      "version": "V2",
+      "tier": "recommended",
+      "kind": "implement",
+      "statements": ["B1.1", "B1.4"],
+      "current_sources": [
+        "packages/web/server/lib/routing/defaults.ts:80-106 currently defines five built-ins",
+        "packages/web/server/lib/routing/jev.ts:59-81 builds criteria generically from category descriptions",
+        "packages/web/server/lib/routing/store.ts:69-117,284-355 defines builtin/custom and deviation-only storage semantics",
+        "packages/web/server/lib/routing/runtime.ts:306-310 uses the configured fallback pair when category.model is null",
+        "packages/web/server/lib/routing/model-routes.js:45 sets MAX_DESCRIPTION_LENGTH=200",
+        "packages/web/server/lib/routing/store.test.js:42-48 checks all defaults are enabled built-ins with no model",
+        "packages/web/server/lib/routing/runtime.test.js:308-312 verifies fallback use; 577-578 currently exercises custom id docs"
+      ],
+      "owned_paths": [
+        "packages/web/server/lib/routing/defaults.ts",
+        "packages/web/server/lib/routing/store.ts",
+        "packages/web/server/lib/routing/jev.test.js",
+        "packages/web/server/lib/routing/store.test.js",
+        "packages/web/server/lib/routing/runtime.test.js",
+        "packages/web/server/lib/routing/fixtures/criteria.golden.json (new)"
+      ],
+      "test": "bun run --cwd packages/web vitest run server/lib/routing/jev.test.js server/lib/routing/store.test.js server/lib/routing/runtime.test.js",
+      "depends_on": [],
+      "status": "settled-published",
+      "issue_task": {
+        "issue": "developing-today-forks/openchamber#3189",
+        "queue_task": 27619,
+        "queue": "repo-health-openchamber-pilot",
+        "implementation_repo": "developing-today-forks/openchamber",
+        "status_at_readback": "claimed",
+        "worker_lane_at_readback": "agent-next-19-local",
+        "checked_at": "2026-12-05T09:37:45Z"
+      },
+      "reason": "The bounded category definitions, default shape, fallback, storage migration, and test oracles are now explicit and covered by a native issue/task. Pool/effort mapping stays with D2-S12."
+    },
+    {
+      "id": "D2-S6",
+      "title": "Guard decision-line invariants with generated sequences",
+      "repo": "developing-today-forks/openchamber",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "guard",
+      "statements": ["S9", "B1.3"],
+      "current_sources": ["packages/web/server/lib/routing/runtime.ts", "packages/web/server/lib/routing/store.ts"],
+      "owned_paths": ["packages/web/server/lib/routing/auto-decisions.test.js (new)"],
+      "test": "bun run --cwd packages/web vitest run server/lib/routing/auto-decisions.test.js",
+      "depends_on": [
+        { "slice": "D2-S3", "kind": "hard", "reason": "The invariant oracle applies to persisted decision lines." }
+      ],
+      "status": "blocked",
+      "issue_task": null,
+      "reason": "The log file and line schema do not exist until D2-S3 is reconciled with D6."
+    },
+    {
+      "id": "D2-S7",
+      "title": "Guard the routing category and pool map",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "recommended",
+      "kind": "guard",
+      "statements": ["B1.1", "B1.4"],
+      "current_sources": [
+        "developing-today/code:.opencode/opencode.jsonc",
+        "developing-today/code:bin/check-opencode-route-rules.mjs and bin/check-opencode-route-rules.test.mjs"
+      ],
+      "owned_paths": [
+        "bin/check-routing-categories.mjs (new)",
+        "bin/check-routing-categories.test.mjs (new)",
+        "bin/fixtures/routing-categories/ (new)"
+      ],
+      "test": "node --test bin/check-routing-categories.test.mjs",
+      "depends_on": [
+        {
+          "slice": "D2-S5",
+          "kind": "hard",
+          "reason": "The checked category set must include the two built-ins at their source IDs."
+        }
+      ],
+      "status": "blocked",
+      "issue_task": null,
+      "reason": "The map is useful once the OpenChamber category set lands; no guard issue is filed against a partial category inventory."
+    },
+    {
+      "id": "D2-S8",
+      "title": "Make Auto the OpenChamber default with a stale-Auto no-loop test",
+      "repo": "developing-today-forks/openchamber",
+      "version": "V2",
+      "tier": "recommended",
+      "kind": "implement",
+      "statements": ["B2.4"],
+      "current_sources": [
+        "packages/ui/src/stores/useConfigStore.ts",
+        "packages/ui/src/stores/useConfigStore.test.ts",
+        "packages/web/server/lib/routing/runtime.ts:describe reports autoReady"
+      ],
+      "owned_paths": ["packages/ui/src/stores/useConfigStore.ts", "packages/ui/src/stores/useConfigStore.test.ts"],
+      "test": "bun run --cwd packages/ui vitest run src/stores/useConfigStore.test.ts",
+      "depends_on": [
+        {
+          "slice": "D2-S1",
+          "kind": "hard",
+          "reason": "Only enable Auto by default after the live route and fallback readiness are verified."
+        }
+      ],
+      "status": "hands-gated",
+      "issue_task": null,
+      "reason": "A live readiness result is required before changing the default for new sessions."
+    },
+    {
+      "id": "D2-S9",
+      "title": "Guidance for heavy parallel subsessions and self-routing",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "recommended",
+      "kind": "docs",
+      "statements": ["B2.2", "B2.3"],
+      "current_sources": [
+        "developing-today/code:.opencode/instructions/subagents.md",
+        "developing-today/code:AGENTS.md"
+      ],
+      "owned_paths": [".opencode/instructions/subagents.md", "AGENTS.md (index line only, subject to byte budget)"],
+      "test": "python3 -I scripts/research_workflow.py check; verify AGENTS.md remains within 8000 bytes",
+      "depends_on": [
+        {
+          "slice": "D2-S8",
+          "kind": "soft",
+          "reason": "Guidance must match the actual Auto default and readiness behavior."
+        }
+      ],
+      "status": "deferred-guidance",
+      "issue_task": null,
+      "reason": "Do not publish usage instructions for Auto as the default before the live readiness gate and default behavior land."
+    },
+    {
+      "id": "D2-S10",
+      "title": "Research session_switch_model exposure and route-pool variants",
+      "repo": "developing-today-forks/opencode",
+      "version": "V2",
+      "tier": "recommended",
+      "kind": "research",
+      "statements": ["B2.1", "AD10"],
+      "current_sources": [
+        "developing-today-forks/opencode@187ca48:packages/core/src/tool/plugin/opencode.ts:158-163 exposes session_switch_model",
+        "developing-today-forks/opencode@187ca48:packages/core/src/session/session.ts:142-180 checks governance only for a parent/fork source; top-level self-switch remains outside that guard"
+      ],
+      "test": "Manual catalog exposure check for a fresh session; record tool visibility and route-pool variant lists.",
+      "depends_on": [],
+      "status": "hands-research-deferred",
+      "issue_task": null,
+      "reason": "Source proves the tool is registered and child/fork switches are governed, but live session catalog exposure remains an environment check."
+    },
+    {
+      "id": "D2-S11",
+      "title": "Bounded pool_switch suggestion and subsession tool",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "statements": ["B2.1", "B2.3", "AD10"],
+      "current_sources": [
+        "developing-today/code: existing Fleet/MCpX operator tooling conventions; no D2 pool-switch adapter currently exists"
+      ],
+      "owned_paths": [
+        "bin/routing-pool-switch.mjs (new)",
+        "bin/routing-pool-switch.test.mjs (new)",
+        "tool exposure location to be selected and recorded"
+      ],
+      "test": "node --test bin/routing-pool-switch.test.mjs",
+      "depends_on": [
+        {
+          "slice": "D2-S3",
+          "kind": "hard",
+          "reason": "Self-switch decisions must use the stable decision-log contract."
+        },
+        {
+          "slice": "D2-S10",
+          "kind": "hard",
+          "reason": "The allow-list must reflect the verified switch surface and model catalog."
+        }
+      ],
+      "status": "blocked",
+      "issue_task": null,
+      "reason": "The tool's allow-list and recorder depend on D2-S3 and the D2-S10 catalog check."
+    },
+    {
+      "id": "D2-S12",
+      "title": "Fourteen-day category mapping trial",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "recommended",
+      "kind": "trial",
+      "statements": ["B1.1", "B1.4"],
+      "current_sources": [
+        "OpenChamber machine config ~/.config/openchamber/routing.json; OpenCode route_usage records; D2-S7 guard"
+      ],
+      "test": "Hands-only trial record: 14 days, at least 30 routed sends per category, or extend; compare success and pool attempts to the baseline.",
+      "depends_on": [
+        { "slice": "D2-S1", "kind": "hard", "reason": "Live Auto behavior must be established before a trial." },
+        { "slice": "D2-S4", "kind": "hard", "reason": "The classifier failure behavior must be stable." },
+        { "slice": "D2-S5", "kind": "hard", "reason": "docs/ops categories must exist." },
+        { "slice": "D2-S7", "kind": "hard", "reason": "The machine mapping must pass the category/pool guard." }
+      ],
+      "status": "hands-trial-deferred",
+      "issue_task": null,
+      "reason": "D1-S1 is complete at OpenCode PR #3017. This still changes the user's machine routing config and needs D2's live send, failover, category and guard prerequisites plus an explicit 14-day observation; it is not an implementation task."
+    },
+    {
+      "id": "D2-S13",
+      "title": "Document the classifier provider order",
+      "repo": "developing-today-forks/openchamber",
+      "version": "V2",
+      "tier": "recommended",
+      "kind": "docs",
+      "statements": ["B1.2", "S0"],
+      "current_sources": [
+        "packages/web/server/lib/routing/DOCUMENTATION.md",
+        "packages/web/server/lib/routing/classifier.ts:FALLBACK_ORDER"
+      ],
+      "test": "Text check that the documented order matches classifier.ts and has no stale 'never a fallback' assertion.",
+      "depends_on": [
+        { "slice": "D2-S4", "kind": "hard", "reason": "Documentation must describe the implemented call-time chain." }
+      ],
+      "status": "blocked",
+      "issue_task": null,
+      "reason": "Current docs path exists; update only after D2-S4 establishes the final chain."
+    },
+    {
+      "id": "D2-S14",
+      "title": "Guard top-level session self-switches with the pool allow-list",
+      "repo": "developing-today-forks/opencode",
+      "version": "V3",
+      "tier": "recommended",
+      "kind": "guard",
+      "statements": ["AD10", "B2.1"],
+      "current_sources": [
+        "developing-today-forks/opencode@187ca48:packages/core/src/tool/plugin/opencode.ts:158-163",
+        "developing-today-forks/opencode@187ca48:packages/core/src/session/session.ts:142-180",
+        "developing-today-forks/opencode@187ca48:packages/core/test/session-governance.test.ts"
+      ],
+      "test": "cd packages/core && bun run test test/session-governance.test.ts",
+      "depends_on": [
+        {
+          "slice": "D2-S11",
+          "kind": "hard",
+          "reason": "The single allow-list should be supplied by pool_switch before the top-level guard is added."
+        }
+      ],
+      "status": "blocked",
+      "issue_task": null,
+      "reason": "The current source leaves top-level self-switch unchecked; guard work depends on the D2-S11 allow-list/tool contract."
+    },
+    {
+      "id": "D2-S15",
+      "title": "Measure prompt-cache recovery around model switches",
+      "repo": "developing-today/code",
+      "version": "V3",
+      "tier": "recommended",
+      "kind": "research",
+      "statements": ["B2.1", "S9"],
+      "current_sources": ["opencode.db route_attempt cache-token fields and D2-S3 decision lines"],
+      "test": "Reproducible SQL/query report with sample counts, window, medians, p90, and proposed switch thresholds.",
+      "depends_on": [
+        {
+          "slice": "D2-S3",
+          "kind": "hard",
+          "reason": "The decision log links model switches to outcomes; the query is not yet populated for OpenChamber Auto."
+        }
+      ],
+      "status": "research-deferred",
+      "issue_task": null,
+      "reason": "No D2-S3 decision rows exist to classify switches."
+    },
+    {
+      "id": "D2-S16",
+      "title": "In-place pool switch behind the measured cache gate",
+      "repo": "developing-today/code",
+      "version": "V3",
+      "tier": "contingent",
+      "kind": "implement",
+      "statements": ["B2.1", "AD10"],
+      "owned_paths": ["bin/routing-pool-switch.mjs (new)", "bin/routing-pool-switch.test.mjs (new)"],
+      "test": "node --test bin/routing-pool-switch.test.mjs",
+      "depends_on": [
+        { "slice": "D2-S14", "kind": "hard", "reason": "Top-level self-switch must be governed." },
+        { "slice": "D2-S15", "kind": "hard", "reason": "Cache recovery thresholds must be measured first." }
+      ],
+      "status": "contingent",
+      "issue_task": null,
+      "reason": "Keep V3 in-place switching out of V2 until its governance and cache-economics gates are met."
+    },
+    {
+      "id": "D2-S17",
+      "title": "Research classifier in the D5 pool and effort as a tie-break lean",
+      "repo": "developing-today/code",
+      "version": "V3",
+      "tier": "contingent",
+      "kind": "research",
+      "statements": ["S0", "S6.1", "S6.2"],
+      "current_sources": ["D2-S3 decision records and the future D5 decision-pool probability vector"],
+      "test": "Comparison report with same prompts, sample size, agreement rate, and cost per decision.",
+      "depends_on": [
+        { "slice": "D2-S3", "kind": "hard", "reason": "D2 decision labels are needed for comparison." },
+        {
+          "external_contract": "D5 decision-pool probabilities",
+          "kind": "hard",
+          "reason": "The lean requires the D5 probability vector."
+        }
+      ],
+      "status": "contingent",
+      "issue_task": null,
+      "reason": "No D5 probability interface or D2 decision dataset is ready."
+    },
+    {
+      "id": "D2-S18",
+      "title": "Calibrate per-category confidence thresholds",
+      "repo": "developing-today/code",
+      "version": "V3",
+      "tier": "contingent",
+      "kind": "implement",
+      "statements": ["S9", "B1.3"],
+      "owned_paths": [
+        "Calibration module location not yet selected",
+        "Per-category confidence guard test (new after path/interface decision)"
+      ],
+      "test": "A guard fails when a category kept-rate falls below its pre-registered floor.",
+      "depends_on": [
+        { "slice": "D2-S3", "kind": "hard", "reason": "Requires decision records." },
+        { "slice": "D2-S12", "kind": "hard", "reason": "Requires a completed category trial and kept-rate curves." }
+      ],
+      "status": "contingent",
+      "issue_task": null,
+      "reason": "Do not select implementation paths or calibration thresholds before the trial supplies data."
+    }
+  ],
+  "notes": [
+    "The original D2-S2, S3, S4, S5, S6, and S13 paths used .js module names for files now implemented as .ts; these are updated to the current OpenChamber tree.",
+    "OpenChamber package tests run under Vitest through Bun; replace the preserved D2 node --test commands for TypeScript server files with targeted Vitest commands.",
+    "docs and ops are built-in IDs, not custom categories. The legacy custom docs ID in runtime.test.js is explicitly covered by the D2-S5 migration requirement.",
+    "Only D2-S5 is ready to issue now. Live environment tests, the 14-day trial, D6 record schema, route-switch tooling, and V3 research remain gated as shown above."
+  ]
+}

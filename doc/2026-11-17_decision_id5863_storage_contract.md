@@ -217,3 +217,24 @@ backend choice for any specific deployment (#5867), prices and
 guardrail thresholds (#5868), and the D1/Turso spike results
 (#5864/#5865) — each stays with its owner, consuming this contract
 as written.
+
+## Appendix A. Consistency semantics and cross-service boundary
+
+These terms name distinct guarantees; one must not be inferred from another:
+
+- **Single-key linearizability** means each operation on one key appears to take effect at an instant between invocation and response, respecting real-time order for that key.
+- **Multi-key serializability** means committed transactions over keys are equivalent to some serial transaction order; the order need not preserve real-time precedence.
+- **Strict serializability** is serializability plus real-time precedence. It is stronger than serializability alone.
+
+The contract's journal sequence is a total order **within one named journal**. `read_at_watermark(N)` gives a prefix guarantee for that journal: the view includes every entry through N or refuses with the current watermark. It is the explicit read-your-writes mechanism when N is the sequence returned by the caller's append. It does not establish a global order across journals, arbitrary multi-key DB transactions, or services.
+
+| Invariant required by this contract                    | Weakest guarantee relied on                                                                                   | Boundary / refusal rule                                                                                                                                            |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Append, read range, and fork detection for one journal | Per-journal sequence order and exact signed-prefix integrity                                                  | Conflicting entries at one sequence are a typed `fork`; no cross-journal order is inferred.                                                                        |
+| World state and indexes read at sequence N             | Prefix-consistent materialization at N                                                                        | Every value/index in the view must be derived from the same journal prefix; refuse if N is unavailable. This is not a general transaction across stores.           |
+| Snapshot + delta, replay-in, and rebuild               | Exact prefix equivalence plus signature/hash-chain verification                                               | Rebuild must reproduce the named sequence; a verified bundle is not proof of real-time freshness.                                                                  |
+| Replica read-your-writes                               | Explicit watermark N                                                                                          | Serve only a view including N or refuse; replica location or a recent timestamp alone is not evidence.                                                             |
+| Acknowledged append versus backup/recovery             | The explicit retention and export cadence in #5869                                                            | A storage commit acknowledgement alone does not mean another backend, export bundle, or backup already contains the entry.                                         |
+| Backend placement and migration                        | The signed placement append orders the authority change; target snapshot/delta is verified before that append | Do not dual-write or infer that every reader has observed the change. A placement cache must prove its watermark includes the append, otherwise refresh or refuse. |
+
+Accordingly, this record promises neither multi-key serializable transactions nor strict serializability across D1, Turso, replicas, indexes, or services. Where a higher-level operation needs such a guarantee, its owner must identify the exact atomic transaction/coordinator and test its behavior; the materialization contract alone does not supply it.

@@ -467,11 +467,16 @@ run_notebook = |mode, raws| {
     })
     code_analyzed = List.keep_if(analyzed, |a| a.raw.cell_type == "code")
     schedule = if mode == "ipynb" {
-        { order: code_ids, cyclic: [] }
+        { order: code_ids, stalled: [] }
     } else {
         kahn_notebook(code_analyzed, [])
     }
-    cycle_detected = !List.is_empty(schedule.cyclic)
+    cycle_nodes = List.keep_if(schedule.stalled, |cid|
+        match List.find_first(code_analyzed, |c| c.raw.id == cid) {
+            Ok(c) => dependency_reaches(code_analyzed, cid, c.all_deps, [])
+            Err(_) => Bool.False
+        })
+    cycle_detected = !List.is_empty(cycle_nodes)
     exec_res = execute_in_order(schedule.order, analyzed, [], [], 0)
     final_cells = List.map(analyzed, |a| {
         if a.raw.cell_type != "code" {
@@ -484,7 +489,10 @@ run_notebook = |mode, raws| {
                 execution_count: 0,
                 outputs: [],
             }
-        } else if List.any(schedule.cyclic, |cid| cid == a.raw.id) {
+        } else if List.any(schedule.stalled, |cid| cid == a.raw.id) {
+            is_member = List.any(cycle_nodes, |cid| cid == a.raw.id)
+            ename = if is_member { "CycleError" } else { "DependencyError" }
+            evalue = if is_member { "reactive dependency cycle detected" } else { "blocked by a reactive dependency cycle" }
             {
                 id: a.raw.id,
                 cell_type: a.raw.cell_type,
@@ -494,12 +502,12 @@ run_notebook = |mode, raws| {
                 execution_count: 0,
                 outputs: [
                     ErrOutput({
-                        ename: "CycleError",
-                        evalue: "reactive dependency cycle detected",
+                        ename: ename,
+                        evalue: evalue,
                         traceback: [
                             "Traceback (most recent call last):",
                             "  Cell ${a.raw.id}: ${a.raw.source}",
-                            "CycleError: reactive dependency cycle detected",
+                            "${ename}: ${evalue}",
                         ],
                     }),
                 ],
@@ -531,11 +539,11 @@ run_notebook = |mode, raws| {
         cells: final_cells,
         order: schedule.order,
         cycle_detected: cycle_detected,
-        cycle_nodes: schedule.cyclic,
+        cycle_nodes: cycle_nodes,
     }
 }
 
-kahn_notebook : List(AnalyzedCell), List(Str) -> { order : List(Str), cyclic : List(Str) }
+kahn_notebook : List(AnalyzedCell), List(Str) -> { order : List(Str), stalled : List(Str) }
 kahn_notebook = |cells, done| {
     ready = List.fold(cells, [], |acc, c| {
         if List.any(done, |d| d == c.raw.id) {
@@ -549,11 +557,34 @@ kahn_notebook = |cells, done| {
         remaining = List.fold(cells, [], |acc, c| {
             if List.any(done, |d| d == c.raw.id) { acc } else { List.append(acc, c.raw.id) }
         })
-        { order: done, cyclic: remaining }
+        { order: done, stalled: remaining }
     } else {
         kahn_notebook(cells, List.concat(done, ready))
     }
 }
+
+# Kahn's remainder includes downstream cells. A true member has a
+# positive-length path back to itself along dependency edges.
+dependency_reaches : List(AnalyzedCell), Str, List(Str), List(Str) -> Bool
+dependency_reaches = |cells, start, pending, seen|
+    match List.first(pending) {
+        Err(_) => Bool.False
+        Ok(cid) =>
+            if cid == start {
+                Bool.True
+            } else {
+                rest = List.drop_first(pending, 1)
+                if List.any(seen, |id| id == cid) {
+                    dependency_reaches(cells, start, rest, seen)
+                } else {
+                    deps = match List.find_first(cells, |c| c.raw.id == cid) {
+                        Ok(c) => c.all_deps
+                        Err(_) => []
+                    }
+                    dependency_reaches(cells, start, List.concat(deps, rest), List.append(seen, cid))
+                }
+            }
+    }
 
 execute_in_order : List(Str), List(AnalyzedCell), List(VarBinding), List(ExecRecord), U64 -> { env : List(VarBinding), records : List(ExecRecord) }
 execute_in_order = |order, analyzed, env, recs, counter| {
@@ -1873,4 +1904,28 @@ expect {
         and Str.contains(v, "\"kind\":\"semantic\"")
         and !Line.has_escape(st)
         and wants(m1) == "{}"
+}
+
+expect {
+    a = update(update(init(0), 1, "clear"), 1, "add_code r1 1")
+    b = update(a, 1, "add_code r2 2")
+    c = update(b, 1, "add_code downstream 3")
+    d = update(c, 1, "add_code unrelated 4")
+    e = update(update(d, 1, "dep r1 r2"), 1, "dep r2 r1")
+    run = update(e, 1, "dep downstream r1")
+    downstream_blocked = match List.find_first(run.cells, |cell| cell.id == "downstream") {
+        Ok(cell) => cell.execution_count == 0 and List.any(cell.outputs, |out| match out {
+            ErrOutput(err) => err.ename == "DependencyError"
+            _ => Bool.False
+        })
+        Err(_) => Bool.False
+    }
+    unrelated_ran = match List.find_first(run.cells, |cell| cell.id == "unrelated") {
+        Ok(cell) => cell.execution_count == 1
+        Err(_) => Bool.False
+    }
+    run.cycle_detected
+    and run.cycle_nodes == ["r1", "r2"]
+    and downstream_blocked
+    and unrelated_ran
 }

@@ -32,25 +32,70 @@ The record builds on what has landed since the issue was filed on
 
 ## 1. Measured numbers, one table
 
-All figures were recorded in #10356 on 2026-11-14 and 2026-11-15,
-under normal fleet load. Each row gives its source date. Nothing
-here was re-measured for this record.
+The original figures were recorded in #10356 on 2026-11-14 and
+2026-11-15 under normal fleet load. The T1 and batch rows were partially
+measured by lane code-j on 2026-12-06 in the remote B5 run linked below;
+the older rows were not re-measured.
 
-| Path                               | Leg                                      | Warm round trip    | Cold             | Throughput (down / up)                                   | Notes                                               |
-| ---------------------------------- | ---------------------------------------- | ------------------ | ---------------- | -------------------------------------------------------- | --------------------------------------------------- |
-| Agent exec (T2)                    | Tailscale CONNECT via DERP NYC           | 0.39–0.45 s        | ~1.8 s (CONNECT) | n/m                                                      | 11-14; every byte hairpins DERP                     |
-| Agent exec/health (T2)             | Cloudflare tunnel                        | 0.26–0.43 s health | n/m              | 0.80 / 0.65 MB/s (16 MiB via real exec calls, sha256 ok) | 11-15; per-call exec overhead bounds this           |
-| Agent health (T2)                  | Tailscale, same day                      | 0.43–1.21 s        | n/m              | n/m                                                      | 11-15; auto mode lands on `cf` every trip           |
-| Raw tunnel                         | Cloudflare `sandbox-link`                | n/a                | n/a              | 2.50 and 2.27 / 1.22 (96 MiB) and 1.06 (2×64 MiB) MB/s   | 11-15; one request over 100 MB gets 413 at the edge |
-| Real SSH (T3)                      | Tailscale DERP (SSH has not moved to CF) | ControlMaster warm | n/m              | 0.66 (pull) / 0.37 (push) MB/s                           | 11-14; 128 MiB, content verified                    |
-| Laptop hairpin via quick tunnel    | Cloudflare, laptop link crossed twice    | n/a                | n/a              | 1.55 MB/s                                                | 11-15; shows the tunnel side is not the cap         |
-| R2 meeting point                   | sandbox → R2                             | n/a                | n/a              | 2.50 MB/s loaded; 10–14 MB/s low load                    | 11-14 and 11-15; sandbox load dominates             |
-| Commander (T1)                     | `commander.security.cab` MCP             | n/m                | n/m              | n/m                                                      | never measured                                      |
-| Batch behaviour (many short calls) | any                                      | n/m                | n/m              | n/m                                                      | never measured                                      |
+| Path                               | Leg                                      | Warm round trip                                            | Cold                                    | Throughput (down / up)                                   | Notes                                                                              |
+| ---------------------------------- | ---------------------------------------- | ---------------------------------------------------------- | --------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Agent exec (T2)                    | Tailscale CONNECT via DERP NYC           | 0.39–0.45 s                                                | ~1.8 s (CONNECT)                        | n/m                                                      | 11-14; every byte hairpins DERP                                                    |
+| Agent exec/health (T2)             | Cloudflare tunnel                        | 0.26–0.43 s health                                         | n/m                                     | 0.80 / 0.65 MB/s (16 MiB via real exec calls, sha256 ok) | 11-15; per-call exec overhead bounds this                                          |
+| Agent health (T2)                  | Tailscale, same day                      | 0.43–1.21 s                                                | n/m                                     | n/m                                                      | 11-15; auto mode lands on `cf` every trip                                          |
+| Raw tunnel                         | Cloudflare `sandbox-link`                | n/a                                                        | n/a                                     | 2.50 and 2.27 / 1.22 (96 MiB) and 1.06 (2×64 MiB) MB/s   | 11-15; one request over 100 MB gets 413 at the edge                                |
+| Real SSH (T3)                      | Tailscale DERP (SSH has not moved to CF) | ControlMaster warm                                         | n/m                                     | 0.66 (pull) / 0.37 (push) MB/s                           | 11-14; 128 MiB, content verified                                                   |
+| Laptop hairpin via quick tunnel    | Cloudflare, laptop link crossed twice    | n/a                                                        | n/a                                     | 1.55 MB/s                                                | 11-15; shows the tunnel side is not the cap                                        |
+| R2 meeting point                   | sandbox → R2                             | n/a                                                        | n/a                                     | 2.50 MB/s loaded; 10–14 MB/s low load                    | 11-14 and 11-15; sandbox load dominates                                            |
+| Commander (T1)                     | `commander.security.cab` MCP             | 0.987–1.368 s; median 1.061 s (5/5)                        | 1.719 s first observed; not forced cold | not tested (control probe only)                          | 12-06; remote run below                                                            |
+| Batch behaviour (many short calls) | literal T1 / T2 / T3 exec forms          | T1: 10/10, summed invocation time 11.501 s; median 1.152 s | no forced-cold batch                    | T2/T3 successful throughput unavailable                  | 12-06; T2 0/10 (token absent), T3 0/10 (proxy absent); not successful-call latency |
 
-`n/m` means not measured. The two unmeasured rows are the first
-acceptance step of the build issues (§6). They must not be filled in
-from intuition.
+`n/m` means not measured. The two B5 rows are an acceptance step of the
+build issues (§6); unavailable measurements must not be filled from intuition.
+
+### B5 measurement evidence — 2026-12-06 (partial; #15423 remains open)
+
+One remote GitHub-hosted Linux job called the laptop with
+`python3 -I scripts/fleet/measure-connect-b5.py` at
+`f817ece87e987d93096fb529b192adda49f0747f`:
+[run 47604033647](https://github.com/dezren39/fleet/actions/runs/47604033647).
+The workflow installed SHA256-verified `fleet-static-226d38c` and provisioned
+only T1 by name (`laptop_tiers=t1`). The harness was run only remotely; no
+local measurement or compilation was performed. Raw counters and samples:
+[`supplements/b5-47604033647.json`](supplements/b5-47604033647.json).
+
+Each literal tier ran `echo fleet-b5-noop-ok` with null stdin, a 15 s
+remote timeout and a 120 s outer deadline: one first-observed call, five
+warm-labelled calls and ten sequential batch calls. The oracle requires
+exit 0, the exact marker with terminal CR/LF normalization, and the expected
+tier announcement. CR/LF normalization accommodates T1's MCP line framing;
+no other extra output is accepted. The named `b5_t1_latency` check passed;
+`b5_all_tiers_batch` failed, making the overall run **failure**, not a green
+B5 completion. Only successful samples contribute latency statistics.
+
+- T1: 1/1 first observed, 5/5 warm, 10/10 batch; batch min/median/max
+  0.976/1.152/1.304 s. The 11.501 s total sums invocation durations, not
+  full batch wall time. Every invocation starts a fresh client process;
+  these labels do not establish server/cache coldness or connection reuse.
+- T2: 0/1 first, 0/5 warm, 0/10 batch; token-file unavailable before any
+  successful laptop call. The ten failed attempts total 29.418 ms, **not**
+  successful exec latency or throughput.
+- T3: 0/1 first, 0/5 warm, 0/10 batch; proxy environment absent before any
+  successful laptop call. The ten failed attempts total 30.157 ms, likewise
+  **not** successful exec latency or throughput.
+
+This is partial evidence only: the personal workflow currently provisions
+T1 but not T2/T3. #16368/#17171 track the remaining runner provisioning;
+repeat one all-tier dispatched measurement after it is available before
+closing #15423. The older seat-origin T2 figures above are not a controlled
+comparison with this runner-origin T1 sample.
+
+Discarded probe attempts: [47602249191](https://github.com/dezren39/fleet/actions/runs/47602249191)
+failed checkout of an abbreviated SHA before any measurement;
+[47602879777](https://github.com/dezren39/fleet/actions/runs/47602879777)
+used unavailable `/bin/echo` on NixOS (T1 exit 127);
+[47603472146](https://github.com/dezren39/fleet/actions/runs/47603472146)
+used PATH-resolved `echo` but rejected T1's extra terminal newline. None of
+those attempts supplies the successful numbers in the table.
 
 What the numbers decide:
 

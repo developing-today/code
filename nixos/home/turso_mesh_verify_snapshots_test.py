@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Snapshot-set equality tests for turso_mesh_verify_snapshots.py.
 
-Oracle: every target's full restic snapshot-ID set must equal the R2 source
-set; missing or extra IDs are a divergence.
+Oracle: every target's full Restic snapshot-lineage set must equal the R2
+source set; copied snapshot IDs may differ when ``original`` maps them back.
 """
 
 import importlib.util
@@ -21,13 +21,16 @@ assert SPEC and SPEC.loader
 SPEC.loader.exec_module(MODULE)
 
 
-def completed(repo, ids, returncode=0):
+def completed(repo, snapshots, returncode=0):
+    snapshots = [
+        {"id": value} if isinstance(value, str) else value for value in snapshots
+    ]
     return type(
         "Result",
         (),
         {
             "returncode": returncode,
-            "stdout": json.dumps([{"id": value} for value in ids]),
+            "stdout": json.dumps(snapshots),
             "stderr": "",
         },
     )()
@@ -53,7 +56,38 @@ class SnapshotSetOracleTests(unittest.TestCase):
             {"status": "equal", "source": "r2", "snapshots": 3, "divergence": {}},
         )
 
-    def test_divergence_reports_missing_and_extra_snapshot_ids(self):
+    def test_copied_snapshots_match_their_original_source_ids(self):
+        responses = {
+            "r2": completed("r2", ["source-a", "source-b"]),
+            "laptop": completed(
+                "laptop",
+                [
+                    {"id": "laptop-a", "original": "source-a"},
+                    {"id": "laptop-b", "original": "source-b"},
+                ],
+            ),
+            "drive": completed(
+                "drive",
+                [
+                    {"id": "drive-a", "original": "source-a"},
+                    {"id": "drive-b", "original": "source-b"},
+                ],
+            ),
+        }
+
+        with patch.object(
+            MODULE.subprocess, "run", side_effect=lambda argv, **_: responses[argv[-1]]
+        ):
+            result = MODULE.verify_snapshot_sets(
+                "restic", {"r2": "r2", "laptop": "laptop", "drive": "drive"}
+            )
+
+        self.assertEqual(
+            result,
+            {"status": "equal", "source": "r2", "snapshots": 2, "divergence": {}},
+        )
+
+    def test_divergence_reports_missing_and_extra_lineage_ids(self):
         responses = {
             "r2": completed("r2", ["a", "b"]),
             "laptop": completed("laptop", ["a", "c"]),
@@ -73,7 +107,12 @@ class SnapshotSetOracleTests(unittest.TestCase):
                 "status": "diverged",
                 "source": "r2",
                 "snapshots": 2,
-                "divergence": {"laptop": {"missing": ["b"], "extra": ["c"]}},
+                "divergence": {
+                    "laptop": {
+                        "missing_lineage_ids": ["b"],
+                        "extra_lineage_ids": ["c"],
+                    }
+                },
             },
         )
 
@@ -104,9 +143,76 @@ class SnapshotSetOracleTests(unittest.TestCase):
                     )
                 self.assertEqual(result["status"] == "equal", source == target)
 
+    def test_lineage_equality_property_for_remapped_target_ids(self):
+        universe = ("a", "b", "c")
+        subsets = [
+            {value for value, present in zip(universe, bits) if present}
+            for bits in itertools.product((False, True), repeat=len(universe))
+        ]
+        for source in subsets:
+            for target in subsets:
+                responses = {
+                    "r2": completed("r2", sorted(source)),
+                    "laptop": completed(
+                        "laptop",
+                        [
+                            {"id": f"laptop-{value}", "original": value}
+                            for value in sorted(target)
+                        ],
+                    ),
+                    "drive": completed(
+                        "drive",
+                        [
+                            {"id": f"drive-{value}", "original": value}
+                            for value in sorted(source)
+                        ],
+                    ),
+                }
+                with (
+                    self.subTest(source=source, target=target),
+                    patch.object(
+                        MODULE.subprocess,
+                        "run",
+                        side_effect=lambda argv, **_: responses[argv[-1]],
+                    ),
+                ):
+                    result = MODULE.verify_snapshot_sets(
+                        "restic", {"r2": "r2", "laptop": "laptop", "drive": "drive"}
+                    )
+                self.assertEqual(result["status"] == "equal", source == target)
+
     def test_invalid_snapshot_id_is_rejected(self):
         responses = {
             "r2": completed("r2", [""]),
+        }
+
+        with patch.object(
+            MODULE.subprocess, "run", side_effect=lambda argv, **_: responses[argv[-1]]
+        ):
+            with self.assertRaises(MODULE.VerificationError):
+                MODULE.verify_snapshot_sets(
+                    "restic", {"r2": "r2", "laptop": "laptop", "drive": "drive"}
+                )
+
+    def test_duplicate_source_lineage_is_rejected(self):
+        responses = {
+            "r2": completed(
+                "r2",
+                ["source-a", {"id": "copy-a", "original": "source-a"}],
+            ),
+        }
+
+        with patch.object(
+            MODULE.subprocess, "run", side_effect=lambda argv, **_: responses[argv[-1]]
+        ):
+            with self.assertRaises(MODULE.VerificationError):
+                MODULE.verify_snapshot_sets(
+                    "restic", {"r2": "r2", "laptop": "laptop", "drive": "drive"}
+                )
+
+    def test_invalid_original_id_is_rejected(self):
+        responses = {
+            "r2": completed("r2", [{"id": "source-a", "original": ""}]),
         }
 
         with patch.object(

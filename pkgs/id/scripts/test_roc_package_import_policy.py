@@ -1,0 +1,116 @@
+"""Test the Roc source inventory without invoking the pinned compiler."""
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from roc_package_import_policy import ZERO_DEPENDENCY_KIT, inspect_packages, main
+
+
+class PackageImportPolicy(unittest.TestCase):
+    def setUp(self):
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        for name in ZERO_DEPENDENCY_KIT:
+            self.write(name, "package.roc", "package [Model] {}\n")
+
+    def write(self, name, path, source):
+        target = self.root / name / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source, encoding="utf-8")
+
+    def test_local_imports_and_non_code_do_not_trigger(self):
+        self.write("id-layout", "package.roc",
+                   "## Pure, zero-dependency layout engine.\npackage [Model] {}\n")
+        self.write("id-layout", "Model.roc", 'import Helper\n# import World.Key\n'
+                   'example = """\nimport Fake.Api\n"""\n')
+        self.write("id-layout", "Helper.roc", "")
+        self.write("id-layout", "tests/Fixture.roc", "import test.SomeFixture\n")
+        rows, errors = inspect_packages(self.root)
+        self.assertEqual(errors, [])
+        self.assertIn(("id-layout", "zero-dependency", []), rows)
+
+    def test_claimed_package_cannot_import_platform(self):
+        self.write("id-layout", "package.roc", "## Zero-dependency\n"
+                   'package [Model] { world: "../../examples/roc-world/package.roc" }\n')
+        self.write("id-layout", "Model.roc", "import world.RocCap\nimport Key\n")
+        _, errors = inspect_packages(self.root)
+        self.assertEqual(errors, [
+            "id-layout [zero-dependency]: package.roc: package alias world",
+            "id-layout [zero-dependency]: Model.roc:1: import world.RocCap",
+            "id-layout [zero-dependency]: Model.roc:2: import Key",
+        ])
+
+    def test_header_alias_is_visible_without_purity_claim(self):
+        self.write("id-feed-reader", "main.roc",
+                   'package [App] { lib: "../../examples/roc-world/package.roc" }\n')
+        rows, errors = inspect_packages(self.root)
+        self.assertEqual(errors, [])
+        self.assertIn(("id-feed-reader", "unclassified", ["main.roc: package alias lib"]), rows)
+
+    def test_documented_kit_member_cannot_disappear(self):
+        (self.root / "id-sync/package.roc").unlink()
+        _, errors = inspect_packages(self.root)
+        self.assertIn("missing documented portable packages: id-sync", errors)
+
+    def test_documented_kit_member_cannot_add_external_import(self):
+        self.write("id-sync", "Model.roc", "import world.RocCap\n")
+        _, errors = inspect_packages(self.root)
+        self.assertIn("id-sync [zero-dependency]: Model.roc:1: import world.RocCap", errors)
+
+    def test_json_report_keeps_package_order_and_policy_exit_status(self):
+        rows = [
+            ("id-a", "unclassified", ["main.roc: package alias lib"]),
+            ("id-b", "zero-dependency", []),
+        ]
+        for findings in ([], ["id-a: diagnostic"]):
+            with self.subTest(findings=findings):
+                out, err = StringIO(), StringIO()
+                with patch("sys.argv", ["roc_package_import_policy.py", "--json"]), \
+                        patch("roc_package_import_policy.inspect_packages", return_value=(rows, findings)), \
+                        redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(main(), int(bool(findings)), "JSON mode must preserve policy status")
+                self.assertEqual(err.getvalue(), "")
+                self.assertEqual(json.loads(out.getvalue()), {
+                    "format": "id.roc-package-import-policy.v1",
+                    "package_count": 2,
+                    "packages": [
+                        {"name": "id-a", "classification": "unclassified",
+                         "dependencies": ["main.roc: package alias lib"]},
+                        {"name": "id-b", "classification": "zero-dependency",
+                         "dependencies": []},
+                    ],
+                    "violations": findings,
+                })
+
+    def test_explicit_required_packages_fail_even_if_inventory_has_no_violations(self):
+        rows = [("id-layout", "zero-dependency", []), ("id-a", "unclassified", [])]
+        for required, expected in [
+            (["id-layout"], []),
+            (["id-layout", "id-a", "id-a", "id-missing"], [
+                "id-a: expected zero-dependency classification, found unclassified",
+                "id-missing: required zero-dependency package is missing",
+            ]),
+        ]:
+            args = [flag for name in required for flag in ("--require-zero-dependency", name)]
+            out, err = StringIO(), StringIO()
+            with (
+                self.subTest(required=required),
+                patch("sys.argv", ["roc_package_import_policy.py", "--json", *args]),
+                patch("roc_package_import_policy.inspect_packages", return_value=(rows, [])),
+                redirect_stdout(out),
+                redirect_stderr(err),
+            ):
+                self.assertEqual(main(), int(bool(expected)))
+                payload = json.loads(out.getvalue())
+                self.assertEqual(payload["package_count"], 2)
+                self.assertEqual(payload["violations"], expected)
+                self.assertEqual(err.getvalue(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

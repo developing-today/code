@@ -13,18 +13,31 @@
 //!
 //! Authorization is the capability alone. A transport may know who the peer
 //! is (an Iroh node ID); that never grants world authority.
+//!
+//! Session authority (#20629, decided): there is NO session coordinator.
+//! Authority is strictly per-world: a session is resolved to exactly one
+//! world before this driver runs (`run_world_session` serves one session
+//! against its resolved world), and the join capability that authorizes it
+//! is issued by, and only honored by, that world — a capability from one
+//! world is refused in every other world. A multi-node session is therefore
+//! one session per participating world, each under its own host's authority;
+//! cross-world effects travel as explicit frames between authorities and
+//! land only where the target world's own policy admits them (e.g. the
+//! admin-gated `cross_world_write` setting on the target world). No host,
+//! hub, or session layer may exercise one world's authority inside another,
+//! which is what keeps hosted and p2p worlds indistinguishable to the
+//! session layer: both present the same per-world capability contract.
 
 use std::time::Duration;
 
 use anyhow::Context as _;
 use futures_lite::StreamExt as _;
 use iroh_blobs::{
-    BlobFormat, Hash,
+    BlobFormat,
     api::{Store, blobs::AddBytesOptions},
 };
 use rand::RngExt as _;
 use serde::Serialize;
-use subtle::ConstantTimeEq as _;
 use tokio::sync::broadcast;
 
 use crate::directory_auth::Signed;
@@ -33,13 +46,16 @@ use crate::world::{
     SessionId, WorldHandle, WorldMetrics, WorldPolicy, WorldScopes, emit_audit_record,
     next_audit_correlation_id,
 };
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_compile::CompileSpec;
 use crate::world_hub::{WorldHub, WorldLease};
 pub(crate) use id_core::json_unique::parse_json_without_duplicate_keys;
 
 /// Bound the extra presentation latency while coalescing view-only redraws.
 const VIEW_COALESCE_WINDOW: Duration = Duration::from_millis(5);
+/// Identifies an error response to a paginated records request so clients
+/// can release only that fetch's pending state without disrupting unrelated work.
+const RECORDS_FETCH_FAILED_CODE: &str = "records_fetch_failed";
 
 /// Re-exported so `crate::world_session::MAX_FRAME_BYTES` keeps working: the
 /// limit now lives in [`crate::frames`] so the crate builds without the
@@ -48,6 +64,8 @@ pub use crate::frames::MAX_FRAME_BYTES;
 
 #[cfg(test)]
 mod contract_tests;
+#[cfg(test)]
+mod fanout_tests;
 mod resume;
 #[cfg(test)]
 mod tests;
@@ -57,26 +75,43 @@ mod types;
 /// World-service constructors and module lifecycle (split from this module, #4717).
 mod service;
 
+/// Admission lock and account tag frames (#21488).
+mod admission;
 /// Session-layer admin audit (split from this module, #13057).
 mod audit;
 /// Document store API (split from this module, #8594).
 mod documents;
 
-/// Producer-side Android gesture translation (#1831 slice S3a). Inert
-/// until the S3 app shell wires it to a live session (slice S3b); its
-/// translation contract is proven by its own tests.
-#[allow(dead_code)]
+/// Producer-side Android gesture translation (#1831 slice S3a), used by
+/// the Android shell bridge through [`AndroidGestures`] (slice S3d).
 mod gesture;
+/// Local graph viewport zoom gestures; never part of the remote input protocol.
+pub mod graph_zoom;
 /// Bounded hex encoding (split from this module, #12671).
 mod hex;
 /// Module upload and install sessions (split from this module, #16255).
 mod install;
 /// Session core loop (split from this module, #8594).
 mod session_core;
+
+/// Read-only carrier join wrapper (split from this module, #19013).
+mod read_only;
+mod session_sends;
+use session_sends::*;
+mod signing;
+/// Transient sensor input contracts shared by browser and native adapters.
+mod tilt;
 /// View state and view sending (split from this module, #8594).
 mod view;
+pub use admission::{AdmissionHttpError, admission_http};
+pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
 pub use hex::{decode_hex, encode_hex};
-pub(crate) use install::{ACTOR_DENIED, install_module_session, install_module_session_joined};
+pub(crate) use install::{
+    ACTOR_DENIED, download_module_admin_session, download_module_session, install_module_session,
+    install_module_session_joined,
+};
+pub(crate) use read_only::ReadOnlyIo;
+pub use tilt::{AngularRateSample, AngularRateSampleError};
 
 use audit::{admin_frame_name, audit_admin_frame};
 pub(crate) use session_core::run_world_session;
@@ -96,7 +131,8 @@ pub(crate) use types::{
     CAPS_CEILING_NOTICE, ClientFrame, HoverEvent, InputEnvironment, InputRefusalReason,
     MAX_CAPABILITY_BYTES, MAX_CONCURRENT_MODULE_UPLOADS, MAX_RESUME_TOKEN_BYTES,
     PRESENTATION_POLICY_CURRENT, PRESENTATION_POLICY_SAVED, PointerButton, PointerEvent,
-    SEMANTIC_EVENT_CLASSES, ScreenRegion, ServerFrame, invite_bounds,
+    SEMANTIC_EVENT_CLASSES, ScreenRegion, SelectedRecordOutcome, SelectedRecordStatus, ServerFrame,
+    frame_admin_token, invite_bounds,
 };
 pub use types::{
     INVITE_DEFAULT_SECS, INVITE_MAX_SECS, Inbound, InstallError, InviteError, InviteResponse,
@@ -104,59 +140,8 @@ pub use types::{
     SessionIo, WorldService, check_invite_bounds,
 };
 
-/// Canonical content identifier expected in an install-begin frame.
-#[must_use]
-pub fn module_hash(wasm: &[u8]) -> String {
-    Hash::new(wasm).to_string()
-}
-
-/// The exact message a [`ModuleSignature`] signs for `wasm`.
-///
-/// It is `b"developing-today/id-world-module/v1\0"` followed by the 32-byte
-/// BLAKE3 digest of the module bytes. Program bundles (#8280) sign their
-/// payload with this same message so a bundle installs into a trust-listed
-/// world.
-#[must_use]
-pub fn module_signing_message(wasm: &[u8]) -> Vec<u8> {
-    let mut message = b"developing-today/id-world-module/v1\0".to_vec();
-    message.extend_from_slice(blake3::hash(wasm).as_bytes());
-    message
-}
-
-/// Verify an upload against the configured publisher trust list. Signatures
-/// cover a domain-separated BLAKE3 digest, not a transport-specific encoding.
-pub(crate) fn verify_module_signature(
-    trusted_keys: &[[u8; 32]],
-    wasm: &[u8],
-    signature: Option<&ModuleSignature>,
-) -> Result<(), InstallError> {
-    if trusted_keys.is_empty() {
-        return Ok(());
-    }
-    let signature = signature.ok_or(InstallError::UntrustedModule)?;
-    let public_key = decode_hex(&signature.public_key).ok_or(InstallError::UntrustedModule)?;
-    let public_key: [u8; 32] = public_key
-        .try_into()
-        .map_err(|_| InstallError::UntrustedModule)?;
-    if !trusted_keys.contains(&public_key) {
-        return Err(InstallError::UntrustedModule);
-    }
-    let signature_bytes = decode_hex(&signature.signature).ok_or(InstallError::UntrustedModule)?;
-    let signature_bytes: [u8; 64] = signature_bytes
-        .try_into()
-        .map_err(|_| InstallError::UntrustedModule)?;
-    let key = ed25519_dalek::VerifyingKey::from_bytes(&public_key)
-        .map_err(|_| InstallError::UntrustedModule)?;
-    let signature = ed25519_dalek::Signature::from_bytes(&signature_bytes);
-    key.verify_strict(&module_signing_message(wasm), &signature)
-        .map_err(|_| InstallError::UntrustedModule)
-}
-
-/// Constant-time (for equal lengths) secret comparison.
-#[must_use]
-pub fn secret_eq(expected: &[u8], supplied: &[u8]) -> bool {
-    expected.len() == supplied.len() && bool::from(expected.ct_eq(supplied))
-}
+pub(crate) use signing::verify_module_signature;
+pub use signing::{module_hash, module_signing_message, secret_eq};
 
 /// Run one session to completion with default settings.
 pub async fn run_session<I: SessionIo>(hub: &WorldHub, io: &mut I) {
@@ -181,6 +166,22 @@ struct SendDeadlineIo<'a, I> {
     timeout: Duration,
     idle_timeout: Duration,
     closed: bool,
+    outbound: std::sync::Arc<crate::world::SessionQueueMetrics>,
+}
+
+impl<I: SessionIo> SendDeadlineIo<'_, I> {
+    async fn timed_send(&mut self, frame: Outbound<'_>) -> bool {
+        if self.closed {
+            return false;
+        }
+        let sent = tokio::time::timeout(self.timeout, frame.write(self.inner))
+            .await
+            .unwrap_or(false);
+        if !sent {
+            self.closed = true;
+        }
+        sent
+    }
 }
 
 impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
@@ -200,37 +201,23 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
     }
 
     fn send(&mut self, frame: String) -> impl std::future::Future<Output = bool> + Send {
-        async move {
-            if self.closed {
-                return false;
-            }
-            let sent = tokio::time::timeout(self.timeout, self.inner.send(frame))
-                .await
-                .unwrap_or(false);
-            if !sent {
-                self.closed = true;
-            }
-            sent
-        }
+        self.timed_send(Outbound::Text(frame))
+    }
+
+    fn send_shared(&mut self, frame: &str) -> impl std::future::Future<Output = bool> + Send {
+        self.timed_send(Outbound::Shared(frame))
     }
 
     fn supports_bytes(&self) -> bool {
         self.inner.supports_bytes()
     }
 
+    fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
+        Some(self.outbound.clone())
+    }
+
     fn send_bytes(&mut self, frame: Vec<u8>) -> impl std::future::Future<Output = bool> + Send {
-        async move {
-            if self.closed {
-                return false;
-            }
-            let sent = tokio::time::timeout(self.timeout, self.inner.send_bytes(frame))
-                .await
-                .unwrap_or(false);
-            if !sent {
-                self.closed = true;
-            }
-            sent
-        }
+        self.timed_send(Outbound::Binary(frame))
     }
 
     fn mark_authorized(&mut self) {
@@ -239,26 +226,19 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
         }
     }
 
+    fn set_revocation_flag(
+        &mut self,
+        revoked: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) {
+        self.inner.set_revocation_flag(revoked);
+    }
+
     fn authenticated_caller_account(&self) -> Option<&str> {
         self.inner.authenticated_caller_account()
     }
-}
 
-/// The admin secret a first frame carries, if it is an administrative one.
-/// Most admin frames can create the world they name; history reads cannot.
-pub(crate) fn frame_admin_token(frame: &ClientFrame) -> Option<&str> {
-    match frame {
-        ClientFrame::Invite { admin_token, .. }
-        | ClientFrame::Compile { admin_token, .. }
-        | ClientFrame::CreateWorld { admin_token }
-        | ClientFrame::ListWorlds { admin_token } => Some(admin_token),
-        // A joined builder's install_begin omits the token (design #835
-        // phase 3); only a supplied one is an admin credential.
-        ClientFrame::InstallBegin { admin_token, .. } => admin_token.as_deref(),
-        ClientFrame::EventHistoryAdmin { admin_token } => Some(admin_token),
-        ClientFrame::SetExecutionProfile { admin_token, .. } => Some(admin_token),
-        ClientFrame::SetPresentationPolicy { admin_token, .. } => Some(admin_token),
-        _ => None,
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        self.inner.authenticated_caller_jurisdiction()
     }
 }
 
@@ -281,6 +261,7 @@ async fn run_session_with_send_deadline<I: SessionIo>(
         timeout: send_timeout,
         idle_timeout: config.idle_timeout,
         closed: false,
+        outbound: std::sync::Arc::new(crate::world::SessionQueueMetrics::default()),
     };
     run_session_inner(hub, &mut io, config).await;
 }
@@ -291,6 +272,15 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
     // their bytes go to a throwaway meter rather than being attributed
     // to a world that did not send them.
     let unattributed = WorldMetrics::default();
+    // A partitioned host admits a session only when the transport has
+    // resolved the caller's jurisdiction from authoritative server-side
+    // identity. Refuse before reading a world name so foreign, anonymous,
+    // and nonexistent-world requests expose the same result. Unpartitioned
+    // self-hosted hubs keep the capability-only behavior.
+    if !hub.admits_caller_jurisdiction(io.authenticated_caller_jurisdiction()) {
+        let _ = send_error(&unattributed, io, "unknown world").await;
+        return;
+    }
     let first = match tokio::time::timeout(config.join_timeout, io.recv()).await {
         Ok(Inbound::Text(text)) => text,
         Ok(Inbound::Oversized) => {
@@ -337,6 +327,25 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         .await;
         return;
     };
+    // Carrier-tier join gate (#18621): when the transport declared its
+    // carrier and the session carries the world's join policy, a `join`
+    // arriving below the world's minimum tier is refused with the
+    // policy's named reason, or admitted read-only when the policy
+    // allows read-only joins below the minimum. The gate runs before
+    // any world lease exists, so a refused join never opens the world.
+    let mut read_only_join = false;
+    if matches!(frame, ClientFrame::Join { .. })
+        && let (Some(carrier), Some(policy)) = (config.carrier, config.join_policy)
+    {
+        match policy.authorize_join(carrier) {
+            Ok(crate::multi_transport::JoinAccess::Full) => {}
+            Ok(crate::multi_transport::JoinAccess::ReadOnly) => read_only_join = true,
+            Err(error) => {
+                let _ = send_error(&unattributed, io, &error.to_string()).await;
+                return;
+            }
+        }
+    }
     // Hub-level frames are about the server, not one world.
     match &frame {
         ClientFrame::Directory {} => {
@@ -423,12 +432,13 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         }
         _ => {}
     }
-    if let ClientFrame::EventHistoryAdmin { admin_token } = &frame
-        && (admin_token.len() > MAX_ADMIN_TOKEN_BYTES || !hub.admin_ok(admin_token))
+    if frame.is_prelookup_admin_no_create()
+        && !frame_admin_token(&frame)
+            .is_some_and(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES && hub.admin_ok(token))
     {
         audit_admin_frame(
             world.as_deref().unwrap_or("hub"),
-            "EventHistoryAdmin",
+            admin_frame_name(&frame),
             "refused",
             serde_json::json!({}),
         );
@@ -436,7 +446,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         return;
     }
     let admin = frame_admin_token(&frame).filter(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES);
-    let create_token = if matches!(&frame, ClientFrame::EventHistoryAdmin { .. }) {
+    let create_token = if frame.is_prelookup_admin_no_create() {
         None
     } else {
         admin
@@ -454,6 +464,21 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
             return;
         }
     };
+    // Hosted replica placement is opt-in on the primary WorldService. The
+    // hub resolves create/admin-first frames against the primary service;
+    // a member `join` instead runs its session on the configured read-only
+    // service so snapshots and later reads share the same verified cursor.
+    let member_read_replica = if matches!(&frame, ClientFrame::Join { .. }) {
+        lease.service().member_join_replica()
+    } else {
+        None
+    };
+    let service = member_read_replica
+        .as_ref()
+        .unwrap_or_else(|| lease.service());
+    if let Some(outbound) = io.outbound_metrics() {
+        service.frame_meter().register_session_outbound(&outbound);
+    }
     if admin.is_some_and(|token| lease.service().authorize_admin(Some(token)).is_ok()) {
         io.mark_authorized();
     }
@@ -490,6 +515,9 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         }
         return;
     }
+    if admission::admission_session(hub, &lease, &frame, io).await {
+        return;
+    }
     if let Some(result) = policy_frame(hub, &lease, &frame).await {
         match result {
             Ok(policy) => {
@@ -510,15 +538,33 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         }
         return;
     }
-    run_world_session(
-        lease.service(),
-        io,
-        frame,
-        lease.name(),
-        config.documents_store.clone(),
-        caller_account,
-    )
-    .await;
+    if read_only_join {
+        // A below-minimum carrier admitted read-only (#18621): the
+        // wrapper answers every mutating frame with a named refusal and
+        // never delivers it to the world.
+        let mut io = ReadOnlyIo { inner: io };
+        run_world_session(
+            hub,
+            service,
+            &mut io,
+            frame,
+            lease.name(),
+            config.documents_store.clone(),
+            caller_account,
+        )
+        .await;
+    } else {
+        run_world_session(
+            hub,
+            service,
+            io,
+            frame,
+            lease.name(),
+            config.documents_store.clone(),
+            caller_account,
+        )
+        .await;
+    }
 }
 
 /// Apply an isolation change for the admin token, or for a signed request
@@ -689,6 +735,114 @@ async fn records_ticket_session<I: SessionIo>(
 /// Compatibility alias for the provider manifest's shared records-page bound.
 pub const MAX_RECORDS_PAGE_BYTES: usize = crate::world_caps::MAX_RECORDS_PAGE_BYTES;
 
+/// Serve one bounded explicit selection (`selected_records`): a status for
+/// every requested ID in request order, and values only for IDs the joined
+/// capability authorized within the caller's declared object/byte limits.
+///
+/// An unauthorized request answers `denied` for every requested ID and
+/// carries no values. The frame never contains an ID the request did not
+/// name, and never carries a denial reason or any other metadata.
+async fn selected_records_session<I: SessionIo>(
+    meter: &WorldMetrics,
+    world: &WorldHandle,
+    io: &mut I,
+    token: JoinCapability,
+    ids: &[String],
+    max_objects: usize,
+    max_bytes: usize,
+    request_id: u64,
+) -> Result<(), &'static str> {
+    if ids.is_empty() {
+        return Err("selected records need at least one ID");
+    }
+    if ids.len() > crate::world_caps::MAX_SELECTED_RECORDS {
+        return Err("selected record ID set is too large");
+    }
+    let unique: std::collections::HashSet<&String> = ids.iter().collect();
+    if unique.len() != ids.len()
+        || ids
+            .iter()
+            .any(|id| id.is_empty() || id.len() > crate::world_caps::MAX_SELECTED_RECORD_ID_BYTES)
+    {
+        return Err("selected record IDs must be unique and 1..256 UTF-8 bytes");
+    }
+    if max_objects > crate::world_caps::MAX_SELECTED_RECORDS
+        || max_bytes > MAX_RECORDS_PAGE_BYTES
+        || request_id > 9_007_199_254_740_991
+    {
+        return Err("selected records limits are too large");
+    }
+
+    // Never read the world state or disclose its sequence on denial.
+    let authorized = world.participant_id(token).await.is_ok();
+    let (sequence, records) = if authorized {
+        let (sequence, records) = world.records();
+        (Some(sequence), records)
+    } else {
+        (None, std::sync::Arc::new(crate::world::Records::new()))
+    };
+    let mut selection: Vec<_> = ids
+        .iter()
+        .map(|id| SelectedRecordOutcome {
+            id: id.clone(),
+            status: if authorized {
+                SelectedRecordStatus::OverBudget
+            } else {
+                SelectedRecordStatus::Denied
+            },
+        })
+        .collect();
+    let mut granted = crate::world::Records::new();
+    let mut ready_bytes = 0usize;
+    if authorized {
+        for (index, id) in ids.iter().enumerate() {
+            let Some(value) = records.get(id.as_str()) else {
+                selection[index].status = SelectedRecordStatus::Missing;
+                continue;
+            };
+            // Client budgets count encoded VALUES, identically to both planners.
+            // Independently cap the entire serialized frame, including escaped
+            // IDs, status entries, keys and the response envelope.
+            let size = serde_json::to_vec(value)
+                .map_err(|_| "record encoding failed")?
+                .len();
+            if granted.len() >= max_objects || size > max_bytes.saturating_sub(ready_bytes) {
+                continue;
+            }
+            granted.insert(id.clone(), value.clone());
+            selection[index].status = SelectedRecordStatus::Granted;
+            let encoded = serde_json::to_vec(&ServerFrame::SelectedRecords {
+                request_id,
+                sequence,
+                selection: selection.clone(),
+                records: granted.clone(),
+            })
+            .map_err(|_| "record encoding failed")?;
+            if encoded.len() > MAX_RECORDS_PAGE_BYTES {
+                granted.remove(id.as_str());
+                selection[index].status = SelectedRecordStatus::OverBudget;
+            } else {
+                ready_bytes += size;
+            }
+        }
+    }
+    if !send_json(
+        meter,
+        io,
+        &ServerFrame::SelectedRecords {
+            request_id,
+            sequence,
+            selection,
+            records: granted,
+        },
+    )
+    .await
+    {
+        return Err("connection closed");
+    }
+    Ok(())
+}
+
 async fn records_session<I: SessionIo>(
     meter: &WorldMetrics,
     world: &WorldHandle,
@@ -830,98 +984,14 @@ async fn event_history_admin_session<I: SessionIo>(
     }
 }
 
-async fn download_module_session<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-    requested_hash: &str,
-) -> Result<(), &'static str> {
-    let Some(active_hash) = service.active_module_hash().await else {
-        return Err("world has no installed module");
-    };
-    if requested_hash != active_hash {
-        return Err("requested module is not the active world module");
-    }
-    let bytes = service
-        .module_bytes(&active_hash)
-        .await
-        .map_err(|_| "module bytes are unavailable")?;
-    send_module_bytes(service, io, active_hash, &bytes).await
-}
-
-/// The admin module download (#807): any module the host holds in its blob
-/// store, by hash, active or not - so `id world apply` can install the
-/// module a manifest names when another module is currently active.
-async fn download_module_admin_session<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-    admin_token: &str,
-    requested_hash: &str,
-) -> Result<(), &'static str> {
-    if admin_token.len() > MAX_ADMIN_TOKEN_BYTES
-        || service.authorize_admin(Some(admin_token)).is_err()
-    {
-        return Err("admin denied");
-    }
-    // The admin credential validated: this session is authorized, so its
-    // outbound chunks charge the authorized bucket, not the pre-auth one.
-    io.mark_authorized();
-    let bytes = service
-        .stored_module_bytes(requested_hash)
-        .await
-        .map_err(|_| "the host does not hold a module with that hash")?;
-    send_module_bytes(service, io, requested_hash.to_owned(), &bytes).await
-}
-
-/// Stream one module's bytes as a begin/chunk/end transfer naming `module_hash`.
-async fn send_module_bytes<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-    module_hash: String,
-    bytes: &[u8],
-) -> Result<(), &'static str> {
-    if !send_json(
-        service.frame_meter(),
-        io,
-        &ServerFrame::ModuleBegin {
-            module_hash: module_hash.clone(),
-            total_bytes: bytes.len(),
-        },
-    )
-    .await
-    {
-        return Err("connection closed");
-    }
-    for (index, chunk) in bytes.chunks(MAX_WORLD_MODULE_CHUNK_BYTES).enumerate() {
-        if !send_json(
-            service.frame_meter(),
-            io,
-            &ServerFrame::ModuleChunk {
-                offset: index * MAX_WORLD_MODULE_CHUNK_BYTES,
-                data_hex: encode_hex(chunk),
-            },
-        )
-        .await
-        {
-            return Err("connection closed");
-        }
-    }
-    if !send_json(
-        service.frame_meter(),
-        io,
-        &ServerFrame::ModuleEnd { module_hash },
-    )
-    .await
-    {
-        return Err("connection closed");
-    }
-    Ok(())
-}
-
 async fn joined<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     world_name: &str,
     token: JoinCapability,
+    expected_module_hash: Option<String>,
+    expected_release_identity: Option<String>,
     after: Option<u64>,
     screen_patches: bool,
     screen_msgpack: bool,
@@ -936,17 +1006,49 @@ async fn joined<I: SessionIo>(
     let session_id = service.next_session_id();
     // Subscribe before taking the snapshot so no event can fall in the gap;
     // events at or below the cursor are skipped when delivered.
-    let mut events = world.subscribe();
+    let mut events = world.subscribe_live();
     let mut revocations = world.subscribe_revocations();
     let mut provider_requests = world.shared_provider_broker().subscribe_requests();
-    let Ok(participant_id) = world.participant_id(token.clone()).await else {
+    let Ok(participant_id) = world
+        .participant_id_for_module(
+            token.clone(),
+            expected_module_hash.clone(),
+            expected_release_identity.clone(),
+        )
+        .await
+    else {
         let _ = send_error(service.frame_meter(), io, "join denied").await;
         return;
     };
-    let Ok(snapshot) = world.snapshot(token.clone()).await else {
+    let Ok(snapshot) = world
+        .snapshot_for_module(
+            token.clone(),
+            expected_module_hash,
+            expected_release_identity,
+        )
+        .await
+    else {
         let _ = send_error(service.frame_meter(), io, "join denied").await;
         return;
     };
+    let revoked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let revocation_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+    io.set_revocation_flag(Some(std::sync::Arc::clone(&revoked)));
+    let watcher_revoked = std::sync::Arc::clone(&revoked);
+    let watcher_notify = std::sync::Arc::clone(&revocation_notify);
+    let revocation_watcher = tokio::spawn(async move {
+        loop {
+            match revocations.recv().await {
+                Ok(id) if id == participant_id => {
+                    watcher_revoked.store(true, std::sync::atomic::Ordering::Release);
+                    watcher_notify.notify_one();
+                    break;
+                }
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
     io.mark_authorized();
     let mut cursor = snapshot.current_sequence;
     let mut viewport = None;
@@ -1101,6 +1203,7 @@ async fn joined<I: SessionIo>(
             inbound = io.recv() => match inbound {
                 Inbound::Text(text) => {
                     if !handle_client_frame(
+                        hub,
                         service,
                         io,
                         &token,
@@ -1128,7 +1231,8 @@ async fn joined<I: SessionIo>(
                 Inbound::Closed => break,
             },
             event = events.recv() => match event {
-                Ok(event) => {
+                Ok(live) => {
+                    let event = &live.event;
                     if let crate::world::WorldEventKind::ProgramInstalled { ref module_hash, .. } = event.kind {
                         if event.sequence > cursor {
                             pending_view_deadline = None;
@@ -1168,33 +1272,31 @@ async fn joined<I: SessionIo>(
                     // Projecting the event re-validates the capability on every
                     // delivery, which is what disconnects a revoked
                     // participant, and applies what this viewer may see now.
-                    let Ok(projected) = world.project_event(token.clone(), event.clone()).await else {
-                        break;
-                    };
                     // A withheld event still moves the cursor past it.
                     cursor = event.sequence;
+                    let Ok(projected) = world.project_live(token.clone(), live).await else {
+                        break;
+                    };
                     let Some(shown) = projected else {
                         continue;
                     };
-                    if !send_json(service.frame_meter(), io, &ServerFrame::Event { event: &shown }).await {
+                    if !send_live(service.frame_meter(), io, &shown).await {
                         break;
                     }
                     // Agent profile (contract revision 11, #6300 section
                     // 4.2): a subscribed agent session also receives the
                     // event as a semantic diff — what changed in world
                     // terms, scoped to its subscription's event classes.
-                    if let Some((class, change)) = semantic_event_change(&shown) {
-                        if view_state.wants_event_diff(class) {
-                            let diff_frame = ServerFrame::SemanticDiff {
-                                sequence: shown.sequence,
-                                view_revision: view_state.current_revision().unwrap_or(0),
-                                base_view_revision: None,
-                                changes: vec![change],
-                                region: None,
-                            };
-                            if !send_json(service.frame_meter(), io, &diff_frame).await {
-                                break;
-                            }
+                    if let Some(change) = semantic_event_change(&view_state, &shown.live().event) {
+                        let diff_frame = ServerFrame::SemanticDiff {
+                            sequence: shown.live().event.sequence,
+                            view_revision: view_state.current_revision().unwrap_or(0),
+                            base_view_revision: None,
+                            changes: vec![change],
+                            region: None,
+                        };
+                        if !send_json(service.frame_meter(), io, &diff_frame).await {
+                            break;
                         }
                     }
                     pending_view_sequence = cursor;
@@ -1256,16 +1358,23 @@ async fn joined<I: SessionIo>(
                 Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => {}
             },
-            revoked = revocations.recv() => match revoked {
-                Ok(revoked_id) if revoked_id == participant_id => {
-                    let _ = send_error(service.frame_meter(), io, "world capability revoked").await;
-                    break;
+            _ = async {
+                if revoked.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
                 }
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
-                Err(broadcast::error::RecvError::Closed) => break,
+                revocation_notify.notified().await;
+            } => {
+                // Keep the existing protocol signal for idle revocations. A
+                // send already pending at the transport boundary is canceled
+                // by the same flag and closes without exposing its payload.
+                io.set_revocation_flag(None);
+                let _ = send_error(service.frame_meter(), io, "world capability revoked").await;
+                break;
             }
         }
     }
+    revocation_watcher.abort();
+    io.set_revocation_flag(None);
     // F13.7 step 3: a session that ends takes its provider offers
     // with it, and any request still bound to it completes as
     // disconnected — never re-routed to another client.
@@ -1296,47 +1405,54 @@ pub(crate) fn names_uses(value: &serde_json::Value) -> bool {
     }
 }
 
-/// The semantic reading of one projected world event (contract revision
-/// 11, #6300 section 4.2): its subscribable class and the change object a
-/// `semantic_diff` carries for it. The change describes what happened in
-/// world terms, never the raw payload — an input event's bytes and a
-/// system event's JSON stay out of the diff, and a program install's
-/// seed is not a change field at all.
+/// Build a semantic change only when this session subscribes to its
+/// class (contract revision 11, #6300 section 4.2). Never expose input
+/// bytes, system JSON or a program seed in a semantic diff.
 fn semantic_event_change(
+    view: &ViewRevisionState,
     event: &crate::world::WorldEvent,
-) -> Option<(&'static str, serde_json::Value)> {
+) -> Option<serde_json::Value> {
     use crate::world::WorldEventKind;
-    let participant_id = event.participant_id;
-    match &event.kind {
-        WorldEventKind::Chat(text) => Some((
-            "chat_posted",
-            serde_json::json!({"kind": "chat_posted", "participant_id": participant_id, "text": text}),
-        )),
-        WorldEventKind::Input(_) => Some((
-            "input_applied",
-            serde_json::json!({"kind": "input_applied", "participant_id": participant_id}),
-        )),
-        WorldEventKind::EntityInput { entity_ref, .. } => Some((
-            "object_changed",
-            serde_json::json!({"kind": "object_changed", "participant_id": participant_id, "entity_ref": entity_ref}),
-        )),
-        WorldEventKind::System { .. } => Some((
-            "system_event",
-            serde_json::json!({"kind": "system_event", "participant_id": participant_id}),
-        )),
-        WorldEventKind::ProgramInstalled { module_hash, .. } => Some((
-            "program_changed",
-            serde_json::json!({"kind": "program_changed", "participant_id": participant_id, "module_hash": module_hash}),
-        )),
-        WorldEventKind::Notification { text } => Some((
-            "notification",
-            serde_json::json!({"kind": "notification", "participant_id": participant_id, "text": text}),
-        )),
+    let (class, field) = match &event.kind {
+        WorldEventKind::Chat(text) => ("chat_posted", Some(("text", text))),
+        WorldEventKind::Input(_) => ("input_applied", None),
+        WorldEventKind::EntityInput { entity_ref, .. } => {
+            ("object_changed", Some(("entity_ref", entity_ref)))
+        }
+        WorldEventKind::System { .. } => ("system_event", None),
+        WorldEventKind::ProgramInstalled { module_hash, .. } => {
+            ("program_changed", Some(("module_hash", module_hash)))
+        }
+        WorldEventKind::Notification { text } => ("notification", Some(("text", text))),
+    };
+    if !view.wants_event_diff(class) {
+        return None;
+    }
+    let mut change = serde_json::json!({"kind": class, "participant_id": event.participant_id});
+    if let Some((key, value)) = field {
+        change[key] = serde_json::Value::String(value.clone());
+    }
+    Some(change)
+}
+
+/// Required scope for a guest operation that may dispatch user code.
+fn guest_work_scope(frame: &ClientFrame) -> Option<WorldScopes> {
+    match frame {
+        ClientFrame::Chat { .. } => Some(WorldScopes::CHAT),
+        ClientFrame::BlobPut { .. } => Some(WorldScopes::JOIN),
+        ClientFrame::Input { .. } | ClientFrame::Paste { .. } | ClientFrame::Pointer { .. } => {
+            Some(WorldScopes::INPUT)
+        }
+        // Form results have an additional live effect grant checked inside
+        // the actor; they remain on that existing boundary until it has a
+        // side-effect-free preflight for the grant as well as JOIN.
+        _ => None,
     }
 }
 
 /// Handle one frame from a joined participant. Returns `false` to end the session.
 async fn handle_client_frame<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     token: &JoinCapability,
@@ -1401,6 +1517,7 @@ async fn handle_client_frame<I: SessionIo>(
                 &ServerFrame::Error {
                     message: &message,
                     code: Some("stale_decision"),
+                    retryable: None,
                 },
             )
             .await
@@ -1416,6 +1533,23 @@ async fn handle_client_frame<I: SessionIo>(
                 view_state,
                 screen_patches,
                 caller_account,
+            )
+            .await;
+        }
+    }
+    if let Some(required) = guest_work_scope(&frame) {
+        if world.authorize(token.clone(), required).await.is_err() {
+            return send_error(service.frame_meter(), io, "join denied").await;
+        }
+        if hub.refresh_overload().actions.refuse_new_guest_work {
+            return send_json(
+                service.frame_meter(),
+                io,
+                &ServerFrame::Error {
+                    message: "host capacity is temporarily saturated; retry this guest operation",
+                    code: Some("capacity_overload"),
+                    retryable: Some(true),
+                },
             )
             .await;
         }
@@ -1554,13 +1688,63 @@ async fn handle_client_frame<I: SessionIo>(
                 .await;
             return send_delegation(service.frame_meter(), io, result).await;
         }
+        ClientFrame::BlobPut { hash, data_base64 } => {
+            if data_base64.len() > 5464 {
+                return send_error(service.frame_meter(), io, "blob payload exceeds 4096 bytes")
+                    .await;
+            }
+            match world
+                .blob_put_from_session(
+                    token.clone(),
+                    hash,
+                    data_base64,
+                    session_id,
+                    caller_account.map(str::to_owned),
+                )
+                .await
+            {
+                Ok((hash, size)) => {
+                    return send_json(
+                        service.frame_meter(),
+                        io,
+                        &ServerFrame::BlobStored { hash, size },
+                    )
+                    .await;
+                }
+                Err(error) => {
+                    let message = format!("{error:#}");
+                    return send_error(service.frame_meter(), io, &message).await;
+                }
+            }
+        }
         ClientFrame::FormResult {
             form_id,
             presentation_token,
             action,
             values,
+            attempt_id,
+            revision,
             ..
         } => {
+            if attempt_id.is_some() != revision.is_some() {
+                return send_json(
+                    service.frame_meter(),
+                    io,
+                    &ServerFrame::FormResultStatus {
+                        form_id: &form_id,
+                        ok: false,
+                        attempt_id: attempt_id.as_deref(),
+                        revision,
+                        presentation_token: None,
+                        error: Some("bad_args"),
+                        reason: Some("invalid_submission_attempt"),
+                    },
+                )
+                .await;
+            }
+            let attempt = attempt_id
+                .zip(revision)
+                .map(|(id, revision)| crate::world::FormSubmissionAttempt { id, revision });
             let result = id_core::world_presentation::FormResult {
                 form_id: form_id.clone(),
                 presentation_token,
@@ -1568,11 +1752,12 @@ async fn handle_client_frame<I: SessionIo>(
                 values,
             };
             match world
-                .submit_form_result_for_session(
+                .submit_form_result_for_session_with_attempt(
                     token.clone(),
                     session_id,
                     caller_account.map(str::to_owned),
                     result,
+                    attempt.clone(),
                 )
                 .await
             {
@@ -1583,6 +1768,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: true,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: None,
                             error: None,
                             reason: None,
@@ -1597,6 +1784,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: false,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: Some(&presentation_token),
                             error: Some("bad_args"),
                             reason: Some("field_invalid"),
@@ -1611,6 +1800,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: false,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: None,
                             error: Some(error),
                             reason: Some(reason),
@@ -1624,7 +1815,16 @@ async fn handle_client_frame<I: SessionIo>(
                 }
             }
         }
-        ClientFrame::Chat { text, .. } => world.chat(token.clone(), text).await,
+        ClientFrame::Chat { text, .. } => match world.chat(token.clone(), text).await {
+            // The participant's own chat bucket refused the message
+            // (#20616): answer with the structured refusal so a client
+            // can tell its own rate limit from a rejected event or a
+            // host-wide overload, and when a retry can succeed.
+            Err(error) if error.is::<crate::abuse::RefusalError>() => {
+                return send_chat_refusal(service.frame_meter(), io, &error).await;
+            }
+            other => other,
+        },
         ClientFrame::Resize { width, height } => {
             if width == 0 || height == 0 || width > 500 || height > 200 {
                 return send_error(
@@ -1820,6 +2020,35 @@ async fn handle_client_frame<I: SessionIo>(
             )
             .await
             {
+                return send_error_with_code(
+                    service.frame_meter(),
+                    io,
+                    Some(RECORDS_FETCH_FAILED_CODE),
+                    message,
+                )
+                .await;
+            }
+            return true;
+        }
+        ClientFrame::SelectedRecords {
+            ids,
+            max_objects,
+            max_bytes,
+            request_id,
+            ..
+        } => {
+            if let Err(message) = selected_records_session(
+                service.frame_meter(),
+                world,
+                io,
+                token.clone(),
+                &ids,
+                max_objects,
+                max_bytes,
+                request_id,
+            )
+            .await
+            {
                 return send_error(service.frame_meter(), io, message).await;
             }
             return true;
@@ -2006,7 +2235,9 @@ async fn handle_client_frame<I: SessionIo>(
                 return send_error(service.frame_meter(), io, "join denied").await;
             }
             match world.metrics().await {
-                Ok(metrics) => {
+                Ok(mut metrics) => {
+                    metrics.host_capacity = Some(hub.capacity_metrics());
+                    metrics.overload = Some(hub.overload_report());
                     return send_json(service.frame_meter(), io, &ServerFrame::Metrics { metrics })
                         .await;
                 }
@@ -2272,10 +2503,18 @@ async fn handle_client_frame<I: SessionIo>(
         | ClientFrame::SetCrossWorldWrite { .. }
         | ClientFrame::ForceCrossWorldWrite { .. }
         | ClientFrame::SetFileScope { .. }
+        | ClientFrame::SetWorldLock { .. }
+        | ClientFrame::ClearWorldLock { .. }
+        | ClientFrame::GetWorldLocks { .. }
+        | ClientFrame::TestWorldLock { .. }
+        | ClientFrame::AddTag { .. }
+        | ClientFrame::RemoveTag { .. }
         | ClientFrame::Compile { .. }
         | ClientFrame::DownloadModule { .. }
         | ClientFrame::DownloadModuleAdmin { .. }
-        | ClientFrame::EventHistoryAdmin { .. } => {
+        | ClientFrame::EventHistoryAdmin { .. }
+        | ClientFrame::DiscoverUpdates { .. }
+        | ClientFrame::ApplyUpdate { .. } => {
             if frame_admin_token(&frame).is_some() {
                 audit_admin_frame(
                     world_name,
@@ -2303,95 +2542,4 @@ async fn handle_client_frame<I: SessionIo>(
         .await;
     }
     send_error(service.frame_meter(), io, "world event rejected").await
-}
-
-/// Serialize and send one server frame, metering its bytes into the
-/// world's host metrics (F11.7 frame bytes).
-async fn send_json<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: &impl Serialize) -> bool {
-    match serde_json::to_string(frame) {
-        Ok(encoded) if encoded.len() <= MAX_FRAME_BYTES => {
-            let bytes = encoded.len() as u64;
-            let sent = io.send(encoded).await;
-            if sent {
-                meter.add_frame_bytes(bytes);
-            }
-            sent
-        }
-        _ => false,
-    }
-}
-
-/// Send one already-encoded binary frame, metered like [`send_json`].
-async fn send_binary<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: Vec<u8>) -> bool {
-    if frame.len() > MAX_FRAME_BYTES {
-        return false;
-    }
-    let bytes = frame.len() as u64;
-    let sent = io.send_bytes(frame).await;
-    if sent {
-        meter.add_frame_bytes(bytes);
-    }
-    sent
-}
-
-async fn send_error<I: SessionIo>(meter: &WorldMetrics, io: &mut I, message: &str) -> bool {
-    send_error_with_code(meter, io, None, message).await
-}
-
-/// An error frame carrying a stable denial `code` (design #835 §5).
-/// Existing errors pass `None`, so their serialized shape is unchanged.
-async fn send_error_with_code<I: SessionIo>(
-    meter: &WorldMetrics,
-    io: &mut I,
-    code: Option<&str>,
-    message: &str,
-) -> bool {
-    send_json(meter, io, &ServerFrame::Error { message, code }).await
-}
-
-async fn send_delegation<I: SessionIo>(
-    meter: &WorldMetrics,
-    io: &mut I,
-    result: anyhow::Result<(Participant, JoinCapability)>,
-) -> bool {
-    match result {
-        Ok((participant, capability)) => {
-            let delegated = InviteResponse {
-                capability: capability.expose().to_owned(),
-                participant_id: participant.id,
-                display_name: participant.display_name,
-            };
-            send_json(meter, io, &ServerFrame::Invite(&delegated)).await
-        }
-        Err(_) => send_error(meter, io, "delegation denied").await,
-    }
-}
-
-pub(crate) fn enqueue_all(
-    queue: &mut crate::envelope_outbox::Outbox,
-    outbound: Vec<crate::directory_view::Outbound>,
-) -> anyhow::Result<Vec<String>> {
-    use crate::envelope_outbox::Payload;
-    let mut keys = Vec::with_capacity(outbound.len());
-    for crate::directory_view::Outbound { target, payload } in outbound {
-        let key = payload.key(&target);
-        let queued = match payload {
-            Payload::Envelope(envelope) => queue.enqueue(&target, envelope),
-            Payload::Artifact(artifact) => queue.enqueue_artifact(&target, artifact),
-        };
-        if let Err(error) = queued {
-            withdraw_all(queue, &keys);
-            return Err(error);
-        }
-        keys.push(key);
-    }
-    Ok(keys)
-}
-
-pub(crate) fn withdraw_all(queue: &mut crate::envelope_outbox::Outbox, keys: &[String]) {
-    for key in keys {
-        if let Err(withdrawn) = queue.withdraw(key) {
-            tracing::error!("{key} stays queued though its change was refused: {withdrawn:#}");
-        }
-    }
 }

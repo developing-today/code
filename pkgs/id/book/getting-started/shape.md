@@ -16,7 +16,7 @@ workspace members but not default members, so a plain `cargo build` in
 crates — `vendor/p2panda-sync`, `vendor/p2panda-encryption`, and the
 `vendor/kdl` fork — are excluded from the workspace.
 
-The facade is not a re-export shim. `pkgs/id/src/` holds 35 modules of
+The facade is not a re-export shim. `pkgs/id/src/` holds 37 modules of
 first-party code (among them `backup`, `currency`, `fileops`,
 `grant_service`, `hosted_binding`, `hosted_export`, `hosted_ingest`, and
 `structured_logging`) alongside the re-exports that make the split
@@ -31,7 +31,7 @@ Dependency direction runs one way, from leaves to surfaces:
 | Foundation        | `id-core`                                                            | The leaf modules everything depends on (10 production dependents): content IDs, the graph record model, signed envelopes, discovery, the port contract vocabulary, and the constants `KEY_FILE = ".iroh-key"`, `CLIENT_KEY_FILE = ".iroh-key-client"`, `SERVE_LOCK = ".iroh-serve.lock"`                                                               |
 | Data              | `id-store`, `id-events`                                              | `id-store`: the blob store, tags, documents, search, and the signed event-header chain. `id-events`: the event store, the group projection, writer sets, and sync gating                                                                                                                                                                               |
 | Platform services | `id-caps`, `id-groups`, `id-sync`, `id-directory`                    | `id-caps`: the capability catalog, execution limits, and the world manifest. `id-groups`: group policy and enforcement, the blob gate, group encryption. `id-sync`: log sync, the meta protocol, FileOps, envelopes, and artifacts. `id-directory`: the home-server directory, invites, keysets, recovery, and seitan admission                        |
-| Worlds and web    | `id-worlds`, `id-web`                                                | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (120 `.rs` files, the second-largest crate after `id-core` at 143). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown                                                                                                                                                |
+| Worlds and web    | `id-worlds`, `id-web`                                                | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (123 `.rs` files, the second-largest crate after `id-core` at 150). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown                                                                                                                 |
 | Application       | `id-cli`                                                             | Argument parsing, command implementations, the REPL, and the server-config loader                                                                                                                                                                                                                                                                      |
 | Standalone        | `id-config`, `id-currency-registry`, `id-render`, `id-import-notion` | `id-config`: the versioned configuration contract (no production dependents; the facade names it only in dev-dependencies). `id-currency-registry`: the currency control-plane registry (facade only). `id-render`: the rendering pipeline compiler core (no dependents). `id-import-notion`: the Notion importer inventory primitives (no dependents) |
 | Shells            | `id-native-shell`, `id-hw-shell`                                     | The Bevy native reference shell and the ESP32-class hardware shell spike. Both consume the facade with `default-features = false, features = ["world"]`                                                                                                                                                                                                |
@@ -48,8 +48,15 @@ Five binaries exist in the workspace: three by Cargo's implicit
 declared by explicit `[[bin]]` sections in their `Cargo.toml`
 (`id-bevy-presenter`, `id-import-atproto`).
 
-- **The CLI** (`id`, from the root package). 38 top-level commands and
-  156 leaf commands with 213 distinct long flags (recounted 2026-11-30).
+- **The CLI** (`id`, from the root package). 47 top-level commands and
+  210 leaf commands in the non-web profile (plus `login serve` with web
+  support; recounted from live Clap 2026-12-13, parser definitions in
+  `crates/id-cli/src/cli/`). The 2026-12-03 recount found 230 distinct
+  long flags by a balanced scan of every `#[arg(... long ...)]` field
+  in `crates/id-cli/src/cli/*.rs`, test modules excluded: an explicit
+  `long =` name wins, other fields are kebab-cased; visible aliases
+  and clap's automatic `--help` are not counted; that flag count has
+  not been re-derived since.
   `id serve` is the only command that hosts: blobs, optionally a world,
   and optionally the web UI. Every other command is a client or a local
   operation. Running `id` with no subcommand starts the REPL.
@@ -82,7 +89,7 @@ declared by explicit `[[bin]]` sections in their `Cargo.toml`
   a production path.
 - **The native shell** (`id-native-shell`, Bevy). A desktop client for
   the F13.1 shell contract in `pkgs/id/contract/shell-contract.v1.json`
-  (contract `id-shell`, version 1, revision 17). It connects to a world
+  (contract `id-shell`, [current version and revision](../concepts/shells.md)). It connects to a world
   host, renders the host's view frames, and adds no frame kinds. Its
   argument parser is hand-rolled: it has no `--help` or `--version`, and
   an unknown flag is an error with exit code 2.
@@ -94,7 +101,7 @@ declared by explicit `[[bin]]` sections in their `Cargo.toml`
 
 Agents reach worlds through one more surface, the MCP bridge: a library
 translator in `id-caps` (8 pinned MCP v1 tools) plus its policy point.
-There is no MCP server binary; see [The MCP bridge](../reference/mcp.md).
+The general MCP gateway has a stdio host; graph publication resolution and endpoint forwarding remain pending. See [The MCP bridge](../reference/mcp.md).
 
 ## How a file moves
 
@@ -190,8 +197,8 @@ not embarrassments to smooth over. The surveys recorded 56 of them: the
 README gives `list` an `ls` alias the parser does not have (CLI-1);
 the README's Cargo quick start misdescribed `--no-default-features` (CLI-2, fixed with DES-10);
 the hosted Worker README's route list describes a first slice the code
-has passed (WEB-9); the MCP v1 tool list contains `presence.set`, a tool
-the bridge refuses on every call (WEB-13); `README.original.md` is not an
+has passed (WEB-9); the MCP v1 tool list once contained `presence.set`, a tool
+the bridge refused on every call (WEB-13, resolved by removing it in #22376); `README.original.md` is not an
 original README at all but the earliest ID concept sketch, with an access
 model the capability system replaced (DES-8; it now carries a status header stating that). Where a chapter meets one,
 it states the source behaviour, names the disagreement by its survey

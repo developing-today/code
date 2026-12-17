@@ -29,12 +29,13 @@ pub mod frames;
 pub mod keys;
 #[allow(clippy::option_if_let_else)]
 pub mod present;
+pub mod release;
 pub mod render;
 #[allow(clippy::missing_const_for_fn)]
 pub mod session;
+pub mod term;
 #[cfg(feature = "world-mux")]
 pub mod world_mux;
-pub mod term;
 
 /// Shell-contract name this client speaks (F13.1).
 pub const CONTRACT_NAME: &str = "id-shell";

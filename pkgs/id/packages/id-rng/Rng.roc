@@ -1,0 +1,162 @@
+## Preserve the portable xorshift64 stream shared by Craps, Farkle and Yacht.
+Rng := {}.{
+    ## Normalise only a fresh game seed. Resumed games use their saved state.
+    initialize : U64 -> U64
+    initialize = |seed| if seed == 0 { 2685821657736338717 } else { seed }
+
+    ## Raw state transition. Zero state has a distinct legacy recovery constant.
+    step : U64 -> U64
+    step = |state| {
+        s = if state == 0 { 88172645463325252 } else { state }
+        a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
+        b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
+        U64.bitwise_xor(b, U64.shl_wrap(b, 17))
+    }
+
+    ## Advance once and project that state to a die face. Retain modulo
+    ## projection for replay compatibility rather than resampling.
+    roll_six : U64 -> { state : U64, face : U64 }
+    roll_six = |state| {
+        next = step(state)
+        { state: next, face: 1 + next % 6 }
+    }
+
+    ## Roll up to 64 dice using the existing replay stream and return
+    ## faces in draw order. Zero rolls leave even a raw zero state alone.
+    roll_sixes : U64, U64 -> Try({ state : U64, faces : List(U64) }, [TooManyRolls])
+    roll_sixes = |state, count| {
+        if count > 64 {
+            Err(TooManyRolls)
+        } else {
+            Ok(List.fold(List.repeat(0.U8, count), { state, faces: [] }, |acc, _| {
+                rolled = roll_six(acc.state)
+                { state: rolled.state, faces: List.append(acc.faces, rolled.face) }
+            }))
+        }
+    }
+
+    ## Advance once and choose a zero-based index below a nonzero count.
+    ## This is the legacy modulo stream, not uniform or secret randomness.
+    draw_index : U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange])
+    draw_index = |state, count| if count == 0 {
+        Err(EmptyRange)
+    } else {
+        next = step(state)
+        Ok({ state: next, index: next % count })
+    }
+
+    ## Opt-in balanced range projection for new deterministic games. Accept
+    ## only an exact multiple of count from the nonzero state space, divided
+    ## evenly among indices. Return the last accepted state for replay.
+    ## This is not cryptographic or independent randomness. Stop after 64
+    ## steps; an exhausted draw returns no partial result.
+    draw_balanced_index : U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, RejectionLimit])
+    draw_balanced_index = |state, count| {
+        if count == 0 { Err(EmptyRange) }
+        else {
+            maximum = 18446744073709551615.U64
+            accept_limit = maximum - maximum % count
+            draw_balanced(state, count, accept_limit, 64)
+        }
+    }
+
+    draw_balanced : U64, U64, U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, RejectionLimit])
+    draw_balanced = |state, count, accept_limit, remaining| {
+        if remaining == 0 { Err(RejectionLimit) }
+        else {
+            next = step(state)
+            if next <= accept_limit {
+                Ok({ state: next, index: (next - 1) % count })
+            } else {
+                draw_balanced(next, count, accept_limit, remaining - 1)
+            }
+        }
+    }
+
+    ## Draw one index for each supplied range, using the same legacy stream
+    ## as individual draws. At most 64 draws; a zero bound reports its index
+    ## and returns no partial result. An empty list preserves the raw state.
+    draw_indices : U64, List(U64) -> Try({ state : U64, indices : List(U64) }, [TooManyDraws, EmptyRangeAt(U64)])
+    draw_indices = |state, bounds| {
+        count = List.len(bounds)
+        if count > 64 {
+            Err(TooManyDraws)
+        } else {
+            List.fold_with_index(bounds, Ok({ state, indices: List.with_capacity(count) }), |acc, bound, index|
+                match acc {
+                    Err(EmptyRangeAt(at)) => Err(EmptyRangeAt(at))
+                    Err(TooManyDraws) => Err(TooManyDraws)
+                    Ok(previous) => match draw_index(previous.state, bound) {
+                        Err(EmptyRange) => Err(EmptyRangeAt(index))
+                        Ok(draw) => Ok({ state: draw.state, indices: List.append(previous.indices, draw.index) })
+                    }
+                })
+        }
+    }
+
+    ## At most 64 balanced draws, in caller order. Each draw starts from
+    ## the previous accepted state. A failure reports its zero-based index
+    ## without yielding partial results; this is not secret randomness.
+    draw_balanced_indices : U64, List(U64) -> Try(
+        { state : U64, indices : List(U64) }, [TooManyDraws, EmptyRangeAt(U64), RejectionLimitAt(U64)])
+    draw_balanced_indices = |state, bounds| {
+        count = List.len(bounds)
+        if count > 64 {
+            Err(TooManyDraws)
+        } else {
+            List.fold_with_index(bounds, Ok({ state, indices: List.with_capacity(count) }), |acc, bound, index|
+                match acc {
+                    Err(EmptyRangeAt(at)) => Err(EmptyRangeAt(at))
+                    Err(RejectionLimitAt(at)) => Err(RejectionLimitAt(at))
+                    Err(TooManyDraws) => Err(TooManyDraws)
+                    Ok(previous) => match draw_balanced_index(previous.state, bound) {
+                        Err(EmptyRange) => Err(EmptyRangeAt(index))
+                        Err(RejectionLimit) => Err(RejectionLimitAt(index))
+                        Ok(draw) => Ok({ state: draw.state, indices: List.append(previous.indices, draw.index) })
+                    }
+                })
+        }
+    }
+
+    ## Reproduce the source-order removal deal used by legacy Bridge/Hearts.
+    ## Supply the caller's existing post-salt RNG state. Step once per card,
+    ## discard the low ten bits, pick by modulo and remove the chosen card.
+    ## This is replay compatibility, not unbiased or secret randomness.
+    legacy_deal_order : U64, List(a) -> Try({ state : U64, cards : List(a) }, [TooManyCards])
+    legacy_deal_order = |state, deck| {
+        count = List.len(deck)
+        if count > 256 {
+            Err(TooManyCards)
+        } else {
+            result = draw_legacy_prefix(state, deck, count)
+            Ok({ state: result.state, cards: result.cards })
+        }
+    }
+
+    ## Draw exactly count cards, preserving source order among the survivors.
+    ## Supply the returned state and remaining cards to continue the same deal.
+    ## A zero draw preserves even a raw zero state.
+    legacy_deal_prefix : U64, List(a), U64 -> Try({ state : U64, cards : List(a), remaining : List(a) }, [TooManyCards, TooManyDraws])
+    legacy_deal_prefix = |state, deck, count| {
+        size = List.len(deck)
+        if size > 256 {
+            Err(TooManyCards)
+        } else if count > size {
+            Err(TooManyDraws)
+        } else {
+            result = draw_legacy_prefix(state, deck, count)
+            Ok({ state: result.state, cards: result.cards, remaining: result.left })
+        }
+    }
+
+    draw_legacy_prefix : U64, List(a), U64 -> { state : U64, cards : List(a), left : List(a) }
+    draw_legacy_prefix = |state, deck, count| {
+        List.fold(List.take_first(deck, count), { state, left: deck, cards: List.with_capacity(count) }, |acc, fallback| {
+            next = step(acc.state)
+            pick = (next / 1024) % List.len(acc.left)
+            card = List.get(acc.left, pick) ?? fallback
+            rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
+            { state: next, left: rest, cards: List.append(acc.cards, card) }
+        })
+    }
+}

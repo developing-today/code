@@ -31,7 +31,7 @@
  * `effective_corpora` is verified before an answer is served or
  * cached, exactly like the ceiling.
  */
-import { CEILING, isCorpusId, normalizeCorpora, type Ceiling } from "./space";
+import { CEILING, ceilingFromName, isCorpusId, normalizeCorpora, type Ceiling } from "./space";
 
 export interface AgentPolicy {
   ceiling: Ceiling;
@@ -61,8 +61,9 @@ export function parseAgentPolicy(raw: string): AgentPolicyTable | null {
     if (!AGENT_ID.test(agentId) || agentId === "__proto__") return null;
     if (typeof policy !== "object" || policy === null || Array.isArray(policy)) return null;
     const { ceiling, corpora } = policy as { ceiling?: unknown; corpora?: unknown };
-    if (typeof ceiling !== "string" || !(POLICY_CEILINGS as readonly string[]).includes(ceiling)) return null;
-    const entry: AgentPolicy = { ceiling: ceiling as Ceiling };
+    const parsedCeiling = ceilingFromName(ceiling);
+    if (!parsedCeiling || !POLICY_CEILINGS.includes(parsedCeiling)) return null;
+    const entry: AgentPolicy = { ceiling: parsedCeiling };
     if (corpora !== undefined) {
       // Fail closed on a malformed allowlist: not an array, an
       // empty array (a scope naming nothing is a config error,

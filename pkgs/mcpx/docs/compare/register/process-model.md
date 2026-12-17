@@ -311,7 +311,7 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
 - **Where.** v1 and v2. v2 also deletes `packages/opencode`: the binary is `packages/cli`, running `@opencode/server`
   (`/api/*`, typed by `@opencode/protocol`) over `@opencode/core` Effect services built per Location.
 - **mcpx @ 05c78b2.** Not affected directly; the plugin infers "headless" from `isMainThread`
-  (`plugin/opencode/mcpx-session.ts:161`), which is a v1 assumption.
+  ([retired V1 session adapter:161](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L161)), which is a v1 assumption.
 - **Value to mcpx.** + med: v2 is architecturally close to mcpx (daemon plus thin clients) and offers a typed HTTP API
   mcpx could call.
 - **Effort.** S.

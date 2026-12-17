@@ -26,6 +26,7 @@ in
       "services/pm-stack"
       "services/lab-tunnel"
       "services/sandbox-link-tunnel"
+      "services/iroh-pilot"
       "services/pm-apps"
       "services/power-guard"
       "services/openai-cred-watchdog"
@@ -178,6 +179,18 @@ in
         home-manager.users.user = {
           imports = [ ../home/laptop-backups.nix ];
           services.laptop-backups.enable = true;
+          # The class-B mesh timer is installed on the laptop; report its
+          # latest cohort result independently of the incomplete restore matrix.
+          services.laptop-backups.watchdog.meshClassBEnable = true;
+        };
+      }
+      {
+        # Twice-weekly ID restore drills (#13744): run as the data owner,
+        # only after the host data root has been initialized.
+        home-manager.users.user = {
+          imports = [ ../home/id-host-drill.nix ];
+          services.id-host-drill.enable = true;
+          services.id-host-drill.package = inputs.self.packages.x86_64-linux.id-web;
         };
       }
       {
@@ -276,12 +289,14 @@ in
         };
       }
       {
-        # Dashboard backup, laptop leg (code#1459) — the older
-        # ~/tools job, distinct from pm-dashboard-backup above.
-        # Folded into the flake 2026-11-01 (code#3720).
+        # Dashboard backup: consolidated into pm-dashboard-backup
+        # (code#21059, option A). The older dashboard-backup job
+        # (code#1459) wrote the same archive at the same 04:30 minute;
+        # its sole extra coverage (meta-quota-export journal) now
+        # rides pm-dashboard-backup, so it is no longer enabled here.
         home-manager.users.user = {
           imports = [ ../home/dashboard-backup.nix ];
-          services.dashboard-backup.enable = true;
+          services.dashboard-backup.enable = false;
         };
       }
       {

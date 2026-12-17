@@ -181,11 +181,15 @@ func consumerSettings() []Setting {
 			Enum: AutonomyLevels, ClampedBy: "autonomy.max",
 			Name:  "Repair autonomy",
 			Short: "how far mcpx goes about a failed call: off attaches nothing, advise attaches diagnostics",
-			Long: "Bounded by autonomy.max. Today the one repair mcpx makes is " +
-				"advise -- the diagnostics a refused tool call carries, naming the " +
-				"argument and the schema. off returns the server's error alone. " +
-				"The higher levels are reserved for proposing and retrying a fix " +
-				"and currently behave as advise.",
+			Long: "Bounded by autonomy.max. At advise, a refused tool call carries " +
+				"deterministic diagnostics naming the argument and schema. At ask, " +
+				"a direct /v1/call asks before sending the failed call and diagnostic " +
+				"to the repair provider; consent returns a proposal only. At propose " +
+				"or apply, a direct call may return a validated repair artifact. At run, " +
+				"mcpx may retry once after a deterministic InvalidParams refusal, and " +
+				"only when the repaired output is one same-tool JSON-argument call. " +
+				"Timeouts and uncertain outcomes are never replayed. off returns the " +
+				"server's error alone.",
 		},
 		{
 			Path: "hooks.autonomy", Scope: ScopeCall, Hot: true, Kind: KindEnum, Default: defaults.HooksAutonomy,
@@ -254,6 +258,18 @@ func consumerSettings() []Setting {
 				"one that names none uses prompt.model, then model.default. " +
 				"Empty means model.default alone. Script-side generate and " +
 				"sampling.answerLocally are not prompts and keep model.default.",
+		},
+		{
+			Path: "repair.model", Scope: ScopeDaemon, Kind: KindString, Default: "",
+			Name:  "Repair model",
+			Short: "the model or profile used when a generated script needs repair",
+			Long: "The per-operation model override for script repair (#1925). " +
+				"When the model layer is active, this model or profile " +
+				"overrides the generation model for repair only. Empty reuses the " +
+				"model selected for generation, then prompt.model/model.default. " +
+				"It does not select a provider or cause generation by itself; " +
+				"configure model.provider and the corresponding provider settings. " +
+				"On the legacy provider path it remains a provider-native model id.",
 		},
 		{
 			Path: "prompt.runTimeout", Scope: ScopeCall, Hot: true, Kind: KindDuration, Default: defaults.RunTimeout.String(),

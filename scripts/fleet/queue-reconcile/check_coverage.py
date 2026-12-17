@@ -115,7 +115,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # The four pilot queues and the repo each one covers. A repo outside this
@@ -138,10 +138,28 @@ class FetchError(RuntimeError):
     """A GitHub or broker call failed; the run must not report success."""
 
 
+_NOW_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
 def now_iso(override: str | None = None) -> str:
-    if override:
-        return override
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """Strict UTC ISO-8601 run timestamp, never future (#23928).
+
+    The stamp names the report file and dates every packet, so a
+    garbage/future override must fail closed, not flow through.
+    """
+    if override is None:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if not _NOW_RE.match(override):
+        raise FetchError(f"--now is not a UTC ISO-8601 timestamp: {override!r:.80}")
+    try:
+        parsed = datetime.strptime(override, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError as exc:
+        raise FetchError(f"--now is not a valid timestamp: {override!r:.80}") from exc
+    if parsed > datetime.now(timezone.utc) + timedelta(minutes=5):
+        raise FetchError(f"--now is in the future: {override}")
+    return override
 
 
 # ---------------------------------------------------------------------------
@@ -1001,15 +1019,29 @@ def _enqueue_response(stdout: str) -> dict:
 
 
 _TERMINAL_TASK_STATUSES = {"done", "failed", "cancelled"}
+_LIVE_TASK_STATUSES = {"queued", "claimed", "parked", "blocked", "handed_off"}
+
+
+def _is_live_task_response(response: dict) -> bool:
+    """Coverage requires the CLI's returned live task row, not exit 0 alone."""
+    task_id = response.get("id")
+    status = response.get("status")
+    return (
+        type(task_id) is int
+        and task_id > 0
+        and isinstance(status, str)
+        and status in _LIVE_TASK_STATUSES
+    )
 
 
 def _is_terminal_dedupe_response(response: dict) -> bool:
     """Recognize both broker metadata and the CLI's returned terminal row."""
-    dedupe_match = response.get("dedupe_match") or {}
+    dedupe_match = response.get("dedupe_match")
+    status = response.get("status")
     return (
-        dedupe_match.get("rule") == "dedupe_key_terminal"
-        or response.get("status") in _TERMINAL_TASK_STATUSES
-    )
+        isinstance(dedupe_match, dict)
+        and dedupe_match.get("rule") == "dedupe_key_terminal"
+    ) or (isinstance(status, str) and status in _TERMINAL_TASK_STATUSES)
 
 
 def _terminal_retry_key(packet: dict) -> str | None:
@@ -1097,6 +1129,11 @@ def enqueue_packet(
 
     response = _enqueue_response(out.stdout)
     if not _is_terminal_dedupe_response(response):
+        if not _is_live_task_response(response):
+            return (
+                False,
+                f"enqueue returned no live task acknowledgement: {out.stdout.strip()[:240]}",
+            )
         return True, out.stdout.strip()[:300]
 
     retry_key = _terminal_retry_key(packet)
@@ -1123,9 +1160,15 @@ def enqueue_packet(
         return False, f"terminal dedupe retry could not run: {exc}"
     if retry.returncode != 0:
         return False, (retry.stderr or retry.stdout).strip()[:300]
-    if _is_terminal_dedupe_response(_enqueue_response(retry.stdout)):
+    retry_response = _enqueue_response(retry.stdout)
+    if _is_terminal_dedupe_response(retry_response):
         return False, (
             "dispatch-suffixed terminal dedupe retry was not filed: "
+            f"{retry.stdout.strip()[:240]}"
+        )
+    if not _is_live_task_response(retry_response):
+        return False, (
+            "dispatch-suffixed retry returned no live task acknowledgement: "
             f"{retry.stdout.strip()[:240]}"
         )
     return True, retry.stdout.strip()[:300]
@@ -1249,7 +1292,10 @@ def render_report(
         lines.append("")
     standing_any = [(r, i) for r in results for i in r.get("standing_issues", [])]
     if standing_any:
-        lines += ["## Standing bot dashboards — kept open by their bot, no triage packet", ""]
+        lines += [
+            "## Standing bot dashboards — kept open by their bot, no triage packet",
+            "",
+        ]
         for r, i in standing_any:
             lines.append(f"- {r['repo']}#{i['number']} — {i.get('title', '')}")
         lines.append("")
@@ -1296,7 +1342,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fixture", default=None)
     args = ap.parse_args(argv)
 
-    checked_at = now_iso(args.now)
+    try:
+        checked_at = now_iso(args.now)
+    except FetchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     do_import = bool(args.do_import)
     mode_name = "import" if do_import else "observe"
 
@@ -1309,12 +1359,30 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: no pilot queue covers {sorted(unknown)}", file=sys.stderr)
             return 2
 
+    # Fixture presence is decided by the flag, never truthiness
+    # (#23928): an empty/non-object fixture must fail closed here,
+    # not fall through to live mode (token read + network).
     fixture = None
-    if args.fixture:
-        fixture = json.loads(Path(args.fixture).read_text())
+    if args.fixture is not None:
+        try:
+            fixture = json.loads(Path(args.fixture).read_text())
+        except (OSError, ValueError) as exc:
+            print(f"error: cannot load fixture {args.fixture}: {exc}", file=sys.stderr)
+            return 2
+        if (
+            not isinstance(fixture, dict)
+            or not isinstance(fixture.get("issues"), dict)
+            or not isinstance(fixture.get("coverage"), dict)
+        ):
+            print(
+                "error: fixture must be a JSON object with 'issues' and "
+                "'coverage' objects",
+                file=sys.stderr,
+            )
+            return 2
 
     token = ""
-    if not fixture:
+    if fixture is None:
         try:
             token = Path(args.token_file).read_text().strip()
         except OSError as exc:
@@ -1336,10 +1404,12 @@ def main(argv: list[str] | None = None) -> int:
     # for a slice), so the resume-fulfilment check runs offline. An
     # absent map is an empty map (unknown, never fulfilled), never a
     # live lookup: fixtures must not touch the network.
-    resume_states = (fixture.get("resume_targets") or {}) if fixture else None
+    resume_states = (
+        (fixture.get("resume_targets") or {}) if fixture is not None else None
+    )
     for queue, repo in selected:
         try:
-            if fixture:
+            if fixture is not None:
                 issues = fixture["issues"][repo]
                 cov = fixture["coverage"][repo]
                 pulls = (fixture.get("pulls") or {}).get(repo, [])
@@ -1357,7 +1427,7 @@ def main(argv: list[str] | None = None) -> int:
         # unknown: it is skipped from the import below, never
         # treated as verdict-free.
         verdict_read_failed: set[int] = set()
-        if not fixture:
+        if fixture is None:
             # #12233 F2b: the broker diff cannot see verdicts. For
             # the effort issues it calls uncovered, read the recorded
             # verdict from the issue's comments and merge it into the
@@ -1470,7 +1540,7 @@ def main(argv: list[str] | None = None) -> int:
         # diff is the authority on "live task naming it"; a live-mode
         # answer without a PR section means the broker predates the
         # PR half — an error, never a licence to file blind.
-        if fixture:
+        if fixture is not None:
             fixture_uncovered = cov.get("uncovered_pulls")
             uncovered_pull_numbers = (
                 {p["number"] for p in fixture_uncovered}

@@ -21,9 +21,8 @@
 //            statement on the success of the one before, COMMIT, and
 //            ROLLBACK unless the commit ran — the client's all-or-
 //            nothing transaction (kv_pipeline_malformed otherwise)
-//   class    admin statements (namespace definitions, grants) need the
-//            kv-admin role, or a service token scoped to the kv-admin
-//            door (kv_admin_required)
+//   class    admin statements need the kv-admin role, or a service
+//            token scoped to the kv-admin door (kv_admin_required)
 //   owner /  a person or agent caller may only write and read as its
 //   writer   own tenancy binding id (kv_identity_refused); a service
 //            token is a host daemon acting for its hosts' users and is
@@ -56,6 +55,8 @@
 import type { AuthDeps, CallerContext } from "./auth.ts";
 import { readBodyText } from "./body.ts";
 import { FailClosed } from "./errors.ts";
+import { evaluateGrantAdmission } from "./membership.ts";
+import { MembershipLookupError } from "./tenancy.ts";
 import catalogDocument from "./kv-catalog.json" with { type: "json" };
 
 export type KvClass = "read" | "write" | "admin";
@@ -500,7 +501,11 @@ export function assertKvGroupStatements(statements: KvStatement[]): void {
  * `kv_grants` row on the shared primary naming this database, the
  * address's registry and the address's namespace. One pipeline,
  * read-only. */
-export async function checkKvGrants(primary: KvPrimary, database: string, addresses: ScopedAddress[]): Promise<void> {
+export async function checkKvGrants(
+  primary: KvPrimary,
+  database: string,
+  addresses: ScopedAddress[],
+): Promise<string[][]> {
   const requests: unknown[] = addresses.map((a) => ({
     type: "execute",
     stmt: {
@@ -518,15 +523,82 @@ export async function checkKvGrants(primary: KvPrimary, database: string, addres
     throw new FailClosed(502, "kv_primary_failed", `the primary answered HTTP ${res.status}`);
   }
   const results = okResults(res.body);
-  addresses.forEach((address, index) => {
-    if (rowsOf(results[index]).length === 0) {
+  return addresses.map((address, index) => {
+    const rows = rowsOf(results[index]);
+    if (rows.length === 0) {
       throw new FailClosed(
         403,
         "namespace_not_granted",
         `no grant authorizes database ${database} for namespace ${address.namespace}`,
       );
     }
+    const groupIds = rows.map((row) => cellText(row[0]));
+    if (groupIds.some((value) => value === null)) {
+      throw new FailClosed(502, "kv_primary_failed", "the primary returned a malformed grant row");
+    }
+    return [...new Set(groupIds as string[])];
   });
+}
+
+async function requireCurrentGroupMember(
+  ctx: CallerContext,
+  deps: AuthDeps,
+  groupIdsByAddress: string[][],
+): Promise<void> {
+  const authority = deps.kvTenancyAuthority;
+  if (!authority) {
+    throw new FailClosed(503, "kv_membership_unavailable", "authoritative tenancy membership is not configured");
+  }
+  for (const groupIds of groupIdsByAddress) {
+    let admitted = false;
+    for (const groupId of groupIds) {
+      try {
+        const membership = await authority.lookupGroupMembership(ctx.bindingId, groupId);
+        if (membership?.active) {
+          admitted = true;
+          break;
+        }
+      } catch (error) {
+        if (error instanceof MembershipLookupError) {
+          throw new FailClosed(503, "kv_membership_unavailable", "authoritative tenancy membership is unavailable");
+        }
+        throw error;
+      }
+    }
+    if (!admitted) {
+      throw new FailClosed(
+        403,
+        "kv_group_membership_required",
+        "the caller is not a current member of a granted group",
+      );
+    }
+  }
+}
+
+async function requireGrantAdmission(statements: KvStatement[], ctx: CallerContext, deps: AuthDeps): Promise<void> {
+  const grantEntry = BY_SQL.get(KV_CATALOG.statements.find((entry) => entry.name === "grants.upsert")!.sql)!;
+  const grants = statements.filter((statement) => statement.sql === grantEntry.sql);
+  if (grants.length === 0) return;
+  const authority = deps.kvTenancyAuthority;
+  if (!authority) {
+    throw new FailClosed(503, "kv_membership_unavailable", "authoritative tenancy membership is not configured");
+  }
+  for (const statement of grants) {
+    const decision = await evaluateGrantAdmission(authority, authority, {
+      callerBindingId: ctx.bindingId,
+      // Authentication has already resolved an active RP subject or
+      // service token; inactive tenancy records cannot reach this handler.
+      callerActive: true,
+      callerIsKvAdmin: isKvAdmin(ctx),
+      groupId: textArg(statement, grantEntry, 1, "group_id"),
+      registry: textArg(statement, grantEntry, 3, "registry"),
+      namespace: textArg(statement, grantEntry, 4, "namespace"),
+    });
+    if (!decision.admitted) {
+      const status = decision.code === "membership_unavailable" ? 503 : 403;
+      throw new FailClosed(status, decision.code, decision.message);
+    }
+  }
 }
 
 /** The group door's handler: the primary door's checks, the grant
@@ -566,8 +638,12 @@ export async function handleKvGroupPipeline(
   if (addresses.length === 0) {
     throw new FailClosed(403, "namespace_not_granted", "the batch names no namespace a grant could authorize");
   }
+  if (!deps.kvTenancyAuthority) {
+    throw new FailClosed(503, "kv_membership_unavailable", "authoritative tenancy membership is not configured");
+  }
   await ensureKvMigrated(primary);
-  await checkKvGrants(primary, database, addresses);
+  const groupIds = await checkKvGrants(primary, database, addresses);
+  await requireCurrentGroupMember(ctx, deps, groupIds);
   await ensureKvMigrated(group);
   await checkKvScopes(group, addresses);
   const res = await group.pipeline(kvPipelineBody(statements));
@@ -595,6 +671,7 @@ export async function handleKvPipeline(req: Request, ctx: CallerContext, deps: A
   }
   const statements = parseKvPipeline(body);
   const addresses = authorizeKvStatements(statements, ctx);
+  await requireGrantAdmission(statements, ctx, deps);
   await ensureKvMigrated(primary);
   await checkKvScopes(primary, addresses);
   const res = await primary.pipeline(kvPipelineBody(statements));

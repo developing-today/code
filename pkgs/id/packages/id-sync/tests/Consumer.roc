@@ -1,0 +1,212 @@
+import sync.LogicalClock
+import sync.Register
+import sync.Cursor
+import sync.Outbox
+import sync.Reconcile
+import sync.OrderedLog
+
+Consumer := {}.{}
+
+ceiling : U64
+ceiling = 18446744073709551615
+
+## Oracle: each receive increments the larger tick, retaining the local writer.
+ticks : List(U64)
+ticks = [0, 1, 2, 15, 255, 256, 65535, ceiling - 1, ceiling]
+
+clock_pair : U64, U64 -> Bool
+clock_pair = |a, b| {
+    left : LogicalClock.Stamp
+    left = { tick: a, writer: 1 }
+    right : LogicalClock.Stamp
+    right = { tick: b, writer: 2 }
+    match LogicalClock.receive(left, right) {
+        Err(Exhausted) => a == ceiling or b == ceiling
+        Ok(next) => next.writer == 1 and next.tick > a and next.tick > b and
+            (next.tick - 1 == a or next.tick - 1 == b)
+    }
+}
+
+expect List.all(ticks, |a| List.all(ticks, |b| clock_pair(a, b)))
+expect match LogicalClock.advance({ tick: ceiling, writer: 0 }) {
+    Err(Exhausted) => Bool.True
+    _ => Bool.False
+}
+
+## Oracle: maximum stamp wins in all permutations, duplicates and groupings.
+versions : List(Register.Entry)
+versions = [
+    { stamp: { tick: 1, writer: 5 }, content: Present("a") },
+    { stamp: { tick: 2, writer: 1 }, content: Present("") },
+    { stamp: { tick: 2, writer: 2 }, content: Deleted },
+    { stamp: { tick: 3, writer: 1 }, content: Present("b") },
+]
+
+same_entry : Register.Entry, Register.Entry -> Bool
+same_entry = |a, b| a.stamp.tick == b.stamp.tick and a.stamp.writer == b.stamp.writer and a.content == b.content
+
+check_merge : Register.Entry, Register.Entry, Register.Entry -> Bool
+check_merge = |a, b, c| match (Register.merge_all(a, [b, c, c]), Register.merge(c, b)) {
+    (Ok(left), Ok(pair)) => match Register.merge(pair, a) {
+        Ok(right) => same_entry(left, right) and
+            LogicalClock.compare(left.stamp, a.stamp) != Earlier and
+            LogicalClock.compare(left.stamp, b.stamp) != Earlier and
+            LogicalClock.compare(left.stamp, c.stamp) != Earlier
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect List.all(versions, |a| List.all(versions, |b| List.all(versions, |c| check_merge(a, b, c))))
+expect match Register.merge(
+    { stamp: { tick: 4, writer: 2 }, content: Deleted },
+    { stamp: { tick: 4, writer: 1 }, content: Present("old") },
+) {
+    Ok(winner) => winner.content == Deleted
+    _ => Bool.False
+}
+expect match Register.merge(
+    { stamp: { tick: 1, writer: 5 }, content: Deleted },
+    { stamp: { tick: 1, writer: 5 }, content: Present("") },
+) {
+    Err(StampReused) => Bool.True
+    _ => Bool.False
+}
+
+## Oracle: contiguous consumption advances exactly once and never skips a gap.
+cursor_pair : U64, U64 -> Bool
+cursor_pair = |current, incoming| match Cursor.inspect(current, incoming) {
+    InvalidSequence => incoming == 0
+    Duplicate => incoming > 0 and incoming <= current
+    Apply(next) => next == incoming and next > 0 and next - 1 == current
+    Gap(needed) => needed > 0 and needed - 1 == current and needed < incoming
+}
+
+expect List.all(ticks, |a| List.all(ticks, |b| cursor_pair(a, b)))
+expect Cursor.resume(2, 3, 7) == Snapshot and Cursor.resume(3, 3, 7) == ReplayFrom(4)
+expect Cursor.resume(ceiling, ceiling, ceiling) == CaughtUp
+expect Cursor.resume(9, 2, 8) == PeerBehind and Cursor.resume(0, 2, 1) == InvalidBounds
+
+## Oracle: a cumulative ack removes exactly the prefix, preserving IDs on retries.
+queued : Outbox.Queue(Str)
+queued = { through: 10, pending: ["a", "b"], capacity: 3 }
+
+expect match Outbox.enqueue(queued, "c") {
+    Ok(full) => match (Outbox.replay(full, 2), Outbox.acknowledge(full, 11), Outbox.enqueue(full, "d")) {
+        (Ok(batch), Ok(partial), Err(Full)) => match Outbox.acknowledge(partial, 10) {
+            Ok(again) => match Outbox.replay(again, 9) {
+                Ok(retry) => batch.first == 11 and batch.items == ["a", "b"] and
+                    retry.first == 12 and retry.items == ["b", "c"] and queued.pending == ["a", "b"]
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect match (Outbox.acknowledge(queued, 13), Outbox.replay(queued, 0)) {
+    (Err(BeyondTail), Err(ZeroLimit)) => Bool.True
+    _ => Bool.False
+}
+expect match Outbox.restore(ceiling - 1, ["last"], 2) {
+    Ok(queue) => match (Outbox.enqueue(queue, "next"), Outbox.acknowledge(queue, ceiling)) {
+        (Err(Exhausted), Ok(done)) => match Outbox.replay(done, 1) {
+            Err(Empty) => done.through == ceiling
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect match Outbox.restore(ceiling, [1], 1) {
+    Err(Exhausted) => Bool.True
+    _ => Bool.False
+}
+
+## Oracle: no divergence is silently overwritten, even during conflict resolution.
+expect match Reconcile.field("a", "mine", "theirs") {
+    Err(conflict) => match (Reconcile.resolve(conflict, "both", "theirs"), Reconcile.resolve(conflict, "both", "new")) {
+        (Ok("both"), Err(next)) => next.local == "both" and next.base == "theirs" and next.remote == "new"
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+expect match (Reconcile.field("a", "a", ""), Reconcile.field("a", "b", "a"), Reconcile.field("a", "b", "b")) {
+    (Ok(""), Ok("b"), Ok("b")) => Bool.True
+    _ => Bool.False
+}
+
+## Oracle: replay an unsorted series of inserts, refusing identities we have
+## already seen. This small model deliberately uses no sets or library sort.
+Event : { id : Str, at : U64, rank : U64 }
+
+event_key : Event -> Str
+event_key = |e| e.id
+
+earlier : Event, Event -> Bool
+earlier = |a, b| if a.at == b.at { a.rank < b.rank } else { a.at < b.at }
+
+reference_add : List(Event), Event -> List(Event)
+reference_add = |log, event| {
+    if List.any(log, |e| e.id == event.id) { log }
+    else {
+        prefix = List.keep_if(log, |e| earlier(e, event))
+        List.concat(List.append(prefix, event), List.drop_first(log, List.len(prefix)))
+    }
+}
+
+histories : List(List(Event))
+histories = {
+    a = { id: "one", at: 4.U64, rank: 1.U64 }
+    b = { id: "two", at: 4.U64, rank: 2.U64 }
+    c = { id: "three", at: 1.U64, rank: 3.U64 }
+    changed = { ..a, at: 0 }
+    [[], [a], [b], [c], [b, a], [a, c], [c, b], [a, b, a], [b, c, a], [a, changed], [changed, c, b, a]]
+}
+
+expect List.all(histories, |left| List.all(histories, |right| {
+    local = OrderedLog.normalize(left, event_key, earlier)
+    remote = OrderedLog.normalize(right, event_key, earlier)
+    expected = List.fold(List.concat(left, right), [], reference_add)
+    merged = OrderedLog.merge(local, remote, event_key, earlier)
+    merged == expected
+    and OrderedLog.merge_all([left, right], event_key, earlier) == expected
+    and OrderedLog.merge(merged, remote, event_key, earlier) == expected
+}))
+
+## Oracle: each of the alternating streams supplies exactly one parity.
+## Verify every position, the tail, and duplicate suppression on replay.
+expect {
+    offsets = List.map_with_index(List.repeat(0.U64, 4096), |_zero, i| i)
+    evens = List.map(offsets, |i| i * 2)
+    odds = List.map(offsets, |i| i * 2 + 1)
+    all = OrderedLog.merge(evens, odds, U64.to_str, |a, b| a < b)
+    all == List.map_with_index(List.repeat(0.U64, 8192), |_zero, i| i)
+    and OrderedLog.merge(all, odds, U64.to_str, |a, b| a < b) == all
+}
+
+## Maximum by writer is independent of delivery order or missing numbers.
+expect {
+    batch = [{ name: "a", id: 9.U64 }, { name: "b", id: 4 }, { name: "a", id: 2 }, { name: "b", id: 7 }]
+    maxima = OrderedLog.high_water(batch, |item| item.name, |item| item.id)
+    Dict.get(maxima, "a") == Ok(9) and Dict.get(maxima, "b") == Ok(7)
+    and Dict.get(maxima, "absent") == Err(KeyNotFound)
+}
+
+expect Cursor.contiguous_through(0, [4, 0, 2, 1, 2]) == 2
+expect Cursor.contiguous_through(7, [10, 8, 9, 8, 12, 6]) == 10
+expect Cursor.contiguous_through(7, [6, 7, 9]) == 7
+expect Cursor.contiguous_through(30, []) == 30
+expect Cursor.contiguous_through(18446744073709551614, [18446744073709551615, 0]) == 18446744073709551615
+expect Cursor.contiguous_through(18446744073709551615, [0, 1]) == 18446744073709551615
+
+expect Cursor.replay_window(3, 3, 9, 2) == Replay({ first: 4, last: 5 })
+expect Cursor.replay_window(5, 3, 9, 20) == Replay({ first: 6, last: 9 })
+expect Cursor.replay_window(18446744073709551614, 3, 18446744073709551615, 18446744073709551615) ==
+    Replay({ first: 18446744073709551615, last: 18446744073709551615 })
+expect Cursor.replay_window(3, 3, 9, 0) == EmptyBudget
+expect Cursor.replay_window(3, 4, 9, 0) == Snapshot
+expect Cursor.replay_window(9, 3, 9, 0) == CaughtUp
+expect Cursor.replay_window(10, 3, 9, 0) == PeerBehind
+expect Cursor.replay_window(3, 10, 9, 0) == InvalidBounds

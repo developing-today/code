@@ -17,12 +17,14 @@ import (
 // Script-side generate (#1925): the daemon half of the contract in
 // docs/script-generate.md. A script calls the generated client's
 // generate() global; the client POSTs the options here; this handler
-// resolves the daemon's model layer WITHOUT either answerer installed
-// (contract section 3: sampling and plugin are disabled for script
-// calls -- explicit selection returns unavailable, profile/auto
-// selection never installs them as fallbacks) and makes one one-shot
-// generation. Local and daemon execution alike reach this handler; no
-// launcher makes direct provider calls.
+// resolves the daemon's model layer and makes one one-shot
+// generation. Sampling and plugin answerers are installed only for
+// their explicit model.provider selection, scoped to the calling
+// script's own session under the capability, cancellation and loop
+// contract of generate_sampling.go (#1925 slices 2 and 3); auto,
+// profile and direct selection never install an answerer as fallback.
+// Local and daemon execution alike reach this handler; no launcher
+// makes direct provider calls.
 //
 // A model-side outcome is a value, never an HTTP error (contract
 // section 6): the handler answers 200 with the discriminated result
@@ -121,16 +123,18 @@ func parseScriptGenerateOptions(body []byte) (scriptGenerateOptions, *generateRe
 	return opts, nil
 }
 
-// scriptModelProvider resolves the model layer for a script call. The
-// one deliberate difference from modelLayer: Sampler and PluginSampler
-// are left nil, so no answerer path exists for script calls (contract
-// section 3). A resolve failure means no configured backend could be
+// scriptModelProvider resolves the model layer for a script call.
+// Sampler and PluginSampler are installed only when model.provider is
+// explicitly sampling or plugin, through their caller-scoped answerers
+// in generate_sampling.go. They are never fallbacks for auto, none,
+// direct-provider or profile selection (contract section 3). A resolve
+// failure means no configured backend could be
 // attempted, which the contract classifies as unavailable; a nil
 // provider is model.provider=none -- also unavailable, with the reason
 // named so a misconfiguration is distinguishable from none configured.
-func (s *Server) scriptModelProvider(ctx context.Context) (model.Provider, *generateResult) {
+func (s *Server) scriptModelProvider(ctx context.Context, session string) (model.Provider, *generateResult) {
 	pol := s.policyFor(ctx)
-	prov, err := model.Resolve(model.Config{
+	cfg := model.Config{
 		Provider:             pol.ModelProvider,
 		BaseURL:              pol.ModelBaseURL,
 		APIKeyEnv:            pol.ModelAPIKeyEnv,
@@ -138,7 +142,14 @@ func (s *Server) scriptModelProvider(ctx context.Context) (model.Provider, *gene
 		ProfilesJSON:         pol.ModelProfiles,
 		DefaultModel:         pol.ModelDefault,
 		Timeout:              pol.ModelTimeout,
-	})
+	}
+	if strings.EqualFold(strings.TrimSpace(pol.ModelProvider), "sampling") {
+		cfg.Sampler = s.scriptSampler(session)
+	}
+	if strings.EqualFold(strings.TrimSpace(pol.ModelProvider), "plugin") {
+		cfg.PluginSampler = s.scriptPluginSampler(session)
+	}
+	prov, err := model.Resolve(cfg)
 	if err != nil {
 		r := generateFailure(generateUnavailable, "%v", err)
 		return nil, &r
@@ -174,13 +185,20 @@ func classifyGenerateError(ctx context.Context, err error) generateResult {
 }
 
 // scriptGenerate is the whole operation, transport-free so tests drive
-// it directly: validate, resolve, bound, call, classify.
+// it directly: validate, resolve, bound, call, classify. The session
+// is the calling script's own session (the x-mcpx-session header),
+// which scopes the sampling answerer to that caller; tests that do not
+// exercise sampling pass none.
 func (s *Server) scriptGenerate(ctx context.Context, body []byte) generateResult {
+	return s.scriptGenerateFor(ctx, body, "")
+}
+
+func (s *Server) scriptGenerateFor(ctx context.Context, body []byte, session string) generateResult {
 	opts, rejected := parseScriptGenerateOptions(body)
 	if rejected != nil {
 		return *rejected
 	}
-	prov, failure := s.scriptModelProvider(ctx)
+	prov, failure := s.scriptModelProvider(ctx, session)
 	if failure != nil {
 		return *failure
 	}
@@ -265,5 +283,5 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := withRun(r.Context(), r.Header.Get("X-Mcpx-Run"))
-	writeJSON(w, http.StatusOK, s.scriptGenerate(ctx, body))
+	writeJSON(w, http.StatusOK, s.scriptGenerateFor(ctx, body, r.Header.Get("X-Mcpx-Session")))
 }

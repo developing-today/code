@@ -497,9 +497,10 @@ mod tests {
         assert_eq!(items.len(), 3);
         assert_eq!(items[0].text, "Fix the widget please");
         let meta: Value = serde_json::from_str(items[0].meta.as_deref().unwrap()).unwrap();
-        assert_eq!(meta["client"], "antigravity");
-        assert_eq!(meta["session_id"], UUID);
-        assert_eq!(meta["session_title"], "Fix the widget");
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["extras"]["client"], "antigravity");
+        assert_eq!(meta["extras"]["session_id"], UUID);
+        assert_eq!(meta["extras"]["session_title"], "Fix the widget");
 
         let replay = ingest_antigravity_root(&mut conn, "unit-1", &dir, "later").unwrap();
         assert_eq!(replay.messages_already_staged, 3);
