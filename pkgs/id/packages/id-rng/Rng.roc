@@ -20,4 +20,14 @@ Rng := {}.{
         next = step(state)
         { state: next, face: 1 + next % 6 }
     }
+
+    ## Advance once and choose a zero-based index below a nonzero count.
+    ## This is the legacy modulo stream, not uniform or secret randomness.
+    draw_index : U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange])
+    draw_index = |state, count| if count == 0 {
+        Err(EmptyRange)
+    } else {
+        next = step(state)
+        Ok({ state: next, index: next % count })
+    }
 }
