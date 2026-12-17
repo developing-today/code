@@ -206,6 +206,19 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Rotate half a turn without an intermediate grid or dimension swap.
+    rotate_half_turn : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
+    rotate_half_turn = |grid, max_cells| {
+        count = List.len(grid.cells)
+        if count > max_cells {
+            Err(OverCellBudget)
+        } else {
+            cells = List.fold_with_index(grid.cells, List.with_capacity(count), |result, original, at|
+                List.append(result, List.get(grid.cells, count - 1 - at) ?? original))
+            Ok({ ..grid, cells })
+        }
+    }
+
     ## Exchange rows and columns without reversing either axis. The
     ## source stays intact and every output cell counts toward the budget.
     transpose : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
