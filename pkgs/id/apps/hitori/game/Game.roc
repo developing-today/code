@@ -327,7 +327,7 @@ canonical = |next, command| match command {
 
 cell_name : U64 -> Str
 cell_name = |cell| {
-    letter = bytes_to_str([(65 + cell / side).to_u8_wrap()], "?")
+    letter = bytes_to_str([(cell / side + 65).to_u8_wrap()], "?")
     "${letter}${(cell % side + 1).to_str()}"
 }
 
@@ -406,7 +406,7 @@ grid_lines = |model| {
     columns = List.map_with_index(List.repeat(0, side), |_zero, i| i)
     header = "   ${Str.join_with(List.map(columns, |col| " ${(col + 1).to_str()}"), "")}"
     rows = List.map(columns, |row| {
-        letter = bytes_to_str([(65 + row).to_u8_wrap()], "?")
+        letter = bytes_to_str([(row + 65).to_u8_wrap()], "?")
         "${letter}  ${Str.join_with(List.map(columns, |col| "${marker(model, row * side + col)}${digit_at(model, row * side + col).to_str()}"), "")}"
     })
     List.concat([header], rows)

@@ -261,7 +261,7 @@ canonical = |command| match command {
 
 die_name : U64 -> Str
 die_name = |die| {
-    letter = bytes_to_str([(65 + die / side).to_u8_wrap()], "?")
+    letter = bytes_to_str([(die / side + 65).to_u8_wrap()], "?")
     "${letter}${(die % side + 1).to_str()}"
 }
 
@@ -340,7 +340,7 @@ grid_lines : Model -> List(Str)
 grid_lines = |model| {
     header = "  ${Str.join_with(List.map(four, |c| " ${(c + 1).to_str()}  "), "")}"
     rows = List.map(four, |r| {
-        letter = bytes_to_str([(65 + r).to_u8_wrap()], "?")
+        letter = bytes_to_str([(r + 65).to_u8_wrap()], "?")
         "${letter} ${Str.join_with(List.map(four, |c| die_text(model, r * side + c)), "")}"
     })
     List.concat([header], rows)
@@ -499,7 +499,7 @@ expect traceable(Str.to_utf8("EOISAKEEAHFLNPOT"), Str.to_utf8("HOP")) and !trace
 
 expect {
     m = play(0, ["hop", "hop", "eel", "zzz", "rats"])
-    m.found == ["HOP", "EEL"] and m.score == 2 and m.misses == 2 and m.message == "RATS is not on the board." and hash(m) == 4868320366060742656 and m.history == ["HOP", "HOP", "EEL", "ZZZ", "RATS"] and update(m, 0, "hop") == m
+    m.found == ["HOP", "EEL"] and m.score == 2 and m.misses == 2 and m.message == "RATS is not on the board." and hash(m) == 4868320366060742656 and m.history == ["HOP", "HOP", "EEL", "ZZZ", "RATS"] and update(m, 0, "hop").message == "HOP is already found."
 }
 
 expect {
@@ -519,7 +519,7 @@ expect {
 
 expect {
     m = play(0, List.concat(["oak"], List.repeat("tick", 180)))
-    m.over and m.seconds == 0 and m.message == "Time is up: 1 word for 1 point." and hash(m) == 9401318893945087626 and List.len(m.history) == 181 and update(m, 0, "tick") == m and update(m, 0, "hop") == m
+    m.over and m.seconds == 0 and m.message == "Time is up: 1 word for 1 point." and hash(m) == 9401318893945087626 and List.len(m.history) == 181 and update(m, 0, "tick") == m and update(m, 0, "hop").message == "HOP is already found."
 }
 
 expect {

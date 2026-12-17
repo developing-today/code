@@ -502,7 +502,7 @@ canonical = |model, command| match command {
 
 cell_name : U64 -> Str
 cell_name = |cell| {
-    letter = bytes_to_str([(65 + cell / 9).to_u8_wrap()], "?")
+    letter = bytes_to_str([(cell / 9 + 65).to_u8_wrap()], "?")
     "${letter}${(cell % 9 + 1).to_str()}"
 }
 
@@ -645,7 +645,7 @@ grid_lines = |model| {
         cells = List.map(nine, |c| r * 9 + c)
         labels = Str.join_with(List.map(cells, |cell| "${wall(model, cell)}${pad(label_at(model, cell), 3)}"), "")
         values = Str.join_with(List.map(cells, |cell| "${wall(model, cell)}${value_text(model, cell)}"), "")
-        letter = bytes_to_str([(65 + r).to_u8_wrap()], "?")
+        letter = bytes_to_str([(r + 65).to_u8_wrap()], "?")
         List.concat(acc, [border(model, r), "  ${labels}#", "${letter} ${values}#"])
     })
     List.concat(List.concat([header], rows), [border(model, 9)])
