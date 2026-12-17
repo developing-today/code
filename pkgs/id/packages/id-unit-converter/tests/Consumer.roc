@@ -171,3 +171,24 @@ expect match Conversion.convert_energy(-1000001, Conversion.EnergyUnit.KilowattH
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+expect match Conversion.convert_pressure(1000, Conversion.PressureUnit.StandardAtmosphere, Conversion.PressureUnit.Kilopascal) {
+    Ok(ratio) => ratio.numerator == 4053 and ratio.denominator == 40
+    _ => Bool.False
+}
+expect match Conversion.convert_pressure(-750, Conversion.PressureUnit.Bar, Conversion.PressureUnit.Hectopascal) {
+    Ok(ratio) => ratio.numerator == -750 and ratio.denominator == 1
+    _ => Bool.False
+}
+expect match Conversion.convert_pressure(1, Conversion.PressureUnit.Pascal, Conversion.PressureUnit.StandardAtmosphere) {
+    Ok(ratio) => ratio.numerator == 1 and ratio.denominator == 101325000
+    _ => Bool.False
+}
+expect match Conversion.convert_pressure(1000000, Conversion.PressureUnit.StandardAtmosphere, Conversion.PressureUnit.Pascal) {
+    Ok(ratio) => ratio.numerator == 101325000 and ratio.denominator == 1
+    _ => Bool.False
+}
+expect match Conversion.convert_pressure(-1000001, Conversion.PressureUnit.Bar, Conversion.PressureUnit.Pascal) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}

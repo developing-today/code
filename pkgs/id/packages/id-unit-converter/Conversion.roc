@@ -8,6 +8,7 @@ Conversion := {}.{
     VolumeUnit := [Milliliter, Liter, UsLiquidGallon, UsCustomaryCup, UsFluidOunce].{}
     DurationUnit := [Microsecond, Millisecond, Second, Minute, Hour, Day, Week].{}
     EnergyUnit := [Joule, Kilojoule, Megajoule, WattHour, KilowattHour].{}
+    PressureUnit := [Pascal, Hectopascal, Kilopascal, Bar, StandardAtmosphere].{}
     TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
     TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
     Rational := { numerator : I64, denominator : I64 }.{}
@@ -95,6 +96,17 @@ Conversion := {}.{
         }
     }
 
+    ## Exact conversion of signed pressure readings or differences. This
+    ## applies no reference offset and does not infer gauge versus absolute.
+    convert_pressure : I64, PressureUnit, PressureUnit -> Try(Rational, Failure)
+    convert_pressure = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * pressure_factor(source), 1000 * pressure_factor(destination)))
+        }
+    }
+
     ## Convert signed thousandths of a source degree; output is the exact
     ## number of whole destination degrees as a reduced signed fraction.
     ## Both source signs are bounded to 1,000,000,000 thousandths; actual
@@ -161,6 +173,15 @@ energy_factor = |unit| match unit {
     Conversion.EnergyUnit.Megajoule => 1000000
     Conversion.EnergyUnit.WattHour => 3600
     Conversion.EnergyUnit.KilowattHour => 3600000
+}
+
+pressure_factor : Conversion.PressureUnit -> I64
+pressure_factor = |unit| match unit {
+    Conversion.PressureUnit.Pascal => 1
+    Conversion.PressureUnit.Hectopascal => 100
+    Conversion.PressureUnit.Kilopascal => 1000
+    Conversion.PressureUnit.Bar => 100000
+    Conversion.PressureUnit.StandardAtmosphere => 101325
 }
 
 UnitInfo : { is_length : Bool, factor : I64 }
