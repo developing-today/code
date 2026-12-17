@@ -59,3 +59,20 @@ expect match submit_text("subtract 3 5") {
         Err(_) => Bool.False
     }
 }
+
+expect Arithmetic.divide_exact(42, 56) == Ok({ numerator: 3, denominator: 4 })
+
+expect Arithmetic.divide_exact(7, 0 - 21) == Ok({ numerator: 0 - 1, denominator: 3 }) and
+    Arithmetic.divide_exact(0 - 7, 0 - 21) == Ok({ numerator: 1, denominator: 3 })
+
+expect Arithmetic.divide_exact(0, 0 - 1000000000) == Ok({ numerator: 0, denominator: 1 })
+
+expect Arithmetic.divide_exact(1000000000, 999999999) == Ok({ numerator: 1000000000, denominator: 999999999 }) and
+    Arithmetic.divide_exact(0 - 1000000000, 1) == Ok({ numerator: 0 - 1000000000, denominator: 1 })
+
+expect match (Arithmetic.divide_exact(2, 0), Arithmetic.divide_exact(1000000001, 0)) {
+    (Err(Arithmetic.ArithmeticError.DivisionByZero), Err(Arithmetic.ArithmeticError.OutOfRange)) => Bool.True
+    _ => Bool.False
+}
+
+expect Arithmetic.eval(divide, 7, 3) == Ok(2) and Arithmetic.divide_exact(7, 3) == Ok({ numerator: 7, denominator: 3 })
