@@ -222,9 +222,11 @@ digit_list : List(U64)
 digit_list = [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 ## How many solutions the grid has, counting no further than `cap`.
-## Backtracking on the empty cell with the fewest candidates.
+## Backtracking on the empty cell with the fewest candidates. A grid whose
+## digits already clash has none; checking that first keeps the search from
+## exhausting every completion before the final check could reject it.
 count_solutions : List(U64), U64 -> U64
-count_solutions = |grid, cap| count_with(grid, used_masks(grid), cap)
+count_solutions = |grid, cap| if List.is_empty(conflicts(grid)) { count_with(grid, used_masks(grid), cap) } else { 0 }
 
 Masks : { rows : List(U64), cols : List(U64), boxes : List(U64) }
 
