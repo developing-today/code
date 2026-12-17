@@ -370,7 +370,7 @@ canonical = |model, command| match command {
 
 cell_name : U64 -> Str
 cell_name = |cell| {
-    letter = bytes_to_str([(65 + cell / 5).to_u8_wrap()], "?")
+    letter = bytes_to_str([(cell / 5 + 65).to_u8_wrap()], "?")
     "${letter}${(cell % 5 + 1).to_str()}"
 }
 
@@ -488,7 +488,7 @@ border_line = "     +---------------+"
 grid_lines : Model -> List(Str)
 grid_lines = |model| {
     rows = List.map(lanes, |y| {
-        letter = bytes_to_str([(65 + y).to_u8_wrap()], "?")
+        letter = bytes_to_str([(y + 65).to_u8_wrap()], "?")
         cells = Str.join_with(List.map(lanes, |x| cell_text(model, y * 5 + x)), "")
         "${letter}  ${clue_at(model.clues.left, y).to_str()} |${cells}| ${clue_at(model.clues.right, y).to_str()}"
     })
