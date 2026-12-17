@@ -171,7 +171,7 @@ make_puzzle = |number| {
     lighting = List.fold(order.order, { bulbs: List.repeat(Bool.False, cell_count), lit: List.repeat(Bool.False, cell_count) }, |acc, c| {
         dark = !(List.get(black, c) ?? Bool.True) and !(List.get(acc.lit, c) ?? Bool.True)
         if dark {
-            shone = List.fold(List.get(rays, c) ?? [], List.set(acc.lit, c, Bool.True), |lit, k| List.set(lit, k, Bool.True))
+            shone = List.fold(List.get(rays, c) ?? [], set_at(acc.lit, c, Bool.True), |lit, k| set_at(lit, k, Bool.True))
             { bulbs: set_at(acc.bulbs, c, Bool.True), lit: shone }
         } else {
             acc

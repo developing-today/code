@@ -238,7 +238,7 @@ place_givens = |givens, r, placed| {
     } else {
         r1 = xorshift(r)
         c = r1 % 81
-        if List.get(givens, c) ?? Bool.True { place_givens(givens, r1, placed) } else { place_givens(List.set(givens, c, Bool.True), r1, placed + 1) }
+        if List.get(givens, c) ?? Bool.True { place_givens(givens, r1, placed) } else { place_givens(set_at(givens, c, Bool.True), r1, placed + 1) }
     }
 }
 
@@ -270,7 +270,7 @@ empty_grid = |made| {
 }
 
 or_at : List(U64), U64, U64 -> List(U64)
-or_at = |masks, i, b| List.set(masks, i, U64.bitwise_or(List.get(masks, i) ?? 0, b))
+or_at = |masks, i, b| set_at(masks, i, U64.bitwise_or(List.get(masks, i) ?? 0, b))
 
 put : Puzzle, Grid, U64, U8 -> Grid
 put = |made, grid, c, d| {
@@ -282,8 +282,8 @@ put = |made, grid, c, d| {
         cols: or_at(grid.cols, c % 9, b),
         boxes: or_at(grid.boxes, box_of(c), b),
         used: or_at(grid.used, o, b),
-        sums: List.set(grid.sums, o, (List.get(grid.sums, o) ?? 0) + d.to_u64()),
-        empties: List.set(grid.empties, o, (List.get(grid.empties, o) ?? 1) - 1),
+        sums: set_at(grid.sums, o, (List.get(grid.sums, o) ?? 0) + d.to_u64()),
+        empties: set_at(grid.empties, o, (List.get(grid.empties, o) ?? 1) - 1),
     }
 }
 

@@ -235,7 +235,7 @@ deal = |model| {
     first = (dealer + 1) % 4
     dealt = List.fold(seq(44), [[], [], [], []], |acc, k| {
         s = (first + k) % 4
-        List.set(acc, s, insert(List.get(acc, s) ?? [], List.get(deck, k) ?? 0))
+        set_at(acc, s, insert(List.get(acc, s) ?? [], List.get(deck, k) ?? 0))
     })
     laid = List.fold(seq(4), { hands: dealt, red3: [0, 0], next: 44 }, |acc, k| replace_reds(acc, deck, (first + k) % 4))
     upturned = turn_up(deck, [List.get(deck, laid.next) ?? 0], laid.next + 1)
@@ -264,7 +264,7 @@ replace_reds = |acc, deck, s| {
             kept = List.keep_if(held, |c| c != red)
             refilled = insert(kept, List.get(deck, acc.next) ?? 0)
             t = team(s)
-            replace_reds({ hands: List.set(acc.hands, s, refilled), red3: List.set(acc.red3, t, (List.get(acc.red3, t) ?? 0) + 1), next: acc.next + 1 }, deck, s)
+            replace_reds({ hands: set_at(acc.hands, s, refilled), red3: set_at(acc.red3, t, (List.get(acc.red3, t) ?? 0) + 1), next: acc.next + 1 }, deck, s)
         }
         Err(_) => acc
     }
