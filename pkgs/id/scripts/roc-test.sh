@@ -97,6 +97,10 @@ for app in bill-split bookmarks compound-growth drive-time floor-pack focus-bloc
 done
 echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
+echo "=== Wallpaper Roll Estimator (#26119) ==="
+roc test apps/wallpaper-rolls/core/main.roc
+echo "=== Serial Baud & UART Timing (#26086) ==="
+roc test apps/serial-baud-timing/core/main.roc
 echo "=== HTTP Status & Header Reference (#26079) ==="
 roc test apps/http-status-ref/core/main.roc
 echo "=== word-search seeded state and adapter contract (#26190) ==="
@@ -107,6 +111,8 @@ echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
 roc test apps/slitherlink/game/main.roc
 echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
 roc test apps/sokoban/game/main.roc
+echo "=== peg-solitaire jumps, undo, finish tiers and restore (#26141) ==="
+roc test apps/peg-solitaire/game/main.roc
 echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
@@ -115,12 +121,16 @@ echo "=== mexican-train deal, trains, markers, doubles, scoring and restore (#26
 roc test apps/mexican-train/core/main.roc
 echo "=== kakuro shapes, sums, pencil marks, checks, hints and restore (#26129) ==="
 roc test apps/kakuro/core/main.roc
+echo "=== pentomino-tiling orientations, boards, placing, hints and restore (#26212) ==="
+roc test apps/pentomino-tiling/core/main.roc
 echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
 echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
 roc test apps/rummy-500/core/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
 roc test apps/freecell/core/main.roc
+echo "=== spider-solitaire deals, runs, hidden cards and restore (#26273) ==="
+roc test apps/spider-solitaire/core/main.roc
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
