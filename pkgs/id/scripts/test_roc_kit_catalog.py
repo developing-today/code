@@ -3,9 +3,10 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
-from roc_kit_catalog import fixture_package_aliases
+from roc_kit_catalog import fixture_package_aliases, manifest_exports, package_alias
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts/roc-kit.py"
@@ -68,6 +69,52 @@ note = "../not-a-dependency/package.roc"
         self.assertEqual(fixture_package_aliases(fixture),
                          ["../package.roc", "../../../packages/other/package.roc"])
         self.assertEqual(fixture_package_aliases('note = "../unrelated/package.roc"'), [])
+
+    def test_manifest_exports_ignore_comments_and_preserve_order(self):
+        fixture = """# package [Wrong]
+package [
+    Alpha, # ] is not the end
+    # Fiction, Gamma,
+    Beta, # package [NotAHeader]
+] {}
+"""
+        self.assertEqual(manifest_exports(fixture, "fixture/package.roc"), ["Alpha", "Beta"])
+
+    def test_manifest_exports_reject_duplicates_or_missing_exports(self):
+        path = "fixture/package.roc"
+        with self.assertRaisesRegex(ValueError, "duplicate package export 'Alpha'.*fixture/package.roc"):
+            manifest_exports("package [Alpha, Alpha] {}", path)
+        with self.assertRaisesRegex(ValueError, "missing package exports"):
+            manifest_exports("package [# Alpha\n] {}", path)
+        with self.assertRaisesRegex(ValueError, "invalid module name"):
+            manifest_exports("package [alpha] {}", path)
+
+    def test_manifest_exports_reject_empty_slots_but_preserve_trailing_comma(self):
+        path = "fixture/package.roc"
+        for source in ("package [,Alpha] {}", "package [Alpha,,Beta] {}",
+                       "package [Alpha, # comment\n,] {}", "package [,] {}"):
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(ValueError, "empty package export slot.*fixture/package.roc"):
+                    manifest_exports(source, path)
+        self.assertEqual(manifest_exports("package [Alpha, # comment\n] {}", path), ["Alpha"])
+
+    def test_suggested_alias_uses_only_the_binding_for_the_actual_manifest(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp) / "id-example"
+            (folder / "tests").mkdir(parents=True)
+            fixture = folder / "tests/package.roc"
+            fixture.write_text('''# wrong: "../package.roc"
+package [Consumer] {
+    other: "../package.roc",
+    actual: "../main.roc",
+}
+# stale: "../main.roc"
+''', encoding="utf-8")
+            self.assertEqual(package_alias(folder / "package.roc"), "other")
+            self.assertEqual(package_alias(folder / "main.roc"), "actual")
+            fixture.write_text('# stale: "../package.roc"\npackage [Consumer] {}\n',
+                               encoding="utf-8")
+            self.assertEqual(package_alias(folder / "package.roc"), "example")
 
     def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
         result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],

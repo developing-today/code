@@ -101,7 +101,7 @@ pub fn degrade(node: &SemanticDocNode, charset: Charset) -> SemanticDocNode {
             "toast" => text_element("alert", badge_line(attrs, text.as_deref(), children)),
             "sparkline" => degrade_sparkline(attrs, charset),
             "audio-cue" => degrade_audio_cue(attrs),
-            "speech-utterance" => degrade_speech(attrs, text.as_deref()),
+            "speech-utterance" => degrade_speech(attrs, text.as_deref(), children),
             "tree" => element(
                 "list",
                 title_attrs(attrs.get("label").or_else(|| attrs.get("title"))),
@@ -298,11 +298,12 @@ fn badge_line(
     text: Option<&str>,
     children: &[SemanticDocNode],
 ) -> String {
-    let body = inline_text(text, children);
-    match tone(attrs) {
-        Some(t) if body.is_empty() => format!("[{t}]"),
-        Some(t) => format!("[{t}] {body}"),
-        None => format!("[{body}]"),
+    let body = one_line_text(&inline_text(text, children));
+    match (tone(attrs), body.as_deref()) {
+        (Some(tone), Some(text)) => format!("[{tone}] {text}"),
+        (Some(tone), None) => format!("[{tone}]"),
+        (None, Some(text)) => format!("[{text}]"),
+        (None, None) => "[Status]".to_owned(),
     }
 }
 
@@ -423,8 +424,14 @@ fn degrade_audio_cue(attrs: &BTreeMap<String, String>) -> SemanticDocNode {
     text_element("text", format!("[{caption}]"))
 }
 
-fn degrade_speech(attrs: &BTreeMap<String, String>, text: Option<&str>) -> SemanticDocNode {
-    let Some(words) = text.and_then(one_line_text) else {
+fn degrade_speech(
+    attrs: &BTreeMap<String, String>,
+    text: Option<&str>,
+    children: &[SemanticDocNode],
+) -> SemanticDocNode {
+    let words = text.and_then(one_line_text)
+        .or_else(|| one_line_text(&inline_text(None, children)));
+    let Some(words) = words else {
         return text_element("text", "[Speech]".to_owned());
     };
     let line = match attrs.get("speaker").and_then(|name| one_line_text(name)) {
@@ -603,6 +610,23 @@ mod tests {
     }
 
     #[test]
+    fn native_status_text_is_readable_when_blank_or_multiline() {
+        let empty = el("badge", &[], Some("\u{202e}\n"), vec![]);
+        let tone_only = el("toast", &[("tone", "warning")], Some("\u{0007}"), vec![]);
+        let authored = el(
+            "toast",
+            &[("tone", "success")],
+            Some("  \u{202e}تم\n"),
+            vec![SemanticDocNode::Text("الحفظ  ".into())],
+        );
+        for charset in [Charset::Unicode, Charset::Ascii] {
+            assert_eq!(text_of(&degrade(&empty, charset)), "[Status]");
+            assert_eq!(text_of(&degrade(&tone_only, charset)), "[warning]");
+            assert_eq!(text_of(&degrade(&authored, charset)), "[success] تم الحفظ");
+        }
+    }
+
+    #[test]
     fn sparkline_keeps_every_point_and_summary() {
         let s = el(
             "sparkline",
@@ -766,6 +790,26 @@ mod tests {
         assert_eq!(text_of(&degrade(&unlabeled, Charset::Unicode)), "All aboard.");
         let missing = el("speech-utterance", &[("speaker", "Guide")], Some("\n "), vec![]);
         assert_eq!(text_of(&degrade(&missing, Charset::Unicode)), "[Speech]");
+    }
+
+    #[test]
+    fn speech_fallback_keeps_nested_authored_words_without_duplicating_direct_text() {
+        let children = vec![
+            SemanticDocNode::Text("Next\n".into()),
+            el("strong", &[], Some("stop"), vec![]),
+            SemanticDocNode::Text(": Central.".into()),
+        ];
+        let nested = el("speech-utterance", &[("speaker", "Guide")], None, children.clone());
+        let explicit = el("speech-utterance", &[], Some("Use the level entrance."), children);
+        let empty = el(
+            "speech-utterance", &[("speaker", "Guide")], None,
+            vec![SemanticDocNode::Text("\u{2067}\n\u{2069}".into())],
+        );
+        for charset in [Charset::Unicode, Charset::Ascii] {
+            assert_eq!(text_of(&degrade(&nested, charset)), "Guide: Next stop: Central.");
+            assert_eq!(text_of(&degrade(&explicit, charset)), "Use the level entrance.");
+            assert_eq!(text_of(&degrade(&empty, charset)), "[Speech]");
+        }
     }
 
     #[test]

@@ -42,6 +42,7 @@ pub mod discovery_search;
 pub mod durable_write;
 pub mod existence_receipt;
 pub mod frames;
+pub mod fresh_host_import;
 pub mod freshness;
 pub mod graph;
 pub mod gtfs_schedule;

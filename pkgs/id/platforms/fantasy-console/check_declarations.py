@@ -2,7 +2,8 @@
 # check_declarations.py — validate the fantasy-console platform
 # declarations against the platform-declaration format (IDEA-0524)
 # and audit the chip8 app's scanned footprint against chip8.toml
-# (IDEA-0491, issue #18846).
+# (IDEA-0491, issue #18846), then check the minimal fantasy-console
+# profile and which platforms satisfy it (IDEA-0453, issue #23024).
 #
 # Command-line contract (#3352): this script takes NO arguments.
 # Anything on the command line is a usage error (exit 2) decided
@@ -75,6 +76,99 @@ def check_format(decl, label):
     )
 
 
+PROFILE_CAPS = ["display.framebuffer", "input.gamepad", "audio.tone", "storage.disk"]
+
+
+def check_profile(profile):
+    check(profile.get("format_version") == 1, "profile: format_version must be 1")
+    check(profile.get("kind") == "profile", "profile: kind must be 'profile'")
+    check(
+        isinstance(profile.get("version"), int) and profile["version"] >= 1,
+        "profile: version must be a positive integer (forward-only)",
+    )
+    caps = profile.get("capabilities", {})
+    check(
+        caps.get("required") == PROFILE_CAPS,
+        f"profile: required capabilities must be exactly {PROFILE_CAPS}",
+    )
+    check(
+        caps.get("optional") == [],
+        "profile: a minimal profile has no optional capabilities",
+    )
+    step = profile.get("step", {})
+    check(step.get("hz") == 60, "profile: the step clock must be 60 Hz")
+    check(
+        step.get("wall_clock_visible") is False,
+        "profile: the cartridge must never see a wall clock",
+    )
+    snap = profile.get("snapshot", {})
+    check(
+        snap.get("required") is True,
+        "profile: whole-machine snapshots must be required",
+    )
+    prefixes = profile.get("forbidden", {}).get("capability_prefixes", [])
+    for family in ("fs.", "net.", "http.", "time.", "random."):
+        check(
+            family in prefixes,
+            f"profile: '{family}' must be a forbidden capability family",
+        )
+    for cap in PROFILE_CAPS:
+        check(
+            not any(cap.startswith(p) for p in prefixes),
+            f"profile: required capability {cap} falls in a forbidden family",
+        )
+    check(
+        profile.get("presentation", {}).get("terminal_fallback", [None])[-1]
+        == "braille",
+        "profile: the last terminal fallback must be braille (works in any Unicode terminal)",
+    )
+
+
+def profile_gaps(profile, decl):
+    """Return the reasons decl does not satisfy profile; empty when it does."""
+    gaps = []
+    caps = decl.get("capabilities", {})
+    offered = set(caps.get("required", [])) | set(caps.get("optional", []))
+    missing = sorted(set(profile["capabilities"]["required"]) - offered)
+    if missing:
+        gaps.append(f"missing {missing}")
+    prefixes = profile["forbidden"]["capability_prefixes"]
+    ambient = sorted(
+        c for c in caps.get("required", []) if any(c.startswith(p) for p in prefixes)
+    )
+    if ambient:
+        gaps.append(f"requires forbidden {ambient}")
+    comps = decl.get("components", {})
+    b = profile["bounds"]
+    disp = comps.get("display", {})
+    if disp.get("kind") != "framebuffer" or not (
+        disp.get("width", 0) <= b["framebuffer_max_width"]
+        and disp.get("height", 0) <= b["framebuffer_max_height"]
+        and disp.get("palette_colors", 0) <= b["framebuffer_max_colors"]
+    ):
+        gaps.append("display outside the framebuffer bounds")
+    if disp.get("frame_rate_hz") != profile["step"]["hz"]:
+        gaps.append("display frame rate is not the profile step rate")
+    pad = comps.get("input", {})
+    if pad.get("kind") != "gamepad" or not (
+        b["gamepads_min"] <= pad.get("players", 0) <= b["gamepads_max"]
+    ):
+        gaps.append("gamepads outside the bounds")
+    audio = comps.get("audio", {})
+    if audio.get("kind") != "tone" or audio.get("channels") != b["tone_channels"]:
+        gaps.append("no tone synth with the profile's channel count")
+    store = comps.get("storage", {})
+    if (
+        store.get("kind") != "disk"
+        or store.get("bytes", b["save_slot_max_bytes"] + 1) > b["save_slot_max_bytes"]
+    ):
+        gaps.append("save slot missing or larger than the bound")
+    state_bytes = comps.get("memory", {}).get("bytes", 0) + store.get("bytes", 0)
+    if state_bytes > profile["snapshot"]["max_bytes"]:
+        gaps.append(f"machine state of {state_bytes} bytes exceeds one snapshot")
+    return gaps
+
+
 def main(argv):
     if argv:
         print("usage: check_declarations.py  (takes no arguments)", file=sys.stderr)
@@ -122,12 +216,23 @@ def main(argv):
         return int(m.group(1)) if m else None
 
     mem = chip8["components"]["memory"]
-    check(mem["bytes"] == roc_const("mem_size") == 4096, "chip8: RAM must match Game.roc mem_size (4096)")
-    check(mem["rom_base"] == roc_const("rom_base") == 512, "chip8: rom_base must match Game.roc (0x200)")
-    check(mem["font_base"] == roc_const("font_base") == 80, "chip8: font_base must match Game.roc (0x050)")
+    check(
+        mem["bytes"] == roc_const("mem_size") == 4096,
+        "chip8: RAM must match Game.roc mem_size (4096)",
+    )
+    check(
+        mem["rom_base"] == roc_const("rom_base") == 512,
+        "chip8: rom_base must match Game.roc (0x200)",
+    )
+    check(
+        mem["font_base"] == roc_const("font_base") == 80,
+        "chip8: font_base must match Game.roc (0x050)",
+    )
     disp = chip8["components"]["display"]
     check(
-        (disp["width"], disp["height"]) == (roc_const("fb_w"), roc_const("fb_h")) == (64, 32),
+        (disp["width"], disp["height"])
+        == (roc_const("fb_w"), roc_const("fb_h"))
+        == (64, 32),
         "chip8: framebuffer must match Game.roc fb_w/fb_h (64x32)",
     )
     check(
@@ -150,20 +255,47 @@ def main(argv):
         imports == ["lib.RocJson", "lib.Screen"],
         f"chip8 app: Game.roc imports changed ({imports}); re-audit the declaration",
     )
-    used = {"display.framebuffer", "input.keypad", "timer.delay", "timer.sound", "audio.beep"}
+    used = {
+        "display.framebuffer",
+        "input.keypad",
+        "timer.delay",
+        "timer.sound",
+        "audio.beep",
+    }
     declared = set(chip8["capabilities"]["required"])
-    check(used <= declared, f"chip8: used capabilities not declared: {sorted(used - declared)}")
-    check(declared <= used, f"chip8: declared capabilities the app never uses: {sorted(declared - used)}")
+    check(
+        used <= declared,
+        f"chip8: used capabilities not declared: {sorted(used - declared)}",
+    )
+    check(
+        declared <= used,
+        f"chip8: declared capabilities the app never uses: {sorted(declared - used)}",
+    )
     check(
         chip8["capabilities"]["optional"] == [],
         "chip8: no optional capabilities — the contract is fixed",
+    )
+
+    # The minimal fantasy-console profile (#23024).
+    profile = load("minimal-profile.toml")
+    check_profile(profile)
+    check(
+        not profile_gaps(profile, wasm4),
+        f"profile: wasm4 must satisfy fantasy-console-minimal ({profile_gaps(profile, wasm4)})",
+    )
+    check(
+        bool(profile_gaps(profile, chip8)),
+        "profile: chip8 must not satisfy fantasy-console-minimal (keypad and beeper only)",
     )
 
     if failures:
         for failure in failures:
             print(f"FAIL {failure}")
         return 1
-    print("CHECK_OK wasm4 + chip8 declarations valid; chip8 footprint == declared set")
+    print(
+        "CHECK_OK wasm4 + chip8 declarations valid; chip8 footprint == declared set; "
+        "wasm4 satisfies fantasy-console-minimal, chip8 does not"
+    )
     return 0
 
 
