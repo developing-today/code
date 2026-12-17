@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from roc_package_conformance import (
-    base_rows, check, generate, main, markdown, record_status, render_checked, verdict,
+    base_rows, check, combine, generate, main, markdown, record_status, render_checked, verdict,
 )
 
 ROOT = Path(".")
@@ -266,6 +266,36 @@ class Conformance(unittest.TestCase):
             self.verify(data, rows=updated)
         with self.assertRaisesRegex(ValueError, "inventory differs"):
             self.verify(data, rows=ROWS[:-1])
+
+    def combine_records(self, records):
+        with patch("roc_package_conformance.identity", return_value=SOURCE), \
+             patch("roc_package_conformance.base_rows", side_effect=lambda _: iter(ROWS)), \
+             patch("roc_package_conformance.generate") as capture:
+            result = combine(ROOT, records)
+            capture.assert_not_called()
+            return result
+
+    def test_combine_disjoint_captures_without_changing_inputs(self):
+        alpha, _ = self.record()
+        gamma, _ = self.record({"id-gamma"}, simulated=lambda: completed(1, "failed"))
+        original = deepcopy([alpha, gamma])
+        combined = self.combine_records([alpha, gamma])
+        self.assertEqual(combined, self.combine_records([gamma, alpha, alpha]))
+        self.assertEqual([row["status"] for row in combined["packages"]],
+                         ["suite-passed", "no-dedicated-fixture", "failed"])
+        self.assertEqual([alpha, gamma], original)
+        self.verify(combined, required=["id-alpha"])
+
+    def test_combine_rejects_conflicting_results_and_stale_inputs(self):
+        first, _ = self.record()
+        for result in (completed(1), completed(stdout="All (3) tests passed in 1 ms.")):
+            with redirect_stderr(StringIO()):
+                second, _ = self.record(simulated=lambda: result)
+            for order in ([first, second], [second, first]):
+                with self.assertRaisesRegex(ValueError, "id-alpha: conflicting"):
+                    self.combine_records(order)
+        with self.assertRaisesRegex(ValueError, "stale record"):
+            self.combine_records([first, {**first, "roc": "stale"}])
 
     def test_a_pass_cannot_lack_positive_counts_or_a_fixture(self):
         data, _ = self.record()
