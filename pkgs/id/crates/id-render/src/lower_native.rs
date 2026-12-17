@@ -117,8 +117,8 @@ pub struct A11yNode {
     /// Accessibility role (#5849 §6).
     pub role: String,
     /// Accessible name: the element's `label` or `title`
-    /// attribute when it carries one, else its direct text
-    /// content, else empty.
+    /// attribute when it carries one, else text content, else empty.
+    /// Buttons and links also use text inside phrasing wrappers.
     pub name: String,
     /// Child elements, in source order (text is name source,
     /// not a tree node).
@@ -443,6 +443,23 @@ fn platform_default(
     }
 }
 
+// Only name-from-content controls borrow wording from transparent phrasing
+// wrappers. Never use raw regions or other controls as naming fragments.
+fn collect_name_text<'a>(nodes: &'a [NativeNode], include_phrasing: bool, out: &mut Vec<&'a str>) {
+    for node in nodes {
+        match node {
+            NativeNode::Text(text) => out.push(text),
+            NativeNode::Element(el)
+                if include_phrasing
+                    && matches!(el.kind.as_str(), "text" | "strong" | "emphasis" | "code") =>
+            {
+                collect_name_text(&el.children, true, out);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Builds the accessibility tree from the lowered tree and the
 /// validated IR (for accessible names).
 fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) -> A11yNode {
@@ -455,12 +472,14 @@ fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) ->
             if let Some(title) = source.attr("title") {
                 return title.to_string();
             }
-            let mut texts: Vec<&str> = Vec::new();
-            for child in &el.children {
-                if let NativeNode::Text(text) = child {
-                    texts.push(text);
-                }
+            if el.kind == "image" {
+                // The authored alternative names the image. Empty alt
+                // remains empty; an image URL is not a spoken fallback.
+                return source.attr("alt").unwrap_or_default().to_owned();
             }
+            let mut texts: Vec<&str> = Vec::new();
+            let name_from_content = matches!(el.kind.as_str(), "button" | "link");
+            collect_name_text(&el.children, name_from_content, &mut texts);
             texts.join(" ")
         });
     let mut children = Vec::new();

@@ -238,12 +238,8 @@ impl AlgorithmId {
             "ml-dsa-44" | "ml-dsa" | "mldsa" | "mldsa44" | "ml-dsa44" | "ml44" => {
                 Ok((AlgorithmId::MlDsa44, None))
             }
-            "ml-dsa-65" | "mldsa65" | "ml-dsa65" | "ml65" => {
-                Ok((AlgorithmId::MlDsa65, None))
-            }
-            "ml-dsa-87" | "mldsa87" | "ml-dsa87" | "ml87" => {
-                Ok((AlgorithmId::MlDsa87, None))
-            }
+            "ml-dsa-65" | "mldsa65" | "ml-dsa65" | "ml65" => Ok((AlgorithmId::MlDsa65, None)),
+            "ml-dsa-87" | "mldsa87" | "ml-dsa87" | "ml87" => Ok((AlgorithmId::MlDsa87, None)),
             "dilithium2" => warn(
                 AlgorithmId::MlDsa44,
                 "alias 'dilithium2' is deprecated: it maps to standardized \
@@ -397,12 +393,21 @@ mod tests {
         // Sugar-slice aliases (single parse table, spec §6.3).
         assert_eq!(AlgorithmId::parse("p384").unwrap().0, AlgorithmId::P384);
         assert_eq!(AlgorithmId::parse("P-384").unwrap().0, AlgorithmId::P384);
-        assert_eq!(AlgorithmId::parse("secp384r1").unwrap().0, AlgorithmId::P384);
+        assert_eq!(
+            AlgorithmId::parse("secp384r1").unwrap().0,
+            AlgorithmId::P384
+        );
         assert_eq!(AlgorithmId::parse("ml65").unwrap().0, AlgorithmId::MlDsa65);
         assert_eq!(AlgorithmId::parse("ml87").unwrap().0, AlgorithmId::MlDsa87);
         assert_eq!(AlgorithmId::parse("ml44").unwrap().0, AlgorithmId::MlDsa44);
-        assert_eq!(AlgorithmId::parse("ML-DSA-65").unwrap().0, AlgorithmId::MlDsa65);
-        assert_eq!(AlgorithmId::parse("rsa-8192").unwrap().0, AlgorithmId::Rsa8192);
+        assert_eq!(
+            AlgorithmId::parse("ML-DSA-65").unwrap().0,
+            AlgorithmId::MlDsa65
+        );
+        assert_eq!(
+            AlgorithmId::parse("rsa-8192").unwrap().0,
+            AlgorithmId::Rsa8192
+        );
         let (a, w) = AlgorithmId::parse("dilithium3").unwrap();
         assert_eq!(a, AlgorithmId::MlDsa65);
         assert!(w.is_some(), "dilithium3 alias must carry the warning");

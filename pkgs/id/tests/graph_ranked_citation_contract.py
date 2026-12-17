@@ -133,6 +133,43 @@ class RankedCitationContract(unittest.TestCase):
                  failure="selection changed since preview")
         self.assertFalse(self.pack.exists())
 
+    def test_offline_recipient_keeps_existing_citation_on_pin_mismatch(self):
+        self.ranking("migration", "east", "west")
+        earlier = self.cli(*self.select, "--pack", self.pack)
+        self.cli("unpack", self.pack, "--expect-pin", earlier["pin"], receiver=True)
+
+        later_pack = self.root / "later.idpack"
+        self.ranking("migration", "west", "east")
+        later = self.cli(*self.select, "--pack", later_pack)
+        self.assertNotEqual(later["pin"], earlier["pin"])
+        self.vectors.unlink()
+        shutil.rmtree(self.sender)
+
+        self.cli("unpack", later_pack, "--expect-pin", earlier["pin"], receiver=True,
+                 failure="pack does not match the expected reference pin")
+        recipient = Collection(self.receiver)
+        try:
+            self.assertEqual(set(recipient.objects()),
+                             {self.origin, self.first, self.east, self.east_topic})
+            self.assertEqual(set(recipient.missing()),
+                             {cid(b"Orchard note"), cid(b"Eastern observation")})
+        finally:
+            recipient.close()
+
+        for _ in range(2):
+            self.cli("unpack", later_pack, "--expect-pin", later["pin"], receiver=True)
+        recipient = Collection(self.receiver)
+        try:
+            self.assertEqual(set(recipient.objects()),
+                             {self.origin, self.first, self.east, self.east_topic,
+                              self.second, self.west, self.west_topic})
+            self.assertEqual(set(recipient.missing()),
+                             {cid(b"Orchard note"), cid(b"Eastern observation"),
+                              cid(b"Western observation")})
+            self.assertFalse(self.sender.exists())
+        finally:
+            recipient.close()
+
     def test_empty_ranked_result_never_exports_a_fallback(self):
         self.cli("share", "--match", self.query, "--search", "no-such-citation",
                  "--seed", "e", "--via-property", "topic", "--pack", self.pack,

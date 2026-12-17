@@ -149,7 +149,13 @@ export const boardHints = {
 };
 
 function status(id,r,m) {
-  if(ended(id,r)) return r.app_result?.summary || "Game over";
+  if(ended(id,r)) {
+    const summary=r.app_result?.summary || "Game over";
+    if(!paired(id) && (r.winner==="X" || r.winner==="O") && summary.startsWith(r.winner+" wins ")) {
+      return describe(id,r.winner)+summary.slice(1);
+    }
+    return summary;
+  }
   if(paired(id)) {
     const applies = m.promo ? "Promote your pawn" : m.chain ? "Continue the jump" :
       m.selected ? "Choose a landing" : r.check ? "In check" : "Select a piece";

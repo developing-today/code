@@ -14,10 +14,7 @@
 use std::path::{Path, PathBuf};
 
 fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "fleet-cert-sugar-{tag}-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("fleet-cert-sugar-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -76,9 +73,7 @@ fn sugar_flow_builds_and_renews_a_set() {
         ]),
         0
     );
-    assert!(set_dir
-        .join("issuers/extra/g1a/manifest.json")
-        .is_file());
+    assert!(set_dir.join("issuers/extra/g1a/manifest.json").is_file());
 
     // new-leaf resolved by issuer NAME.
     assert_eq!(
@@ -102,7 +97,10 @@ fn sugar_flow_builds_and_renews_a_set() {
     // renew-any detects the leaf and renews it in place-adjacent
     // storage (sibling -r2 directory).
     let leaf_s = leaf.display().to_string();
-    assert_eq!(run(&["renew-any", "--bundle", &leaf_s, "--base", &base_s]), 0);
+    assert_eq!(
+        run(&["renew-any", "--bundle", &leaf_s, "--base", &base_s]),
+        0
+    );
     let renewed = set_dir.join("leaves/base/www-r2");
     assert!(renewed.join("manifest.json").is_file());
     assert_eq!(manifest(&renewed)["revision"], 2);

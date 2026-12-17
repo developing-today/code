@@ -1,0 +1,21 @@
+[app]
+id = "btu-sizing"
+name = "Room BTU & Heater Sizing"
+version = "0.1.0"
+description = "Estimate a room's heating load in BTU per hour from its size, insulation, design temperature difference and window area, and round up to a standard equipment size."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/btu-sizing"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/btu-sizing-web.wasm"
+purity = "pure"
+permissions = []

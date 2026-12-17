@@ -30,8 +30,8 @@ Opening a starting link leaves your usual automatic checkpoint alone. Use
 
 A host can reproduce the opening by instantiating the game with the decimal
 `records.seed` and sending `records.initial` as player 1’s first event.
-For example, `{"cap":"pacifism.start","walls":"safe"}` starts a fresh run.
-Use `"classic"` for lethal posts. Malformed rules are ignored. The settings
+For example, `{"action":"pacifism.start","walls":"safe"}` starts a fresh run.
+Existing replays using `"cap"` instead of `"action"` still load. This is a local game action, not a host capability. Use `"classic"` for lethal posts. Malformed rules are ignored. The settings
 slot is `id.pacifism.settings.v1`. Only the start event affects gameplay rules.
 
 ## Choose a pilot

@@ -138,3 +138,63 @@ expect {
         is_selection(Selection.after_remove(4, Selected({ anchor: 0, cursor: 0 }), 0), 0, 0) and
         is_selection(Selection.after_remove(4, Selected({ anchor: 10, cursor: 9 }), 4), 3, 3)
 }
+
+expect {
+    # Virtual page 2 (rows 8..11) vanishes when focused row 8 is removed.
+    selection = Selection.after_remove(9, Selected({ anchor: 8, cursor: 8 }), 8)
+    match selection {
+        Selected(span) => match Page.reveal(8, 4, span.cursor) {
+            Ok(view) => span.cursor == 7 and span.anchor == 7 and view.page == 1 and view.start == 4 and view.end == 8
+            Err(_) => Bool.False
+        }
+        Empty => Bool.False
+    }
+}
+
+expect {
+    # A backwards drag keeps its anchor on the later page when an earlier row goes away.
+    selection = Selection.after_remove(9, Selected({ anchor: 8, cursor: 4 }), 1)
+    match selection {
+        Selected(span) => match Page.reveal(8, 4, span.cursor) {
+            Ok(view) => span.anchor == 7 and span.cursor == 3 and view.start == 0 and view.end == 4
+            Err(_) => Bool.False
+        }
+        Empty => Bool.False
+    }
+}
+
+expect Validate.natural_with_limit("0007", 5, 9, 4) == Ok(7)
+expect Validate.natural_with_limit("0007", 5, 9, 3) == Err(TooLong)
+expect Validate.natural_with_limit("é1", 0, 9, 2) == Err(TooLong)
+expect Validate.natural_with_limit("é1", 0, 9, 3) == Err(BadDigits)
+expect Validate.natural_with_limit("42", 0, 41, 2) == Err(OutOfRange)
+expect Validate.natural_with_limit("0", 9, 1, 1) == Err(InvalidBounds)
+
+expect Focus.reconcile([Bool.True, Bool.False, Bool.True], At(1)) == At(2)
+expect Focus.reconcile([Bool.True, Bool.False, Bool.False], At(2)) == At(0)
+expect Focus.reconcile([Bool.True, Bool.True, Bool.False], At(1)) == At(1)
+expect Focus.reconcile([Bool.True, Bool.False], At(18446744073709551615)) == At(0)
+expect Focus.reconcile([Bool.True], None) == None
+expect Focus.reconcile([Bool.False, Bool.False], At(1)) == None
+
+expect {
+    backward = Selected({ anchor: 7, cursor: 2 })
+    is_selection(Selection.after_remove_range(10, backward, 2, 3), 4, 2)
+        and is_selection(Selection.after_remove_range(10, backward, 5, 3), 4, 2)
+        and is_selection(Selection.after_remove_range(10, backward, 3, 3), 4, 2)
+}
+expect {
+    narrow = Selected({ anchor: 5, cursor: 4 })
+    is_selection(Selection.after_remove_range(10, narrow, 3, 4), 3, 3)
+        and is_selection(Selection.after_remove_range(10, narrow, 3, 7), 2, 2)
+}
+expect match Selection.after_remove_range(10, Selected({ anchor: 9, cursor: 0 }), 0, 10) {
+    Empty => Bool.True
+    _ => Bool.False
+}
+expect {
+    edge = 18446744073709551615.U64
+    backward = Selected({ anchor: edge - 1, cursor: 0 })
+    is_selection(Selection.after_remove_range(edge, backward, edge - 3, 2), edge - 3, 0)
+        and is_selection(Selection.after_remove_range(edge, backward, edge - 3, 5), edge - 1, 0)
+}

@@ -61,10 +61,8 @@ impl LiveConfig {
             r2_endpoint: get("FLEET_PKI_R2_ENDPOINT"),
             r2_access_key_id: get("FLEET_PKI_R2_ACCESS_KEY_ID"),
             r2_secret_access_key: get("FLEET_PKI_R2_SECRET_ACCESS_KEY"),
-            r2_bucket: get("FLEET_PKI_R2_BUCKET")
-                .unwrap_or_else(|| DEFAULT_R2_BUCKET.to_string()),
-            repo_url: get("FLEET_PKI_REPO_URL")
-                .unwrap_or_else(|| DEFAULT_REPO_URL.to_string()),
+            r2_bucket: get("FLEET_PKI_R2_BUCKET").unwrap_or_else(|| DEFAULT_R2_BUCKET.to_string()),
+            repo_url: get("FLEET_PKI_REPO_URL").unwrap_or_else(|| DEFAULT_REPO_URL.to_string()),
             repo_branch: get("FLEET_PKI_REPO_BRANCH").unwrap_or_else(|| "main".to_string()),
         }
     }
@@ -425,7 +423,8 @@ pub fn publish_git(bundle_dir: &Path, cfg: &LiveConfig) -> Result<LivePublishRep
                 "--branch",
                 &cfg.repo_branch,
                 &cfg.repo_url,
-                tmp.to_str().ok_or_else(|| CertError::engine("temp path not UTF-8"))?,
+                tmp.to_str()
+                    .ok_or_else(|| CertError::engine("temp path not UTF-8"))?,
             ],
         )?;
         let staged = crate::publish::apply_staging(bundle_dir, &tmp)?;
@@ -469,6 +468,21 @@ pub fn publish_git(bundle_dir: &Path, cfg: &LiveConfig) -> Result<LivePublishRep
     })();
     cleanup(&tmp);
     result
+}
+
+/// Publish both mirrors in source-first order: the Pages repository is
+/// the authoritative publish source and R2 mirrors it. If R2 fails after
+/// Pages succeeds, surface that partial state and its safe retry path.
+pub fn publish_both(bundle_dir: &Path, cfg: &LiveConfig) -> Result<Vec<LivePublishReport>> {
+    let pages = publish_git(bundle_dir, cfg)?;
+    let r2 = publish_r2(bundle_dir, cfg).map_err(|error| {
+        CertError::engine(format!(
+            "Pages source is current ({}), but the R2 mirror may be partial; \
+             retry `publish apply --to both`: {error}",
+            pages.detail
+        ))
+    })?;
+    Ok(vec![pages, r2])
 }
 
 /// Verify the bundle against the live hosts. Per artifact and host:
@@ -516,9 +530,10 @@ pub fn verify_live(bundle_dir: &Path, hosts: &[String]) -> Result<LiveVerifyRepo
                         .unwrap_or("")
                         .trim()
                         .to_ascii_lowercase();
-                    let body = resp.body_mut().read_to_vec().map_err(|e| {
-                        CertError::engine(format!("reading {url}: {e}"))
-                    })?;
+                    let body = resp
+                        .body_mut()
+                        .read_to_vec()
+                        .map_err(|e| CertError::engine(format!("reading {url}: {e}")))?;
                     let digest = crate::bundle::sha256_hex(&body);
                     if ctype != art.media_type {
                         checks.push(Check {
@@ -544,7 +559,10 @@ pub fn verify_live(bundle_dir: &Path, hosts: &[String]) -> Result<LiveVerifyRepo
                         checks.push(Check {
                             name,
                             ok: true,
-                            detail: format!("{url} matches ({} bytes, {})", art.bytes, art.media_type),
+                            detail: format!(
+                                "{url} matches ({} bytes, {})",
+                                art.bytes, art.media_type
+                            ),
                         });
                     }
                 }
@@ -598,7 +616,10 @@ mod tests {
             "Action=ListUsers&Version=2010-05-08",
             b"",
             "20150830T123600Z",
-            &[("content-type", "application/x-www-form-urlencoded; charset=utf-8".to_string())],
+            &[(
+                "content-type",
+                "application/x-www-form-urlencoded; charset=utf-8".to_string(),
+            )],
             false,
         );
         let auth = headers

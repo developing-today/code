@@ -26,24 +26,31 @@ fn deduplication_tiers_enforce_encryption_and_residency_rules() {
     let scoped_eu = BlobResidencyScope::Scoped {
         jurisdictions: ["eu-west".to_owned()].into_iter().collect::<BTreeSet<_>>(),
     };
-    let plain_unscoped = make_blob(BlobEncryptionProfile::Plaintext, BlobResidencyScope::Unscoped);
+    let plain_unscoped = make_blob(
+        BlobEncryptionProfile::Plaintext,
+        BlobResidencyScope::Unscoped,
+    );
     let plain_scoped = make_blob(BlobEncryptionProfile::Plaintext, scoped_eu.clone());
     let aead_eu = make_blob(
         BlobEncryptionProfile::KeyedTenantAead { key_epoch: 1 },
         scoped_eu,
     );
 
-    assert!(BlobDeduplicationTier::LocalSingleUserPlaintext
-        .validate_for_blob(&plain_unscoped)
-        .is_ok());
+    assert!(
+        BlobDeduplicationTier::LocalSingleUserPlaintext
+            .validate_for_blob(&plain_unscoped)
+            .is_ok()
+    );
     assert!(matches!(
         BlobDeduplicationTier::LocalSingleUserPlaintext.validate_for_blob(&aead_eu),
         Err(BlobObjectError::DeduplicationPolicyViolation(_))
     ));
 
-    assert!(BlobDeduplicationTier::PublicImmutablePlaintext
-        .validate_for_blob(&plain_unscoped)
-        .is_ok());
+    assert!(
+        BlobDeduplicationTier::PublicImmutablePlaintext
+            .validate_for_blob(&plain_unscoped)
+            .is_ok()
+    );
     assert!(matches!(
         BlobDeduplicationTier::PublicImmutablePlaintext.validate_for_blob(&plain_scoped),
         Err(BlobObjectError::DeduplicationPolicyViolation(_))
@@ -77,7 +84,10 @@ fn deduplication_tiers_enforce_encryption_and_residency_rules() {
     ));
     assert!(matches!(
         mt_bad.validate_for_blob(&aead_eu),
-        Err(BlobObjectError::InvalidField { field: "dedup_tier.jurisdiction", .. })
+        Err(BlobObjectError::InvalidField {
+            field: "dedup_tier.jurisdiction",
+            ..
+        })
     ));
 }
 
