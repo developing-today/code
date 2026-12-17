@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `d35b6b7be030eed90665f64077ceec6101b21811d7ae816628e2d4aab052ee27` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `3bc582e99a3fa8eb774a97cafd37d9b877779a134c51447edf1205e2d8135faf` (sorted paths and manifest contents).
 
-Tracked app manifests: **243**.
+Tracked app manifests: **244**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -120,6 +120,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `lantern-karts` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lantern-lanes` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `launchpad` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html |
+| `laundry-symbols` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `layout` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `lending` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `liars-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
