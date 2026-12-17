@@ -115,3 +115,25 @@ expect Rng.legacy_deal_order(0, []) == Ok({ state: 0, cards: [] }) and
     Rng.legacy_deal_order(0, ["only"]) == Ok({ state: 8748534153485358512.U64, cards: ["only"] })
 
 expect Rng.legacy_deal_order(1, List.repeat(0.U8, 257)) == Err(TooManyCards)
+
+expect match Rng.legacy_deal_prefix(8182139620977330329.U64, deck, 5) {
+    Ok(prefix) => prefix.state == 3149335156464984228.U64 and prefix.cards == [51, 35, 25, 34, 43] and
+        prefix.remaining == List.keep_if(deck, |card| !List.any([51, 35, 25, 34, 43], |picked| picked == card))
+    _ => Bool.False
+}
+
+expect {
+    seed = 8182139616717523861.U64
+    match (Rng.legacy_deal_prefix(seed, deck, 7), Rng.legacy_deal_order(seed, deck)) {
+        (Ok(prefix), Ok(entire)) => match Rng.legacy_deal_order(prefix.state, prefix.remaining) {
+            Ok(suffix) => List.concat(prefix.cards, suffix.cards) == entire.cards and suffix.state == entire.state
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect Rng.legacy_deal_prefix(0, ["still here"], 0) == Ok({ state: 0, cards: [], remaining: ["still here"] })
+
+expect Rng.legacy_deal_prefix(0, [1.U8], 2) == Err(TooManyDraws) and
+    Rng.legacy_deal_prefix(0, List.repeat(0.U8, 257), 0) == Err(TooManyCards)
