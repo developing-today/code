@@ -42,6 +42,7 @@ export const routes = [
   ["morris-mill","xsxwdxssdxwxsaaxwddxwx","A",{"turns":7,"a_stones":3,"b_stones":3}],
   ["pebble-sow","xaxdxdxaxxdx","A",{"turns":7,"a_score":9,"b_score":3}],
   ["lantern-boxes","xxxdxxxxxxxxx","B",{"turns":12,"a_score":0,"b_score":4}],
+  ["twelve-bridges","xdxxxxxx","A",{"turns":7,"draws":7,"bridges":5}],
   ["crown-crossing","xwwdddxaaasxdddxwaaaf","A",{"turns":5,"a_pawns":4,"b_pawns":3}],
   ["orchard-eights","xxxxx","won",{"turn":5,"hand":0,"rival":1,"score":123}],
   ["pyramid-sun","xdxdxdxaaaaxaxazaxaxax","cleared",{"turn":6,"cleared":10,"score":130}],
