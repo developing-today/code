@@ -4,11 +4,15 @@ from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "apps" / "meeting-planner"))
 from selection import Handoffs, LOCAL_DATE_DESTINATIONS
-from test_selection import fixture
+
+FIXTURE = ROOT / "contract" / "examples" / "calendar-date-selection.v1.json"
 
 
 class HandoffRollbackTest(unittest.TestCase):
@@ -16,7 +20,7 @@ class HandoffRollbackTest(unittest.TestCase):
         with TemporaryDirectory() as scratch:
             path = Path(scratch) / "journal.sqlite3"
             source = Path(scratch) / "date.json"
-            offer = dict(fixture(), expires_at="2099-03-08T12:00:00Z")
+            offer = dict(json.loads(FIXTURE.read_bytes()), expires_at="2099-03-08T12:00:00Z")
             encoded = json.dumps(offer, ensure_ascii=False).encode()
             source.write_bytes(encoded)
             journal = Handoffs(path)
