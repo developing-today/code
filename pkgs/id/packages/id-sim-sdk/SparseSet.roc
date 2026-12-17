@@ -56,6 +56,43 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
         }
     }
 
+    ## Read one stable ascending page from an inclusive sparse key. The
+    ## cursor points to the first unreturned occupied key, not a dense slot.
+    ## Continue on the same immutable snapshot; this is not a version token.
+    ordered_page : SparseSet(a), U64, U64 -> Try(
+        { rows : List({ key : U64, value : a }), next : Try(U64, [End]) },
+        [ZeroPageBudget, InvalidStore])
+    ordered_page = |store, from_key, max_rows| {
+        size = len(store)
+        if max_rows == 0 {
+            Err(ZeroPageBudget)
+        } else if size == 0 {
+            Ok({ rows: [], next: Err(End) })
+        } else {
+            capacity = if max_rows < size { max_rows } else { size }
+            match collect_page(store, from_key, capacity, List.with_capacity(capacity)) {
+                Ok(page) => Ok(page)
+                Err(InvalidStore) => Err(InvalidStore)
+            }
+        }
+    }
+
+    collect_page : SparseSet(a), U64, U64, List({ key : U64, value : a }) -> Try(
+        { rows : List({ key : U64, value : a }), next : Try(U64, [End]) }, [InvalidStore])
+    collect_page = |store, key, max_rows, rows| match List.get(store.sparse, key) {
+        Err(_) => Ok({ rows, next: Err(End) })
+        Ok(0) => collect_page(store, key + 1, max_rows, rows)
+        Ok(encoded) =>
+            if List.len(rows) == max_rows {
+                Ok({ rows, next: Ok(key) })
+            } else {
+                match List.get(store.items, encoded - 1) {
+                    Err(_) => Err(InvalidStore)
+                    Ok(value) => collect_page(store, key + 1, max_rows, List.append(rows, { key, value }))
+                }
+            }
+    }
+
     get : SparseSet(a), U64 -> Try(a, [Outside, Missing])
     get = |store, key| match List.get(store.sparse, key) {
         Err(_) => Err(Outside)
