@@ -69,7 +69,8 @@ expect Rng.draw_index(0, 1) == Ok({ state: 8748534153485358512.U64, index: 0 })
 expect Rng.draw_index(1, 18446744073709551615.U64) ==
     Ok({ state: 1082269761.U64, index: 1082269761.U64 })
 
-# Existing Bridge/Hearts seed 42, hand 3; callers retain their own salts.
+# Raw modulo API at the legacy game seed states; the actual removal deals
+# discard ten low bits and are verified separately below.
 expect {
     bridge = deck_indices(8182139620977330329.U64)
     bridge.valid and List.len(bridge.indices) == 52 and
@@ -96,3 +97,21 @@ expect Rng.roll_sixes(42, 64) == Ok(replay(42, 64))
 
 expect Rng.roll_sixes(42, 65) == Err(TooManyRolls) and
     Rng.roll_sixes(42, 18446744073709551615.U64) == Err(TooManyRolls)
+
+deck : List(U64)
+deck = List.map_with_index(List.repeat(0.U8, 52), |_, i| i)
+
+expect Rng.legacy_deal_order(8182139620977330329.U64, deck) == Ok({
+    state: 12939433855368904297.U64,
+    cards: [51,35,25,34,43,15,40,36,5,33,16,49,42,37,50,14,10,26,9,44,30,1,27,11,12,21,17,6,19,8,3,31,22,32,38,41,48,0,46,20,39,23,28,45,29,4,24,47,2,13,18,7],
+})
+
+expect Rng.legacy_deal_order(8182139616717523861.U64, deck) == Ok({
+    state: 9041584717818282418.U64,
+    cards: [31,34,32,50,43,3,4,42,20,37,17,9,19,23,27,35,6,13,41,49,36,45,25,28,0,5,24,11,14,7,8,21,39,2,44,10,47,15,12,18,30,40,48,29,16,51,22,46,33,38,26,1],
+})
+
+expect Rng.legacy_deal_order(0, []) == Ok({ state: 0, cards: [] }) and
+    Rng.legacy_deal_order(0, ["only"]) == Ok({ state: 8748534153485358512.U64, cards: ["only"] })
+
+expect Rng.legacy_deal_order(1, List.repeat(0.U8, 257)) == Err(TooManyCards)
