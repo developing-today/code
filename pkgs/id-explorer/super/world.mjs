@@ -1,3 +1,4 @@
+import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './scores.mjs'
 import {floor,pitches,spawn as home} from "./floor.mjs"
 import {trajectory} from './atmosphere.mjs'
 // One official hotel. Route only /api/super/world to superRequest after session lookup.
@@ -120,7 +121,7 @@ function validFixture(k,v) {
   return false
 }
 
-// The cooperative score is self-reported. Only the active side can change it.
+// Validate only turn shape here. finishTurn replaces both submitted totals.
 export function rallyTurn(previous,next,id,now) {
   const old=(!previous||previous.round===6)?{side:'a',a:0,b:0,round:0,turn:'',until:0}:previous
   if(old.turn&&old.until>now) {
@@ -221,6 +222,8 @@ export class SuperWorld {
     this.sql.exec('CREATE INDEX IF NOT EXISTS expiry ON anchors(updated)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
     this.state=Object.fromEntries([...this.sql.exec('SELECT * FROM fixtures')].map(row=>[row.key,{rev:row.rev,value:JSON.parse(row.value)}]))
+    this.scores=openScores(this.sql)
+    this.state.rallyScores={rev:0,value:this.scores.read()}
     this.controls=controls((k,f)=>this.state[k]?.value??f)
     this.blocked=this.controls.blocked
   }
@@ -288,7 +291,7 @@ export class SuperWorld {
         other.close(4001,'Another window joined')
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
       const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
-      a.player={...profile(m),id,x,y}
+      a.player={...profile(m),id,x,y,view:''}
       a.n=n
       a.time=updated
       a.credit=500
@@ -299,6 +302,19 @@ export class SuperWorld {
     const p=a.player
     if(!p||ws.readyState!==1) return ws.close(1008,'join')
     if(m.type==='ping') return send(ws,{type:'pong'})
+    if(m.type==='rally-input') {
+      const room=this.state.rally?.value
+      const turn=!a.trip&&applyBatch(a.rally,room,p.id,m,now)
+      if(!turn) {
+        a.rally=null
+        ws.serializeAttachment(a)
+        return send(ws,{type:'rally-error'})
+      }
+      this.record(p.id,'rally-input',{until:m.until,tick:m.tick,controls:m.controls,paused:m.paused,share:m.share})
+      a.rally=turn
+      ws.serializeAttachment(a)
+      return
+    }
     if(m.type==='chat') {
       const text=safe(m.text,240)
       if(!text) return
@@ -320,11 +336,28 @@ export class SuperWorld {
       if(a.trip) return send(ws,{type:'edit',key:k,...before,error:'In transit'})
       const checked=this.controls.interaction(k,p,m.value,before.value,now)
       if(checked.error) return send(ws,{type:'edit',key:k,...before,error:checked.error})
+      let best=null
+      if(k==='rally') {
+        if(checked.value.turn) a.rally=startTurn(checked.value,now)
+        else {
+          const result=finishTurn(a.rally,before.value,p,a.user,now)
+          checked.value=result.value
+          best=result.best
+          a.rally=null
+        }
+      }
       const next={rev:before.rev+1,value:checked.value}
       this.ctx.storage.transactionSync(()=>{
+        if(best)this.scores.credit(best)
         this.record(p.id,'edit',{key:k,...next})
         this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',k,next.rev,JSON.stringify(next.value))
       })
+      if(k==='rally') ws.serializeAttachment(a)
+      if(best) {
+        const board={rev:next.rev,value:this.scores.read()}
+        this.state.rallyScores=board
+        this.publish({type:'edit',key:'rallyScores',...board})
+      }
       this.state[k]=next
       this.publish({type:'edit',key:k,...next})
       return
@@ -354,6 +387,10 @@ export class SuperWorld {
     a.credit=result.credit
     a.n=result.n
     Object.assign(p,profile(m),{x:result.x,y:result.y})
+    if(p.game==='rally') {
+      p.view=ownsTurn(a.rally,this.state.rally?.value,p.id,now)
+        ?snapshot(a.rally.state,a.rally.paused):''
+    }
     this.save(ws,a,'pose',{player:p,points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
   }
   webSocketClose(ws,code) {

@@ -132,6 +132,7 @@ export function connect(api) {
   function receive(m) {
     seen=performance.now()
     if(m.type==='pong') return
+    if(m.type==='rally-error')return api.say('Rally input rejected · no score for this turn')
     dirty=true
     if(m.type==='welcome') {
       if(attached&&attached!==m.player.id) {
@@ -227,5 +228,8 @@ export function connect(api) {
   window.addEventListener('offline',offline)
   window.addEventListener('pagehide',persist)
   open()
-  return {online,people,read,write,writable,watch,chat,pose,transit,stop}
+  // Private input stream bound to this connection. Never queue or resend on reconnect.
+  const rallyInput=batch=>online()&&send({...batch,type:'rally-input'})
+  const rallyScores=()=>online()?state.rallyScores?.value??[]:[]
+  return {rallyInput,rallyScores,online,people,read,write,writable,watch,chat,pose,transit,stop}
 }

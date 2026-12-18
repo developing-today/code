@@ -75,6 +75,7 @@ function menu(){
   for(const e of ['wave','dance','♥','★','☕','♫'])button(root,e,()=>express(e))
   add(root,'p','Walk with the pad or WASD. X interacts. Shift runs. Space jumps. Enter chats. Tap a nearby object to use it.')
   button(root,atmo.muted()?'Sound on':'Mute',()=>{atmo.mute();log('settings',{key:'audio',value:!atmo.muted()});menu()})
+  button(root,'Sound & light',()=>atmo.settings())
   button(root,'Route journal',()=>session.show())
   button(root,'Change name',()=>{
     const form=panel('Public display name'), input=add(form,'input','')

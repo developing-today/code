@@ -313,3 +313,29 @@ iframe {
   padding: 9px 0;
   border-top: 1px solid #554261;
 }
+
+@media (orientation: landscape) and (max-height: 520px) {
+  #hint {
+    top: auto;
+    bottom: calc(22px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 340px);
+    font-size: 13px;
+  }
+  #keys {
+    display: none;
+  }
+}
+@media (max-width: 570px) and (orientation: landscape) {
+  #hint {
+    bottom: calc(138px + env(safe-area-inset-bottom));
+    max-width: 92vw;
+  }
+}
+@media (max-width: 480px) {
+  #hud:has(#recover:not([hidden])) .sign b {
+    display: none;
+  }
+  #hud:has(#recover:not([hidden])) {
+    flex-wrap: wrap;
+  }
+}

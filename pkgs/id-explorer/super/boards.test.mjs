@@ -51,6 +51,15 @@ test('Top ten oracle • scores descend and mode, offline, assisted and adjusted
   assert.equal(groups[2][0].offline,true)
   assert.equal(groups[3][0].mode,'hard')
 })
+test('Persistence oracle • a storage quota failure cannot produce a success notification',()=>{
+  const api=device()
+  api.save('records.enabled.v1',true)
+  api.save=()=>{}
+  const result=record(api,game,run(11))
+  assert.equal(result.ok,false)
+  assert.match(result.reason,/storage/)
+  assert.deepEqual(personal(api),[])
+})
 test('Rally oracle • replay score and simulation time match a completed practice game',()=>{
   const api=device()
   api.save('records.enabled.v1',true)
