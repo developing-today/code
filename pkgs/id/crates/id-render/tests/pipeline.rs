@@ -238,6 +238,25 @@ fn preformatted_language_is_optional_source_metadata() {
 }
 
 #[test]
+fn inline_code_accepts_an_optional_binding_name_not_an_expression() {
+    let src = r#"<document version="1"><page title="T"><code bind="example.output">fallback</code><code>static</code></page></document>"#;
+    let doc = parse_and_validate(src).expect("code accepts an optional binding name");
+    let Node::Element(page) = &doc.root.children[0] else {
+        panic!("expected page");
+    };
+    let [Node::Element(bound), Node::Element(plain)] = page.children.as_slice() else {
+        panic!("expected two inline code elements");
+    };
+    assert_eq!(bound.attr("bind"), Some("example.output"));
+    assert_eq!(bound.children, [Node::Text("fallback".to_owned())]);
+    assert_eq!(plain.attr("bind"), None);
+    assert_eq!(plain.children, [Node::Text("static".to_owned())]);
+    let expression = src.replace("example.output", "example.output + 1");
+    let errors = parse_and_validate(&expression).expect_err("an expression is not a binding name");
+    assert!(errors.iter().any(|error| error.message.contains("must be a name")));
+}
+
+#[test]
 fn sole_section_may_omit_title_decision_5849_s4_1() {
     let src = r#"<document version="1"><page title="T"><section><text>x</text></section></page></document>"#;
     assert!(parse_and_validate(src).is_ok());
