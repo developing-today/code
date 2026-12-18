@@ -921,6 +921,37 @@ mod tests {
     }
 
     #[test]
+    fn test_discovery_same_label_does_not_merge_distinct_endpoints() {
+        let discovery = PeerDiscovery::new();
+        let first = make_node_id(1);
+        let second = make_node_id(2);
+        discovery.update(make_announcement(1, Some("shared label"), 10));
+        discovery.update(make_announcement(2, Some("shared label"), 20));
+
+        let by_endpoint = |id| {
+            discovery
+                .peers()
+                .into_iter()
+                .find(|info| info.announcement.node_id == id)
+                .unwrap()
+                .announcement
+        };
+        assert_eq!(discovery.count(), 2);
+        assert_eq!(by_endpoint(first).name.as_deref(), Some("shared label"));
+        assert_eq!(by_endpoint(second).name.as_deref(), Some("shared label"));
+
+        discovery.update(make_announcement(1, Some("renamed"), 11));
+        assert_eq!(by_endpoint(first).name.as_deref(), Some("renamed"));
+        assert_eq!(by_endpoint(second).name.as_deref(), Some("shared label"));
+        assert_eq!(by_endpoint(second).blob_count, 20);
+
+        assert!(discovery.remove_if_stale(&first, Duration::ZERO));
+        assert_eq!(discovery.count(), 1);
+        assert_eq!(by_endpoint(second).node_id, second);
+        assert_eq!(by_endpoint(second).blob_count, 20);
+    }
+
+    #[test]
     fn test_discovery_remove_stale() {
         let discovery = PeerDiscovery::new();
         discovery.update(make_announcement(1, Some("peer-1"), 10));
