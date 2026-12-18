@@ -509,5 +509,5 @@ expect {
     won = play(new_game(0), route_zero)
     won.phase == "won" and
         update(restore(snapshot(won)), 1, "r") == new_game(0) and
-        restore("RR1102r") == new_game(0)
+        restore("RR1153r") == new_game(0)
 }
