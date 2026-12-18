@@ -1235,6 +1235,49 @@ img.ProseMirror-separator {
 
 .image-upload-placeholder::after {
   content: "Uploading...";
+  display: block;
+}
+
+.image-upload-placeholder-failed::after {
+  content: none;
+}
+
+.image-upload-progress {
+  display: block;
+  height: 0.375rem;
+  margin: 0.5rem 0 0.25rem;
+  border-radius: 999px;
+  background: var(--color-base-300);
+  overflow: hidden;
+}
+
+.image-upload-progress-bar {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: var(--color-primary);
+  transition: width 120ms linear;
+}
+
+.image-upload-progress-label {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.image-upload-placeholder button {
+  margin: 0.125rem;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--color-base-300);
+  border-radius: 0.25rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.image-upload-placeholder-failed {
+  border-color: var(--color-error, var(--color-warning));
+  animation: none;
 }
 
 .image-upload-notice {
