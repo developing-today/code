@@ -2,6 +2,11 @@
 const address=x=>typeof x==='string'&&/^u-[0-9a-f]{32}$/.test(x)
 const secret=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x)
 export const account=x=>x!=='u-'+'0'.repeat(64)&&typeof x==='string'&&/^u-[0-9a-f]{64}$/.test(x)
+// Catalog.#account marks guests explicitly and omits guest for signed-in actors.
+// A guest can also have a well-formed id. Never use it as an account scope.
+export function hotelScope(actor){
+  return account(actor?.id)&&(actor.guest===undefined||actor.guest===false)?actor.id:'guest'
+}
 export function roomURL(origin,owner,invite){
   if(!address(owner)||(invite!==undefined&&!secret(invite)))throw Error('Invalid room link')
   const url=new URL('/try/super/',origin)

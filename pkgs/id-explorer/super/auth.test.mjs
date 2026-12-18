@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {createHash} from 'node:crypto'
+import {hotelScope} from './places.mjs'
 import {connect} from './sync.mjs'
 import {SuperWorld} from './world.mjs'
 
@@ -9,7 +11,7 @@ const settle=()=>new Promise(done=>setImmediate(done))
 const room={owner:'u-'+'a'.repeat(32),invite:'c'.repeat(64)}
 const changed=()=>Object.assign(new Event('storage'),{key:'id.launchpad.auth-changed'})
 
-async function browser(t,route=null,scope=account){
+async function browser(t,route=null,scope=account,storage=new Map()){
   const sockets=[],timers=new Map(),tab=new EventTarget(),doc=new EventTarget()
   const events={id:scope==='guest'?null:scope,requests:0,revoked:0,denied:0,concealed:0,ms:0}
   const player={x:0,y:0}
@@ -23,8 +25,10 @@ async function browser(t,route=null,scope=account){
     Object.defineProperty(globalThis,k,{configurable:true,value})
     restore.push(()=>{if(old)Object.defineProperty(globalThis,k,old);else delete globalThis[k]})
   }
+  let opened
+  const opening=new Promise(resolve=>{opened=resolve})
   class Socket {
-    constructor(url){this.url=url;this.sent=[];this.readyState=0;sockets.push(this)}
+    constructor(url){this.url=url;this.sent=[];this.readyState=0;sockets.push(this);opened(this)}
     send(raw){this.sent.push(JSON.parse(raw))}
     receive(m){this.onmessage({data:JSON.stringify(m)})}
     async welcome(){
@@ -55,11 +59,35 @@ async function browser(t,route=null,scope=account){
     if(events.outage)throw Error('Temporary outage')
     return {ok:true,json:async()=>({id:events.id})}
   })
-  sync=connect({owner:()=>scope,local:(_,v)=>v,save(){},say(){},player,roomDenied:()=>events.denied++,
+  sync=connect({owner:()=>scope,local:(k,v)=>storage.get(k)??v,save:(k,v)=>storage.set(k,v),say(){},player,roomDenied:()=>events.denied++,
     accountChanged:()=>events.revoked++,concealPrivate:()=>events.concealed++},route)
-  await sockets[0].welcome()
+  await (await opening).welcome()
   return {sockets,sync,events,tab,doc,player,heartbeat:()=>timers.get(15000)()}
 }
+
+test('official hotel • returning profiles arrive twice with the identity expected by the room',async t=>{
+  for(const actor of [{id:account,admin:false},{id:account,guest:true,admin:false}]){
+    const storage=new Map()
+    let first
+    for(let load=0;load<2;load++)await t.test((actor.guest?"guest":"account")+" load "+load,async t=>{
+      const {sync,sockets,events}=await browser(t,null,hotelScope(actor),storage)
+      const hello=sockets[0].sent[0]
+      const input=actor.guest?'guest:'+hello.key:'super:'+actor.id
+      const expected=(actor.guest?'g-':'u-')+createHash('sha256').update(input).digest('hex').slice(0,32)
+      assert.equal(hello.expected,expected)
+      first??=expected
+      assert.equal(expected,first)
+      assert.equal(sync.online(),true)
+      assert.equal(events.revoked,0)
+    })
+  }
+})
+
+test('official hotel • absent or malformed catalog actors cannot select an account',()=>{
+  for(const actor of [null,{}, {id:'invalid'}, {id:account,guest:null}, {id:'u-'+'0'.repeat(64)}])
+    assert.equal(hotelScope(actor),'guest')
+  assert.equal(hotelScope({id:account,guest:false}),account)
+})
 
 test('room logout • a storage hint shuts the socket before checking the account even in a hidden tab',async t=>{
   const {tab,doc,sockets,sync,events}=await browser(t,room)
