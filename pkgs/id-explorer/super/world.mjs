@@ -1,3 +1,4 @@
+import {lineupKey,rotateArcade} from './curation.mjs'
 import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './scores.mjs'
 import {floor,pitches,spawn as home} from "./floor.mjs"
 import {trajectory} from './atmosphere.mjs'
@@ -25,7 +26,7 @@ export function allowedEdit(key,value,base,revision,people) {
 function profile(p) {
   const result={
     name:safe(p.name,32)||'Visitor',color:typeof p.color==='string'&&/^#[a-f0-9]{6}$/i.test(p.color)?p.color:'#85daca',
-    view:safe(p.view,200),game:safe(p.game,100),emote:safe(p.emote,32),
+    view:safe(p.view,200),game:safe(p.game,100),emote:safe(p.emote,32)==='trophy'?'':safe(p.emote,32),
     drunk:Number.isFinite(p.drunk)?Math.max(0,Math.min(1,p.drunk)):0,
     jump:Number.isFinite(p.jump)?Math.max(0,Math.min(128,p.jump)):0
   }
@@ -142,6 +143,12 @@ export function destination(p,t) {
   const from=station(t.source,!t.returning)
   return from&&distance(p,from)<300 ? station(t.target,!!t.returning) : null
 }
+// A single six-number receipt is also the replay descriptor. The source
+// anchor remains authoritative until a finish with a valid travel time.
+// Only the server derives the departure clock, endpoints and direction.
+function presence(a) {
+  return Array.isArray(a.trip)?{...a.player,trip:a.trip}:a.player
+}
 const fixtures=read=>floor({read,catalog:[{id:'',title:''}]}).objects
 export function obstacleMap(read,objects=fixtures(read)) {
   const obstacles=objects.filter(o=>['wall','shutter'].includes(o.kind))
@@ -247,7 +254,7 @@ export class SuperWorld {
     return this.ctx.getWebSockets().filter(s=>s!==ws&&s.readyState===1)
   }
   people(ws) {
-    return this.others(ws).map(s=>s.deserializeAttachment().player).filter(Boolean)
+    return this.others(ws).map(s=>presence(s.deserializeAttachment())).filter(Boolean)
   }
   publish(packet,except) {
     const data=JSON.stringify(packet)
@@ -271,7 +278,7 @@ export class SuperWorld {
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
     })
     ws.serializeAttachment(a)
-    this.publish({type:'pose',player:p},ws)
+    this.publish({type:'pose',player:presence(a),at:a.trip?Date.now():undefined},ws)
     send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
   }
   async webSocketMessage(ws,raw) {
@@ -295,13 +302,30 @@ export class SuperWorld {
       a.n=n
       a.time=updated
       a.credit=500
-      send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws)})
+      send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws),at:now})
       this.save(ws,a,'join',a.player)
       return
     }
     const p=a.player
     if(!p||ws.readyState!==1) return ws.close(1008,'join')
     if(m.type==='ping') return send(ws,{type:'pong'})
+    if(m.type==='withdraw-score') {
+      if(!a.user||a.user!==p.id||!this.scores.has(a.user)) return send(ws,{type:'score-removed'})
+      const board={rev:this.state.rallyScores.rev+1}
+      this.ctx.storage.transactionSync(()=>{
+        board.value=this.scores.withdraw(a.user)
+        this.record(p.id,'withdraw-score',{})
+      })
+      if(a.rally){a.rally.eligible=false;ws.serializeAttachment(a)}
+      this.state.rallyScores=board
+      this.publish({type:'edit',key:'rallyScores',...board})
+      if(p.emote==='trophy') {
+        p.emote=''
+        ws.serializeAttachment(a)
+        this.publish({type:'pose',player:p},ws)
+      }
+      return send(ws,{type:'score-removed'})
+    }
     if(m.type==='rally-input') {
       const room=this.state.rally?.value
       const turn=!a.trip&&applyBatch(a.rally,room,p.id,m,now)
@@ -347,7 +371,10 @@ export class SuperWorld {
         }
       }
       const next={rev:before.rev+1,value:checked.value}
+      let lineup
       this.ctx.storage.transactionSync(()=>{
+        lineup=rotateArcade(this.sql,k,before,next)
+        if(lineup)this.record(p.id,'edit',{key:lineupKey,...lineup})
         if(best)this.scores.credit(best)
         this.record(p.id,'edit',{key:k,...next})
         this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',k,next.rev,JSON.stringify(next.value))
@@ -358,27 +385,40 @@ export class SuperWorld {
         this.state.rallyScores=board
         this.publish({type:'edit',key:'rallyScores',...board})
       }
+      if(lineup) {
+        this.state[lineupKey]=lineup
+        this.publish({type:'edit',key:lineupKey,...lineup})
+      }
       this.state[k]=next
       this.publish({type:'edit',key:k,...next})
       return
     }
     const reject=()=>{
+      const interrupted=!!a.trip
       a.trip=null
       ws.serializeAttachment(a)
+      if(interrupted) {
+        this.record(p.id,'trip',{phase:'cancel',x:p.x,y:p.y})
+        this.publish({type:'pose',player:p},ws)
+      }
       send(ws,{type:'recover',x:p.x,y:p.y,n:a.n})
     }
     if(m.type==='trip') {
       if(m.phase==='start'&&!a.trip) {
         const target=destination(p,m)
         if(!target) return reject()
-        a.trip={target,time:now}
-      } else if(m.phase==='finish'&&a.trip&&now-a.trip.time>=3800&&now-a.trip.time<=120000) {
-        Object.assign(p,a.trip.target)
+        const source=station(m.source,!m.returning)
+        a.trip=[now,source.x,source.y,target.x,target.y,m.returning?1:0]
+      } else if(m.phase==='finish'&&a.trip) {
+        // Older hibernated sockets can still be carrying {time,target}.
+        const elapsed=now-(a.trip[0]??a.trip.time)
+        if(!(elapsed>=3800&&elapsed<=120000))return reject()
+        Object.assign(p,a.trip.target??{x:a.trip[3],y:a.trip[4]})
         a.trip=null
         a.time=now
       } else if(m.phase==='cancel') a.trip=null
       else return reject()
-      return this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,target:a.trip?.target})
+      return this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,trip:a.trip})
     }
     if(m.type!=='pose'||a.trip) return reject()
     const result=validateTrace({...p,n:a.n},m.points,now-a.time+a.credit,this.blocked)
@@ -387,6 +427,7 @@ export class SuperWorld {
     a.credit=result.credit
     a.n=result.n
     Object.assign(p,profile(m),{x:result.x,y:result.y})
+    if(m.emote==='trophy'&&a.user===p.id&&this.scores.has(p.id))p.emote='trophy'
     if(p.game==='rally') {
       p.view=ownsTurn(a.rally,this.state.rally?.value,p.id,now)
         ?snapshot(a.rally.state,a.rally.paused):''
