@@ -124,6 +124,7 @@ pub mod vfs_rebuild;
 pub mod vfs_reconciler;
 pub mod vfs_rows;
 pub mod vfs_snapshot;
+pub mod graph_live_sub;
 pub mod vfs_turso_store;
 
 pub use store::STORE_PATH;
