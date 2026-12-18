@@ -13,11 +13,30 @@ async function expectedActor(scope,key) {
   return (guest?'g-':'u-')+Array.from(new Uint8Array(hash,0,16),b=>b.toString(16).padStart(2,'0')).join('')
 }
 
+// A local route only predicts the offline view. Its origin, timing and every
+// sample must still pass the current world's checks before enabling writes.
+const validPoint=q=>Number.isFinite(q?.x)&&Number.isFinite(q.y)&&
+  Number.isSafeInteger(q.n)&&q.n>=0&&q.n<Number.MAX_SAFE_INTEGER&&
+  (q.y<220 ? q.x>=-544&&q.x<=1088*2**31&&q.y>=-896*2**31 :
+    q.x>=-1460&&q.x<=3072&&q.y<=5336)
+function restorePoints(anchor,points) {
+  if(!validPoint(anchor)||!Array.isArray(points)||points.length>256)return null
+  const clean=[]
+  let prev=anchor
+  for(const q of points){
+    if(!validPoint(q)||q.n!==prev.n+1||!Number.isFinite(q.ms)||q.ms<0||
+       Math.hypot(q.x-prev.x,q.y-prev.y)>.4*Math.min(q.ms,1000)+4)return null
+    clean.push({x:q.x,y:q.y,n:q.n,ms:q.ms})
+    prev=q
+  }
+  return clean
+}
+
 export function connect(api) {
   const p=api.player
   const scope=api.owner?.()??'guest'
-  const cache=api.local('room.v1',{})
-  let state=cache.state??{},members=new Map((cache.people??[]).map(q=>[q.id,q]))
+  const cache=api.local('room.v1',{})??{}
+  let state={},members=new Map()
   const existingKey=api.local('visitor.v1',null)
   const key=existingKey || crypto.randomUUID()
   let privateStops=null,request=0,reply=null
@@ -35,9 +54,39 @@ export function connect(api) {
   const watchers=new Map(),optimistic=new Map()
   let socket,closed=false,ready=false,riding=false,recovering=null,wait=750,retry,heartbeat
   let last=performance.now(),seen=last,previous='',dirty=false
-  let anchor=cache.anchor??{x:p.x,y:p.y,n:0},pending=[],n=anchor.n,overflow=false
-  if(cache.anchor) Object.assign(p,{x:anchor.x,y:anchor.y})
+  let anchor={x:p.x,y:p.y,n:0},confirmed=anchor,pending=[],n=0,overflow=false
   let frozen,attached,checking=null,submitted=0
+  let restoring=Object.hasOwn(cache,'motion'),actor
+  const identity=expectedActor(scope,key).catch(()=>null)
+  function restore(){
+    if(!existingKey&&scope==='guest')return
+    if(cache.state&&typeof cache.state==='object')state=cache.state
+    if(Array.isArray(cache.people))members=new Map(cache.people.filter(q=>typeof q?.id==='string').map(q=>[q.id,q]))
+    if(validPoint(cache.anchor)){
+      const {x,y,n:seq}=cache.anchor
+      anchor=confirmed={x,y,n:seq}
+    }
+    if(restoring){
+      const points=restorePoints(cache.anchor,cache.motion.points)
+      overflow=!points||cache.motion.hold!==false
+      if(!overflow)pending=points
+    }
+    const tail=pending.at(-1)??anchor
+    n=tail.n
+    Object.assign(p,{x:tail.x,y:tail.y})
+  }
+  // Legacy snapshots contain no pending movement. New snapshots are bound
+  // to the same digest as the first hello, including the random guest key.
+  if(!restoring)restore()
+  identity.then(id=>{
+    if(closed)return
+    actor=id
+    if(restoring){
+      if(id&&cache.motion?.actor===id)restore()
+      restoring=false
+      open()
+    }
+  })
   const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   // A late join uses the age reported by the authority. No local wall clock
   // synchronization is required. The authoritative source anchor stays put.
@@ -65,8 +114,18 @@ export function connect(api) {
     for(const k of new Set([...Object.keys(old),...Object.keys(state)]))update(k)
   }
   function persist() {
-    if(dirty) api.save('room.v1',{anchor,state,people:stills()})
+    if(!dirty||!actor||closed||restoring||(api.owner?.()??'guest')!==scope||
+       api.local('visitor.v1',null)!==key)return
+    // Commit anchor and tail atomically. Tube finish predicts a distant
+    // destination until its receipt. Never persist it as a confirmed origin.
+    const hold=overflow||!!recovering||(anchor!==confirmed&&pending.length>0)
+    const motion={actor,points:hold?[]:pending,hold}
+    api.save('room.v1',{anchor:confirmed,state,people:stills(),motion})
     dirty=false
+  }
+  function checkpoint(){
+    if(!online()&&!checking)pose()
+    persist()
   }
   const flush=setInterval(persist,2500)
   function read(k,fallback) {return optimistic.get(k)??(frozen?.state??state)[k]?.value??fallback}
@@ -82,7 +141,7 @@ export function connect(api) {
     api.onClose(off)
     return off
   }
-  const validating=()=>checking!==null
+  const validating=()=>restoring||checking!==null
   const online=()=>ready&&socket?.readyState===1&&!recovering&&!validating()
   const writable=k=>online()&&!optimistic.has(k)
   function parkEdits() {
@@ -103,6 +162,59 @@ export function connect(api) {
   }
   const mail=postcardLink(online,send)
   const safety=safetyLink(online,send,api.say,api.clearSpeaker)
+  // This is the cookie-backed Launchpad identity used at room admission.
+  // A device save account may remain valid after logout and is not sufficient.
+  const signed=scope!=='guest'
+  let leaseStart=0,profileCheck
+  function revoke(){
+    if(closed)return
+    closed=true
+    dirty=false
+    stop()
+    api.say('Account changed · reload Super')
+    api.accountChanged?.()
+  }
+  async function current(ws){
+    try{
+      const res=await fetch('/try/player/profile',{mode:'same-origin',credentials:'same-origin',
+        redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)})
+      if(!res.ok)return false
+      const {id}=await res.json()
+      if(ws!==socket||ws.readyState!==1||closed)return false
+      if(id===scope)return true
+      if(id===null||(typeof id==='string'&&/^u-[a-f0-9]{64}$/.test(id)))revoke()
+    }catch{ /* Failure to verify is not proof of logout. */ }
+    return false
+  }
+  function refresh(){
+    if(!signed||closed||!ready||socket?.readyState!==1||globalThis.document?.hidden)return
+    if(!profileCheck){
+      const promise=current(socket)
+      profileCheck=promise
+      promise.finally(()=>{if(profileCheck===promise)profileCheck=null})
+    }
+  }
+  function changed(e){
+    if(e.key!=='id.launchpad.auth-changed'&&e.key!==null)return
+    // Never trust a storage value as an identity. Stop delivery immediately,
+    // then let the next handshake re-establish the same actor or deny access.
+    ready=false
+    mail.clear()
+    safety.clear()
+    socket?.close()
+    api.concealPrivate?.()
+  }
+  function guarded(action){
+    if(!signed)return action
+    return async command=>{
+      const ws=socket
+      if(!online()||globalThis.document?.hidden||!await current(ws)||
+        ws!==socket||!online()||globalThis.document?.hidden)
+        return {error:'Could not confirm this account. Check your connection.'}
+      return action(command)
+    }
+  }
+  const privateSafety={hidden:safety.hidden,blocked:safety.blocked,request:guarded(safety.request)}
   function write(k,value) {
     api.log?.('fixture',{key:k,value,offline:!online()})
     if(online()) {
@@ -128,12 +240,13 @@ export function connect(api) {
     view:p.view,emote:p.emote,drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0)
   })
   function pose() {
-    if(riding||recovering||closed) return
+    if(riding||recovering||closed||restoring) return
     const now=performance.now(),ms=now-last
     last=now
     const tail=pending.at(-1)??anchor
     const moved=tail.x!==p.x||tail.y!==p.y
     if(moved) {
+      dirty=true
       if(pending.length>=256) overflow=true
       else pending.push({x:p.x,y:p.y,ms,n:++n})
     }
@@ -157,7 +270,7 @@ export function connect(api) {
     if(online()) send({type:'trip',...event})
   }
   function acknowledge(m) {
-    anchor={x:m.x,y:m.y,n:m.n}
+    anchor=confirmed={x:m.x,y:m.y,n:m.n}
     pending=pending.filter(q=>q.n>m.n)
     n=Math.max(n,m.n)
     dirty=true
@@ -178,6 +291,8 @@ export function connect(api) {
     freeze()
     optimistic.clear()
     riding=false
+    dirty=true
+    persist()
     api.recover(()=>{
       if(recovering!==request||closed||!ready||socket?.readyState!==1)return false
       const target=request.target
@@ -188,6 +303,7 @@ export function connect(api) {
       overflow=false
       recovering=null
       thaw()
+      persist()
       last=performance.now()
       previous=''
       return true
@@ -216,10 +332,7 @@ export function connect(api) {
     dirty=true
     if(m.type==='welcome') {
       if((attached&&attached!==m.player.id)||(m.freight&&m.freight.actor!==m.player.id)) {
-        closed=true
-        ready=false
-        api.say('Account changed · reload Super')
-        socket.close()
+        revoke()
         return
       }
       attached=m.player.id
@@ -240,10 +353,12 @@ export function connect(api) {
       previous=''
       if(recovering)return reset(initial)
       if(overflow||(!same&&!committed&&pending.length)) return reset(initial)
+      const waiting=pending.length
       acknowledge(initial)
       if(pending.length)return verifyPending()
       Object.assign(p,{x:initial.x,y:initial.y})
       thaw()
+      if(waiting)persist()
       return
     }
     if(m.type==='recover') return reset(m)
@@ -262,6 +377,7 @@ export function connect(api) {
       checking=null
       if(overflow)return reset(m)
       thaw()
+      persist()
       return
     }
     if(m.type==='pose') members.set(m.player.id,peer(m.player,m.at))
@@ -294,7 +410,7 @@ export function connect(api) {
     wait=Math.min(wait*2,30000)
   }
   function open() {
-    if(closed||!navigator.onLine||socket?.readyState<2) return
+    if(closed||restoring||!navigator.onLine||socket?.readyState<2) return
     safety.clear()
     // A replacement may open before the previous close callback. Wait for
     // its own verified welcome before allowing writes or a correction.
@@ -308,9 +424,8 @@ export function connect(api) {
     seen=performance.now()
     ws.onopen=async()=>{
       if(ws!==socket||closed)return
-      let expected
-      try {expected=attached??await expectedActor(scope,key)}
-      catch {
+      const expected=attached??await identity
+      if(!expected){
         if(ws===socket&&!closed){
           closed=true
           api.say('Cannot verify profile · reload Super')
@@ -322,22 +437,35 @@ export function connect(api) {
       attached=expected
       send({type:'hi',batch:1,registry:1,key,expected,...(recovering?{}:profile())})
     }
-    ws.onmessage=e=>{if(ws===socket) receive(JSON.parse(e.data))}
+    leaseStart=performance.now()
+    ws.onmessage=e=>{if(ws===socket&&!closed&&ws.readyState===1) receive(JSON.parse(e.data))}
     ws.onclose=e=>{
       if(ws!==socket) return
       if(e.code===4001) {closed=true;api.say('Active in another window')}
-      if(e.code===4002) {closed=true;api.say('Account changed · reload Super')}
+      if(e.code===4002)return revoke()
       disconnected()
+      if(e.code===4003)open()
     }
     clearInterval(heartbeat)
     heartbeat=setInterval(()=>{
       // Unrelated chat or pongs cannot keep an unacknowledged trace stuck.
       if(performance.now()-seen>45000||(checking&&performance.now()-submitted>15000)) {ready=false;ws.close()}
-      else if(ready) send({type:'ping'})
+      else if(ready){
+        // Renew before the 15-minute server cutoff at an idle boundary.
+        if(signed&&performance.now()-leaseStart>=12*60000&&online()&&
+          !riding&&!p.moving&&!p.game&&!pending.length&&!optimistic.size&&!globalThis.document?.querySelector?.('dialog[open]')){
+          ready=false
+          ws.close(4003,'Renew session')
+          return
+        }
+        refresh()
+        send({type:'ping'})
+      }
     },15000)
   }
   function offline(){ready=false;checking=null;socket?.close()}
   function stop() {
+    checkpoint()
     safety.clear()
     privateStops=reply=null
     mail.clear()
@@ -348,16 +476,25 @@ export function connect(api) {
     clearInterval(flush)
     window.removeEventListener('online',open)
     window.removeEventListener('offline',offline)
-    window.removeEventListener('pagehide',persist)
-    persist()
+    window.removeEventListener('storage',changed)
+    window.removeEventListener('focus',refresh)
+    window.removeEventListener('pageshow',refresh)
+    globalThis.document?.removeEventListener?.('visibilitychange',refresh)
+    window.removeEventListener('pagehide',checkpoint)
+    window.removeEventListener('visibilitychange',checkpoint)
   }
   window.addEventListener('online',open)
   window.addEventListener('offline',offline)
-  window.addEventListener('pagehide',persist)
+  window.addEventListener('storage',changed)
+  window.addEventListener('focus',refresh)
+  window.addEventListener('pageshow',refresh)
+  globalThis.document?.addEventListener?.('visibilitychange',refresh)
+  window.addEventListener('pagehide',checkpoint)
+  window.addEventListener('visibilitychange',checkpoint)
   open()
   // Private input stream bound to this connection. Never queue or resend on reconnect.
   const rallyInput=batch=>online()&&send({...batch,type:'rally-input'})
   const rallyScores=()=>online()?state.rallyScores?.value??[]:[]
   const withdrawScore=()=>online()&&send({type:'withdraw-score'})
-  return {safety,freight,registerStation,postcard:mail.postcard,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
+  return {safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
 }

@@ -148,8 +148,8 @@ test('expiry oracle • exact read boundary and empty-hotel alarm delete after t
   await h.alarm()
   assert.equal(clock.alarm,due)
   h.restart()
-  const recipient=await h.join(bob,'B')
   clock.now=due-1
+  const recipient=await h.join(bob,'B')
   assert.equal((await mail(recipient,'list',{},0)).cards.length,1)
   assert.equal((await mail(recipient,'list',{},1)).cards.length,0)
   recipient.close()

@@ -70,7 +70,21 @@ function recover(fn){
     button(root,'Stay offline',close)
   }
 }
-const api={owner:()=>scope,applySkin:()=>location.reload(),player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,
+function concealPrivate(){
+  compose.hidden=true
+  field.value=''
+  $('spoken').textContent=''
+  if(dialog.open)close()
+}
+function accountChanged(){
+  concealPrivate()
+  const root=panel('Account changed')
+  $('exit').hidden=true
+  dialog.oncancel=e=>e.preventDefault()
+  add(root,'p','Reload Super to join with your current Launchpad profile.')
+  button(root,'Reload Super',()=>location.reload())
+}
+const api={owner:()=>scope,applySkin:()=>location.reload(),player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
   sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args)}
 function log(...args){api.log(...args)}
 function express(value){

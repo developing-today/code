@@ -12,6 +12,8 @@ import {tableTransition} from './table-authority.mjs'
 const LIMIT = 96, WINDOW = 65536, SPEED = 400
 const FRAME_MS = 5, FRAME_MIN_SOCKETS = 4
 const COMMIT_MS = 2, COMMIT_LIMIT = 16
+const sessionAge=15*60*1000
+const expired=(a,now)=>a.user&&now-(a.opened??a.at)>=sessionAge
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
 const safe = (s,n) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,n) : ''
 const size = s => new TextEncoder().encode(s).length
@@ -262,7 +264,8 @@ export class SuperWorld {
     const now=Date.now()
     for(const ws of this.ctx.getWebSockets()) {
       const a=ws.deserializeAttachment()
-      if(now-a.at>(a.player?90000:15000)) ws.close(1001,'idle')
+      if(expired(a,now))ws.close(4003,'Renew session')
+      else if(now-a.at>(a.player?90000:15000)) ws.close(1001,'idle')
     }
     const due=this.postcards.expire(now)
     const next=Math.min(due??Infinity,this.safety.expire(now)??Infinity,this.ctx.getWebSockets().length?now+30000:Infinity)
@@ -404,6 +407,12 @@ export class SuperWorld {
     if(m?.type!=='pose')this.flushPoses()
     else if(this.commits?.moves.has(ws))this.commitPoses()
     const a=ws.deserializeAttachment(),now=Date.now()
+    // The first attachment's at is the upgrade time. Never slide this lease
+    // on heartbeat, including for sockets opened before this migration.
+    if(a.user){
+      a.opened??=a.at
+      if(expired(a,now))return ws.close(4003,'Renew session')
+    }
     if(a.commit!==1)this.commitPoses()
     if(!m||!charge(a,now,m.type==='chat'?10:m.type==='postcard'||m.type==='safety'?5:m.type==='edit'?4:1)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
@@ -496,7 +505,7 @@ export class SuperWorld {
       if(this.safety.slow(p.id,text,now))
         return send(ws,{type:'safety',notice:'Chat paused · wait or change the message'})
       const proof=crypto.randomUUID()
-      const seq=this.record(p.id,'chat',{text,proof})
+      const seq=this.record(p.id,'chat',{text,proof,alias:p.name})
       this.publish({type:'chat',player:p,text,seq,proof},null,this.safety.excluded(p.id,now))
       return
     }

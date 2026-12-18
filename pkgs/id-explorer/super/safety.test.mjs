@@ -92,8 +92,14 @@ test('report oracle • exact sanitized evidence even after departure, spoofing,
   assert.equal(row.body,'hello there')
   assert.equal(row.reason,report.reason)
   assert.equal(sql.exec("SELECT count(*) n FROM events WHERE payload LIKE '%Harassment%'")[0].n,0)
+  assert.ok((await request(a,{op:'block',peer:eve,seq,proof})).error)
+  assert.ok((await request(a,{op:'block',peer:bob,seq,proof:'x'.repeat(36)})).error)
+  const result=await request(a,{op:'block',peer:bob,seq,proof})
+  assert.equal(result.blocks[0].alias,'Bob')
+  assert.equal(result.blocks[0].peer,bob)
   clock.now+=16*60000
-  assert.match((await request(a,next)).error,/expired/)
+  const renewed=await h.join(alice,'Alice')
+  assert.match((await request(renewed,next)).error,/expired/)
   clock.now+=7*day
   await h.alarm()
   assert.equal(sql.exec('SELECT count(*) n FROM room_reports')[0].n,0)

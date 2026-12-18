@@ -39,7 +39,7 @@ Use **Dress booth** at the bar to change the fabrics, table and rug. The sample 
 | Change a festival              | Edit wardrobe.mjs packs and pass skin to the painter and sound engine                                                | Unchanged geometry, receipts and save compatibility                                                |
 | Store a large object           | Feed a byte stream to writeSegments and persist its trusted root after every block has a receipt                     | Range integrity, cancellation, quotas and orphan cleanup                                           |
 
-See [the acceptance ledger](../../../doc/super/README.md), [transport](tube.md), [room authority](sync.md), [storage and capacity](history.md), [floor](floor.md), [art](art.md), [atmosphere](atmosphere.md) and [shared games](backroom.md). Keep all first-party browser dependencies in build-starter.sh and sw.mjs. Test, benchmark and authority modules stay out of browser assets.
+See [the acceptance ledger](../../../doc/super/README.md), [transport](tube.md), [room authority](sync.md), [account changes](auth.md), [storage and capacity](history.md), [floor](floor.md), [art](art.md), [atmosphere](atmosphere.md) and [shared games](backroom.md). Keep all first-party browser dependencies in build-starter.sh and sw.mjs. Test, benchmark and authority modules stay out of browser assets.
 
 ## Verification
 
