@@ -316,6 +316,13 @@ pub(crate) enum ClientFrame {
         #[serde(default)]
         device_input: Option<serde_json::Value>,
     },
+    /// Store a bounded content-addressed blob in the joined world. The
+    /// session's join capability authorizes the existing `blob.put` effect;
+    /// the host recomputes `hash` before writing the journal.
+    BlobPut {
+        hash: String,
+        data_base64: String,
+    },
     Info {
         capability: String,
     },
@@ -960,6 +967,12 @@ pub(crate) enum ServerFrame<'a> {
         size: u64,
         text: String,
     },
+    /// A world-local blob was stored; the host-derived address is safe to
+    /// use with this world's existing `blob.get` capability.
+    BlobStored {
+        hash: String,
+        size: usize,
+    },
     ModuleBegin {
         module_hash: String,
         total_bytes: usize,
@@ -1114,9 +1127,9 @@ pub(crate) enum ServerFrame<'a> {
     },
     Error {
         message: &'a str,
-        /// Stable denial code for joined role/capability refusals
-        /// (`actor_denied`, design #835 §5). Omitted for every existing
-        /// error, so their serialized shape is unchanged.
+        /// Stable error code for role/capability refusals (`actor_denied`,
+        /// design #835 §5) and scoped request failures (`records_fetch_failed`).
+        /// Omitted when an error has no code, preserving its wire shape.
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<&'a str>,
         /// Whether the caller may retry this refusal after capacity recovers.

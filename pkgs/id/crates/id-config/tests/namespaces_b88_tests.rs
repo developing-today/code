@@ -39,7 +39,10 @@ fn namespaces_validate_rejects_empty_and_overlong_ids() {
     assert!(empty.validate().is_err());
 
     let overlong = Namespaces {
-        registry: Some(format!("server:{}", "a".repeat(MAX_NAMESPACE_REGISTRY_ID_LEN + 1))),
+        registry: Some(format!(
+            "server:{}",
+            "a".repeat(MAX_NAMESPACE_REGISTRY_ID_LEN + 1)
+        )),
     };
     assert!(overlong.validate().is_err());
 }

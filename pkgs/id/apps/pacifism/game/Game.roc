@@ -179,7 +179,7 @@ update = |model, pid, ev| {
             Ok(event) =>
                 if string_field(event, "v") == "IDSP1" {
                     install_skin(model, Str.from_utf8_lossy(bytes))
-                } else if pid == 1 and string_field(event, "cap") == "pacifism.start" {
+                } else if pid == 1 and start_action(event) {
                     # A rule change always begins a run. Never change collision
                     # behaviour under a pilot with points already on the board.
                     rule = string_field(event, "walls")
@@ -461,7 +461,7 @@ records = |model| {
             # Keep U64 seeds lossless even when a JavaScript host parses the JSON.
             { key: "seed", value: RocJson.String(model.seed.to_str()) },
             { key: "initial", value: RocJson.Object([
-                { key: "cap", value: RocJson.String("pacifism.start") },
+                { key: "action", value: RocJson.String("pacifism.start") },
                 { key: "walls", value: RocJson.String(model.walls) },
             ]) },
             { key: "arena_w", value: RocJson.Number(arena_w.to_str()) },
@@ -775,8 +775,16 @@ expect {
 
 # Oracle: replaying a run from its initial walls event preserves stock
 # movement, gate scoring and chaser damage while softening only the posts.
+## The app's replay action is not a host capability. Accept the old tag
+## only when no explicit new action is present.
+start_action = |event| match RocJson.get(event, "action") {
+    Ok(RocJson.String(action)) => action == "pacifism.start"
+    Ok(_) => Bool.False
+    Err(_) => string_field(event, "cap") == "pacifism.start"
+}
+
 expect {
-    rule = "{\"cap\":\"pacifism.start\",\"walls\":\"safe\"}"
+    rule = "{\"action\":\"pacifism.start\",\"walls\":\"safe\"}"
     base = init(888)
     safe = update(base, 1, rule)
     at_post = { ..safe, px: 1500, py: 800 }
@@ -789,7 +797,11 @@ expect {
     and restore(snapshot(scored)) == scored
     and update(scored, 1, "restart") == safe
     and update(p_gate, 1, rule) == safe
+    and update(base, 1, "{\"action\":null,\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
+    and update(base, 1, "{\"action\":\"\",\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
     and update(base, 0, rule) == base
+    and update(base, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == safe
+    and update(base, 1, "{\"action\":\"unknown\",\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
     and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"unknown\"}") == scored
     and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"classic\"}") == base
 }

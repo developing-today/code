@@ -37,7 +37,9 @@ fn pin_redemption_covers_all_four_outcomes() {
 
     let no_pin_ev = InviteEvent::sign(&key, &[4u8; 32], Role::Read, 10_000, &ticket);
     assert_eq!(
-        no_pin_ev.body.pin_redemption(&StaticLookup(None), &set(&["chat"])),
+        no_pin_ev
+            .body
+            .pin_redemption(&StaticLookup(None), &set(&["chat"])),
         PinRedemption::NoPin
     );
 
@@ -50,7 +52,9 @@ fn pin_redemption_covers_all_four_outcomes() {
     let pinned_ev = InviteEvent::sign_terms(&key, &ticket, terms).unwrap();
 
     assert_eq!(
-        pinned_ev.body.pin_redemption(&StaticLookup(None), &set(&["chat"])),
+        pinned_ev
+            .body
+            .pin_redemption(&StaticLookup(None), &set(&["chat"])),
         PinRedemption::PinUnusable
     );
 
@@ -60,7 +64,9 @@ fn pin_redemption_covers_all_four_outcomes() {
         PinRedemption::SeedBaseline(set(&["chat"]))
     );
     assert_eq!(
-        pinned_ev.body.pin_redemption(&pinned_set, &set(&["chat", "camera"])),
+        pinned_ev
+            .body
+            .pin_redemption(&pinned_set, &set(&["chat", "camera"])),
         PinRedemption::NoticeBeforeConnect(set(&["camera"]))
     );
 }

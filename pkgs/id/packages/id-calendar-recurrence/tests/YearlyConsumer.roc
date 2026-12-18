@@ -1,0 +1,137 @@
+import cal.Anniversary
+import cal.Recurrence
+import cal.Yearly
+
+YearlyConsumer := {}.{}
+
+key : Recurrence.Date -> U64
+key = |d| d.year * 10000 + d.month * 100 + d.day
+
+matches : Try(Yearly.Preview, Yearly.Failure), List(U64), Bool -> Bool
+matches = |outcome, wanted, truncated| match outcome {
+    Err(_) => Bool.False
+    Ok(out) => out.truncated == truncated and List.all(out.dates, Recurrence.is_valid_date) and List.map(out.dates, key) == wanted
+}
+
+anchor : Recurrence.Date
+anchor = { year: 2096, month: 2, day: 29 }
+
+feb28 : U64, U64, U64 -> Yearly.Rule
+feb28 = |interval, count, exclusion| {
+    start: anchor, interval, feb29: Anniversary.Feb29Policy.Feb28,
+    ending: Yearly.Ending.Count(count),
+    excluded: [{ year: exclusion, month: 2, day: 28 }],
+}
+
+## Bounded day-by-day oracle over the two candidate days at
+## February's boundary, deriving leap membership independently.
+oracle : U64, U64, U64, U64, U64 -> List(U64)
+oracle = |from_year, until_year, step, count, skip_year| {
+    years = List.map_with_index(List.repeat(0.U8, 17), |_, i| 2096 + i)
+    candidates = List.fold(years, [], |acc, year| {
+        if (year - 2096) % step == 0 {
+            leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+            days = [28.U64, 29.U64]
+            List.fold(days, acc, |seen, day| {
+                if (leap and day == 29) or (!leap and day == 28) {
+                    List.append(seen, year * 10000 + 200 + day)
+                } else {
+                    seen
+                }
+            })
+        } else {
+            acc
+        }
+    })
+    within_count = List.sublist(candidates, { start: 0, len: count })
+    List.keep_if(within_count, |d| d >= from_year * 10000 + 101 and d <= until_year * 10000 + 1231 and d != skip_year * 10000 + 228)
+}
+
+model_case : U64, U64, U64, U64, U64 -> Bool
+model_case = |from_year, until_year, step, count, skip_year| {
+    from = { year: from_year, month: 1, day: 1 }
+    through = { year: until_year, month: 12, day: 31 }
+    matches(Yearly.preview(feb28(step, count, skip_year), from, through, 20), oracle(from_year, until_year, step, count, skip_year), Bool.False)
+}
+
+expect model_case(2096, 2112, 1, 15, 2100)
+expect model_case(2100, 2107, 2, 4, 2102)
+expect model_case(2101, 2110, 3, 4, 2105)
+expect model_case(2108, 2112, 4, 1, 2100)
+
+expect {
+    rule : Yearly.Rule
+    rule = { start: anchor, interval: 1, feb29: Anniversary.Feb29Policy.LeapDayOnly,
+        ending: Yearly.Ending.Count(3), excluded: [{year: 2104, month: 2, day: 29}] }
+    matches(Yearly.preview(rule, anchor, {year: 2112, month: 3, day: 1}, 20), [20960229, 21080229], Bool.False)
+}
+
+expect {
+    rule : Yearly.Rule
+    rule = { start: anchor, interval: 1, feb29: Anniversary.Feb29Policy.Mar1,
+        ending: Yearly.Ending.Until({year: 2100, month: 3, day: 1}), excluded: [{year: 2099, month: 3, day: 1}] }
+    from = {year: 2098, month: 3, day: 1}
+    through = {year: 2101, month: 3, day: 1}
+    matches(Yearly.preview(rule, from, through, 1), [20980301], Bool.True)
+        and matches(Yearly.preview(rule, from, through, 2), [20980301, 21000301], Bool.False)
+}
+
+expect {
+    last = {year: 9999, month: 12, day: 31}
+    rule : Yearly.Rule
+    rule = { start: last, interval: 9999, feb29: Anniversary.Feb29Policy.LeapDayOnly, ending: Yearly.Ending.Unlimited, excluded: [] }
+    matches(Yearly.preview(rule, last, last, 1), [99991231], Bool.False)
+}
+
+failure_code : Try(Yearly.Preview, Yearly.Failure) -> U64
+failure_code = |result| match result {
+    Ok(_) => 0
+    Err(Yearly.Failure.InvalidDate) => 1
+    Err(Yearly.Failure.ReversedWindow) => 2
+    Err(Yearly.Failure.InvalidInterval) => 3
+    Err(Yearly.Failure.InvalidLimit) => 4
+    Err(Yearly.Failure.InvalidEnding) => 5
+    Err(Yearly.Failure.TooManyExclusions) => 6
+}
+
+expect {
+    rule = feb28(1, 4, 2100)
+    after = { year: 2100, month: 3, day: 1 }
+    failure_code(Yearly.preview(rule, after, anchor, 1)) == 2
+        and failure_code(Yearly.preview({ ..rule, interval: 0 }, anchor, after, 1)) == 3
+        and failure_code(Yearly.preview(rule, anchor, after, 0)) == 4
+        and failure_code(Yearly.preview({ ..rule, ending: Yearly.Ending.Count(0) }, anchor, after, 1)) == 5
+        and failure_code(Yearly.preview({ ..rule, ending: Yearly.Ending.Until({ year: 2096, month: 2, day: 28 }) }, anchor, after, 1)) == 5
+        and failure_code(Yearly.preview({ ..rule, excluded: [ { year: 2100, month: 2, day: 29 } ] }, anchor, after, 1)) == 1
+        and failure_code(Yearly.preview({ ..rule, excluded: List.repeat(anchor, 367) }, anchor, after, 1)) == 6
+}
+
+## Scan civil years one by one instead of jumping by the interval.
+## Only actual leap dates enter COUNT, including those outside the visible
+## window or explicitly excluded later. In particular, 2100 is not a leap year.
+leap_only_visible : U64, U64, U64 -> List(U64)
+leap_only_visible = |interval, count, first_year| {
+    years = List.map_with_index(List.repeat(0.U8, 37), |_, index| 2096 + index)
+    actual_leaps = List.keep_if(years, |year|
+        (year - 2096) % interval == 0 and year % 4 == 0 and
+            (year % 100 != 0 or year % 400 == 0))
+    counted = List.sublist(actual_leaps, { start: 0, len: count })
+    visible = List.keep_if(counted, |year| year >= first_year and year != 2108)
+    List.map(visible, |year| year * 10000 + 229)
+}
+
+expect List.all([1.U64, 2, 3, 4], |interval| {
+    List.all([1.U64, 3, 7], |count| {
+        List.all([2099.U64, 2108], |first_year| {
+            rule : Yearly.Rule
+            rule = { start: anchor, interval, feb29: Anniversary.Feb29Policy.LeapDayOnly,
+                ending: Yearly.Ending.Count(count), excluded: [{ year: 2108, month: 2, day: 29 }] }
+            from = { year: first_year, month: 1, day: 1 }
+            through = { year: 2132, month: 12, day: 31 }
+            wanted = leap_only_visible(interval, count, first_year)
+            limited = List.sublist(wanted, { start: 0, len: 1 })
+            matches(Yearly.preview(rule, from, through, 10), wanted, Bool.False) and
+                matches(Yearly.preview(rule, from, through, 1), limited, List.len(wanted) > 1)
+        })
+    })
+})
