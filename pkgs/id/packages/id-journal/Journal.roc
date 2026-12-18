@@ -79,6 +79,40 @@ Journal := {}.{
         }
     }
 
+    ## Limit receipt count and total UTF-8 identifier material before
+    ## interpreting the chain. Repeated IDs are charged each time supplied.
+    reopen_with_limits : JournalHandle(entry), List(AppendReceipt), { receipts : U64, id_bytes : U64 } ->
+        Try(JournalHandle(entry), [TooManyReceipts, IdentifierBudgetExceeded, DifferentJournalAt(U64), StalePredecessorAt(U64)])
+    reopen_with_limits = |handle, receipts, limits| {
+        if List.len(receipts) > limits.receipts { Err(TooManyReceipts) }
+        else {
+            remaining = List.fold_until(receipts, Ok(limits.id_bytes), |progress, item| match progress {
+                Err(IdentifierBudgetExceeded) => Break(Err(IdentifierBudgetExceeded))
+                Ok(left) => {
+                    previous = match item.previous_id {
+                        Err(Genesis) => 0
+                        Ok(id) => Str.count_utf8_bytes(id)
+                    }
+                    start = Str.count_utf8_bytes(item.starting_id)
+                    appended = Str.count_utf8_bytes(item.appended_id)
+                    if start > left or previous > left - start or appended > left - start - previous {
+                        Break(Err(IdentifierBudgetExceeded))
+                    } else {
+                        Continue(Ok(left - start - previous - appended))
+                    }
+                }
+            })
+            match remaining {
+                Err(IdentifierBudgetExceeded) => Err(IdentifierBudgetExceeded)
+                Ok(_) => match reopen_at_receipts(handle, receipts) {
+                    Err(DifferentJournalAt(index)) => Err(DifferentJournalAt(index))
+                    Err(StalePredecessorAt(index)) => Err(StalePredecessorAt(index))
+                    Ok(last) => Ok(last)
+                }
+            }
+        }
+    }
+
     ## Check both chain continuity and the caller's independently expected
     ## final cursor. A valid prefix is not sufficient. The caller must still
     ## authenticate the receipts and expected head.
