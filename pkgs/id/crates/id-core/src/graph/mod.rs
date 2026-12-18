@@ -7,13 +7,17 @@
 //! is not reachable from its crate root. A module that does not exist
 //! yet is never declared.
 
+pub mod accelerator;
 pub mod append_list;
 pub mod attribute;
 pub mod blob_object;
+pub mod board_intake;
 pub mod board_view;
+pub mod checkpoint_split_view;
 pub mod comment_projection;
 pub mod cross_signing;
 pub mod cursor;
+pub mod datalog;
 pub mod delegation;
 pub mod delete_policy;
 pub mod deletion;
@@ -26,10 +30,10 @@ pub mod live_query;
 pub mod live_sub;
 pub mod live_sub_wire;
 pub mod moderation_label;
-pub mod navigation;
-pub mod navigation_wire;
 pub mod namespace_binding;
 pub mod namespace_delegation;
+pub mod navigation;
+pub mod navigation_wire;
 pub mod query;
 pub mod reach;
 pub mod record;

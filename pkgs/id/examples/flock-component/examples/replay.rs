@@ -147,7 +147,14 @@ fn main() -> wasmtime::Result<()> {
     assert_eq!(rows.len(), 1);
     let r = &rows[0];
     assert_eq!(
-        (r.tick, r.cohesion, r.alignment, r.separation, r.wind_x, r.wind_y),
+        (
+            r.tick,
+            r.cohesion,
+            r.alignment,
+            r.separation,
+            r.wind_x,
+            r.wind_y
+        ),
         (32, 8, 16, 10, -5, 5)
     );
     println!("PASS atomic refusal, replayed tick, fuel trap, initial and resumed rows");

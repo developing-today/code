@@ -159,14 +159,34 @@ mod tests {
     fn phone_tap_requires_current_pin_and_fresh_reader_authority() {
         const TAP: WearableTap = WearableTap::CheckOnPhone([3; 16]);
         let current = Some((PIN, "synthetic checklist target"));
-        let replacement = Some((WearablePin { lookup_key: [4; 16], ..PIN }, "new target"));
+        let replacement = Some((
+            WearablePin {
+                lookup_key: [4; 16],
+                ..PIN
+            },
+            "new target",
+        ));
 
         for (tap, pin, context) in [
             (WearableTap::None, current, LIVE),
             (TAP, None, LIVE),
             (TAP, replacement, LIVE),
-            (TAP, current, WearableContext { now_unix_s: 60, ..LIVE }),
-            (TAP, current, WearableContext { current_pairing_and_reader: false, ..LIVE }),
+            (
+                TAP,
+                current,
+                WearableContext {
+                    now_unix_s: 60,
+                    ..LIVE
+                },
+            ),
+            (
+                TAP,
+                current,
+                WearableContext {
+                    current_pairing_and_reader: false,
+                    ..LIVE
+                },
+            ),
         ] {
             assert_eq!(
                 check_wearable_tap_on_phone(tap, pin, context, |_| {
@@ -175,7 +195,10 @@ mod tests {
                 None,
             );
         }
-        assert_eq!(check_wearable_tap_on_phone(TAP, current, LIVE, |_| false), None);
+        assert_eq!(
+            check_wearable_tap_on_phone(TAP, current, LIVE, |_| false),
+            None
+        );
         assert_eq!(
             check_wearable_tap_on_phone(TAP, current, LIVE, |target| {
                 target == "synthetic checklist target"
@@ -247,7 +270,13 @@ mod tests {
             None,
         );
         assert_eq!(checks.get(), 2);
-        let replacement = Some((WearablePin { lookup_key: [4; 16], ..PIN }, "different pin"));
+        let replacement = Some((
+            WearablePin {
+                lookup_key: [4; 16],
+                ..PIN
+            },
+            "different pin",
+        ));
         assert_eq!(
             check_wearable_payload_on_phone(&bytes, replacement, LIVE, authorize),
             None,
@@ -333,7 +362,10 @@ mod tests {
         let received = decode_wearable_tap_v1(&bytes).unwrap();
         assert_eq!(received, tap);
         let current = Some((PIN, "synthetic private checklist target"));
-        assert_eq!(check_wearable_tap_on_phone(received, current, LIVE, |_| false), None);
+        assert_eq!(
+            check_wearable_tap_on_phone(received, current, LIVE, |_| false),
+            None
+        );
         assert_eq!(
             check_wearable_tap_on_phone(received, current, LIVE, |_| true),
             Some("synthetic private checklist target"),

@@ -22,12 +22,18 @@ fn link_kind_carriers_and_control_always_enabled() {
     assert_eq!(LinkKind::SendOnly.as_str(), "send_only");
     assert_eq!(LinkKind::Control.as_str(), "control");
 
-    assert_eq!(LinkKind::carriers(PeerOperation::SyncAccept), &[LinkKind::Sync]);
+    assert_eq!(
+        LinkKind::carriers(PeerOperation::SyncAccept),
+        &[LinkKind::Sync]
+    );
     assert_eq!(
         LinkKind::carriers(PeerOperation::SyncSend),
         &[LinkKind::Sync, LinkKind::SendOnly]
     );
-    assert_eq!(LinkKind::carriers(PeerOperation::QueryOut), &[LinkKind::Query]);
+    assert_eq!(
+        LinkKind::carriers(PeerOperation::QueryOut),
+        &[LinkKind::Query]
+    );
 
     let defaults = ResolvedLinks::default();
     assert!(LinkKind::Control.enabled_in(&defaults));
@@ -40,9 +46,18 @@ fn class_allows_enforces_trust_ceilings_and_denial_labels() {
     assert!(!class_allows(PeerClass::Unknown, PeerOperation::SyncAccept));
     assert!(!class_allows(PeerClass::Unknown, PeerOperation::SyncSend));
     assert!(class_allows(PeerClass::SendOnly, PeerOperation::SyncSend));
-    assert!(!class_allows(PeerClass::SendOnly, PeerOperation::SyncAccept));
-    assert!(class_allows(PeerClass::AcceptSignedFrom, PeerOperation::SyncAccept));
-    assert!(class_allows(PeerClass::FullyTrusted, PeerOperation::QueryOut));
+    assert!(!class_allows(
+        PeerClass::SendOnly,
+        PeerOperation::SyncAccept
+    ));
+    assert!(class_allows(
+        PeerClass::AcceptSignedFrom,
+        PeerOperation::SyncAccept
+    ));
+    assert!(class_allows(
+        PeerClass::FullyTrusted,
+        PeerOperation::QueryOut
+    ));
 
     assert_eq!(Denial::UnknownPeer.as_str(), "unknown_peer");
     assert_eq!(Denial::Expired.as_str(), "expired");

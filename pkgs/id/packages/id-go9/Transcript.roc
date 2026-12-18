@@ -109,6 +109,20 @@ Transcript := {}.{
         }
     }
 
+    ## Inclusive contiguous checkpoints for a playback scrubber. Check
+    ## the span before adding one; even maximal U64 bounds cannot overflow.
+    inspect_range : Str, U64, U64 -> Try(List(Playback), CheckpointFailure)
+    inspect_range = |wire, first, last| {
+        if last < first {
+            Err(CheckpointFailure.NonIncreasing)
+        } else if last - first >= 32 {
+            Err(CheckpointFailure.TooManyCheckpoints)
+        } else {
+            positions = List.map_with_index(List.repeat(0.U8, last - first + 1), |_, offset| first + offset)
+            inspect_ordered(wire, positions)
+        }
+    }
+
     HandicapTrace := {
         setup : List(Go9.Position), komi_half : U64,
         moves : List(Go9.Action), dead : List(Go9.Position),

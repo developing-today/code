@@ -32,7 +32,10 @@ fn constants_and_field_classes_match_contract() {
     assert_eq!(FIXED_GATE_IDS.len(), 5);
 
     assert_eq!(field_class("schema_version"), Some(FieldClass::Mechanism));
-    assert_eq!(field_class("ceilings.max_hops"), Some(FieldClass::Mechanism));
+    assert_eq!(
+        field_class("ceilings.max_hops"),
+        Some(FieldClass::Mechanism)
+    );
     assert_eq!(field_class("gates"), Some(FieldClass::Mechanism));
     assert_eq!(field_class("mode"), Some(FieldClass::Behavior));
     assert_eq!(field_class("peers.0.class"), Some(FieldClass::Behavior));
