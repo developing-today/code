@@ -379,3 +379,35 @@ fn offline_readback_rejects_duplicates_and_out_of_scope_ids() {
         assert!(plan_offline_presence(&request, &readback).is_err());
     }
 }
+
+#[test]
+fn explicit_zero_native_budgets_preserve_nonbudget_statuses() {
+    use id_native_shell::offline_working_set::Status;
+    use std::collections::BTreeMap;
+
+    let ids = ["saved", "missing", "denied"].map(str::to_owned).to_vec();
+    let selection: Vec<_> = ids
+        .iter()
+        .cloned()
+        .zip([SelectedStatus::Granted, SelectedStatus::Missing, SelectedStatus::Denied])
+        .map(|(id, status)| SelectedOutcome { id, status })
+        .collect();
+    let live = BTreeMap::from([("saved".to_owned(), serde_json::json!("é"))]);
+    let mut saved = live.clone();
+    saved.insert("denied".to_owned(), serde_json::json!("old local content"));
+
+    for (max_objects, max_bytes, first, totals) in [
+        (0, 4, Status::OverBudget, (0, 0)),
+        (1, 0, Status::OverBudget, (0, 0)),
+        (0, 0, Status::OverBudget, (0, 0)),
+        (1, 4, Status::Ready, (1, 4)),
+    ] {
+        let request = Request { ids: ids.clone(), max_objects, max_bytes };
+        let observations =
+            observations_from_selected_response(&request, &selection, &live, &saved).unwrap();
+        let result = plan(&request, &observations, false).unwrap();
+        assert_eq!((result.ready_objects, result.ready_bytes), totals);
+        let statuses: Vec<_> = result.items.iter().map(|item| item.status.clone()).collect();
+        assert_eq!(statuses, [first, Status::Missing, Status::Denied]);
+    }
+}
