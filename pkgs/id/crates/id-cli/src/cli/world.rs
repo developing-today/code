@@ -1344,6 +1344,9 @@ pub enum WorldCommand {
         /// Local JSON manifest to validate and display. No host is contacted.
         #[arg(long, value_name = "FILE")]
         manifest: PathBuf,
+        /// Emit one JSON report; no live checks are performed.
+        #[arg(long)]
+        json: bool,
     },
     /// Measure a compiled `.wasm` world program's fuel use, offline.
     ///

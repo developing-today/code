@@ -11,7 +11,7 @@ use id_caps::session_synth::{
 };
 use id_caps::world_caps::PROVIDER_REGISTRY;
 
-pub(super) fn inspect_manifest(path: &Path) -> Result<String> {
+pub(super) fn inspect_manifest(path: &Path, json: bool) -> Result<String> {
     let mut bytes = Vec::new();
     File::open(path)
         .with_context(|| format!("open preflight manifest {}", path.display()))?
@@ -31,11 +31,23 @@ pub(super) fn inspect_manifest(path: &Path) -> Result<String> {
         0,
     );
     let offered = decl.offered_capabilities.into_iter().collect();
+    let surface = super::join::CLI_PREFLIGHT_SURFACE;
+    let card = manifest.render_parity_card(surface, &offered);
+    if json {
+        let report = serde_json::json!({
+            "schema_version": 1,
+            "world_id": manifest.world_id,
+            "manifest_digest": manifest.manifest_digest,
+            "surface": surface,
+            "verification": "local_manifest_integrity",
+            "live_checks_performed": false,
+            "parity_card": card,
+        });
+        return Ok(format!("{report}\n"));
+    }
     let mut report = String::from(
         "Offline parity preview (no live host, release trust, or admission check)\n",
     );
-    report.push_str(
-        &manifest.render_parity_card(super::join::CLI_PREFLIGHT_SURFACE, &offered),
-    );
+    report.push_str(&card);
     Ok(report)
 }
