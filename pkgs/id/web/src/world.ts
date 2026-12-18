@@ -12,6 +12,7 @@ import {
   type VerifiedWorldRelease,
 } from "./world-http";
 import { richTerminalBytesForKey, terminalBytesForKey } from "./world-keyboard";
+import { renderWorldDocuments } from "./world-documents-list";
 import { decodeViewPatchAsync } from "./screen-codec";
 import { parseWorldSeed } from "./world-seed";
 import {
@@ -1301,15 +1302,7 @@ function initWorld(): void {
 
   const renderDocumentsList = () => {
     if (!documentsList) return;
-    documentsList.textContent = "";
-    for (const docName of documentsNames) {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "btn btn-ghost btn-xs block";
-      item.textContent = docName;
-      item.addEventListener("click", () => requestDocument(docName));
-      documentsList.append(item);
-    }
+    renderWorldDocuments(documentsList, documentsNames, requestDocument);
   };
 
   const requestDocument = (docName: string) => {
