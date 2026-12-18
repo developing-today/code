@@ -1,6 +1,6 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `858bf2e0aaa740626252a420e93ea5e7d3cbf02651276568998961cddf962b60` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `d9045da1835df3d3fd8b2e960f794fad7f2af12aaac265bbc74b00ba3c401c74` (sorted paths and manifest contents).
 
 Tracked app manifests: **279**.
 
@@ -184,7 +184,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `paper-size-ref` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `particle-playground` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pastebin` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
-| `patience` | `program/` | roc-world, roc-web-wasm |
+| `patience` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pebble-sow` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `peg-solitaire` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `pentomino-tiling` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
