@@ -112,6 +112,118 @@ function editorCommands(id, text, records) {
   return [];
 }
 
+// Gamepad parity (#26276): a standard-layout gamepad (W3C "standard"
+// mapping) speaks the same token vocabulary as the keyboard, so a pad
+// press dispatches exactly the command a key press would. club/console.mjs
+// is a draw-only scene renderer with no input surface, so the mapping
+// lives here, beside the keyboard vocabulary it mirrors, and player.mjs
+// polls it into the same input() path the keyboard uses.
+//
+//   D-pad (buttons 12-15) / left stick -> Arrow keys (the WASD equivalents)
+//   A (0) -> Enter, X (2) -> Space, Y (3) -> step's keyboard peers below
+//   Start (9) -> reset, LB (4) -> undo, RB (5) -> next
+// Buttons name pad keys directly where a pad has them ("step", "undo",
+// "next", "reset"); every token still goes through commands(), so a game
+// that does not know a token answers [] exactly as it does for a key.
+const gamepadButtons = [
+  [0,"enter"],[2," "],[3,"step"],[9,"reset"],[4,"undo"],[5,"next"],
+  [12,"arrowup"],[13,"arrowdown"],[14,"arrowleft"],[15,"arrowright"],
+];
+// Controls with a command that is specific to one game's keyboard vocabulary.
+// Keep the common standard-layout actions above as the default, then override
+// only the controls whose meaning differs for these command-pad games.
+const gamepadButtonOverrides = {
+  "basalt-borough": [[1,"light"],[3,"harvest"],[4,"stair-01"],[5,"stair-12"],[6,"descend"],[9,"retry"]],
+  "cells": [[1,"c"]],
+  "chip8": [
+    [0,"1"],[1,"2"],[2,"3"],[3,"c"],[4,"step"],[5,"frame"],[6,"sample"],[9,"reset"],
+    [12,"4"],[13,"5"],[14,"6"],[15,"d"],
+  ],
+  "cloud-cobbler": [[3,"w"]],
+  "orbit": [[3,"n"]],
+};
+export const GAMEPAD_DEADZONE = 0.5;
+
+function gamepadAxisTokens(pad, id) {
+  const axes = Array.isArray(pad?.axes) ? pad.axes : [];
+  const directions = (xIndex, yIndex, tokens) => {
+    const [x,y] = [axes[xIndex],axes[yIndex]];
+    if (typeof x !== "number" || typeof y !== "number") return [];
+    const pressed = [];
+    if (y <= -GAMEPAD_DEADZONE) pressed.push(tokens.up);
+    if (y >= GAMEPAD_DEADZONE) pressed.push(tokens.down);
+    if (x <= -GAMEPAD_DEADZONE) pressed.push(tokens.left);
+    if (x >= GAMEPAD_DEADZONE) pressed.push(tokens.right);
+    return pressed;
+  };
+  if (id === "chip8") {
+    // The standard keypad layout fits the D-pad, both sticks, and four face
+    // buttons. The remaining shoulder/system buttons operate the emulator.
+    return [
+      ...directions(0,1,{up:"7",down:"8",left:"9",right:"e"}),
+      ...directions(2,3,{up:"a",down:"0",left:"b",right:"f"}),
+    ];
+  }
+  return directions(0,1,{up:"arrowup",down:"arrowdown",left:"arrowleft",right:"arrowright"});
+}
+
+/** Tokens for the controls currently held on a standard gamepad snapshot. */
+export function gamepadTokens(pad, id) {
+  if (!pad || !Array.isArray(pad.buttons)) return [];
+  const buttons = new Map(gamepadButtons);
+  const overrides = Object.hasOwn(gamepadButtonOverrides,id) ? gamepadButtonOverrides[id] : [];
+  for (const [index,token] of overrides) buttons.set(index,token);
+  const tokens = [];
+  for (const [index,token] of buttons) {
+    if (pad.buttons[index]?.pressed) tokens.push(token);
+  }
+  tokens.push(...gamepadAxisTokens(pad,id));
+  if (id === "orbit") {
+    const fireTokens = ["enter"," ","w","arrowup"];
+    const fire = fireTokens.some(token => tokens.includes(token));
+    const left = tokens.includes("arrowleft"), right = tokens.includes("arrowright");
+    // Orbit consumes a direction plus fire as one scheduled turn. Sending the
+    // two keyboard tokens separately would queue a move before the shot.
+    if (left && right) {
+      // Conflicting inputs cancel steering, including when one comes from
+      // the stick and the other from the D-pad.
+      const rest = tokens.filter(t => !["arrowleft","arrowright",...fireTokens].includes(t));
+      if (fire) rest.push("fire");
+      return [...new Set(rest)];
+    }
+    if (fire && left !== right) {
+      return [...new Set(tokens.filter(token =>
+        ![...fireTokens,"arrowleft","arrowright"].includes(token))) ,
+        left ? "left-fire" : "right-fire"];
+    }
+    if (fire) return [...new Set(tokens.filter(token => !fireTokens.includes(token))),"fire"];
+  }
+  return [...new Set(tokens)];
+}
+
+/** Newly pressed tokens since the previous snapshot (edge detection). */
+export function gamepadEdges(previous, pad, id) {
+  const held = new Set(gamepadTokens(pad,id));
+  let pressed = [...held].filter(token => !previous?.has(token));
+  if (id === "orbit") {
+    for (const [combo,parts] of [
+      ["left-fire",["arrowleft","fire"]],
+      ["right-fire",["arrowright","fire"]],
+    ]) {
+      // Releasing one side of a chord must not turn the remaining held control
+      // into a second orbit action.
+      if (previous?.has(combo) && parts.some(token => held.has(token)))
+        pressed = pressed.filter(token => !parts.includes(token));
+    }
+  }
+  return { held, pressed };
+}
+
+/** The dispatched commands for a gamepad snapshot: gamepad in, keyboard out. */
+export function gamepadCommands(id, pad, records) {
+  return gamepadTokens(pad,id).flatMap(token => commands(id, token, records));
+}
+
 export function commands(id, token, records) {
   if (typeof token !== "string") return [];
   if (token.trimStart().startsWith("{")) return [token];
