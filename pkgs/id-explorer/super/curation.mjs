@@ -1,0 +1,99 @@
+// The authority sends only a bounded list of IDs. Labels, routes and featured
+// flags always come from the local Launchpad catalog, never from a room pose.
+export const lineupKey='arcadeLineup'
+const maxRows=512, horizon=2048, shortlist=48, perVisitor=4
+const valid=id=>typeof id==='string' && /^[a-z0-9][a-z0-9_-]{0,99}$/.test(id) &&
+  !['super','constructor','prototype'].includes(id)
+const core=['rally','driftline','aurora-reach','sky-courier','asteroids','comet-rally','lanterns']
+const pinned=new Set(core)
+const byId=(a,b)=>a<b?-1:a>b?1:0
+
+// Input order is newest first. Several seconds of one person's motion cannot
+// count more than one vote for that title. No persistent voter set is needed.
+export function recentGames(rows) {
+  const votes=new Map(), players=new Map()
+  let examined=0
+  for(const {actor,game} of rows) {
+    if (++examined>maxRows) break
+    if(typeof actor!=='string'||!actor.length||actor.length>128||!valid(game)||pinned.has(game)) continue
+    let titles=players.get(actor)
+    if(!titles) players.set(actor,titles=new Set())
+    if(titles.size>=perVisitor||titles.has(game)) continue
+    titles.add(game)
+    votes.set(game,(votes.get(game)??0)+1)
+  }
+  return [...votes].sort(([a,x],[b,y])=>y-x||byId(a,b)).slice(0,shortlist).map(([id])=>id)
+}
+
+// Called inside the existing shutter transaction, only after the server has
+// checked actor reach, vacancy, revision, transit state and fixture shape.
+export function rotateArcade(sql,key,before,next) {
+  if(key!=='arcade'||before.value===true||next.value!==true) return null
+  const value=recentGames(sql.exec(
+    `SELECT actor, json_extract(payload,'$.player.game') AS game
+     FROM events WHERE seq>(SELECT coalesce(max(seq),0) FROM events)-?
+     AND kind='pose' ORDER BY seq DESC LIMIT ?`, horizon,maxRows))
+  if(!value.length) return null
+  sql.exec('INSERT OR REPLACE INTO fixtures(key,rev,value) VALUES(?,?,?)',lineupKey,next.rev,JSON.stringify(value))
+  return {rev:next.rev,value}
+}
+
+function cabinetGame(item) {
+  if(!valid(item?.id)||item.hidden||item.namespace && item.namespace!=='id') return null
+  if(item.id==='lanterns') return {id:'lanterns',title:'Lanterns'}
+  if(item.id==='rally') return {id:'rally',title:'Rally'}
+  if(typeof item.launch!=='string'||item.launch.length>2048||
+     !/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal)\//.test(item.launch)||
+     /[\\\x00-\x1f\x7f]/.test(item.launch)) return null
+  const route=new URL(item.launch,'https://hotel.invalid')
+  if(!/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal)\//.test(route.pathname)) return null
+  const name=typeof item.title==='string' ? item.title.replace(/[<>\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,80) : ''
+  return {id:item.id,title:name||item.id,launch:item.launch}
+}
+
+// Keep the opening bank in place. Allow up to three editorial picks, then
+// order the other games by recent audience and fall back to the default list.
+export function selectGames(catalog,order,featured=[]) {
+  const available=new Map()
+  for(const raw of catalog) {
+    const game=cabinetGame(raw)
+    if(game&&!available.has(game.id)) available.set(game.id,game)
+  }
+  const chosen=[]
+  function use(id) {
+    if(chosen.length>=24||!available.has(id)) return
+    chosen.push(available.get(id))
+    available.delete(id)
+  }
+  for(const id of core) use(id)
+  if(Array.isArray(order)&&order.length) {
+    const picks=[...new Set(featured)].filter(id=>available.has(id)).sort(byId)
+    for(const id of picks.slice(0,3)) use(id)
+    for(const id of order.slice(0,shortlist)) if(valid(id)) use(id)
+  }
+  for(const id of available.keys()) {
+    if(chosen.length>=24) break
+    use(id)
+  }
+  return chosen
+}
+
+// Call at boot and on the existing pose cadence. World watches are scoped to
+// modal panels, whereas cabinet selection must survive every panel close.
+export function arcadeRefresh(api,featured) {
+  const cabinets=api.objects.filter(o=>o.kind==='cabinet')
+  let last,initialized=false
+  return ()=>{
+    const order=api.read(lineupKey,null)
+    if(initialized&&order===last) return false
+    const games=selectGames(api.catalog,order,featured)
+    if(!games.length) return false
+    for(const o of cabinets) {
+      o.game=games[o.slot%games.length]
+      o.label=api.skin?.labels?.cabinet||o.game.title
+    }
+    last=order
+    initialized=true
+    return true
+  }
+}

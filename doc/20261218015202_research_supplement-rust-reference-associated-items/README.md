@@ -14,6 +14,7 @@ Associated items are items declared inside traits or defined inside `impl` block
 3. **Associated constants**
 
 Every associated item kind appears in two forms (`[items.associated.decl-def]`):
+
 - **Declarations** (in traits): specify signatures that form the trait contract available on generic type parameters.
 - **Definitions** (in `impl` blocks, or as default implementations in traits where permitted): provide the concrete implementation.
 

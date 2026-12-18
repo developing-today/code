@@ -1387,6 +1387,7 @@ export function feedQuery(p,viewer=null,range=null) {
     "Unknown public feed");
   const allowed=new Set(["feed","limit","before","after"]);
   if (feed==="room" || feed==="target") allowed.add(feed);
+  if (feed==="mine") allowed.add("target");
   for (const key of p.keys()) check(allowed.delete(key),"Unexpected or duplicate feed parameter");
   const newer=p.has("after");
   check(!newer || !p.has("before"),"Choose before or after");
@@ -1421,6 +1422,8 @@ export function feedQuery(p,viewer=null,range=null) {
     args.push(normalized(normalizeTarget,p.get("target")));
   } else if (feed==="mine") {
     check(viewer,"Sign in at Launchpad to view your public history",401);
+    if (p.has("target"))
+      return ownTarget(viewer,normalized(normalizeTarget,p.get("target")),first,last,order,limit,compact);
     source="events INDEXED BY event_actor";
     scope="actor=? AND ";
     args.push(viewer);
@@ -1447,6 +1450,39 @@ export function feedQuery(p,viewer=null,range=null) {
   return {sql,args,limit};
 }
 
+// Filter a fixed slice of this account's public event index. Resolve only
+// matching cards. The progress row survives even if none matched. An actor
+// cannot be chosen by a request and the target is compared as data only.
+function ownTarget(viewer,target,first,last,order,limit,compact) {
+  const budget=256;
+  const context=compact?"events":"post_context";
+  const fields=compact?"e.target,e.category,e.image,e.quote_id,e.preview,e.pack_label":
+    "c.target,c.category,c.image,c.quote_id,c.preview,o.body,b.data,b.size";
+  const joins=compact?"":`LEFT JOIN post_context c ON c.seq=e.seq
+    LEFT JOIN objects o ON o.id=e.id AND c.preview IS NULL
+    LEFT JOIN blobs b ON b.hash=o.hash`;
+  // Bound the actor seek before probing the target. CROSS JOIN preserves
+  // this loop order even if a single target has millions of comments.
+  const sql=`WITH candidates AS MATERIALIZED (
+      SELECT seq FROM events INDEXED BY event_actor
+      WHERE actor=? AND seq BETWEEN ? AND ? ORDER BY seq ${order} LIMIT ${budget+1}
+    ), progress AS (
+      SELECT CASE WHEN count(*)>${budget} THEN
+        (SELECT seq FROM candidates ORDER BY seq ${order} LIMIT 1 OFFSET ${budget-1})
+      END AS scanned FROM candidates
+    ), matched AS MATERIALIZED (
+      SELECT page.seq FROM (SELECT seq FROM candidates ORDER BY seq ${order} LIMIT ${budget}) page
+      CROSS JOIN ${context} x ON x.seq=page.seq
+      WHERE x.target=? ORDER BY page.seq ${order} LIMIT ?
+    )
+    SELECT progress.scanned,e.id,e.seq,e.room,e.actor,e.created,e.reply,${fields}
+    FROM progress LEFT JOIN matched ON 1
+    LEFT JOIN events e ON e.seq=matched.seq
+    ${joins}
+    ORDER BY matched.seq ${order}`;
+  return {sql,args:[viewer,first,last,target,limit+1],limit,intersection:target};
+}
+
 function feedItem(row) {
   const {id,seq,room,actor,created}=row, result={id,seq,room,actor,created};
   for (const name of ["target","category","image"]) {
@@ -1468,10 +1504,17 @@ function feedItem(row) {
 }
 
 export async function readFeed(db,p,viewer=null,range=null) {
-  const {sql,args,limit}=feedQuery(p,viewer,range);
-  // A ranged read can run on a read-only, pre-indexed archive mirror.
-  if (!range) await init(db);
+  const {sql,args,limit,intersection}=feedQuery(p,viewer,range);
+  // Mirrors and scoped intersections require pre-existing indexes. Never
+  // initialize or rebuild a large database on an intersection request.
+  if (!range && !intersection) await init(db);
   const {results}=await db.prepare(sql).bind(...args).all();
+  if (intersection) {
+    const hits=results.filter(r=>r.seq!=null);
+    check(hits.every(r=>r.actor===viewer && r.target===intersection),"Graph scope mismatch",503);
+    return {items:hits.slice(0,limit).map(feedItem),
+      next:hits.length>limit?hits[limit-1].seq:(results[0]?.scanned??null)};
+  }
   return {items:results.slice(0,limit).map(feedItem),next:results.length>limit?results[limit-1].seq:null};
 }
 
@@ -1537,11 +1580,11 @@ async function checkMirror(primary,{db,first,last,format}) {
 async function historyPage(env,p,viewer) {
   if (env.GRAPH_HISTORY===undefined) return readFeed(env.GRAPH,p,viewer);
   // Validate scope, viewer and cursors before consulting any archive.
-  const {limit}=feedQuery(p,viewer);
+  const {limit,intersection}=feedQuery(p,viewer);
   const newer=p.has("after");
   const cursor=Number(p.get(newer?"after":"before") ?? (newer?0:Infinity));
   const catalog=historyRanges(env);
-  await init(env.GRAPH);
+  if (!intersection) await init(env.GRAPH);
   if (catalog.length>1) {
     const head=await env.GRAPH.prepare("SELECT seq FROM events ORDER BY seq DESC LIMIT 1").first();
     check(head && head.seq>=catalog.at(-2).last,"Graph history ahead of primary",503);

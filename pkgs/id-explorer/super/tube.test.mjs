@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {address,directory,warehouse} from './tube.mjs'
+import {machine,address,directory,warehouse,replayTrip} from './tube.mjs'
 
 function model() {
   const player={x:0,y:0}, catalog=Array.from({length:4100},(_,i)=>({title:'Game '+i,id:'g'+i}))
@@ -56,6 +56,36 @@ test('Interaction oracle launches a real catalogue item and enforces maintenance
   assert.deepEqual(messages,['g0','Maintenance'])
 })
 
+test('spectator replay oracle • independent clocks reproduce launch, crossing, tunnel and return',t=>{
+  const saved=globalThis.document
+  if(!saved)globalThis.document={createElement:()=>({})}
+  const {api,player,press,submit,advance,floor}=model()
+  t.after(()=>{api.close();if(!saved)delete globalThis.document})
+  press('tube');press('tube');press('tube')
+  submit(1,0)
+  const rider={x:0,y:0,trip:[10000,0,0,1088,0,0]}
+  advance(121) // Initial frame completes the zero-length approach.
+  const crossing=replayTrip(rider,12000)
+  assert.ok(Math.abs(player.x-crossing.x)<.001&&Math.abs(player.y-crossing.y)<.001)
+  assert.equal(crossing.ride.from.kind,'tube')
+  assert.equal(crossing.ride.to.kind,'iris')
+  assert.equal(replayTrip(rider,12000,true).x,0)
+  assert.equal(replayTrip(rider,14500,true).x,1088)
+  const ctx=new Proxy({},{get:()=>()=>{}})
+  let drawn=0
+  floor.drawRemote(ctx,crossing,()=>drawn++)
+  assert.equal(drawn,1)
+  floor.drawRemote(ctx,replayTrip(rider,13800),()=>drawn++)
+  assert.equal(drawn,1,'underground stretch hides the passenger')
+  const end=replayTrip(rider,15300)
+  assert.equal(end.x,1088)
+  assert.equal(end.ride,null)
+  const back=replayTrip({x:1088,y:0,trip:[16000,1088,0,0,0,1]},18000)
+  assert.equal(back.ride.from.kind,'iris')
+  assert.ok(Math.abs(back.x+crossing.x-1088)<.001)
+  assert.equal(rider.x,0,'render samples leave the accepted anchor unchanged')
+})
+
 test('Journey oracle covers initialization, warning once, registered returns, cancellation and disconnect',t=>{
   const saved=globalThis.document
   if(!saved) globalThis.document={createElement:()=>({})}
@@ -102,4 +132,18 @@ test('Journey oracle covers initialization, warning once, registered returns, ca
   submit(9,2);advance(150);disconnect();advance(1)
   assert.deepEqual(player,before)
   assert.equal(messages.at(-1),'Maintenance')
+})
+
+test('Cabinet variants • fixed deals repeat and never mutate primary launches, other apps or override routes',()=>{
+  const p={x:2,y:0}
+  const base={id:'asteroids',title:'Asteroids',launch:'/try/player/?app=asteroids'}
+  const variant=machine(base,p,3)
+  assert.ok(variant.seed>0)
+  assert.equal(variant.launch,base.launch+'&seed='+variant.seed)
+  assert.deepEqual(machine(base,p,3),variant)
+  assert.equal(base.title,'Asteroids')
+  assert.equal(machine({id:'rally'},p,3).seed,variant.seed)
+  assert.ok(machine({id:'lanterns'},p,3).mirror)
+  for(const item of [{id:'notes',launch:'/try/player/?app=notes'},{...base,launch:base.launch+'&seed=44'},
+    {...base,launch:base.launch+'&peer=example'},{...base,launch:'/try/player/?app=timer'}])assert.equal(machine(item,p,3),item)
 })

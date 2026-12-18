@@ -19,6 +19,13 @@ test('Super catalog oracle • a single discoverable world, 24 different curated
 test('Super release oracle • every local import is staged and cached, server and test code stay private',()=>{
   const shell=source('build-starter.sh')
   const staged=new Set(shell.match(/cp super\/\{([^}]+)\}/)[1].split(','))
+  for(const [,name] of shell.matchAll(/^cp super\/(\S+\.mjs) "\$dest\/super\/(?:avatars\/)?"/gm))staged.add(name)
+  const bundles=new Set()
+  for(const [,name] of shell.matchAll(/^node_modules\/\.bin\/esbuild super\/(\S+\.mjs) --bundle .*--outfile="\$dest\/super\/\1"/gm)){
+    staged.add(name)
+    bundles.add(name)
+  }
+  assert.ok(bundles.has('marks.mjs'))
   const sw=source('super/sw.mjs')
   const visited=new Set()
   function visit(name) {
@@ -27,6 +34,7 @@ test('Super release oracle • every local import is staged and cached, server a
     assert.ok(staged.has(name),'Unstaged '+name)
     assert.ok(sw.includes("'"+name+"'"),'Missing offline dependency '+name)
     const mod=source('super/'+name)
+    if(bundles.has(name))return // esbuild follows and inlines this subtree
     for(const [,path] of mod.matchAll(/(?:from\s*|import\s*\(\s*)['"]\.\/([^'"]+\.mjs)['"]/g))visit(path)
   }
   visit('main.mjs')

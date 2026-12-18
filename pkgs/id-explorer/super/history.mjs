@@ -1,5 +1,6 @@
 // Personal route journal. Public chat and authenticated world decisions have
 // their own logs. Never pass arbitrary UI text to the private save endpoint.
+import {gestures,stickers} from './expressions.mjs'
 const prefix = 'super/route/v1/'
 const maxEvents = 128, maxPages = 256, maxBytes = 512 * 1024
 const encoder = new TextEncoder()
@@ -25,7 +26,7 @@ export function sample(type, data, player, seq, at, online) {
     e.enabled=data.value
   }
   if ((e.type==='fixture' || data.action==='interact') && token(data.key)) e.kind=data.key
-  if (data.action==='gesture' && ['wave','dance','♥','★','☕','♫'].includes(data.value)) e.emote=data.value
+  if (data.action==='gesture' && (gestures.includes(data.value)||stickers.includes(data.value)||data.value==='trophy')) e.emote=data.value
   for (const k of flags) if (typeof data[k] === 'boolean') e[k] = data[k]
   for (const k of labels) if (token(data[k])) e[k] = data[k]
   return e
@@ -177,10 +178,13 @@ export async function uploadOne(db,id,send=fetch) {
 }
 
 export function history(api) {
+  const scenes=recentScene()
   const run = crypto.randomUUID()
   let seq=0, events=[], status='', busy=false, closed=false, generation=0
   const ready = (async()=>{
-    const id = await owner()
+    // Named rooms have separate local journals. Their namespace cannot
+    // pass the save-account check used for official hotel backups.
+    const id = api.place?'place/'+api.owner()+'/'+api.place:await owner()
     const db = await database(id).catch(()=>memoryPages())
     const codec = await import('../graph/pack.mjs').catch(()=>null)
     return {id,db,codec}
@@ -365,10 +369,12 @@ export function history(api) {
           b.textContent=label()
           if(enabled(id))void sync()
         })
-      } else node(tools,'small','Guest journal on this browser. Open Super signed in for private backups.')
+      } else node(tools,'small',api.place?'This room has a separate journal on this browser.':'Guest journal on this browser. Open Super signed in for private backups.')
+      button(tools,"Around me",()=>reviewScene(api,scenes.read(performance.now()),show))
       button(tools,'Clear local journal',async b=>{
         if(b.textContent!=='Confirm local clear'){b.textContent='Confirm local clear';return}
         generation++
+        scenes.clear()
         events=[]
         await writing
         await db.clear()
@@ -379,5 +385,99 @@ export function history(api) {
       await localPage()
     }).catch(err=>{note.textContent=err.message})
   }
-  return {log,show,flush,stop}
+  return {log,show,flush,stop,capture:scenes.capture}
+}
+
+// A short, volatile movement review. No participant identifier, name, chat,
+// typed text, profile, shared state or replay packet enters a route page.
+export function recentScene() {
+  const ring=[]
+  let last=-Infinity
+  function expire(at) {
+    while(ring.length && at-ring[0].at>60000)ring.shift()
+  }
+  function capture(at,me,others,online) {
+    if(at<last+200)return
+    last=at
+    expire(at)
+    const actors=[]
+    for(const p of [me,...(online?others:[])]) {
+      if(actors.length===96)break
+      if(Math.abs(p.x-me.x)>480||Math.abs(p.y-me.y)>270)continue
+      actors.push({x:Math.round(p.x),y:Math.round(p.y),face:p.face===-1?-1:1,
+        jump:Math.round(p.jump||0),color:/^#[0-9a-f]{6}$/i.test(p.color)?p.color:'#f5ba74',
+        emote:(gestures.includes(p.emote)||stickers.includes(p.emote)||['fall','sit'].includes(p.emote))?p.emote:'',
+        playing:!!p.game})
+    }
+    ring.push({at,actors,offline:!online})
+  }
+  return {capture,read(at){expire(at);return ring.slice()},clear(){ring.length=0;last=-Infinity}}
+}
+
+function reviewScene(api,frames,back) {
+  const root=api.panel('Around me')
+  function append(tag,text='') {
+    const el=document.createElement(tag)
+    el.textContent=text
+    root.append(el)
+    return el
+  }
+  append('small','The last minute of nearby movement in this tab. Names and chat are omitted. The room itself is still live.')
+  if(!frames.length) {append('p','Walk around to start a new clip.');return}
+  const canvas=append('canvas'),c=canvas.getContext('2d')
+  canvas.width=960;canvas.height=540
+  canvas.style.cssText='width:100%;max-height:45vh;object-fit:contain;border-radius:12px;margin-top:10px'
+  const info=append('p')
+  const seek=append('input')
+  seek.type='range';seek.min='0';seek.max=String(frames.length-1);seek.value='0'
+  seek.setAttribute('aria-label','Room frame');seek.style.width='100%'
+  const play=append('button','Play'),step=append('button','Next frame')
+  let timer,i=0
+  function draw() {
+    const {at,actors,offline}=frames[i],me=actors[0]
+    seek.value=String(i)
+    info.textContent=api.room(me.x,me.y)+(offline?' *':'')+' · '+((at-frames[0].at)/1000).toFixed(1)+' s · '+(actors.length-1)+' nearby'
+    c.fillStyle='#0d1d28';c.fillRect(0,0,960,540)
+    c.save()
+    c.translate(480-me.x,290-me.y)
+    c.fillStyle='#153740'
+    for(let x=me.x-480-me.x%64;x<me.x+544;x+=64)for(let y=me.y-320-me.y%64;y<me.y+320;y+=64)c.fillRect(x,y,61,61)
+    c.fillStyle='#295160'
+    if(me.y>=0)for(const o of api.objects) {
+      if(Math.abs(o.x-me.x)>480+o.w/2||Math.abs(o.y-me.y)>300+o.h/2)continue
+      c.fillRect(o.x-o.w/2,o.y-o.h/2,o.w,o.h)
+    }
+    for(let j=Math.max(0,i-18);j<i;j++) {
+      const q=frames[j].actors[0]
+      c.fillStyle='#79cbba';c.fillRect(q.x-3,q.y-3,6,6)
+    }
+    for(const p of [...actors].sort((a,b)=>a.y-b.y)) {
+      c.save()
+      if(p===me){
+        c.strokeStyle='#ffdb91';c.lineWidth=3
+        c.beginPath();c.ellipse(p.x,p.y,25,10,0,0,Math.PI*2);c.stroke()
+      }
+      api.avatar(c,{...p,id:p===me?'self':'neighbor'})
+      const label=p.playing?'Playing':p.emote|| (p===me?'You':'')
+      if(label){c.font='bold 20px system-ui';c.textAlign='center';c.fillStyle='#fff2bc';c.fillText(label,p.x,p.y-p.jump-68)}
+      c.restore()
+    }
+    c.restore()
+  }
+  function pause(){clearTimeout(timer);play.textContent='Play'}
+  function advance() {
+    draw()
+    if(i===frames.length-1)return pause()
+    timer=setTimeout(()=>{i++;advance()},Math.min(1000,frames[i+1].at-frames[i].at))
+  }
+  play.onclick=()=>{
+    if(play.textContent==='Pause')return pause()
+    if(i===frames.length-1)i=0
+    play.textContent='Pause';advance()
+  }
+  step.onclick=()=>{pause();i=Math.min(frames.length-1,i+1);draw()}
+  seek.oninput=()=>{pause();i=Number(seek.value);draw()}
+  append('button','Back to journal').onclick=back
+  api.onClose(pause)
+  draw()
 }

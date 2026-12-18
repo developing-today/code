@@ -144,6 +144,14 @@ small {
 #hint:empty {
   display: none;
 }
+#spoken {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 footer {
   bottom: max(18px, env(safe-area-inset-bottom));
   justify-content: space-between;
@@ -312,4 +320,66 @@ iframe {
 #content .people {
   padding: 9px 0;
   border-top: 1px solid #554261;
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  #hint {
+    top: auto;
+    bottom: calc(22px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 340px);
+    font-size: 13px;
+  }
+  #keys {
+    display: none;
+  }
+}
+@media (max-width: 570px) and (orientation: landscape) {
+  #hint {
+    bottom: calc(138px + env(safe-area-inset-bottom));
+    max-width: 92vw;
+  }
+}
+@media (max-width: 480px) {
+  #hud:has(#recover:not([hidden])) .sign b {
+    display: none;
+  }
+  #hud:has(#recover:not([hidden])) {
+    flex-wrap: wrap;
+  }
+}
+
+.super-rooms button {
+  margin: 4px 6px 4px 0;
+}
+.super-rooms label {
+  display: block;
+  margin: 12px 0 6px;
+}
+.super-rooms input:not([type="checkbox"]),
+.super-rooms textarea {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  border-radius: 9px;
+  border: 1px solid #81719c;
+  background: #171328;
+  color: inherit;
+  font: 16px / 1.4 monospace;
+  padding: 10px;
+}
+.super-rooms input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.super-rooms [role="status"] {
+  color: #7bf6d1;
+}
+.super-rooms details {
+  margin: 12px 0;
+}
+.super-rooms summary {
+  cursor: pointer;
+  padding: 10px 0;
 }

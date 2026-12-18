@@ -31,7 +31,7 @@ dialog.id-palette::backdrop {
   border-radius: 10px;
   background: var(--bg, #09131f);
   color: inherit;
-  font: 16px/1.3 inherit;
+  font: 16px / 1.3 inherit;
 }
 
 .id-palette-close {

@@ -148,15 +148,15 @@ series landed on `main`) measured producer reliability across multiple
 work shapes compared against the `#10192` baseline (`61%` verbatim, `21%`
 compile fixes, `17%` expectation fixes):
 
-| Workstream / cohort | Outcome | Verbatim pass | Fixes / attrition | Landing evidence |
-| --- | --- | --- | --- | --- |
-| `#20793` Spec-derived test tables (`b1–b2`) | **10/10** landed (`29/29` tests pass) | **60%** (`6/10`) | `30%` trivial 1-line `HashProfile` arg; **10%** oracle refinement | PR `#27614` (beating `17%` oracle baseline) |
-| `#20789` Malformed-input codec corpora | **6/6** remaining landed (`16/16` pass) | **67%** (`4/6`) | `33%` single root cause (`Unsupported` vs `Malformed`) | PR `#27616` |
-| `#20792` ID docs-vs-code drift audits | **30/32** unmerged landed (`14` prior on `main`) | **94%** (`30/32`) | `2` `b7` folders blocked by Google Docs MIME corruption | PR `#27613`, `#27639`, `#27640` |
-| `#20788` & `#20791` Triage / Ingress census | **100%** consolidated on `main` | — | Resolved via `#21877` (`50/50`) and `#22443` | Closed / consolidated |
-| `b93`/`b94` Dec 9 Rust contract test suites | **37/58** unmerged landed (`10` prior on `main`) | — | `21` deferred after ~9 days of API drift (`4` hit Rust 2024 `gen` keyword) | PRs `#27617`, `#27618`, `#27640` |
-| `#21513` Open-ended research supplements | `144` (`b306–b341` + `b174-v2`) landed across 3 PRs | — | Exhausted ID Phase 1 scope around ~b300; drifted into CLI manpages & duplicated `b74` in `b324` (`1,110` `b1–b305` left to curate) | PRs `#27610`–`#27612`, `#27642` |
-| `id-18437-pass4-leases-lifecycle-wiring-v1` | **1/1** landed (`92` files, `5` commits) | — | Producer compiled & verified (`compiled_by_producer: true`); required 14-conflict merge-up + BLAKE3 fixture regen (`shell-contract` rev 29) | PR `#27608`, `#27651` |
+| Workstream / cohort                         | Outcome                                             | Verbatim pass     | Fixes / attrition                                                                                                                           | Landing evidence                            |
+| ------------------------------------------- | --------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `#20793` Spec-derived test tables (`b1–b2`) | **10/10** landed (`29/29` tests pass)               | **60%** (`6/10`)  | `30%` trivial 1-line `HashProfile` arg; **10%** oracle refinement                                                                           | PR `#27614` (beating `17%` oracle baseline) |
+| `#20789` Malformed-input codec corpora      | **6/6** remaining landed (`16/16` pass)             | **67%** (`4/6`)   | `33%` single root cause (`Unsupported` vs `Malformed`)                                                                                      | PR `#27616`                                 |
+| `#20792` ID docs-vs-code drift audits       | **30/32** unmerged landed (`14` prior on `main`)    | **94%** (`30/32`) | `2` `b7` folders blocked by Google Docs MIME corruption                                                                                     | PR `#27613`, `#27639`, `#27640`             |
+| `#20788` & `#20791` Triage / Ingress census | **100%** consolidated on `main`                     | —                 | Resolved via `#21877` (`50/50`) and `#22443`                                                                                                | Closed / consolidated                       |
+| `b93`/`b94` Dec 9 Rust contract test suites | **37/58** unmerged landed (`10` prior on `main`)    | —                 | `21` deferred after ~9 days of API drift (`4` hit Rust 2024 `gen` keyword)                                                                  | PRs `#27617`, `#27618`, `#27640`            |
+| `#21513` Open-ended research supplements    | `144` (`b306–b341` + `b174-v2`) landed across 3 PRs | —                 | Exhausted ID Phase 1 scope around ~b300; drifted into CLI manpages & duplicated `b74` in `b324` (`1,110` `b1–b305` left to curate)          | PRs `#27610`–`#27612`, `#27642`             |
+| `id-18437-pass4-leases-lifecycle-wiring-v1` | **1/1** landed (`92` files, `5` commits)            | —                 | Producer compiled & verified (`compiled_by_producer: true`); required 14-conflict merge-up + BLAKE3 fixture regen (`shell-contract` rev 29) | PR `#27608`, `#27651`                       |
 
 ## Best-Fit Work Ranking (Evidence-Backed)
 
@@ -186,7 +186,8 @@ Tracked under Programme Hardening Epic `#27621` (linked from hub `#20785`):
 6. **Post-merge Drive archival & fast landing cadence (`#27627`)**: Move landed folders promptly to `published/landed/` (and superseded duplicates to `published/superseded/`), keeping the active `published/` backlog small.
 
 Related programme epics:
-- `#20785` — Core tracking hub (*epic of epics*)
+
+- `#20785` — Core tracking hub (_epic of epics_)
 - `#27621` — Programme hardening (shortcomings & guardrails)
 - `#27622` — Bounded deterministic conformance test vectors (`id-caps`, Pass 4 wire codecs, `mcpx`, `fleet`)
 - `#27623` — Bounded cross-repo contract, schema, and CLI drift audits
