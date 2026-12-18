@@ -239,3 +239,69 @@ The new plan uses two bounded seeks. The older query first materializes 257 cand
 3. Compare the candidate SQL on a single host. Extend native object counts with explicit disk guards. Keep the 96-socket admission ceiling until tests with 960 simultaneous visitors, slow consumers, replay after reconnect, multiple ingress gateways and measured costs justify an increase.
 4. Leave private instances, friend policy, player trade, administration and general profile progression unclaimed. Test access revocation and recording boundaries before opening any isolated or economic activity. Maintain the official world as the default.
 5. Recheck the [full breakdown](status.md), including languages, guest ABI, cross-device distribution, graph and cloud service requirements outside the hotel. Mark a bar met only when a linked check covers the whole claim.
+
+## 18 December · Larger graphs and interrupted sessions
+
+### Native graph, 10,000,031 objects
+
+[Run](https://github.com/dezren39/fleet/actions/runs/50310128574) · [raw timings and plans](native10.json) · [harness #27777](https://github.com/developing-today/code/pull/27777) · #27791
+
+One disposable SQLite file held 2,500,000 events, 10,000,031 native descriptors, 5,000,031 blobs, and 5,000,000 publication references. The loader checked 251 reconstructed packs. Loading took 852.73 s or 11,727 object rows/s before indexing. Index creation took 135.98 s. The temporary actor/target projection took 12.35 s and 265,170,944 additional bytes. The final file used 15,517,712,384 bytes. Peak process memory reached 777,540 KiB.
+
+| Operation     | Reads | p50 ms | p95 ms | p99 ms |
+| ------------- | ----: | -----: | -----: | -----: |
+| recent before |   500 |  0.962 |  2.063 |  4.521 |
+| mine before   |   500 |  1.421 |  5.649 |  7.234 |
+| target before |   500 |  1.281 |  4.654 |  6.188 |
+| incoming      |  1000 |  0.466 |  0.777 |  1.071 |
+| intersection  |  1000 |  0.771 |  2.612 |  3.819 |
+| projected     |  1000 |  0.314 |  0.552 |  1.006 |
+| recent after  |   500 |  0.901 |  1.483 |  1.873 |
+| mine after    |   500 |  1.329 |  4.747 |  5.263 |
+| target after  |   500 |  1.227 |  4.007 |  5.014 |
+
+For the intersection benchmark the extra projection cut p95 by a factor of 4.73. This alternate index is disposable. Before using an index on live data, measure build and rebuild cost, transaction overhead, drift detection and recovery from a stale index. Journal durability, text search, authentication, concurrent production writes and network delays were excluded from this run. A page read can fetch several objects. Point lookups are a separate check. The file exceeds the 10 GB planning budget. At the observed bytes per object, 100M objects would take about 155 GB before temporary space and durable logging. The runner started with 86.4 GB free.
+
+In parallel with the compact single-shard work, split ten sealed partitions by owner and stable entity range. Place an immutable indexed segment behind its manifest. Keep a small mutable tail per owner. Use a directory generation, per-partition cursor and a deterministic tie-breaker for a merged page. Freeze one range, copy and verify its root, replay the tail, then atomically change the directory generation. Maintain the prior read path until all earlier cursors drain. Test duplicates and gaps across migration and crash boundaries. Hot rooms can use multiple read replicas without splitting player membership. These are proposed experiments.
+
+### SQL decision
+
+[Matched run](https://github.com/developing-today-forks/fleet/actions/runs/50311136082) · [query plans and intervals](paired.json) · [decision](../../pkgs/id-explorer/super/native-paired.md) · #27763
+
+Both experimental query plans regressed on some workloads in the matched comparison. Keep the original production SQL. [Final rerun](https://github.com/developing-today-forks/fleet/actions/runs/50312431410) on 42a3b2517457 passed all 11 graph tests with 288 actor-window combinations, followed by a smoke run of the measurement harness. The performance decision comes from the larger matched run.
+
+### Recovery, offline and privacy
+
+[Recovery suite](https://github.com/dezren39/fleet/actions/runs/50312830747) on 233dff8f58d2 passed 223 checks without skips, guest chat and SQLite restart, a trip from reception to 101. 2. and back, generated cabinet, offline game collection, two phone orientations, replay, and shared props. [#27788](https://github.com/developing-today/code/pull/27788) merged at 102cc86d2579. Signed activity has a 15-minute lease with an idle renewal after 12 minutes. Older or uncooperative clients can still retain access until expiry. Pending motion now survives reload subject to device storage. Replay uploads and deletes pin revisions and leave recoverable receipts. See [account guards](../../pkgs/id-explorer/super/auth.md), [movement](../../pkgs/id-explorer/super/sync.md) and [archive recovery](../../pkgs/id-explorer/super/sdk.md).
+
+The three scripted chat interactions took 124, 123 and 104 ms including UI automation and observation. #27795 tracks separating submit, durable write, receipt and paint. The first phone and desktop frames measured 206.9 and 209.2 ms with a deliberate 120 ms entry delay. #27731 tracks the public path.
+
+### Local contacts, text navigation and deployment diagnostics
+
+[Contacts and fallback](https://github.com/developing-today-forks/fleet/actions/runs/50314012169) at 79f6b33103fd passed all 228 checks. The browser read reception with the canvas context disabled, refreshed, returned focus, reopened the summary with R and used X at the desk. The guest pair saved and cleared a [local petname](screenshots/super-online-friends.png), checked the other browser and outgoing frames, then blocked, reloaded and unblocked the contact. A personal star never grants consent on another person's behalf. [Contact rules](../../pkgs/id-explorer/super/contacts.md) · [Text projection](../../pkgs/id-explorer/super/room-text.md) · [Role design](../../pkgs/id-explorer/super/roles.md).
+
+[Release run 50305086854](https://github.com/developing-today/code/actions/runs/50305086854) failed when the Worker rejected a digest-free upload before the test transport finished sending it. [#27796](https://github.com/developing-today/code/pull/27796) exercises unread body denial through the real router, keeping full valid uploads and cross-account checks through Miniflare. [20 repetitions](https://github.com/dezren39/fleet/actions/runs/50314293321) passed. The wider Explorer and peer-view suite passed 527 tests, skipped 4 and failed none. Production storage code did not change.
+
+### Optional rooms and disputed offline movement
+
+[Two-identity test and full walkthrough](https://github.com/developing-today-forks/fleet/actions/runs/50315296039) on ae7a58dfa74e passed 242 checks with no skips. It tested two isolated browser profiles, actual WebSockets and SQLite storage with a local cookie issuer. In [#27799](https://github.com/developing-today/code/pull/27799) an owner named a room and created an invite. The other visitor entered and received a message. Revoking access evicted that visitor. The old link could no longer admit them. Both returned to the official hotel. Separate Worker tests covered durable restart, policy changes, owner-only metadata and allowed accounts. Inbox tests included profile unavailability, a cookie switch and a second tab. The credentials were test fixtures. Real provider login remains a separate check.
+
+An offline browser restored six real motion samples after reload. The Worker accepted them. A second trace had enough time to travel but crossed a wall. The [warning](screenshots/super-resume-warning.png) allowed the guest to stay offline. A local shuffle and draft never reached the shared game. Accepting the [checkpoint](screenshots/super-resume-confirmed.png) discarded the draft. Only the next deliberate shuffle reached revision one. See [test procedure](../../pkgs/id-explorer/super/resume-smoke.mjs).
+
+[Room guide](../../pkgs/id-explorer/super/places.md) · [Admission limits](../../pkgs/id-explorer/super/places-server.md) · [Cookie test scope](../../pkgs/id-explorer/super/signed-smoke.md) · #27793. One world per signed owner. A visitor needs a valid link or the owner's hotel ID with access. A public room permits anyone signed in who knows its address and is not blocked. Private rooms do not inherit the hotel's shared fixtures. The owner can review individual IDs from their local friends. Custom passwords, searchable directory, role or currency requirements and automatic membership changes remain open.
+
+### Compact properties
+
+[Local trial](https://github.com/dezren39/fleet/actions/runs/50315655346) at 78c448bbe25e · [raw query distributions](compact.json) · [encoding and checks](bench/compact-points.md) · [#27800](https://github.com/developing-today/code/pull/27800)
+
+| Properties |    File bytes | Index bytes | Hit p50 ms | Hit p99 ms | Verified p99 ms | Miss p99 ms | Top p99 ms | Deep p99 ms |
+| ---------: | ------------: | ----------: | ---------: | ---------: | --------------: | ----------: | ---------: | ----------: |
+|  1,000,000 |   105,021,440 |  58,421,248 |     0.0208 |     0.1392 |          0.1537 |      0.0578 |     0.1041 |      0.2296 |
+|  5,000,000 |   527,818,752 | 292,352,000 |     0.0212 |     0.0850 |          0.1145 |      0.0319 |     0.1007 |      0.3362 |
+| 10,000,000 | 1,060,790,272 | 587,956,224 |     0.0230 |     0.0903 |          0.1053 |      0.0291 |     0.0942 |      0.2756 |
+
+One file grew across all three checkpoints. Each had 2,000 observations per query. SQLite quick checks, full digests, reconstructed sampled graph packs and ranked cursor ordering passed after reopen. At 10M the average allocation was 106.08 bytes per property. This stores a homogeneous score property and 256 packed subjects. It omits arbitrary object shapes, admission, text search, public history, WAN and live index maintenance. It answers S3.1 and S3.2 for this workload only. It does not shrink the full native graph to the same size.
+
+### Second public check
+
+Cloudflare served 901ef7230b8a and then ba4024aedd65 on December 18. The [release probe at ba4024aedd65](https://github.com/developing-today-forks/fleet/actions/runs/50315885067) checked the public shell, module types, catalog, guest presence in both directions, departure and service-worker reload while offline. It made no chat posts, scores or furniture edits. Sequential requests took 429 ms for HTML, 180 ms for the entry module, 228 ms for the service worker, 233 ms for CSS, 267 ms for the directory and 77 ms for a non-upgrade 426. These are single requests from a remote runner. #27731 tracks warm and cold samples. Check the [public revision](https://id-launchpad.developing-today.workers.dev/version) separately for later merges.
