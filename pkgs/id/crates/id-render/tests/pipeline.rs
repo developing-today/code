@@ -187,6 +187,33 @@ fn text_whitespace_collapses_decision_5849_s2_1() {
 }
 
 #[test]
+fn preformatted_source_preserves_indentation_and_inline_whitespace() {
+    let src = concat!(
+        r#"<document version="1"><page title="T"><pre>  one"#,
+        "\n    <code>two  three</code>\n  ",
+        r#"</pre><pre> </pre><text>  normal   text  </text></page></document>"#,
+    );
+    let doc = parse_and_validate(src).expect("valid code example");
+    let Node::Element(page) = &doc.root.children[0] else {
+        panic!("expected page");
+    };
+    let [Node::Element(pre), Node::Element(blank), Node::Element(ordinary)] =
+        page.children.as_slice()
+    else {
+        panic!("expected two pre blocks and a normal text element");
+    };
+    let [Node::Text(before), Node::Element(code), Node::Text(after)] = pre.children.as_slice()
+    else {
+        panic!("expected text around an inline code element");
+    };
+    assert_eq!(before, "  one\n    ");
+    assert_eq!(code.children, [Node::Text("two  three".to_owned())]);
+    assert_eq!(after, "\n  ");
+    assert_eq!(blank.children, [Node::Text(" ".to_owned())]);
+    assert_eq!(ordinary.children, [Node::Text("normal text".to_owned())]);
+}
+
+#[test]
 fn sole_section_may_omit_title_decision_5849_s4_1() {
     let src = r#"<document version="1"><page title="T"><section><text>x</text></section></page></document>"#;
     assert!(parse_and_validate(src).is_ok());
