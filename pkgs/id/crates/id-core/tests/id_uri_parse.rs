@@ -485,3 +485,17 @@ proptest! {
         prop_assert_eq!(class(&uri), "unknown_critical_shape");
     }
 }
+
+#[test]
+fn file_locators_are_not_id_addresses() {
+    use id_core::id_uri_v2::{IdUriV2, IdUriV2Error};
+
+    for uri in ["file:///notes/checklist.txt", "file://localhost/notes/checklist.txt"] {
+        assert_eq!(
+            parse(uri).unwrap_err(),
+            UriParseError::InvalidSchemeOrMissingAuthority,
+            "{uri}"
+        );
+        assert_eq!(IdUriV2::parse(uri).unwrap_err(), IdUriV2Error::InvalidScheme, "{uri}");
+    }
+}
