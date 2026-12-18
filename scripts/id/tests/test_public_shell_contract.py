@@ -1,8 +1,13 @@
 """Small metadata checks for the checked-in shell fixture generator."""
 
 import importlib.util
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "sync-public-shell-fixture.py"
@@ -63,6 +68,25 @@ class ContractMetadataTest(unittest.TestCase):
             with self.subTest(bounds=bounds):
                 fields["fixture_value"] = {"type": "u64", **bounds}
                 fixture.validate_contract(self.contract)
+
+    def test_non_object_root_reports_error_without_invoking_checker(self):
+        for source in ("[]", "null", '"contract"', "1", "true"):
+            with self.subTest(source=source), TemporaryDirectory() as directory:
+                contract = Path(directory) / "shell-contract.v1.json"
+                contract.write_text(source, encoding="utf-8")
+                stderr = StringIO()
+                with (
+                    patch.object(fixture, "CONTRACT", contract),
+                    patch.object(sys, "argv", [str(SCRIPT), "--check", "--id", sys.executable]),
+                    patch.object(fixture.subprocess, "run") as run,
+                    redirect_stderr(stderr),
+                ):
+                    self.assertEqual(fixture.main(), 1)
+                run.assert_not_called()
+                self.assertEqual(
+                    stderr.getvalue(),
+                    "public-shell fixtures: shell contract root must be a JSON object\n",
+                )
 
     def test_duplicate_frame_key_is_rejected_by_loader(self):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key: inspection"):
