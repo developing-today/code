@@ -1,6 +1,6 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `d43f3cf9e9ec8157cbe4e43389dc4db783cc532a0df100f5b55b626bfb603053` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `683412db302f79da1e9f22a02dfeacdbaad76a89509c5cba20de7d0f786d237c` (sorted paths and manifest contents).
 
 Tracked app manifests: **277**.
 
@@ -146,7 +146,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `loomdeep` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lounge` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `lumber-boardfoot` | `program/` | roc-world, roc-web-wasm, roc-stdio |
-| `mancala` | `program/` | roc-world, roc-web-wasm |
+| `mancala` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `marble-roll` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `markdown-table-pivot` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `mastermind` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
