@@ -9,6 +9,8 @@ pub mod journal;
 
 #[cfg(test)]
 mod ticket_compaction;
+#[cfg(test)]
+mod placement_trial;
 
 const MAX_EVENTS: usize = 4096;
 const MAX_PARTITIONS: usize = 128;
