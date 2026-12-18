@@ -592,13 +592,13 @@ pub struct PatternScanPage {
 
 /// Store-agnostic bounded triple-pattern lookup port (`Snapshot`, `GraphIndex`, overlays).
 pub trait TriplePatternSource {
-    /// Enumerates non-empty logical graphs readable under `policy`, ascending.
+    /// Non-empty logical graphs readable under `policy`, ascending.
     ///
     /// # Errors
     ///
     /// [`QueryError`] on store failure.
     fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, QueryError>;
-    /// Computes the capability-scoped frontier across readable graphs only.
+    /// Policy-scoped frontier across readable graphs only.
     ///
     /// # Errors
     ///
@@ -609,23 +609,13 @@ pub trait TriplePatternSource {
     /// # Errors
     ///
     /// [`QueryError`] on invalid limit, bad token, unauthorized graph, or store failure.
-    fn scan_pattern(
-        &self,
-        pattern: &ByteTriplePattern<'_>,
-        policy: &dyn GraphReadPolicy,
-        after: Option<&[u8]>,
-        limit: usize,
-    ) -> Result<PatternScanPage, QueryError>;
-    /// Bounded existence/point probe returning `(exists, scanned_steps)`.
+    fn scan_pattern(&self, pattern: &ByteTriplePattern<'_>, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize) -> Result<PatternScanPage, QueryError>;
+    /// Bounded existence probe returning `(exists, scanned_steps)`.
     ///
     /// # Errors
     ///
     /// [`QueryError`] on unauthorized graph or store failure.
-    fn contains_pattern(
-        &self,
-        pattern: &ByteTriplePattern<'_>,
-        policy: &dyn GraphReadPolicy,
-    ) -> Result<(bool, u64), QueryError> {
+    fn contains_pattern(&self, pattern: &ByteTriplePattern<'_>, policy: &dyn GraphReadPolicy) -> Result<(bool, u64), QueryError> {
         let page = self.scan_pattern(pattern, policy, None, 1)?;
         Ok((!page.rows.is_empty(), page.scanned_steps))
     }
@@ -634,65 +624,25 @@ pub trait TriplePatternSource {
     /// # Errors
     ///
     /// [`QueryError`] on store failure.
-    fn lookup_assertion(
-        &self,
-        id: &AssertionRef,
-        policy: &dyn GraphReadPolicy,
-    ) -> Result<Option<StoredAssertion>, QueryError>;
+    fn lookup_assertion(&self, id: &AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, QueryError>;
     /// Builds an opaque resume token for `assertion` under `pattern`.
     ///
     /// # Errors
     ///
     /// [`QueryError`] on encoding or store failure.
-    fn resume_token(
-        &self,
-        assertion: &StoredAssertion,
-        pattern: &ByteTriplePattern<'_>,
-        inclusive: bool,
-    ) -> Result<Option<Vec<u8>>, QueryError> {
+    fn resume_token(&self, assertion: &StoredAssertion, pattern: &ByteTriplePattern<'_>, inclusive: bool) -> Result<Option<Vec<u8>>, QueryError> {
         let _ = (assertion, pattern, inclusive);
         Ok(None)
     }
 }
 
 impl<T: TriplePatternSource + ?Sized> TriplePatternSource for &T {
-    fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, QueryError> {
-        (*self).readable_graphs(policy)
-    }
-    fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Result<Frontier, QueryError> {
-        (*self).visible_frontier(policy)
-    }
-    fn scan_pattern(
-        &self,
-        pattern: &ByteTriplePattern<'_>,
-        policy: &dyn GraphReadPolicy,
-        after: Option<&[u8]>,
-        limit: usize,
-    ) -> Result<PatternScanPage, QueryError> {
-        (*self).scan_pattern(pattern, policy, after, limit)
-    }
-    fn contains_pattern(
-        &self,
-        pattern: &ByteTriplePattern<'_>,
-        policy: &dyn GraphReadPolicy,
-    ) -> Result<(bool, u64), QueryError> {
-        (*self).contains_pattern(pattern, policy)
-    }
-    fn lookup_assertion(
-        &self,
-        id: &AssertionRef,
-        policy: &dyn GraphReadPolicy,
-    ) -> Result<Option<StoredAssertion>, QueryError> {
-        (*self).lookup_assertion(id, policy)
-    }
-    fn resume_token(
-        &self,
-        assertion: &StoredAssertion,
-        pattern: &ByteTriplePattern<'_>,
-        inclusive: bool,
-    ) -> Result<Option<Vec<u8>>, QueryError> {
-        (*self).resume_token(assertion, pattern, inclusive)
-    }
+    fn readable_graphs(&self, p: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, QueryError> { (*self).readable_graphs(p) }
+    fn visible_frontier(&self, p: &dyn GraphReadPolicy) -> Result<Frontier, QueryError> { (*self).visible_frontier(p) }
+    fn scan_pattern(&self, pat: &ByteTriplePattern<'_>, p: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize) -> Result<PatternScanPage, QueryError> { (*self).scan_pattern(pat, p, after, limit) }
+    fn contains_pattern(&self, pat: &ByteTriplePattern<'_>, p: &dyn GraphReadPolicy) -> Result<(bool, u64), QueryError> { (*self).contains_pattern(pat, p) }
+    fn lookup_assertion(&self, id: &AssertionRef, p: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, QueryError> { (*self).lookup_assertion(id, p) }
+    fn resume_token(&self, a: &StoredAssertion, pat: &ByteTriplePattern<'_>, inc: bool) -> Result<Option<Vec<u8>>, QueryError> { (*self).resume_token(a, pat, inc) }
 }
 
 fn encode_snapshot_seek(inclusive: bool, at: usize) -> Vec<u8> {
@@ -703,20 +653,14 @@ fn encode_snapshot_seek(inclusive: bool, at: usize) -> Vec<u8> {
 }
 
 fn decode_snapshot_seek(token: &[u8]) -> Result<(bool, usize), QueryError> {
-    if token.len() != 9 || token[0] > 1 {
-        return Err(QueryError::CursorMismatch);
-    }
-    let idx_bytes: [u8; 8] = token[1..9].try_into().map_err(|_| QueryError::CursorMismatch)?;
-    let at = usize::try_from(u64::from_be_bytes(idx_bytes)).map_err(|_| QueryError::CursorMismatch)?;
+    if token.len() != 9 || token[0] > 1 { return Err(QueryError::CursorMismatch); }
+    let idx: [u8; 8] = token[1..9].try_into().map_err(|_| QueryError::CursorMismatch)?;
+    let at = usize::try_from(u64::from_be_bytes(idx)).map_err(|_| QueryError::CursorMismatch)?;
     Ok((token[0] == 1, at))
 }
 
 impl Snapshot {
-    fn scoped_graphs(
-        &self,
-        graph: Option<[u8; 32]>,
-        policy: &dyn GraphReadPolicy,
-    ) -> Result<Vec<[u8; 32]>, QueryError> {
+    fn scoped_graphs(&self, graph: Option<[u8; 32]>, policy: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, QueryError> {
         match graph {
             Some(g) if !policy.may_read(&LogicalGraphId::new(g)) => {
                 if policy.disclosure_profile() == DisclosureProfile::DiscloseUnauthorized {
@@ -730,16 +674,12 @@ impl Snapshot {
     }
 
     fn byte_candidates(&self, pattern: &ByteTriplePattern<'_>, graphs: &[[u8; 32]]) -> Vec<&[usize]> {
-        if graphs.is_empty() {
-            return Vec::new();
-        }
+        if graphs.is_empty() { return Vec::new(); }
         let mut best: Option<(Vec<&[usize]>, u64)> = None;
         for (pos, bytes) in [(SUBJECT, pattern.subject), (OBJECT, pattern.object), (PREDICATE, pattern.predicate)] {
             let Some(bytes) = bytes else { continue };
             let found = graph_lists(self.by_term[pos].get(bytes), graphs);
-            if best.as_ref().is_none_or(|(_, c)| found.1 < *c) {
-                best = Some(found);
-            }
+            if best.as_ref().is_none_or(|(_, c)| found.1 < *c) { best = Some(found); }
         }
         best.unwrap_or_else(|| graph_lists(Some(&self.by_graph), graphs)).0
     }
@@ -753,26 +693,13 @@ impl Snapshot {
 }
 
 impl TriplePatternSource for Snapshot {
-    fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, QueryError> {
-        Ok(self.readable_graphs(policy))
-    }
-    fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Result<Frontier, QueryError> {
-        Ok(self.visible_frontier(policy))
-    }
-    fn scan_pattern(
-        &self,
-        pattern: &ByteTriplePattern<'_>,
-        policy: &dyn GraphReadPolicy,
-        after: Option<&[u8]>,
-        limit: usize,
-    ) -> Result<PatternScanPage, QueryError> {
-        if limit == 0 {
-            return Err(QueryError::InvalidPattern("limit must be at least 1"));
-        }
+    fn readable_graphs(&self, p: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, QueryError> { Ok(self.readable_graphs(p)) }
+    fn visible_frontier(&self, p: &dyn GraphReadPolicy) -> Result<Frontier, QueryError> { Ok(self.visible_frontier(p)) }
+    fn scan_pattern(&self, pattern: &ByteTriplePattern<'_>, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize) -> Result<PatternScanPage, QueryError> {
+        if limit == 0 { return Err(QueryError::InvalidPattern("limit must be at least 1")); }
         let graphs = self.scoped_graphs(pattern.graph, policy)?;
         let seek = after.map(decode_snapshot_seek).transpose()?;
-        let mut rows = Vec::new();
-        let (mut scanned_steps, mut last_at, mut more) = (0_u64, None, false);
+        let (mut rows, mut scanned_steps, mut last_at, mut more) = (Vec::new(), 0_u64, None, false);
         'outer: for list in self.byte_candidates(pattern, &graphs) {
             let start = match seek {
                 Some((true, b)) => list.partition_point(|&at| at < b),
@@ -782,10 +709,7 @@ impl TriplePatternSource for Snapshot {
             for &at in &list[start..] {
                 scanned_steps += 1;
                 if self.key_matches_bytes(at, pattern) {
-                    if rows.len() == limit {
-                        more = true;
-                        break 'outer;
-                    }
+                    if rows.len() == limit { more = true; break 'outer; }
                     rows.push(self.assertions[at].1.clone());
                     last_at = Some(at);
                 }
@@ -797,44 +721,23 @@ impl TriplePatternSource for Snapshot {
             scanned_steps,
         })
     }
-    fn contains_pattern(
-        &self,
-        pattern: &ByteTriplePattern<'_>,
-        policy: &dyn GraphReadPolicy,
-    ) -> Result<(bool, u64), QueryError> {
+    fn contains_pattern(&self, pattern: &ByteTriplePattern<'_>, policy: &dyn GraphReadPolicy) -> Result<(bool, u64), QueryError> {
         let graphs = self.scoped_graphs(pattern.graph, policy)?;
         let mut scanned_steps = 0_u64;
         for list in self.byte_candidates(pattern, &graphs) {
             for &at in list {
                 scanned_steps += 1;
-                if self.key_matches_bytes(at, pattern) {
-                    return Ok((true, scanned_steps));
-                }
+                if self.key_matches_bytes(at, pattern) { return Ok((true, scanned_steps)); }
             }
         }
         Ok((false, scanned_steps))
     }
-    fn lookup_assertion(
-        &self,
-        id: &AssertionRef,
-        policy: &dyn GraphReadPolicy,
-    ) -> Result<Option<StoredAssertion>, QueryError> {
-        if !policy.may_read(&LogicalGraphId::new(id.graph)) {
-            return Ok(None);
-        }
+    fn lookup_assertion(&self, id: &AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, QueryError> {
+        if !policy.may_read(&LogicalGraphId::new(id.graph)) { return Ok(None); }
         Ok(self.by_id.get(id).map(|&at| self.assertions[at].1.clone()))
     }
-
-    fn resume_token(
-        &self,
-        assertion: &StoredAssertion,
-        _pattern: &ByteTriplePattern<'_>,
-        inclusive: bool,
-    ) -> Result<Option<Vec<u8>>, QueryError> {
-        Ok(self
-            .by_id
-            .get(&stored_assertion_ref(assertion))
-            .map(|&at| encode_snapshot_seek(inclusive, at)))
+    fn resume_token(&self, assertion: &StoredAssertion, _pat: &ByteTriplePattern<'_>, inclusive: bool) -> Result<Option<Vec<u8>>, QueryError> {
+        Ok(self.by_id.get(&stored_assertion_ref(assertion)).map(|&at| encode_snapshot_seek(inclusive, at)))
     }
 }
 
@@ -1191,52 +1094,32 @@ fn run_source_inner(
     let limit = validate_and_authorize(query, policy, profile)?;
     let readable = source.readable_graphs(policy)?;
     let frontier = source.visible_frontier(policy)?;
-    let digest = query.digest();
-    let generation = policy.authority_generation();
-    let scope = scope_hash(&readable);
+    let (digest, generation, scope) = (query.digest(), policy.authority_generation(), scope_hash(&readable));
 
     let after: Option<Vec<StoredAssertion>> = match &query.cursor {
         Some(cursor) => {
             let last = cursor.resume_keyset(frontier, digest, generation, scope)?;
-            if last.len() != query.patterns.len() {
-                return Err(QueryError::CursorMismatch);
-            }
+            if last.len() != query.patterns.len() { return Err(QueryError::CursorMismatch); }
             let mut resolved = Vec::with_capacity(last.len());
             for id in &last {
-                if readable.binary_search(&id.graph).is_err() {
-                    return Err(QueryError::CursorMismatch);
-                }
-                let item = source
-                    .lookup_assertion(id, policy)?
-                    .ok_or(QueryError::CursorMismatch)?;
-                resolved.push(item);
+                if readable.binary_search(&id.graph).is_err() { return Err(QueryError::CursorMismatch); }
+                resolved.push(source.lookup_assertion(id, policy)?.ok_or(QueryError::CursorMismatch)?);
             }
             Some(resolved)
         }
         None => None,
     };
 
-    let wanted = u64::from(limit);
-    let last_pos = query.patterns.len() - 1;
-    let mut scanned = 0_u64;
-    let mut partial: Vec<(Vec<StoredAssertion>, Bindings, bool)> =
-        vec![(Vec::new(), Bindings::new(), after.is_some())];
-
-    if let Some((position, assertion)) = forced_match {
-        if position >= query.patterns.len() {
-            return Err(QueryError::InvalidPattern(
-                "assertion pattern is out of range",
-            ));
-        }
-        let mut bindings = Bindings::new();
-        let exists = policy.may_read(&assertion.graph)
-            && source
-                .lookup_assertion(&stored_assertion_ref(assertion), policy)?
-                .is_some();
-        if !exists || !matches(&query.patterns[position], assertion, &mut bindings) {
+    let (wanted, last_pos, mut scanned) = (u64::from(limit), query.patterns.len() - 1, 0_u64);
+    let mut partial: Vec<(Vec<StoredAssertion>, Bindings, bool)> = vec![(Vec::new(), Bindings::new(), after.is_some())];
+    if let Some((pos, assertion)) = forced_match {
+        if pos >= query.patterns.len() { return Err(QueryError::InvalidPattern("assertion pattern out of range")); }
+        let mut b = Bindings::new();
+        let exists = policy.may_read(&assertion.graph) && source.lookup_assertion(&stored_assertion_ref(assertion), policy)?.is_some();
+        if !exists || !matches(&query.patterns[pos], assertion, &mut b) {
             partial.clear();
         } else {
-            partial = vec![(Vec::new(), bindings, after.is_some())];
+            partial = vec![(Vec::new(), b, after.is_some())];
         }
     }
 
@@ -1245,50 +1128,30 @@ fn run_source_inner(
         let bound = after.as_ref().map(|items| &items[position]);
         let bound_ref = bound.map(stored_assertion_ref);
         'rows: for (chosen, bindings, tight) in &partial {
-            if let Some((forced_position, assertion)) = forced_match {
-                if forced_position == position {
-                    if !policy.may_read(&assertion.graph) {
-                        continue;
-                    }
-                    let Some(live) =
-                        source.lookup_assertion(&stored_assertion_ref(assertion), policy)?
-                    else {
-                        continue;
-                    };
-                    let before_resume = bound.is_some_and(|bound| {
-                        *tight
-                            && if position == last_pos {
-                                assertion_key(&live) <= assertion_key(bound)
-                            } else {
-                                assertion_key(&live) < assertion_key(bound)
-                            }
-                    });
-                    if before_resume {
-                        continue;
-                    }
-                    scanned += 1;
-                    if scanned > profile.max_steps {
-                        return Err(QueryError::BudgetExceeded { scanned });
-                    }
-                    let mut extended = bindings.clone();
-                    if matches(pattern, &live, &mut extended) {
-                        let same_as_bound = bound_ref == Some(stored_assertion_ref(&live));
-                        let mut path = chosen.clone();
-                        path.push(live);
-                        next.push((path, extended, *tight && same_as_bound));
-                        if position == last_pos && next.len() as u64 > wanted {
-                            break 'rows;
-                        }
-                    }
+            if let Some((forced_pos, assertion)) = forced_match && forced_pos == position {
+                if !policy.may_read(&assertion.graph) { continue; }
+                let Some(live) = source.lookup_assertion(&stored_assertion_ref(assertion), policy)? else { continue; };
+                if bound.is_some_and(|b| *tight && if position == last_pos { assertion_key(&live) <= assertion_key(b) } else { assertion_key(&live) < assertion_key(b) }) {
                     continue;
                 }
+                scanned += 1;
+                if scanned > profile.max_steps { return Err(QueryError::BudgetExceeded { scanned }); }
+                let mut ext = bindings.clone();
+                if matches(pattern, &live, &mut ext) {
+                    let same = bound_ref == Some(stored_assertion_ref(&live));
+                    let mut path = chosen.clone();
+                    path.push(live);
+                    next.push((path, ext, *tight && same));
+                    if position == last_pos && next.len() as u64 > wanted { break 'rows; }
+                }
+                continue;
             }
-
-            let s_bytes = resolve_term_bytes(pattern.subject.as_ref(), bindings)?;
-            let p_bytes = resolve_term_bytes(pattern.predicate.as_ref(), bindings)?;
-            let o_bytes = resolve_term_bytes(pattern.object.as_ref(), bindings)?;
-
-            let single_graph;
+            let (sb, pb, ob) = (
+                resolve_term_bytes(pattern.subject.as_ref(), bindings)?,
+                resolve_term_bytes(pattern.predicate.as_ref(), bindings)?,
+                resolve_term_bytes(pattern.object.as_ref(), bindings)?,
+            );
+            let single;
             let graphs: &[[u8; 32]] = match pattern.graph {
                 Some(g) => {
                     if !policy.may_read(&g) {
@@ -1297,115 +1160,58 @@ fn run_source_inner(
                         }
                         continue;
                     }
-                    single_graph = [*g.as_bytes()];
-                    &single_graph[..]
+                    single = [*g.as_bytes()];
+                    &single[..]
                 }
                 None => &readable[..],
             };
-
-            let start_graph_idx = match bound {
-                Some(b) if *tight => match graphs.binary_search(b.graph.as_bytes()) {
-                    Ok(i) => i,
-                    Err(i) => i,
-                },
+            let start_g = match bound {
+                Some(b) if *tight => graphs.binary_search(b.graph.as_bytes()).unwrap_or_else(|i| i),
                 _ => 0,
             };
-
-            for &graph_bytes in &graphs[start_graph_idx..] {
-                let is_bound_graph =
-                    *tight && bound.is_some_and(|b| *b.graph.as_bytes() == graph_bytes);
-                let byte_pat = ByteTriplePattern {
-                    graph: Some(graph_bytes),
-                    subject: s_bytes.as_deref(),
-                    predicate: p_bytes.as_deref(),
-                    object: o_bytes.as_deref(),
-                };
-                let mut token: Option<Vec<u8>> = if is_bound_graph {
-                    if let Some(b) = bound {
-                        source.resume_token(b, &byte_pat, position < last_pos)?
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                let mut used_resume_token = token.is_some();
-
+            for &gb in &graphs[start_g..] {
+                let is_bg = *tight && bound.is_some_and(|b| *b.graph.as_bytes() == gb);
+                let byte_pat = ByteTriplePattern { graph: Some(gb), subject: sb.as_deref(), predicate: pb.as_deref(), object: ob.as_deref() };
+                let mut token = if is_bg && let Some(b) = bound { source.resume_token(b, &byte_pat, position < last_pos)? } else { None };
+                let mut used_tok = token.is_some();
                 loop {
-                    let remaining = profile.max_steps.saturating_sub(scanned);
-                    let page_cap = if position == last_pos {
-                        wanted
-                            .saturating_add(1)
-                            .saturating_sub(next.len() as u64)
-                            .min(remaining.saturating_add(1))
-                            .max(1)
-                    } else {
-                        remaining.saturating_add(1).clamp(1, 256)
-                    };
-                    let page_limit = usize::try_from(page_cap).unwrap_or(256);
-                    let page =
-                        source.scan_pattern(&byte_pat, policy, token.as_deref(), page_limit)?;
-                    if page.rows.is_empty() && page.scanned_steps == 0 {
-                        break;
-                    }
+                    let rem = profile.max_steps.saturating_sub(scanned);
+                    let cap = if position == last_pos { wanted.saturating_add(1).saturating_sub(next.len() as u64).min(rem + 1).max(1) } else { (rem + 1).clamp(1, 256) };
+                    let page = source.scan_pattern(&byte_pat, policy, token.as_deref(), usize::try_from(cap).unwrap_or(256))?;
+                    if page.rows.is_empty() && page.scanned_steps == 0 { break; }
                     let budget_after = scanned.saturating_add(page.scanned_steps);
                     if budget_after > profile.max_steps {
-                        // Report the exact budget exceedance point cleanly.
                         let mut seen_steps = scanned;
                         for cand in &page.rows {
                             seen_steps += 1;
-                            if seen_steps > profile.max_steps {
-                                return Err(QueryError::BudgetExceeded { scanned: seen_steps });
-                            }
-                            let mut extended = bindings.clone();
-                            if matches(pattern, cand, &mut extended) {
+                            if seen_steps > profile.max_steps { return Err(QueryError::BudgetExceeded { scanned: seen_steps }); }
+                            let mut ext = bindings.clone();
+                            if matches(pattern, cand, &mut ext) {
                                 let same = bound_ref == Some(stored_assertion_ref(cand));
                                 let mut path = chosen.clone();
                                 path.push(cand.clone());
-                                next.push((path, extended, *tight && same));
-                                if position == last_pos && next.len() as u64 > wanted {
-                                    scanned = seen_steps;
-                                    break 'rows;
-                                }
+                                next.push((path, ext, *tight && same));
+                                if position == last_pos && next.len() as u64 > wanted { scanned = seen_steps; break 'rows; }
                             }
                         }
-                        return Err(QueryError::BudgetExceeded {
-                            scanned: profile.max_steps + 1,
-                        });
+                        return Err(QueryError::BudgetExceeded { scanned: profile.max_steps + 1 });
                     }
                     scanned = budget_after;
-
                     for cand in page.rows {
-                        if is_bound_graph
-                            && !used_resume_token
-                            && let Some(b) = bound
-                        {
+                        if is_bg && !used_tok && let Some(b) = bound {
                             let cmp = assertion_key(&cand).cmp(&assertion_key(b));
-                            if (position == last_pos && cmp != std::cmp::Ordering::Greater)
-                                || (position < last_pos && cmp == std::cmp::Ordering::Less)
-                            {
-                                continue;
-                            }
+                            if (position == last_pos && cmp != std::cmp::Ordering::Greater) || (position < last_pos && cmp == std::cmp::Ordering::Less) { continue; }
                         }
-                        let mut extended = bindings.clone();
-                        if matches(pattern, &cand, &mut extended) {
+                        let mut ext = bindings.clone();
+                        if matches(pattern, &cand, &mut ext) {
                             let same = bound_ref == Some(stored_assertion_ref(&cand));
                             let mut path = chosen.clone();
                             path.push(cand);
-                            next.push((path, extended, *tight && same));
-                            if position == last_pos && next.len() as u64 > wanted {
-                                break 'rows;
-                            }
+                            next.push((path, ext, *tight && same));
+                            if position == last_pos && next.len() as u64 > wanted { break 'rows; }
                         }
                     }
-
-                    match page.next_after {
-                        Some(next_tok) => {
-                            token = Some(next_tok);
-                            used_resume_token = true;
-                        }
-                        None => break,
-                    }
+                    match page.next_after { Some(t) => { token = Some(t); used_tok = true; } None => break }
                 }
             }
         }
@@ -1415,34 +1221,17 @@ fn run_source_inner(
     let total = partial.len() as u64;
     let end = u64::from(limit).min(total);
     let page = &partial[..usize::try_from(end).unwrap_or(partial.len())];
-    let rows: Vec<Row> = page
-        .iter()
-        .map(|(path, bindings, _)| Row {
-            values: query
-                .projection
-                .iter()
-                .map(|var| bindings[var].clone())
-                .collect(),
-            matched: path
-                .iter()
-                .map(|a| Matched {
-                    record: a.record,
-                    index: a.index,
-                    source_record: a.source_record,
-                })
-                .collect(),
-        })
-        .collect();
+    let rows: Vec<Row> = page.iter().map(|(path, bindings, _)| Row {
+        values: query.projection.iter().map(|var| bindings[var].clone()).collect(),
+        matched: path.iter().map(|a| Matched { record: a.record, index: a.index, source_record: a.source_record }).collect(),
+    }).collect();
     let next_cursor = page.last().filter(|_| end < total).map(|(path, _, _)| {
         let last: Vec<AssertionRef> = path.iter().map(stored_assertion_ref).collect();
         Cursor::keyset(frontier, digest, generation, scope, &last)
     });
     Ok(QueryPage {
         complete: next_cursor.is_none(),
-        cost: Cost {
-            scanned,
-            returned: u32::try_from(rows.len()).unwrap_or(u32::MAX),
-        },
+        cost: Cost { scanned, returned: u32::try_from(rows.len()).unwrap_or(u32::MAX) },
         rows,
         next_cursor,
         snapshot: frontier,
