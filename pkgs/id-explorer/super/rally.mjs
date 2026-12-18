@@ -206,6 +206,8 @@ export function rally(api,watch=false) {
   <details data-ranks><summary>Court top ten</summary>
   <p>Best completed online turn per account. Paused, stepped and late runs stay off this list.</p>
   <label><input type="checkbox" data-share> Share my next best turn with my name and ID suffix</label>
+  <button data-withdraw hidden>Remove my public score</button>
+  <small data-withdraw-note aria-live="polite"></small>
   <ol style="text-align:left;max-width:28em;margin:auto;overflow-wrap:anywhere"></ol></details>`
   panel.appendChild(root)
   const get=q=>root.querySelector(q)
@@ -219,11 +221,17 @@ export function rally(api,watch=false) {
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
   const p=api.player
   const ranks=get('[data-ranks]'),share=get('[data-share]'),leaders=get('ol')
+  const withdraw=get('[data-withdraw]'),note=get('[data-withdraw-note]')
+  withdraw.onclick=()=>{
+    share.checked=false
+    note.textContent=api.withdrawScore?.()?'Removal requested. Prior activity stays in the room log.':'Connect to remove your score.'
+  }
   let controls=null,shownRows=null,wasOnline
   function updateRanks(online) {
     const signed=online&&/^u-[a-f0-9]{32}$/.test(p.id)
     share.parentElement.hidden=watch||!signed
     share.disabled=playing()
+    withdraw.hidden=watch||!signed||playing()
     const rows=api.rallyScores?.()??[]
     if(rows===shownRows&&wasOnline===online)return
     shownRows=rows

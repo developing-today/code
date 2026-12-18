@@ -32,6 +32,7 @@ import { installProgress, progressOwner, deviceOwner } from "./progress.mjs";
 import { renderSurface } from "./renderer.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
+import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas } from "./club/grid-canvas.mjs";
 
 const $ = id => document.getElementById(id);
@@ -64,12 +65,16 @@ const playable = game || classic;
 const motion = playable ? createMotion(id) : null;
 const drawClassic = classic ? atlas(id,input) : null;
 let pair, profile, notebook, notebookSource, progress, checklistFactory;
-let browsing = false;
+let browsing = false, trail;
+function moveGuest(seat,key) {
+  app.update(seat,key);
+  trail?.accept(key);
+}
 function sendKeys(keys) {
   if (!keys || pair?.input([...keys])) return;
   update(()=>{
     join();
-    for (const key of keys) app.update(player,key);
+    for (const key of keys) moveGuest(player,key);
   });
   surface.focus({preventScroll:true});
 }
@@ -237,7 +242,7 @@ function controls(kind) {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
       const b=document.createElement("button");
       b.textContent=title;
-      b.onclick=()=>update(()=>{if(key==="c")cyclePilot();app.update(player,key);});
+      b.onclick=()=>update(()=>{if(key==="c")cyclePilot();moveGuest(player,key);},false,false,"settings");
       $("keys").append(b);
     }
     const file=document.createElement("input");
@@ -258,7 +263,7 @@ function controls(kind) {
         if (generation!==pilotChoice || !file.isConnected || restoring) return;
         const patch=JSON.parse(raw);
         if (patch.v!=="IDSP1" || Object.hasOwn(patch,"cap")) throw Error();
-        update(()=>app.update(player,raw));
+        update(()=>app.update(player,raw),false,false,"settings");
         if (JSON.parse(app.snapshot()).skin_patch!==raw) throw Error();
         skinPicker?.forget();
         clearSharedPilot();
@@ -293,7 +298,7 @@ function controls(kind) {
       const notify=text=>{ $("hint").textContent=text; };
       const apply=(raw,choice)=>{
         if (restoring || !choose.isConnected || document.body.dataset.state!=="ready") return false;
-        update(()=>app.update(player,raw));
+        update(()=>app.update(player,raw),false,false,"settings");
         const accepted=JSON.parse(app.snapshot()).skin_patch===raw;
         if (accepted && choice) clearSharedPilot();
         return accepted;
@@ -371,7 +376,7 @@ function controls(kind) {
       },
       active:()=>active() && !paused,
       send(key,repeating) {
-        if (id==="pacifism") update(()=>app.update(1,key),repeating,true);
+        if (id==="pacifism") update(()=>moveGuest(1,key),repeating,true);
         else input(key,repeating);
       },
     });
@@ -418,11 +423,12 @@ function fail(error) {
   $("status").textContent = "Unable to run this app. " + error.message;
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
-function update(fn,timer=false,steering=false) {
+function update(fn,timer=false,steering=false,kind="input",interval=0) {
   if (restoring || document.body.dataset.state !== "ready") return;
   try {
     fn();
     paint(false,steering);
+    trail?.frame(kind,interval);
     if (playerAudio) {
       try {
         playerAudio.onFrame(app.records(), { timer, steering, isCalculator: calculators.has(id) });
@@ -448,7 +454,7 @@ async function newPacifismRun(event) {
   }
   if (locked || pair?.live) return;
   paused=awaitingStart=true;
-  update(()=>app.update(1,event));
+  update(()=>app.update(1,event),false,false,"restart");
   surface.focus({preventScroll:true});
 }
 function input(text,repeating=false) {
@@ -472,11 +478,11 @@ function input(text,repeating=false) {
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : gameKey(text);
       // The practice shortcut for replay tests never drives a ranked human seat.
-      if (key && !(game.playhouse && key==="b")) app.update(player,key);
+      if (key && !(game.playhouse && key==="b")) moveGuest(player,key);
     } else if (pad) {
-      for (const event of commands(id,text,app.records())) app.update(player,event);
+      for (const event of commands(id,text,app.records())) moveGuest(player,event);
     } else {
-      app.update(player,text);
+      moveGuest(player,text);
       if (calculators.has(id)) lastCalculation=text;
       if (id==="chess" || id==="checkers") {
         // Follow the guest through a local hand-off, including forced jumps.
@@ -505,12 +511,12 @@ function join() {
     seated.add(player);
   }
 }
-function tick(ms) {
+function tick(ms,manual=false) {
   if (pair?.tick(ms)) return;
   update(()=>{
-    if (pilot) for (const key of pilot.sample()) app.update(player,key);
+    if (pilot) for (const key of pilot.sample()) moveGuest(player,key);
     app.sendHostEvent({cap:"time.tick",interval:ms,now:Date.now()});
-  },true);
+  },true,false,manual?"nextTick":"tick",ms);
 }
 // One visible turn per timer lets players watch each opponent. Resume
 // from guest records after a load, tab switch, or return from the shelf.
@@ -537,6 +543,7 @@ function syncClocks() {
   motion?.pause(paused || browsing || restoring || document.hidden);
   playerAudio?.syncPaused(paused || browsing || restoring || document.hidden || Boolean(pair?.guest));
   rhythmView?.syncPaused(paused || browsing || restoring || document.hidden || Boolean(pair?.guest));
+  trail?.clock(paused || browsing || restoring || document.hidden,awaitingStart);
   const wanted = paused || browsing || restoring || document.hidden || pair?.guest ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
@@ -556,7 +563,7 @@ function schedule(id,at) {
     alarms.delete(id);
     deadlines.delete(id);
     playerAudio?.onAlarm(id);
-    update(()=>app.sendHostEvent({cap:"schedule",event:"fired",id}));
+    update(()=>app.sendHostEvent({cap:"schedule",event:"fired",id}),false,false,"alarm");
   },Math.max(0,Math.min(at-Date.now(),2147483647))));
 }
 
@@ -691,6 +698,7 @@ function socialControls() {
   }
 }
 function paint(preserve = false, steering = false) {
+  trail?.sourceChanged(app);
   settle();
   if (notebook) {
     if (!preserve) {
@@ -1183,6 +1191,7 @@ function capture() {
 function lockSession() {
   if (locked) return;
   locked = true;
+  trail?.clear();
   document.body.dataset.state = "locked";
   arena?.close();
   cancelHold();
@@ -1504,6 +1513,7 @@ async function start() {
     if (!activity || activity.reset()) {
       await progress?.forget();
       notebook?.discard();
+      trail?.restart();
       location.reload();
     }
   };
@@ -1552,6 +1562,7 @@ async function start() {
       $("redeal").onclick=async()=>{
         if (!challenge && activity && !activity.reset()) return;
         if (!challenge) await progress?.forget();
+        trail?.restart();
         const fresh=new URL(location.href);
         fresh.searchParams.delete("seed");
         location.assign(fresh.href);
@@ -1650,10 +1661,25 @@ async function start() {
        replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
   document.body.dataset.state = "ready";
+  if (playable) {
+    trail=mountTrail({
+      id,after:$("hint"),illustrate:atlas,scope,
+      source:()=>({app,seat:player,paused:paused || browsing || restoring || document.hidden,awaitingStart,
+        available:!locked && !pair?.live && document.body.dataset.state==="ready"}),
+      suspend(on) {
+        cancelHold();
+        browsing=on;
+        if (locked) return;
+        syncClocks();
+        if (!on) surface.focus({preventScroll:true});
+      },
+    });
+  }
   if (playable && !edition) {
     pair=installPair({id,game,version:meta.version,name:()=>profile.name(),instantiate,paint,
       busy:()=>restoring,canJoin:!hasOverride(new URL(location.href).searchParams),
       swap(next,seat){
+        trail?.paired(true);
         activity?.flush();
         $("recovery").hidden=true;
         $("activity").hidden=true;
@@ -1669,6 +1695,7 @@ async function start() {
         return ()=>{
           cancelHold();motion.reset();
           ({app,player,paused,awaitingStart}=previous);
+          trail?.paired(false);
           $("recovery").hidden=false;
           $("activity").hidden=false;
           $("autosave").hidden=!progress;
@@ -1678,8 +1705,8 @@ async function start() {
   }
   if (!document.querySelector("[data-public-room][data-primary]")) surface.focus({preventScroll:true});
 }
-$("seat").onchange = () => update(()=>{cancelHold(); player = Number($("seat").value);join();});
-$("leave").onclick = () => update(()=>{cancelHold(); if (seated.delete(player)) presence("left");});
+$("seat").onchange = () => update(()=>{cancelHold(); player = Number($("seat").value);join();},false,false,"seat");
+$("leave").onclick = () => update(()=>{cancelHold(); if (seated.delete(player)) presence("left");},false,false,"seat");
 $("line").onsubmit = e=>{
   e.preventDefault();
   const text = $("command").value;
@@ -1698,7 +1725,7 @@ $("pause").onclick = () => {
   activity?.flush();
   if (pilot || classic) surface.focus({preventScroll:true});
 };
-$("step").onclick = () => intervals.forEach(tick);
+$("step").onclick = () => intervals.forEach(ms=>tick(ms,true));
 surface.onkeydown = e=>{
   if (pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;

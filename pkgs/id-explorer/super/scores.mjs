@@ -102,6 +102,13 @@ export function openScores(sql) {
       sql.exec('INSERT INTO rally_best_v1(actor,name,points,at) VALUES(?,?,?,?) ON CONFLICT(actor) DO UPDATE SET name=excluded.name, points=excluded.points, at=excluded.at WHERE excluded.points>rally_best_v1.points',actor,name,points,at)
       sql.exec('DELETE FROM rally_best_v1 WHERE actor NOT IN (SELECT actor FROM rally_best_v1 ORDER BY '+order+' LIMIT 10)')
     },
+    withdraw(actor) {
+      sql.exec('DELETE FROM rally_best_v1 WHERE actor=?',actor)
+      return this.read()
+    },
+    has(actor) {
+      return !!actor&&[...sql.exec('SELECT 1 FROM rally_best_v1 WHERE actor=?',actor)].length>0
+    },
     read(){
       return [...sql.exec('SELECT name,points,at,substr(actor,-6) AS tag FROM rally_best_v1 ORDER BY '+order+' LIMIT 10')]
     }
