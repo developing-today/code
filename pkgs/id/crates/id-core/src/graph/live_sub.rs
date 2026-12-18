@@ -561,6 +561,45 @@ impl LiveSubHost {
                 && !matches!(sub.phase, Phase::Ended(_))
             {
                 sub.ring.clear();
+                sub.resumed = None;
+                sub.phase = Phase::Gap(GapReason::PolicyEpoch);
+            }
+        }
+    }
+
+    /// Synchronizes a view's policy epoch to `epoch`.
+    ///
+    /// When the view does not yet exist or is empty with zero subscribers and
+    /// zero committed sequence, sets `view.policy_epoch = epoch` cleanly without
+    /// emitting a gap reset. When `view.policy_epoch != epoch` on an existing
+    /// view, updates `view.policy_epoch = epoch`, clears retained history and
+    /// subscriber rings, and puts non-ended subscribers into
+    /// [`GapReason::PolicyEpoch`].
+    pub fn sync_policy_epoch(&mut self, vis_key: &VisKey, epoch: u64) {
+        let Some(view) = self.views.get_mut(vis_key) else {
+            self.views.insert(
+                *vis_key,
+                View {
+                    policy_epoch: epoch,
+                    ..View::default()
+                },
+            );
+            return;
+        };
+        if view.policy_epoch == epoch {
+            return;
+        }
+        view.policy_epoch = epoch;
+        if view.head_seq == 0 && view.rows.is_empty() && view.subscribers.is_empty() {
+            return;
+        }
+        view.history.clear();
+        for id in &view.subscribers {
+            if let Some(sub) = self.subs.get_mut(id)
+                && !matches!(sub.phase, Phase::Ended(_))
+            {
+                sub.ring.clear();
+                sub.resumed = None;
                 sub.phase = Phase::Gap(GapReason::PolicyEpoch);
             }
         }

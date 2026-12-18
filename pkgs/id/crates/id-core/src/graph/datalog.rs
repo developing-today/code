@@ -46,7 +46,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use super::cursor::Frontier;
-use super::query::{Cost, GraphReadPolicy, Snapshot, Variable};
+use super::query::{
+    ByteTriplePattern, Cost, GraphReadPolicy, Query, Snapshot, TermPattern, TriplePattern,
+    TriplePatternSource, Variable,
+};
 use super::term::Term;
 
 /// Most rules one program may carry.
@@ -199,7 +202,10 @@ impl fmt::Display for DatalogError {
                 )
             }
             Self::BudgetExceeded { scanned } => {
-                write!(f, "datalog evaluation stopped after {scanned} steps, over budget")
+                write!(
+                    f,
+                    "datalog evaluation stopped after {scanned} steps, over budget"
+                )
             }
         }
     }
@@ -207,15 +213,158 @@ impl fmt::Display for DatalogError {
 
 impl std::error::Error for DatalogError {}
 
-fn bytes(term: &Term) -> Vec<u8> {
-    term.to_bytes().unwrap_or_default()
+fn checked_bytes(term: &Term) -> Result<Vec<u8>, DatalogError> {
+    term.to_bytes()
+        .map_err(|_| DatalogError::InvalidProgram("term exceeds maximum encoded byte length"))
+}
+
+/// Compiled argument with pre-encoded canonical term bytes when constant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompiledArg {
+    /// Variable name.
+    Var(Variable),
+    /// Constant term and its validated canonical CBOR bytes.
+    Const {
+        /// Constant term.
+        term: Term,
+        /// Canonical CBOR bytes.
+        bytes: Vec<u8>,
+    },
+}
+
+impl CompiledArg {
+    fn compile(arg: &Arg) -> Result<Self, DatalogError> {
+        match arg {
+            Arg::Var(v) => Ok(Self::Var(v.clone())),
+            Arg::Const(t) => Ok(Self::Const {
+                term: t.clone(),
+                bytes: checked_bytes(t)?,
+            }),
+        }
+    }
+
+    fn to_term_pattern(&self) -> TermPattern {
+        match self {
+            Self::Var(v) => TermPattern::Var(v.clone()),
+            Self::Const { term, .. } => TermPattern::Exact(term.clone()),
+        }
+    }
+
+    fn collect_vars(&self, out: &mut BTreeSet<Variable>) {
+        if let Self::Var(v) = self {
+            out.insert(v.clone());
+        }
+    }
+}
+
+/// One compiled positive or negated body literal lowered onto [`TriplePattern`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledLiteral {
+    /// Relation predicate term.
+    pub predicate: Term,
+    /// Validated canonical bytes of `predicate`.
+    pub predicate_bytes: Vec<u8>,
+    /// Compiled subject argument.
+    pub subject: CompiledArg,
+    /// Compiled object argument.
+    pub object: CompiledArg,
+    /// Lowered [`TriplePattern`] usable by `GraphQueryIR` / `GraphJoinIR` / `TriplePatternSource`.
+    pub pattern: TriplePattern,
+    /// Stratum defining this predicate if intensional, or `None` if extensional-only.
+    pub idb_stratum: Option<u32>,
+}
+
+/// One compiled, range-restricted Datalog rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledRule {
+    /// Derived relation term.
+    pub head_predicate: Term,
+    /// Validated canonical bytes of `head_predicate`.
+    pub head_predicate_bytes: Vec<u8>,
+    /// Compiled head subject.
+    pub head_subject: CompiledArg,
+    /// Compiled head object.
+    pub head_object: CompiledArg,
+    /// Stratum in which this rule executes.
+    pub stratum: u32,
+    /// Positive conjunction literals lowered to triple patterns.
+    pub positive: Vec<CompiledLiteral>,
+    /// Negated literals checked after positive conjunction binds variables.
+    pub negated: Vec<CompiledLiteral>,
+    /// Whether any positive literal depends on a predicate defined in `self.stratum`.
+    pub recursive_in_stratum: bool,
+}
+
+impl CompiledRule {
+    /// Returns the positive body conjunction as a [`Query`] over all readable graphs,
+    /// projecting all variables referenced by the head and positive body, or `None` if the
+    /// rule has zero positive literals.
+    #[must_use]
+    pub fn positive_query(&self) -> Option<Query> {
+        if self.positive.is_empty() {
+            return None;
+        }
+        let mut vars = BTreeSet::new();
+        self.head_subject.collect_vars(&mut vars);
+        self.head_object.collect_vars(&mut vars);
+        for lit in &self.positive {
+            lit.subject.collect_vars(&mut vars);
+            lit.object.collect_vars(&mut vars);
+        }
+        Some(Query {
+            patterns: self.positive.iter().map(|l| l.pattern.clone()).collect(),
+            projection: vars.into_iter().collect(),
+            limit: None,
+            cursor: None,
+        })
+    }
+}
+
+/// One stratified fixpoint stratum of compiled rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledStratum {
+    /// Stratum index (0-based).
+    pub stratum: u32,
+    /// Rules belonging to this stratum.
+    pub rules: Vec<CompiledRule>,
+}
+
+/// Validated, stratified Datalog program lowered onto [`TriplePattern`] conjunctions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledProgram {
+    strata: Vec<CompiledStratum>,
+    stratum_map: BTreeMap<Vec<u8>, u32>,
+    stratum_count: u32,
+    intensional_predicates: BTreeSet<Vec<u8>>,
+}
+
+impl CompiledProgram {
+    /// Stratified rule groups in execution order.
+    #[must_use]
+    pub fn strata(&self) -> &[CompiledStratum] {
+        &self.strata
+    }
+
+    /// Total number of strata.
+    #[must_use]
+    pub const fn stratum_count(&self) -> u32 {
+        self.stratum_count
+    }
+
+    /// Canonical predicate byte keys of all intensional relations.
+    #[must_use]
+    pub const fn intensional_predicates(&self) -> &BTreeSet<Vec<u8>> {
+        &self.intensional_predicates
+    }
 }
 
 type TupleSet = BTreeSet<(Vec<u8>, Vec<u8>)>;
 
-/// Relations keyed by predicate bytes, with the terms interned by bytes.
+/// Relations keyed by predicate bytes with subject/object secondary maps for indexed IDB joins.
 struct Relations {
     by_predicate: BTreeMap<Vec<u8>, TupleSet>,
+    by_pred_sub: BTreeMap<(Vec<u8>, Vec<u8>), BTreeSet<Vec<u8>>>,
+    by_pred_obj: BTreeMap<(Vec<u8>, Vec<u8>), BTreeSet<Vec<u8>>>,
     terms: HashMap<Vec<u8>, Term>,
 }
 
@@ -223,39 +372,99 @@ impl Relations {
     fn new() -> Self {
         Self {
             by_predicate: BTreeMap::new(),
+            by_pred_sub: BTreeMap::new(),
+            by_pred_obj: BTreeMap::new(),
             terms: HashMap::new(),
         }
     }
 
-    fn intern(&mut self, term: &Term) {
-        self.terms.entry(bytes(term)).or_insert_with(|| term.clone());
+    fn intern_pair(&mut self, bytes: &[u8], term: &Term) {
+        if !self.terms.contains_key(bytes) {
+            self.terms.insert(bytes.to_vec(), term.clone());
+        }
     }
 
-    fn insert(&mut self, predicate: &Term, subject: &Term, object: &Term) -> bool {
-        self.intern(predicate);
-        self.intern(subject);
-        self.intern(object);
-        self.by_predicate
-            .entry(bytes(predicate))
+    fn intern_checked(&mut self, term: &Term) -> Result<Vec<u8>, DatalogError> {
+        let b = checked_bytes(term)?;
+        self.intern_pair(&b, term);
+        Ok(b)
+    }
+
+    fn insert_bytes(
+        &mut self,
+        pred_bytes: &[u8],
+        pred_term: &Term,
+        subj_bytes: &[u8],
+        subj_term: &Term,
+        obj_bytes: &[u8],
+        obj_term: &Term,
+    ) -> bool {
+        self.intern_pair(pred_bytes, pred_term);
+        self.intern_pair(subj_bytes, subj_term);
+        self.intern_pair(obj_bytes, obj_term);
+        let inserted = self
+            .by_predicate
+            .entry(pred_bytes.to_vec())
             .or_default()
-            .insert((bytes(subject), bytes(object)))
+            .insert((subj_bytes.to_vec(), obj_bytes.to_vec()));
+        if inserted {
+            self.by_pred_sub
+                .entry((pred_bytes.to_vec(), subj_bytes.to_vec()))
+                .or_default()
+                .insert(obj_bytes.to_vec());
+            self.by_pred_obj
+                .entry((pred_bytes.to_vec(), obj_bytes.to_vec()))
+                .or_default()
+                .insert(subj_bytes.to_vec());
+        }
+        inserted
     }
 
-    fn tuples(&self, predicate: &Term) -> TupleSet {
+    fn contains(&self, predicate: &[u8], subject: &[u8], object: &[u8]) -> bool {
         self.by_predicate
-            .get(&bytes(predicate))
-            .cloned()
-            .unwrap_or_default()
+            .get(predicate)
+            .is_some_and(|set| set.contains(&(subject.to_vec(), object.to_vec())))
+    }
+
+    fn lookup(&self, predicate: &[u8], subject: Option<&[u8]>, object: Option<&[u8]>) -> Vec<(Vec<u8>, Vec<u8>)> {
+        match (subject, object) {
+            (Some(s), Some(o)) => {
+                if self.contains(predicate, s, o) {
+                    vec![(s.to_vec(), o.to_vec())]
+                } else {
+                    Vec::new()
+                }
+            }
+            (Some(s), None) => self
+                .by_pred_sub
+                .get(&(predicate.to_vec(), s.to_vec()))
+                .map(|objs| objs.iter().map(|o| (s.to_vec(), o.clone())).collect())
+                .unwrap_or_default(),
+            (None, Some(o)) => self
+                .by_pred_obj
+                .get(&(predicate.to_vec(), o.to_vec()))
+                .map(|subjs| subjs.iter().map(|s| (s.clone(), o.to_vec())).collect())
+                .unwrap_or_default(),
+            (None, None) => self
+                .by_predicate
+                .get(predicate)
+                .map(|set| set.iter().cloned().collect())
+                .unwrap_or_default(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.by_predicate.is_empty()
     }
 
     fn term(&self, key: &[u8]) -> Term {
         self.terms
             .get(key)
             .cloned()
-            .unwrap_or(Term::Typed {
+            .unwrap_or_else(|| Term::from_bytes(key).unwrap_or_else(|_| Term::Typed {
                 type_tag: 0,
                 bytes: key.to_vec(),
-            })
+            }))
     }
 }
 
@@ -266,6 +475,13 @@ fn arg_var(arg: &Arg) -> Option<&str> {
     }
 }
 
+fn validate_arg_term(arg: &Arg) -> Result<(), DatalogError> {
+    if let Arg::Const(term) = arg {
+        let _ = checked_bytes(term)?;
+    }
+    Ok(())
+}
+
 fn validate(program: &Program) -> Result<(), DatalogError> {
     if program.rules.is_empty() || program.rules.len() > MAX_RULES {
         return Err(DatalogError::InvalidProgram(
@@ -273,36 +489,44 @@ fn validate(program: &Program) -> Result<(), DatalogError> {
         ));
     }
     for rule in &program.rules {
+        let _ = checked_bytes(&rule.head_predicate)?;
+        validate_arg_term(&rule.head_subject)?;
+        validate_arg_term(&rule.head_object)?;
         if rule.body.is_empty() || rule.body.len() > MAX_BODY_LITERALS {
             return Err(DatalogError::InvalidProgram(
                 "a rule body carries 1 to MAX_BODY_LITERALS literals",
             ));
         }
         let mut positive_vars: BTreeSet<&str> = BTreeSet::new();
-        for literal in rule.body.iter().filter(|l| !l.negated) {
-            for arg in [&literal.subject, &literal.object] {
-                if let Some(name) = arg_var(arg) {
-                    positive_vars.insert(name);
+        for literal in &rule.body {
+            let _ = checked_bytes(&literal.predicate)?;
+            validate_arg_term(&literal.subject)?;
+            validate_arg_term(&literal.object)?;
+            if !literal.negated {
+                for arg in [&literal.subject, &literal.object] {
+                    if let Some(name) = arg_var(arg) {
+                        positive_vars.insert(name);
+                    }
                 }
             }
         }
         for arg in [&rule.head_subject, &rule.head_object] {
-            if let Some(name) = arg_var(arg) {
-                if !positive_vars.contains(name) {
-                    return Err(DatalogError::InvalidProgram(
-                        "head variable not bound by a positive body literal",
-                    ));
-                }
+            if let Some(name) = arg_var(arg)
+                && !positive_vars.contains(name)
+            {
+                return Err(DatalogError::InvalidProgram(
+                    "head variable not bound by a positive body literal",
+                ));
             }
         }
         for literal in rule.body.iter().filter(|l| l.negated) {
             for arg in [&literal.subject, &literal.object] {
-                if let Some(name) = arg_var(arg) {
-                    if !positive_vars.contains(name) {
-                        return Err(DatalogError::InvalidProgram(
-                            "negated variable not bound by a positive body literal",
-                        ));
-                    }
+                if let Some(name) = arg_var(arg)
+                    && !positive_vars.contains(name)
+                {
+                    return Err(DatalogError::InvalidProgram(
+                        "negated variable not bound by a positive body literal",
+                    ));
                 }
             }
         }
@@ -311,32 +535,26 @@ fn validate(program: &Program) -> Result<(), DatalogError> {
 }
 
 /// Assigns each intensional predicate its stratum, or refuses a program
-/// that negates inside a cycle. Relaxation: a head's stratum must be at
-/// least each intensional body predicate's stratum, plus one across a
-/// negated edge. Positive cycles converge; a negated cycle keeps
-/// demanding a higher stratum forever, which the iteration bound turns
-/// into [`DatalogError::Unstratified`].
+/// that negates inside a cycle.
 fn stratify(program: &Program) -> Result<BTreeMap<Vec<u8>, u32>, DatalogError> {
-    let heads: BTreeSet<Vec<u8>> = program
-        .rules
-        .iter()
-        .map(|r| bytes(&r.head_predicate))
-        .collect();
-    let mut strata: BTreeMap<Vec<u8>, u32> =
-        heads.iter().map(|h| (h.clone(), 0)).collect();
+    let mut heads = BTreeSet::new();
+    for rule in &program.rules {
+        heads.insert(checked_bytes(&rule.head_predicate)?);
+    }
+    let mut strata: BTreeMap<Vec<u8>, u32> = heads.iter().map(|h| (h.clone(), 0)).collect();
     for _ in 0..=heads.len() {
         let mut changed = false;
         for rule in &program.rules {
-            let head = bytes(&rule.head_predicate);
+            let head = checked_bytes(&rule.head_predicate)?;
             for literal in &rule.body {
-                let pred = bytes(&literal.predicate);
+                let pred = checked_bytes(&literal.predicate)?;
                 if let Some(&body_stratum) = strata.get(&pred) {
                     let need = body_stratum + u32::from(literal.negated);
-                    if let Some(entry) = strata.get_mut(&head) {
-                        if *entry < need {
-                            *entry = need;
-                            changed = true;
-                        }
+                    if let Some(entry) = strata.get_mut(&head)
+                        && *entry < need
+                    {
+                        *entry = need;
+                        changed = true;
                     }
                 }
             }
@@ -348,27 +566,434 @@ fn stratify(program: &Program) -> Result<BTreeMap<Vec<u8>, u32>, DatalogError> {
     Err(DatalogError::Unstratified)
 }
 
+/// Validates, stratifies, and compiles `program` into a [`CompiledProgram`]
+/// whose rules lower onto [`TriplePattern`] conjunctions and bounded probes.
+///
+/// # Errors
+///
+/// [`DatalogError::InvalidProgram`] on invalid rules, unbound variables, or
+/// terms exceeding [`super::term::MAX_TERM_BYTES`], and [`DatalogError::Unstratified`]
+/// when negation occurs inside a dependency cycle.
+pub fn compile(program: &Program) -> Result<CompiledProgram, DatalogError> {
+    validate(program)?;
+    let stratum_map = stratify(program)?;
+    let stratum_count = stratum_map.values().copied().max().unwrap_or(0) + 1;
+    let intensional_predicates: BTreeSet<Vec<u8>> = stratum_map.keys().cloned().collect();
+
+    let mut grouped: Vec<Vec<CompiledRule>> = vec![Vec::new(); stratum_count as usize];
+    for rule in &program.rules {
+        let head_predicate_bytes = checked_bytes(&rule.head_predicate)?;
+        let stratum = stratum_map[&head_predicate_bytes];
+        let head_subject = CompiledArg::compile(&rule.head_subject)?;
+        let head_object = CompiledArg::compile(&rule.head_object)?;
+        let mut positive = Vec::new();
+        let mut negated = Vec::new();
+        let mut recursive_in_stratum = false;
+
+        for literal in &rule.body {
+            let predicate_bytes = checked_bytes(&literal.predicate)?;
+            let subject = CompiledArg::compile(&literal.subject)?;
+            let object = CompiledArg::compile(&literal.object)?;
+            let idb_stratum = stratum_map.get(&predicate_bytes).copied();
+            if !literal.negated && idb_stratum == Some(stratum) {
+                recursive_in_stratum = true;
+            }
+            let pattern = TriplePattern {
+                graph: None,
+                subject: Some(subject.to_term_pattern()),
+                predicate: Some(TermPattern::Exact(literal.predicate.clone())),
+                object: Some(object.to_term_pattern()),
+            };
+            let compiled = CompiledLiteral {
+                predicate: literal.predicate.clone(),
+                predicate_bytes,
+                subject,
+                object,
+                pattern,
+                idb_stratum,
+            };
+            if literal.negated {
+                negated.push(compiled);
+            } else {
+                positive.push(compiled);
+            }
+        }
+
+        grouped[stratum as usize].push(CompiledRule {
+            head_predicate: rule.head_predicate.clone(),
+            head_predicate_bytes,
+            head_subject,
+            head_object,
+            stratum,
+            positive,
+            negated,
+            recursive_in_stratum,
+        });
+    }
+
+    let strata = grouped
+        .into_iter()
+        .enumerate()
+        .map(|(idx, rules)| CompiledStratum {
+            stratum: u32::try_from(idx).unwrap_or(u32::MAX),
+            rules,
+        })
+        .collect();
+
+    Ok(CompiledProgram {
+        strata,
+        stratum_map,
+        stratum_count,
+        intensional_predicates,
+    })
+}
+
 type Bindings = BTreeMap<String, Vec<u8>>;
 
-fn unify(arg: &Arg, value: &[u8], bindings: &mut Bindings, terms: &Relations) -> bool {
+fn unify_compiled(arg: &CompiledArg, value: &[u8], bindings: &mut Bindings) -> bool {
     match arg {
-        Arg::Const(term) => bytes(term) == value,
-        Arg::Var(var) => match bindings.get(var.name()) {
+        CompiledArg::Const { bytes, .. } => bytes.as_slice() == value,
+        CompiledArg::Var(var) => match bindings.get(var.name()) {
             Some(bound) => bound == value,
             None => {
                 bindings.insert(var.name().to_owned(), value.to_vec());
-                let _ = terms;
                 true
             }
         },
     }
 }
 
-fn resolve(arg: &Arg, bindings: &Bindings) -> Option<Vec<u8>> {
+fn resolve_compiled(arg: &CompiledArg, bindings: &Bindings) -> Option<Vec<u8>> {
     match arg {
-        Arg::Const(term) => Some(bytes(term)),
-        Arg::Var(var) => bindings.get(var.name()).cloned(),
+        CompiledArg::Const { bytes, .. } => Some(bytes.clone()),
+        CompiledArg::Var(var) => bindings.get(var.name()).cloned(),
     }
+}
+
+fn query_edb_for_literal(
+    lit: &CompiledLiteral,
+    subject_filter: Option<&[u8]>,
+    object_filter: Option<&[u8]>,
+    source: &(impl TriplePatternSource + ?Sized),
+    policy: &dyn GraphReadPolicy,
+    limits: &DatalogLimits,
+    scanned: &mut u64,
+    intern: &mut Relations,
+) -> Result<Vec<(Vec<u8>, Vec<u8>)>, DatalogError> {
+    let mut out = Vec::new();
+    let mut after: Option<Vec<u8>> = None;
+    let byte_pat = ByteTriplePattern {
+        graph: None,
+        subject: subject_filter,
+        predicate: Some(lit.predicate_bytes.as_slice()),
+        object: object_filter,
+    };
+
+    loop {
+        let remaining = limits.max_steps.saturating_sub(*scanned);
+        let page_limit = usize::try_from(remaining.saturating_add(1).clamp(1, 256)).unwrap_or(256);
+        let page = source
+            .scan_pattern(&byte_pat, policy, after.as_deref(), page_limit)
+            .map_err(|_| DatalogError::InvalidProgram("triple pattern scan failed"))?;
+        *scanned = scanned.saturating_add(page.scanned_steps);
+        if *scanned > limits.max_steps {
+            return Err(DatalogError::BudgetExceeded { scanned: *scanned });
+        }
+        for assertion in page.rows {
+            let s_bytes = intern.intern_checked(&assertion.triple.subject)?;
+            let o_bytes = intern.intern_checked(&assertion.triple.object)?;
+            out.push((s_bytes, o_bytes));
+        }
+        match page.next_after {
+            Some(tok) => after = Some(tok),
+            None => break,
+        }
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_rule_with_delta_pos(
+    rule: &CompiledRule,
+    delta_pos: Option<usize>,
+    prev_delta: &Relations,
+    idb: &mut Relations,
+    source: &(impl TriplePatternSource + ?Sized),
+    policy: &dyn GraphReadPolicy,
+    limits: &DatalogLimits,
+    scanned: &mut u64,
+    derived_total: &mut u32,
+    next_delta: &mut Relations,
+) -> Result<bool, DatalogError> {
+    let mut rows: Vec<Bindings> = vec![Bindings::new()];
+    for (idx, literal) in rule.positive.iter().enumerate() {
+        let mut next: Vec<Bindings> = Vec::new();
+        for row in &rows {
+            let s_filter = resolve_compiled(&literal.subject, row);
+            let o_filter = resolve_compiled(&literal.object, row);
+            let mut seen_pairs = BTreeSet::new();
+
+            if delta_pos == Some(idx) {
+                let delta_tuples = prev_delta.lookup(
+                    &literal.predicate_bytes,
+                    s_filter.as_deref(),
+                    o_filter.as_deref(),
+                );
+                for (subject, object) in delta_tuples {
+                    *scanned += 1;
+                    if *scanned > limits.max_steps {
+                        return Err(DatalogError::BudgetExceeded { scanned: *scanned });
+                    }
+                    if seen_pairs.insert((subject.clone(), object.clone())) {
+                        let mut trial = row.clone();
+                        if unify_compiled(&literal.subject, &subject, &mut trial)
+                            && unify_compiled(&literal.object, &object, &mut trial)
+                        {
+                            next.push(trial);
+                        }
+                    }
+                }
+            } else {
+                let edb_tuples = query_edb_for_literal(
+                    literal,
+                    s_filter.as_deref(),
+                    o_filter.as_deref(),
+                    source,
+                    policy,
+                    limits,
+                    scanned,
+                    idb,
+                )?;
+                for (subject, object) in edb_tuples {
+                    if seen_pairs.insert((subject.clone(), object.clone())) {
+                        let mut trial = row.clone();
+                        if unify_compiled(&literal.subject, &subject, &mut trial)
+                            && unify_compiled(&literal.object, &object, &mut trial)
+                        {
+                            next.push(trial);
+                        }
+                    }
+                }
+                if literal.idb_stratum.is_some() {
+                    let idb_tuples = idb.lookup(
+                        &literal.predicate_bytes,
+                        s_filter.as_deref(),
+                        o_filter.as_deref(),
+                    );
+                    for (subject, object) in idb_tuples {
+                        *scanned += 1;
+                        if *scanned > limits.max_steps {
+                            return Err(DatalogError::BudgetExceeded { scanned: *scanned });
+                        }
+                        if seen_pairs.insert((subject.clone(), object.clone())) {
+                            let mut trial = row.clone();
+                            if unify_compiled(&literal.subject, &subject, &mut trial)
+                                && unify_compiled(&literal.object, &object, &mut trial)
+                            {
+                                next.push(trial);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rows = next;
+        if rows.is_empty() {
+            return Ok(false);
+        }
+    }
+
+    for literal in &rule.negated {
+        let mut surviving = Vec::with_capacity(rows.len());
+        for row in rows {
+            let s_bytes = resolve_compiled(&literal.subject, &row).unwrap_or_default();
+            let o_bytes = resolve_compiled(&literal.object, &row).unwrap_or_default();
+            if literal.idb_stratum.is_some() && idb.contains(&literal.predicate_bytes, &s_bytes, &o_bytes)
+            {
+                continue;
+            }
+            let (exists, probe_steps) = source
+                .contains_pattern(
+                    &ByteTriplePattern {
+                        graph: None,
+                        subject: Some(s_bytes.as_slice()),
+                        predicate: Some(literal.predicate_bytes.as_slice()),
+                        object: Some(o_bytes.as_slice()),
+                    },
+                    policy,
+                )
+                .map_err(|_| DatalogError::InvalidProgram("negation existence probe failed"))?;
+            *scanned = scanned.saturating_add(probe_steps);
+            if *scanned > limits.max_steps {
+                return Err(DatalogError::BudgetExceeded { scanned: *scanned });
+            }
+            if !exists {
+                surviving.push(row);
+            }
+        }
+        rows = surviving;
+        if rows.is_empty() {
+            return Ok(false);
+        }
+    }
+
+    let mut grew = false;
+    for row in &rows {
+        let Some(subject) = resolve_compiled(&rule.head_subject, row) else {
+            continue;
+        };
+        let Some(object) = resolve_compiled(&rule.head_object, row) else {
+            continue;
+        };
+        let subject_term = idb.term(&subject);
+        let object_term = idb.term(&object);
+        if idb.insert_bytes(
+            &rule.head_predicate_bytes,
+            &rule.head_predicate,
+            &subject,
+            &subject_term,
+            &object,
+            &object_term,
+        ) {
+            *derived_total += 1;
+            if *derived_total > limits.max_derived_tuples {
+                return Err(DatalogError::DerivedExceeded {
+                    derived: *derived_total,
+                });
+            }
+            next_delta.insert_bytes(
+                &rule.head_predicate_bytes,
+                &rule.head_predicate,
+                &subject,
+                &subject_term,
+                &object,
+                &object_term,
+            );
+            grew = true;
+        }
+    }
+    Ok(grew)
+}
+
+/// Evaluates a compiled Datalog `program` directly against any [`TriplePatternSource`]
+/// under `policy` and `limits`, without copying the full snapshot upfront.
+///
+/// # Errors
+///
+/// [`DatalogError`] for invalid limits, exceeded strata/derivation/step ceilings, or source errors.
+pub fn evaluate_with_source(
+    program: &CompiledProgram,
+    source: &(impl TriplePatternSource + ?Sized),
+    policy: &dyn GraphReadPolicy,
+    limits: &DatalogLimits,
+) -> Result<Evaluation, DatalogError> {
+    if limits.max_strata == 0 || limits.max_derived_tuples == 0 || limits.max_steps == 0 {
+        return Err(DatalogError::InvalidProgram(
+            "limits must all be at least 1",
+        ));
+    }
+    if program.stratum_count > limits.max_strata {
+        return Err(DatalogError::StrataExceeded {
+            strata: program.stratum_count,
+        });
+    }
+
+    let mut idb = Relations::new();
+    for stratum in &program.strata {
+        for rule in &stratum.rules {
+            idb.intern_pair(&rule.head_predicate_bytes, &rule.head_predicate);
+            for arg in [&rule.head_subject, &rule.head_object] {
+                if let CompiledArg::Const { term, bytes } = arg {
+                    idb.intern_pair(bytes, term);
+                }
+            }
+            for literal in rule.positive.iter().chain(rule.negated.iter()) {
+                idb.intern_pair(&literal.predicate_bytes, &literal.predicate);
+                for arg in [&literal.subject, &literal.object] {
+                    if let CompiledArg::Const { term, bytes } = arg {
+                        idb.intern_pair(bytes, term);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut scanned = 0_u64;
+    let mut derived_total = 0_u32;
+
+    for compiled_stratum in &program.strata {
+        let stratum = compiled_stratum.stratum;
+        let mut prev_delta = Relations::new();
+        let mut round = 0_usize;
+        loop {
+            let mut next_delta = Relations::new();
+            let mut grew = false;
+            for rule in &compiled_stratum.rules {
+                if round == 0 {
+                    if evaluate_rule_with_delta_pos(
+                        rule,
+                        None,
+                        &prev_delta,
+                        &mut idb,
+                        source,
+                        policy,
+                        limits,
+                        &mut scanned,
+                        &mut derived_total,
+                        &mut next_delta,
+                    )? {
+                        grew = true;
+                    }
+                } else if rule.recursive_in_stratum {
+                    for (pos, lit) in rule.positive.iter().enumerate() {
+                        if lit.idb_stratum == Some(stratum)
+                            && evaluate_rule_with_delta_pos(
+                                rule,
+                                Some(pos),
+                                &prev_delta,
+                                &mut idb,
+                                source,
+                                policy,
+                                limits,
+                                &mut scanned,
+                                &mut derived_total,
+                                &mut next_delta,
+                            )?
+                        {
+                            grew = true;
+                        }
+                    }
+                }
+            }
+            if !grew || next_delta.is_empty() {
+                break;
+            }
+            prev_delta = next_delta;
+            round += 1;
+        }
+    }
+
+    let mut derived: Vec<DerivedTuple> = Vec::new();
+    for (predicate, tuples) in &idb.by_predicate {
+        for (subject, object) in tuples {
+            derived.push(DerivedTuple {
+                predicate: idb.term(predicate),
+                subject: idb.term(subject),
+                object: idb.term(object),
+                stratum: program.stratum_map[predicate],
+            });
+        }
+    }
+    let snapshot = source
+        .visible_frontier(policy)
+        .map_err(|_| DatalogError::InvalidProgram("unable to compute readable frontier"))?;
+    let returned = u32::try_from(derived.len()).unwrap_or(u32::MAX);
+    Ok(Evaluation {
+        derived,
+        strata: program.stratum_count,
+        snapshot,
+        cost: Cost { scanned, returned },
+    })
 }
 
 /// Evaluates `program` over `snapshot` under `policy` and `limits`.
@@ -383,173 +1008,6 @@ pub fn evaluate(
     policy: &dyn GraphReadPolicy,
     limits: &DatalogLimits,
 ) -> Result<Evaluation, DatalogError> {
-    validate(program)?;
-    if limits.max_strata == 0 || limits.max_derived_tuples == 0 || limits.max_steps == 0 {
-        return Err(DatalogError::InvalidProgram(
-            "limits must all be at least 1",
-        ));
-    }
-    let strata = stratify(program)?;
-    let used_strata = strata.values().copied().max().unwrap_or(0) + 1;
-    if used_strata > limits.max_strata {
-        return Err(DatalogError::StrataExceeded {
-            strata: used_strata,
-        });
-    }
-
-    // Extensional relations: only assertions in readable graphs exist.
-    let mut edb = Relations::new();
-    for assertion in snapshot.stored_assertions() {
-        if policy.may_read(&assertion.graph) {
-            edb.insert(
-                &assertion.triple.predicate,
-                &assertion.triple.subject,
-                &assertion.triple.object,
-            );
-        }
-    }
-    let mut idb = Relations::new();
-    for rule in &program.rules {
-        idb.intern(&rule.head_predicate);
-        for arg in [&rule.head_subject, &rule.head_object] {
-            if let Arg::Const(term) = arg {
-                idb.intern(term);
-            }
-        }
-        for literal in &rule.body {
-            idb.intern(&literal.predicate);
-            for arg in [&literal.subject, &literal.object] {
-                if let Arg::Const(term) = arg {
-                    idb.intern(term);
-                }
-            }
-        }
-    }
-
-    let mut scanned = 0_u64;
-    let mut derived_total = 0_u32;
-
-    for stratum in 0..used_strata {
-        // Fixpoint within the stratum: rules re-run until none derives
-        // a new tuple. Negated literals read only lower strata, which
-        // are already complete, plus the extensional relations.
-        loop {
-            let mut grew = false;
-            for rule in program
-                .rules
-                .iter()
-                .filter(|r| strata[&bytes(&r.head_predicate)] == stratum)
-            {
-                // Join the positive literals.
-                let mut rows: Vec<Bindings> = vec![Bindings::new()];
-                for literal in rule.body.iter().filter(|l| !l.negated) {
-                    let candidates: Vec<(Vec<u8>, Vec<u8>)> = {
-                        let mut all = edb.tuples(&literal.predicate);
-                        all.extend(idb.tuples(&literal.predicate));
-                        all.into_iter().collect()
-                    };
-                    let mut next: Vec<Bindings> = Vec::new();
-                    for row in &rows {
-                        for (subject, object) in &candidates {
-                            scanned += 1;
-                            if scanned > limits.max_steps {
-                                return Err(DatalogError::BudgetExceeded { scanned });
-                            }
-                            let mut trial = row.clone();
-                            if unify(&literal.subject, subject, &mut trial, &idb)
-                                && unify(&literal.object, object, &mut trial, &idb)
-                            {
-                                next.push(trial);
-                            }
-                        }
-                    }
-                    rows = next;
-                    if rows.is_empty() {
-                        break;
-                    }
-                }
-                // Negation-as-failure over completed relations.
-                for literal in rule.body.iter().filter(|l| l.negated) {
-                    let existing: TupleSet = {
-                        let mut all = edb.tuples(&literal.predicate);
-                        all.extend(idb.tuples(&literal.predicate));
-                        all
-                    };
-                    rows.retain(|row| {
-                        let key = (
-                            resolve(&literal.subject, row).unwrap_or_default(),
-                            resolve(&literal.object, row).unwrap_or_default(),
-                        );
-                        !existing.contains(&key)
-                    });
-                    if rows.is_empty() {
-                        break;
-                    }
-                }
-                for row in &rows {
-                    let Some(subject) = resolve(&rule.head_subject, row) else {
-                        continue;
-                    };
-                    let Some(object) = resolve(&rule.head_object, row) else {
-                        continue;
-                    };
-                    let subject_term = idb.term(&subject);
-                    let object_term = idb.term(&object);
-                    // Terms bound from the snapshot live in the edb
-                    // intern table; fall back to it before inserting.
-                    let subject_term = if idb.terms.contains_key(&subject) {
-                        subject_term
-                    } else {
-                        edb.term(&subject)
-                    };
-                    let object_term = if idb.terms.contains_key(&object) {
-                        object_term
-                    } else {
-                        edb.term(&object)
-                    };
-                    if idb.insert(&rule.head_predicate, &subject_term, &object_term) {
-                        derived_total += 1;
-                        if derived_total > limits.max_derived_tuples {
-                            return Err(DatalogError::DerivedExceeded {
-                                derived: derived_total,
-                            });
-                        }
-                        grew = true;
-                    }
-                }
-            }
-            if !grew {
-                break;
-            }
-        }
-    }
-
-    let mut derived: Vec<DerivedTuple> = Vec::new();
-    for (predicate, tuples) in &idb.by_predicate {
-        for (subject, object) in tuples {
-            derived.push(DerivedTuple {
-                predicate: idb.term(predicate),
-                subject: idb.term(subject),
-                object: idb.term(object),
-                stratum: strata[predicate],
-            });
-        }
-    }
-    derived.sort_by(|a, b| {
-        (bytes(&a.predicate), bytes(&a.subject), bytes(&a.object)).cmp(&(
-            bytes(&b.predicate),
-            bytes(&b.subject),
-            bytes(&b.object),
-        ))
-    });
-    let returned = u32::try_from(derived.len()).unwrap_or(u32::MAX);
-    Ok(Evaluation {
-        derived,
-        strata: used_strata,
-        snapshot: snapshot.visible_frontier(policy),
-        cost: Cost {
-            scanned,
-            returned,
-        },
-    })
+    let compiled = compile(program)?;
+    evaluate_with_source(&compiled, snapshot, policy, limits)
 }
