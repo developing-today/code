@@ -17,7 +17,19 @@ export function connect(api) {
   const scope=api.owner?.()??'guest'
   const cache=api.local('room.v1',{})
   let state=cache.state??{},members=new Map((cache.people??[]).map(q=>[q.id,q]))
-  const key=api.local('visitor.v1',null) || crypto.randomUUID()
+  const existingKey=api.local('visitor.v1',null)
+  const key=existingKey || crypto.randomUUID()
+  let privateStops=null,request=0,reply=null
+  function freight() {
+    return online()&&attached===p.id&&privateStops?.actor===attached ? privateStops : null
+  }
+  function registerStation(point,target,done) {
+    if(!freight())return false
+    pose()
+    if(!online())return false
+    reply=done
+    return send({type:'freight',actor:attached,point,target,request:++request})
+  }
   api.save('visitor.v1',key)
   const watchers=new Map(),optimistic=new Map()
   let socket,closed=false,ready=false,riding=false,recovering=null,wait=750,retry,heartbeat
@@ -181,13 +193,23 @@ export function connect(api) {
   }
   function receive(m) {
     seen=performance.now()
+    if(m.type==='freight'){
+      if(m.actor!==attached||m.actor!==p.id||!privateStops)return
+      if(m.data)privateStops={...m.data,actor:attached,legacy:privateStops.legacy}
+      if(m.request===request){
+        const done=reply
+        reply=null
+        done?.(m)
+      }
+      return
+    }
     if(m.type==='postcard')return mail.receive(m)
     if(m.type==='pong') return
     if(m.type==='score-removed')return api.say('Your score is off the public board')
     if(m.type==='rally-error')return api.say('Rally input rejected · no score for this turn')
     dirty=true
     if(m.type==='welcome') {
-      if(attached&&attached!==m.player.id) {
+      if((attached&&attached!==m.player.id)||(m.freight&&m.freight.actor!==m.player.id)) {
         closed=true
         ready=false
         api.say('Account changed · reload Super')
@@ -195,6 +217,8 @@ export function connect(api) {
         return
       }
       attached=m.player.id
+      reply=null
+      privateStops=m.freight?.actor===attached ? {...m.freight,legacy:scope!=='guest'||!!existingKey} : null
       wait=750
       checking=null
       freeze()
@@ -248,6 +272,7 @@ export function connect(api) {
     }
   }
   function disconnected() {
+    privateStops=reply=null
     mail.clear()
     ready=false
     checking=null
@@ -286,7 +311,7 @@ export function connect(api) {
       }
       if(ws!==socket||closed||ws.readyState!==1)return
       attached=expected
-      send({type:'hi',batch:1,key,expected,...(recovering?{}:profile())})
+      send({type:'hi',batch:1,registry:1,key,expected,...(recovering?{}:profile())})
     }
     ws.onmessage=e=>{if(ws===socket) receive(JSON.parse(e.data))}
     ws.onclose=e=>{
@@ -304,6 +329,7 @@ export function connect(api) {
   }
   function offline(){ready=false;checking=null;socket?.close()}
   function stop() {
+    privateStops=reply=null
     mail.clear()
     closed=true
     offline()
@@ -323,5 +349,5 @@ export function connect(api) {
   const rallyInput=batch=>online()&&send({...batch,type:'rally-input'})
   const rallyScores=()=>online()?state.rallyScores?.value??[]:[]
   const withdrawScore=()=>online()&&send({type:'withdraw-score'})
-  return {postcard:mail.postcard,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
+  return {freight,registerStation,postcard:mail.postcard,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
 }

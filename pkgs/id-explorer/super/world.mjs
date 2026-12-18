@@ -1,3 +1,4 @@
+import {openRegistration} from './registration.mjs'
 import {openPostcards} from './postcards.mjs'
 import {lineupKey,rotateArcade} from './curation.mjs'
 import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './scores.mjs'
@@ -238,6 +239,7 @@ export class SuperWorld {
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
     this.state=Object.fromEntries([...this.sql.exec('SELECT * FROM fixtures')].map(row=>[row.key,{rev:row.rev,value:JSON.parse(row.value)}]))
     this.postcards=openPostcards(ctx)
+    this.registry=openRegistration(this.sql)
     this.scores=openScores(this.sql)
     this.state.rallyScores={rev:0,value:this.scores.read()}
     this.controls=controls((k,f)=>this.state[k]?.value??f)
@@ -418,12 +420,31 @@ export class SuperWorld {
       a.n=n
       a.time=updated
       a.credit=500
-      send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws),at:now,commit:a.commit})
+      const stops=this.registry.restore(id,anchor,now)
+      if(stops.rescue)a.rescue=true
+      if(m.registry===1)a.registry=1
+      send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws),at:now,commit:a.commit,
+        freight:a.registry===1?{actor:id,...stops}:undefined})
       this.save(ws,a,'join',a.player)
       return
     }
     const p=a.player
     if(!p||ws.readyState!==1) return ws.close(1008,'join')
+    if(m.type==='freight') {
+      if(!a.trip&&a.registry===1&&m.actor===p.id&&Number.isSafeInteger(m.request)) {
+        let receipt
+        this.ctx.storage.transactionSync(()=>{
+          receipt=this.registry.register(p,m.point,m.target,now)
+          if(receipt)this.record(p.id,'freight',{x:m.point.x,y:m.point.y,
+            greeting:receipt.greeting,warning:receipt.warning})
+        })
+        if(receipt){
+          if(a.rescue){delete a.rescue;ws.serializeAttachment(a)}
+          return send(ws,{type:'freight',actor:p.id,request:m.request,...receipt})
+        }
+      }
+      return send(ws,{type:'freight',actor:p.id,request:m.request,error:'Move closer to the map'})
+    }
     if(m.type==='postcard')return this.postcards.dispatch(ws,m,now)
     if(m.type==='ping') return send(ws,{type:'pong'})
     if(m.type==='withdraw-score') {
@@ -531,6 +552,27 @@ export class SuperWorld {
         const target=destination(p,m)
         if(!target) return reject()
         const source=station(m.source,!m.returning)
+        if(typeof m.returning!=='boolean')return reject()
+        if(m.returning) {
+          if(distance(p,source)>34)return reject()
+          if(!this.registry.permits(p.id,m.target,a.rescue)){
+            // A hibernating pre-upgrade socket may never have seen a welcome
+            // with station data. Recover strictly from its own durable events.
+            if(a.registry===1)return reject()
+            const recovered=this.registry.restore(p.id,p,now)
+            if(!this.registry.permits(p.id,m.target,recovered.rescue))return reject()
+          }
+        } else if(a.registry!==1) {
+          // Legacy clients had no separate map packet. An accepted departure
+          // from within walking distance can register only its own entrance.
+          const far=Math.max(m.target.x,m.target.y)>100
+          if(!this.registry.register(p,m.source,far?m.target:undefined,now))return reject()
+        } else if(!this.registry.permits(p.id,m.source,false)) {
+          // A bookmarked shortcut may use an unregistered walk-in after a
+          // first registration. It never grants a new return entitlement.
+          const stops=this.registry.restore(p.id,null,now)
+          if(!stops.entries.length)return reject()
+        }
         a.trip=[now,source.x,source.y,target.x,target.y,m.returning?1:0]
       } else if(m.phase==='finish'&&a.trip) {
         // Older hibernated sockets can still be carrying {time,target}.
