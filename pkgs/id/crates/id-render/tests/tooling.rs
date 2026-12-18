@@ -692,3 +692,19 @@ fn preview_role_parity_reports_only_one_sided_or_changed_roles() {
         && row.native_role.is_none()), "{missing:?}");
     assert!(missing.iter().all(|row| row.path.starts_with("document/page[0]/conditional[0]/")));
 }
+
+#[test]
+fn stripped_preformatted_comments_do_not_change_semantic_source() {
+    let plain = "<document version=\"1\"><page title=\"T\"><pre>start\n  next</pre></page></document>";
+    let annotated = plain.replace("start", "start<!-- note -->");
+    let reindented = plain.replace("  next", "   next");
+    let duplicate = |variant: &str| {
+        lint_folders(&[("base", plain), ("variant", variant)], &standard_plans())
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.rule == "duplicate-source")
+            .count()
+    };
+    assert_eq!(duplicate(&annotated), 1);
+    assert_eq!(duplicate(&reindented), 0);
+}
