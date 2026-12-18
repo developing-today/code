@@ -52,7 +52,11 @@ def validate_contract(contract):
             raise ValueError(f"client frame {name}: duplicate phase")
         if "opens" in frame:
             opens = frame["opens"]
-            if not isinstance(opens, str) or opens not in contract["phases"]:
+            # A terminal reply may close the session; "closed" is not a
+            # phase in which another client frame can be received.
+            if not isinstance(opens, str) or (
+                opens != "closed" and opens not in contract["phases"]
+            ):
                 raise ValueError(f"client frame {name}: unknown destination phase {opens!r}")
     for name, frame in contract["server_frames"].items():
         if not isinstance(frame, dict) or not isinstance(frame.get("fields"), dict):

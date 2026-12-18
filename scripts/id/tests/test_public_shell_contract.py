@@ -34,6 +34,14 @@ class ContractMetadataTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, reason):
                     fixture.validate_contract(self.contract)
 
+    def test_closed_destination_is_not_an_input_phase(self):
+        frame = self.contract["client_frames"]["download_module_admin"]
+        self.assertEqual(frame["opens"], "closed")
+        fixture.validate_contract(self.contract)
+        frame["phases"] = ["closed"]
+        with self.assertRaisesRegex(ValueError, "download_module_admin: unknown phase"):
+            fixture.validate_contract(self.contract)
+
     def test_transition_requires_a_declared_phase(self):
         self.contract["client_frames"]["preflight_query"]["opens"] = "missing-phase"
         with self.assertRaisesRegex(ValueError, "unknown destination phase"):
