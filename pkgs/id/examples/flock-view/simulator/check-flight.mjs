@@ -186,11 +186,11 @@ async function desktop() {
   await page.fill("#saveName", "Paused large baseline");
   await click("saveNow");
   await page.locator('#saved option[value="Paused large baseline"]').waitFor({state: "attached"});
-  await click("closeFiles");
-
+  // Close and step in the same task to exercise a queued close event.
   // Observe the real Worker message without changing its scheduling. A
   // second synchronous click must not queue another step or run locally.
   const probe = await page.evaluate(() => {
+    document.getElementById("closeFiles").click();
     const button = document.getElementById("step"), posts = [];
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function(message, ...rest) {

@@ -464,7 +464,14 @@ $("quickSave").onclick=()=>{
   $("saveName").select();
 };
 $("closeFiles").onclick=()=>files.close();
-files.onclose=()=>{librarySession++;run(resume);};
+// The browser queues close after the dialog disappears. A paused pilot
+// can request Step before that event arrives. Do not cancel the new frame
+// by pausing a second time, or resume over a newer dialog or manual step.
+files.onclose=()=>{
+  if(files.open) return;
+  librarySession++;
+  if(resume && !playing && !(pending?.manual && !pending.cancelled)) run(true);
+};
 function action(id,fn) {
   const element=$(id);
   const handle=async ()=>{
