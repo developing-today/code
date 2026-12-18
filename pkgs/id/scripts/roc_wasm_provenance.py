@@ -136,16 +136,22 @@ def memory_value(text):
     return value
 
 
+def nonempty_path(raw):
+    if not raw or not raw.strip() or "\x00" in raw:
+        raise argparse.ArgumentTypeError("path must not be empty")
+    return Path(raw)
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--roc", default=os.environ.get("ROC", "roc"))
     actions = parser.add_subparsers(dest="action", required=True)
     compile_app = actions.add_parser("build", allow_abbrev=False)
-    compile_app.add_argument("entry", type=Path)
-    compile_app.add_argument("bundle", type=Path, help="new directory for module and receipt")
+    compile_app.add_argument("entry", type=nonempty_path)
+    compile_app.add_argument("bundle", type=nonempty_path, help="new directory for module and receipt")
     compile_app.add_argument("--wasm-memory", type=memory_value)
     verify = actions.add_parser("check", allow_abbrev=False)
-    verify.add_argument("bundle", type=Path)
+    verify.add_argument("bundle", type=nonempty_path)
     args = parser.parse_args(argv)
     if not args.roc.strip() or "\x00" in args.roc:
         parser.error("--roc must be a non-empty executable name or path")

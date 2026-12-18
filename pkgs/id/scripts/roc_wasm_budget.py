@@ -42,18 +42,26 @@ def safe_label(text):
     return ascii(bounded + ("..." if len(chars) > len(bounded) else ""))
 
 
+def nonempty_path(raw):
+    if not raw or not raw.strip() or "\x00" in raw:
+        raise argparse.ArgumentTypeError("artifact path must not be empty")
+    return Path(raw)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("artifact", type=Path)
+    parser.add_argument("artifact", type=nonempty_path)
     parser.add_argument("--app", required=True, help="app and build surface for diagnostics")
     parser.add_argument("--limit-bytes", type=budget_value, default=EXCLUSIVE_DEFAULT,
                         help="exclusive ceiling (default: 400000 bytes)")
     parser.add_argument("--override-reason", help="required for a ceiling over the default")
     args = parser.parse_args(argv)
-    if not args.app.strip():
+    if not args.app.strip() or "\x00" in args.app:
         parser.error("--app must not be empty")
     if args.limit_bytes > EXCLUSIVE_DEFAULT and not (args.override_reason or "").strip():
         parser.error("raising the default ceiling requires a nonempty --override-reason")
+    if args.override_reason is not None and (not args.override_reason.strip() or "\x00" in args.override_reason):
+        parser.error("--override-reason must not be empty")
     app = safe_label(args.app)
     try:
         size = inspect_size(args.artifact)

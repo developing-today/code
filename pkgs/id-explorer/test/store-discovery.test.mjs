@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -106,50 +107,54 @@ function loadAllOnDiskManifests() {
   return paths.map(p => ({ path: p, parsed: parseToml(readFileSync(p, "utf8")) }));
 }
 
-test("oracle: every checked-in app.toml (including roc-world-only eights & harbor-hex) projects across 5 hosts", () => {
+test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix across 5 hosts, runSupport, and metadata", () => {
   const manifests = loadAllOnDiskManifests();
   assert.ok(manifests.length >= 286, `expected >=286 manifests, got ${manifests.length}`);
+
+  const matrix = JSON.parse(execFileSync("python3", ["-I", join(idRoot, "scripts/roc-kit.py"), "matrix", "--json"], {
+    encoding: "utf8",
+  }));
+  assert.deepEqual(matrix.errors, []);
+  assert.equal(matrix.app_count, manifests.length);
+  const pyById = new Map(matrix.apps.map(a => [a.id, a]));
 
   const discovered = manifests.map(({ parsed }) => discoverManifest(parsed));
   const byId = new Map(discovered.map(item => [item.id, item]));
 
-  for (const worldOnlyId of ["eights", "harbor-hex"]) {
-    const entry = byId.get(worldOnlyId);
-    assert.ok(entry, `missing ${worldOnlyId}`);
-    assert.equal(entry.worldOnly, true);
-    assert.equal(entry.hosts.web.status, "unsupported");
-    assert.equal(entry.hosts.world.status, "supported");
-    assert.equal(entry.hosts.stdio.status, "unsupported");
-    assert.equal(entry.hosts.native.status, "supported");
-    assert.equal(entry.hosts.android.status, "degraded");
+  for (const [id, py] of pyById) {
+    const js = byId.get(id);
+    assert.ok(js, `missing ${id}`);
+    assert.equal(js.worldOnly, py.world_only, `${id}.worldOnly`);
+    assert.equal(js.programKind, py.program_kind, `${id}.programKind`);
+    assert.equal(js.surface, py.default_surface ?? "html", `${id}.surface`);
+    for (const host of HOST_TARGETS) {
+      assert.equal(js.hosts[host].status, py.hosts[host].status, `${id}.hosts.${host}.status`);
+    }
+    assert.deepEqual(js.hosts.stdio.cliCommands, py.hosts.stdio.cli_commands, `${id}.cliCommands`);
+    assert.equal(js.hosts.stdio.lineMode, py.hosts.stdio.line_mode, `${id}.lineMode`);
+    assert.equal(js.runSupport.hasAppResult, py.run_replay_support.has_app_result, `${id}.hasAppResult`);
+    assert.equal(js.runSupport.resultKind, py.run_replay_support.result_kind, `${id}.resultKind`);
+    assert.equal(js.runSupport.hasSeed, py.run_replay_support.has_seed, `${id}.hasSeed`);
+    assert.equal(js.runSupport.hasSettings, py.run_replay_support.has_settings, `${id}.hasSettings`);
+    assert.equal(js.runSupport.hasPauseNextTick, py.run_replay_support.has_pause_next_tick, `${id}.hasPauseNextTick`);
+    assert.equal(js.runSupport.hasSnapshotRestore, py.run_replay_support.has_snapshot_restore, `${id}.hasSnapshotRestore`);
+    assert.equal(js.leaderboardSupport.eligible, py.leaderboard_eligible, `${id}.leaderboardSupport.eligible`);
+    assert.equal(js.leaderboardSupport.reason, py.leaderboard_exclusion_reason, `${id}.leaderboardSupport.reason`);
   }
 
-  const basalt = byId.get("basalt-borough");
-  assert.equal(basalt.hosts.web.status, "supported");
-  assert.equal(basalt.hosts.world.status, "unsupported");
-  assert.equal(basalt.hosts.stdio.status, "unsupported");
-  assert.equal(basalt.hosts.native.status, "unsupported");
-  assert.equal(basalt.hosts.android.status, "supported");
-
-  const atlas = byId.get("atlas-notes");
-  assert.equal(atlas.hosts.web.status, "supported");
-  assert.equal(atlas.hosts.stdio.status, "supported");
-  assert.equal(atlas.hosts.world.status, "unsupported");
-  assert.equal(atlas.hosts.native.status, "unsupported");
-  assert.equal(atlas.hosts.android.status, "unsupported");
-
-  const codenames = byId.get("codenames");
-  for (const host of HOST_TARGETS) {
-    assert.equal(codenames.hosts[host].status, "supported", `codenames ${host}`);
+  for (const completionId of ["ant-colony-sim", "burrow", "cells", "chip8", "colony", "cloud-cobbler"]) {
+    assert.equal(byId.get(completionId).runSupport.resultKind, "completion", completionId);
   }
-  assert.deepEqual(codenames.hosts.stdio.cliCommands, ["as", "clue", "guess", "end", "reveal"]);
-
-  const poolChem = byId.get("pool-chemistry");
-  assert.equal(poolChem.leaderboardSupport.excluded, false);
-  assert.notEqual(poolChem.leaderboardSupport.reason, "pool_has_no_score");
+  assert.equal(byId.get("territory").runSupport.resultKind, "match");
+  assert.equal(byId.get("default-view").runSupport.hasAppResult, false);
+  assert.equal(byId.get("phpbb").runSupport.hasAppResult, false);
+  assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "serve"]);
+  assert.equal(byId.get("atlas-notes").runSupport.hasSnapshotRestore, false);
+  assert.equal(byId.get("meeting-planner").runSupport.hasSnapshotRestore, false);
+  assert.equal(byId.get("bill-split").surface, "semantic");
 });
 
-test("oracle: discoverCatalog includes world-only apps & excludes only pool / super-backroom-pool", () => {
+test("oracle: discoverCatalog preserves 286 manifests and classifies non-packaged JS web apps, driftline, and platforms accurately", () => {
   assert.deepEqual([...EXCLUDED_LEADERBOARD_IDS].sort(), ["pool", "super-backroom-pool"]);
   assert.equal(isLeaderboardExcluded("pool"), true);
   assert.equal(isLeaderboardExcluded("POOL"), true);
@@ -163,97 +168,184 @@ test("oracle: discoverCatalog includes world-only apps & excludes only pool / su
   assert.deepEqual(full.excludedLeaderboards, ["pool", "super-backroom-pool"]);
 
   const byId = new Map(full.apps.map(a => [a.id, a]));
-  for (const id of ["eights", "harbor-hex", "basalt-borough", "pool-chemistry", "super-backroom-pool", "driftline"]) {
-    assert.ok(byId.has(id), `missing ${id}`);
-  }
-  assert.equal(byId.get("eights").worldOnly, true);
-  assert.equal(byId.get("eights").runSupport.hasAppResult, true);
-  assert.equal(byId.get("harbor-hex").worldOnly, true);
-  assert.equal(byId.get("super-backroom-pool").leaderboardSupport.excluded, true);
-  assert.equal(byId.get("super-backroom-pool").leaderboardSupport.eligible, false);
-  assert.equal(byId.get("super-backroom-pool").leaderboardSupport.reason, "pool_has_no_score");
-  assert.equal(byId.get("pool-chemistry").leaderboardSupport.excluded, false);
-
-  // Also ensure every listing in packaged/seeds agrees between store.mjs and on-disk manifests.
   const onDisk = new Map(loadAllOnDiskManifests().map(({ parsed }) => [parsed.app.id, discoverManifest(parsed)]));
   for (const [id, diskEntry] of onDisk) {
     const storeEntry = byId.get(id);
-    if (!storeEntry) continue;
+    assert.ok(storeEntry, `discoverCatalog missing ${id}`);
+    assert.equal(storeEntry.programKind, diskEntry.programKind, `${id}.programKind`);
+    assert.equal(storeEntry.surface, diskEntry.surface, `${id}.surface`);
+    assert.deepEqual(storeEntry.runSupport, diskEntry.runSupport, `${id}.runSupport`);
+    assert.deepEqual(storeEntry.leaderboardSupport, diskEntry.leaderboardSupport, `${id}.leaderboardSupport`);
     for (const host of HOST_TARGETS) {
       assert.equal(storeEntry.hosts[host].status, diskEntry.hosts[host].status, `${id}.${host} status`);
     }
-    assert.equal(storeEntry.runSupport.hasAppResult, diskEntry.runSupport.hasAppResult, `${id} hasAppResult`);
+    assert.deepEqual(storeEntry.hosts.stdio.cliCommands, diskEntry.hosts.stdio.cliCommands, `${id}.cliCommands`);
+    assert.equal(storeEntry.hosts.stdio.lineMode, diskEntry.hosts.stdio.lineMode, `${id}.lineMode`);
   }
+
+  for (const jsWebId of ["super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]) {
+    const entry = byId.get(jsWebId);
+    assert.ok(entry, `missing ${jsWebId}`);
+    assert.equal(entry.programKind, "web-app", jsWebId);
+    assert.equal(entry.hosts.web.status, "supported", jsWebId);
+    assert.equal(entry.hosts.world.status, "unsupported", jsWebId);
+    assert.equal(entry.hosts.stdio.status, "unsupported", jsWebId);
+    assert.equal(entry.hosts.native.status, "unsupported", jsWebId);
+    assert.equal(entry.hosts.android.status, "unsupported", jsWebId);
+    assert.deepEqual(entry.runSupport, {
+      hasAppResult: false, resultKind: null, hasSeed: false,
+      hasSettings: false, hasPauseNextTick: false, hasSnapshotRestore: false,
+    }, jsWebId);
+  }
+
+  const driftline = byId.get("driftline");
+  assert.equal(driftline.programKind, "roc-world");
+  assert.equal(driftline.surface, "screen");
+  assert.deepEqual(driftline.runSupport, {
+    hasAppResult: true, resultKind: "score", hasSeed: true,
+    hasSettings: true, hasPauseNextTick: true, hasSnapshotRestore: true,
+  });
+
+  const webWasm = byId.get("web-wasm");
+  assert.equal(webWasm.kind, "platform");
+  assert.equal(webWasm.runSupport.hasSeed, false);
+  assert.equal(webWasm.runSupport.hasSnapshotRestore, false);
+
+  const poolFixture = byId.get("super-backroom-pool");
+  assert.equal(poolFixture.hosts.world.status, "unsupported");
+  assert.equal(poolFixture.runSupport.hasSeed, false);
+  assert.equal(poolFixture.leaderboardSupport.excluded, true);
+  assert.equal(poolFixture.leaderboardSupport.eligible, false);
+  assert.equal(poolFixture.leaderboardSupport.reason, "pool_has_no_score");
 });
 
-test("oracle (MBT): ?discovery=1 serves unified discovery while GET /try/store/api listings stay unchanged", async t => {
+test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model invariants and blocks UUID pool bypass", async t => {
   const db = catalogDb();
   t.after(db.close);
   const actor = await storeActor("issuer/subject", "artist@example.org", "owner@example.org", "artist@example.org");
   const admin = await storeActor("issuer/subject", "owner@example.org", "owner@example.org", "artist@example.org");
 
-  const legacyRes = await storeResponse(new Request("https://id.test/try/store/api"), db, actor);
-  assert.equal(legacyRes.status, 200);
-  const legacy = await legacyRes.json();
-  assert.equal(legacy.listings.some(x => x.id === "eights" || x.id === "super-backroom-pool"), false);
+  const initLegacy = await (await storeResponse(new Request("https://id.test/try/store/api"), db, actor)).json();
+  assert.equal(initLegacy.listings.some(x => x.id === "eights" || x.id === "super-backroom-pool"), false);
+  const baselineIds = new Set(initLegacy.listings.map(x => x.id));
 
-  const discRes = await storeResponse(new Request("https://id.test/try/store/api?discovery=1"), db, actor);
-  assert.equal(discRes.status, 200);
-  const disc = await discRes.json();
-  assert.equal(disc.schema, "id.store-discovery/v1");
-  assert.ok(disc.apps.some(x => x.id === "eights" && x.hosts.world.supported && !x.hosts.web.supported));
-  assert.ok(disc.apps.some(x => x.id === "harbor-hex" && x.worldOnly));
-  assert.ok(disc.apps.some(x => x.id === "super-backroom-pool" && x.leaderboardSupport.excluded));
+  // Reference model tracking published releases, hidden state, and custom aliases.
+  const modelReleases = new Map(); // id -> { name, hidden, poolExcluded }
+  const modelAliases = new Map();
+  let state = 0x243f6a88;
+  const rand = n => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return (state >>> 8) % n;
+  };
+  const candidateNames = ["pool", "super-backroom-pool", "pool-chemistry", "custom-world-app", "beacon-board", "river-test"];
 
-  const worldOnlyRes = await storeResponse(new Request("https://id.test/try/store/api?discovery=1&host=world"), db, actor);
-  const worldOnly = await worldOnlyRes.json();
-  assert.ok(worldOnly.apps.every(x => x.hosts.world.supported));
-  assert.equal(worldOnly.apps.some(x => x.id === "basalt-borough"), false);
-  assert.ok(worldOnly.apps.some(x => x.id === "eights"));
-
-  const badHost = await storeResponse(new Request("https://id.test/try/store/api?discovery=1&host=bogus"), db, actor);
-  assert.equal(badHost.status, 400);
-
-  // Publish + hide state transitions reflect in ?discovery=1 without leaking hidden releases to non-admins.
-  const pubRes = await storeResponse(new Request("https://id.test/try/store/api", {
-    method: "POST",
-    headers: { origin: "https://id.test", "content-type": "application/json" },
-    body: JSON.stringify({
-      op: "publish",
-      listing: {
-        namespace: actor.id, name: "custom-world-app", title: "Custom World App",
-        description: "Test custom upload", platforms: ["Web"], version: "1.0.0",
-        kind: "app", topology: "local",
-      },
-      filename: "custom.html",
-      base64: "YWJj",
-    }),
-  }), db, actor);
-  const { id } = await pubRes.json();
-  assert.ok((await (await storeResponse(new Request("https://id.test/try/store/api?discovery=1"), db, actor)).json())
-    .apps.some(a => a.id === id));
-
-  await storeResponse(new Request("https://id.test/try/store/api", {
-    method: "POST",
-    headers: { origin: "https://id.test", "content-type": "application/json" },
-    body: JSON.stringify({ op: "hide", id, hidden: true }),
-  }), db, admin);
-  assert.equal((await (await storeResponse(new Request("https://id.test/try/store/api?discovery=1"), db, actor)).json())
-    .apps.some(a => a.id === id), false);
+  for (let step = 0; step < 1000; step++) {
+    const op = step < 6 ? 0 : rand(10);
+    if (op <= 2) {
+      const name = step === 0 ? "pool" : step === 1 ? "super-backroom-pool" : candidateNames[rand(candidateNames.length)];
+      const res = await storeResponse(new Request("https://id.test/try/store/api", {
+        method: "POST",
+        headers: { origin: "https://id.test", "content-type": "application/json" },
+        body: JSON.stringify({
+          op: "publish",
+          listing: {
+            namespace: actor.id, name, title: `Title ${name}`,
+            description: "MBT release", platforms: ["Web"], version: `1.0.${step}`,
+            kind: "app", topology: "local",
+          },
+          filename: "release.html",
+          base64: "YWJj",
+        }),
+      }), db, actor);
+      assert.equal(res.status, 200);
+      const { id } = await res.json();
+      assert.ok(id && !baselineIds.has(id));
+      const existing = [...modelReleases.entries()].find(([, v]) => v.name === name);
+      if (existing) assert.equal(existing[0], id);
+      const prior = modelReleases.get(id);
+      modelReleases.set(id, {
+        name,
+        hidden: prior?.hidden ?? false,
+        poolExcluded: name === "pool" || name === "super-backroom-pool",
+      });
+    } else if (op <= 4 && modelReleases.size > 0) {
+      const ids = [...modelReleases.keys()];
+      const targetId = ids[rand(ids.length)];
+      const hidden = rand(2) === 1;
+      const res = await storeResponse(new Request("https://id.test/try/store/api", {
+        method: "POST",
+        headers: { origin: "https://id.test", "content-type": "application/json" },
+        body: JSON.stringify({ op: "hide", id: targetId, hidden }),
+      }), db, admin);
+      assert.equal(res.status, 200);
+      modelReleases.get(targetId).hidden = hidden;
+    } else if (op === 5 && modelReleases.size > 0) {
+      const ids = [...modelReleases.keys()];
+      const targetId = ids[rand(ids.length)];
+      const alias = `alias-${rand(4)}`;
+      const clear = rand(3) === 0;
+      const res = await storeResponse(new Request("https://id.test/try/store/api", {
+        method: "POST",
+        headers: { origin: "https://id.test", "content-type": "application/json" },
+        body: JSON.stringify({ op: "alias", alias, id: clear ? "" : targetId }),
+      }), db, admin);
+      assert.equal(res.status, 200);
+      if (clear) modelAliases.delete(alias);
+      else modelAliases.set(alias, targetId);
+    } else if (op <= 7) {
+      const host = rand(2) === 0 ? null : HOST_TARGETS[rand(HOST_TARGETS.length)];
+      const qs = host ? `?discovery=1&host=${host}` : "?discovery=1";
+      const res = await storeResponse(new Request(`https://id.test/try/store/api${qs}`), db, actor);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.schema, "id.store-discovery/v1");
+      const byId = new Map(body.apps.map(a => [a.id, a]));
+      if (host) {
+        assert.ok(body.apps.every(a => a.hosts[host].supported));
+      } else {
+        for (const [id, info] of modelReleases) {
+          if (info.hidden) {
+            assert.equal(byId.has(id), false, `hidden release ${id} leaked in discovery`);
+          } else {
+            const entry = byId.get(id);
+            assert.ok(entry, `visible release ${id} missing from discovery`);
+            assert.equal(entry.leaderboardSupport.excluded, info.poolExcluded, `${info.name} excluded`);
+            assert.equal(entry.leaderboardSupport.eligible, false, `${info.name} uploaded HTML eligible`);
+            if (info.poolExcluded) {
+              assert.equal(entry.leaderboardSupport.reason, "pool_has_no_score");
+            }
+          }
+        }
+      }
+    } else {
+      const res = await storeResponse(new Request("https://id.test/try/store/api"), db, actor);
+      assert.equal(res.status, 200);
+      const legacy = await res.json();
+      assert.equal(legacy.listings.some(x => x.id === "eights" || x.id === "harbor-hex" || x.id === "super-backroom-pool"), false);
+      assert.equal(legacy.listings.some(x => Object.hasOwn(x, "runSupport") || Object.hasOwn(x, "hosts")), false);
+      for (const [id, info] of modelReleases) {
+        assert.equal(legacy.listings.some(x => x.id === id), !info.hidden);
+      }
+    }
+  }
 });
 
-test("oracle (PBT): manifest validator and hostCompatibility preserve invariants across 120 randomized shapes", () => {
-  // Refuses untrusted pool leaderboard claims and untrusted discovery smuggling.
-  assert.throws(() => manifest({
-    namespace: "g-test", name: "pool", description: "Pool", kind: "app",
-    platforms: ["Web"], version: "1", topology: "local",
-    leaderboardSupport: { excluded: false, eligible: true },
-  }), { status: 400 });
-  assert.throws(() => manifest({
-    namespace: "g-test", name: "super-backroom-pool", description: "Pool", kind: "app",
-    platforms: ["Web"], version: "1", topology: "local",
-    leaderboardSupport: { excluded: false, eligible: true },
-  }), { status: 400 });
+test("oracle (PBT): manifest() and discoverManifest() reject invalid/poisoned shapes and preserve invariants across 1,000+ trials", () => {
+  // Refuses untrusted pool leaderboard claims via name OR id, plus untrusted discovery smuggling.
+  for (const badPool of [
+    { name: "pool", leaderboardSupport: { excluded: false, eligible: true } },
+    { name: "super-backroom-pool", leaderboardSupport: { excluded: false, eligible: true } },
+    { name: "pool", leaderboardSupport: { supported: true } },
+    { id: "pool", name: "benign-name", leaderboardSupport: { eligible: true } },
+    { id: "super-backroom-pool", name: "benign-name", leaderboardSupport: { excluded: false } },
+    { name: "  POOL  ", leaderboardSupport: { eligible: true } },
+  ]) {
+    assert.throws(() => manifest({
+      namespace: "g-test", description: "Pool", kind: "app",
+      platforms: ["Web"], version: "1", topology: "local",
+      ...badPool,
+    }), { status: 400 });
+  }
 
   const stripped = manifest({
     namespace: "g-test", name: "pool-chemistry", description: "Pool Chem", kind: "app",
@@ -262,6 +354,34 @@ test("oracle (PBT): manifest validator and hostCompatibility preserve invariants
   });
   assert.equal(stripped.leaderboardSupport, undefined);
   assert.equal(stripped.hosts, undefined);
+
+  // Poisoned / malformed discoverManifest inputs must all fail closed with HTTP 400.
+  const baseManifest = {
+    app: { id: "valid-app", name: "Valid App", version: "0.1.0", description: "Valid" },
+    program: { kind: "roc-world", source: "program/" },
+    platforms: { supported: ["roc-world"] },
+  };
+  for (const badId of ["../../etc/passwd", "POOL", "my app", "__proto__", "constructor", "prototype", "", "a\0b", "-lead", "trail-", "doub--le"]) {
+    assert.throws(() => discoverManifest({ ...baseManifest, app: { ...baseManifest.app, id: badId } }), { status: 400 }, `id=${badId}`);
+  }
+  for (const badManifest of [
+    [],
+    null,
+    { ...baseManifest, platforms: { supported: ["roc-bogus"] }, interfaces: { cli: { commands: ["run"] } } },
+    { ...baseManifest, platforms: { supported: ["roc-world", "roc-world"] }, interfaces: { cli: { commands: ["run"] } } },
+    { ...baseManifest, platforms: { supported: Array(33).fill("roc-world") }, interfaces: { cli: { commands: ["run"] } } },
+    { ...baseManifest, platforms: { supported: ["roc-world"], wasm_bundle: "" } },
+    { ...baseManifest, interfaces: { web: {} } },
+    { ...baseManifest, interfaces: { cli: {} } },
+    { ...baseManifest, interfaces: { cli: { commands: "evil" } } },
+    { ...baseManifest, interfaces: { cli: { commands: [] } } },
+    { ...baseManifest, interfaces: { cli: { commands: [" run ", "run"] } } },
+  ]) {
+    assert.throws(() => discoverManifest(badManifest), { status: 400 });
+  }
+  assert.equal(isWorldOnlyManifest({ ...baseManifest, platforms: { supported: ["roc-world"], wasm_bundle: "" } }), false);
+  assert.equal(isWorldOnlyManifest({ ...baseManifest, interfaces: { web: {} } }), false);
+  assert.equal(isWorldOnlyManifest({ ...baseManifest, interfaces: { cli: {} } }), false);
 
   let state = 0x51a7f319;
   const nextRand = n => {
@@ -272,27 +392,29 @@ test("oracle (PBT): manifest validator and hostCompatibility preserve invariants
   const plats = ["roc-world", "roc-web-wasm", "roc-stdio"];
   const ids = ["alpha-app", "pool", "super-backroom-pool", "pool-chemistry", "zeta-game"];
 
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 1000; i++) {
     const id = ids[nextRand(ids.length)];
     const kind = kinds[nextRand(kinds.length)];
     const supported = plats.filter(() => nextRand(2) === 1);
     const hasWeb = nextRand(2) === 1;
     const hasCli = nextRand(2) === 1;
     const hasBundle = nextRand(2) === 1;
+    const injectBadPlatform = nextRand(10) === 0;
+    const injectBadCli = nextRand(10) === 1;
     const raw = {
       app: { id, name: `Title ${i}`, version: "0.1.0", description: "Generated" },
       program: { kind, source: "program/" },
       platforms: {
-        supported,
+        supported: injectBadPlatform ? [...supported, "roc-bogus"] : supported,
         ...(hasBundle ? { wasm_bundle: `web/${id}-web.wasm` } : {}),
       },
       interfaces: {
         ...(hasWeb ? { web: { mode: "adapter", route: `/${id}` } } : {}),
-        ...(hasCli ? { cli: { commands: ["run"] } } : {}),
+        ...(hasCli ? { cli: { commands: injectBadCli ? "evil" : ["run"] } } : {}),
       },
     };
     const worldOnly = isWorldOnlyManifest(raw);
-    if (!worldOnly && !hasWeb && !hasCli) {
+    if (injectBadPlatform || (hasCli && injectBadCli) || (!worldOnly && !hasWeb && !hasCli)) {
       assert.throws(() => discoverManifest(raw), { status: 400 });
       continue;
     }
@@ -312,6 +434,7 @@ test("oracle (PBT): manifest validator and hostCompatibility preserve invariants
     assert.deepEqual(entry.hosts, hostCompatibility({
       id,
       programKind: kind,
+      fromManifest: true,
       worldOnly,
       supportedPlatforms: supported,
       wasmBundle: raw.platforms.wasm_bundle ?? null,

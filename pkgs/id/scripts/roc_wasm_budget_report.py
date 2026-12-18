@@ -24,9 +24,11 @@ def main(argv=None):
                         metavar=("APP/SURFACE", "ARTIFACT"))
     args = parser.parse_args(argv)
     names = set()
-    for name, _ in args.item:
+    for name, artifact in args.item:
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}/(?:web|program)", name):
             parser.error("each item needs an app slug and /web or /program")
+        if not artifact or not artifact.strip() or "\x00" in artifact:
+            parser.error("each item artifact path must not be empty")
         if name in names:
             parser.error(f"duplicate item: {name}")
         names.add(name)

@@ -1,11 +1,18 @@
 """Focus checks for the opt-in Roc compiler and Wasm provenance receipt."""
 import argparse
 import json
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
 
 import roc_wasm_provenance as tool
 
@@ -147,6 +154,14 @@ class Provenance(unittest.TestCase):
                 tool.build(self.compiler, "different", self.source, self.bundle)
             self.assertEqual(run.call_count, 1)
         self.assertFalse(self.bundle.exists())
+
+    def test_cli_3352_rejects_empty_paths_before_tool_lookup(self):
+        for bad in (["check", ""], ["check", "  "], ["build", "", "bundle"], ["build", "main.roc", ""]):
+            with self.subTest(bad=bad), patch("roc_wasm_provenance.executable") as exe, \
+                 redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
+                tool.main(bad)
+            self.assertEqual(raised.exception.code, 2)
+            exe.assert_not_called()
 
 
 if __name__ == "__main__":

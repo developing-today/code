@@ -13,6 +13,9 @@ import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
 TOOL = ROOT / "scripts/roc-kit.py"
 
 
@@ -291,7 +294,12 @@ elif sys.argv[1] == "build":
                 elif target in ("all", "web"):
                     self.assertEqual(manifest["interfaces"]["web"]["route"], f"/{slug}")
                     self.assertEqual(manifest["platforms"]["wasm_bundle"], f"web/{slug}-web.wasm")
-                elif target in ("stdio", "core"):
+                elif target == "stdio":
+                    self.assertGreater(len(manifest["interfaces"]["cli"]["commands"]), 0)
+                    self.assertNotIn("web", manifest.get("interfaces", {}))
+                elif target == "core":
+                    self.assertEqual(manifest["program"]["kind"], "roc-core")
+                    self.assertEqual(manifest["platforms"]["supported"], [])
                     self.assertGreater(len(manifest["interfaces"]["cli"]["commands"]), 0)
                     self.assertNotIn("web", manifest.get("interfaces", {}))
                 if template == "live":
@@ -301,9 +309,27 @@ elif sys.argv[1] == "build":
                 matrix = json.loads(self.cli("matrix", "--project", str(dest), "--verify", "--json"))
                 self.assertEqual(matrix["errors"], [])
                 self.assertEqual(matrix["app_count"], 1)
+                hosts = matrix["apps"][0]["hosts"]
+                if target == "core":
+                    for h in ("web", "world", "stdio", "native", "android"):
+                        self.assertEqual(hosts[h]["status"], "unsupported", f"{slug}.{h}")
+                elif target == "stdio":
+                    self.assertEqual(hosts["stdio"]["status"], "supported")
+                    self.assertEqual(hosts["web"]["status"], "unsupported")
+                elif target == "program":
+                    self.assertTrue(matrix["apps"][0]["world_only"])
+                    self.assertEqual(hosts["world"]["status"], "supported")
+                    self.assertEqual(hosts["web"]["status"], "unsupported")
+                elif target == "web":
+                    self.assertEqual(hosts["web"]["status"], "supported")
+                    self.assertEqual(hosts["world"]["status"], "unsupported")
+                elif target == "all":
+                    for h in ("web", "world", "stdio", "native", "android"):
+                        self.assertEqual(hosts[h]["status"], "supported", f"{slug}.{h}")
 
     def test_live_web_offline_bindings_remain_intact(self):
-        # Oracle: live_page() and room_archive() marker anchors survive UI upgrades.
+        # Oracle: live_page() and room_archive() marker anchors survive UI upgrades,
+        # and live.mjs / App.roc runtime invariants remain intact.
         from roc_kit_build import live_page
         self.cli("new", "river-test", "--template", "live", "--target", "all")
         dest = self.root / "river-test"
@@ -320,6 +346,16 @@ elif sys.argv[1] == "build":
         self.assertEqual(raw_html.count('href="/try/store/" id="home">Launchpad</a>'), 1)
         raw_js = (dest / "web/live.mjs").read_text(encoding="utf-8")
         self.assertEqual(raw_js.count('"./driftline.wasm"'), 1)
+        self.assertIn("authority.elapsed += 1;", raw_js)
+        self.assertNotIn("authority.elapsed += 40;", raw_js)
+        self.assertIn("unrecordedPause", raw_js)
+        self.assertIn("pauseBlocked", raw_js)
+        self.assertIn("if (finished(frame.state))", raw_js)
+        raw_roc = (dest / "core/App.roc").read_text(encoding="utf-8")
+        self.assertIn("parse_u64 :", raw_roc)
+        self.assertNotIn("seed_val == 999999", raw_roc)
+        self.assertIn("if m.tick >= cur_limit", raw_roc)
+        self.assertIn('\\"ranked\\":${eligible_s}', raw_roc)
 
     def test_cli_3352_and_python_minus_I_isolation(self):
         # Oracle: python3 -I works cleanly and #3352 rejects invalid flags/inputs with exit 2.
@@ -331,10 +367,15 @@ elif sys.argv[1] == "build":
         data = json.loads(proc.stdout)
         self.assertEqual(data["apps"][0]["id"], "eights")
         for bad in (
+            ("list", ""),
+            ("list", "--all", ""),
             ("list", "--matched-signatures", "History"),
             ("new", ""),
             ("new", "   "),
             ("new", "a" * 56),
+            ("new", "sneaky/."),
+            ("new", "sub/sneaky/.."),
+            ("new", "sneaky/./"),
             ("build", ""),
             ("build", "pad", "--output", ""),
             ("matrix", "--app", ""),
@@ -348,6 +389,8 @@ elif sys.argv[1] == "build":
                     cwd=self.root, capture_output=True, text=True,
                 )
                 self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertFalse((self.root / "sneaky").exists())
+        self.assertFalse((self.root / "sub").exists())
 
     def test_live_starter(self):
         # Oracle: the app ID, title, local dependencies and browser adapter

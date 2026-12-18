@@ -67,11 +67,12 @@ export function slotCompatibility(requests, candidates) {
 export async function resolveThemeManifest(catalog, manifest, baseSlots) {
   check(manifest && typeof manifest === 'object', 'Invalid theme manifest')
   check(typeof manifest.theme_id === 'string' && validName(manifest.theme_id), 'Invalid theme_id')
-  const overrides = manifest.slot_overrides ?? {}
+  const overrides = manifest.slot_overrides && typeof manifest.slot_overrides === 'object' && !Array.isArray(manifest.slot_overrides)
+    ? manifest.slot_overrides : {}
   const resolved = {}
   const skipped = {}
   for (const spec of baseSlots) {
-    const key = overrides[spec.slot]
+    const key = Object.hasOwn(overrides, spec.slot) ? overrides[spec.slot] : undefined
     if (!key) continue
     try {
       resolved[spec.slot] = await bindSprite(catalog, { ...spec, key })
@@ -82,7 +83,8 @@ export async function resolveThemeManifest(catalog, manifest, baseSlots) {
   return {
     theme_id: manifest.theme_id,
     base_theme: typeof manifest.base_theme === 'string' && palettes[manifest.base_theme] ? manifest.base_theme : 'grove',
-    item_names: manifest.item_names && typeof manifest.item_names === 'object' ? { ...manifest.item_names } : {},
+    item_names: manifest.item_names && typeof manifest.item_names === 'object' && !Array.isArray(manifest.item_names)
+      ? { ...manifest.item_names } : {},
     resolved,
     skipped,
   }

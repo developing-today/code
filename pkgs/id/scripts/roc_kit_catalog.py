@@ -255,6 +255,28 @@ def _load_receipts_index(path):
     return index
 
 
+def _inspect_result_kind(blob, has_app_result):
+    if not has_app_result:
+        return None
+    for pattern in (
+        r'key:\s*"result_kind",\s*value:\s*RocJson\.String\("([a-z_]+)"\)',
+        r'\\"result_kind\\":\\"([a-z_]+)\\"',
+        r'"result_kind":"([a-z_]+)"',
+        r'key:\s*"result_kind",\s*value:\s*RocJson\.String\(\s*if\b[^)]*\{\s*"([a-z_]+)"\s*\}\s*else\s*\{\s*"progress"\s*\}\s*\)',
+    ):
+        match = re.search(pattern, blob, re.S)
+        if match:
+            return match.group(1)
+    if "RunEnvelope.encode_run_records" in blob:
+        if "result_kind: Score(" in blob:
+            return "score"
+        if "result_kind: Match" in blob:
+            return "match"
+        if "result_kind: Completion" in blob:
+            return "completion"
+    return None
+
+
 def _inspect_roc_support(app_dir, program):
     sources = []
     for folder in (app_dir / "core", app_dir / "game"):
@@ -286,14 +308,39 @@ def _inspect_roc_support(app_dir, program):
         ("snapshot :" in blob and "restore :" in blob)
         or ("RunEnvelope.encode_snapshot" in blob and "RunEnvelope.decode_snapshot" in blob)
     )
-    has_app_result = bool("app_result" in blob or "RunEnvelope.encode_run_records" in blob)
+    has_app_result = bool(
+        re.search(
+            r'(?:key:\s*"app_result"|\\"app_result\\":|"app_result":|RunEnvelope\.encode_run_records)',
+            blob,
+        )
+    )
+    result_kind = _inspect_result_kind(blob, has_app_result)
     return {
         "has_seed": has_seed,
         "has_settings": has_settings,
         "has_pause_next_tick": has_pause_next_tick,
         "has_snapshot_restore": has_snapshot_restore,
         "has_app_result": has_app_result,
+        "result_kind": result_kind,
     }
+
+
+def _valid_confined_relative_path(raw):
+    if not isinstance(raw, str) or not raw or raw.strip() != raw or "\x00" in raw:
+        return False
+    if raw.startswith("/") or "\\" in raw:
+        return False
+    parts = raw.split("/")
+    return all(part and part not in (".", "..") for part in parts)
+
+
+def _valid_web_route(raw):
+    if not isinstance(raw, str) or not raw.startswith("/") or "?" in raw or "#" in raw:
+        return False
+    if any(ch.isspace() for ch in raw):
+        return False
+    parts = raw.split("/")[1:]
+    return all(part and part not in (".", "..") for part in parts)
 
 
 def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
@@ -311,42 +358,84 @@ def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"{manifest_path}: app.name must be non-empty")
 
-    program = data.get("program") or {}
+    program = data.get("program") if "program" in data else {}
     if not isinstance(program, dict):
         raise ValueError(f"{manifest_path}: [program] must be a table")
-    kind = program.get("kind") or ""
+    kind = program.get("kind") if "kind" in program else ""
     if not isinstance(kind, str) or not kind.strip():
         raise ValueError(f"{manifest_path}: program.kind must be non-empty")
 
-    platforms = data.get("platforms") or {}
+    platforms = data.get("platforms") if "platforms" in data else {}
     if not isinstance(platforms, dict):
         raise ValueError(f"{manifest_path}: [platforms] must be a table")
-    supported = platforms.get("supported") or []
-    if not isinstance(supported, list) or len(set(supported)) != len(supported):
-        raise ValueError(f"{manifest_path}: platforms.supported must be distinct strings")
+    if "supported" in platforms:
+        supported = platforms["supported"]
+        if (
+            not isinstance(supported, list)
+            or len(supported) > 32
+            or not all(isinstance(item, str) for item in supported)
+            or len(set(supported)) != len(supported)
+        ):
+            raise ValueError(f"{manifest_path}: platforms.supported must be distinct strings (<= 32)")
+    else:
+        supported = []
     unknown_platforms = set(supported) - KNOWN_PLATFORMS
     if unknown_platforms:
         raise ValueError(f"{manifest_path}: unknown platforms {sorted(unknown_platforms)}")
 
-    interfaces = data.get("interfaces") or {}
+    wasm_bundle = platforms.get("wasm_bundle")
+    if "wasm_bundle" in platforms and not _valid_confined_relative_path(wasm_bundle):
+        raise ValueError(f"{manifest_path}: platforms.wasm_bundle must be a non-empty relative path")
+
+    interfaces = data.get("interfaces") if "interfaces" in data else {}
     if not isinstance(interfaces, dict):
         raise ValueError(f"{manifest_path}: [interfaces] must be a table")
-    web_iface = interfaces.get("web")
-    cli_iface = interfaces.get("cli")
+    web_iface = interfaces.get("web") if "web" in interfaces else None
+    cli_iface = interfaces.get("cli") if "cli" in interfaces else None
     input_iface = interfaces.get("input") or {}
-    wasm_bundle = platforms.get("wasm_bundle")
+    if not isinstance(input_iface, dict):
+        raise ValueError(f"{manifest_path}: [interfaces.input] must be a table")
+
+    if "web" in interfaces:
+        if not isinstance(web_iface, dict):
+            raise ValueError(f"{manifest_path}: [interfaces.web] must be a table")
+        if web_iface.get("mode") not in ("adapter", "direct") or not _valid_web_route(web_iface.get("route")):
+            raise ValueError(f"{manifest_path}: [interfaces.web] requires valid mode and route")
+
+    cli_commands = []
+    if "cli" in interfaces:
+        if not isinstance(cli_iface, dict):
+            raise ValueError(f"{manifest_path}: [interfaces.cli] must be a table")
+        raw_cmds = cli_iface.get("commands")
+        if (
+            not isinstance(raw_cmds, list)
+            or not raw_cmds
+            or not all(isinstance(c, str) and bool(c.strip()) and c == c.strip() for c in raw_cmds)
+            or len(set(raw_cmds)) != len(raw_cmds)
+        ):
+            raise ValueError(f"{manifest_path}: interfaces.cli.commands must be non-empty distinct strings")
+        cli_commands = list(raw_cmds)
+
     world_only = (
         kind == "roc-world"
         and supported == ["roc-world"]
         and wasm_bundle is None
+        and web_iface is None
+        and cli_iface is None
     )
     if not (world_only or web_iface is not None or cli_iface is not None):
         raise ValueError(f"{manifest_path}: requires [interfaces.cli], [interfaces.web], or world-only roc-world")
 
+    has_core_layout = kind != "local-service" and (kind == "roc-core" or (folder / "core/main.roc").is_file())
     has_web_wasm = "roc-web-wasm" in supported or kind == "roc-web-wasm"
     has_world = "roc-world" in supported or kind == "roc-world"
     has_stdio = "roc-stdio" in supported or cli_iface is not None or kind == "roc-stdio"
     has_web = has_web_wasm or web_iface is not None or kind == "local-service"
+    if has_core_layout:
+        has_web_wasm = has_web_wasm and (folder / "web/main.roc").is_file()
+        has_world = has_world and (folder / "program/main.roc").is_file()
+        has_stdio = has_stdio and (folder / "stdio/main.roc").is_file()
+        has_web = has_web_wasm or (web_iface is not None and (folder / "web/main.roc").is_file())
 
     run_support = _inspect_roc_support(folder, program)
     excluded = app_id in EXCLUDED_LEADERBOARD_IDS
@@ -376,7 +465,8 @@ def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
             status = "supported" if has_web else "unsupported"
             src = (
                 "platforms.supported:roc-web-wasm" if has_web_wasm
-                else "interfaces.web" if web_iface is not None
+                else "interfaces.web" if (web_iface is not None and has_web)
+                else "omits:web/main.roc" if (web_iface is not None and has_core_layout)
                 else "omits:roc-web-wasm"
             )
             web_refused = ["pinch", "multi_touch"]
@@ -401,7 +491,11 @@ def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
                 "host": "world",
                 "declared": has_world,
                 "status": status,
-                "declaration_source": "platforms.supported:roc-world" if has_world else f"program.kind:{kind}",
+                "declaration_source": (
+                    "platforms.supported:roc-world" if has_world
+                    else "omits:program/main.roc" if has_core_layout
+                    else f"program.kind:{kind}"
+                ),
                 "permissions": list(platforms.get("permissions") or []),
                 "purity": platforms.get("purity"),
                 "input_capabilities": {
@@ -417,12 +511,13 @@ def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
                 "declared": has_stdio,
                 "status": status,
                 "declaration_source": (
-                    "platforms.supported:roc-stdio" if "roc-stdio" in supported
-                    else "interfaces.cli" if cli_iface is not None
+                    "platforms.supported:roc-stdio" if (has_stdio and "roc-stdio" in supported)
+                    else "interfaces.cli" if (has_stdio and cli_iface is not None)
+                    else "omits:stdio/main.roc" if (cli_iface is not None and has_core_layout)
                     else "omits:roc-stdio"
                 ),
                 "line_mode": bool(platforms.get("line_mode", False)),
-                "cli_commands": list(cli_iface.get("commands", [])) if isinstance(cli_iface, dict) else [],
+                "cli_commands": cli_commands,
                 "input_capabilities": {
                     "declared": input_iface.get("tui", []),
                     "refused": ["long_press", "pinch", "multi_touch"],

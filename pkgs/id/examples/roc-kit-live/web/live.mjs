@@ -84,7 +84,7 @@ async function open() {
   try { best=Number(saveStorage().getItem(bestKey))||0; } catch {}
   function personal() { $("best").textContent=best>0?"Solo best · "+best.toLocaleString():""; }
   personal();
-  let generation=0, transport, authority, online=false, own=1, mode, paused=false, timeline;
+  let generation=0, transport, authority, online=false, own=1, mode, paused=false, unrecordedPause=false, timeline;
   let tickTimer, pendingVote=false, latest, previous, lastSend, lastMask, sequence, lastBroadcast, lastSeen;
   // Only the machine that runs the rules has the exact command stream.
   // Keep files local and re-simulate in a fresh instance of these same bytes.
@@ -105,6 +105,9 @@ async function open() {
     const record = source?.recording;
     const s = latest?.state || initial;
     const assisted = Boolean(s.next_tick_assisted);
+    const pauseBlocked = Boolean(source?.unrecordedPause) || (mode!=="menu" && unrecordedPause) || Boolean(s.paused) || ((s.round ?? 1) === 1 && (s.seq ?? s.tick) !== s.tick);
+    const seedBlocked = (s.seed ?? 0) !== 0;
+    const variantBlocked = (s.settings?.mode ?? "standard") !== "standard";
     const caption = mode==="cloud" ? "Cloud room · Trust the server" :
       !local ? "Guest · Trust the inviting player" :
       mode==="menu" ? "Replay and trust" : "Pure game · Replay on this device";
@@ -125,10 +128,12 @@ async function open() {
     }
     const limit = !build ? "This browser cannot fingerprint the game." :
       assisted ? "Next-tick single stepping marks this run assisted; standard replay export is disabled." :
+      pauseBlocked ? "Pausing or resuming uses unrecorded host lifecycle controls; standard id.live.v1 replay export is disabled." :
+      seedBlocked || variantBlocked ? "Custom seed or endurance mode uses unrecorded start setup; standard id.live.v1 replay export is disabled." :
       record?.full ? "The recording limit was reached. Start a new session to record again." : "";
     if ($("audit-limit").textContent!==limit) $("audit-limit").textContent=limit;
-    $("audit-save").hidden = !record || record.full || assisted || (s.seed ?? 0) !== 0 || (s.settings?.mode ?? "standard") !== "standard";
-    $("audit-save").disabled = checking || !record?.data?.actions.length || assisted;
+    $("audit-save").hidden = !record || record.full || assisted || pauseBlocked || seedBlocked || variantBlocked;
+    $("audit-save").disabled = checking || !record?.data?.actions.length || assisted || pauseBlocked || seedBlocked || variantBlocked;
     $("audit-file").disabled = checking || !build;
   }
   async function audit(file) {
@@ -166,8 +171,9 @@ async function open() {
     if (file) audit(file);
   };
   const active=()=>mode!=="menu" && !paused && latest?.state.phase==="running";
+  const canInput=()=>mode!=="menu" && latest?.state.phase==="running" && (!paused || mode==="solo");
   const controls=liveControls(course,$("dash"),{
-    enabled:active, togglePause:pause,
+    enabled:canInput, togglePause:pause,
     blur:()=>{ if (active() && mode==="solo") pause(); else if (mode!=="menu") send(0,performance.now()); }
   });
   const label=()=>({solo:"Solo",local:"Paired tabs",cloud:"Cloud room",iroh:"Iroh peer",menu:"River slalom"})[mode];
@@ -244,7 +250,7 @@ async function open() {
     generation++; clearInterval(tickTimer); controls.clear();
     const old=transport; transport=null; authority=null; online=false;
     old?.close();
-    timeline=new Timeline(); own=1; mode="menu"; pendingVote=paused=false;
+    timeline=new Timeline(); own=1; mode="menu"; pendingVote=paused=unrecordedPause=false;
     latest=previous=null; $("link").value="";
     show();
     status(reason || (inviteMode?"A friend invited you. Join when you’re ready.":embedded?
@@ -253,6 +259,8 @@ async function open() {
   function pause() {
     if (mode!=="solo" || latest?.state.phase!=="running") return;
     paused=!paused;
+    unrecordedPause=true;
+    if (authority) authority.unrecordedPause=true;
     controls.clear(); authority.clock.reset(performance.now());
     authority.app.update(0, paused ? "pause" : "resume");
     authority.state = authority.app.records();
@@ -266,9 +274,14 @@ async function open() {
     const mask = controls.sample((latest?.state || initial).pilots[own-1]);
     authority.app.update(0, "next_tick " + mask + " 32");
     authority.state = authority.app.records();
-    authority.elapsed += 40;
+    authority.elapsed += 1;
     const frame = authority.frame();
     recordRunEvent("next_tick", frame.state);
+    if (finished(frame.state)) {
+      paused=false;
+      controls.clear();
+      authority.clock.reset(performance.now());
+    }
     render(frame, performance.now());
   }
   function offer(key,code) {
@@ -387,7 +400,7 @@ async function open() {
     try { await navigator.clipboard.writeText($("link").value); $("copy").textContent="Copied"; }
     catch { $("link").focus(); $("link").select(); status("Copy the selected invitation."); }
   };
-  $("again").onclick=()=>{ pendingVote=true; show(); send(0,performance.now()); };
+  $("again").onclick=()=>{ paused=false; controls.clear(); authority?.clock.reset(performance.now()); pendingVote=true; show(); send(0,performance.now()); };
   $("pause").onclick=pause;
   if ($("step")) $("step").onclick=nextTick;
   $("leave").onclick=()=>leave();

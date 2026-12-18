@@ -70,3 +70,75 @@ test('oracle: slotCompatibility and resolveThemeManifest validate dimensions and
   assert.equal(pack.resolved.effect.asset.name, sprite.name)
   assert.match(pack.skipped.hero, /Wrong sprite|Incompatible/)
 })
+
+test('oracle (PBT): quantizeSprite idempotency, slotCompatibility, and resolveThemeManifest across 250 seeded cases', async () => {
+  let state = 0x13579bdf
+  const rand = n => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return (state >>> 8) % n
+  }
+  const hex2 = n => n.toString(16).padStart(2, '0')
+  const dynamicCatalog = {
+    async resolve(key) {
+      if (key === sprite.name || key === id || key === sha256) return { id, sprite }
+      return { id, sprite: { ...sprite, name: key, width: 1, height: 1, frames: [{ ms: 40, pixels: ['#000000'] }] } }
+    },
+  }
+
+  for (let i = 0; i < 250; i++) {
+    const width = 1 + rand(5)
+    const height = 1 + rand(4)
+    const frameCount = 1 + rand(3)
+    const frames = Array.from({ length: frameCount }, () => ({
+      ms: 20 + rand(200),
+      pixels: Array.from({ length: width * height }, () => {
+        const mode = rand(4)
+        if (mode === 0) return ''
+        const rgb = `#${hex2(rand(256))}${hex2(rand(256))}${hex2(rand(256))}`
+        if (mode === 1) return rgb
+        const alpha = mode === 2 ? rand(128) : 128 + rand(128)
+        return rgb + hex2(alpha)
+      }),
+    }))
+    const candidate = { name: `user/s${i}`, slot: 'effect', width, height, frames }
+    const once = quantizeSprite(candidate)
+    const twice = quantizeSprite(once)
+    assert.deepEqual(twice, once, `quantize idempotency ${i}`)
+    for (const [fIdx, frame] of once.frames.entries()) {
+      for (const [pIdx, px] of frame.pixels.entries()) {
+        const orig = frames[fIdx].pixels[pIdx]
+        if (orig === '' || (orig.length === 9 && parseInt(orig.slice(7), 16) < 128)) {
+          assert.equal(px, '', `transparent pixel ${i}:${fIdx}:${pIdx}`)
+        } else {
+          assert.match(px, /^#[0-9a-f]{6}$/)
+        }
+      }
+    }
+
+    const compat = slotCompatibility(
+      [{ slot: 'effect', width: 3, height: 1, frames: 2 }],
+      [candidate],
+    )
+    const expectedOk = width === 3 && height === 1 && frameCount === 2
+    assert.equal(compat[0].compatible, expectedOk)
+
+    const theme = await resolveThemeManifest(dynamicCatalog, {
+      theme_id: `theme-${i}`,
+      base_theme: i % 2 === 0 ? 'tide' : 'unknown-palette',
+      item_names: i % 3 === 0 ? ['array-not-map'] : { mote: `Gem ${i}` },
+      slot_overrides: i % 4 === 0 ? ['bad-overrides'] : {
+        effect: i % 5 === 0 ? 'user/mismatch' : sprite.name,
+        toString: 'user/evil',
+      },
+    }, [request])
+    assert.equal(theme.base_theme, i % 2 === 0 ? 'tide' : 'grove')
+    assert.deepEqual(theme.item_names, i % 3 === 0 ? {} : { mote: `Gem ${i}` })
+    if (i % 4 === 0) {
+      assert.deepEqual(theme.resolved, {})
+    } else if (i % 5 === 0) {
+      assert.match(theme.skipped.effect, /Wrong sprite|Incompatible/)
+    } else {
+      assert.equal(theme.resolved.effect.asset.name, sprite.name)
+    }
+  }
+})

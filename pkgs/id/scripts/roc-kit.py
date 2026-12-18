@@ -30,6 +30,23 @@ def nonempty_path(raw):
     return Path(raw)
 
 
+def new_destination(raw):
+    path = nonempty_path(raw)
+    if raw != raw.strip():
+        raise argparse.ArgumentTypeError("destination must not have leading or trailing whitespace")
+    raw_parts = [part for part in raw.replace("\\", "/").split("/") if part]
+    if not raw_parts or raw_parts[-1] in (".", ".."):
+        raise argparse.ArgumentTypeError(
+            "use a lower-kebab-case app directory of at most 55 characters, e.g. my-notes"
+        )
+    name = raw_parts[-1]
+    if not SLUG.fullmatch(name) or len(name) > 55:
+        raise argparse.ArgumentTypeError(
+            "use a lower-kebab-case app directory of at most 55 characters, e.g. my-notes"
+        )
+    return path
+
+
 def nonempty_slug(raw):
     if not SLUG.fullmatch(raw) or len(raw) > 55:
         raise argparse.ArgumentTypeError(
@@ -66,7 +83,7 @@ def parse_args(argv=None):
     matrix.add_argument("--json", action="store_true")
 
     scaffold_cmd = commands.add_parser("new", help="create a working app core and adapters", allow_abbrev=False)
-    scaffold_cmd.add_argument("destination", type=nonempty_path, help="new directory with a lower-kebab-case name")
+    scaffold_cmd.add_argument("destination", type=new_destination, help="new directory with a lower-kebab-case name")
     scaffold_cmd.add_argument("--target", choices=(*HOSTS, "all", "core"), default="all")
     scaffold_cmd.add_argument("--template", choices=("editor", "live"), default="editor",
                               help="one-line editor or a live two-pilot river game")
@@ -92,12 +109,11 @@ def parse_args(argv=None):
                          help="validate project and output paths without compiling or writing")
 
     args = parser.parse_args(argv)
-    if args.command == "list" and args.matched_signatures and not args.json:
-        parser.error("--matched-signatures requires --json")
-    if args.command == "new":
-        name = args.destination.name
-        if not SLUG.fullmatch(name) or len(name) > 55:
-            parser.error("use a lower-kebab-case app directory of at most 55 characters, e.g. my-notes")
+    if args.command == "list":
+        if any(not q.strip() or "\x00" in q for q in args.query):
+            parser.error("search query terms must not be empty")
+        if args.matched_signatures and not args.json:
+            parser.error("--matched-signatures requires --json")
     return args
 
 
@@ -128,7 +144,7 @@ def render_app_toml(slug, title, target, live):
         prog_kind, prog_source = "roc-stdio", "stdio/"
     else:  # core
         supported = []
-        prog_kind, prog_source = "roc-world", "core/"
+        prog_kind, prog_source = "roc-core", "core/"
 
     description = (
         f"{title}: real-time deterministic simulation across web, world, and terminal."

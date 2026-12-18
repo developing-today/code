@@ -1,6 +1,7 @@
 import { Catalog } from "./catalog.mjs";
 import { tools } from "./everyday.mjs";
 import { bundled } from "./bundled.mjs";
+import packagedApps from "./packaged.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
 
 const seeds = [
@@ -54,60 +55,107 @@ function url(value, label) {
 export const HOST_TARGETS = ["web", "world", "stdio", "native", "android"];
 export const EXCLUDED_LEADERBOARD_IDS = new Set(["pool", "super-backroom-pool"]);
 
-const NON_STDIO_IDS = new Set([
-  "asteroids", "atlas-notes", "backgammon", "basalt-borough", "bricks",
-  "craps", "eights", "harbor-hex", "light-trails", "meeting-planner",
-  "pacifism", "paddle-ball", "reversi", "trio-drop", "yacht",
+const KNOWN_PLATFORMS = new Set([
+  "roc-world", "roc-stdio", "roc-web-wasm", "roc-html",
+  "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
 ]);
-const WEB_ONLY_IDS = new Set(["basalt-borough"]);
+const APP_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const RESERVED_PROTO_IDS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
+const WEB_APP_IDS = new Set(["super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
+const LINE_MODE_FALSE_IDS = new Set([
+  "ant-colony-sim", "asteroids", "atlas-notes", "basalt-borough", "bricks",
+  "harbor-hex", "light-trails", "meeting-planner", "pacifism", "paddle-ball",
+  "rhythm-lanes", "space-invaders", "trio-drop", "twinstick-arena",
+]);
+
+// Exact CLI commands extracted from checked-in pkgs/id/apps/*/app.toml [interfaces.cli].
 const CLI_COMMAND_MAP = new Map([
-  ["codenames", ["as", "clue", "guess", "end", "reveal"]],
   ["atlas-notes", ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "date", "save-date", "cancel-date", "export", "cite", "resolve", "card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget"]],
-  ["meeting-planner", ["create", "vote", "resolve", "export"]],
+  ["codenames", ["as", "clue", "guess", "end", "reveal"]],
+  ["meeting-planner", ["plan", "calendar", "draft", "serve"]],
 ]);
-const SCORE_RESULT_IDS = new Set([
-  "ant-colony-sim", "asteroids", "bricks", "burrow", "cells", "chip8", "colony",
-  "craps", "driftline", "fifteen-puzzle", "freecell", "futoshiki", "gravity-slalom",
-  "hanabi", "mastermind", "orbit", "pacifism", "pinball-table", "rhythm-lanes",
-  "set-daily", "space-invaders", "spider-solitaire", "territory",
-  "traffic-flow-sim", "trio-drop", "tunnel-digger", "twinstick-arena",
-  "vector-tank", "yacht",
+
+// Exact per-app result_kind extracted from checked-in Roc sources (app_result definitions).
+const RESULT_KIND_BY_ID = new Map([
+  ...([
+    "ant-colony-sim", "artillery-wind", "atc-sequencing", "bellhop-peak", "binairo",
+    "bridge-builder", "burrow", "burrow-bell", "cave-copter", "cells", "chip8",
+    "cistern-keep", "cloud-cobbler", "colony", "comet-rally", "crank-castle",
+    "cube-drills", "delta-works", "domino-topple", "drift-salvage", "eight-queens",
+    "elevator-dispatch", "emberhold", "epidemic-grid", "faultline", "fillomino",
+    "fish-tank-sim", "fleet-five", "gilded-draw", "glimmer-otter", "honey-run",
+    "knight-tour", "lantern-logic", "marble-roll", "maze-race", "minesweeper",
+    "moon-wheel", "night-ferryman", "nonogram-picross", "orbit-arcade",
+    "orbit-sweep", "pair-paths", "paper-comet", "particle-playground",
+    "peg-solitaire", "pinwheel-pier", "pipe-puzzle", "prism-quay", "pyramid-sun",
+    "rain-diver", "reef-rush", "ribbon-rush", "river-crossing", "rune-caverns",
+    "shikaku", "shutter-nine", "sky-courier", "slitherlink", "sokoban",
+    "summit-dice", "switchback", "tents-and-trees", "tidal-abbey",
+    "tower-defense-grid", "traffic-jam", "twin-banco", "velvet-twenty-one",
+    "volt-vault", "wildfire-spread", "window-tax", "word-search",
+  ].map(id => [id, "completion"])),
+  ...([
+    "backgammon", "battleship", "brass-darts", "bulls-and-cows", "cairn",
+    "checkers", "chess", "citadel-race", "compass-flip", "connect-four",
+    "coral-casino", "crest-tricks", "cribbage", "crown-crossing",
+    "dockyard-dash", "domino-docks", "eights", "euchre-table", "farkle",
+    "galley-rush", "gin-rummy", "glass-orchard", "go", "harbor-auction",
+    "hearts", "holdem", "ice-crown", "lantern-boxes", "lantern-karts",
+    "lantern-lanes", "liars-dice", "light-trails", "loomdeep", "mancala",
+    "mexican-train", "morris-mill", "oh-hell", "orchard-eights", "paddle-ball",
+    "pairs-parlor", "pebble-sow", "pig-picnic", "pinochle", "poker-dice",
+    "quarry-four", "reversi", "rummy-500", "shogi", "skat", "slipstream-sleds",
+    "spades", "summit-bluff", "territory", "tic-tac-toe", "tide-lines",
+    "tide-merge", "twelve-bridges", "vault-dice",
+  ].map(id => [id, "match"])),
+  ...([
+    "asteroids", "bricks", "craps", "fifteen-puzzle", "freecell", "futoshiki",
+    "gravity-slalom", "hanabi", "mastermind", "orbit", "pacifism",
+    "pinball-table", "rhythm-lanes", "set-daily", "space-invaders",
+    "spider-solitaire", "traffic-flow-sim", "trio-drop", "tunnel-digger",
+    "twinstick-arena", "vector-tank", "yacht",
+  ].map(id => [id, "score"])),
+  ["kakuro", "puzzle"],
+  ["masyu", "puzzle"],
+  ["pentomino-tiling", "puzzle"],
+  ["falling-sand-lab", "sandbox"],
+  ["patience", "solo"],
 ]);
-const APP_RESULT_IDS = new Set([
-  "ant-colony-sim", "artillery-wind", "asteroids", "atc-sequencing", "backgammon",
-  "battleship", "bellhop-peak", "binairo", "brass-darts", "bricks", "bridge-builder",
-  "bulls-and-cows", "burrow", "burrow-bell", "cairn", "cave-copter", "cells",
-  "checkers", "chess", "chip8", "cistern-keep", "citadel-race", "cloud-cobbler",
-  "colony", "comet-rally", "compass-flip", "connect-four", "coral-casino",
-  "crank-castle", "craps", "crest-tricks", "cribbage", "crown-crossing",
-  "cube-drills", "default-view", "delta-works", "dockyard-dash", "domino-docks",
-  "domino-topple", "drift-salvage", "driftline", "eight-queens", "eights",
-  "elevator-dispatch", "emberhold", "epidemic-grid", "euchre-table",
-  "falling-sand-lab", "farkle", "faultline", "fifteen-puzzle", "fillomino",
-  "fish-tank-sim", "fleet-five", "freecell", "futoshiki", "galley-rush",
-  "gilded-draw", "gin-rummy", "glass-orchard", "glimmer-otter", "go",
-  "gravity-slalom", "hanabi", "harbor-auction", "hearts", "holdem", "honey-run",
-  "ice-crown", "kakuro", "knight-tour", "lantern-boxes", "lantern-karts",
-  "lantern-lanes", "lantern-logic", "liars-dice", "light-trails", "loomdeep",
-  "mancala", "marble-roll", "mastermind", "masyu", "maze-race", "mexican-train",
-  "minesweeper", "moon-wheel", "morris-mill", "night-ferryman",
-  "nonogram-picross", "oh-hell", "orbit", "orbit-arcade", "orbit-sweep",
+
+// Exact seed support extracted from checked-in Roc sources (matches roc_kit_catalog._inspect_roc_support).
+const HAS_SEED_IDS = new Set([
+  "ant-colony-sim", "artillery-wind", "asteroids", "atc-sequencing",
+  "aurora-reach", "backgammon", "binairo", "brass-darts", "bricks", "bridge",
+  "bridge-builder", "bulls-and-cows", "burrow-bell", "cave-copter", "checkers",
+  "chess", "chip8", "cistern-keep", "citadel-race", "codenames", "comet-rally",
+  "compass-flip", "coral-casino", "craps", "crest-tricks", "cribbage",
+  "cube-drills", "default-view", "delta-works", "domino-docks", "domino-topple",
+  "drift-salvage", "eights", "elevator-dispatch", "emberhold", "epidemic-grid",
+  "euchre-table", "falling-sand-lab", "farkle", "faultline", "fifteen-puzzle",
+  "fillomino", "fish-tank-sim", "fleet-five", "freecell", "futoshiki",
+  "galley-rush", "gilded-draw", "gin-rummy", "gravity-slalom", "hanabi",
+  "harbor-auction", "hearts", "holdem", "honey-run", "ice-crown", "kakuro",
+  "knight-tour", "lantern-lanes", "lantern-logic", "liars-dice", "light-trails",
+  "loomdeep", "marble-roll", "mastermind", "masyu", "maze-race", "mexican-train",
+  "minesweeper", "mini-crossword", "moon-wheel", "night-ferryman",
+  "nonogram-picross", "oh-hell", "orbit-arcade", "orbit-sweep",
   "orchard-eights", "pacifism", "paddle-ball", "pair-paths", "pairs-parlor",
-  "paper-comet", "particle-playground", "patience", "pebble-sow",
-  "peg-solitaire", "pentomino-tiling", "phpbb", "pig-picnic", "pinball-table",
-  "pinochle", "pinwheel-pier", "pipe-puzzle", "poker-dice", "prism-quay",
-  "pyramid-sun", "quarry-four", "rain-diver", "reef-rush", "reversi",
+  "particle-playground", "patience", "peg-solitaire", "pentomino-tiling",
+  "pig-picnic", "pinball-table", "pinochle", "pinwheel-pier", "pipe-puzzle",
+  "poker-dice", "pyramid-sun", "qotd", "quarry-four", "rain-diver", "reef-rush",
   "rhythm-lanes", "ribbon-rush", "river-crossing", "rummy-500", "rune-caverns",
-  "set-daily", "shikaku", "shogi", "shutter-nine", "skat", "sky-courier",
-  "slipstream-sleds", "slitherlink", "sokoban", "space-invaders", "spades",
-  "spider-solitaire", "summit-bluff", "summit-dice", "switchback",
-  "tents-and-trees", "territory", "tic-tac-toe", "tidal-abbey", "tide-lines",
-  "tide-merge", "tower-defense-grid", "traffic-flow-sim", "traffic-jam",
-  "trio-drop", "tunnel-digger", "twelve-bridges", "twin-banco",
-  "twinstick-arena", "vault-dice", "vector-tank", "velvet-twenty-one",
-  "volt-vault", "wildfire-spread", "window-tax", "word-search", "yacht",
+  "set-daily", "shikaku", "shogi", "shutter-nine", "skat", "slitherlink",
+  "sokoban", "space-invaders", "spades", "spider-solitaire", "summit-bluff",
+  "summit-dice", "switchback", "tents-and-trees", "tide-merge",
+  "tower-defense-grid", "traffic-flow-sim", "traffic-jam", "trio-drop",
+  "tunnel-digger", "twelve-bridges", "twin-banco", "twinstick-arena",
+  "vault-dice", "vector-tank", "velvet-twenty-one", "volt-vault",
+  "wildfire-spread", "window-tax", "word-search", "yacht",
 ]);
+const HAS_SETTINGS_IDS = new Set(["pacifism"]);
+const HAS_PAUSE_NEXT_TICK_IDS = new Set();
 
 export const WORLD_ONLY_APPS = [
   {
@@ -137,6 +185,10 @@ export const WORLD_ONLY_APPS = [
     filename: null,
     hasAppResult: true,
     resultKind: "match",
+    hasSeed: true,
+    hasSettings: false,
+    hasPauseNextTick: false,
+    hasSnapshotRestore: true,
   },
   {
     id: "harbor-hex",
@@ -165,6 +217,10 @@ export const WORLD_ONLY_APPS = [
     filename: null,
     hasAppResult: false,
     resultKind: null,
+    hasSeed: false,
+    hasSettings: false,
+    hasPauseNextTick: false,
+    hasSnapshotRestore: true,
   },
 ];
 
@@ -180,7 +236,9 @@ export const POOL_FIXTURES = [
     programKind: "fixture",
     worldOnly: false,
     platforms: ["Web"],
-    supportedPlatforms: ["web", "world"],
+    supportedPlatforms: [],
+    hasWebInterface: true,
+    hasCliInterface: false,
     surface: "canvas",
     lineMode: false,
     purity: "pure",
@@ -196,9 +254,26 @@ export const POOL_FIXTURES = [
     filename: null,
     hasAppResult: false,
     resultKind: null,
+    hasSeed: false,
+    hasSettings: false,
+    hasPauseNextTick: false,
+    hasSnapshotRestore: false,
     excludedReason: "pool_has_no_score",
   },
 ];
+
+const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+function isConfinedRelativePath(raw) {
+  if (typeof raw !== "string" || !raw || raw.trim() !== raw || raw.includes("\0")) return false;
+  if (raw.startsWith("/") || raw.includes("\\")) return false;
+  return raw.split("/").every(seg => seg.length > 0 && seg !== "." && seg !== "..");
+}
+
+function isSafeWebPath(raw) {
+  if (typeof raw !== "string" || !raw.startsWith("/") || /[\s?#\0]/.test(raw)) return false;
+  return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
+}
 
 export function isLeaderboardExcluded(appId) {
   if (typeof appId !== "string") return false;
@@ -206,50 +281,153 @@ export function isLeaderboardExcluded(appId) {
 }
 
 export function isWorldOnlyManifest(raw) {
-  if (!raw || typeof raw !== "object") return false;
-  const supported = raw?.platforms?.supported;
-  return raw?.program?.kind === "roc-world" &&
+  if (!isPlainObject(raw)) return false;
+  const supported = raw.platforms?.supported;
+  const wasmBundle = raw.platforms?.wasm_bundle;
+  const web = raw.interfaces?.web;
+  const cli = raw.interfaces?.cli;
+  return raw.program?.kind === "roc-world" &&
     Array.isArray(supported) && supported.length === 1 && supported[0] === "roc-world" &&
-    !raw?.platforms?.wasm_bundle && !raw?.interfaces?.web && !raw?.interfaces?.cli;
+    (wasmBundle === undefined || wasmBundle === null) &&
+    (web === undefined || web === null) &&
+    (cli === undefined || cli === null);
+}
+
+function resolveKnownEntryDefaults(entry) {
+  const id = entry.id ?? entry.name;
+  const kind = entry.kind ?? "app";
+  if (entry.fromManifest) {
+    const programKind = entry.programKind ?? "roc-world";
+    return {
+      id,
+      kind,
+      programKind,
+      supportedPlatforms: entry.supportedPlatforms ?? [],
+      hasWebInterface: entry.hasWebInterface,
+      hasCliInterface: entry.hasCliInterface,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode,
+      surface: entry.surface ?? (programKind === "local-service" ? "html" : "text"),
+      permissions: entry.permissions ?? [],
+    };
+  }
+  const pkg = typeof id === "string" ? PACKAGED_BY_ID.get(id) : undefined;
+  if (pkg) {
+    const pkgSupported = pkg.platforms.filter(p => p !== "Web");
+    const hasCli = CLI_COMMAND_MAP.has(id);
+    const programKind = entry.programKind ?? (
+      pkg.service ? "local-service" : (pkgSupported.includes("roc-world") ? "roc-world" : "roc-web-wasm")
+    );
+    return {
+      id,
+      kind,
+      programKind,
+      supportedPlatforms: entry.supportedPlatforms ?? pkgSupported,
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? hasCli,
+      cliCommands: entry.cliCommands ?? CLI_COMMAND_MAP.get(id) ?? [],
+      lineMode: entry.lineMode ?? !LINE_MODE_FALSE_IDS.has(id),
+      surface: entry.surface ?? pkg.surface ?? (pkg.service ? "html" : "text"),
+      permissions: entry.permissions ?? pkg.permissions ?? [],
+    };
+  }
+  if (id === "driftline" && kind === "app") {
+    return {
+      id,
+      kind,
+      programKind: entry.programKind ?? "roc-world",
+      supportedPlatforms: entry.supportedPlatforms ?? ["roc-world", "roc-web-wasm", "roc-stdio"],
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? false,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode ?? true,
+      surface: entry.surface ?? "screen",
+      permissions: entry.permissions ?? ["time.tick", "players"],
+    };
+  }
+  if (kind === "platform") {
+    return {
+      id,
+      kind,
+      programKind: entry.programKind ?? "platform",
+      supportedPlatforms: entry.supportedPlatforms ?? [],
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? false,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode ?? false,
+      surface: entry.surface ?? "library",
+      permissions: entry.permissions ?? [],
+    };
+  }
+  if (kind === "fixture" || entry.programKind === "fixture") {
+    return {
+      id,
+      kind,
+      programKind: "fixture",
+      supportedPlatforms: entry.supportedPlatforms ?? [],
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? false,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode ?? false,
+      surface: entry.surface ?? "canvas",
+      permissions: entry.permissions ?? [],
+    };
+  }
+  if (typeof id === "string" && WEB_APP_IDS.has(id)) {
+    const hasCanvas = Array.isArray(entry.required) && entry.required.includes("Canvas");
+    return {
+      id,
+      kind,
+      programKind: entry.programKind ?? "web-app",
+      supportedPlatforms: entry.supportedPlatforms ?? [],
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? false,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode ?? false,
+      surface: entry.surface ?? (hasCanvas ? "canvas" : "html"),
+      permissions: entry.permissions ?? [],
+    };
+  }
+  const programKind = entry.programKind ?? (SERVICE_IDS.has(id) ? "local-service" : "web-app");
+  return {
+    id,
+    kind,
+    programKind,
+    supportedPlatforms: entry.supportedPlatforms ?? [],
+    hasWebInterface: entry.hasWebInterface ?? (Boolean(entry.launch) || (Array.isArray(entry.platforms) && entry.platforms.includes("Web"))),
+    hasCliInterface: entry.hasCliInterface ?? false,
+    cliCommands: entry.cliCommands ?? [],
+    lineMode: entry.lineMode ?? false,
+    surface: entry.surface ?? entry.defaultSurface ?? (programKind === "local-service" ? "html" : "html"),
+    permissions: entry.permissions ?? [],
+  };
 }
 
 export function hostCompatibility(entry) {
-  const id = entry.id ?? entry.name;
-  const kind = entry.kind ?? "app";
-  const programKind = entry.programKind ?? (
-    WEB_ONLY_IDS.has(id) ? "roc-web-wasm" :
-    SERVICE_IDS.has(id) ? "local-service" :
-    kind === "platform" ? "platform" : "roc-world"
-  );
-  const supportedSet = new Set(entry.supportedPlatforms ?? []);
-  const hasExplicitSupported = supportedSet.size > 0;
+  const resolved = resolveKnownEntryDefaults(entry);
+  const { id, kind, programKind, supportedPlatforms, cliCommands } = resolved;
+  const supportedSet = new Set(supportedPlatforms);
   const isLocalService = programKind === "local-service" || Boolean(entry.service);
   const isFixture = kind === "fixture" || programKind === "fixture";
+  const isWebApp = programKind === "web-app" || programKind === "js";
   const isWorldOnly = Boolean(entry.worldOnly) || (
     programKind === "roc-world" && supportedSet.size === 1 && supportedSet.has("roc-world") &&
-    !entry.wasmBundle && !entry.hasWebInterface && !entry.hasCliInterface
+    (entry.wasmBundle === undefined || entry.wasmBundle === null) &&
+    !resolved.hasWebInterface && !resolved.hasCliInterface
   );
-  const hasWeb = entry.hasWebInterface ?? (
+  const hasWeb = resolved.hasWebInterface ?? (
     isWorldOnly ? false :
-    hasExplicitSupported ? (supportedSet.has("roc-web-wasm") || Boolean(entry.launch) || isLocalService) :
-    (Array.isArray(entry.platforms) ? entry.platforms.includes("Web") : Boolean(entry.launch))
+    (supportedSet.has("roc-web-wasm") || Boolean(entry.launch) || isLocalService || isWebApp)
   );
-  const hasWebWasm = hasExplicitSupported
-    ? supportedSet.has("roc-web-wasm") || programKind === "roc-web-wasm"
-    : (hasWeb && !isLocalService && !isFixture && entry.id !== "garden" && entry.id !== "super" && kind !== "platform");
-  const hasWorld = hasExplicitSupported
-    ? supportedSet.has("roc-world") || programKind === "roc-world"
-    : (isWorldOnly || (!WEB_ONLY_IDS.has(id) && !isLocalService && !isFixture && kind !== "platform"));
-  const cliCommands = entry.cliCommands ?? CLI_COMMAND_MAP.get(id) ?? [];
+  const hasWebWasm = supportedSet.has("roc-web-wasm") || programKind === "roc-web-wasm";
+  const hasWorld = !isLocalService && !isFixture && !isWebApp && kind !== "platform" &&
+    (isWorldOnly || supportedSet.has("roc-world") || programKind === "roc-world");
   const hasStdio = entry.hasStdio ?? (
-    Boolean(entry.hasCliInterface) || cliCommands.length > 0 || (
-      hasExplicitSupported
-        ? supportedSet.has("roc-stdio") || programKind === "roc-stdio"
-        : (!NON_STDIO_IDS.has(id) && !isFixture && kind !== "platform" && !["garden", "super", "crew-calls", "signal-loom", "peers", "graph", "table-workshop", "flight"].includes(id))
-    )
+    Boolean(resolved.hasCliInterface) || cliCommands.length > 0 ||
+    supportedSet.has("roc-stdio") || programKind === "roc-stdio"
   );
   const webRefused = ["pinch", "multi_touch"];
-  if (!entry.webContextMenu) webRefused.push("secondary_press");
+  if (entry.webContextMenu !== "app") webRefused.push("secondary_press");
 
   const web = {
     host: "web",
@@ -268,7 +446,7 @@ export function hostCompatibility(entry) {
     supported: Boolean(hasWorld),
     status: hasWorld ? "supported" : "unsupported",
     declarationSource: hasWorld ? "platforms.supported:roc-world" : `program.kind:${programKind}`,
-    permissions: entry.permissions ?? [],
+    permissions: resolved.permissions,
     purity: entry.purity ?? "pure",
     inputCapabilities: { declared: entry.inputCapabilities?.native ?? [], refused: ["pinch", "multi_touch"] },
     evidenceBasis: "manifest-declaration",
@@ -278,8 +456,10 @@ export function hostCompatibility(entry) {
     declared: Boolean(hasStdio),
     supported: Boolean(hasStdio),
     status: hasStdio ? "supported" : "unsupported",
-    declarationSource: hasStdio ? (cliCommands.length ? "interfaces.cli" : "platforms.supported:roc-stdio") : "omits:roc-stdio",
-    lineMode: entry.lineMode ?? hasStdio,
+    declarationSource: hasStdio
+      ? (supportedSet.has("roc-stdio") ? "platforms.supported:roc-stdio" : "interfaces.cli")
+      : "omits:roc-stdio",
+    lineMode: Boolean(resolved.lineMode),
     cliCommands,
     inputCapabilities: { declared: entry.inputCapabilities?.tui ?? [], refused: ["long_press", "pinch", "multi_touch"] },
     evidenceBasis: "manifest-declaration",
@@ -320,20 +500,56 @@ export function hostCompatibility(entry) {
 }
 
 export function discoverApp(entry) {
-  const id = entry.id ?? entry.name;
-  const excluded = isLeaderboardExcluded(id);
-  const isFixture = entry.kind === "fixture" || entry.programKind === "fixture";
-  const hasAppResult = entry.hasAppResult ?? (!excluded && !isFixture && APP_RESULT_IDS.has(id));
-  const resultKind = entry.resultKind ?? (
-    excluded || !hasAppResult ? null : SCORE_RESULT_IDS.has(id) ? "score" : "match"
+  const resolved = resolveKnownEntryDefaults(entry);
+  const { id, kind, programKind } = resolved;
+  const excluded = isLeaderboardExcluded(entry.id) || isLeaderboardExcluded(entry.name);
+  const isFixture = kind === "fixture" || programKind === "fixture";
+  const isPlatform = kind === "platform" || programKind === "platform";
+  const isLocalService = programKind === "local-service" || Boolean(entry.service) || SERVICE_IDS.has(id);
+  const isWebApp = programKind === "web-app" || programKind === "js";
+  const hasKnownRocMeta = typeof id === "string" && (PACKAGED_BY_ID.has(id) || id === "eights" || id === "harbor-hex");
+  const isDriftline = id === "driftline" && !entry.fromManifest;
+
+  const hasAppResult = entry.hasAppResult ?? (
+    excluded || isFixture || isPlatform || isLocalService || isWebApp
+      ? false
+      : isDriftline ? true
+      : RESULT_KIND_BY_ID.has(id)
   );
-  const hosts = hostCompatibility(entry);
+  const resultKind = entry.resultKind !== undefined
+    ? (excluded || !hasAppResult ? null : entry.resultKind)
+    : (excluded || !hasAppResult ? null : isDriftline ? "score" : (RESULT_KIND_BY_ID.get(id) ?? null));
+  const hasSeed = entry.hasSeed ?? (
+    excluded || isFixture || isPlatform || isLocalService || isWebApp
+      ? false
+      : isDriftline ? true
+      : HAS_SEED_IDS.has(id)
+  );
+  const hasSettings = entry.hasSettings ?? (
+    excluded || isFixture || isPlatform || isLocalService || isWebApp
+      ? false
+      : isDriftline ? true
+      : HAS_SETTINGS_IDS.has(id)
+  );
+  const hasPauseNextTick = entry.hasPauseNextTick ?? (
+    excluded || isFixture || isPlatform || isLocalService || isWebApp
+      ? false
+      : isDriftline ? true
+      : HAS_PAUSE_NEXT_TICK_IDS.has(id)
+  );
+  const hasSnapshotRestore = entry.hasSnapshotRestore ?? (
+    excluded || isFixture || isPlatform || isLocalService || isWebApp
+      ? false
+      : (isDriftline || hasKnownRocMeta || programKind.startsWith("roc-"))
+  );
+
+  const hosts = hostCompatibility({ ...entry, ...resolved });
   const excludedReason = excluded ? "pool_has_no_score" :
     isFixture ? (entry.excludedReason ?? "fixture") :
-    entry.kind === "platform" ? "platform" :
-    SERVICE_IDS.has(id) ? "local_service" :
+    isPlatform ? "platform" :
+    isLocalService ? "local_service" :
     !hasAppResult ? "no_app_result" : null;
-  const leaderboardEligible = !excluded && !isFixture && entry.kind !== "platform" && !SERVICE_IDS.has(id) && hasAppResult;
+  const leaderboardEligible = !excluded && !isFixture && !isPlatform && !isLocalService && !isWebApp && hasAppResult;
 
   return {
     id,
@@ -342,32 +558,28 @@ export function discoverApp(entry) {
     title: entry.title ?? id,
     description: entry.description ?? "",
     version: entry.version ?? "0.1.0",
-    kind: entry.kind ?? "app",
-    programKind: entry.programKind ?? (
-      WEB_ONLY_IDS.has(id) ? "roc-web-wasm" :
-      SERVICE_IDS.has(id) ? "local-service" :
-      entry.kind === "platform" ? "platform" : "roc-world"
-    ),
+    kind,
+    programKind,
     worldOnly: Boolean(entry.worldOnly) || (!hosts.web.supported && hosts.world.supported && !hosts.stdio.supported),
     launch: entry.launch ?? "",
     asset: entry.asset ?? null,
     filename: entry.filename ?? null,
-    surface: entry.surface ?? entry.defaultSurface ?? (entry.kind === "platform" ? "library" : "text"),
+    surface: resolved.surface,
     purity: entry.purity ?? "pure",
-    permissions: entry.permissions ?? [],
+    permissions: resolved.permissions,
     capabilities: {
       required: entry.required ?? [],
       optional: entry.optional ?? [],
-      permissions: entry.permissions ?? [],
+      permissions: resolved.permissions,
     },
     runSchema: "id.run/v1",
     runSupport: {
       hasAppResult,
       resultKind,
-      hasSeed: entry.hasSeed ?? true,
-      hasSettings: entry.hasSettings ?? (id === "driftline" || id === "pacifism"),
-      hasPauseNextTick: entry.hasPauseNextTick ?? (id === "driftline"),
-      hasSnapshotRestore: entry.hasSnapshotRestore ?? (entry.kind !== "platform" && !isFixture),
+      hasSeed,
+      hasSettings,
+      hasPauseNextTick,
+      hasSnapshotRestore,
     },
     leaderboardSupport: {
       excluded,
@@ -381,19 +593,61 @@ export function discoverApp(entry) {
 }
 
 export function discoverManifest(rawManifest, hints = {}) {
-  check(rawManifest && typeof rawManifest === "object", "Invalid manifest");
-  const app = rawManifest.app ?? {};
-  const id = text(app.id, 128, "app.id", true).trim();
+  check(isPlainObject(rawManifest), "Invalid manifest");
+  check(isPlainObject(rawManifest.app), "Invalid app");
+  const app = rawManifest.app;
+  const rawId = text(app.id, 128, "app.id", true);
+  check(APP_ID_PATTERN.test(rawId) && !RESERVED_PROTO_IDS.has(rawId), "Invalid app.id");
+  const id = rawId;
   const title = text(app.name, 100, "app.name", true).trim();
   const version = text(app.version ?? "0.1.0", 40, "app.version", true).trim();
   const description = text(app.description ?? title, 2000, "app.description", true);
+  if (rawManifest.program !== undefined) check(isPlainObject(rawManifest.program), "Invalid program");
   const program = rawManifest.program ?? {};
   const programKind = text(program.kind ?? "", 64, "program.kind", true).trim();
+  if (rawManifest.platforms !== undefined) check(isPlainObject(rawManifest.platforms), "Invalid platforms");
   const platforms = rawManifest.platforms ?? {};
-  const supportedPlatforms = Array.isArray(platforms.supported) ? [...new Set(platforms.supported)] : [];
+  let supportedPlatforms = [];
+  if (platforms.supported !== undefined) {
+    check(Array.isArray(platforms.supported) && platforms.supported.length <= 32, "Invalid platforms.supported");
+    for (const plat of platforms.supported) {
+      check(typeof plat === "string" && KNOWN_PLATFORMS.has(plat), "Unknown platform in platforms.supported");
+    }
+    check(new Set(platforms.supported).size === platforms.supported.length, "Duplicate platforms in platforms.supported");
+    supportedPlatforms = [...platforms.supported];
+  }
+  let wasmBundle = null;
+  if (platforms.wasm_bundle !== undefined && platforms.wasm_bundle !== null) {
+    check(isConfinedRelativePath(platforms.wasm_bundle), "Invalid platforms.wasm_bundle");
+    wasmBundle = platforms.wasm_bundle;
+  }
+  if (platforms.default_surface !== undefined && platforms.default_surface !== null) {
+    check(["screen", "semantic", "text"].includes(platforms.default_surface), "Invalid platforms.default_surface");
+  }
+
+  if (rawManifest.interfaces !== undefined) check(isPlainObject(rawManifest.interfaces), "Invalid interfaces");
   const interfaces = rawManifest.interfaces ?? {};
+  const hasWeb = interfaces.web !== undefined && interfaces.web !== null;
+  const hasCli = interfaces.cli !== undefined && interfaces.cli !== null;
+  if (hasWeb) {
+    check(isPlainObject(interfaces.web), "Invalid interfaces.web");
+    check(["adapter", "direct"].includes(interfaces.web.mode), "Invalid interfaces.web.mode");
+    check(isSafeWebPath(interfaces.web.route), "Invalid interfaces.web.route");
+  }
+  let cliCommands = [];
+  if (hasCli) {
+    check(isPlainObject(interfaces.cli), "Invalid interfaces.cli");
+    const cmds = interfaces.cli.commands;
+    check(Array.isArray(cmds) && cmds.length > 0 && cmds.length <= 128, "Invalid interfaces.cli.commands");
+    for (const cmd of cmds) {
+      check(typeof cmd === "string" && cmd.trim() === cmd && cmd.length > 0 && !cmd.includes("\0"), "Invalid command in interfaces.cli.commands");
+    }
+    check(new Set(cmds).size === cmds.length, "Duplicate command in interfaces.cli.commands");
+    cliCommands = [...cmds];
+  }
+
   const worldOnly = isWorldOnlyManifest(rawManifest);
-  check(worldOnly || Boolean(interfaces.cli) || Boolean(interfaces.web),
+  check(worldOnly || hasCli || hasWeb,
     "at least one [interfaces.cli] or [interfaces.web] section is required");
   return discoverApp({
     id,
@@ -404,20 +658,21 @@ export function discoverManifest(rawManifest, hints = {}) {
     version,
     kind: hints.kind ?? "app",
     programKind,
+    fromManifest: true,
     worldOnly,
     supportedPlatforms,
-    wasmBundle: platforms.wasm_bundle ?? null,
-    hasWebInterface: Boolean(interfaces.web),
-    hasCliInterface: Boolean(interfaces.cli),
+    wasmBundle,
+    hasWebInterface: hasWeb,
+    hasCliInterface: hasCli,
     webContextMenu: interfaces.web?.context_menu ?? null,
     route: interfaces.web?.route ?? "",
     launch: interfaces.web?.route ?? "",
-    cliCommands: interfaces.cli?.commands ?? [],
+    cliCommands,
     lineMode: Boolean(platforms.line_mode),
-    surface: platforms.default_surface ?? "text",
+    surface: platforms.default_surface ?? (programKind === "local-service" ? "html" : "text"),
     purity: platforms.purity ?? app.purity ?? "pure",
     permissions: Array.isArray(platforms.permissions) ? platforms.permissions : [],
-    inputCapabilities: interfaces.input ?? {},
+    inputCapabilities: isPlainObject(interfaces.input) ? interfaces.input : {},
     hasAppResult: hints.hasAppResult,
     resultKind: hints.resultKind,
     hasSeed: hints.hasSeed,
@@ -490,7 +745,12 @@ export function manifest(m) {
   const pages = m.pages ?? [];
   check(Array.isArray(pages) && pages.length <= 5,"Up to five pages");
   const name = text(m.name,128,"name",true).normalize("NFC");
-  if (isLeaderboardExcluded(name) && (m.leaderboardSupport?.eligible === true || m.leaderboardSupport?.excluded === false)) {
+  if (
+    (isLeaderboardExcluded(m.id) || isLeaderboardExcluded(name)) &&
+    (m.leaderboardSupport?.eligible === true ||
+      m.leaderboardSupport?.supported === true ||
+      m.leaderboardSupport?.excluded === false)
+  ) {
     check(false, "Pool tables have no ranked leaderboard.");
   }
   return {

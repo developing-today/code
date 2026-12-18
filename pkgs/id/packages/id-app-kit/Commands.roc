@@ -96,11 +96,13 @@ parse_json_control = |raw| match RocJson.decode(raw) {
         } else if cmd == "next_tick" {
             NextTick
         } else if cmd == "restart" {
-            seed = match RocJson.get(doc, "seed") {
-                Ok(v) => json_u64(v) ?? 0
-                Err(_) => 0
+            match RocJson.get(doc, "seed") {
+                Err(_) => Restart(0)
+                Ok(v) => match json_u64(v) {
+                    Ok(seed) => Restart(seed)
+                    Err(_) => Unknown
+                }
             }
-            Restart(seed)
         } else if cmd == "tick" {
             dt = match RocJson.get(doc, "dt") {
                 Ok(v) => json_u64(v) ?? 0
@@ -116,7 +118,20 @@ parse_json_control = |raw| match RocJson.decode(raw) {
                     Ok(encoded) => SettingsDelta(encoded)
                     Err(_) => Unknown
                 }
-                Err(_) => SettingsDelta(raw)
+                Err(_) => match RocJson.as_object(doc) {
+                    Ok(pairs) => {
+                        filtered = List.keep_if(pairs, |pair| pair.key != "cmd")
+                        if List.is_empty(filtered) {
+                            Unknown
+                        } else {
+                            match RocJson.encode(RocJson.Object(filtered)) {
+                                Ok(encoded) => SettingsDelta(encoded)
+                                Err(_) => Unknown
+                            }
+                        }
+                    }
+                    Err(_) => Unknown
+                }
             }
         } else {
             Unknown

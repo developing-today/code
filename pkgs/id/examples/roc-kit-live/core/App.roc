@@ -324,12 +324,15 @@ hold = |m, pid, held| {
     else { m }
 }
 
+parse_u64 : Str -> Try(U64, [InvalidUint])
+parse_u64 = |s| match Decimal.parse(s, 0) {
+    Ok(value) if value.to_str() == s => Ok(value)
+    _ => Err(InvalidUint)
+}
+
 ## An invalid or noncanonical integer is never a valid mask or step count.
 number : Str -> U64
-number = |s| {
-    value = Decimal.parse(s, 0) ?? 999999
-    if value.to_str() == s { value } else { 999999 }
-}
+number = |s| parse_u64(s) ?? 999999
 
 restart_round : Model, U64 -> Model
 restart_round = |m, next_seed| {
@@ -342,6 +345,7 @@ restart_round = |m, next_seed| {
             seq: m.lifecycle.seq + 1,
             round: m.lifecycle.round + 1,
             rev: m.lifecycle.rev,
+            next_tick_assisted: m.lifecycle.next_tick_assisted,
             adjusted: Bool.True,
             offline: m.lifecycle.offline,
         }
@@ -351,8 +355,15 @@ restart_round = |m, next_seed| {
 
 apply_variant_setting : Model, Str -> Model
 apply_variant_setting = |m, variant| {
-    if !(variant == "standard" or variant == "endurance") or variant == m.mode_variant {
+    if !(variant == "standard" or variant == "endurance") or variant == m.mode_variant or finished(m) or m.tick > 0 or m.lifecycle.round > 1 {
         m
+    } else if !m.lifecycle.next_tick_assisted and !m.lifecycle.adjusted {
+        # Pre-start configuration before tick 1 sets cohort cleanly without latching adjusted.
+        {
+            ..m,
+            mode_variant: variant,
+            lifecycle: { ..m.lifecycle, seq: m.lifecycle.seq + 1, rev: m.lifecycle.rev + 1 },
+        }
     } else {
         match TickLoop.apply_settings(m.lifecycle) {
             Err(_) => m
@@ -394,14 +405,16 @@ apply_json_command = |m, raw| {
                         Err(_) => m
                     }
                 } else if cmd == "restart" {
-                    seed_val = match RocJson.get(doc, "seed") {
+                    match RocJson.get(doc, "seed") {
+                        Err(_) => restart_round(m, m.seed)
                         Ok(v) => match RocJson.as_number(v) {
-                            Ok(ns) => number(ns)
-                            Err(_) => m.seed
+                            Err(_) => m
+                            Ok(ns) => match parse_u64(ns) {
+                                Ok(val) if val < 65536 => restart_round(m, val)
+                                _ => m
+                            }
                         }
-                        Err(_) => m.seed
                     }
-                    if seed_val == 999999 { m } else { restart_round(m, seed_val) }
                 } else if cmd == "settings" {
                     mode_val = match RocJson.get(doc, "mode") {
                         Ok(v) => match RocJson.as_string(v) {
@@ -445,9 +458,9 @@ update = |m, pid, raw| {
             apply_json_command(m, raw)
         } else {
             match Str.split_on(raw, " ") {
-                ["restart", seed_s] => {
-                    val = number(seed_s)
-                    if val < 65536 { restart_round(m, val) } else { m }
+                ["restart", seed_s] => match parse_u64(seed_s) {
+                    Ok(val) if val < 65536 => restart_round(m, val)
+                    _ => m
                 }
                 ["settings", spec] => {
                     variant = if spec == "mode=endurance" or spec == "endurance" {
@@ -529,7 +542,7 @@ records = |m| {
         "\"last_step_mode\":\"${step_label}\",\"next_tick_assisted\":${assisted_s}",
         "\"adjusted\":${adjusted_s},\"offline\":${offline_s},\"round\":${m.lifecycle.round.to_str()}",
         "\"seq\":${m.lifecycle.seq.to_str()},\"settings_rev\":${m.lifecycle.rev.to_str()}",
-        "\"cohort\":\"${cohort}\",\"ranked\":true",
+        "\"cohort\":\"${cohort}\",\"ranked\":${eligible_s}",
         "\"settings\":{\"mode\":\"${m.mode_variant}\",\"hz\":25}",
         "\"pilots\":[${describe_pilot(m.first)},${describe_pilot(m.second)}],\"items\":[${items}]",
         "\"app_result\":{\"app_id\":\"${app_id}\",\"result_kind\":\"score\",\"metric\":\"points\",\"cohort\":\"${cohort}\",\"players\":[\"pilot-1\",\"pilot-2\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"provenance\":\"self_reported\",\"leaderboard_eligible\":${eligible_s},\"summary\":\"${title} (${m.mode_variant}) ${m.score.to_str()}/${cur_goal.to_str()} points\"}}",
@@ -546,7 +559,7 @@ view : Model -> Str
 view = |m| {
     cur_limit = active_limit(m)
     cur_goal = active_goal(m)
-    left = (cur_limit - m.tick + 24) / 25
+    left = if m.tick >= cur_limit { 0 } else { (cur_limit - m.tick + 24) / 25 }
     track = List.map(visible(m), |obj| {
         symbol = if obj.kind == "rock" { "R" } else { "*" }
         "${symbol}${obj.x.to_str()},${obj.y.to_str()}"
@@ -842,19 +855,36 @@ expect match RocJson.decode(records(running)) {
     Err(_) => Bool.False
 }
 
-## Oracle: pause refuses continuous frame steps, next_tick runs strictly while paused
-## and latches next_tick_assisted, settings increments rev & updates cohort, and d2 preserves all flags.
+## Oracle: pre-start settings configure cohort without latching adjusted, mid-run/post-finish
+## variant switching is refused without U64 underflow or resurrection, pause/next_tick enforce
+## assisted gating and dynamic ranked=eligible, JSON/text restart seeds unify cleanly, and d2 preserves flags.
 expect {
-    configured = update(running, 0, "settings mode=endurance")
-    paused = update(configured, 0, "pause")
+    configured = update(start, 0, "settings mode=endurance")
+    mid_refused = update(running, 0, "settings mode=endurance")
+    done_endurance = { ..configured, tick: endurance_limit, score: endurance_goal, lifecycle: { ..configured.lifecycle, tick: endurance_limit } }
+    no_shrink_or_resurrect = update(done_endurance, 0, "settings mode=standard")
+    no_resurrect_up = update({ ..running, tick: limit, lifecycle: { ..running.lifecycle, tick: limit } }, 0, "settings mode=endurance")
+    overtime_view = view({ ..running, tick: endurance_limit + 50 })
+    paused = update(running, 0, "pause")
     ignored_play = update(paused, 0, "frame 2 32 1")
     stepped = update(paused, 0, "next_tick 2 32")
     unpaused_step = update(running, 0, "next_tick 2 32")
     restored = restore(snapshot(stepped))
     resumed = update(stepped, 0, "resume")
+    ended_rematch = restart_round(update(stepped, 0, "end"), 12)
+    json_oob_seed = update(running, 0, "{\"cmd\":\"restart\",\"seed\":999999}")
+    json_valid_seed = update(running, 0, "{\"cmd\":\"restart\",\"seed\":65535}")
+    text_oob_seed = update(running, 0, "restart 65536")
     configured.mode_variant == "endurance" and
         configured.lifecycle.rev == 1 and
-        configured.lifecycle.adjusted and
+        !configured.lifecycle.adjusted and
+        Str.contains(records(done_endurance), "\"leaderboard_eligible\":true") and
+        Str.contains(records(done_endurance), "\"ranked\":true") and
+        Str.contains(records(configured), "\"cohort\":\"mode=endurance\"") and
+        mid_refused == running and
+        no_shrink_or_resurrect == done_endurance and
+        no_resurrect_up.mode_variant == "standard" and
+        Str.contains(overtime_view, "0s ·") and
         TickLoop.is_paused(paused.lifecycle) and
         ignored_play == paused and
         unpaused_step == running and
@@ -864,7 +894,12 @@ expect {
         stepped.lifecycle.last_step_mode == NextTick and
         restored == stepped and
         !TickLoop.is_paused(resumed.lifecycle) and
+        ended_rematch.lifecycle.next_tick_assisted and
+        json_oob_seed == running and
+        text_oob_seed == running and
+        json_valid_seed.seed == 65535 and
+        Str.contains(records(running), "\"ranked\":false") and
         Str.contains(records(stepped), "\"leaderboard_eligible\":false") and
-        Str.contains(records(stepped), "\"last_step_mode\":\"next_tick\"") and
-        Str.contains(records(configured), "\"cohort\":\"mode=endurance\"")
+        Str.contains(records(stepped), "\"ranked\":false") and
+        Str.contains(records(stepped), "\"last_step_mode\":\"next_tick\"")
 }

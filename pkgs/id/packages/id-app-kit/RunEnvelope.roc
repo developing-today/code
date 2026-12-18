@@ -127,14 +127,25 @@ RunEnvelope := {}.{
     ## Combine app-specific fields with canonical id.run/v1 metadata and gated app_result.
     encode_run_records : RunMeta, AppResult, List({ key : Str, value : RocJson }) -> Str
     encode_run_records = |meta, result, extra| {
+        none_reason = match result.result_kind {
+            None(r) => r
+            _ => ""
+        }
+        has_result_kind = match result.result_kind {
+            None(_) => Bool.False
+            _ => Bool.True
+        }
         gated_eligible = !is_excluded_app(meta.app_id)
             and !is_excluded_app(result.app_id)
+            and has_result_kind
             and result.leaderboard_eligible
             and !meta.next_tick_assisted
             and !meta.adjusted
             and !meta.offline
         gated_reason = if is_excluded_app(meta.app_id) or is_excluded_app(result.app_id) {
             "pool_has_no_score"
+        } else if !has_result_kind and none_reason != "" {
+            none_reason
         } else if meta.next_tick_assisted {
             "next_tick_assisted"
         } else if meta.adjusted {

@@ -6,13 +6,16 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+TOOL = ROOT / "scripts/roc-kit.py"
+
 from roc_kit_catalog import (
     MATRIX_HOSTS, fixture_package_aliases, host_compatibility_matrix,
     manifest_exports, package_alias,
 )
-
-ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "scripts/roc-kit.py"
 
 
 class Catalog(unittest.TestCase):
@@ -238,9 +241,23 @@ package [Consumer] {
         pool_chem = by_id["pool-chemistry"]
         self.assertNotEqual(pool_chem["leaderboard_exclusion_reason"], "pool_has_no_score")
 
+        for completion_id in ("ant-colony-sim", "burrow", "cells", "chip8", "colony", "cloud-cobbler"):
+            self.assertEqual(by_id[completion_id]["run_replay_support"]["result_kind"], "completion", completion_id)
+        self.assertEqual(by_id["territory"]["run_replay_support"]["result_kind"], "match")
+        self.assertEqual(by_id["eights"]["run_replay_support"]["result_kind"], "match")
+        self.assertFalse(by_id["default-view"]["run_replay_support"]["has_app_result"])
+        self.assertIsNone(by_id["default-view"]["run_replay_support"]["result_kind"])
+        self.assertFalse(by_id["phpbb"]["run_replay_support"]["has_app_result"])
+        self.assertIsNone(by_id["phpbb"]["run_replay_support"]["result_kind"])
+
         # Oracle: missing receipts remain unverified rather than fabricated passes.
         for app in matrix["apps"]:
             self.assertEqual(set(app["hosts"]), set(MATRIX_HOSTS))
+            self.assertEqual(
+                app["run_replay_support"]["has_app_result"],
+                app["run_replay_support"]["result_kind"] is not None,
+                app["id"],
+            )
             for host, entry in app["hosts"].items():
                 self.assertEqual(entry["evidence_basis"], "manifest-declaration")
                 if host in ("native", "android") and entry["receipt_count"] == 0:
@@ -248,7 +265,7 @@ package [Consumer] {
 
     def test_host_compatibility_matrix_excludes_only_exact_pool_ids(self):
         # Oracle: synthetic pool / super-backroom-pool manifests are excluded as pool_has_no_score,
-        # while invalid manifests missing interfaces and world_only fail closed.
+        # while invalid manifests (empty web/cli, cli string, empty wasm_bundle, bogus platform) fail closed.
         with TemporaryDirectory() as temp:
             for app_id in ("pool", "super-backroom-pool", "pool-chemistry"):
                 app_dir = Path(temp) / app_id
@@ -269,16 +286,49 @@ package [Consumer] {
                 else:
                     self.assertNotEqual(entry["leaderboard_exclusion_reason"], "pool_has_no_score")
 
-            bad_dir = Path(temp) / "broken-app"
-            bad_dir.mkdir()
-            (bad_dir / "app.toml").write_text(
-                '[app]\nid = "broken-app"\nname = "Broken"\nversion = "0.1.0"\n'
-                '[program]\nkind = "roc-web-wasm"\nsource = "web/"\n'
-                '[platforms]\nsupported = ["roc-web-wasm"]\n',
-                encoding="utf-8",
-            )
-            bad_matrix = host_compatibility_matrix(ROOT, project=bad_dir)
-            self.assertEqual(len(bad_matrix["errors"]), 1)
+            bad_cases = {
+                "broken-app": (
+                    '[app]\nid = "broken-app"\nname = "Broken"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-web-wasm"\nsource = "web/"\n'
+                    '[platforms]\nsupported = ["roc-web-wasm"]\n'
+                ),
+                "bad-cli-str": (
+                    '[app]\nid = "bad-cli-str"\nname = "BadCli"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = "evil"\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-cli-empty": (
+                    '[app]\nid = "bad-cli-empty"\nname = "BadCliEmpty"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = []\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-wasm-empty": (
+                    '[app]\nid = "bad-wasm-empty"\nname = "BadWasm"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\nwasm_bundle = ""\n'
+                ),
+                "bad-web-empty": (
+                    '[app]\nid = "bad-web-empty"\nname = "BadWeb"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.web]\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-plat-str": (
+                    '[app]\nid = "bad-plat-str"\nname = "BadPlat"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = ["run"]\n'
+                    '[platforms]\nsupported = "roc-world"\n'
+                ),
+            }
+            for slug, body in bad_cases.items():
+                with self.subTest(slug=slug):
+                    bad_dir = Path(temp) / slug
+                    bad_dir.mkdir()
+                    (bad_dir / "app.toml").write_text(body, encoding="utf-8")
+                    bad_matrix = host_compatibility_matrix(ROOT, project=bad_dir)
+                    self.assertEqual(len(bad_matrix["errors"]), 1, bad_matrix)
 
     def test_typo_hint_keeps_stdout_machine_readable(self):
         # Oracle: stderr carries human hints independently of the JSON protocol.
