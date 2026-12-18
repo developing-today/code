@@ -1,9 +1,12 @@
+import {openPostcards} from './postcards.mjs'
+import {lineupKey,rotateArcade} from './curation.mjs'
 import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './scores.mjs'
 import {floor,pitches,spawn as home} from "./floor.mjs"
 import {trajectory} from './atmosphere.mjs'
 // One official hotel. Route only /api/super/world to superRequest after session lookup.
 // Requires a SQLite-backed Durable Object binding named SUPER_WORLD.
 const LIMIT = 96, WINDOW = 65536, SPEED = 400
+const FRAME_MS = 5, FRAME_MIN_SOCKETS = 4
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
 const safe = (s,n) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,n) : ''
 const size = s => new TextEncoder().encode(s).length
@@ -25,7 +28,7 @@ export function allowedEdit(key,value,base,revision,people) {
 function profile(p) {
   const result={
     name:safe(p.name,32)||'Visitor',color:typeof p.color==='string'&&/^#[a-f0-9]{6}$/i.test(p.color)?p.color:'#85daca',
-    view:safe(p.view,200),game:safe(p.game,100),emote:safe(p.emote,32),
+    view:safe(p.view,200),game:safe(p.game,100),emote:safe(p.emote,32)==='trophy'?'':safe(p.emote,32),
     drunk:Number.isFinite(p.drunk)?Math.max(0,Math.min(1,p.drunk)):0,
     jump:Number.isFinite(p.jump)?Math.max(0,Math.min(128,p.jump)):0
   }
@@ -115,7 +118,7 @@ function validFixture(k,v) {
     v.board.split('K').length===2&&v.board.split('k').length===2&&['b','w'].includes(v.turn)&&
     typeof v.rights==='string'&&/^K?Q?k?q?$/.test(v.rights)&&int(v.ep,-1,63)&&typeof v.flipped==='boolean'
   if(/^ball[0-2]$/.test(k)) return fields(v,'x','y','z','vx','vy','vz','t','mask')&&
-    bounds(v)&&v.y>=220&&Number.isFinite(v.z)&&v.z>=0&&v.z<=220&&
+    bounds(v)&&Number.isFinite(v.z)&&v.z>=0&&v.z<=220&&
     [v.vx,v.vy,v.vz].every(n=>Number.isFinite(n)&&Math.abs(n)<=800)&&Number.isSafeInteger(v.t)&&
     Math.abs(v.t-Date.now())<120000&&(v.mask===undefined||int(v.mask,0,1023))
   return false
@@ -141,6 +144,12 @@ function station(s,walk) {
 export function destination(p,t) {
   const from=station(t.source,!t.returning)
   return from&&distance(p,from)<300 ? station(t.target,!!t.returning) : null
+}
+// A single six-number receipt is also the replay descriptor. The source
+// anchor remains authoritative until a finish with a valid travel time.
+// Only the server derives the departure clock, endpoints and direction.
+function presence(a) {
+  return Array.isArray(a.trip)?{...a.player,trip:a.trip}:a.player
 }
 const fixtures=read=>floor({read,catalog:[{id:'',title:''}]}).objects
 export function obstacleMap(read,objects=fixtures(read)) {
@@ -222,37 +231,85 @@ export class SuperWorld {
     this.sql.exec('CREATE INDEX IF NOT EXISTS expiry ON anchors(updated)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
     this.state=Object.fromEntries([...this.sql.exec('SELECT * FROM fixtures')].map(row=>[row.key,{rev:row.rev,value:JSON.parse(row.value)}]))
+    this.postcards=openPostcards(ctx)
     this.scores=openScores(this.sql)
     this.state.rallyScores={rev:0,value:this.scores.read()}
     this.controls=controls((k,f)=>this.state[k]?.value??f)
     this.blocked=this.controls.blocked
   }
   async fetch(request) {
+    this.flushPoses()
     if(this.ctx.getWebSockets().length>=LIMIT) return new Response('Full',{status:503})
     const [client,ws]=Object.values(new WebSocketPair())
     this.ctx.acceptWebSocket(ws)
     ws.serializeAttachment({user:request.headers.get('X-Super-Actor'),tokens:35,at:Date.now()})
-    if(await this.ctx.storage.getAlarm()===null) await this.ctx.storage.setAlarm(Date.now()+30000)
+    const alarm=await this.ctx.storage.getAlarm(),idleAt=Date.now()+30000
+    if(alarm===null||alarm>idleAt)await this.ctx.storage.setAlarm(idleAt)
     return new Response(null,{status:101,webSocket:client})
   }
   async alarm() {
+    this.flushPoses()
     const now=Date.now()
     for(const ws of this.ctx.getWebSockets()) {
       const a=ws.deserializeAttachment()
       if(now-a.at>(a.player?90000:15000)) ws.close(1001,'idle')
     }
-    if(this.ctx.getWebSockets().length) await this.ctx.storage.setAlarm(now+30000)
+    const due=this.postcards.expire(now)
+    const next=Math.min(due??Infinity,this.ctx.getWebSockets().length?now+30000:Infinity)
+    if(Number.isFinite(next))await this.ctx.storage.setAlarm(next)
   }
   others(ws) {
     return this.ctx.getWebSockets().filter(s=>s!==ws&&s.readyState===1)
   }
   people(ws) {
-    return this.others(ws).map(s=>s.deserializeAttachment().player).filter(Boolean)
+    return this.others(ws).map(s=>presence(s.deserializeAttachment())).filter(Boolean)
   }
   publish(packet,except) {
+    this.flushPoses()
     const data=JSON.stringify(packet)
     for(const s of this.others(except)) {
       try { if(s.deserializeAttachment().player) s.send(data) } catch { /* peer closed */ }
+    }
+  }
+  // Only ordinary, accepted movement can wait for a frame. Hold no sockets or
+  // session cache across hibernation. The live timer keeps this instance awake
+  // until delivery, and each frame owns its callback even after an early drain.
+  queuePose(ws,player) {
+    if(!this.frame) {
+      if(this.ctx.getWebSockets().length<FRAME_MIN_SOCKETS)
+        return this.publish({type:'pose',player},ws)
+      const frame=this.frame={players:[]}
+      frame.timer=setTimeout(()=>{
+        if(this.frame===frame)this.flushPoses()
+      },FRAME_MS)
+    }
+    // All profile fields are bounded primitives. Preserve repeated poses by
+    // the same author and their exact order, including non-moving emotes.
+    this.frame.players.push({...player})
+    if(this.frame.players.length>=LIMIT)this.flushPoses()
+  }
+  flushPoses() {
+    const frame=this.frame
+    if(!frame)return
+    this.frame=null
+    clearTimeout(frame.timer)
+    const {players}=frame
+    const only=players.every(p=>p.id===players[0].id)?players[0].id:null
+    let encoded,legacy
+    for(const ws of this.ctx.getWebSockets()) {
+      if(ws.readyState!==1)continue
+      try {
+        const a=ws.deserializeAttachment()
+        if(!a?.player||only===a.player.id)continue
+        if(a.batch===1) {
+          encoded??=JSON.stringify({type:'poses',players})
+          ws.send(encoded)
+        } else {
+          legacy??=players.map(player=>JSON.stringify({type:'pose',player}))
+          for(let i=0;i<players.length;i++)
+            if(players[i].id!==a.player.id)ws.send(legacy[i])
+        }
+      } catch { /* One lost connection must not prevent peer delivery. */ }
     }
   }
   record(actor,kind,payload) {
@@ -271,18 +328,22 @@ export class SuperWorld {
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
     })
     ws.serializeAttachment(a)
-    this.publish({type:'pose',player:p},ws)
+    if(kind==='pose'&&a.batch===1)this.queuePose(ws,p)
+    else this.publish({type:'pose',player:presence(a),at:a.trip?Date.now():undefined},ws)
     send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
   }
   async webSocketMessage(ws,raw) {
     if(typeof raw!=='string'||size(raw)>24576) return ws.close(1009,'size')
     let m
     try { m=JSON.parse(raw) } catch { return ws.close(1007,'json') }
+    if(m?.type!=='pose')this.flushPoses()
     const a=ws.deserializeAttachment(),now=Date.now()
-    if(!m||!charge(a,now,m.type==='chat'?10:m.type==='edit'?4:1)) return ws.close(1008,'rate')
+    if(!m||!charge(a,now,m.type==='chat'?10:m.type==='postcard'?5:m.type==='edit'?4:1)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
     if(m.type==='hi'&&!a.player&&typeof m.key==='string'&&/^[a-f0-9-]{36}$/.test(m.key)) {
       const id=a.user||'g-'+await digest('guest:'+m.key)
+      // The digest may have yielded while other sockets were moving.
+      this.flushPoses()
       if(ws.readyState!==1||ws.deserializeAttachment().player) return
       // A tab left open through a sign-in change must not publish its old
       // profile, location and queued trace into a different account.
@@ -292,16 +353,35 @@ export class SuperWorld {
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
       const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
       a.player={...profile(m),id,x,y,view:''}
+      if(m.batch===1)a.batch=1
       a.n=n
       a.time=updated
       a.credit=500
-      send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws)})
+      send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws),at:now})
       this.save(ws,a,'join',a.player)
       return
     }
     const p=a.player
     if(!p||ws.readyState!==1) return ws.close(1008,'join')
+    if(m.type==='postcard')return this.postcards.dispatch(ws,m,now)
     if(m.type==='ping') return send(ws,{type:'pong'})
+    if(m.type==='withdraw-score') {
+      if(!a.user||a.user!==p.id||!this.scores.has(a.user)) return send(ws,{type:'score-removed'})
+      const board={rev:this.state.rallyScores.rev+1}
+      this.ctx.storage.transactionSync(()=>{
+        board.value=this.scores.withdraw(a.user)
+        this.record(p.id,'withdraw-score',{})
+      })
+      if(a.rally){a.rally.eligible=false;ws.serializeAttachment(a)}
+      this.state.rallyScores=board
+      this.publish({type:'edit',key:'rallyScores',...board})
+      if(p.emote==='trophy') {
+        p.emote=''
+        ws.serializeAttachment(a)
+        this.publish({type:'pose',player:p},ws)
+      }
+      return send(ws,{type:'score-removed'})
+    }
     if(m.type==='rally-input') {
       const room=this.state.rally?.value
       const turn=!a.trip&&applyBatch(a.rally,room,p.id,m,now)
@@ -347,7 +427,10 @@ export class SuperWorld {
         }
       }
       const next={rev:before.rev+1,value:checked.value}
+      let lineup
       this.ctx.storage.transactionSync(()=>{
+        lineup=rotateArcade(this.sql,k,before,next)
+        if(lineup)this.record(p.id,'edit',{key:lineupKey,...lineup})
         if(best)this.scores.credit(best)
         this.record(p.id,'edit',{key:k,...next})
         this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',k,next.rev,JSON.stringify(next.value))
@@ -358,27 +441,41 @@ export class SuperWorld {
         this.state.rallyScores=board
         this.publish({type:'edit',key:'rallyScores',...board})
       }
+      if(lineup) {
+        this.state[lineupKey]=lineup
+        this.publish({type:'edit',key:lineupKey,...lineup})
+      }
       this.state[k]=next
       this.publish({type:'edit',key:k,...next})
       return
     }
     const reject=()=>{
+      this.flushPoses()
+      const interrupted=!!a.trip
       a.trip=null
       ws.serializeAttachment(a)
+      if(interrupted) {
+        this.record(p.id,'trip',{phase:'cancel',x:p.x,y:p.y})
+        this.publish({type:'pose',player:p},ws)
+      }
       send(ws,{type:'recover',x:p.x,y:p.y,n:a.n})
     }
     if(m.type==='trip') {
       if(m.phase==='start'&&!a.trip) {
         const target=destination(p,m)
         if(!target) return reject()
-        a.trip={target,time:now}
-      } else if(m.phase==='finish'&&a.trip&&now-a.trip.time>=3800&&now-a.trip.time<=120000) {
-        Object.assign(p,a.trip.target)
+        const source=station(m.source,!m.returning)
+        a.trip=[now,source.x,source.y,target.x,target.y,m.returning?1:0]
+      } else if(m.phase==='finish'&&a.trip) {
+        // Older hibernated sockets can still be carrying {time,target}.
+        const elapsed=now-(a.trip[0]??a.trip.time)
+        if(!(elapsed>=3800&&elapsed<=120000))return reject()
+        Object.assign(p,a.trip.target??{x:a.trip[3],y:a.trip[4]})
         a.trip=null
         a.time=now
       } else if(m.phase==='cancel') a.trip=null
       else return reject()
-      return this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,target:a.trip?.target})
+      return this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,trip:a.trip})
     }
     if(m.type!=='pose'||a.trip) return reject()
     const result=validateTrace({...p,n:a.n},m.points,now-a.time+a.credit,this.blocked)
@@ -387,6 +484,7 @@ export class SuperWorld {
     a.credit=result.credit
     a.n=result.n
     Object.assign(p,profile(m),{x:result.x,y:result.y})
+    if(m.emote==='trophy'&&a.user===p.id&&this.scores.has(p.id))p.emote='trophy'
     if(p.game==='rally') {
       p.view=ownsTurn(a.rally,this.state.rally?.value,p.id,now)
         ?snapshot(a.rally.state,a.rally.paused):''
@@ -394,6 +492,7 @@ export class SuperWorld {
     this.save(ws,a,'pose',{player:p,points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
   }
   webSocketClose(ws,code) {
+    this.flushPoses()
     try {ws.close(1000,'left')} catch { /* already closed */ }
     const p=ws.deserializeAttachment()?.player
     if(!p||this.people(ws).some(q=>q.id===p.id)) return

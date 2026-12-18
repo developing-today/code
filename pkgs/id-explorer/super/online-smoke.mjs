@@ -219,6 +219,7 @@ try {
   assert.deepEqual(a.trips.map(t=>[t.phase,t.returning]),[
     ['start',false],['finish',false],['start',true],['finish',true]
   ])
+  assert.equal(b.poses.filter(p=>p.id===a.id&&Array.isArray(p.trip)).length,2,'one remote receipt per departure')
   assert.equal(a.welcomes.length,1)
   assert.equal(b.welcomes.length,1)
   await page.reload()
