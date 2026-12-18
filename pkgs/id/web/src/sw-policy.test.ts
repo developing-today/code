@@ -495,13 +495,13 @@ describe("createShellWorker", () => {
       await cache.put(`${ORIGIN}/blob/seed-${i}`, blob("seed"));
     }
     const upkeep = vi.spyOn(cache, method).mockRejectedValueOnce(new DOMException("unavailable", "SecurityError"));
-    const first = await worker.respond(new Request(`${ORIGIN}/blob/after-full`));
+    const first = await worker.respond(new Request(`${ORIGIN}/blob/abc123`));
     expect(upkeep).toHaveBeenCalledOnce();
     expect(first?.status).toBe(200);
     expect(await first?.text()).toBe("live blob");
     expect(cache.entries.size).toBe(MAX_CACHED_BLOBS + 1);
 
-    const next = await worker.respond(new Request(`${ORIGIN}/blob/after-recovery`));
+    const next = await worker.respond(new Request(`${ORIGIN}/blob/def456`));
     expect(next?.status).toBe(200);
     expect(cache.entries.size).toBe(MAX_CACHED_BLOBS);
     expect(cache.entries.has(`${ORIGIN}/blob/seed-0`)).toBe(false);
