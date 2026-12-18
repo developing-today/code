@@ -64,3 +64,39 @@ fn world_preflight_reads_a_manifest_without_joining_or_writing() {
     assert!(!oversized.status.success());
     assert!(oversized.stdout.is_empty());
 }
+
+#[test]
+fn world_preflight_rejects_oversize_before_utf8_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("manifest.json");
+    let invoke = || {
+        Command::new(env!("CARGO_BIN_EXE_id"))
+            .args(["world", "preflight", "--manifest"])
+            .arg(&path)
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+
+    // The file is valid UTF-8, but the bounded read stops inside the final character.
+    let mut oversized = vec![b' '; MAX_PREFLIGHT_MANIFEST_BYTES];
+    oversized.extend_from_slice("é".as_bytes());
+    fs::write(&path, &oversized).unwrap();
+    let result = invoke();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains(&format!("exceeds {MAX_PREFLIGHT_MANIFEST_BYTES} bytes"))
+    );
+    assert_eq!(fs::read(&path).unwrap(), oversized);
+
+    // A short incomplete character remains a UTF-8 error, not a size error.
+    fs::write(&path, [0xc3]).unwrap();
+    let result = invoke();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("read preflight manifest as UTF-8"));
+    assert!(!stderr.contains("exceeds"));
+}
