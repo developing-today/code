@@ -8,7 +8,21 @@ const tiles = ["dusk","mint","ember"];
 const levels = ["","Easy","Normal","Hard"];
 const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const slot = "id-midway/players/v1";
-const levelOf = records => [1,2,3].includes(records.difficulty) ? records.difficulty : 2;
+// Stable league cohorts; server accepts only 21 through 28 for Pacifism.
+const pacifismBoards = new Map([
+  [21,"Pacifism · Classic · Ramp"], [22,"Pacifism · Safe walls · Ramp"],
+  [23,"Pacifism · Classic · Legacy"], [24,"Pacifism · Safe walls · Legacy"],
+  [25,"Shepard · Classic · Ramp"], [26,"Shepard · Safe walls · Ramp"],
+  [27,"Shepard · Classic · Legacy"], [28,"Shepard · Safe walls · Legacy"],
+]);
+export function pacifismLevel(records) {
+  const {walls,curve}=records?.initial ?? {}, mode=records?.mode;
+  if (!["pacifism","shepard"].includes(mode) || !["classic","safe"].includes(walls) ||
+      (curve!==undefined && curve!=="ramp-v1")) return null;
+  return 21+(walls==="safe"?1:0)+(curve===undefined?2:0)+(mode==="shepard"?4:0);
+}
+const levelOf = (id,records) => id==="pacifism" ? pacifismLevel(records) :
+  [1,2,3].includes(records.difficulty) ? records.difficulty : 2;
 const validScore = score => Number.isSafeInteger(score) && score >= 0 && score <= 1e9;
 const boardKey = (id,level) => id+"/"+level;
 const cleanName = name => Array.from(String(name).trim().replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,"")).slice(0,24).join("").trim();
@@ -25,7 +39,8 @@ export function readBook(raw) {
   });
   const best = {};
   for (const [key,scores] of Object.entries(value?.best || {})) {
-    if (/^[a-z][a-z0-9-]{0,47}\/[123]$/.test(key) && Array.isArray(scores)) {
+    if ((/^(?!pacifism\/)[a-z][a-z0-9-]{0,47}\/[123]$/.test(key) ||
+        /^pacifism\/2[1-8]$/.test(key)) && Array.isArray(scores)) {
       best[key] = players.map((_,i)=>validScore(scores[i]) ? scores[i] : null);
     }
   }
@@ -54,7 +69,10 @@ export function finalScores(id,r) {
   const result = r?.app_result;
   if (!result || result.app_id!==id || !result.outcome || result.outcome==="in_progress") return [];
   let scores;
-  if (Number.isInteger(r.humans) && r.humans>=1 && r.humans<=4) {
+  if (id==="pacifism") {
+    if (r.phase!=="lost" || result.outcome!=="game_over" || pacifismLevel(r)===null) return [];
+    scores=[result.score];
+  } else if (Number.isInteger(r.humans) && r.humans>=1 && r.humans<=4) {
     scores = Array.from({length:r.humans},(_,i)=>r["p"+(i+1)]);
   } else if (Object.hasOwn(pairFields,id)) {
     scores = pairFields[id].map(field=>r[field]);
@@ -73,7 +91,7 @@ export function finalScores(id,r) {
 export function recordBest(book,id,r) {
   const scores = finalScores(id,r);
   if (!scores.length) return false;
-  const key = boardKey(id,levelOf(r));
+  const key = boardKey(id,levelOf(id,r));
   const best = book.best[key] ??= [null,null,null,null];
   let changed = false;
   scores.forEach((score,seat)=>{
@@ -139,11 +157,13 @@ function ranking(rows,action) {
   return list;
 }
 
-export function mountScorebook({id,game,host,redraw,online}) {
+export function mountScorebook({id,game,host,redraw,online,storage=saveStorage}) {
   let raw;
-  try { raw=saveStorage().getItem(slot); } catch {}
+  try { raw=storage().getItem(slot); } catch {}
   const book=readBook(raw);
-  let level=2, finished=false, lastSeat, lastLevel, lastHumans, lastCPU;
+  const pacifism=id==="pacifism";
+  let level=pacifism?21:2, liveLevel=null, finished=false, lastSeat, lastLevel, lastHumans, lastCPU;
+  const boardLabel=()=>pacifism ? " · "+pacifismBoards.get(level) : game.playhouse ? " · "+levels[level] : "";
   const summary=node("summary","Players & high scores");
   const notice=node("p");
   notice.setAttribute("role","status");
@@ -160,16 +180,26 @@ export function mountScorebook({id,game,host,redraw,online}) {
     ? "Profiles and personal bests save under this ID. League scores are public only when you choose to submit them."
     : "Local profiles and personal bests are shared by everyone using this browser. Assign a player to a different seat before playing.");
   host.append(summary,help,playerList,appearance,notice,local,publicPanel);
+  const board= pacifism ? picker("Pacifism leaderboard", [...pacifismBoards], level, value=>{
+    level=Number(value);
+    localBoard();
+    resetOnline();
+  }) : null;
+  if (board) {
+    const labelled=node("label","Leaderboard ");
+    labelled.append(board);
+    appearance.append(labelled);
+  }
   host.hidden=false;
 
   function save() {
     try {
-      const copy=readBook(saveStorage().getItem(slot));
+      const copy=readBook(storage().getItem(slot));
       for (const [key,values] of Object.entries(copy.best)) {
         const ours=book.best[key] ??= [null,null,null,null];
         values.forEach((s,i)=>{ if (validScore(s) && (ours[i]===null || ours[i]<s)) ours[i]=s; });
       }
-      saveStorage().setItem(slot,JSON.stringify(book));
+      storage().setItem(slot,JSON.stringify(book));
       notice.textContent="Saved on this device.";
     } catch {
       notice.textContent="Browser storage is unavailable. Changes last until you leave.";
@@ -224,13 +254,13 @@ export function mountScorebook({id,game,host,redraw,online}) {
     }));
   function localBoard() {
     const rows=standings(book,id,level);
-    const title="High scores"+(game.playhouse?" · "+levels[level]:"");
+    const title="High scores"+boardLabel();
     local.replaceChildren(node("h3",title),rows.length?ranking(rows):node("p","Complete a game to save a score."));
     if (["morris-mill","crown-crossing","tide-lines"].includes(id)) {
       local.append(node("p","Win 2 · Draw 1 · Loss 0"));
     }
     const mine=rows.find(r=>r.i===book.order[0]);
-    summary.textContent="Players & high scores"+(mine ? " · P1 best "+mine.score : "");
+    summary.textContent=(pacifism?"Pacifism leaderboards":"Players & high scores")+(mine ? " · P1 best "+mine.score : "");
   }
 
   let generation=0;
@@ -278,7 +308,7 @@ export function mountScorebook({id,game,host,redraw,online}) {
         return control;
       };
       const scope=friends?"Following + you":"Public top 100";
-      publicPanel.replaceChildren(node("h3",scope+" · "+game.name+(game.playhouse?" · "+levels[level]:"")),
+      publicPanel.replaceChildren(node("h3",scope+(pacifism ? boardLabel() : " · "+game.name+boardLabel())),
         node("p","Self-reported scores. Ties share rank. Following lists are private."),tools);
       if (!viewer) {
         const sign=node("a","Sign in to publish or follow");
@@ -325,12 +355,18 @@ export function mountScorebook({id,game,host,redraw,online}) {
   }
 
   function sync(records) {
-    const nextLevel=levelOf(records);
+    const nextLevel=levelOf(id,records);
     const result=records.app_result;
-    const end=Boolean(result?.outcome && result.outcome!=="in_progress");
+    const end=pacifism ? nextLevel!==null && records.phase==="lost" && result?.outcome==="game_over" :
+      Boolean(result?.outcome && result.outcome!=="in_progress");
     const endChanged=end!==finished;
-    if (endChanged || nextLevel!==level) {
-      level=nextLevel;
+    if (endChanged || nextLevel!==liveLevel) {
+      const modeChanged=nextLevel!==liveLevel;
+      liveLevel=nextLevel;
+      if (nextLevel!==null && (modeChanged || end)) {
+        level=nextLevel;
+        if (board) board.value=String(level);
+      }
       finished=end;
       const changed=finished && recordBest(book,id,records);
       if (changed) save();
@@ -366,6 +402,7 @@ export function mountScorebook({id,game,host,redraw,online}) {
           !order.every(i=>Number.isInteger(i) && i>=0 && i<4)) return;
       book.order=order.slice();
       finished=false;
+      liveLevel=null;
       lastSeat=null;
       profiles();
       localBoard();

@@ -1400,7 +1400,7 @@
     {
       "id": "mcpx.realsoftware",
       "paths": ["pkgs/mcpx/internal/e2e/real_*_test.go"],
-      "invocation": "go test -tags realsoftware -run ^TestReal ./internal/e2e -count=1 -v -timeout 30m",
+      "invocation": "go test -tags realsoftware -run ^TestReal -skip ^TestRealPlaywright ./internal/e2e -count=1 -v -timeout 30m",
       "venue": {
         "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
         "job_step": "real-software nightly test job",
@@ -1408,7 +1408,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Pinned local servers; real-registry internet leg is intentionally omitted (#65, #1990)."
+      "notes": "Pinned local servers; real-registry internet leg is intentionally omitted (#65, #1990). Playwright tests are skipped here (-skip ^TestRealPlaywright): their venue is the browser-isolation job and playwright-mcp is deliberately absent from this job's browser-free server closure (#25813)."
     },
     {
       "id": "mcpx.realsoftware.playwright-isolation",

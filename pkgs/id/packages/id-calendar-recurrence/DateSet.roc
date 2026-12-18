@@ -22,6 +22,17 @@ DateSet := {}.{
             }
         }
     }
+    ## Bound the materialized output without changing source validation.
+    ## Duplicates and excluded dates do not use the caller's result budget.
+    ## There is no partial result on refusal.
+    compose_with_limit : List(Recurrence.Date), List(Recurrence.Date), List(Recurrence.Date), U64 ->
+        Try(List(Recurrence.Date), [TooManyDates, InvalidDate, OverDateBudget])
+    compose_with_limit = |generated, added, excluded, limit| match compose(generated, added, excluded) {
+        Err(TooManyDates) => Err(TooManyDates)
+        Err(InvalidDate) => Err(InvalidDate)
+        Ok(dates) => if List.len(dates) > limit { Err(OverDateBudget) } else { Ok(dates) }
+    }
+
 }
 
 DateItem : { date : Recurrence.Date, index : U64 }
@@ -46,5 +57,29 @@ insert_date = |ordered, candidate, at| match List.get(ordered, at) {
         } else {
             insert_date(ordered, candidate, at + 1)
         }
+    }
+}
+
+expect {
+    jan_one : Recurrence.Date
+    jan_one = { year: 2027, month: 1, day: 1 }
+    jan_two : Recurrence.Date
+    jan_two = { year: 2027, month: 1, day: 2 }
+    jan_three : Recurrence.Date
+    jan_three = { year: 2027, month: 1, day: 3 }
+    match (DateSet.compose_with_limit([jan_three, jan_two, jan_one], [jan_three], [jan_two], 2),
+        DateSet.compose_with_limit([jan_three, jan_two, jan_one], [jan_three], [jan_two], 1)) {
+        (Ok(result), Err(OverDateBudget)) => List.map(result, |date| date.day) == [1, 3]
+        _ => Bool.False
+    }
+}
+
+expect {
+    date : Recurrence.Date
+    date = { year: 2027, month: 1, day: 1 }
+    match (DateSet.compose_with_limit([date], [date], [date], 0),
+        DateSet.compose_with_limit([date], [], [{ year: 2027, month: 2, day: 29 }], 0)) {
+        (Ok(filtered), Err(InvalidDate)) => List.is_empty(filtered)
+        _ => Bool.False
     }
 }

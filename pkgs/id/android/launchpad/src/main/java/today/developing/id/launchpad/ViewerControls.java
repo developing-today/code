@@ -69,8 +69,22 @@ final class ViewerControls {
         return button;
     }
 
+    /** A recreated activity's saved flag wins over the start-full preference;
+     * with no saved state the preference decides. Pure, so tests can pin it. */
+    static boolean initialFull(Boolean saved, boolean startFull) {
+        return saved != null ? saved : startFull;
+    }
+
+    boolean isFull() { return full; }
+
     void openPlayer() {
-        if (prefs.getBoolean("startFull", false)) expand();
+        restoreInitial(null);
+    }
+
+    /** Apply the initial immersive state without the expand() toast:
+     * recreation must be silent, and a saved windowed state must not expand. */
+    void restoreInitial(Boolean saved) {
+        if (initialFull(saved, prefs.getBoolean("startFull", false))) setFull(true);
     }
 
     void expand() {

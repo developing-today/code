@@ -69,6 +69,21 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Clip a positive request beginning inside the map. Cap the cells
+    ## actually copied, including when the requested extents exceed U64 sum.
+    clipped_window : DenseGrid(a), U64, U64, U64, U64, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    clipped_window = |grid, x, y, width, height, max_cells| {
+        if width == 0 or height == 0 { Err(Empty) }
+        else if x >= grid.columns or y >= grid.rows { Err(Outside) }
+        else {
+            available_x = grid.columns - x
+            available_y = grid.rows - y
+            clipped_x = if width < available_x { width } else { available_x }
+            clipped_y = if height < available_y { height } else { available_y }
+            window(grid, x, y, clipped_x, clipped_y, max_cells)
+        }
+    }
+
     ## Read a viewport which wraps at each source edge, repeating tiles
     ## when the requested rectangle is larger than the map. Reduce the
     ## origin before adding bounded offsets so even the largest origin fits.
@@ -203,6 +218,36 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
                 List.append(collected, List.get(grid.cells, source_at) ?? at_same_index)
             })
             Ok({ columns: grid.rows, rows: grid.columns, cells })
+        }
+    }
+
+    ## Rotate the complete grid counterclockwise with a single output grid.
+    ## Its dimensions swap and the existing source snapshot remains intact.
+    rotate_counterclockwise : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
+    rotate_counterclockwise = |grid, max_cells| {
+        count = List.len(grid.cells)
+        if count > max_cells {
+            Err(OverCellBudget)
+        } else {
+            cells = List.fold_with_index(grid.cells, List.with_capacity(count), |result, original, at| {
+                source_x = grid.columns - 1 - (at / grid.rows)
+                source_y = at % grid.rows
+                List.append(result, List.get(grid.cells, source_y * grid.columns + source_x) ?? original)
+            })
+            Ok({ columns: grid.rows, rows: grid.columns, cells })
+        }
+    }
+
+    ## Rotate half a turn without an intermediate grid or dimension swap.
+    rotate_half_turn : DenseGrid(a), U64 -> Try(DenseGrid(a), [OverCellBudget])
+    rotate_half_turn = |grid, max_cells| {
+        count = List.len(grid.cells)
+        if count > max_cells {
+            Err(OverCellBudget)
+        } else {
+            cells = List.fold_with_index(grid.cells, List.with_capacity(count), |result, original, at|
+                List.append(result, List.get(grid.cells, count - 1 - at) ?? original))
+            Ok({ ..grid, cells })
         }
     }
 

@@ -169,3 +169,69 @@ expect Rng.draw_balanced_index(9223372036854775808, 9223372036854775809) ==
 
 expect Rng.draw_balanced_index(14627148655744258612, 9223372036854775809) ==
     Ok({ state: 5319744963004221134, index: 5319744963004221133 })
+
+expect {
+    start = 9223372036854775808.U64
+    wide = 9223372036854775809.U64
+    match Rng.draw_balanced_index(4475972310441394344, 6) {
+        Err(_) => Bool.False
+        Ok(second) => match Rng.draw_balanced_indices(start, [wide, 6, 1]) {
+            Err(_) => Bool.False
+            Ok(batch) => batch.indices == [4475972310441394343, second.index, 0] and
+                batch.state == Rng.step(second.state)
+        }
+    }
+}
+
+expect Rng.draw_balanced_indices(0, []) == Ok({ state: 0, indices: [] })
+expect Rng.draw_balanced_indices(1, [7, 0, 6]) == Err(EmptyRangeAt(1))
+expect Rng.draw_balanced_indices(1, List.repeat(0, 65)) == Err(TooManyDraws)
+
+expect {
+    initial = 9223372036854775808.U64
+    wide_bound = 9223372036854775809.U64
+    first_part = [wide_bound]
+    rest = List.repeat(3.U64, 63)
+    match (Rng.draw_balanced_indices(initial, first_part), Rng.draw_balanced_indices(initial, List.concat(first_part, rest))) {
+        (Ok(prefix), Ok(whole)) => match Rng.draw_balanced_indices(prefix.state, rest) {
+            Ok(suffix) => prefix.state == 4475972310441394344 and
+                whole.state == suffix.state and whole.indices == List.concat(prefix.indices, suffix.indices) and
+                List.len(whole.indices) == 64
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect Rng.draw_balanced_indices(1, List.append(List.repeat(1.U64, 63), 0)) == Err(EmptyRangeAt(63))
+
+expect Rng.balanced_deal_prefix(1, ["a", "b", "c"], 1) ==
+    Ok({ state: 1082269761, cards: ["c"], remaining: ["a", "b"] })
+
+expect {
+    symbols = ["a", "b", "c", "d", "e"]
+    match (Rng.balanced_deal_prefix(42, symbols, 2), Rng.balanced_deal_prefix(42, symbols, 5)) {
+        (Ok(prefix), Ok(whole)) => match Rng.balanced_deal_prefix(prefix.state, prefix.remaining, 3) {
+            Ok(suffix) => whole.cards == List.concat(prefix.cards, suffix.cards) and
+                suffix.state == whole.state and List.is_empty(suffix.remaining) and
+                List.all(symbols, |letter| List.len(List.keep_if(whole.cards, |x| x == letter)) == 1)
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect Rng.balanced_deal_prefix(0, ["kept"], 0) == Ok({ state: 0, cards: [], remaining: ["kept"] })
+expect Rng.balanced_deal_prefix(0, ["a"], 2) == Err(TooManyDraws)
+expect Rng.balanced_deal_prefix(1, List.repeat(0.U8, 257), 0) == Err(TooManyCards)
+
+expect Rng.advance_steps(0, 0) == Ok(0.U64)
+expect Rng.advance_steps(0, 1) == Ok(8748534153485358512.U64)
+expect Rng.advance_steps(42, 4096) == Ok(3256314879451204307.U64)
+expect Rng.advance_steps(42, 4097) == Err(TooManySteps)
+expect {
+    start = Rng.initialize(3)
+    after = Rng.advance_steps(start, 5) ?? crash "five transitions"
+    tail = Rng.advance_steps(after, 7) ?? crash "seven transitions"
+    tail == replay(start, 12).state and tail == 2218958084732182517.U64
+}

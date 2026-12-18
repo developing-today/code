@@ -138,3 +138,55 @@ expect {
         entries: [{ title: "Real", link: "/article", id: "real", summary: "<![CDATA[<link href='/not-a-link'/>]]>" }],
     }
 }
+
+expect {
+    xml = "<feed><title>Real feed</title><entry><id>first</id><summary><![CDATA[Not </feed> yet]]></summary></entry></feed><feed><entry><id>trailing</id></entry></feed>"
+    result = App.parse_feed(xml)
+    result.title == "Real feed" and List.map(result.entries, |entry| entry.id) == ["first"]
+}
+
+expect {
+    xml = "<rss><channel></channel></rss><title>Trailer</title><item><guid>trailing</guid></item>"
+    App.parse_feed(xml) == { title: "", entries: [] }
+}
+
+expect {
+    xml = "<?xml version='1.0'?><?feed-hint <rss><title>Ghost</title> ?><feed><title>Real</title><?index <entry><id>phantom</id></entry> ?><entry><id>visible</id><summary><![CDATA[Keep <?literal data?>]]></summary></entry></feed>"
+    feed = App.parse_feed(xml)
+    feed == { title: "Real", entries: [{ title: "", link: "", id: "visible", summary: "<![CDATA[Keep <?literal data?>]]>" }] }
+}
+
+expect {
+    xml = "<rss><channel><title>News</title><item><guid>real</guid><description>A<?index </description><guid>fake</guid> ?>B</description></item><?incomplete <item><guid>ghost</guid></item>"
+    feed = App.parse_feed(xml)
+    feed == { title: "News", entries: [{ title: "", link: "", id: "real", summary: "AB" }] }
+}
+
+expect {
+    xml = "<feed><entry><source xml:lang='en'><title>Upstream</title><id>remote-feed</id><link href='/upstream'/></source><title>Own article</title><id>own-entry</id><link href='/article'/></entry></feed>"
+    result = App.parse_feed(xml)
+    result.entries == [{ title: "Own article", id: "own-entry", link: "/article", summary: "" }]
+}
+
+expect {
+    xml = "<feed><entry><summary><![CDATA[A literal <source> example]]></summary><link rel='self' href='/entry.xml'/><source><link href='/parent-feed'/></source><id>own-entry</id></entry></feed>"
+    result = App.parse_feed(xml)
+    result.entries == [{ title: "", id: "own-entry", link: "", summary: "<![CDATA[A literal <source> example]]>" }]
+}
+
+expect {
+    xml = "<feed><title>é</title></feed>"
+    exact = Str.count_utf8_bytes(xml)
+    match (App.parse_feed_with_limit(xml, exact), App.parse_feed_with_limit(xml, exact - 1)) {
+        (Ok(parsed), Err(TooManySourceBytes)) => parsed.title == "é" and List.is_empty(parsed.entries)
+        _ => Bool.False
+    }
+}
+expect {
+    significant = "<rss><channel><title>News</title></channel></rss>"
+    padded = Str.concat("<!-- extra -->", significant)
+    match (App.parse_feed_with_limit(padded, Str.count_utf8_bytes(significant)), App.parse_feed_with_limit("", 0)) {
+        (Err(TooManySourceBytes), Ok(empty)) => empty.title == "" and List.is_empty(empty.entries)
+        _ => Bool.False
+    }
+}

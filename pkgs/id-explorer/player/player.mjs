@@ -48,7 +48,10 @@ function appLink(appId) {
   if (appId!==id) url.searchParams.delete("sprite");
   if (url.hash.startsWith("#peer=")) url.hash="";
   if (appId!==id && (midway.has(id) || id==="pacifism")) url.searchParams.delete("seed");
-  if (appId!==id && id==="pacifism") url.searchParams.delete("walls");
+  if (appId!==id && id==="pacifism") {
+    url.searchParams.delete("walls");
+    url.searchParams.delete("curve");
+  }
   return url.href;
 }
 const surface = $("surface");
@@ -391,6 +394,25 @@ function update(fn,timer=false,steering=false) {
   if (restoring || document.body.dataset.state !== "ready") return;
   try { fn(); paint(false,steering); activity?.save(timer); if (!pair?.live) progress?.changed(timer); } catch (error) { fail(error); }
 }
+async function newPacifismRun(event) {
+  if (locked || restoring || pair?.live || document.body.dataset.state!=="ready") return;
+  cancelHold();
+  restoring=true;
+  syncClocks();
+  try {
+    if (progress && !await progress.preserveBeforeNewRun(!awaitingStart)) {
+      if (!locked) $("status").textContent="Could not keep the current run. Your game is unchanged.";
+      return;
+    }
+  } finally {
+    restoring=false;
+    syncClocks();
+  }
+  if (locked || pair?.live) return;
+  paused=awaitingStart=true;
+  update(()=>app.update(1,event));
+  surface.focus({preventScroll:true});
+}
 function input(text,repeating=false) {
   if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
   update(()=>{
@@ -670,7 +692,10 @@ function paint(preserve = false, steering = false) {
       $("graphics").hidden=false;
       $("records").textContent=raw;
       if (!steering) syncClocks();
-      if (!steering || state.phase==="lost") profile?.finished(state.app_result);
+      if (!steering || state.phase==="lost") {
+        profile?.finished(state.app_result);
+        if (id==="pacifism" && !pair?.live) scorebook?.sync(state);
+      }
       return "screen";
     }
   }
@@ -1348,10 +1373,7 @@ async function start() {
         syncClocks();
         if (!on) surface.focus({preventScroll:true});
       },
-      play(event) {
-        paused=awaitingStart=true;
-        update(()=>app.update(1,event));
-      },
+      play:newPacifismRun,
       redraw() {
         if (!locked && !restoring && document.body.dataset.state==="ready") paint(true);
       },
@@ -1430,11 +1452,12 @@ async function start() {
   if(playable) {
     profile=identity($("player-card"),id);
     document.body.dataset.midway = id;
-    if (game) {
-      watchControllers(surface,id,input);
+    if (game) watchControllers(surface,id,input);
+    if (game || id==="pacifism" && !replay) {
       scorebook=mountScorebook({
-        id, game, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
+        id, game:game ?? {name:"Pacifism"}, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
         online:!edition && document.body.dataset.league==="1" && !hasOverride(new URL(location.href).searchParams),
+        ...(id==="pacifism" ? {storage:()=>globalThis.idSaveStorage ?? manualStorage()} : {}),
       });
     }
     gameShelf(instantiate);
@@ -1496,7 +1519,10 @@ async function start() {
     cancelHold = installHold($("keys"),id,input,()=>
       !paused && !restoring && !browsing && document.body.dataset.state === "ready");
   }
-  if (arena) $("restart").onclick=()=>input("restart");
+  if (arena) {
+    $("restart").textContent="New run";
+    $("restart").onclick=()=>newPacifismRun(arena.newEvent());
+  }
   if (playable && !arena) {
     const focus = $("focus-game");
     focus.hidden = false;
