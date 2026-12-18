@@ -279,7 +279,7 @@ fn meter_bar(min: f64, value: f64, max: f64, charset: Charset) -> String {
     bar
 }
 
-fn meter_number(value: f64) -> String {
+pub(crate) fn meter_number(value: f64) -> String {
     // Keep the normal compact display, but never show a nonzero reading
     // or range endpoint as zero solely because of decimal formatting.
     if value != 0.0 && value.abs() < 0.0005 {
