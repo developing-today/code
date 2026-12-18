@@ -1,0 +1,383 @@
+//! Integration, PBT, corruption-oracle, and real-TCP streaming tests for
+//! `POST /api/blobs/upload` and `GET`/`HEAD /blob/{hash}`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::{path::PathBuf, sync::Arc};
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{HeaderMap, Request, StatusCode, header},
+};
+use iroh::endpoint::{Endpoint, RelayMode, presets};
+use iroh_blobs::{Hash, api::Store, store::{fs::FsStore, mem::MemStore}};
+use iroh_docs::protocol::Docs;
+use iroh_gossip::net::Gossip;
+use proptest::prelude::*;
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tower::ServiceExt as _;
+
+use id_store::tags::TagStore;
+use id_web::{AppState, WebSecurity, create_router};
+
+const BOUNDARY: &str = "----id-blob-streaming-boundary";
+static RSS_ISOLATION_GATE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+struct Harness {
+    router: Router,
+    state: AppState,
+    _dir: tempfile::TempDir,
+    endpoint: Endpoint,
+    _docs: Docs,
+    fs_store: Option<FsStore>,
+}
+
+impl Harness {
+    async fn mem() -> Self { Self::build(false, WebSecurity::default()).await }
+    async fn mem_with_security(security: WebSecurity) -> Self { Self::build(false, security).await }
+    async fn fs() -> Self { Self::build(true, WebSecurity::default()).await }
+
+    async fn build(persistent: bool, security: WebSecurity) -> Self {
+        let endpoint = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).bind().await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (store, fs_store): (Store, Option<FsStore>) = if persistent {
+            let fs = FsStore::load(dir.path().join("blobs")).await.unwrap();
+            (fs.clone().into(), Some(fs))
+        } else {
+            (MemStore::new().into(), None)
+        };
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        let docs = if persistent {
+            Docs::persistent(dir.path().join("docs")).spawn(endpoint.clone(), store.clone(), gossip).await.unwrap()
+        } else {
+            Docs::memory().spawn(endpoint.clone(), store.clone(), gossip).await.unwrap()
+        };
+        let tags = Arc::new(TagStore::init_in(&docs, "blob-stream", dir.path().join("meta")).await.unwrap());
+        let state = AppState::new(store, None, "blob-stream".to_owned(), tags, [7; 32], dir.path().join(".identity.redb")).await.unwrap();
+        let router = create_router(state.clone(), security);
+        Self { router, state, _dir: dir, endpoint, _docs: docs, fs_store }
+    }
+}
+
+async fn post_multipart(router: &Router, uri: &str, filename: &str, ct: &str, data: &[u8]) -> (StatusCode, Vec<u8>) {
+    let mut body = Vec::new();
+    body.extend_from_slice(format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {ct}\r\n\r\n").as_bytes());
+    body.extend_from_slice(data);
+    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+    let resp = router.clone().oneshot(
+        Request::builder().method("POST").uri(uri)
+            .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={BOUNDARY}"))
+            .body(Body::from(body)).unwrap(),
+    ).await.unwrap();
+    (resp.status(), to_bytes(resp.into_body(), usize::MAX).await.unwrap().to_vec())
+}
+
+async fn send_req(router: &Router, method: &str, uri: &str, hdrs: &[(&str, &str)]) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let mut b = Request::builder().method(method).uri(uri);
+    for (k, v) in hdrs { b = b.header(*k, *v); }
+    let resp = router.clone().oneshot(b.body(Body::empty()).unwrap()).await.unwrap();
+    (resp.status(), resp.headers().clone(), to_bytes(resp.into_body(), usize::MAX).await.unwrap().to_vec())
+}
+
+fn deterministic_bytes(len: usize, seed: u8) -> Vec<u8> {
+    (0..len).map(|i| seed.wrapping_add((i.wrapping_mul(131) ^ (i >> 5)) as u8)).collect()
+}
+
+fn parse_multipart_byteranges(content_type: &str, body: &[u8]) -> Vec<(String, String, Vec<u8>)> {
+    let boundary = content_type.split("boundary=").nth(1).unwrap().trim().trim_matches('"');
+    let delim = format!("--{boundary}").into_bytes();
+    let (mut parts, mut pos) = (Vec::new(), 0);
+    while let Some(idx) = body[pos..].windows(delim.len()).position(|w| w == delim.as_slice()) {
+        let after = pos + idx + delim.len();
+        if body[after..].starts_with(b"--") { break; }
+        let hs = if body[after..].starts_with(b"\r\n") { after + 2 } else { after };
+        let hdr_end = body[hs..].windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let hdr_text = std::str::from_utf8(&body[hs..hs + hdr_end]).unwrap();
+        let (mut ct, mut cr) = (String::new(), String::new());
+        for line in hdr_text.split("\r\n") {
+            if let Some((k, v)) = line.split_once(':') {
+                if k.trim().eq_ignore_ascii_case("content-type") { ct = v.trim().to_owned(); }
+                else if k.trim().eq_ignore_ascii_case("content-range") { cr = v.trim().to_owned(); }
+            }
+        }
+        let ps = hs + hdr_end + 4;
+        let next_rel = body[ps..].windows(delim.len()).position(|w| w == delim.as_slice()).unwrap();
+        let mut pe = ps + next_rel;
+        if pe >= ps + 2 && &body[pe - 2..pe] == b"\r\n" { pe -= 2; }
+        parts.push((ct, cr, body[ps..pe].to_vec()));
+        pos = ps + next_rel;
+    }
+    parts
+}
+
+fn read_vm_rss_kib() -> Option<u64> {
+    std::fs::read_to_string("/proc/self/status").ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .split_whitespace().next()?.parse().ok()
+}
+
+fn find_files_recursive(root: &std::path::Path, out: &mut Vec<PathBuf>) {
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() { find_files_recursive(&p, out); } else { out.push(p); }
+        }
+    }
+}
+
+#[tokio::test]
+async fn blob_upload_streams_multipart_and_raw_with_exact_contract() {
+    // Oracle: BLAKE3 `Hash::new` + JSON schema (`hash`, `contentId`, `size`, `baoRoot`, `name`, `url`).
+    let _rss_guard = RSS_ISOLATION_GATE.read().await;
+    let h = Harness::mem().await;
+    let large = deterministic_bytes(11 * 1024 * 1024 + 321, 17);
+    let hex = Hash::new(&large).to_hex();
+
+    let (st, raw) = post_multipart(&h.router, "/api/blobs/upload", "archive.tar.zst", "application/zstd", &large).await;
+    assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&raw));
+    let json: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(json["hash"], hex);
+    assert_eq!(json["contentId"], format!("content/raw-blake3-256.{hex}"));
+    assert_eq!(json["size"], large.len() as u64);
+    assert_eq!(json["baoRoot"], hex);
+    assert_eq!(json["name"], "archive.tar.zst");
+    assert_eq!(json["url"], format!("/blob/{hex}?filename=archive.tar.zst"));
+
+    let raw_bytes = b"streaming raw octet payload for M1b".to_vec();
+    let raw_hex = Hash::new(&raw_bytes).to_hex();
+    let resp = h.router.clone().oneshot(
+        Request::builder().method("POST").uri("/api/blobs/upload")
+            .header(header::CONTENT_TYPE, "text/plain")
+            .header(header::CONTENT_DISPOSITION, "attachment; filename=\"notes-v1.txt\"")
+            .body(Body::from(raw_bytes)).unwrap(),
+    ).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let rj: serde_json::Value = serde_json::from_slice(&to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(rj["hash"], raw_hex);
+    assert_eq!(rj["name"], "notes-v1.txt");
+
+    // Name collision uniquifies; empty blob works; invalid filenames reject 400; legacy /api/upload stays image-only.
+    let resp2 = h.router.clone().oneshot(
+        Request::builder().method("POST").uri("/api/blobs/upload?filename=notes-v1.txt")
+            .header(header::CONTENT_TYPE, "application/octet-stream").body(Body::from_static(b"other")).unwrap(),
+    ).await.unwrap();
+    let j2: serde_json::Value = serde_json::from_slice(&to_bytes(resp2.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(j2["name"], "notes-v1-1.txt");
+
+    let empty_r = h.router.clone().oneshot(
+        Request::builder().method("POST").uri("/api/blobs/upload?filename=empty.bin")
+            .header(header::CONTENT_TYPE, "application/octet-stream").body(Body::empty()).unwrap(),
+    ).await.unwrap();
+    assert_eq!(empty_r.status(), StatusCode::OK);
+    let ej: serde_json::Value = serde_json::from_slice(&to_bytes(empty_r.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(ej["hash"], Hash::EMPTY.to_hex());
+
+    let (st_e, hdrs_e, b_e) = send_req(&h.router, "GET", &format!("/blob/{}", Hash::EMPTY), &[]).await;
+    assert_eq!((st_e, hdrs_e[header::CONTENT_LENGTH].to_str().unwrap(), b_e.is_empty()), (StatusCode::OK, "0", true));
+    let (st_er, hdrs_er, _) = send_req(&h.router, "GET", &format!("/blob/{}", Hash::EMPTY), &[("range", "bytes=0-0")]).await;
+    assert_eq!((st_er, hdrs_er[header::CONTENT_RANGE].to_str().unwrap()), (StatusCode::RANGE_NOT_SATISFIABLE, "bytes */0"));
+
+    for bad in ["..", ".", "bad.archive.123"] {
+        let r = h.router.clone().oneshot(
+            Request::builder().method("POST").uri(format!("/api/blobs/upload?filename={bad}"))
+                .header(header::CONTENT_TYPE, "application/octet-stream").body(Body::from_static(b"nope")).unwrap(),
+        ).await.unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
+        assert!(h.state.store.tags().get(bad).await.unwrap().is_none());
+    }
+    let (legacy_st, _) = post_multipart(&h.router, "/api/upload", "plain.txt", "text/plain", b"not-image").await;
+    assert_eq!(legacy_st, StatusCode::BAD_REQUEST);
+    h.endpoint.close().await;
+}
+
+#[tokio::test]
+async fn blob_range_downloads_headers_and_security_over_mem_and_fs_stores() {
+    // Oracle: `&payload[s..=e]` byte slices + RFC 9110 Range/If-Range/If-None-Match/HEAD + #908 passive CSP/attachment.
+    let _rss_guard = RSS_ISOLATION_GATE.read().await;
+    for is_fs in [false, true] {
+        let h = if is_fs { Harness::fs().await } else { Harness::mem().await };
+        let payload = deterministic_bytes(50_000, 42);
+        let hex = Hash::new(&payload).to_hex();
+        let etag = format!("\"{hex}\"");
+        let (st, _) = post_multipart(&h.router, "/api/blobs/upload", "video.mp4", "video/mp4", &payload).await;
+        assert_eq!(st, StatusCode::OK);
+
+        let (gst, ghdrs, gbody) = send_req(&h.router, "GET", &format!("/blob/{hex}"), &[]).await;
+        assert_eq!((gst, ghdrs[header::ACCEPT_RANGES].to_str().unwrap(), ghdrs[header::ETAG].to_str().unwrap(), ghdrs[header::CONTENT_LENGTH].to_str().unwrap()), (StatusCode::OK, "bytes", etag.as_str(), "50000"));
+        assert_eq!(gbody, payload);
+        let (hst, hhdrs, hbody) = send_req(&h.router, "HEAD", &format!("/blob/{hex}"), &[]).await;
+        assert_eq!((hst, hhdrs[header::CONTENT_LENGTH].to_str().unwrap(), hbody.is_empty()), (StatusCode::OK, "50000", true));
+
+        for (rng, s, e) in [("bytes=0-0", 0, 0), ("bytes=16380-16395", 16380, 16395), ("bytes=49990-", 49990, 49999), ("bytes=-17", 49983, 49999), ("bytes=49900-999999", 49900, 49999)] {
+            let (pst, phdrs, pbody) = send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("range", rng)]).await;
+            assert_eq!(pst, StatusCode::PARTIAL_CONTENT, "fs={is_fs} {rng}");
+            assert_eq!(phdrs[header::CONTENT_RANGE], format!("bytes {s}-{e}/50000"));
+            assert_eq!(phdrs[header::CONTENT_LENGTH], (e - s + 1).to_string());
+            assert_eq!(pbody, payload[s..=e]);
+            let (hpst, hphdrs, hpbody) = send_req(&h.router, "HEAD", &format!("/blob/{hex}"), &[("range", rng)]).await;
+            assert_eq!((hpst, hphdrs[header::CONTENT_RANGE].to_str().unwrap(), hpbody.is_empty()), (StatusCode::PARTIAL_CONTENT, format!("bytes {s}-{e}/50000").as_str(), true));
+        }
+
+        let (mst, mhdrs, mbody) = send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("range", "bytes=0-9, 16380-16390, -5")]).await;
+        assert_eq!(mst, StatusCode::PARTIAL_CONTENT);
+        let mct = mhdrs[header::CONTENT_TYPE].to_str().unwrap();
+        let parts = parse_multipart_byteranges(mct, &mbody);
+        assert_eq!(parts, vec![
+            ("video/mp4".to_owned(), "bytes 0-9/50000".to_owned(), payload[0..=9].to_vec()),
+            ("video/mp4".to_owned(), "bytes 16380-16390/50000".to_owned(), payload[16380..=16390].to_vec()),
+            ("video/mp4".to_owned(), "bytes 49995-49999/50000".to_owned(), payload[49995..=49999].to_vec()),
+        ]);
+
+        assert_eq!(send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("range", "bytes=0-9"), ("if-range", &etag)]).await.0, StatusCode::PARTIAL_CONTENT);
+        for bad_ir in ["\"deadbeef\"", &format!("W/{etag}")] {
+            let (ir_st, _, ir_b) = send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("range", "bytes=0-9"), ("if-range", bad_ir)]).await;
+            assert_eq!((ir_st, ir_b.len()), (StatusCode::OK, 50_000));
+        }
+        assert_eq!(send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("if-none-match", &etag)]).await.0, StatusCode::NOT_MODIFIED);
+        for bad_r in ["bytes=50000-", "bytes=20-10", "bytes=-0", "bytes=nope"] {
+            let (bst, bhdrs, _) = send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("range", bad_r)]).await;
+            assert_eq!((bst, bhdrs[header::CONTENT_RANGE].to_str().unwrap()), (StatusCode::RANGE_NOT_SATISFIABLE, "bytes */50000"));
+        }
+        assert_eq!(send_req(&h.router, "GET", &format!("/blob/{hex}"), &[("range", "items=0-5")]).await.2.len(), 50_000);
+
+        // #908 passive-only downgrade on active filename even on 206 partial responses.
+        let (s908, h908, _) = send_req(&h.router, "GET", &format!("/blob/{hex}?filename=evil.html"), &[("range", "bytes=0-31")]).await;
+        assert_eq!(s908, StatusCode::PARTIAL_CONTENT);
+        assert_eq!(h908[header::CONTENT_TYPE], "application/octet-stream");
+        assert_eq!(h908[header::CONTENT_DISPOSITION], "attachment");
+        assert_eq!(h908[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert!(h908[header::CONTENT_SECURITY_POLICY].to_str().unwrap().contains("sandbox"));
+        h.endpoint.close().await;
+    }
+}
+
+#[tokio::test]
+async fn blob_streaming_routes_enforce_web_security_policy() {
+    // Oracle: `WebSecurity` denies unauth (401) and cross-origin (403), permits bearer token.
+    let _rss_guard = RSS_ISOLATION_GATE.read().await;
+    let security = WebSecurity { token: Some("blob-stream-secret".to_owned()), allowed_hosts: vec!["localhost".to_owned()], cookie_secure: false };
+    let h = Harness::mem_with_security(security).await;
+
+    let unauth = h.router.clone().oneshot(Request::builder().method("POST").uri("/api/blobs/upload?filename=g.bin").header(header::HOST, "localhost:3000").body(Body::from_static(b"secret")).unwrap()).await.unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+    let xorig = h.router.clone().oneshot(Request::builder().method("POST").uri("/api/blobs/upload?filename=g.bin").header(header::HOST, "localhost:3000").header(header::ORIGIN, "https://evil.example").header(header::AUTHORIZATION, "Bearer blob-stream-secret").body(Body::from_static(b"secret")).unwrap()).await.unwrap();
+    assert_eq!(xorig.status(), StatusCode::FORBIDDEN);
+    let ok = h.router.clone().oneshot(Request::builder().method("POST").uri("/api/blobs/upload?filename=g.bin").header(header::HOST, "localhost:3000").header(header::AUTHORIZATION, "Bearer blob-stream-secret").body(Body::from_static(b"secret")).unwrap()).await.unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    let j: serde_json::Value = serde_json::from_slice(&to_bytes(ok.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let hash = j["hash"].as_str().unwrap();
+
+    assert_eq!(send_req(&h.router, "GET", &format!("/blob/{hash}"), &[("host", "localhost:3000")]).await.0, StatusCode::UNAUTHORIZED);
+    let (gst, _, gb) = send_req(&h.router, "GET", &format!("/blob/{hash}"), &[("host", "localhost:3000"), ("authorization", "Bearer blob-stream-secret"), ("range", "bytes=1-4")]).await;
+    assert_eq!((gst, gb.as_slice()), (StatusCode::PARTIAL_CONTENT, b"ecre".as_slice()));
+    h.endpoint.close().await;
+}
+
+#[tokio::test]
+async fn fs_store_bao_range_detects_on_disk_corruption() {
+    // Oracle: corrupting a stored data byte aborts the Bao stream rather than serving bad bytes.
+    let _rss_guard = RSS_ISOLATION_GATE.read().await;
+    let h = Harness::fs().await;
+    let payload = deterministic_bytes(64 * 1024, 99);
+    let hex = Hash::new(&payload).to_hex();
+    assert_eq!(post_multipart(&h.router, "/api/blobs/upload", "c.bin", "application/octet-stream", &payload).await.0, StatusCode::OK);
+    h.fs_store.as_ref().unwrap().sync_db().await.unwrap();
+
+    let mut files = Vec::new();
+    find_files_recursive(&h._dir.path().join("blobs"), &mut files);
+    let data_file = files.into_iter().find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains(&hex) && n.ends_with(".data"))).unwrap();
+    let mut disk = std::fs::read(&data_file).unwrap();
+    disk[20_000] ^= 0xff;
+    std::fs::write(&data_file, &disk).unwrap();
+
+    let resp = h.router.clone().oneshot(Request::builder().uri(format!("/blob/{hex}")).header(header::RANGE, "bytes=19000-21000").body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+    assert!(to_bytes(resp.into_body(), usize::MAX).await.is_err());
+    h.endpoint.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn real_tcp_fs_store_streaming_upload_and_range_bounded_rss() {
+    // Oracle: real HTTP/1.1 TCP >= 1 GiB streaming upload + tail byte-range GET with bounded RSS delta.
+    let _rss_exclusive = RSS_ISOLATION_GATE.write().await;
+    let h = Harness::fs().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn({ let router = h.router.clone(); async move { axum::serve(listener, router).await.unwrap(); } });
+
+    const TOTAL: usize = 1024 * 1024 * 1024 + 64 * 1024;
+    const CHUNK: usize = 64 * 1024;
+    let chunk: Vec<u8> = (0..CHUNK).map(|i| ((i.wrapping_mul(73) ^ (i >> 3)) & 0xff) as u8).collect();
+    let mut hasher = blake3::Hasher::new();
+    for _ in 0..(TOTAL / CHUNK) { hasher.update(&chunk); }
+    let hex = hasher.finalize().to_hex().to_string();
+    let rss_before = read_vm_rss_kib();
+
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream.write_all(format!("POST /api/blobs/upload?filename=big.bin HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {TOTAL}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    for _ in 0..(TOTAL / CHUNK) { stream.write_all(&chunk).await.unwrap(); }
+    stream.flush().await.unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).await.unwrap();
+    let (hdrs, body) = raw.split_once("\r\n\r\n").unwrap();
+    assert!(hdrs.starts_with("HTTP/1.1 200 OK"), "{hdrs}");
+    let json: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!((json["hash"].as_str(), json["size"].as_u64()), (Some(hex.as_str()), Some(TOTAL as u64)));
+    if let (Some(b), Some(a)) = (rss_before, read_vm_rss_kib()) {
+        assert!(a.saturating_sub(b) / 1024 < 64, "RSS delta too large: {} MiB", a.saturating_sub(b) / 1024);
+    }
+
+    let mut gs = TcpStream::connect(addr).await.unwrap();
+    gs.write_all(format!("GET /blob/{hex} HTTP/1.1\r\nHost: {addr}\r\nRange: bytes={}-{}\r\nConnection: close\r\n\r\n", TOTAL - 1024, TOTAL - 1).as_bytes()).await.unwrap();
+    gs.flush().await.unwrap();
+    let mut reader = BufReader::new(gs);
+    let mut line = String::new();
+    reader.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with("HTTP/1.1 206"), "{line}");
+    loop { line.clear(); if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" { break; } }
+    let mut tail = Vec::new();
+    reader.read_to_end(&mut tail).await.unwrap();
+    assert_eq!(tail, &chunk[CHUNK - 1024..]);
+    server.abort();
+    h.endpoint.close().await;
+}
+
+#[test]
+fn prop_http_blob_range_matches_slice_oracle() {
+    // Oracle: HTTP `Range` returns exact `&payload[start..=end]` or 416 when out-of-bounds.
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let (h, payload, hash) = rt.block_on(async {
+        let _rss_guard = RSS_ISOLATION_GATE.read().await;
+        let h = Harness::mem().await;
+        let payload = deterministic_bytes(32_768, 5);
+        let hash = Hash::new(&payload).to_hex();
+        assert_eq!(post_multipart(&h.router, "/api/blobs/upload", "pbt.bin", "application/octet-stream", &payload).await.0, StatusCode::OK);
+        (h, payload, hash)
+    });
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
+        failure_persistence: None,
+        ..ProptestConfig::with_cases(64)
+    });
+    runner
+        .run(&(0usize..35_000, 1usize..10_000), |(start, len)| {
+            rt.block_on(async {
+                let end = start + len - 1;
+                let (st, hdrs, body) = send_req(&h.router, "GET", &format!("/blob/{hash}"), &[("range", &format!("bytes={start}-{end}"))]).await;
+                if start < payload.len() {
+                    let c_end = end.min(payload.len() - 1);
+                    prop_assert_eq!(st, StatusCode::PARTIAL_CONTENT);
+                    prop_assert_eq!(hdrs[header::CONTENT_RANGE].to_str().unwrap(), format!("bytes {start}-{c_end}/{}", payload.len()));
+                    prop_assert_eq!(body, payload[start..=c_end]);
+                } else {
+                    prop_assert_eq!(st, StatusCode::RANGE_NOT_SATISFIABLE);
+                    prop_assert_eq!(hdrs[header::CONTENT_RANGE].to_str().unwrap(), format!("bytes */{}", payload.len()));
+                }
+                Ok(())
+            })
+        })
+        .unwrap();
+    rt.block_on(h.endpoint.close());
+}

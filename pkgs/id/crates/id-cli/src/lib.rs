@@ -175,11 +175,42 @@ pub async fn read_input(input: &str) -> Result<Vec<u8>> {
     }
 }
 
+/// Streams `hash` from `store` into any async writer in Bao-verified chunks,
+/// returning the total number of bytes written.
+pub async fn export_blob_to_writer<W>(
+    store: &iroh_blobs::api::Store,
+    hash: iroh_blobs::Hash,
+    mut writer: W,
+) -> Result<u64>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use futures_lite::StreamExt as _;
+    use tokio::io::AsyncWriteExt as _;
+
+    let size = id_store::store::blob_size(store.blobs(), hash)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("blob not found: {hash}"))?;
+    if size == 0 {
+        writer.flush().await?;
+        return Ok(0);
+    }
+    let mut stream = id_store::store::export_bao_range_stream(store.blobs(), hash, 0, size);
+    let mut written: u64 = 0;
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        writer.write_all(&bytes).await?;
+        written = written.saturating_add(bytes.len() as u64);
+    }
+    writer.flush().await?;
+    Ok(written)
+}
+
 /// Exports a blob to a file or stdout.
 ///
 /// Retrieves the blob data by hash from the store and writes it to the
-/// specified output. If output is "-", writes to stdout. Otherwise,
-/// writes to a file at the given path (converting to absolute if needed).
+/// specified output. If output is "-", streams Bao-verified chunks to stdout.
+/// Otherwise, writes to a file at the given path (converting to absolute if needed).
 ///
 /// # Arguments
 ///
@@ -211,11 +242,9 @@ pub async fn export_blob(
     hash: iroh_blobs::Hash,
     output: &str,
 ) -> Result<()> {
-    use std::io::Write;
-
     if output == "-" {
-        let data = store.blobs().get_bytes(hash).await?;
-        std::io::stdout().write_all(&data)?;
+        let stdout = tokio::io::stdout();
+        export_blob_to_writer(store, hash, stdout).await?;
     } else {
         let path = to_absolute(&PathBuf::from(output))?;
         store.blobs().export(hash, &path).await?;
@@ -255,5 +284,42 @@ pub fn to_absolute(path: &PathBuf) -> Result<PathBuf> {
         Ok(path.clone())
     } else {
         Ok(std::env::current_dir()?.join(path))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod streaming_export_tests {
+    use super::*;
+    use id_store::store::open_store_at;
+
+    #[tokio::test]
+    async fn export_blob_to_writer_streams_fs_store_without_get_bytes() {
+        // Oracle: streamed Bao chunks written to sink match input bytes verbatim, and missing hash fails.
+        let dir = tempfile::tempdir().unwrap();
+        let store_type = open_store_at(dir.path().join("blobs")).await.unwrap();
+        let payload: Vec<u8> = (0..40_000usize)
+            .map(|i| ((i.wrapping_mul(19)) ^ (i >> 3)) as u8)
+            .collect();
+        let tag = store_type
+            .add_reader_temp(std::io::Cursor::new(payload.clone()))
+            .await
+            .unwrap();
+        let mut sink = Vec::new();
+        let written = export_blob_to_writer(&store_type.as_store(), tag.hash(), &mut sink)
+            .await
+            .unwrap();
+        assert_eq!(written, payload.len() as u64);
+        assert_eq!(sink, payload);
+
+        // Missing blob returns an error instead of empty bytes.
+        let missing = iroh_blobs::Hash::new(b"not-present");
+        assert!(
+            export_blob_to_writer(&store_type.as_store(), missing, Vec::new())
+                .await
+                .is_err()
+        );
+        drop(tag);
+        store_type.shutdown().await.unwrap();
     }
 }
