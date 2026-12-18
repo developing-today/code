@@ -40,14 +40,19 @@ export function openSafety(sql) {
   function handle(a,m,now,people) {
     const owner=a.player.id
     const only=(...fields)=>Object.keys(m).every(k=>['type','op','request',...fields].includes(k))
+    function evidence(){
+      if(!Number.isSafeInteger(m.seq)||typeof m.proof!=='string'||m.proof.length!==36)return
+      const row=first("SELECT actor,payload,at FROM events WHERE seq=? AND kind='chat' AND at>?",m.seq,now-15*60000)
+      if(!row||row.actor===owner)return
+      const source=JSON.parse(row.payload)
+      if(source.proof===m.proof)return {row,source}
+    }
     if(!address(owner))return invalid
     if(m.op==='report'){
       if(a.user!==owner||!owner.startsWith('u-'))return {error:'Sign in to report a message.'}
-      if(!only('seq','proof','reason')||!reasons.includes(m.reason)||!Number.isSafeInteger(m.seq)||
-        typeof m.proof!=='string'||m.proof.length!==36)return invalid
-      const row=first("SELECT actor,payload,at FROM events WHERE seq=? AND kind='chat' AND at>?",m.seq,now-15*60000)
-      const source=row&&JSON.parse(row.payload)
-      if(!source||source.proof!==m.proof||row.actor===owner)return {error:'Message unavailable or expired.'}
+      if(!only('seq','proof','reason')||!reasons.includes(m.reason))return invalid
+      const {row,source}=evidence()??{}
+      if(!source)return {error:'Message unavailable or expired.'}
       if(first('SELECT 1 FROM room_reports WHERE owner=? AND seq=?',owner,m.seq))return {error:'Already reported.'}
       if(first('SELECT 1 FROM room_reports WHERE owner=? AND created>?',owner,now-60000)||
         first('SELECT 1 FROM room_reports WHERE owner=? AND created>? LIMIT 1 OFFSET 4',owner,now-day))
@@ -57,14 +62,17 @@ export function openSafety(sql) {
       return {filed:true}
     }
     const peer=m.peer
-    if(!only('peer')||!address(peer)||peer===owner)return invalid
-    if(m.op==='unblock')run('DELETE FROM room_blocks WHERE owner=? AND peer=?',owner,peer)
+    if(!address(peer)||peer===owner)return invalid
+    if(m.op==='unblock'&&only('peer'))run('DELETE FROM room_blocks WHERE owner=? AND peer=?',owner,peer)
     else if(m.op==='block'){
+      if(!only('peer','seq','proof'))return invalid
       const visitor=people().find(p=>p.id===peer)
-      if(!visitor)return {error:'This visitor has left.'}
+      const receipt=visitor?null:evidence()
+      if(!visitor&&receipt?.row.actor!==peer)return {error:'Visitor absent and message unavailable.'}
+      const alias=visitor?.name??receipt.source.alias??'Visitor'
       if(first('SELECT 1 FROM room_blocks WHERE owner=? LIMIT 1 OFFSET 47',owner)||
         first('SELECT 1 FROM room_blocks LIMIT 1 OFFSET 4095'))return {error:'Block list full. You can still mute chat.'}
-      run('INSERT OR REPLACE INTO room_blocks VALUES(?,?,?,?)',owner,peer,visitor.name,now+30*day)
+      run('INSERT OR REPLACE INTO room_blocks VALUES(?,?,?,?)',owner,peer,alias,now+30*day)
     } else return invalid
     return {blocks:list(owner,now),at:now}
   }
@@ -157,7 +165,7 @@ export function roomSafety(api,back,visitor,message) {
     add('small','Guest IDs can change. To report a recent message, select Report beside it before blocking.')
     if(visitor){
       add('p',label(visitor.name,visitor.id))
-      button('Confirm block',()=>apply({op:'block',peer:visitor.id},'Room block saved.'))
+      button('Confirm block',()=>apply({op:'block',peer:visitor.id,seq:visitor.seq,proof:visitor.proof},'Room block saved.'))
     } else {
       const rows=api.safety.blocked()
       if(!rows.length)add('p','No room blocks.')

@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {connect} from './sync.mjs'
+import {SuperWorld} from './world.mjs'
+
+const account='u-'+'7'.repeat(64),other='u-'+'8'.repeat(64)
+const settle=()=>new Promise(done=>setImmediate(done))
+
+async function browser(t){
+  const sockets=[],timers=new Map(),tab=new EventTarget(),doc=new EventTarget()
+  const events={id:account,requests:0,revoked:0,concealed:0,ms:0}
+  const player={x:0,y:0}
+  let sync
+  const restore=[]
+  t.after(()=>{
+    try {sync?.stop()} finally {for(const fn of restore)fn()}
+  })
+  function bind(k,value){
+    const old=Object.getOwnPropertyDescriptor(globalThis,k)
+    Object.defineProperty(globalThis,k,{configurable:true,value})
+    restore.push(()=>{if(old)Object.defineProperty(globalThis,k,old);else delete globalThis[k]})
+  }
+  class Socket {
+    constructor(){this.sent=[];this.readyState=0;sockets.push(this)}
+    send(raw){this.sent.push(JSON.parse(raw))}
+    receive(m){this.onmessage({data:JSON.stringify(m)})}
+    async welcome(){
+      this.readyState=1
+      await this.onopen()
+      this.receive({type:'welcome',state:{},people:[],n:0,player:{id:this.sent[0].expected,x:0,y:0}})
+    }
+    close(code=1000){
+      if(this.readyState===3)return
+      this.code=code
+      this.readyState=3
+      this.onclose({code})
+    }
+  }
+  bind('setInterval',(fn,ms)=>{timers.set(ms,fn);return fn})
+  bind('clearInterval',()=>{})
+  bind('window',tab)
+  bind('document',doc)
+  bind('location',{href:'https://hotel.example/try/super/'})
+  bind('navigator',{onLine:true})
+  bind('performance',{now:()=>events.ms})
+  bind('WebSocket',Socket)
+  bind('fetch',async(path,opts)=>{
+    events.requests++
+    events.path=path
+    events.cache=opts.cache
+    if(events.outage)throw Error('Temporary outage')
+    return {ok:true,json:async()=>({id:events.id})}
+  })
+  sync=connect({owner:()=>account,local:(_,v)=>v,save(){},say(){},player,
+    accountChanged:()=>events.revoked++,concealPrivate:()=>events.concealed++})
+  await sockets[0].welcome()
+  return {sockets,sync,events,tab,doc,player,heartbeat:()=>timers.get(15000)()}
+}
+
+test('account oracle • mail preflight fails closed on outage, actual logout closes the stale transport',async t=>{
+  const {events,sync,sockets}=await browser(t)
+  events.outage=true
+  assert.ok((await sync.postcard({op:'list'})).error)
+  assert.equal(events.path,'/try/player/profile')
+  assert.equal(events.cache,'no-store')
+  assert.equal(sync.online(),true)
+  events.outage=false
+  const request=sync.postcard({op:'list'})
+  await settle()
+  const ws=sockets[0],packet=ws.sent.at(-1)
+  assert.equal(packet.type,'postcard')
+  ws.receive({type:'postcard',request:packet.request,cards:[]})
+  assert.deepEqual((await request).cards,[])
+  events.id=null
+  assert.ok((await sync.postcard({op:'list'})).error)
+  assert.equal(events.revoked,1)
+  assert.equal(ws.readyState,3)
+  assert.equal(ws.sent.filter(m=>m.type==='postcard').length,1)
+  assert.equal(sync.online(),false)
+})
+
+test('tab oracle • storage hint cancels pending mail synchronously, stale frames and future storage values are ignored after stop',async t=>{
+  const {tab,sockets,sync,events}=await browser(t)
+  const pending=sync.postcard({op:'list'})
+  await settle()
+  const notice=()=>Object.assign(new Event('storage'),{key:'id.launchpad.auth-changed',newValue:'never-trust-this'})
+  tab.dispatchEvent(notice())
+  assert.equal(sockets[0].readyState,3)
+  assert.equal(events.concealed,1)
+  assert.equal(sync.online(),false)
+  sockets[0].receive({type:'postcard',request:1,cards:[{body:'stale'}]})
+  assert.ok((await pending).error)
+  assert.equal(events.revoked,0)
+  sync.stop()
+  tab.dispatchEvent(notice())
+  assert.equal(events.concealed,1)
+})
+
+test('visibility oracle • focus, page restore and becoming visible use live cookie identity',async t=>{
+  const {tab,doc,sync,events}=await browser(t)
+  doc.hidden=true
+  doc.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(events.requests,0)
+  doc.hidden=false
+  doc.dispatchEvent(new Event('visibilitychange'))
+  await settle()
+  tab.dispatchEvent(new Event('pageshow'))
+  await settle()
+  events.id=other
+  tab.dispatchEvent(new Event('focus'))
+  await settle()
+  assert.equal(events.requests,3)
+  assert.equal(sync.online(),false)
+  assert.equal(events.revoked,1)
+})
+
+test('renewal oracle • defer busy renewal, rejoin at idle, preserve unconfirmed movement through a forced renewal',async t=>{
+  const {events,heartbeat,player,sockets,sync}=await browser(t)
+  const first=sockets[0]
+  events.ms=12*60000
+  first.receive({type:'pong'})
+  player.game='rally'
+  heartbeat()
+  assert.equal(first.readyState,1)
+  player.game=''
+  heartbeat()
+  assert.equal(first.code,4003)
+  const second=sockets[1]
+  await second.welcome()
+  player.x=2
+  sync.pose()
+  second.close(4003)
+  const third=sockets[2]
+  await third.welcome()
+  assert.equal(sync.validating(),true)
+  const point=third.sent.at(-1).points[0]
+  assert.equal(point.x,2)
+  third.receive({type:'ack',...point})
+  assert.ok(sync.online())
+})
+
+test('server lease oracle • pings do not extend a signed session, expired private read is never dispatched',async t=>{
+  let now=1000000
+  t.mock.method(Date,'now',()=>now)
+  let a={user:'u-user',at:now,tokens:35,player:{id:'u-user'}}
+  const ws={readyState:1,deserializeAttachment:()=>structuredClone(a),serializeAttachment:data=>{a=data},
+    close:code=>{ws.code=code;ws.readyState=3},send:raw=>{ws.last=JSON.parse(raw)}}
+  const world=Object.create(SuperWorld.prototype)
+  world.postcards={dispatch(){assert.fail('Expired request reached the post office')}}
+  now+=14*60000
+  await world.webSocketMessage(ws,'{"type":"ping"}')
+  assert.equal(ws.last.type,'pong')
+  now+=60000
+  await world.webSocketMessage(ws,'{"type":"postcard","op":"list","request":1}')
+  assert.equal(ws.code,4003)
+  assert.equal(ws.last.type,'pong')
+})
