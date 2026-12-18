@@ -1,4 +1,5 @@
 import {postcardLink} from './postcards.mjs'
+import {safetyLink} from './safety.mjs'
 // Local motion and drawing never wait for the network. Only the server advances
 // shared revisions. A disputed or oversized trace stays local until confirmed.
 import {replayTrip} from './tube.mjs'
@@ -46,7 +47,7 @@ export function connect(api) {
   }
   function people(){
     const now=performance.now()
-    return [...(frozen?.members??members).values()].map(q=>q.trip?replayTrip(q,now,reduced?.matches):q)
+    return [...(frozen?.members??members).values()].filter(q=>!safety.hidden(q.id)).map(q=>q.trip?replayTrip(q,now,reduced?.matches):q)
   }
   function stills() {
     return people().map(q=>{
@@ -101,6 +102,7 @@ export function connect(api) {
     return true
   }
   const mail=postcardLink(online,send)
+  const safety=safetyLink(online,send,api.say,api.clearSpeaker)
   function write(k,value) {
     api.log?.('fixture',{key:k,value,offline:!online()})
     if(online()) {
@@ -204,6 +206,10 @@ export function connect(api) {
       return
     }
     if(m.type==='postcard')return mail.receive(m)
+    if(m.type==='safety'){
+      if(m.blocks)dirty=true
+      return safety.receive(m)
+    }
     if(m.type==='pong') return
     if(m.type==='score-removed')return api.say('Your score is off the public board')
     if(m.type==='rally-error')return api.say('Rally input rejected · no score for this turn')
@@ -217,6 +223,7 @@ export function connect(api) {
         return
       }
       attached=m.player.id
+      safety.restore(m.blocks,m.at)
       reply=null
       privateStops=m.freight?.actor===attached ? {...m.freight,legacy:scope!=='guest'||!!existingKey} : null
       wait=750
@@ -262,7 +269,7 @@ export function connect(api) {
     // alone advance the local anchor. Apply repeated peer updates in order.
     if(m.type==='poses')for(const q of m.players)if(q.id!==attached)members.set(q.id,q)
     if(m.type==='leave') members.delete(m.id)
-    if(m.type==='chat'&&online()) api.message(m.player,m.text)
+    if(m.type==='chat'&&online()&&!safety.hidden(m.player.id)) api.message(m.player,m.text,m.seq,m.proof)
     if(m.type==='edit') {
       optimistic.delete(m.key)
       state[m.key]={rev:m.rev,value:m.value}
@@ -272,6 +279,7 @@ export function connect(api) {
     }
   }
   function disconnected() {
+    safety.clear()
     privateStops=reply=null
     mail.clear()
     ready=false
@@ -287,6 +295,7 @@ export function connect(api) {
   }
   function open() {
     if(closed||!navigator.onLine||socket?.readyState<2) return
+    safety.clear()
     // A replacement may open before the previous close callback. Wait for
     // its own verified welcome before allowing writes or a correction.
     ready=false
@@ -329,6 +338,7 @@ export function connect(api) {
   }
   function offline(){ready=false;checking=null;socket?.close()}
   function stop() {
+    safety.clear()
     privateStops=reply=null
     mail.clear()
     closed=true
@@ -349,5 +359,5 @@ export function connect(api) {
   const rallyInput=batch=>online()&&send({...batch,type:'rally-input'})
   const rallyScores=()=>online()?state.rallyScores?.value??[]:[]
   const withdrawScore=()=>online()&&send({type:'withdraw-score'})
-  return {freight,registerStation,postcard:mail.postcard,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
+  return {safety,freight,registerStation,postcard:mail.postcard,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
 }

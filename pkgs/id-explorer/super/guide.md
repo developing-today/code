@@ -16,7 +16,17 @@ Across the center aisle, play Lanterns with F and J or tap the two pads. Drift i
 
 In the Launchpad player, eligible solo games have an optional recording control. Bricks, Paddle Ball, Pacifism and Asteroids provide board views. Other supported games show events. See [solo replay limits](../player/run-trail.md).
 
+## Your room controls
+
+The hotel menu has dances, a hat tip and stickers. Use **Room safety** to manage blocks. Block prevents room chat both ways for 30 days and hides the visitor on your screen. They can still see you in the public hotel. Signed-in visitors can report a recent message. Reports expire after seven days. There is no automatic penalty or guarantee of staff review. See [retention and limits](safety.md).
+
+In **Route journal**, choose **Around me** to scrub the last minute of nearby motion. A yellow ring marks you. The surrounding bodies omit names, text and profile details. The preview uses a simplified floor plan. It is sampled in this tab and is never uploaded. Reloading discards it. Clearing the journal also clears this buffer. New movement starts a fresh buffer.
+
+Use **Dress booth** at the bar to change the fabrics, table and rug. The sample is private until you share. In the hall, try a dance grid or a lantern layout. See [event controls](events.md), [shared objects](table-authority.md) and [station history](registration.md).
+
 ## Integration map
+
+[Make your first playable cabinet](new-cabinet.md) with one generator command. Start with a courier game, change the rules, and check the replay before adding a listing.
 
 | Change                         | Starting point                                                                                                       | Check                                                                                              |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -33,7 +43,7 @@ See [the acceptance ledger](../../../doc/super/README.md), [transport](tube.md),
 
 ## Verification
 
-Use Fleet against a pushed revision. Start in pkgs/id-explorer on a Node 24 Linux runner with npm and unzip. Run `node --test super/*.test.mjs test/super.test.mjs`. The workerd integration uses `npm install` then `node super/websocket.mjs`. The browser probes require playwright-core and CHROME_BIN pointing to Chromium. Run `node super/smoke.mjs` and `node super/travel-smoke.mjs`. The latter stubs the network for predictable travel, and the separate Worker probe exercises two real sockets against isolated SQLite. The [online test](online-smoke.mjs) connects two browsers to a local Worker. Run the [release check](release-smoke.mjs) against the public URL only after deployment. It creates ordinary temporary guest presence and no messages or game edits.
+Use Fleet against a pushed revision. Start in pkgs/id-explorer on a Node 24 Linux runner with npm and unzip. Run `npm install` and `npm run test:super`. The workerd integration uses `node super/websocket.mjs`. The browser probes require playwright-core and CHROME_BIN pointing to Chromium. Run `node super/smoke.mjs` and `node super/travel-smoke.mjs`. The latter stubs the network for predictable travel, and the separate Worker probe exercises two real sockets against isolated SQLite. The [online test](online-smoke.mjs) connects two browsers to a local Worker. Run the [release check](release-smoke.mjs) against the public URL only after deployment. It creates ordinary temporary guest presence and no messages or game edits.
 
 ## Release and rollback
 

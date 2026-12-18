@@ -255,8 +255,13 @@ export function floor(api) {
       for(const edge of [u,u+a-108])c.strokeRect(edge,gy-112,108,224)
     }
     if(visible(2480,770,448,400)){
-      const time=api.night()?Math.floor(Date.now()/440):0
-      for(let i=0;i<8;i++)for(let j=0;j<8;j++)box(2256+i*56,570+j*50,53,47,time?[p.violet,p.wine,p.teal,p.plum][(i*j+i+j+time)%4]:p.stone)
+      const stage=api.stage?.(),night=api.night()
+      const tones=[p.violet,p.wine,p.teal,p.plum]
+      for(let i=0;i<8;i++)for(let j=0;j<8;j++){
+        const u=2256+i*56,v=570+j*50
+        box(u,v,53,47,night?tones[(i*3+j)%4]:p.stone)
+        if(night && (i+j)%8===(stage?.tile??0))box(u+3,v+3,47,41,'#fff4cf32')
+      }
     }
     c.restore()
   }
@@ -482,7 +487,7 @@ export function floor(api) {
         counter(50,p.stone,p.dark,p.metal)
         rect(-46,-42,92,66,p.ink);glow(0,-15,158,p.peach)
         for(let i=0;i<10;i++){
-          const n=14+Math.round(10+10*Math.sin(i*7+Date.now()/150))
+          const n=14+Math.round(10+10*Math.sin(i*7+(api.stage?.()?.still?0:Date.now()/150)))
           rect(-39+i*8,18-n,9,n,p.peach)
           rect(-39+i*8,18-n/2,9,n/2,p.gold)
         }

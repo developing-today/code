@@ -144,6 +144,14 @@ small {
 #hint:empty {
   display: none;
 }
+#spoken {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 footer {
   bottom: max(18px, env(safe-area-inset-bottom));
   justify-content: space-between;

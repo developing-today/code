@@ -16,6 +16,8 @@
       fetchpriority="high"
     />
     <link rel="modulepreload" href="./main.mjs" fetchpriority="high" />
+    <link rel="modulepreload" href="./expressions.mjs" />
+    <link rel="modulepreload" href="./avatars/actions.mjs" />
     <link rel="modulepreload" href="./labels.mjs" />
     <link rel="modulepreload" href="./postcards.mjs" />
     <link rel="modulepreload" href="./curation.mjs" />
@@ -27,6 +29,7 @@
     <link rel="modulepreload" href="./tube.mjs" />
     <link rel="modulepreload" href="./atmosphere.mjs" />
     <link rel="modulepreload" href="./backroom.mjs" />
+    <link rel="modulepreload" href="./safety.mjs" />
     <link rel="modulepreload" href="./sync.mjs" />
     <link rel="modulepreload" href="./history.mjs" />
     <link rel="modulepreload" href="./wardrobe.mjs" />
@@ -57,6 +60,7 @@
       ><button id="menu" aria-label="Hotel menu">☰</button>
     </header>
     <div id="hint" role="status"></div>
+    <div id="spoken" role="log" aria-live="polite" aria-atomic="true"></div>
     <footer>
       <div id="stick" role="group" aria-label="Drag to move"><i></i></div>
       <div id="commands">
