@@ -156,3 +156,40 @@ fn assertion_role_corpus_reaches_each_lowering_target() {
         }
     }
 }
+
+#[test]
+fn authored_note_keeps_its_non_alert_role_in_the_web_artifact() {
+    use id_render::lower::WebNode;
+
+    let document = id_render::parse_and_validate(
+        r#"<document version="1"><page title="Settings"><note>Local settings only.</note></page></document>"#,
+    )
+    .expect("note document validates");
+    let target = TargetSpec {
+        name: "web".to_string(),
+        form_factor: "desktop".to_string(),
+        capabilities: BTreeSet::new(),
+    };
+    let composed = compose_document(&document, &target, &ComposeData::default()).unwrap();
+    let (web, report) = lower_web(&document, &composed).unwrap();
+
+    let mut pending = vec![&web.root];
+    let note = loop {
+        let element = pending.pop().expect("authored note in DOM artifact");
+        if element.kind == "note" {
+            break element;
+        }
+        pending.extend(element.children.iter().filter_map(|child| match child {
+            WebNode::Element(child) => Some(child),
+            _ => None,
+        }));
+    };
+    assert_eq!(note.tag, "div");
+    assert_eq!(note.role, "note");
+    assert_eq!(note.attributes, [("role".to_owned(), "note".to_owned())]);
+    assert_eq!(
+        note.children,
+        [WebNode::Text("Local settings only.".to_owned())]
+    );
+    assert!(!report.element_defaults.iter().any(|entry| entry.kind == "note"));
+}

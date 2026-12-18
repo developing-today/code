@@ -87,7 +87,7 @@ fn three_way_39_element_vocabulary_bijection_and_table_coverage() {
     );
 
     for kind in &catalogue_set {
-        if !matches!(kind.as_str(), "preference" | "note" | "embed-slot") {
+        if !matches!(kind.as_str(), "preference" | "embed-slot") {
             let web_mapped = web_table::element_row(kind).is_some()
                 || web_table::variant_tag(kind, Some("1")).is_some()
                 || web_table::variant_tag(kind, Some("unordered")).is_some()
