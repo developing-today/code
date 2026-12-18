@@ -2,7 +2,7 @@
 
 Open [Flight Simulator](https://id-launchpad.developing-today.workers.dev/try/flight/) or the [offline HTML edition](https://id-launchpad.developing-today.workers.dev/try/flight.download). Both run the same simulation. Drag a center to change the flight path. Drag the flag to relaunch the selected flock. Choose **Positions** for exact coordinates. **Route** visits centers in order, **Split** distributes birds across them, and **Orbit** follows the selected radius. Flock behavior adjusts attraction, cohesion, alignment, separation and the initial spread.
 
-Each scene supports up to 32 flocks, 32 centers per flock and one million birds overall. Those are input and memory limits. Throughput depends on the device. The engine advances all birds even when the Canvas fallback samples the drawing. A worker advances large flocks without blocking the controls.
+Each scene supports up to 32 flocks, 32 centers per flock and one million birds overall. Those are input and memory limits. Throughput depends on the device. The engine advances all birds even when the Canvas fallback samples the drawing. A worker advances large flocks without blocking the controls, including a single paused step. Step is disabled until the in-flight frame is committed or discarded; editing, resuming playback or opening the save dialog discards a pending frame.
 
 Use **Save** for a named local snapshot and **Flights** to load it. Recovery snapshots are automatic. Browser file export and import use the .idsky format with positions, velocities, settings, phase and checksum. The Android in-app player supports local saves. Browser and app storage are separate.
 

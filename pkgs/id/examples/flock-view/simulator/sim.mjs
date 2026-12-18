@@ -38,6 +38,20 @@ const help={
 // Run small flocks directly. A worker can take as long as it needs for
 // large flocks, while the last completed tick stays playable and saveable.
 let worker, pending, spare=[];
+function stepState() {
+  // Even a cancelled request owns its worker buffer until the reply arrives.
+  $("step").disabled=playing || !!pending;
+}
+function stopWorker() {
+  const manual=pending?.manual && !pending.cancelled;
+  worker?.terminate();
+  worker=null;
+  pending=null;
+  stepState();
+  hint(manual
+    ?"Background step failed before committing. Press Step to retry with local simulation."
+    :"Background simulation is unavailable. Try fewer birds if flight slows down.");
+}
 function startWorker() {
   try {
     // The portable build contains a bundled worker. The hosted app uses
@@ -49,23 +63,23 @@ function startWorker() {
     worker.onmessage=({data})=>{
       const job=pending;
       pending=null;
+      stepState();
+      if(!job) return;
       if(job.cancelled) {spare=data;return;}
       spare=world.flocks;
       for (let i=0;i<data.length;i++) data[i].config=world.flocks[i].config;
       world.flocks=data;
       world.tick+=job.steps;
       invalid=true;
+      if(job.manual) changed(false,false); // save the committed frame, not the submitted one
     };
     worker.onerror=event=>{
       event.preventDefault();
-      worker.terminate();
-      worker=null;
-      pending=null;
-      hint("Background simulation is unavailable. Try fewer birds if flight slows down.");
+      stopWorker();
     };
   } catch { worker=null; }
 }
-function simulate(steps) {
+function simulate(steps,manual=false) {
   if(total()>=3000 && worker) {
     const flocks=world.flocks.map((f,i)=>{
       let data=spare[i]?.data;
@@ -73,14 +87,17 @@ function simulate(steps) {
       data.set(f.data);
       return {...f,data};
     });
-    pending={steps,cancelled:false};
-    worker.postMessage({flocks,steps},flocks.map(f=>f.data.buffer));
+    pending={steps,manual,cancelled:false};
+    stepState();
     spare=[];
+    try {worker.postMessage({flocks,steps},flocks.map(f=>f.data.buffer));}
+    catch {stopWorker();}
     return;
   }
   for(const f of world.flocks) for(let i=0;i<steps;i++) stepFlock(f);
   world.tick+=steps;
   invalid=true;
+  if(manual) changed(false,false);
 }
 function run(value) {
   playing=value;
@@ -90,7 +107,7 @@ function run(value) {
   debt=0;
   $("play").querySelector("span").textContent=playing?"Pause":"Play";
   $("play").querySelector("use").setAttribute("href",playing?"#pause":"#playIcon");
-  $("step").disabled=playing;
+  stepState();
   $("perf").textContent=playing?"Flying":"Paused";
   frames=0;
   lastStats=lastFrame;
@@ -271,10 +288,8 @@ $("restartAll").onclick=()=>{
 };
 $("play").onclick=()=>run(!playing);
 $("step").onclick=()=>{
-  if(playing || !ready) return;
-  for(const f of world.flocks) stepFlock(f);
-  world.tick++;
-  changed();
+  if(playing || !ready || pending) return;
+  simulate(1,true);
 };
 $("fullscreen").onclick=()=>{
   const open=document.body.classList.toggle("expanded");

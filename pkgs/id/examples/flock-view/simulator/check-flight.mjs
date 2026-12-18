@@ -177,11 +177,91 @@ async function desktop() {
   await click("closeFiles");
   assert.deepEqual((await snapshot()).world, saved.world);
 
-  phase = "100k in a running browser";
+  phase = "100k paused worker step and committed autosave";
   await writeCount(100000);
   const large = (await snapshot()).world;
   assert.equal(large.flocks[large.selected].data.length, 400000);
   const birds = large.flocks.reduce((n, flock) => n + flock.config.count, 0);
+  await click("files");
+  await page.fill("#saveName", "Paused large baseline");
+  await click("saveNow");
+  await page.locator('#saved option[value="Paused large baseline"]').waitFor({state: "attached"});
+  await click("closeFiles");
+
+  // Observe the real Worker message without changing its scheduling. A
+  // second synchronous click must not queue another step or run locally.
+  const probe = await page.evaluate(() => {
+    const button = document.getElementById("step"), posts = [];
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(message, ...rest) {
+      posts.push(message.steps);
+      return post.call(this, message, ...rest);
+    };
+    try {
+      button.click();
+      const disabled = button.disabled;
+      button.click();
+      return {disabled, posts};
+    } finally { Worker.prototype.postMessage = post; }
+  });
+  assert.deepEqual(probe, {disabled: true, posts: [1]});
+  await advance(large.tick + 1);
+  await page.locator("#step:enabled").waitFor();
+  const committed = (await snapshot()).world;
+  assert.equal(committed.tick, large.tick + 1);
+
+  // The exact engine state (all positions/velocities/metadata) must be in
+  // the recovery slot, not just in the live drawing. Use the same browser
+  // engine as the reference so Float32 comparisons are byte-for-byte.
+  await page.waitForFunction(async tick => {
+    const {getSave} = await import("/try/flight/saves.mjs");
+    const bytes = await getSave("@auto");
+    if (!bytes) return false;
+    const length = new DataView(bytes).getUint32(12, true);
+    return JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 16, length))).tick === tick;
+  }, committed.tick, {polling: 250});
+  assert.ok(await page.evaluate(async () => {
+    const {decode, encode, getSave} = await import("/try/flight/saves.mjs");
+    const {stepFlock} = await import("/try/flight/engine.mjs");
+    const expected = decode(await getSave("Paused large baseline"));
+    expected.tick++;
+    for (const flock of expected.flocks) stepFlock(flock);
+    const a = new Uint8Array(encode(expected)), b = new Uint8Array(await getSave("@auto"));
+    return a.length === b.length && a.every((value, i) => value === b[i]);
+  }), "the committed recovery snapshot should match exactly one engine step");
+
+  phase = "cancel paused worker step when opening the save dialog";
+  await page.evaluate(() => {
+    document.getElementById("step").click();
+    document.getElementById("files").click();
+  });
+  await page.locator("#library[open]").waitFor();
+  await page.locator("#step:enabled").waitFor();
+  await click("closeFiles");
+  assert.deepEqual((await snapshot()).world, committed, "dialog must not expose a stale worker reply");
+
+  phase = "cancel paused worker step when resuming and pausing";
+  await page.evaluate(() => {
+    document.getElementById("step").click();
+    const play = document.getElementById("play");
+    play.click();
+    play.click();
+  });
+  await page.locator("#step:enabled").waitFor();
+  assert.deepEqual((await snapshot()).world, committed, "cancelled manual step must not commit after play/pause");
+
+  phase = "cancel paused worker step when editing the active flock";
+  await page.evaluate(() => {
+    document.getElementById("step").click();
+    const select = document.getElementById("flock");
+    select.value = "0";
+    select.dispatchEvent(new Event("change", {bubbles: true}));
+  });
+  await page.locator("#step:enabled").waitFor();
+  assert.deepEqual((await snapshot()).world, {...committed, selected: 0},
+    "changing flock must keep the edit and reject the pending frame");
+
+  phase = "100k in a running browser";
   const start = await tick();
   const began = performance.now();
   await click("play");
