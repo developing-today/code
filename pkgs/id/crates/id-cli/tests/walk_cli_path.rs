@@ -211,6 +211,15 @@ async fn the_walk_commands_drive_the_path_between_two_nodes() {
         let read = read_record(dir, &merged.address).await.unwrap();
         assert_eq!(read.signer, "bob");
         assert_eq!(read.text.as_deref(), Some("both edits, merged by bob"));
+        // Closing a report and selecting one head does not delete either input.
+        for (edit, signer, text) in [
+            (&from_a, "alice", "alice's edit"),
+            (&from_b, "bob", "bob's edit"),
+        ] {
+            let retained = read_record(dir, &edit.address).await.unwrap();
+            assert_eq!(retained.signer, signer);
+            assert_eq!(retained.text.as_deref(), Some(text));
+        }
     }
 
     // And a final sync is quiet.
