@@ -2,6 +2,7 @@ import {placeLabel,wrapBubble} from './labels.mjs'
 import {postcards} from './postcards.mjs'
 import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
+import {decorate} from './events.mjs'
 import {floor,spawn} from './floor.mjs'
 import {movement,near,catalog,gap} from './play.mjs'
 import {art} from './art.mjs'
@@ -112,7 +113,7 @@ function menu(){
   add(root,'small','Names are self-chosen. The public room records activity, positions and chat. Device history can be managed in Route journal.')
   for(const s of chat.slice(-12))add(root,'p',s)
 }
-function cards(){
+function cards(table){
   const root=panel('Table deck')
   const output=add(root,'div','');output.className='card'
   function show(state){
@@ -132,6 +133,7 @@ function cards(){
     api.write('cards',{deck,index:1})
   }
   button(root,'Shuffle',shuffle)
+  if(table.booth)button(root,'Dress booth',()=>decorate(api,table,hotel))
 }
 function interact(o=active){
   if(dialog.open||!compose.hidden||tube.riding())return
@@ -158,7 +160,8 @@ function interact(o=active){
     }
     case 'shop':wardrobe(api);break
     case 'cabinet':launch(o.game);break
-    case 'cards':cards();break
+    case 'cards':cards(o);break
+    case 'table':if(o.booth)decorate(api,o,hotel);break
     case 'sink':say('The tap drips.');break
     case 'locked':say('Locked');break
   }

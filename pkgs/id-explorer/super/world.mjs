@@ -2,6 +2,7 @@ import {openPostcards} from './postcards.mjs'
 import {lineupKey,rotateArcade} from './curation.mjs'
 import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './scores.mjs'
 import {floor,pitches,spawn as home} from "./floor.mjs"
+import {isDecor,serves,validDecor} from './events.mjs'
 import {trajectory} from './atmosphere.mjs'
 // One official hotel. Route only /api/super/world to superRequest after session lookup.
 // Requires a SQLite-backed Durable Object binding named SUPER_WORLD.
@@ -100,6 +101,7 @@ function balls(v) {
 function validFixture(k,v) {
   if(typeof k!=='string'||k.length>16||v==null) return false
   if(/^(arcade|den|rails[12]|gate[12][wes])$/.test(k)) return typeof v==='boolean'
+  if(isDecor(k))return validDecor(k,v)
   if(k==='music') return int(v,0,4)
   if(k==='tune') return typeof v==='string'&&(v===''||/^[.1-9]{16}$/.test(v))
   if(k==='fridge') return fields(v,'open')&&typeof v.open==='boolean'
@@ -208,6 +210,8 @@ export function controls(read) {
         const next=kick(key,actor,value,previous,now)
         return next?{value:next}:{error:'Move closer to the ball'}
       }
+      if(isDecor(key)&&!objects.some(o=>serves(o,key)&&gap(actor,o)<=150&&reachable(actor,o)))
+        return {error:'Move closer to the table'}
       const target=props[key]
       if(target&&!objects.some(o=>(o.kind===target||o.activity===target)&&gap(actor,o)<=150&&reachable(actor,o)))
         return {error:'Move closer to the fixture'}
