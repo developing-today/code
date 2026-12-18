@@ -40,7 +40,7 @@
 //!   does not interpret.
 //!
 //! Not in this slice: creating or mapping the shared memory object
-//! itself (presenter/platform code), Unicode placeholders
+//! itself (presenter/platform code), Unicode placeholder cell rendering
 //! (U+10EEEE), the `id-companion/1` two-process protocol, and wiring
 //! these encodings into the world presenter — all remain on #21541.
 //! Everything here is pure string/byte work over caller-owned values,
@@ -245,6 +245,55 @@ pub fn encode_frame(
 #[must_use]
 pub fn encode_compose(image_id: NonZeroU32, frame_number: u32, x: u32, y: u32) -> String {
     format!("\x1b_Ga=c,i={image_id},r={frame_number},x={x},y={y}\x1b\\")
+}
+
+/// Ask whether the terminal understands Unicode placeholder placements.
+/// The caller chooses a distinct query ID and must correlate the reply;
+/// sending this encoding does not itself prove the terminal supports it.
+#[must_use]
+pub fn encode_placeholder_query(query_id: NonZeroU32) -> String {
+    format!("\x1b_Ga=q,i={query_id},e=T,U=1,C=1\x1b\\")
+}
+
+/// Register a virtual grid for an already-transmitted image. Kitty's virtual
+/// placement is invisible until the caller emits matching placeholder cells.
+/// This function does not upload bytes, emit cells, or move the cursor.
+///
+/// Protocol: <https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders>.
+#[must_use]
+pub fn encode_virtual_placement(
+    image_id: NonZeroU32,
+    columns: NonZeroU32,
+    rows: NonZeroU32,
+) -> String {
+    format!("\x1b_Ga=p,U=1,i={image_id},c={columns},r={rows},q=2\x1b\\")
+}
+
+#[cfg(test)]
+mod placeholder_placement_tests {
+    use super::*;
+
+    #[test]
+    fn virtual_grid_is_quiet_payload_free_and_ordered() {
+        let nz = |n| NonZeroU32::new(n).expect("nonzero test fixture");
+        assert_eq!(
+            encode_virtual_placement(nz(42), nz(3), nz(2)),
+            "\x1b_Ga=p,U=1,i=42,c=3,r=2,q=2\x1b\\"
+        );
+        assert_eq!(
+            encode_virtual_placement(nz(u32::MAX), nz(1), nz(1)),
+            "\x1b_Ga=p,U=1,i=4294967295,c=1,r=1,q=2\x1b\\"
+        );
+    }
+
+    #[test]
+    fn placeholder_feature_query_does_not_create_a_placement() {
+        let id = NonZeroU32::new(31).expect("nonzero test fixture");
+        assert_eq!(
+            encode_placeholder_query(id),
+            "\x1b_Ga=q,i=31,e=T,U=1,C=1\x1b\\"
+        );
+    }
 }
 
 /// Begin a synchronized-output frame (mode 2026): the terminal holds
