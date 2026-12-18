@@ -1,5 +1,7 @@
 import kit.Commands
 import kit.Panel
+import kit.Settings
+import kit.RunEnvelope
 
 Consumer := {}.{}
 
@@ -72,3 +74,232 @@ field : Panel.Entry
 field = { label: "Draft", verb: "set", submit: "Save", limit: 120, value: "a \"quote\"" }
 expect Panel.editable_records(initial, field) == "{\"app_id\":\"sample\",\"message\":\"Saved\",\"ok\":true,\"lines\":[],\"input\":{\"label\":\"Draft\",\"verb\":\"set\",\"submit\":\"Save\",\"limit\":120,\"value\":\"a \\\"quote\\\"\"}}"
 expect !Str.contains(Panel.records(initial), "\"input\"")
+
+## Oracle: parse_host_control handles both plain lines and JSON lifecycle commands cleanly.
+expect Commands.parse_host_control("pause") == Pause
+expect Commands.parse_host_control("{\"cmd\":\"resume\"}") == Resume
+expect Commands.parse_host_control("next_tick") == NextTick
+expect Commands.parse_host_control("restart 42") == Restart(42)
+expect Commands.parse_host_control("{\"cmd\":\"restart\",\"seed\":99}") == Restart(99)
+expect Commands.parse_host_control("{\"cap\":\"time.tick\",\"interval\":40}") == Tick(40)
+expect Commands.parse_host_control("frame 2 32 5") == FrameStep({ one: 2, two: 32, steps: 5 })
+expect Commands.parse_host_control("settings mode=endurance") == SettingsDelta("mode=endurance")
+expect Commands.parse_host_control("restart bad") == Unknown
+
+## Oracle: Settings validation enforces field schemas, separates cosmetic settings from cohorts,
+## and produces sorted deterministic JSON.
+sample_schema : List(Settings.Field)
+sample_schema = [
+    { key: "mode", label: "Mode", kind: EnumField({ default: "standard", options: ["standard", "endurance"] }), affects_cohort: Bool.True },
+    { key: "speed", label: "Speed", kind: IntRangeField({ default: 1, min: 1, max: 3 }), affects_cohort: Bool.True },
+    { key: "theme", label: "Theme", kind: TextField({ default: "grove", max_bytes: 16 }), affects_cohort: Bool.False },
+]
+
+expect {
+    d = Settings.defaults(sample_schema)
+    c0 = Settings.compute_cohort(sample_schema, d)
+    match Settings.apply_patch(sample_schema, d, "{\"theme\":\"tide\"}") {
+        Ok(cosmetic) =>
+            Settings.compute_cohort(sample_schema, cosmetic) == c0 and
+            Settings.get_str(cosmetic, "theme", "") == "tide" and
+            match Settings.apply_patch(sample_schema, cosmetic, "mode=endurance speed=2") {
+                Ok(ranked) =>
+                    Settings.compute_cohort(sample_schema, ranked) == "mode=endurance|speed=2" and
+                    Settings.get_int(ranked, "speed", 0) == 2 and
+                    Str.contains(Settings.encode_delta_json(1, ranked), "\"rev\":1")
+                Err(_) => Bool.False
+            }
+        Err(_) => Bool.False
+    }
+}
+
+expect match (
+    Settings.apply_patch(sample_schema, Settings.defaults(sample_schema), "{\"speed\":9}"),
+    Settings.apply_patch(sample_schema, Settings.defaults(sample_schema), "{\"missing\":1}"),
+) {
+    (Err(InvalidValue("speed")), Err(UnknownField("missing"))) => Bool.True
+    _ => Bool.False
+}
+
+## Oracle: RunEnvelope excludes pool/super-backroom-pool while keeping pool-chemistry eligible,
+## gates next_tick_assisted/adjusted/offline runs, and round-trips id.snapshot/v1 envelopes.
+expect RunEnvelope.is_excluded_app("pool") and
+    RunEnvelope.is_excluded_app("super-backroom-pool") and
+    !RunEnvelope.is_excluded_app("pool-chemistry")
+
+expect {
+    meta : RunEnvelope.RunMeta
+    meta = {
+        app_id: "driftline", run_schema: "id.run/v1", seed: 7, tick: 10, seq: 11, round: 1,
+        paused: Bool.False, last_step_mode: "play", next_tick_assisted: Bool.False,
+        adjusted: Bool.False, offline: Bool.False, settings: Settings.defaults(sample_schema),
+        settings_rev: 0, cohort: "mode=standard|speed=1",
+    }
+    res : RunEnvelope.AppResult
+    res = {
+        app_id: "driftline", result_kind: Score(2700), metric: "points",
+        cohort: "mode=standard|speed=1", provenance: SelfReported,
+        leaderboard_eligible: Bool.True, excluded_reason: "", players: ["pilot-1"],
+        outcome: "won", summary: "Won 2700",
+    }
+    clean_json = RunEnvelope.encode_run_records(meta, res, [])
+    assisted_json = RunEnvelope.encode_run_records({ ..meta, next_tick_assisted: Bool.True }, res, [])
+    pool_json = RunEnvelope.encode_run_records({ ..meta, app_id: "super-backroom-pool" }, { ..res, app_id: "super-backroom-pool" }, [])
+    Str.contains(clean_json, "\"leaderboard_eligible\":true") and
+        Str.contains(assisted_json, "\"leaderboard_eligible\":false") and
+        Str.contains(assisted_json, "\"excluded_reason\":\"next_tick_assisted\"") and
+        Str.contains(pool_json, "\"leaderboard_eligible\":false") and
+        Str.contains(pool_json, "\"excluded_reason\":\"pool_has_no_score\"")
+}
+
+expect RunEnvelope.encode_wants({ time_tick_ms: 40, players: Bool.True, time_now: Bool.False, schedule: Bool.False }) ==
+    "{\"subscribe\":[\"time.tick:40\",\"players\"]}"
+expect RunEnvelope.encode_wants({ time_tick_ms: 0, players: Bool.False, time_now: Bool.False, schedule: Bool.False }) == "{}"
+
+expect {
+    snap : RunEnvelope.SnapshotEnvelope
+    snap = {
+        format: "id.snapshot/v1", app_id: "driftline", seed: 7, tick: 10, seq: 11, round: 1,
+        paused: Bool.False, next_tick_assisted: Bool.False, adjusted: Bool.False, offline: Bool.False,
+        rev: 0, settings_json: "{}", payload: "d2 7 10",
+    }
+    encoded = RunEnvelope.encode_snapshot(snap)
+    starter_json = RunEnvelope.starter_records(initial, field, 42)
+    RunEnvelope.decode_snapshot(encoded) == Ok(snap) and
+        RunEnvelope.decode_snapshot("{}") == Err(InvalidSnapshot) and
+        Str.contains(starter_json, "\"seed\":42") and
+        Str.contains(starter_json, "\"ranked\":false") and
+        Str.contains(starter_json, "\"input\":{")
+}
+
+prng_step : U64 -> U64
+prng_step = |state| {
+    s = if state == 0 { 88172645463325252 } else { state }
+    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
+    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
+    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
+}
+
+## Oracle (PBT): 100 seeded iterations verify Commands.parse_host_control composes with Settings.apply_patch
+## for flat and nested JSON settings and kv patches, while preserving cosmetic cohort invariance.
+settings_pbt_loop : List(Settings.Entry), U64, U64 -> Bool
+settings_pbt_loop = |entries, rng, remaining| {
+    if remaining == 0 {
+        Bool.True
+    } else {
+        next = prng_step(rng)
+        op = next % 5
+        spd = ((next / 5) % 3) + 1
+        spd_s = U64.to_str(spd)
+        mode_s = if (next / 15) % 2 == 0 { "standard" } else { "endurance" }
+        theme_s = "t${U64.to_str((next / 30) % 17)}"
+        prior_cohort = Settings.compute_cohort(sample_schema, entries)
+        ok = match op {
+            0 => match Commands.parse_host_control("{\"cmd\":\"settings\",\"theme\":\"${theme_s}\"}") {
+                SettingsDelta(delta) => match Settings.apply_patch(sample_schema, entries, delta) {
+                    Ok(updated) =>
+                        Settings.compute_cohort(sample_schema, updated) == prior_cohort and
+                        Settings.get_str(updated, "theme", "") == theme_s
+                    Err(_) => Bool.False
+                }
+                _ => Bool.False
+            }
+            1 => match Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":{\"mode\":\"${mode_s}\",\"speed\":${spd_s}}}") {
+                SettingsDelta(delta) => match Settings.apply_patch(sample_schema, entries, delta) {
+                    Ok(updated) =>
+                        Settings.compute_cohort(sample_schema, updated) == "mode=${mode_s}|speed=${spd_s}" and
+                        Settings.get_int(updated, "speed", 0) == U64.to_i64_wrap(spd)
+                    Err(_) => Bool.False
+                }
+                _ => Bool.False
+            }
+            2 => match Commands.parse_host_control("settings mode=${mode_s} speed=${spd_s} theme=${theme_s}") {
+                SettingsDelta(delta) => match Settings.apply_patch(sample_schema, entries, delta) {
+                    Ok(updated) =>
+                        Settings.compute_cohort(sample_schema, updated) == "mode=${mode_s}|speed=${spd_s}" and
+                        Settings.get_str(updated, "theme", "") == theme_s
+                    Err(_) => Bool.False
+                }
+                _ => Bool.False
+            }
+            3 => match Commands.parse_host_control("{\"cmd\":\"settings\",\"speed\":99}") {
+                SettingsDelta(delta) => Settings.apply_patch(sample_schema, entries, delta) == Err(InvalidValue("speed"))
+                _ => Bool.False
+            }
+            _ => Commands.parse_host_control("{\"cmd\":\"settings\"}") == Unknown and
+                Commands.parse_host_control("{\"cmd\":\"restart\",\"seed\":\"bad\"}") == Unknown
+        }
+        if ok {
+            next_entries = match Settings.apply_patch(sample_schema, entries, "mode=${mode_s} speed=${spd_s}") {
+                Ok(u) => u
+                Err(_) => entries
+            }
+            settings_pbt_loop(next_entries, next, remaining - 1)
+        } else {
+            Bool.False
+        }
+    }
+}
+
+expect settings_pbt_loop(Settings.defaults(sample_schema), 77777, 100)
+
+## Oracle (PBT): 100 seeded trials verify RunEnvelope.encode_run_records aligns ranked == leaderboard_eligible,
+## rejects pool/super-backroom-pool/None(_)/assisted/adjusted/offline, and round-trips id.snapshot/v1.
+run_envelope_pbt_loop : U64, U64 -> Bool
+run_envelope_pbt_loop = |rng, remaining| {
+    if remaining == 0 {
+        Bool.True
+    } else {
+        next = prng_step(rng)
+        app_id = match next % 4 {
+            0 => "pool"
+            1 => "super-backroom-pool"
+            2 => "pool-chemistry"
+            _ => "driftline"
+        }
+        assisted = (next / 4) % 2 == 1
+        adjusted = (next / 8) % 2 == 1
+        offline = (next / 16) % 2 == 1
+        rk_idx = (next / 32) % 4
+        rkind : RunEnvelope.ResultKind
+        rkind = match rk_idx {
+            0 => Score(next % 5000)
+            1 => Match
+            2 => Completion
+            _ => None("incomplete")
+        }
+        expected_eligible = (app_id == "pool-chemistry" or app_id == "driftline") and
+            rk_idx != 3 and !assisted and !adjusted and !offline
+        meta : RunEnvelope.RunMeta
+        meta = {
+            app_id, run_schema: "id.run/v1", seed: next % 65536, tick: remaining, seq: remaining, round: 1,
+            paused: Bool.False, last_step_mode: "play", next_tick_assisted: assisted,
+            adjusted, offline, settings: Settings.defaults(sample_schema),
+            settings_rev: 0, cohort: "mode=standard|speed=1",
+        }
+        res : RunEnvelope.AppResult
+        res = {
+            app_id, result_kind: rkind, metric: "points",
+            cohort: "mode=standard|speed=1", provenance: Verified,
+            leaderboard_eligible: Bool.True, excluded_reason: "", players: ["p1"],
+            outcome: "done", summary: "ok",
+        }
+        encoded = RunEnvelope.encode_run_records(meta, res, [])
+        eligible_needle = if expected_eligible { "\"leaderboard_eligible\":true" } else { "\"leaderboard_eligible\":false" }
+        ranked_needle = if expected_eligible { "\"ranked\":true" } else { "\"ranked\":false" }
+        snap : RunEnvelope.SnapshotEnvelope
+        snap = {
+            format: "id.snapshot/v1", app_id, seed: meta.seed, tick: meta.tick, seq: meta.seq, round: 1,
+            paused: assisted, next_tick_assisted: assisted, adjusted, offline,
+            rev: remaining % 5, settings_json: "{}", payload: "state-${U64.to_str(next)}",
+        }
+        snap_ok = RunEnvelope.decode_snapshot(RunEnvelope.encode_snapshot(snap)) == Ok(snap)
+        if Str.contains(encoded, eligible_needle) and Str.contains(encoded, ranked_needle) and snap_ok {
+            run_envelope_pbt_loop(next, remaining - 1)
+        } else {
+            Bool.False
+        }
+    }
+}
+
+expect run_envelope_pbt_loop(314159, 100)
