@@ -244,42 +244,54 @@ let grid;
 function reservations(flocks) {
   let n = 0;
   for (const f of flocks) n += f.config.count;
-  const d = bodyDiameter(n), d2 = d*d;
+  const d = bodyDiameter(n);
   const cell = Math.max(1.5, d + .001);
   const stride = Math.floor(WIDTH / cell) + 3;
   const size = stride * (Math.floor(HEIGHT / cell) + 3);
   if (!grid || grid.x.length <= n || grid.head.length < size) {
     grid = {
-      head: new Int32Array(size), next: new Int32Array(n + 1), bucket: new Int32Array(n + 1),
+      head: new Int32Array(size), next: new Int32Array(n + 1),
       x: new Float32Array(n + 1), y: new Float32Array(n + 1),
     };
   } else grid.head.fill(0, 0, size);
-  const {head, next, bucket, x, y} = grid;
+  const {head, next, x, y} = grid;
   const key = (u,v) => 1 + Math.floor(u / cell) + stride * (1 + Math.floor(v / cell));
-  function place(i,u,v,k = key(u,v)) {
+  function place(i,u,v) {
     x[i] = u;
     y[i] = v;
-    bucket[i] = k;
+    const k = key(u,v);
     next[i] = head[k];
     head[k] = i;
   }
   function move(i,u,v) {
-    // The stored owner cell comes from place(), not from recalculating
-    // the old coordinates for every bird on every tick.
-    const k = bucket[i], destination = key(u,v);
-    if (k === destination) { x[i] = u; y[i] = v; return; }
+    const k = key(x[i], y[i]);
+    if (k === key(u,v)) { x[i] = u; y[i] = v; return; }
     if (head[k] === i) head[k] = next[i];
     else {
       let j = head[k];
       while (next[j] !== i) j = next[j];
       next[j] = next[i];
     }
-    place(i,u,v,destination);
+    place(i,u,v);
   }
+  // At high population the minimum cell is wider than a body. In that
+  // case, visit only buckets intersecting the candidate disk's bounds.
+  // Padding preserves the existing order and covers boundary rounding.
+  const compact = d * 1.5 < cell;
+  const reach = d + 1e-6;
+  const d2 = d*d;
   function blocker(i,u,v) {
     const k = key(u,v);
-    for (let row = k - stride; row <= k + stride; row += stride) {
-      for (let b = row - 1; b <= row + 1; b++) {
+    let from = k - stride, to = k + stride, left = -1, right = 1;
+    if (compact) {
+      const col = Math.floor(u / cell), row = Math.floor(v / cell);
+      if (Math.floor((v - reach) / cell) === row) from = k;
+      if (Math.floor((v + reach) / cell) === row) to = k;
+      if (Math.floor((u - reach) / cell) === col) left = 0;
+      if (Math.floor((u + reach) / cell) === col) right = 0;
+    }
+    for (let row = from; row <= to; row += stride) {
+      for (let b = row + left; b <= row + right; b++) {
         for (let j = head[b]; j; j = next[j]) {
           if (i === j) continue;
           const dx = x[j] - u, dy = y[j] - v;
