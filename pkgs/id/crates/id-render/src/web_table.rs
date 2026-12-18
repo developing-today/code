@@ -152,6 +152,11 @@ pub const ELEMENT_ROWS: &[ElementRow] = &[
         tag: "section",
         role_attr: None,
     },
+    ElementRow {
+        kind: "note",
+        tag: "div",
+        role_attr: Some("note"),
+    },
     // #21535 slice 4: the wire elements, with the tags the semantic/1
     // HTML lowering already emits for them. `embed-slot` has no row:
     // what fills it is decided at runtime, so source lowering keeps the
