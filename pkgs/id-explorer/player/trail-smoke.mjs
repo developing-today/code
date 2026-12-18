@@ -50,7 +50,7 @@ async function asset(path){
 }
 function allowed(path){
   return downloadable.has(path)||/^player\/(?:club\/)?[a-z0-9-]+\.(?:css|mjs)$/.test(path)||
-    path==="player/index.html"||/^community\/(?:portraits|target)\.mjs$/.test(path);
+    path==="player/index.html"||/^community\/(?:portraits|target|audio)\.mjs$/.test(path);
 }
 let origin;
 const server=createServer(async(req,res)=>{
@@ -59,7 +59,7 @@ const server=createServer(async(req,res)=>{
   if(url.pathname==="/favicon.ico"){res.writeHead(204);res.end();return}
   if(req.method!=="GET"||!url.pathname.startsWith("/try/")||!allowed(path)||
     (url.search&&!(url.pathname==="/try/player/"&&url.search==="?app=bricks"))){
-    faults.add("Unexpected request");
+    faults.add("Unexpected request "+(/^[a-z0-9/.:-]+$/i.test(path)?path:"unlisted"));
     res.writeHead(403);res.end();return;
   }
   try{
@@ -192,7 +192,10 @@ try{
   console.log("PASS • real Bricks guest with opt-in, manual and timed steps, local replay, restart and clear");
 }catch(error){
   const code=error?.name==="TimeoutError"?"timeout":error?.code==="ERR_ASSERTION"?"oracle failure":"asset or runtime failure";
-  console.error("FAIL",phase,code,[...faults].join(", "));
+  const line=error?.stack?.split("\n").find(v=>v.includes("trail-smoke.mjs:"))?.match(/trail-smoke.mjs:\d+/)?.[0];
+  const state=await page?.evaluate(()=>({state:document.body.dataset.state,app:document.body.dataset.midway})).catch(()=>null);
+  console.error("FAIL",phase,code,line,state,[...faults].join(", "));
+  if(page)await page.screenshot({path:resolve(output,"super-bricks-failure.png")}).catch(()=>{});
   process.exitCode=1;
 }finally{
   await browser?.close().catch(()=>{});

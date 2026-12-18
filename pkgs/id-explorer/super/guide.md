@@ -8,26 +8,32 @@ Walk with WASD, the arrow keys or the left thumb pad. Use X or tap a nearby obje
 
 Press Enter or Chat to send a public message. The hotel records messages and movement. The menu shows who is present, lets you mute someone and opens your route journal. Display names and jacket colors are chosen by visitors. Do not use them as proof of identity.
 
-Try the Rally machine in the first bank. Practice is local. The shared match has six alternating turns. Another visitor can watch the active player from the menu. Pausing a practice run allows one-tick steps. The personal record book separates these from ordinary play. Cloud replay backup requires a signed-in account and explicit opt-in.
+At the reception desk, signed-in visitors can open Postcards. Pick a contact and allow mail. When both people have allowed each other, either can leave a postcard, including while the recipient is away. Open the desk to collect or delete mail. Mail expires after 30 days. A contact block applies to postcards. Mute room chat separately from the hotel menu.
+
+Try the Rally machine in the first bank. Practice is local. The shared match has six alternating turns. Another visitor can watch the active player from the menu. Pausing a practice run allows one-tick steps. The personal record book separates these from ordinary play. Shared turns are scored by the server. Signed-in players can opt into the court top ten and remove their listing. Cloud replay backup requires a signed-in account and explicit opt-in.
+
+Across the center aisle, play Lanterns with F and J or tap the two pads. Drift is slower than Rush. You can retry the same chart, watch a replay or step through the actions. The record is personal.
+
+In the Launchpad player, eligible solo games have an optional recording control. Bricks, Paddle Ball, Pacifism and Asteroids provide board views. Other supported games show events. See [solo replay limits](../player/run-trail.md).
 
 ## Integration map
 
-| Change                         | Starting point                                                                                    | Check                                                                                              |
-| ------------------------------ | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Add a web app to the warehouse | Register its first-party listing in Launchpad, then inspect the route allowlist in play.mjs       | Unique ID, same-origin route, safe framing, return and offline behavior                            |
-| Promote a cabinet              | Adjust the ordered selection in catalog() in play.mjs                                             | 24 distinct titles, correct touch controls, no self-launch                                         |
-| Record a game                  | Follow [the run SDK example](sdk.md) and the Rally reducer                                        | Recompute every frame, mutate an input, reject replay drift                                        |
-| Add a score view               | Use [personal records](boards.md) and a versioned scoring rule                                    | Separate offline, assisted and changed-setting runs, configure a trusted issuer for official ranks |
-| Build an interactive prop      | Add a footprint in floor.mjs and an action in main.mjs                                            | Test adjacent reachability and keep a passage open                                                 |
-| Share the prop                 | Define a bounded schema and authorization in world.mjs, subscribe with watch and submit via write | Conflict, disconnect, restart, hostile payload and two-user checks                                 |
-| Change a festival              | Edit wardrobe.mjs packs and pass skin to the painter and sound engine                             | Unchanged geometry, receipts and save compatibility                                                |
-| Store a large object           | Feed a byte stream to writeSegments and persist its trusted root after every block has a receipt  | Range integrity, cancellation, quotas and orphan cleanup                                           |
+| Change                         | Starting point                                                                                                       | Check                                                                                              |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Add a web app to the warehouse | Register its first-party listing in Launchpad, then inspect the route allowlist in play.mjs                          | Unique ID, same-origin route, safe framing, return and offline behavior                            |
+| Promote a cabinet              | Check the base order in play.mjs and pinned titles in curation.mjs. An accepted closure can refresh the other titles | 24 distinct titles, correct touch controls, no self-launch                                         |
+| Record a game                  | Follow [the run SDK example](sdk.md) and the [Lanterns implementation](lanterns.md)                                  | Recompute every frame, mutate an input, reject replay drift                                        |
+| Add a score view               | Use [personal records](boards.md) and a versioned scoring rule                                                       | Separate offline, assisted and changed-setting runs, configure a trusted issuer for official ranks |
+| Build an interactive prop      | Add a footprint in floor.mjs and an action in main.mjs                                                               | Test adjacent reachability and keep a passage open                                                 |
+| Share the prop                 | Define a bounded schema and authorization in world.mjs, subscribe with watch and submit via write                    | Conflict, disconnect, restart, hostile payload and two-user checks                                 |
+| Change a festival              | Edit wardrobe.mjs packs and pass skin to the painter and sound engine                                                | Unchanged geometry, receipts and save compatibility                                                |
+| Store a large object           | Feed a byte stream to writeSegments and persist its trusted root after every block has a receipt                     | Range integrity, cancellation, quotas and orphan cleanup                                           |
 
 See [the acceptance ledger](../../../doc/super/README.md), [transport](tube.md), [room authority](sync.md), [storage and capacity](history.md), [floor](floor.md), [art](art.md), [atmosphere](atmosphere.md) and [shared games](backroom.md). Keep all first-party browser dependencies in build-starter.sh and sw.mjs. Test, benchmark and authority modules stay out of browser assets.
 
 ## Verification
 
-Use Fleet against a pushed revision. Start in pkgs/id-explorer on a Node 24 Linux runner with npm and unzip. Run `node --test super/*.test.mjs test/super.test.mjs`. The workerd integration uses `npm install` then `node super/websocket.mjs`. The browser probes require playwright-core and CHROME_BIN pointing to Chromium. Run `node super/smoke.mjs` and `node super/travel-smoke.mjs`. The latter stubs the network for predictable travel, and the separate Worker probe exercises two real sockets against isolated SQLite. No test needs production writes.
+Use Fleet against a pushed revision. Start in pkgs/id-explorer on a Node 24 Linux runner with npm and unzip. Run `node --test super/*.test.mjs test/super.test.mjs`. The workerd integration uses `npm install` then `node super/websocket.mjs`. The browser probes require playwright-core and CHROME_BIN pointing to Chromium. Run `node super/smoke.mjs` and `node super/travel-smoke.mjs`. The latter stubs the network for predictable travel, and the separate Worker probe exercises two real sockets against isolated SQLite. The [online test](online-smoke.mjs) connects two browsers to a local Worker. Run the [release check](release-smoke.mjs) against the public URL only after deployment. It creates ordinary temporary guest presence and no messages or game edits.
 
 ## Release and rollback
 

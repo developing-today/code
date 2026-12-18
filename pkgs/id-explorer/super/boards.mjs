@@ -59,7 +59,7 @@ export function record(api,game,transcript) {
       return {ok:false,reason:'A completed, replayable round is required'}
     const {head,frames}=transcript
     const last=frames.at(-1)
-    const mode=game.boardMode?.(last.settings) ?? last.settings.mode ?? 'standard'
+    const mode=(game.boardMode?.(last.settings) ?? last.settings.mode ?? 'standard')+(game.id==='lanterns' && last.state?.seed===1?' mirror':'')
     const hz=game.tickHz ?? (game.id==='rally'?60:last.settings.hz)
     const row=localRow({game:game.id,build:game.build,version:game.version,
       id:head.id,started:head.started,ticks:last.tick,hz,mode,score:result.score,

@@ -68,3 +68,24 @@ Delivered at ef09fd212c1c. [83 passing tests, Worker restart and native feed](ht
 | target after  |     100 | 0.7304 | 0.9832 | 1.6225 |
 
 The optional index improved actor and target intersection p95 by 2.43×. Measure the migration cost, hot keys and concurrent writes before enabling a new index in production.
+
+## Replays and rotation · #27705
+
+Merged at 83dcfd97e11e. [117 tests and Worker restart](https://github.com/developing-today-forks/fleet/actions/runs/50299594457) and [two-browser check](https://github.com/developing-today-forks/fleet/actions/runs/50299629566) at 1d1f24249113.
+
+- [x] #27682 · Empty-room compare-and-swap and bounded usage window, stable front bank, no duplicate selections, persisted lineup. Rotation runs during a permitted shutter closure. There is no unattended operating schedule.
+- [x] #27699 · Both trips included a receipt for the observer. Tests cover late arrivals, reduced motion, interrupted transit and validation in progress. The online browser received 114 peer poses, 117 acknowledgments and four trip packets.
+- [x] #27700 · A signed-in user can withdraw their own entry. The authority checks the full ID before broadcasting a trophy. No public prize or identity guarantee.
+- [x] #27664 · Solo trail lifecycle and privacy models. Timeline coverage is broader than full replay coverage. See [the host guide](../../pkgs/id-explorer/player/run-trail.md).
+
+## Room load · #27659 and #27667
+
+[Measurement run](https://github.com/developing-today-forks/fleet/actions/runs/50300421728) at aecb195ab8c4. [Raw timings](room-capacity.json) · [Reproduction](../../pkgs/id-explorer/super/room-capacity.md). The same run passed 125 tests including the authenticated graph filter, card consent, isolated inbox, 30-day expiration, game simulation and cache ownership. Disposable workerd, SQLite and Node clients on one Linux runner. An extra admission was refused at 96. The room rejected an impossible move without changing the stored anchor.
+
+| Guests | One mover ack p95 ms | All movers ack p95 ms | Peer delivery p95 ms | Entire burst p95 ms | Missed 150 ms intervals |
+| -----: | -------------------: | --------------------: | -------------------: | ------------------: | ----------------------: |
+|      8 |                2.638 |                 9.818 |                9.493 |              13.137 |                  0 / 16 |
+|     32 |                3.791 |                61.773 |               61.580 |              71.727 |                  0 / 16 |
+|     96 |                8.632 |               683.928 |              681.515 |             976.905 |                 16 / 16 |
+
+All ordered deliveries arrived, but the full-room test missed every timing target. This is a paced loopback test that waits for the slowest receipt before proceeding. It does not simulate an incoming queue growing without bound. The same UI can draw at 60 Hz locally while peers are almost a second behind. Verify client prediction and real network traffic separately.

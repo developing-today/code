@@ -297,10 +297,10 @@ function bells(api) {
   }
 }
 const melody=[392,440,523.25,587.33,659.25,783.99,659.25,587.33,523.25,440,392,329.63]
-export function lanterns(api) {
+export function lanterns(api,mirror=false) {
   const root=document.createElement('div')
   root.className='lantern-game'
-  api.panel('Lanterns').append(root)
+  api.panel(mirror?'Lanterns · Mirror':'Lanterns').append(root)
   root.innerHTML=`<style>
   .lantern-game{max-width:580px;margin:auto;text-align:center;color:#fff0c9;--jade:#63f5d3;--amber:#ffae5b}
   .lantern-game canvas{display:block;width:min(100%,60dvh);height:auto;aspect-ratio:1;margin:auto;border-radius:16px;touch-action:none;user-select:none;-webkit-touch-callout:none}
@@ -400,7 +400,7 @@ export function lanterns(api) {
   function start(mode,restart=false){
     audio.unlock()
     clear.textContent='Clear replay'
-    const seed=restart?state.seed:0
+    const seed=restart?state.seed:Number(mirror)
     if(restart&&held()&&run.frame.round<1)run.restart(seed)
     else{
       if(held())run.end()

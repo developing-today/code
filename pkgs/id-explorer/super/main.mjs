@@ -63,8 +63,8 @@ function express(value){
 function launch(game,watch=false){
   if(!game)return
   log('launch',{game:game.id,phase:watch?'watch':'play'})
-  if(game.id==='lanterns')return lanterns(api)
-  if(game.id==='rally'){rally(api,watch);return}
+  if(game.id==='lanterns')return lanterns(api,game.mirror)
+  if(game.id==='rally'){rally(api,watch,game.seed);return}
   const root=panel(game.title+(api.online()?'':' *'))
   if(!game.launch)return
   const url=new URL(game.launch,location.origin)
