@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -250,7 +251,23 @@ package [Consumer] {
         self.assertFalse(by_id["phpbb"]["run_replay_support"]["has_app_result"])
         self.assertIsNone(by_id["phpbb"]["run_replay_support"]["result_kind"])
 
-        # Oracle: missing receipts remain unverified rather than fabricated passes.
+        # Oracle: missing receipts remain unverified rather than fabricated passes,
+        # and native rows count only host:native receipts (never borrowed host:roc-world receipts).
+        receipts_data = tomllib.loads(
+            (ROOT / "book/reference/app-receipts.toml").read_text(encoding="utf-8")
+        )
+        native_receipt_counts = {}
+        world_receipt_counts = {}
+        for receipt in receipts_data.get("receipt", []):
+            app_id = receipt.get("app")
+            surface = receipt.get("surface")
+            if surface == "host:native":
+                native_receipt_counts[app_id] = native_receipt_counts.get(app_id, 0) + 1
+            elif surface == "host:roc-world":
+                world_receipt_counts[app_id] = world_receipt_counts.get(app_id, 0) + 1
+        self.assertTrue(world_receipt_counts, "expected checked-in host:roc-world receipts")
+
+        saw_world_receipt_app = False
         for app in matrix["apps"]:
             self.assertEqual(set(app["hosts"]), set(MATRIX_HOSTS))
             self.assertEqual(
@@ -258,10 +275,71 @@ package [Consumer] {
                 app["run_replay_support"]["result_kind"] is not None,
                 app["id"],
             )
+            if app["hosts"]["world"]["receipt_count"] > 0:
+                saw_world_receipt_app = True
             for host, entry in app["hosts"].items():
                 self.assertEqual(entry["evidence_basis"], "manifest-declaration")
-                if host in ("native", "android") and entry["receipt_count"] == 0:
+                if host == "native":
+                    expected_native = native_receipt_counts.get(app["id"], 0)
+                    self.assertEqual(entry["receipt_count"], expected_native, app["id"])
+                    self.assertEqual(
+                        entry["receipt_status"],
+                        "historical-receipt" if expected_native else "unverified",
+                        app["id"],
+                    )
+                elif host == "android" and entry["receipt_count"] == 0:
                     self.assertEqual(entry["receipt_status"], "unverified")
+        self.assertTrue(saw_world_receipt_app, "expected at least one app with host:roc-world receipts")
+
+    def test_native_host_does_not_borrow_roc_world_receipts(self):
+        # Oracle: host:native receipt counts include only surface="host:native" rows while
+        # preserving manifest-declared native host metadata derived from roc-world.
+        with TemporaryDirectory() as temp:
+            app_dir = Path(temp) / "demo-world"
+            app_dir.mkdir()
+            (app_dir / "app.toml").write_text(
+                '[app]\nid = "demo-world"\nname = "Demo World"\nversion = "0.1.0"\n'
+                '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                '[platforms]\nsupported = ["roc-world"]\n',
+                encoding="utf-8",
+            )
+            world_only_receipts = Path(temp) / "world-only-receipts.toml"
+            world_only_receipts.write_text(
+                '[[receipt]]\napp = "demo-world"\nsurface = "host:roc-world"\n',
+                encoding="utf-8",
+            )
+            matrix = host_compatibility_matrix(
+                ROOT, project=app_dir, receipts_path=world_only_receipts
+            )
+            self.assertEqual(matrix["errors"], [])
+            hosts = matrix["apps"][0]["hosts"]
+            self.assertEqual(hosts["world"]["receipt_count"], 1)
+            self.assertEqual(hosts["world"]["receipt_status"], "historical-receipt")
+            self.assertTrue(hosts["native"]["declared"])
+            self.assertEqual(hosts["native"]["status"], "supported")
+            self.assertEqual(
+                hosts["native"]["declaration_source"], "shell:id-native-shell(/id-world/1)"
+            )
+            self.assertEqual(hosts["native"]["transport"], "/id-world/1")
+            self.assertEqual(hosts["native"]["evidence_basis"], "manifest-declaration")
+            self.assertEqual(hosts["native"]["receipt_count"], 0)
+            self.assertEqual(hosts["native"]["receipt_status"], "unverified")
+
+            both_receipts = Path(temp) / "both-receipts.toml"
+            both_receipts.write_text(
+                '[[receipt]]\napp = "demo-world"\nsurface = "host:roc-world"\n'
+                '[[receipt]]\napp = "demo-world"\nsurface = "host:native"\n',
+                encoding="utf-8",
+            )
+            matrix_both = host_compatibility_matrix(
+                ROOT, project=app_dir, receipts_path=both_receipts
+            )
+            self.assertEqual(matrix_both["errors"], [])
+            hosts_both = matrix_both["apps"][0]["hosts"]
+            self.assertEqual(hosts_both["world"]["receipt_count"], 1)
+            self.assertEqual(hosts_both["world"]["receipt_status"], "historical-receipt")
+            self.assertEqual(hosts_both["native"]["receipt_count"], 1)
+            self.assertEqual(hosts_both["native"]["receipt_status"], "historical-receipt")
 
     def test_host_compatibility_matrix_excludes_only_exact_pool_ids(self):
         # Oracle: synthetic pool / super-backroom-pool manifests are excluded as pool_has_no_score,

@@ -524,7 +524,7 @@ def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
                 },
             }
         elif host == "native":
-            rc = receipts_for(("host:native", "host:roc-world"))
+            rc = receipts_for(("host:native",))
             status = "supported" if has_world else "unsupported"
             row = {
                 "host": "native",
