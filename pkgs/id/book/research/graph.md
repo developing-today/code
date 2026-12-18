@@ -96,6 +96,21 @@ documented conflict outcomes and a comparable event-log baseline. None of these
 fixtures establishes grants, revocation behavior, signed provenance, lossless
 codec migration, or suitability of a public graph deployment.
 
+### Shallow checkpoint acceptance
+
+The [current Loro fixture](#verified-crdt-fixtures) shows convergence with ordinary snapshot reopen. It does not show that a compacted replica can accept all offline edits. Loro's [export documentation](https://loro.dev/docs/tutorial/encoding) says a shallow snapshot cannot import updates concurrent with its starting version. Treat a shallow checkpoint as a separate proposal under [#22848](https://github.com/developing-today/code/issues/22848), not a change to the current merge policy or an adopted codec.
+
+For the initial experiment, bind the document ID, codec and version, retained start frontier, checkpoint frontier, and snapshot digest in the checkpoint descriptor. Verify the descriptor and payload before opening or replacing state. Treat the retained start as a causal boundary, not a timestamp. A snapshot for a new peer is not an acknowledgment that an existing peer's edits were accepted.
+
+| Input at reconnect | What the acceptance fixture must observe |
+| --- | --- |
+| New peer without a local draft | Matching current text and checkpoint frontier against a full-history replica. Earlier history is explicitly unavailable on the shallow copy. |
+| Update whose dependencies are present or covered by the retained start | A compatible update lands once, including after resend and restart. Compare the resulting text and causal frontier with the full-history control. |
+| Peer behind or concurrent with the retained start | Preserve its original update and draft before refusing automatic import. If authorized history is available, reconcile on an isolated full-history replica and verify the result before replacing the draft. Otherwise keep the draft as a separate copy and say why automatic merge is unavailable. |
+| Wrong document, unsupported codec, incorrect digest, or missing dependencies above the retained start | No replacement or acknowledgment. Distinguish invalid input from a compatible update waiting for dependencies. |
+
+Use one fixture with an insertion anchored to text deleted before the cut. Confirm that agreement on visible text at the cut does not make the old anchor dispensable. Keep anchor/tombstone data needed by the retained tail or a supported offline peer; do not prune merely because a deletion is old. Keep policy-required archives separate from a fast join snapshot and check restore before retiring an old checkpoint. Compare bytes read and replay work against the full-history control before proposing a default cut or cadence. This does not authorize garbage collection or establish a bounded offline window.
+
 ## Working order and proof
 
 1. For #7612, first check implementation timing, current code, related PRs and last claim. Run one fixture through CLI, script/API and agent surfaces. Compare semantic IDs, edge provenance, order, visible counts, cursor pages, bounded traversal of a cycle and configuration-appropriate withholding. For the internal primitive, reuse the existing independent typed matcher and reconstruction fixtures. [Navigation tracker](https://github.com/developing-today/code/issues/7612) · [Triple-query oracle](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-core/tests/graph_query_reference.rs) · [Index-rebuild oracle](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-store/tests/graph_index_rebuild.rs)
