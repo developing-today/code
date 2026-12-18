@@ -489,3 +489,46 @@ fn web_preference_kind_emits_a_labelled_native_control() {
     }
     assert!(!report.element_defaults.iter().any(|entry| entry.kind == "preference"));
 }
+
+#[test]
+fn web_embed_slot_preserves_inert_fallback_without_a_guest_source() {
+    use id_render::lower::{WebElement, WebNode};
+
+    fn only_child(parent: &WebElement) -> &WebElement {
+        parent.children.iter().find_map(|child| match child {
+            WebNode::Element(element) => Some(element),
+            _ => None,
+        }).unwrap()
+    }
+
+    for (markup, fallback) in [
+        (
+            r#"<embed-slot kind="wasm" app="chess" slot="main" src="https://example.invalid/chess.wasm" fallback="Chess preview"></embed-slot>"#,
+            "Chess preview",
+        ),
+        (
+            r#"<embed-slot app="chess" slot="main"></embed-slot>"#,
+            "Interactive content unavailable",
+        ),
+    ] {
+        let source = format!(r#"<document version="1"><page title="Example">{markup}</page></document>"#);
+        let doc = id_render::parse_and_validate(&source).unwrap();
+        let target = TargetSpec {
+            name: "web".to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: BTreeSet::new(),
+        };
+        let composed = compose_document(&doc, &target, &ComposeData::default()).unwrap();
+        let (web, report) = lower_web(&doc, &composed).unwrap();
+        let embed = only_child(only_child(&web.root));
+        assert_eq!(embed.kind, "embed-slot");
+        assert_eq!(embed.tag, "section");
+        assert_eq!(embed.role, "region with label");
+        assert_eq!(
+            embed.attributes,
+            [("aria-label".to_owned(), "chess".to_owned()), ("role".to_owned(), "region".to_owned())],
+        );
+        assert_eq!(embed.children, [WebNode::Text(fallback.to_owned())]);
+        assert!(!report.element_defaults.iter().any(|entry| entry.kind == "embed-slot"));
+    }
+}

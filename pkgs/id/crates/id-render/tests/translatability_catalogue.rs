@@ -87,18 +87,16 @@ fn three_way_39_element_vocabulary_bijection_and_table_coverage() {
     );
 
     for kind in &catalogue_set {
-        if kind != "embed-slot" {
-            let web_mapped = web_table::element_row(kind).is_some()
-                || web_table::variant_tag(kind, Some("1")).is_some()
-                || web_table::variant_tag(kind, Some("unordered")).is_some()
-                || web_table::variant_tag(kind, Some("text")).is_some()
-                || web_table::variant_tag(kind, Some("info")).is_some()
-                || web_table::variant_tag(kind, Some("data")).is_some();
-            assert!(
-                web_mapped,
-                "portable kind {kind:?} is unmapped in web_table"
-            );
-        }
+        let web_mapped = web_table::element_row(kind).is_some()
+            || web_table::variant_tag(kind, Some("1")).is_some()
+            || web_table::variant_tag(kind, Some("unordered")).is_some()
+            || web_table::variant_tag(kind, Some("text")).is_some()
+            || web_table::variant_tag(kind, Some("info")).is_some()
+            || web_table::variant_tag(kind, Some("data")).is_some();
+        assert!(
+            web_mapped,
+            "portable kind {kind:?} is unmapped in web_table"
+        );
 
         if kind != "embed-slot" {
             let native_mapped = native_table::control_row(kind).is_some()
