@@ -100,9 +100,10 @@ fn three_way_39_element_vocabulary_bijection_and_table_coverage() {
             );
         }
 
-        if !matches!(kind.as_str(), "preference" | "split" | "embed-slot") {
+        if !matches!(kind.as_str(), "preference" | "embed-slot") {
             let native_mapped = native_table::control_row(kind).is_some()
-                || native_table::variant_control(kind, Some("text"), "mac").is_some();
+                || native_table::variant_control(kind, Some("text"), "mac").is_some()
+                || native_table::variant_control(kind, None, "mac").is_some();
             assert!(
                 native_mapped,
                 "portable kind {kind:?} is unmapped in native_table"
