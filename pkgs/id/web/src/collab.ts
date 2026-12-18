@@ -44,6 +44,8 @@ import { type ContentMode, type EditorInstance, getSchema, getSendableSteps, ini
 import { closeImageBrowser } from "./image-browser";
 import { MAX_STEPS_MESSAGE_BYTES, MAX_STEPS_PER_MESSAGE, stepWireSize } from "./collab-step-budget";
 
+export { planStepBatch, type StepBatchPlan } from "./collab-step-budget";
+
 export { MAX_STEPS_MESSAGE_BYTES, MAX_STEPS_PER_MESSAGE, stepWireSize } from "./collab-step-budget";
 
 // Message type tags
