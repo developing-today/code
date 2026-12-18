@@ -27,10 +27,18 @@ Supply `api.skin` before construction. Optional `records` entries override slots
 
 ### Evidence and limits
 
-`atmosphere.test.mjs` includes eight named oracles. They compare calendar states, expiry, acoustic intersections, loft versus ground collisions, replay under changed geometry, directional drag, goals and misses, closure interlocks, and network writes. Fleet results and visual acceptance belong in the parent ledger. This module has no independent production measurements.
+`atmosphere.test.mjs` includes twelve named oracles. They compare calendar states, expiry, acoustic intersections, loft versus ground collisions, replay under changed geometry, directional drag, goals and misses, closure interlocks, and network writes. Fleet results and visual acceptance belong in the parent ledger. This module has no independent production measurements.
 
 Track unresolved play and environment checks in #27662 and reskin integration in #27668.
 
 - The current path limit is 720 substeps per ball and uses nearby solids within 1,050 units of the start. A gate changing after contact with the foot affects the next shot. Rebuilding the residual trajectory on timestamped fixture edits would support moving barriers. A sweep test with a spatial index can support higher speeds and denser furniture. A trajectory is client prediction. Validate possession, kick time, wall mask and the ball's previous position with a server replay before adding competitive scores.
 - Client clocks can disagree. Shared time offsets and drift correction need testing under latency and sleep. The Web Audio scheduler can skip notes under severe frame drops. Move to a lookahead queue and compare event timestamps to audio output under browser throttling. No browser or hardware latency was measured in this module. Measure the 95th and 99th percentiles of local cue scheduling, aiming for under 10 ms and then under 1 ms before hardware output. Check playback overlap, clipping, obstacle attenuation and storm comfort with listeners.
 - Weather is generated, not live. Solar position follows an approximate daily arc. The den changes by clock, and its shutter remains manually controlled and occupancy-checked. Seasonal illumination, dynamic partitions, richer stage arrangements, automatic event shutdown and sound occlusion around corners remain open for playtesting.
+
+### Room and accessibility pass
+
+The initial desktop and portrait captures showed a clear reception desk, a mostly empty teal path in the atrium, and uniform gray light around the pool table. The follow-up adds botanical medallions and drifting motes under the garden walkway, reflected cabinet light in the arcade and focused pools of warm light at the desk, billiard table and bar. Their visual balance still needs a new screenshot pass.
+
+A forecast now blends in over 45 seconds. Rain appears in individual windowpanes. Lightning stays near windows and skylights. Motion preferences are checked while drawing. The local still-lighting option freezes environmental movement, disables lightning, overhead flights, spinning balls and the drink vignette, and leaves gameplay and the changing hour intact. Avatar movement, the separately rendered floor lights and cabinet screens remain subject to their own settings.
+
+Music, ambience and action sounds have separate persisted levels. Open Sound & light at either music station or the bar. Stereo panning uses horizontal displacement on devices with a stereo panner. Distance fades to silence at 1,750 units, and each crossed solid wall multiplies gain by 0.34. Volume and speaker balance still require device tests. The composer has numbered steps, spoken selection status and an interruptible preview. Additional oracles cover weather continuity, acoustic falloff, preference normalization and canvas state. See #27662 for remaining playback, clock, device and multi-client checks.

@@ -231,7 +231,7 @@ The hosted Worker's `UserDO` (see [The hosted Worker API](hosted-worker.md)) use
 | Tables                                                                                                                                                 | Group                                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `meta`, `kv`, `blobs`                                                                                                                                  | Core object state: metadata, per-user KV, blob references.                                           |
-| `bridge_events`, `bridge_chains`, `bridge_forks`, `bridge_proof_ids`, `bridge_proof_headers`, `bridge_waiting`, `bridge_waiting_by_dep`, `bridge_meta` | The bridge store: the signed-object sync peer state, mirroring the native event store's table roles. |
+| `bridge_events`, `bridge_chains`, `bridge_forks`, `bridge_proof_ids`, `bridge_proof_headers`, `bridge_waiting`, `bridge_waiting_by_dep`, `bridge_meta`, `bridge_ws_sessions` | The bridge store: the signed-object sync peer state (mirroring the native event store's table roles) plus persisted bridge WebSocket session state. |
 
 Two related proof-of-concept schemas, neither a production format:
 
