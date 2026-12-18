@@ -86,7 +86,7 @@ android {
     sourceSets.getByName("main").assets.srcDir(seedCatalog)
 }
 
-tasks.named("preBuild").configure { dependsOn(seedCatalog) }
+tasks.named("preBuild").configure { dependsOn(seedCatalog, seedModules) }
 
 // A Fleet job may export unsigned inputs only. Ordinary assemble tasks
 // require the vault and stop on failure. No secret enters Gradle settings,
