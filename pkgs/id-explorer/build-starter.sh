@@ -30,6 +30,8 @@ node_modules/.bin/esbuild graph/app.mjs --bundle --format=esm --outfile="$dest/g
 mkdir -p "$dest/super/avatars"
 cp super/avatars/actions.mjs "$dest/super/avatars/"
 cp super/expressions.mjs "$dest/super/"
+cp super/contacts.mjs "$dest/super/"
+cp super/room-text.mjs "$dest/super/"
 node_modules/.bin/esbuild super/marks.mjs --bundle --minify --format=esm --outfile="$dest/super/marks.mjs"
 cp super/{index.html,hotel.css,sw.mjs,main.mjs,art.mjs,boards.mjs,wardrobe.mjs,atmosphere.mjs,backroom.mjs,curation.mjs,events.mjs,floor.mjs,history.mjs,labels.mjs,play.mjs,postcards.mjs,rally.mjs,lanterns.mjs,scores.mjs,sdk.mjs,segments.mjs,safety.mjs,sync.mjs,tube.mjs} "$dest/super/"
 mkdir -p "$dest/store"

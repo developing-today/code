@@ -1,6 +1,8 @@
 import {placeLabel,wrapBubble} from './labels.mjs'
 import {choices,duration,interrupt,speech,stickers} from './expressions.mjs'
+import {contacts,editContact,friends} from './contacts.mjs'
 import {postcards} from './postcards.mjs'
+import {openRoomText} from './room-text.mjs'
 import {roomSafety} from './safety.mjs'
 import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
@@ -19,7 +21,7 @@ import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
 
-const $=id=>document.getElementById(id), canvas=$('world'), ctx=canvas.getContext('2d',{alpha:false})
+const $=id=>document.getElementById(id), canvas=$('world'), ctx=canvas.getContext?.('2d',{alpha:false})
 const dialog=$('panel'), compose=$('compose'), field=compose.querySelector('input')
 const player={...spawn,face:1,emote:'',jump:0,game:'',view:''}
 const held=new Set(), joy={x:0,y:0}, bubbles=speech(), chat=[]
@@ -44,7 +46,7 @@ function link(root,label,url){const a=add(root,'a',label);a.href=url;return a}
 function message(p,text,seq,proof){
   if(!p||local('mute.'+p.id,false))return
   bubbles.push(p.id,text,performance.now())
-  $('spoken').textContent=p.name+' · '+text
+  $('spoken').textContent=api.contacts.label(p)+' · '+text
   chat.push({id:p.id,name:p.name,text,seq,proof});if(chat.length>40)chat.shift()
 }
 function clearSpeaker(id){
@@ -108,8 +110,11 @@ function launch(game,watch=false){
   link(root,'Open full page ↗',url.href)
   api.onClose(()=>{log('end',{game:game.id});player.game='';player.view='';api.pose()})
 }
+function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
 function menu(){
   const root=panel('Super · '+player.name)
+  api.contacts.protect()
+  button(root,'Read the room (R)',readRoom)
   for(const [id,label] of choices)button(root,label,()=>express(id))
   if(api.online()&&player.id.startsWith('u-')&&api.rallyScores?.().some(r=>r.tag===player.id.slice(-6)))
     button(root,'Show court trophy',()=>express('trophy'))
@@ -124,11 +129,13 @@ function menu(){
   })
   button(root,hide?'Show frozen players':'Hide frozen players',()=>{hide=!hide;save('hide',hide);menu()})
   button(root,'Personal records',()=>boards(api))
+  button(root,'My friends',()=>friends(api,menu)).disabled=!api.contacts.unlock()
   button(root,'Room safety',()=>roomSafety(api,menu))
   link(root,'Launchpad ↗','/try/store/')
   add(root,'h3','In the hotel · '+(api.people().length+1))
   for(const p of api.people()){
-    const line=add(root,'div',p.name+' · '+api.room(p.x,p.y)+' ');line.className='people'
+    const line=add(root,'div',api.contacts.label(p)+' · '+api.room(p.x,p.y)+' ');line.className='people'
+    button(line,'Private contact',()=>editContact(api,menu,p)).disabled=!api.contacts.unlock()
     if(p.game==='rally'&&p.view&&api.read('rally',{}).turn===p.id)button(line,'Watch Rally',()=>launch(api.catalog[0],true))
     if(p.game)button(line,'Open '+p.game,()=>launch(api.catalog.find(g=>g.id===p.game)))
     const k='mute.'+p.id
@@ -138,7 +145,7 @@ function menu(){
   add(root,'small','Names are self-chosen. The public room records activity, positions and chat. Device history can be managed in Route journal.')
   for(const s of chat.slice(-12)){
     if(api.safety.hidden(s.id)||local('mute.'+s.id,false))continue
-    const row=add(root,'p',s.name+' · '+s.text)
+    const row=add(root,'p',api.contacts.label(s)+' · '+s.text)
     if(s.id!==player.id&&s.proof)button(row,'Report',()=>roomSafety(api,menu,null,s))
   }
 }
@@ -218,6 +225,7 @@ function startInput(){
     if(!compose.hidden){if(e.key==='Escape')dismiss();return}
     if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return
     const k=key(e)
+    if(k==='r'){e.preventDefault();if(!e.repeat)readRoom();return}
     if(!['w','a','s','d','x',' ','shift','enter','escape'].includes(k))return
     if(e.target.tagName==='BUTTON'&&(k==='enter'||k===' '))return
     e.preventDefault()
@@ -336,7 +344,7 @@ function render(dt){
   for(const p of actors.reverse()){
     if((p===player&&tube.riding())||p.ride)continue
     if(Math.abs(p.x-x)>w/2+14)continue
-    tag(p,p.name,66,false)
+    tag(p,api.contacts.label(p,true),66,false)
     visibleActors.push(p)
   }
   // Give every visible speaker a turn before placing older bubbles.
@@ -372,6 +380,7 @@ function frame(t){
   }
   active=near(p,nearby)
   if(t-lastPose>=150){
+    api.contacts.poll()
     refreshArcade()
     api.pose();lastPose=t
     session.capture(t,p,api.people(),api.online())
@@ -385,7 +394,8 @@ function frame(t){
   }
   const hint=t<till?notice:tube.riding()?'':travel.seat()?'X · Stand':active?'X · '+active.label:''
   if(hint!==$('hint').textContent)$('hint').textContent=hint
-  render(dt);requestAnimationFrame(frame)
+  if(ctx)render(dt)
+  requestAnimationFrame(frame)
 }
 async function boot(){
   // Match the HTML preload's CORS and same-origin credentials defaults.
@@ -403,6 +413,10 @@ async function boot(){
   Object.assign(player,{id,name:local('name',store?.actor?.alias||defaultAlias(n)),color:local('color',colors[n%colors.length]),avatar:store?.actor?.avatar||encodePortrait(portraitFor(id)),hue:n%360})
   hide=local('hide',false)
   Object.assign(api,connect(api))
+  api.contacts=contacts(api,()=>{$('spoken').textContent=''})
+  addEventListener('storage',api.contacts.storage)
+  document.addEventListener('visibilitychange',api.contacts.poll)
+  addEventListener('pagehide',api.contacts.lock)
   session=journal(api)
   api.skin=skin(api);api.palette=api.skin.palette
   sprites=art(api);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
@@ -417,6 +431,7 @@ async function boot(){
   say('Public room · Chat and movement are recorded')
   requestAnimationFrame(t=>{
     frame(t)
+    if(!ctx){readRoom();return}
     performance.mark('super:first-frame')
     import('./marks.mjs').then(module=>{
       chrome=module.chrome(api.skin.id)

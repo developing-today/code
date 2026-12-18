@@ -6,6 +6,10 @@ Enter from the Super link on Launchpad or open `/try/super/`. The hotel uses the
 
 Walk with WASD, the arrow keys or the left thumb pad. Use X or tap a nearby object. Space jumps and Shift runs. Hold Run while moving and jump just before reaching a pitch rail. Walk north around the reception desk for the arcade. Check the desk for help, stop at the bar for a drink or visit the patch counter to make jackets using room stamps.
 
+Press **R** or choose **Read the room** from the hotel menu for a short list of nearby landmarks and directions. Close the panel to walk or use X. If the browser cannot draw the hotel, this [text view](room-text.md) opens automatically. Individual games may still need graphics.
+
+Choose **Private contact** beside a visitor in the hotel menu to add a private nickname or a star. Manage your local list in **My friends**. It does not create a mutual friendship or send anyone a notification. [Contact settings](contacts.md) and [future hotel roles](roles.md) describe the limits.
+
 Press Enter or Chat to send a public message. The hotel records messages and movement. The menu shows who is present, lets you mute someone and opens your route journal. Display names and jacket colors are chosen by visitors. Do not use them as proof of identity.
 
 At the reception desk, signed-in visitors can open Postcards. Pick a contact and allow mail. When both people have allowed each other, either can leave a postcard, including while the recipient is away. Open the desk to collect or delete mail. Mail expires after 30 days. A contact block applies to postcards. Mute room chat separately from the hotel menu.
