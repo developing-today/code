@@ -367,7 +367,7 @@ capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { new_game(m.seed) }
-    else if m.phase != "in_progress" { m }
+    else if m.phase != "in_progress" { if key == "r" { begin(m.seed, m.difficulty) } else { m } }
     else if key == "v" and m.path == "" { begin(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(steer(m, key)) }
     else if key == "x" { capped(swim(m)) }
@@ -419,7 +419,7 @@ board = |m| Str.join_with(List.map(indices(grid_rows), |row| Str.join_with(List.
 notice : Model -> Str
 notice = |m|
     if m.phase == "won" { "WIN! All four beds are fed." }
-    else if m.phase == "lost" { "Out of swims with ${m.fed.to_str()} of 4 beds fed. Reset to retry." }
+    else if m.phase == "lost" { "Out of swims with ${m.fed.to_str()} of 4 beds fed." }
     else if m.fed > 0 { "Bed ${m.fed.to_str()} fed. Lure the school to the next bed." }
     else { "Move the lure, then swim until half the school is in the bed (:)." }
 
@@ -427,7 +427,9 @@ view : Model -> Str
 view = |m| {
     count = if m.phase == "in_progress" { in_bed(m.sim, current_bed(m)) } else { 0 }
     status = "Swim ${m.moves.to_str()} of ${budget(m.difficulty).to_str()}  Beds fed ${m.fed.to_str()} of 4  In bed ${count.to_str()} of 48  Reef ${m.sim.reef.radius.to_str()}"
-    hint = if m.path == "" { "WASD lure  X swim  V level before play" } else { "WASD lure  X swim" }
+    hint = if m.phase != "in_progress" { "R retry same level" }
+    else if m.path == "" { "WASD lure  X swim  V level before play" }
+    else { "WASD lure  X swim" }
     "REEF RUSH  ${level_name(m)}  ${points(m).to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
 }
 
@@ -490,3 +492,22 @@ expect update(play(new_game(0), route_zero), 1, "reset") == new_game(0) and upda
 expect restore(snapshot(play(new_game(5), "vdx"))) == play(new_game(5), "vdx") and restore("${snapshot(play(new_game(0), "x"))}q") == new_game(0)
 expect restore("RR1104") == new_game(0) and restore("RR1002") == new_game(0) and restore("RR1") == new_game(0) and restore("bad") == new_game(0)
 expect Str.contains(records(play(new_game(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(view(new_game(0)), "Swim 0 of 56  Beds fed 0 of 4  In bed ")
+
+expect {
+    initial = begin(5, 3)
+    lost = List.fold(indices(44), initial, |m, _i| update(m, 1, "x"))
+    retry = update(lost, 1, "r")
+    lost.phase == "lost" and lost.moves == 44 and
+        Str.contains(view(lost), "R retry same level") and
+        retry == initial and
+        snapshot(retry) == "RR1153" and
+        restore(snapshot(retry)) == initial and
+        update(update(initial, 1, "x"), 1, "r") == update(initial, 1, "x") and
+        update(lost, 1, "reset") == new_game(5)
+}
+expect {
+    won = play(new_game(0), route_zero)
+    won.phase == "won" and
+        update(restore(snapshot(won)), 1, "r") == new_game(0) and
+        restore("RR1102r") == new_game(0)
+}

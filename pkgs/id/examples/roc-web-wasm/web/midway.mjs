@@ -54,7 +54,7 @@ export const midway = new Map([
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Open"],["f","Flag"]])],
   ["reef-rush", playhouse("puzzles","Reef Rush",
     "Steer a school of 48 fish with a lure around a shrinking reef into four kelp beds in turn. Each swim is ten ticks. Half the school must be in a bed to feed it.",
-    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Swim"]])],
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Swim"],["r","Retry"]])],
   ["cave-copter", playhouse("arcade","Cave Copter",
     "X starts the engine and X again cuts it. Climb while it runs, fall while it is off, and keep clear of the rock. The cave narrows every 50 columns. Fly 240 to win.",
     [["x","Engine"]], ["time.tick"])],
