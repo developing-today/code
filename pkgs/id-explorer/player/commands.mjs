@@ -184,6 +184,13 @@ export function gamepadTokens(pad, id) {
     const left = tokens.includes("arrowleft"), right = tokens.includes("arrowright");
     // Orbit consumes a direction plus fire as one scheduled turn. Sending the
     // two keyboard tokens separately would queue a move before the shot.
+    if (left && right) {
+      // Conflicting inputs cancel steering, including when one comes from
+      // the stick and the other from the D-pad.
+      const rest = tokens.filter(t => !["arrowleft","arrowright",...fireTokens].includes(t));
+      if (fire) rest.push("fire");
+      return [...new Set(rest)];
+    }
     if (fire && left !== right) {
       return [...new Set(tokens.filter(token =>
         ![...fireTokens,"arrowleft","arrowright"].includes(token))) ,
@@ -200,8 +207,8 @@ export function gamepadEdges(previous, pad, id) {
   let pressed = [...held].filter(token => !previous?.has(token));
   if (id === "orbit") {
     for (const [combo,parts] of [
-      ["left-fire",["arrowleft","enter"," ","w","arrowup"]],
-      ["right-fire",["arrowright","enter"," ","w","arrowup"]],
+      ["left-fire",["arrowleft","fire"]],
+      ["right-fire",["arrowright","fire"]],
     ]) {
       // Releasing one side of a chord must not turn the remaining held control
       // into a second orbit action.

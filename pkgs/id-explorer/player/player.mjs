@@ -374,17 +374,25 @@ function controls(kind) {
     });
     if (arcadeControls) cancelHold=arcadeControls.cancel;
   }
-  if (pad && !game) {
+  if (pad?.keys.length && !game && navigator.getGamepads) {
     // Gamepad parity (#26276): poll the first connected standard pad and
     // feed newly pressed tokens through input(), the keyboard's own path.
     // Embedded players may deny the gamepad permission; fail silent.
     let held;
     const timer = setInterval(() => {
       let padState;
-      try { padState = navigator.getGamepads?.()?.[0]; } catch { padState = null; }
-      if (!padState || padState.connected === false) { held = undefined; return; }
+      try {
+        padState = Array.from(navigator.getGamepads()).find(p => p?.connected && p.mapping === "standard");
+      } catch { padState = null; }
+      if (!padState) { held = undefined; return; }
       const edges = gamepadEdges(held, padState, id);
       held = edges.held;
+      // Remember held buttons while a dialog has focus so closing it cannot
+      // replay the action in the underlying game.
+      if (!edges.pressed.length || browsing || restoring || document.hidden ||
+          !document.hasFocus() || document.body.dataset.state !== "ready" ||
+          document.querySelector("dialog[open]") ||
+          document.activeElement?.closest("input,textarea,select,[contenteditable=true]")) return;
       for (const token of edges.pressed) input(token);
     }, 50);
     gamepadControls = { destroy() { clearInterval(timer); } };

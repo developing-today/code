@@ -122,8 +122,13 @@ test("oracle: gamepad face and shoulder buttons dispatch the same commands as th
   for (const [button, token] of [[0, "enter"], [2, " "], [3, "step"], [9, "reset"], [4, "undo"], [5, "next"]]) {
     assert.deepEqual(gamepadTokens(padWith([button])), [token]);
     for (const id of ["chip8", "cells", "cloud-cobbler", "burrow", "colony", "orbit"]) {
+      const mapped = {
+        chip8: {0:"1", 2:"3", 3:"c", 4:"step", 5:"frame"},
+        "cloud-cobbler": {3:"wait"},
+        orbit: {3:"wave"},
+      };
       assert.deepEqual(gamepadCommands(id, padWith([button]), { tick: 0 }),
-        commands(id, token, { tick: 0 }), id + " button " + button);
+        commands(id, mapped[id]?.[button] ?? token, { tick: 0 }), id + " button " + button);
     }
   }
   assert.deepEqual(gamepadCommands("cells", padWith([0])), ["step"]);
@@ -180,6 +185,13 @@ test("oracle: Orbit direction plus fire is one gamepad edge and releases do not 
   const first = gamepadEdges(undefined,padWith([0,14]),"orbit");
   assert.deepEqual(first.pressed,["left-fire"]);
   assert.deepEqual(gamepadCommands("orbit",padWith([0,14])),commands("orbit","left-fire"));
+  for (const fire of [0,2,12]) {
+    const releasedDirection = gamepadEdges(first.held,padWith([fire]),"orbit");
+    assert.deepEqual(releasedDirection.pressed,[], "releasing direction must not fire again");
+    assert.deepEqual(gamepadEdges(releasedDirection.held,padWith([fire]),"orbit").pressed,[]);
+  }
+  assert.deepEqual(gamepadCommands("orbit",padWith([14,15])),[]);
+  assert.deepEqual(gamepadCommands("orbit",padWith([14,15,0])),commands("orbit","fire"));
   const stillHeld = gamepadEdges(first.held,padWith([14]),"orbit");
   assert.deepEqual(stillHeld.pressed,[]);
   const right = gamepadEdges(stillHeld.held,padWith([2,15]),"orbit");
