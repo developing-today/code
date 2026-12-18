@@ -29,7 +29,7 @@ try{
     if(req.method()!=='GET'||url.origin!==origin)return route.abort()
     if(url.href===home)return route.fulfill({body:'<!doctype html><title>Frame test</title><body></body>',
       headers:{'content-type':'text/html','content-security-policy':policy}})
-    if(!/^\/try\/(?:player|community|reach|haven|live|graph|media|assets|shared)\//.test(url.pathname))return route.abort()
+    if(url.pathname!=='/try/garden/api'&&!/^\/try\/(?:player|community|reach|haven|live|graph|media|assets|shared)\//.test(url.pathname))return route.abort()
     return route.continue()
   })
   await context.routeWebSocket('**/*',socket=>socket.close())
@@ -61,6 +61,14 @@ try{
       phase='ready'
       if(player){
         await child.locator('body[data-state="ready"]').waitFor({state:'attached'})
+        if(game.id==='garden'){
+          // Bloom Commons replaces the standard player surface with its live plot.
+          await child.locator('main.bc #garden-board').waitFor({state:'visible'})
+          assert.equal(errors,0)
+          console.log('PASS frame garden shared board, read only')
+          passed++
+          continue
+        }
         const surface=child.locator('#surface')
         await surface.waitFor({state:'visible'})
         phase='render'
