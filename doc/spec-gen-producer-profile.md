@@ -1,7 +1,7 @@
 ---
 created: 2026-12-08
-last-modified: 2026-12-08
-revision: 1
+last-modified: 2026-12-18
+revision: 2
 ---
 
 # Spec-gen producer profile
@@ -141,6 +141,56 @@ the landing side verified mechanically on the exact head before merge.
    `LANDING.md` — including every expectation correction and its
    reason, which is how the oracle-correction rate stays measured.
 
+## Empirical Evidence Update (2026-12-08–18, 228-series landing wave)
+
+A second large landing wave (PRs `#27608`, `#27610`–`#27618`, `228` Drive
+series landed on `main`) measured producer reliability across multiple
+work shapes compared against the `#10192` baseline (`61%` verbatim, `21%`
+compile fixes, `17%` expectation fixes):
+
+| Workstream / cohort | Outcome | Verbatim pass | Fixes / attrition | Landing evidence |
+| --- | --- | --- | --- | --- |
+| `#20793` Spec-derived test tables (`b1–b2`) | **10/10** landed (`29/29` tests pass) | **60%** (`6/10`) | `30%` trivial 1-line `HashProfile` arg; **10%** oracle refinement | PR `#27614` (beating `17%` oracle baseline) |
+| `#20789` Malformed-input codec corpora | **6/6** remaining landed (`16/16` pass) | **67%** (`4/6`) | `33%` single root cause (`Unsupported` vs `Malformed`) | PR `#27616` |
+| `#20792` ID docs-vs-code drift audits | **30/32** unmerged landed (`14` prior on `main`) | **94%** (`30/32`) | `2` `b7` folders blocked by Google Docs MIME corruption | PR `#27613`, `#27639`, `#27640` |
+| `#20788` & `#20791` Triage / Ingress census | **100%** consolidated on `main` | — | Resolved via `#21877` (`50/50`) and `#22443` | Closed / consolidated |
+| `b93`/`b94` Dec 9 Rust contract test suites | **37/58** unmerged landed (`10` prior on `main`) | — | `21` deferred after ~9 days of API drift (`4` hit Rust 2024 `gen` keyword) | PRs `#27617`, `#27618`, `#27640` |
+| `#21513` Open-ended research supplements | `144` (`b306–b341` + `b174-v2`) landed across 3 PRs | — | Exhausted ID Phase 1 scope around ~b300; drifted into CLI manpages & duplicated `b74` in `b324` (`1,110` `b1–b305` left to curate) | PRs `#27610`–`#27612`, `#27642` |
+| `id-18437-pass4-leases-lifecycle-wiring-v1` | **1/1** landed (`92` files, `5` commits) | — | Producer compiled & verified (`compiled_by_producer: true`); required 14-conflict merge-up + BLAKE3 fixture regen (`shell-contract` rev 29) | PR `#27608`, `#27651` |
+
+## Best-Fit Work Ranking (Evidence-Backed)
+
+Route new `spec-gen-producer` work according to empirical signal-to-fix ratio:
+
+- **Tier 1 — Highest Fit (Default Producer Queue)**:
+  - **Bounded deterministic spec-derived test tables (`#20793`, `#27622`)**: pure codecs, canonical serialization, state-machine transition tables, capability truth tables, and schema boundary cases derived from explicit in-repo contracts.
+  - **Bounded malformed-input corpora (`#20789`)**: parser/decoder rejection vectors mapped explicitly to shipped error enums.
+  - **Bounded doc-vs-code drift audits (`#20792`, `#27623`)**: additive markdown reports generated against a **finite enumerated checklist** of chapters, CLI surfaces, or crates.
+- **Tier 2 — Conditional Fit (Requires Strict Scope Caps)**:
+  - **Bounded research supplements & packet triage (`#20788`)**: high throughput only when bounded to a fixed topic list (e.g., 10–30 papers/RFCs) with pre-publish URL/slug deduplication.
+  - **Self-contained unit test suites (`b93/b94` style)**: fit only when landed within **48–72 hours** of generation; multi-crate suites left on Drive for >7 days suffer ~36% compile/API drift (`21/58` deferred).
+- **Anti-Patterns (Explicitly Excluded)**:
+  - **Unbounded open-ended research loops** without an enumerated checklist or termination rule (`#21513` ran 342 batches / 1,380 folders, drifting out of domain and duplicating landed work).
+  - **Multi-crate architecture/feature series from stale bases** without a compile-capable daily rebase lane (`id-18437-pass4` succeeded only because it was compiled by the producer and manually reconciled across 14 conflicts; `id-issues-r12` overlaps later closed `#20627`/`#20628`, `#27641`).
+  - **Multi-week unlanded test piles**: landing latency above ~72h turns cheap generated tests into expensive manual reconciliation work.
+
+## Observed Failure Modes & Mandatory Guardrails
+
+Tracked under Programme Hardening Epic `#27621` (linked from hub `#20785`):
+
+1. **Mandatory finite scope & `FOCUS-EXHAUSTED` stop condition (`#27624`)**: Every focus issue and `claims/` note must enumerate its exact target checklist/cell budget up front and publish `FOCUS-EXHAUSTED.md` as soon as covered — never loop indefinitely.
+2. **Pre-publish deduplication against `main` + `published/` (`#27625`)**: Normalize slugs and check primary source URLs against `doc/`, `doc/living/id-docs-drift-audit/`, `pkgs/id/tests/`, and Drive `published/` before claiming (preventing duplicates like `b324` vs `b74`).
+3. **Binary MIME fidelity & atomic `MANIFEST.json` barrier (`#27626`)**: Upload `.patch` and `SHA256SUMS` strictly as `application/octet-stream` (never allow Google Docs conversion, which corrupted 2 `#20792 b7` series) and upload `MANIFEST.json` strictly last.
+4. **Rust Edition 2024 static checks & shared error taxonomy (`#27626`)**: Reject reserved Edition 2024 keywords (`gen`, `try`) used as identifiers (`4/58` `b93/b94` failures) and document codebase-wide distinctions such as `Unsupported*` vs `Malformed*` (`admission_gate.rs`, `id_shape.rs`, repeated across `#20789` and `#20793`).
+5. **Non-zero test execution guard in batched landing (`#27628`)**: Landing harnesses must assert `running N tests` with `N > 0` for every added test file before merge (catches accidental empty/truncated test targets immediately; see PRs `#27617`/`#27618`).
+6. **Post-merge Drive archival & fast landing cadence (`#27627`)**: Move landed folders promptly to `published/landed/` (and superseded duplicates to `published/superseded/`), keeping the active `published/` backlog small.
+
+Related programme epics:
+- `#20785` — Core tracking hub (*epic of epics*)
+- `#27621` — Programme hardening (shortcomings & guardrails)
+- `#27622` — Bounded deterministic conformance test vectors (`id-caps`, Pass 4 wire codecs, `mcpx`, `fleet`)
+- `#27623` — Bounded cross-repo contract, schema, and CLI drift audits
+
 ## Change log
 
 - r1 (2026-12-08): Profile created from the #10192 admission-programme
@@ -148,3 +198,7 @@ the landing side verified mechanically on the exact head before merge.
   rule, good/poor fit classes, measured landing fix-up rates, and the
   hand-off procedure via the `spec-gen-producer` label and programme
   epic.
+- r2 (2026-12-18): Added 2026-12-08–18 228-series landing-wave evidence
+  (`#20789`, `#20792`, `#20793`, `#21513`, `b93/b94`, Pass 4), Tier-1/Tier-2
+  vs anti-pattern rankings, observed failure modes & mandatory guardrails
+  (`#27621`), and bounded expansion epics (`#27622`, `#27623`).
