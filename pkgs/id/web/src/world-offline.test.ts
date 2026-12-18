@@ -396,6 +396,12 @@ describe("world page offline read model (#10927)", () => {
     expect(FakeSocket.all).toHaveLength(0);
     expect(status()).toContain("Offline");
     expect(q("[data-world-participants]").textContent).toContain("ada");
+    // Oracle: cached presence is stale until a fresh host snapshot; it is
+    // visibly muted and explicitly labeled offline, then the live snapshot
+    // restores the ordinary online presentation below.
+    const offlineAda = q<HTMLElement>('[data-world-participants] [data-participant="1"]');
+    expect(offlineAda.textContent).toContain("offline");
+    expect(offlineAda.classList).toContain("opacity-60");
     expect(q("[data-world-view]").textContent).toContain("arena view");
     expect(q("[data-world-records]").textContent).toContain("hello");
 
@@ -434,6 +440,9 @@ describe("world page offline read model (#10927)", () => {
 
     expect(q("[data-world-participants]").textContent).toContain("grace");
     expect(q("[data-world-participants]").textContent).not.toContain("ada");
+    const onlineGrace = q<HTMLElement>('[data-world-participants] [data-participant="2"]');
+    expect(onlineGrace.textContent).toBe("grace");
+    expect(onlineGrace.classList).not.toContain("opacity-60");
     expect(q("[data-world-view]").textContent).toContain("rebuilt history view");
     expect(q("[data-world-records]").textContent).toContain("rebuilt projection");
     expect(q("[data-world-records]").textContent).not.toContain("hello");
