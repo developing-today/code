@@ -182,6 +182,48 @@ echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
 roc test apps/cube-drills/game/main.roc
+echo "=== Cryptogram deals, derangement key, hints and snapshots (#26199) ==="
+roc test apps/cryptogram/game/main.roc
+echo "=== Anagram Arena racks, word list, scoring and snapshots (#26187) ==="
+roc test apps/anagram-arena/game/main.roc
+echo "=== Wireworld Lab rules, presets, replay and snapshots (#26019) ==="
+roc test apps/wireworld-lab/game/main.roc
+echo "=== Boids Flock steering, predator, replay and snapshots (#26031) ==="
+roc test apps/boids-flock/game/main.roc
+echo "=== JSON, KDL & TOML formatter parsing, conversion and snapshots (#26043) ==="
+roc test apps/data-schema-format/core/main.roc
+echo "=== Stunt Bike Trials physics, runs, ghost and snapshots (#26115) ==="
+roc test apps/stunt-bike-trials/game/main.roc
+echo "=== KenKen generation, cages, moves and snapshots (#26184) ==="
+roc test apps/kenken/game/main.roc
+echo "=== Nurikabe generation, marks, win check and snapshots (#26168) ==="
+roc test apps/nurikabe/game/main.roc
+echo "=== Akari Light Up generation, unique answers, lighting and snapshots (#26224) ==="
+roc test apps/akari-lightup/game/main.roc
+echo "=== Killer Sudoku generation, unique answers, cages and snapshots (#26165) ==="
+roc test apps/killer-sudoku/game/main.roc
+echo "=== Letter Lattice dice, word search, scoring, clock and snapshots (#26193) ==="
+roc test apps/letter-lattice/game/main.roc
+echo "=== Canasta deal, pile, melds, going out, scoring and snapshots (#26253) ==="
+roc test apps/canasta/game/main.roc
+echo "=== Tangram exact geometry, silhouettes, moves, hints and snapshots (#26209) ==="
+roc test apps/tangram/game/main.roc
+echo "=== Guitar Chord & Scale Finder: chord and scale spelling with fingerings (#26177) ==="
+roc test apps/chord-scale-finder/core/main.roc
+echo "=== Pastebin & Snippet Share: SHA-256 content addresses, leases and diffs (#26200) ==="
+roc test apps/pastebin-snippet/core/main.roc
+echo "=== Paycheck & Withholding Estimator (#26104) ==="
+roc test apps/paycheck-estimator/core/main.roc
+echo "=== Hitori (#26231) ==="
+roc test apps/hitori/game/main.roc
+echo "=== Password Entropy & Passphrase Estimator (#26183) ==="
+roc test apps/password-entropy/core/main.roc
+echo "=== Skyscrapers (#26221) ==="
+roc test apps/skyscrapers-puzzle/game/main.roc
+echo "=== Kuromasu (#26173) ==="
+roc test apps/kuromasu/game/main.roc
+echo "=== Hashi Bridges (#26149) ==="
+roc test apps/hashi-bridges/game/main.roc
 echo "=== shogi rules, drops and checkmate (#26282) ==="
 roc test apps/shogi/game/main.roc
 echo "=== falling sand elements, burning and replay (#26090) ==="
