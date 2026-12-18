@@ -162,3 +162,38 @@ proptest::proptest! {
         }
     }
 }
+
+#[test]
+fn folded_candidates_are_ordered_by_digest_across_ingest_orders() {
+    let signer = key(5);
+    let profile = ComparisonProfile::NfkcCaseFold;
+    let allowed = BTreeSet::from([signer.verifying_key().to_bytes()]);
+    let names = [("Docs", 1_u8), ("DOCS", 2), ("Ｄｏｃｓ", 3)];
+    let candidates = names.map(|(name, target)| {
+        NameCandidate::sign(
+            NamePath::new([name], profile).unwrap(),
+            vec![target],
+            "ordering-fixture",
+            "test-scope",
+            u64::from(target),
+            &signer,
+        )
+        .unwrap()
+    });
+    let mut forward = NameCandidateStore::default();
+    let mut reverse = NameCandidateStore::default();
+    for i in 0..candidates.len() {
+        forward.insert(candidates[i].clone()).unwrap();
+        reverse.insert(candidates[candidates.len() - 1 - i].clone()).unwrap();
+    }
+
+    let name = NamePath::new(["docs"], profile).unwrap();
+    let got = forward.query(&name, &allowed).unwrap();
+    assert_eq!(got.len(), names.len());
+    assert_eq!(got, reverse.query(&name, &allowed).unwrap());
+    let digests: Vec<_> = got
+        .iter()
+        .map(|candidate| candidate.candidate_id().unwrap().digest().to_vec())
+        .collect();
+    assert!(digests.windows(2).all(|pair| pair[0] < pair[1]));
+}
