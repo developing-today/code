@@ -1,3 +1,4 @@
+import {openPostcards} from './postcards.mjs'
 import {lineupKey,rotateArcade} from './curation.mjs'
 import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './scores.mjs'
 import {floor,pitches,spawn as home} from "./floor.mjs"
@@ -229,6 +230,7 @@ export class SuperWorld {
     this.sql.exec('CREATE INDEX IF NOT EXISTS expiry ON anchors(updated)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
     this.state=Object.fromEntries([...this.sql.exec('SELECT * FROM fixtures')].map(row=>[row.key,{rev:row.rev,value:JSON.parse(row.value)}]))
+    this.postcards=openPostcards(ctx)
     this.scores=openScores(this.sql)
     this.state.rallyScores={rev:0,value:this.scores.read()}
     this.controls=controls((k,f)=>this.state[k]?.value??f)
@@ -239,7 +241,8 @@ export class SuperWorld {
     const [client,ws]=Object.values(new WebSocketPair())
     this.ctx.acceptWebSocket(ws)
     ws.serializeAttachment({user:request.headers.get('X-Super-Actor'),tokens:35,at:Date.now()})
-    if(await this.ctx.storage.getAlarm()===null) await this.ctx.storage.setAlarm(Date.now()+30000)
+    const alarm=await this.ctx.storage.getAlarm(),idleAt=Date.now()+30000
+    if(alarm===null||alarm>idleAt)await this.ctx.storage.setAlarm(idleAt)
     return new Response(null,{status:101,webSocket:client})
   }
   async alarm() {
@@ -248,7 +251,9 @@ export class SuperWorld {
       const a=ws.deserializeAttachment()
       if(now-a.at>(a.player?90000:15000)) ws.close(1001,'idle')
     }
-    if(this.ctx.getWebSockets().length) await this.ctx.storage.setAlarm(now+30000)
+    const due=this.postcards.expire(now)
+    const next=Math.min(due??Infinity,this.ctx.getWebSockets().length?now+30000:Infinity)
+    if(Number.isFinite(next))await this.ctx.storage.setAlarm(next)
   }
   others(ws) {
     return this.ctx.getWebSockets().filter(s=>s!==ws&&s.readyState===1)
@@ -286,7 +291,7 @@ export class SuperWorld {
     let m
     try { m=JSON.parse(raw) } catch { return ws.close(1007,'json') }
     const a=ws.deserializeAttachment(),now=Date.now()
-    if(!m||!charge(a,now,m.type==='chat'?10:m.type==='edit'?4:1)) return ws.close(1008,'rate')
+    if(!m||!charge(a,now,m.type==='chat'?10:m.type==='postcard'?5:m.type==='edit'?4:1)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
     if(m.type==='hi'&&!a.player&&typeof m.key==='string'&&/^[a-f0-9-]{36}$/.test(m.key)) {
       const id=a.user||'g-'+await digest('guest:'+m.key)
@@ -308,6 +313,7 @@ export class SuperWorld {
     }
     const p=a.player
     if(!p||ws.readyState!==1) return ws.close(1008,'join')
+    if(m.type==='postcard')return this.postcards.dispatch(ws,m,now)
     if(m.type==='ping') return send(ws,{type:'pong'})
     if(m.type==='withdraw-score') {
       if(!a.user||a.user!==p.id||!this.scores.has(a.user)) return send(ws,{type:'score-removed'})

@@ -143,8 +143,8 @@ export function boards(api,game,transcript) {
   controls.className='br-records'
   const info=add(panel,'p','Only completed rounds count. Times use the game clock.')
   info.setAttribute('role','status')
-  if (game?.id==='rally' && api.launch) {
-    const back=add(controls,'button','← Rally')
+  if (['rally','lanterns'].includes(game?.id) && api.launch) {
+    const back=add(controls,'button',game.id==='rally'?'← Rally':'← Lanterns')
     back.className='br-back'
     back.onclick=()=>api.launch(game)
   }

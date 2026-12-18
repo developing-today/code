@@ -67,7 +67,21 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => !keep.has(key)).map((key) => caches.delete(key))))
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => {
+              // CacheStorage spans all scopes, including Super and other applications.
+              const owned = /^id-launchpad-(shell|assets)-v([0-9]+)$/.exec(key);
+              return (
+                owned &&
+                !keep.has(key) &&
+                Number(owned[2]) < Number((owned[1] === "shell" ? SHELL_CACHE : ASSET_CACHE).split("-v").at(-1))
+              );
+            })
+            .map((key) => caches.delete(key)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });

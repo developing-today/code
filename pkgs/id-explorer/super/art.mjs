@@ -1,3 +1,4 @@
+import {lanternScreen} from './lanterns.mjs'
 import {stitch} from './wardrobe.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
@@ -223,7 +224,8 @@ export function art(api) {
     c.clip()
     for(let j=0;j<12;j++) r((j*13+n)%40,(j*19+Math.floor(t/2))%29,1,1,'#efe3ff98')
     // Attract screens are original geometric miniatures, independent of the launched game.
-    switch(n%5) {
+    if(id==='lanterns')lanternScreen(c,t)
+    else switch(n%5) {
       case 0:
         for(let j=0;j<15;j++) {
           const x=2+(j%5)*8,y=Math.floor(j/5)*5+2
