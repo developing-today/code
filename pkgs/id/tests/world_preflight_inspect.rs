@@ -3,10 +3,14 @@
 use std::fs;
 use std::process::Command;
 
+#[cfg(feature = "world-state")]
 use id_caps::cap_expr::{CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc};
+#[cfg(feature = "world-state")]
 use id_caps::session_synth::{MAX_PREFLIGHT_MANIFEST_BYTES, WorldPreflightManifest};
+#[cfg(feature = "world-state")]
 use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
 
+#[cfg(feature = "world-state")]
 #[test]
 fn world_preflight_reads_a_manifest_without_joining_or_writing() {
     let dir = tempfile::tempdir().unwrap();
@@ -76,6 +80,7 @@ fn world_preflight_reads_a_manifest_without_joining_or_writing() {
     assert!(oversized.stdout.is_empty());
 }
 
+#[cfg(feature = "world-state")]
 #[test]
 fn world_preflight_rejects_oversize_before_utf8_validation() {
     let dir = tempfile::tempdir().unwrap();
@@ -112,6 +117,7 @@ fn world_preflight_rejects_oversize_before_utf8_validation() {
     assert!(!stderr.contains("exceeds"));
 }
 
+#[cfg(feature = "world-state")]
 #[test]
 fn world_preflight_expected_digest_refuses_other_valid_manifests() {
     let dir = tempfile::tempdir().unwrap();
@@ -183,4 +189,26 @@ fn world_preflight_expected_digest_refuses_other_valid_manifests() {
     let malformed = invoke(true, "not-a-digest");
     assert!(!malformed.status.success() && malformed.stdout.is_empty());
     assert!(String::from_utf8_lossy(&malformed.stderr).contains("64 lowercase hexadecimal"));
+}
+
+#[cfg(not(feature = "world-state"))]
+#[test]
+fn world_preflight_minimal_build_refuses_without_a_report_or_file_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("manifest.json");
+    let original = b"untouched fixture";
+    fs::write(&path, original).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_id"))
+        .args(["world", "preflight", "--manifest"])
+        .arg(&path)
+        .arg("--json")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("this build has no world-state support"));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
