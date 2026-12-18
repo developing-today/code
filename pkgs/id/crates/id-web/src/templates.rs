@@ -2143,15 +2143,22 @@ mod tests {
             sort: None,
             origin_filter: None,
         };
-        let html = render_file_list_content(&page);
-        assert!(
-            html.contains("aria-label=\"Add bulk tag\""),
-            "bulk tag button should have aria-label"
-        );
-        assert!(
-            html.contains("aria-label=\"Clear file selection\""),
-            "clear selection button should have aria-label"
-        );
+        // The bulk toolbar is part of the stable page wrapper, not the
+        // replaceable rows returned by /api/files for search/pagination.
+        let html = render_file_list(&page);
+        assert_eq!(html.matches("id=\"bulk-action-bar\"").count(), 1);
+        for label in [
+            "Add bulk tag",
+            "Clear file selection",
+            "Send selected files to server",
+        ] {
+            assert!(
+                html.contains(&format!("aria-label=\"{label}\"")),
+                "bulk action should have the accessible label {label:?}"
+            );
+        }
+        let partial = render_file_list_content(&page);
+        assert!(!partial.contains("id=\"bulk-action-bar\""));
     }
 
     #[test]
