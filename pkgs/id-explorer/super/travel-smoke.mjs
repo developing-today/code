@@ -47,7 +47,7 @@ try{
     const send=packet=>socket.send(JSON.stringify(packet))
     socket.onMessage(raw=>{
       const packet=JSON.parse(raw)
-      if(packet.type==='hi')send({type:'welcome',player:{id:'guest-smoke',x:-550,y:2950},people:[],n:0,state:{}})
+      if(packet.type==='hi')send({type:'welcome',player:{id:packet.expected,x:-550,y:2950},people:[],n:0,state:{}})
       if(packet.type==='ping')send({type:'pong'})
       if(packet.type==='pose'&&packet.points.length){
         const {x,y,n}=packet.points.at(-1)
