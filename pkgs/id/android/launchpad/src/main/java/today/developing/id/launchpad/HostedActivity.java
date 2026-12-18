@@ -186,7 +186,7 @@ public final class HostedActivity extends Activity {
     }
 
     private void more() {
-        new AlertDialog.Builder(this).setTitle(badge.description())
+        AlertDialog menu = new AlertDialog.Builder(this).setTitle(badge.description())
                 .setItems(new String[]{"Share a public link", "My profile", "Pages", "Appearance",
                         "View settings", "Sign-in help", "Close page"}, (dialog, which) -> {
                     switch (which) {
@@ -198,7 +198,10 @@ public final class HostedActivity extends Activity {
                         case 5: signInHelp(); break;
                         case 6: leavePage(this::finish); break;
                     }
-                }).setNegativeButton("Cancel", null).show();
+                }).setNegativeButton("Cancel", null).create();
+        menu.setOnDismissListener(dialog -> viewer.menuClosed());
+        viewer.menuOpened();
+        menu.show();
     }
 
     private void signInHelp() {
