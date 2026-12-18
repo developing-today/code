@@ -156,6 +156,30 @@ fn world_preflight_expected_digest_refuses_other_valid_manifests() {
         assert!(mismatched.stdout.is_empty());
         assert!(String::from_utf8_lossy(&mismatched.stderr).contains("does not match"));
     }
+    // The pin identifies the validated manifest, not its textual whitespace.
+    let original = invoke(true, &second.manifest_digest);
+    assert!(original.status.success(), "{original:?}");
+    let mut bounded = second.to_canonical_json().unwrap().into_bytes();
+    assert!(bounded.len() < MAX_PREFLIGHT_MANIFEST_BYTES);
+    bounded.resize(MAX_PREFLIGHT_MANIFEST_BYTES, b' ');
+    fs::write(&path, &bounded).unwrap();
+    let exactly_max = invoke(true, &second.manifest_digest);
+    assert!(exactly_max.status.success(), "{exactly_max:?}");
+    assert_eq!(exactly_max.stdout, original.stdout);
+    assert!(exactly_max.stderr.is_empty());
+    assert_eq!(fs::read(&path).unwrap(), bounded);
+
+    bounded.push(b' ');
+    fs::write(&path, &bounded).unwrap();
+    let over = invoke(true, &second.manifest_digest);
+    assert!(!over.status.success());
+    assert!(over.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&over.stderr)
+            .contains(&format!("exceeds {MAX_PREFLIGHT_MANIFEST_BYTES} bytes"))
+    );
+    assert_eq!(fs::read(&path).unwrap(), bounded);
+
     let malformed = invoke(true, "not-a-digest");
     assert!(!malformed.status.success() && malformed.stdout.is_empty());
     assert!(String::from_utf8_lossy(&malformed.stderr).contains("64 lowercase hexadecimal"));
