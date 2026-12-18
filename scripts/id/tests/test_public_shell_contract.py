@@ -95,6 +95,15 @@ class ContractMetadataTest(unittest.TestCase):
                     fixture.decode('{"value":' + token + '}')
         self.assertEqual(fixture.decode('{"value":1.25}'), {"value": 1.25})
 
+    def test_decoder_refuses_float_overflow_and_preserves_supported_numbers(self):
+        for token in ("1e999", "-1e999"):
+            with self.subTest(token=token):
+                with self.assertRaisesRegex(ValueError, "exceeds the finite float range"):
+                    fixture.decode('{"value":' + token + '}')
+        self.assertEqual(fixture.decode('{"value":1.25e2}'), {"value": 125.0})
+        self.assertEqual(fixture.decode('{"value":18446744073709551615}'),
+                         {"value": 18446744073709551615})
+
     def test_encoder_refuses_nonfinite_values(self):
         for value in (float("nan"), float("inf"), float("-inf")):
             with self.subTest(value=value), self.assertRaises(ValueError):

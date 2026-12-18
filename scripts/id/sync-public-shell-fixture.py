@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -28,8 +29,20 @@ def reject_nonfinite(token):
     raise ValueError(f"invalid JSON numeric token: {token}")
 
 
+def finite_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("JSON number exceeds the finite float range")
+    return value
+
+
 def decode(data):
-    return json.loads(data, object_pairs_hook=unique_object, parse_constant=reject_nonfinite)
+    return json.loads(
+        data,
+        object_pairs_hook=unique_object,
+        parse_constant=reject_nonfinite,
+        parse_float=finite_float,
+    )
 
 
 def validate_contract(contract):
