@@ -193,3 +193,39 @@ fn authored_note_keeps_its_non_alert_role_in_the_web_artifact() {
     );
     assert!(!report.element_defaults.iter().any(|entry| entry.kind == "note"));
 }
+
+// Source-to-artefact coverage; this does not exercise a physical OS adapter.
+#[test]
+fn native_note_uses_a_standard_text_control_and_retains_its_name() {
+    let document = id_render::parse_and_validate(
+        r#"<document version="1"><page title="Settings"><note>Local settings only.</note></page></document>"#,
+    )
+    .expect("note document validates");
+    for (platform, expected) in [
+        ("mac", "label (Dynamic Type text style)"),
+        ("windows", "TextBlock"),
+        ("gnome", "label (libadwaita typography style class)"),
+    ] {
+        let target = TargetSpec {
+            name: platform.to_string(),
+            form_factor: "desktop".to_string(),
+            capabilities: BTreeSet::new(),
+        };
+        let composed = compose_document(&document, &target, &ComposeData::default()).unwrap();
+        let (native, report) = lower_native(&document, &composed).unwrap();
+        let control = native
+            .control_sequence
+            .iter()
+            .find(|entry| entry.kind == "note")
+            .expect("note control");
+        assert_eq!(control.control, expected, "{platform}");
+        let note = &native.a11y.children[0].children[0];
+        assert_eq!(note.kind, "note", "{platform}");
+        assert_eq!(note.role, "note", "{platform}");
+        assert_eq!(note.name, "Local settings only.", "{platform}");
+        assert!(
+            !report.element_defaults.iter().any(|entry| entry.kind == "note"),
+            "{platform}"
+        );
+    }
+}
