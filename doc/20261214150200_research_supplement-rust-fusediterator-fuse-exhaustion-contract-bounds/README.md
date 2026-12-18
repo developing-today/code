@@ -17,7 +17,7 @@ This supplement synthesizes [FusedIterator in `std::iter` - Rust Documentation](
 
 ## 3. Why Generic Bounds Should Omit `FusedIterator` (`D215`)
 
-- **Call `.fuse()` instead of adding a trait bound**: The standard library explicitly advises: *in general, do not use `FusedIterator` in generic bounds if you need a fused iterator; instead, just call `Iterator::fuse()`*.
+- **Call `.fuse()` instead of adding a trait bound**: The standard library explicitly advises: _in general, do not use `FusedIterator` in generic bounds if you need a fused iterator; instead, just call `Iterator::fuse()`_.
 - **Zero-cost specialization**: When the underlying iterator already implements `FusedIterator`, the standard library specializes `Fuse<I>` so the extra wrapper becomes a no-op with no runtime flag or performance penalty -- while still allowing non-fused iterators to work seamlessly.
 
 ## 4. `Fuse<I>` Composition with `DoubleEndedIterator` & `Default` (`D216`)

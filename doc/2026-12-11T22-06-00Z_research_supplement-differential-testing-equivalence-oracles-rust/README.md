@@ -36,12 +36,12 @@ When no simple reference implementation exists (e.g., full-text relevance rankin
 
 ## 3. Design Implications for ID
 
-| Subsystem in ID | Recommended Oracle Pattern | Tooling & CI Cadence |
-| :--- | :--- | :--- |
-| Tag / metadata query engine | Differential test vs. brute-force `BTreeMap` scan | `proptest` stateful command sequences in `cargo test` |
-| Wire framing & Markdown/query parsers | Round-trip (`decode(encode(x)) == x`) + panic-freedom | `cargo-fuzz` nightly + checked-in crash corpus in `cargo test` |
-| Full-text / fuzzy search | Metamorphic relations (subset filtering, permutation invariance) | `proptest` in PR CI |
-| CRDT / sync engine | Commutativity, associativity, idempotence across random delivery orders | `proptest` + deterministic seed replay |
+| Subsystem in ID                       | Recommended Oracle Pattern                                              | Tooling & CI Cadence                                           |
+| :------------------------------------ | :---------------------------------------------------------------------- | :------------------------------------------------------------- |
+| Tag / metadata query engine           | Differential test vs. brute-force `BTreeMap` scan                       | `proptest` stateful command sequences in `cargo test`          |
+| Wire framing & Markdown/query parsers | Round-trip (`decode(encode(x)) == x`) + panic-freedom                   | `cargo-fuzz` nightly + checked-in crash corpus in `cargo test` |
+| Full-text / fuzzy search              | Metamorphic relations (subset filtering, permutation invariance)        | `proptest` in PR CI                                            |
+| CRDT / sync engine                    | Commutativity, associativity, idempotence across random delivery orders | `proptest` + deterministic seed replay                         |
 
 ## 4. Open Questions and Follow-Up Hooks
 

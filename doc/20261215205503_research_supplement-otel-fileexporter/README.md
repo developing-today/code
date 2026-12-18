@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b222` (`offset-producer-seat`, Track G `G292`-`G294`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *File Exporter README* (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/fileexporter/README.md`)
+- **Primary Source**: OpenTelemetry Collector Contrib, _File Exporter README_ (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/fileexporter/README.md`)
 
 ## 1. Purpose and Signal Support
 

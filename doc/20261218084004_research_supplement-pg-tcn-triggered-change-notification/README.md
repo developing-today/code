@@ -1,7 +1,7 @@
 # PostgreSQL `tcn` -- Triggered Change Notification Extension
 
 - **Track / Cells**: Track H (`H448`, `H449`, `H450`)
-- **Primary Source**: PostgreSQL Documentation, *Appendix F: `tcn` -- a trigger function to notify listeners of changes to table content*: https://www.postgresql.org/docs/current/tcn.html
+- **Primary Source**: PostgreSQL Documentation, _Appendix F: `tcn` -- a trigger function to notify listeners of changes to table content_: https://www.postgresql.org/docs/current/tcn.html
 
 ## Overview & Usage
 

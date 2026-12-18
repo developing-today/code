@@ -16,13 +16,13 @@ Introduced in PostgreSQL 19 alongside `pg_plan_advice` (Appendix F.30/F.33), `pg
 
 ## 2. SQL Management Functions
 
-| Function | Return Type | Behavior |
-| --- | --- | --- |
-| `pg_create_advice_stash(stash_name text)` | `void` | Creates a new empty advice stash in shared memory. |
-| `pg_drop_advice_stash(stash_name text)` | `void` | Drops the named stash and all of its entries. |
-| `pg_set_stashed_advice(stash_name text, query_id bigint, advice_string text)` | `void` | Inserts or replaces the plan advice string associated with `query_id` in `stash_name`. |
-| `pg_get_advice_stash_contents(stash_name text)` | `setof (stash_name text, query_id bigint, advice_string text)` | Lists every entry in the named stash, or across all stashes when `stash_name` is `NULL`. |
-| `pg_start_stash_advice_worker()` | `void` | Manually starts the background persistence worker so in-memory stashes are saved to disk without requiring an immediate restart (does not load prior disk state when started manually). |
+| Function                                                                      | Return Type                                                    | Behavior                                                                                                                                                                                |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pg_create_advice_stash(stash_name text)`                                     | `void`                                                         | Creates a new empty advice stash in shared memory.                                                                                                                                      |
+| `pg_drop_advice_stash(stash_name text)`                                       | `void`                                                         | Drops the named stash and all of its entries.                                                                                                                                           |
+| `pg_set_stashed_advice(stash_name text, query_id bigint, advice_string text)` | `void`                                                         | Inserts or replaces the plan advice string associated with `query_id` in `stash_name`.                                                                                                  |
+| `pg_get_advice_stash_contents(stash_name text)`                               | `setof (stash_name text, query_id bigint, advice_string text)` | Lists every entry in the named stash, or across all stashes when `stash_name` is `NULL`.                                                                                                |
+| `pg_start_stash_advice_worker()`                                              | `void`                                                         | Manually starts the background persistence worker so in-memory stashes are saved to disk without requiring an immediate restart (does not load prior disk state when started manually). |
 
 ## 3. Configuration Parameters (GUCs)
 

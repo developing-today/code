@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track C (`C403`-`C405`)
 - **Primary Source**:
-  - P. Resnick, *Internet Message Format*, IETF Standards Track, RFC 5322 (October 2008; obsoletes RFC 2822): https://www.rfc-editor.org/info/rfc5322/
+  - P. Resnick, _Internet Message Format_, IETF Standards Track, RFC 5322 (October 2008; obsoletes RFC 2822): https://www.rfc-editor.org/info/rfc5322/
 
 ## 1. Envelope vs. Message Content & US-ASCII Lexical Basis
 

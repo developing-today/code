@@ -12,10 +12,12 @@ This supplement synthesizes cross-platform advisory file locking using `std::fs:
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Standard `File` Lock Methods & `TryLockError`
+
 - **Blocking vs Non-Blocking API**: `std::fs::File` provides native exclusive and shared advisory locks: `file.lock() -> io::Result<()>`, `file.lock_shared() -> io::Result<()>`, `file.try_lock() -> Result<(), TryLockError>`, and `file.try_lock_shared() -> Result<(), TryLockError>`.
 - **Centralized Shim Pattern**: In production tools such as Cargo, direct calls to `std::fs::File` lock methods are restricted via `clippy::disallowed_methods` to a single platform-abstraction shim (`flock.rs`) so that platform caveats (such as Solaris requiring an `fcntl` shim rather than `flock`) and contention diagnostics are handled uniformly.
 
 ### 2.2 Detecting Unsupported Filesystems & NFS Mounts
+
 - **Cross-Platform "Unsupported" Error Mapping**: Network or virtual filesystems may reject advisory locks with OS-specific error codes rather than a uniform `io::ErrorKind::Unsupported`:
   - **Unix**: `libc::ENOTSUP`, `libc::EOPNOTSUPP`, and `libc::ENOSYS` (in addition to `ErrorKind::Unsupported`).
   - **Windows**: `ERROR_INVALID_FUNCTION` (in addition to `ErrorKind::Unsupported`).
@@ -23,11 +25,11 @@ This supplement synthesizes cross-platform advisory file locking using `std::fs:
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Hard crashes on NFS, FUSE, or read-only container mounts | Treating `ENOTSUP`/`EOPNOTSUPP`/`ENOSYS` or Windows `ERROR_INVALID_FUNCTION` as fatal lock contention | Classify unsupported-lock OS errors explicitly and decide per workload whether to fail closed or degrade with a warning |
-| Scattered inconsistent lock handling across a workspace | Calling `File::lock()` directly in multiple modules without unified retry/contention logging | Wrap `std::fs::File` lock methods behind a single workspace shim and enforce it via `clippy::disallowed_methods` |
-| Assuming advisory locks block uncooperative processes | OS file locks (`flock`/`LockFileEx`) are advisory on Unix and do not prevent non-locking readers/writers | Combine lockfiles with atomic write-temp-and-rename (`persist`) for crash-safe state files |
+| Hazard                                                   | Root Cause                                                                                               | Guardrail                                                                                                               |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Hard crashes on NFS, FUSE, or read-only container mounts | Treating `ENOTSUP`/`EOPNOTSUPP`/`ENOSYS` or Windows `ERROR_INVALID_FUNCTION` as fatal lock contention    | Classify unsupported-lock OS errors explicitly and decide per workload whether to fail closed or degrade with a warning |
+| Scattered inconsistent lock handling across a workspace  | Calling `File::lock()` directly in multiple modules without unified retry/contention logging             | Wrap `std::fs::File` lock methods behind a single workspace shim and enforce it via `clippy::disallowed_methods`        |
+| Assuming advisory locks block uncooperative processes    | OS file locks (`flock`/`LockFileEx`) are advisory on Unix and do not prevent non-locking readers/writers | Combine lockfiles with atomic write-temp-and-rename (`persist`) for crash-safe state files                              |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

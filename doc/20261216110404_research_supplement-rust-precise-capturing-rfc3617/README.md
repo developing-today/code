@@ -12,11 +12,11 @@ Stabilized in Rust 1.82 via RFC 3617, precise capturing adds `use<...>` bounds t
 
 1. **Explicit vs. Implicit Capturing**:
    - Without `use<...>`, all in-scope type and const generic parameters are captured implicitly in every Rust edition; in Rust 2024+, in-scope lifetime parameters (including lifetimes from outer `impl` blocks and higher-ranked `for<'a>` binders) are also captured by default.
-   - Adding `+ use<...>` overrides the default and captures *only* the listed generic parameters (or nothing at all with `use<>`).
+   - Adding `+ use<...>` overrides the default and captures _only_ the listed generic parameters (or nothing at all with `use<>`).
 2. **Outer `impl` & Trait Parameters**:
    - Methods inside inherent or trait `impl<'a, 'b>` blocks can narrow captures to a subset (e.g., `-> impl Sized + use<'a>`) so callers do not remain unnecessarily borrowed on `'b`.
 3. **Const Generic Nuance**:
-   - A `const C: usize` parameter must be listed in `use<C>` if `C` appears in the hidden *type* (such as `[(); C]`), whereas using `C` purely as a runtime value (such as `C + 1` returning `usize`) does not require capturing `C` (`impl Sized + use<>`).
+   - A `const C: usize` parameter must be listed in `use<C>` if `C` appears in the hidden _type_ (such as `[(); C]`), whereas using `C` purely as a runtime value (such as `C + 1` returning `usize`) does not require capturing `C` (`impl Sized + use<>`).
 4. **APIT Naming Constraint**:
    - Because anonymous generic parameters introduced by argument-position `impl Trait` (APIT) have no identifier to list inside `use<...>`, functions needing precise capturing over an APIT parameter must convert it to a named generic parameter.
 

@@ -30,7 +30,10 @@ def decode(data):
 
 def validate_contract(contract):
     """Check metadata that the transcript checker does not compare."""
-    if contract.get("contract") != "id-shell" or type(contract.get("version")) is not int:
+    if (
+        contract.get("contract") != "id-shell"
+        or type(contract.get("version")) is not int
+    ):
         raise ValueError("expected an id-shell contract with an integer version")
     if type(contract.get("revision")) is not int or contract["revision"] < 0:
         raise ValueError("expected a nonnegative shell contract revision")
@@ -41,7 +44,10 @@ def validate_contract(contract):
         if not isinstance(frame, dict) or not isinstance(frame.get("fields"), dict):
             raise ValueError(f"client frame {name}: expected a fields map")
         classification = frame.get("class")
-        if not isinstance(classification, str) or classification not in contract["classes"]:
+        if (
+            not isinstance(classification, str)
+            or classification not in contract["classes"]
+        ):
             raise ValueError(f"client frame {name}: unknown class {classification!r}")
         phases = frame.get("phases")
         if not isinstance(phases, list) or not phases:
@@ -57,7 +63,9 @@ def validate_contract(contract):
             if not isinstance(opens, str) or (
                 opens != "closed" and opens not in contract["phases"]
             ):
-                raise ValueError(f"client frame {name}: unknown destination phase {opens!r}")
+                raise ValueError(
+                    f"client frame {name}: unknown destination phase {opens!r}"
+                )
     for name, frame in contract["server_frames"].items():
         if not isinstance(frame, dict) or not isinstance(frame.get("fields"), dict):
             raise ValueError(f"server frame {name}: expected a fields map")
@@ -68,9 +76,13 @@ def encode(value):
 
 
 def digest(data):
-    value = subprocess.run(
-        ["b3sum", "--no-names"], input=data, capture_output=True, check=True
-    ).stdout.decode().strip()
+    value = (
+        subprocess.run(
+            ["b3sum", "--no-names"], input=data, capture_output=True, check=True
+        )
+        .stdout.decode()
+        .strip()
+    )
     if not re.fullmatch(r"[a-f0-9]{64}", value):
         raise ValueError("unexpected b3sum output")
     return value
@@ -103,7 +115,10 @@ def generate(binary):
 
     # Run the normal checker on copies so failure never rewrites tracked files.
     # Only copy regular files from within the checked-in example.
-    inputs = {suite["workflow_evidence"], *(shell["session"] for shell in suite["shells"])}
+    inputs = {
+        suite["workflow_evidence"],
+        *(shell["session"] for shell in suite["shells"]),
+    }
     with TemporaryDirectory(prefix="id-public-shell-") as temp:
         work = Path(temp)
         for name in sorted(inputs):
@@ -139,7 +154,9 @@ def generate(binary):
         "digest": {"algorithm": "blake3", "value": pin["digest"][7:]},
     }
     if report.get("contract") != expected_contract:
-        raise ValueError("ID checker embeds a different contract; build it from this checkout")
+        raise ValueError(
+            "ID checker embeds a different contract; build it from this checkout"
+        )
     if report.get("manifest") != {
         "path": "suite.json",
         "digest": {"algorithm": "blake3", "value": digest(suite_bytes)},
@@ -154,13 +171,19 @@ def generate(binary):
         "id-cli/src/commands/world/contract_check.rs",
         "id-worlds/src/shell_contract.rs",
     )
-    source_hash = digest(b"".join((crates / path).read_bytes() for path in source_paths))
+    source_hash = digest(
+        b"".join((crates / path).read_bytes() for path in source_paths)
+    )
     if kit["source_digest"] != {"algorithm": "blake3", "value": source_hash}:
-        raise ValueError("checker source differs from this checkout; rebuild the ID CLI")
+        raise ValueError(
+            "checker source differs from this checkout; rebuild the ID CLI"
+        )
     lock["runner"] = kit["name"]
     lock["version"] = kit["version"]
 
-    evidence = [entry for entry in listing["evidence"] if entry["kind"] == "conformance-report"]
+    evidence = [
+        entry for entry in listing["evidence"] if entry["kind"] == "conformance-report"
+    ]
     if len(evidence) != 1:
         raise ValueError("example listing should cite exactly one conformance report")
     evidence[0]["digest"] = f"blake3:{digest(report_bytes)}"
@@ -175,9 +198,15 @@ def generate(binary):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
-    modes.add_argument("--check", action="store_true", help="check without changing tracked files")
-    modes.add_argument("--write", action="store_true", help="rewrite stale example files")
-    parser.add_argument("--id", required=True, help="path to ID CLI built from this checkout")
+    modes.add_argument(
+        "--check", action="store_true", help="check without changing tracked files"
+    )
+    modes.add_argument(
+        "--write", action="store_true", help="rewrite stale example files"
+    )
+    parser.add_argument(
+        "--id", required=True, help="path to ID CLI built from this checkout"
+    )
     args = parser.parse_args()
     try:
         binary = shutil.which(args.id)
@@ -193,12 +222,21 @@ def main():
             print("Public-shell example fixtures are current.")
             return 0
         if args.check:
-            raise ValueError("stale public-shell example files (rerun with --write): " + ", ".join(stale))
+            raise ValueError(
+                "stale public-shell example files (rerun with --write): "
+                + ", ".join(stale)
+            )
         for name in stale:
             (FIXTURE / name).write_bytes(updates[name])
         print("Updated public-shell example files: " + ", ".join(stale))
         return 0
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.SubprocessError,
+    ) as error:
         print(f"public-shell fixtures: {error}", file=sys.stderr)
         return 1
 

@@ -19,10 +19,10 @@ this unambiguous numbering.
 A packet is declared lost when it is unacknowledged, in flight, sent prior to an
 acknowledged packet in the **same packet number space**, and satisfies either:
 
-| Mechanism | Recommended Constant | Semantics |
-| --- | --- | --- |
+| Mechanism            | Recommended Constant   | Semantics                                                                                            |
+| -------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------- |
 | **Packet Threshold** | `kPacketThreshold = 3` | Sent at least `kPacketThreshold` packet numbers before the largest acknowledged packet in that space |
-| **Time Threshold** | `kTimeThreshold = 9/8` | Sent at least `max(kTimeThreshold * max(smoothed_rtt, latest_rtt), kGranularity)` in the past |
+| **Time Threshold**   | `kTimeThreshold = 9/8` | Sent at least `max(kTimeThreshold * max(smoothed_rtt, latest_rtt), kGranularity)` in the past        |
 
 - **Per-Space Isolation, Unified RTT/CC**: Separate packet number spaces prevent
   acknowledgments at one encryption level from triggering spurious loss in
@@ -48,7 +48,7 @@ acknowledged packet in the **same packet number space**, and satisfies either:
 
 - **Persistent Congestion**: When two lost packets span a duration exceeding
   `(smoothed_rtt + max(4 * rttvar, kGranularity) + max_ack_delay) *
-  kPersistentCongestionThreshold` (recommended `3`) with no intervening
+kPersistentCongestionThreshold` (recommended `3`) with no intervening
   acknowledged packets (after an RTT sample exists), QUIC declares persistent
   congestion and collapses `cwnd` to the minimum congestion window.
 - **Spurious Retransmission Adaptation**: Because some mobile and multi-path

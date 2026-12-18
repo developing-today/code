@@ -2,7 +2,7 @@
 
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b215` / Track E (`E283`-`E285`)
-- **Primary Reference**: K. Oku, *An HTTP Status Code for Indicating Hints*, IETF RFC 8297, Experimental, December 2017 (`https://www.rfc-editor.org/info/rfc8297/`).
+- **Primary Reference**: K. Oku, _An HTTP Status Code for Indicating Hints_, IETF RFC 8297, Experimental, December 2017 (`https://www.rfc-editor.org/info/rfc8297/`).
 
 ## 1. Motivation and Status Semantics
 

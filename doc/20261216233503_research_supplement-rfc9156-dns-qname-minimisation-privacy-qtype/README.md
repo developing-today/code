@@ -13,11 +13,11 @@ RFC 9156 (Proposed Standard, November 2021, obsoleting RFC 7816) standardizes DN
 
 ## 2. QTYPE Selection Change from RFC 7816
 
-| Aspect | RFC 7816 (Obsoleted) | RFC 9156 (Current) |
-|---|---|---|
-| Minimised Query QTYPE | Recommended `NS` to obscure original QTYPE. | Relaxes `NS` requirement; permits any data QTYPE whose authority lies below the zone cut, recommending `A` or `AAAA`. |
-| Excluded QTYPEs | N/A | Must not use `DS`, `NSEC`, `NSEC3`, `OPT`, `TSIG`, `TKEY`, `ANY`, `MAILA`, `MAILB`, `AXFR`, or `IXFR`. |
-| Interoperability | Some broken authoritative servers and middleboxes mishandled `NS` queries. | `A` / `AAAA` queries blend into normal traffic and avoid middlebox failures while reducing extra delegation checks on non-apex records. |
+| Aspect                | RFC 7816 (Obsoleted)                                                       | RFC 9156 (Current)                                                                                                                      |
+| --------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Minimised Query QTYPE | Recommended `NS` to obscure original QTYPE.                                | Relaxes `NS` requirement; permits any data QTYPE whose authority lies below the zone cut, recommending `A` or `AAAA`.                   |
+| Excluded QTYPEs       | N/A                                                                        | Must not use `DS`, `NSEC`, `NSEC3`, `OPT`, `TSIG`, `TKEY`, `ANY`, `MAILA`, `MAILB`, `AXFR`, or `IXFR`.                                  |
+| Interoperability      | Some broken authoritative servers and middleboxes mishandled `NS` queries. | `A` / `AAAA` queries blend into normal traffic and avoid middlebox failures while reducing extra delegation checks on non-apex records. |
 
 ## 3. Performance Trade-Offs and Query-Storm Dampening
 

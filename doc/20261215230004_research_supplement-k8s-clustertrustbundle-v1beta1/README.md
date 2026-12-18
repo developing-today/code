@@ -3,8 +3,8 @@
 - **Batch**: `21513-b226` (`offset-producer-seat`, Track F `F298`-`F300`)
 - **Refs**: `#21513`, `#18437`, `#20785`
 - **Primary Sources**:
-  - Kubernetes API Reference, *ClusterTrustBundle (`certificates.k8s.io/v1`)* (`https://kubernetes.io/docs/reference/kubernetes-api/certificates/cluster-trust-bundle-v1/`)
-  - Kubernetes Enhancements, *KEP-3257: Cluster Trust Bundles* (`https://github.com/kubernetes/enhancements/blob/master/keps/sig-auth/3257-cluster-trust-bundles/README.md`)
+  - Kubernetes API Reference, _ClusterTrustBundle (`certificates.k8s.io/v1`)_ (`https://kubernetes.io/docs/reference/kubernetes-api/certificates/cluster-trust-bundle-v1/`)
+  - Kubernetes Enhancements, _KEP-3257: Cluster Trust Bundles_ (`https://github.com/kubernetes/enhancements/blob/master/keps/sig-auth/3257-cluster-trust-bundles/README.md`)
 
 ## 1. Purpose and Visibility Model
 
@@ -25,6 +25,7 @@
 ## 3. Pod Projected Volume Selection and Kubelet Refresh
 
 Pods consume trust anchors through the `clusterTrustBundle` projected volume source in two mutually exclusive modes:
+
 1. **By `name`**: Selects a single signerless `ClusterTrustBundle` by object name.
 2. **By `signerName` + `labelSelector`**: Selects the intersection of all `ClusterTrustBundle` objects matching both the signer name and label selector.
 

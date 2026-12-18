@@ -36,12 +36,12 @@ OpenID Connect (OIDC Core 1.0) adds a signed `id_token` JWT establishing user id
 
 ## 3. Design Implications for ID
 
-| Auth Boundary | Recommended Default for ID | Trade-Off / Guardrail |
-| :--- | :--- | :--- |
-| Public web / CLI login | Authorization Code + PKCE (`S256`) via system browser / loopback | Never support Implicit or Password grants; enforce exact redirect URIs |
-| Token replay protection | Support DPoP (`RFC 9449`) with non-extractable WebCrypto / keychain keys | Fall back to short-lived tokens + refresh-token reuse detection when IdP lacks DPoP |
-| OIDC federation | Map `(iss, sub)` at login to ID principal; mint narrow ID capabilities | Never authorize internal resource operations solely on coarse OIDC scopes |
-| Storage hygiene | Avoid storing bearer tokens in `localStorage`; prefer BFF HttpOnly cookies or DPoP + non-extractable keys | Reduces blast radius of any XSS bug |
+| Auth Boundary           | Recommended Default for ID                                                                                | Trade-Off / Guardrail                                                               |
+| :---------------------- | :-------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------- |
+| Public web / CLI login  | Authorization Code + PKCE (`S256`) via system browser / loopback                                          | Never support Implicit or Password grants; enforce exact redirect URIs              |
+| Token replay protection | Support DPoP (`RFC 9449`) with non-extractable WebCrypto / keychain keys                                  | Fall back to short-lived tokens + refresh-token reuse detection when IdP lacks DPoP |
+| OIDC federation         | Map `(iss, sub)` at login to ID principal; mint narrow ID capabilities                                    | Never authorize internal resource operations solely on coarse OIDC scopes           |
+| Storage hygiene         | Avoid storing bearer tokens in `localStorage`; prefer BFF HttpOnly cookies or DPoP + non-extractable keys | Reduces blast radius of any XSS bug                                                 |
 
 ## 4. Open Questions and Follow-Up Hooks
 

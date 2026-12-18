@@ -15,19 +15,20 @@
 pg_controldata [ option ] [ [ -D | --pgdata ] datadir ]
 ```
 
-| Option / Env Var | Semantics |
-| --- | --- |
+| Option / Env Var                  | Semantics                                                                          |
+| --------------------------------- | ---------------------------------------------------------------------------------- |
 | `-D datadir` / `--pgdata=datadir` | Path to the PostgreSQL data directory; may also be passed as a positional argument |
-| `PGDATA` | Default data directory location when `-D` / `datadir` is omitted |
-| `PG_COLOR` | Controls colorized diagnostic messages (`always`, `auto`, `never`) |
-| `-V` / `--version` | Prints `pg_controldata` version and exits |
-| `-?` / `--help` | Prints CLI usage help and exits |
+| `PGDATA`                          | Default data directory location when `-D` / `datadir` is omitted                   |
+| `PG_COLOR`                        | Controls colorized diagnostic messages (`always`, `auto`, `never`)                 |
+| `-V` / `--version`                | Prints `pg_controldata` version and exits                                          |
+| `-?` / `--help`                   | Prints CLI usage help and exits                                                    |
 
 **OS access requirement**: Because `pg_controldata` reads the cluster's data directory directly from disk (working even when the server is stopped or undergoing recovery), it can only be executed by the OS user that initialized/owns the PostgreSQL cluster.
 
 ## 3. Online SQL Counterparts (`functions-info`)
 
 When a PostgreSQL instance is online and accepting SQL connections, PostgreSQL also exposes control-file state through built-in system information functions (Section 9.28):
+
 - `pg_control_system() -> record`: Returns current control-file system state (cluster state, system identifier, catalog/control versions).
 - `pg_control_init() -> record`: Returns `initdb`-initialized cluster parameters (block size, WAL segment size, data checksums version, alignment/encoding invariants).
 

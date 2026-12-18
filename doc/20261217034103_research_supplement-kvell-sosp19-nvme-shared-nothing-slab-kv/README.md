@@ -1,7 +1,7 @@
 # Research Supplement: KVell (SOSP 2019) -- Shared-Nothing NVMe Key-Value Store
 
 - **Batch**: `21513-b281` (`Track A`, cells `A373`-`A375`)
-- **Primary Source**: Baptiste Lepers, Oana Balmau, Karan Gupta, and Willy Zwaenepoel, *KVell: the Design and Implementation of a Fast Persistent Key-Value Store*, ACM SOSP 2019 (`https://github.com/BLepers/KVell`, `sosp19-final40.pdf`; comparative analysis in IEEE TC 2023/2025 `https://www.computer.org/csdl/journal/tc/2023/10/10145832/1NMANJZsugo` and `https://www.computer.org/csdl/journal/tc/2025/12/11150565/29IgIOCOrRK`)
+- **Primary Source**: Baptiste Lepers, Oana Balmau, Karan Gupta, and Willy Zwaenepoel, _KVell: the Design and Implementation of a Fast Persistent Key-Value Store_, ACM SOSP 2019 (`https://github.com/BLepers/KVell`, `sosp19-final40.pdf`; comparative analysis in IEEE TC 2023/2025 `https://www.computer.org/csdl/journal/tc/2023/10/10145832/1NMANJZsugo` and `https://www.computer.org/csdl/journal/tc/2025/12/11150565/29IgIOCOrRK`)
 - **Scope**: Additive, docs-only storage-engine reference covering KVell's CPU-first NVMe architecture: shared-nothing partitioning, unsorted slab-based in-place storage, in-memory indexing, and batched asynchronous I/O.
 
 ## 1. Motivation: CPU-Bound LSM-Trees on Fast NVMe SSDs
@@ -12,12 +12,12 @@ KVell inverts the LSM design trade-off for fast NVMe devices by eliminating back
 
 ## 2. Core Architectural Components
 
-| Component | Design Choice in KVell | Trade-Off vs. LSM-Tree |
-| :--- | :--- | :--- |
-| Partitioning & threading | Shared-nothing worker threads (`slabworker`), each owning a disjoint shard of keys, its own in-memory index, and its own slab files. | Eliminates cross-core lock contention; avoids shared global index synchronization. |
-| Indexing | Full in-memory index (e.g., B-tree / ART / red-black tree) mapping every key directly to its on-disk slab page and offset. | Eliminates on-disk index lookups and bloom filters, at the cost of DRAM proportional to key count. |
-| On-disk storage | Unsorted, size-classed slab files updated **in place** at 4 KB page granularity. | Zero background compaction and <2% throughput fluctuation, at the cost of higher write amplification for small updates. |
-| I/O execution | Batched asynchronous I/O (`libaio` via `ioengine.c`) plus custom in-process page cache (`pagecache.c`). | Amortizes syscall/submission overhead across request batches (e.g., batch size 64) to saturate NVMe queues. |
+| Component                | Design Choice in KVell                                                                                                               | Trade-Off vs. LSM-Tree                                                                                                  |
+| :----------------------- | :----------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
+| Partitioning & threading | Shared-nothing worker threads (`slabworker`), each owning a disjoint shard of keys, its own in-memory index, and its own slab files. | Eliminates cross-core lock contention; avoids shared global index synchronization.                                      |
+| Indexing                 | Full in-memory index (e.g., B-tree / ART / red-black tree) mapping every key directly to its on-disk slab page and offset.           | Eliminates on-disk index lookups and bloom filters, at the cost of DRAM proportional to key count.                      |
+| On-disk storage          | Unsorted, size-classed slab files updated **in place** at 4 KB page granularity.                                                     | Zero background compaction and <2% throughput fluctuation, at the cost of higher write amplification for small updates. |
+| I/O execution            | Batched asynchronous I/O (`libaio` via `ioengine.c`) plus custom in-process page cache (`pagecache.c`).                              | Amortizes syscall/submission overhead across request batches (e.g., batch size 64) to saturate NVMe queues.             |
 
 ## 3. Performance Characteristics and Known Limits
 

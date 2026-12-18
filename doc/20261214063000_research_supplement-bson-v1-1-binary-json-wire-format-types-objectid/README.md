@@ -12,6 +12,7 @@ This supplement synthesizes the Binary JSON (BSON) v1.1 wire grammar, length-pre
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Little-Endian Length-Prefixed Framing
+
 - **Byte Order**: All numeric terminals (`int32`, `int64`, `uint64`, `double`) are serialized in **little-endian** byte order.
 - **Document Grammar**: `document ::= int32 e_list unsigned_byte(0)`, where the leading `int32` is the total byte length of the document (including the 4-byte length prefix and the trailing `0x00` terminator). This length prefix lets readers skip entire subdocuments in O(1) time without scanning field by field.
 - **Strings & Arrays**:
@@ -19,6 +20,7 @@ This supplement synthesizes the Binary JSON (BSON) v1.1 wire grammar, length-pre
   - BSON arrays are encoded as standard BSON documents whose keys are sequential decimal ASCII integers starting at `"0"` (e.g., `["red", "blue"]` encodes as `{"0": "red", "1": "blue"}`).
 
 ### 2.2 Non-JSON Native Types & `BinData` Subtypes
+
 - **`ObjectId` (12 bytes)**: Composed of a 4-byte timestamp (seconds since Unix epoch), a 5-byte random value generated once per client process, and a 3-byte per-process incrementing counter initialized randomly.
 - **`Date` vs. `Timestamp`**:
   - BSON `Date` (UTC datetime) is a signed 64-bit integer counting **milliseconds** since the Unix epoch (negative values represent pre-1970 dates).
@@ -27,11 +29,11 @@ This supplement synthesizes the Binary JSON (BSON) v1.1 wire grammar, length-pre
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Silent precision loss or date/oplog mismatch | Confusing BSON `Timestamp` (internal 32-bit sec + 32-bit ordinal) with BSON `Date` (64-bit epoch ms) | Use BSON `Date` for application timestamps and reserve BSON `Timestamp` strictly for replication/oplog metadata |
-| Wire-size inflation on large scalar arrays | BSON encodes arrays as documents with ASCII string keys (`"0"`, `"1"`, ...) and repeats field names per document | Pack homogeneous numeric arrays into `BinData` (e.g., subtype `9` Vector) or use columnar formats for bulk analytics |
-| Off-by-one string framing errors in custom parsers | Forgetting that a BSON `string`'s leading `int32` length includes the trailing `0x00` byte | Validate `len >= 1` and trailing byte `== 0x00`, slicing `payload[..len - 1]` for UTF-8 decoding |
+| Hazard                                             | Root Cause                                                                                                       | Guardrail                                                                                                            |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Silent precision loss or date/oplog mismatch       | Confusing BSON `Timestamp` (internal 32-bit sec + 32-bit ordinal) with BSON `Date` (64-bit epoch ms)             | Use BSON `Date` for application timestamps and reserve BSON `Timestamp` strictly for replication/oplog metadata      |
+| Wire-size inflation on large scalar arrays         | BSON encodes arrays as documents with ASCII string keys (`"0"`, `"1"`, ...) and repeats field names per document | Pack homogeneous numeric arrays into `BinData` (e.g., subtype `9` Vector) or use columnar formats for bulk analytics |
+| Off-by-one string framing errors in custom parsers | Forgetting that a BSON `string`'s leading `int32` length includes the trailing `0x00` byte                       | Validate `len >= 1` and trailing byte `== 0x00`, slicing `payload[..len - 1]` for UTF-8 decoding                     |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

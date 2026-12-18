@@ -15,12 +15,12 @@ Published in November 2023 (P. Saint-Andre & R. Salz), **RFC 9525** obsoletes RF
 
 ## 2. Taxonomy of Presented Identifier Types (`subjectAltName`)
 
-| Identifier Type | Direct vs. Indirect | Unrestricted vs. Service-Restricted | Notes |
-| --- | --- | --- | --- |
-| `DNS-ID` | Direct | Unrestricted | Baseline FQDN identifier (`dNSName`); SHOULD be included for interoperability. |
-| `IP-ID` | Direct | Unrestricted | Exact IPv4 or IPv6 address match (`iPAddress`). |
-| `SRV-ID` | Typically indirect (can be direct) | Restricted to application service type | Scoped via DNS SRV service label (e.g., XMPP). |
-| `URI-ID` | Direct | Restricted to application service type | Scheme matched case-insensitively plus FQDN host (e.g., `sip:voice.example.edu`). |
+| Identifier Type | Direct vs. Indirect                | Unrestricted vs. Service-Restricted    | Notes                                                                             |
+| --------------- | ---------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------- |
+| `DNS-ID`        | Direct                             | Unrestricted                           | Baseline FQDN identifier (`dNSName`); SHOULD be included for interoperability.    |
+| `IP-ID`         | Direct                             | Unrestricted                           | Exact IPv4 or IPv6 address match (`iPAddress`).                                   |
+| `SRV-ID`        | Typically indirect (can be direct) | Restricted to application service type | Scoped via DNS SRV service label (e.g., XMPP).                                    |
+| `URI-ID`        | Direct                             | Restricted to application service type | Scheme matched case-insensitively plus FQDN host (e.g., `sip:voice.example.edu`). |
 
 ## 3. Verification Procedure
 

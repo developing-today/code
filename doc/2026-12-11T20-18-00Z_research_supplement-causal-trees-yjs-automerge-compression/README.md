@@ -38,12 +38,12 @@ Long-lived documents (e.g., team wikis, canvases, or multi-year chat logs) accum
 
 ## 3. Design Implications for ID
 
-| Concern | Recommended Default for ID | Trade-Off / Guardrail |
-| :--- | :--- | :--- |
-| On-disk format | Prefer columnar RLE/delta-compressed snapshots over raw JSON op-logs | Keeps storage overhead near raw document size even with edit history |
-| Tombstone GC | Default to retaining causal tombstones for audit-critical docs; allow GC on ephemeral scratchpads | Never run destructive GC when peers may still sync against historical checkpoints |
-| Incremental persistence | Append small delta updates; compact to a fresh snapshot after N deltas | Run compaction off the UI/event-loop thread and atomically swap snapshot refs |
-| Scale ceiling | Split large workspaces into addressable sub-documents or blocks | Prevents a single hot document from dominating client memory and load time |
+| Concern                 | Recommended Default for ID                                                                        | Trade-Off / Guardrail                                                             |
+| :---------------------- | :------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------- |
+| On-disk format          | Prefer columnar RLE/delta-compressed snapshots over raw JSON op-logs                              | Keeps storage overhead near raw document size even with edit history              |
+| Tombstone GC            | Default to retaining causal tombstones for audit-critical docs; allow GC on ephemeral scratchpads | Never run destructive GC when peers may still sync against historical checkpoints |
+| Incremental persistence | Append small delta updates; compact to a fresh snapshot after N deltas                            | Run compaction off the UI/event-loop thread and atomically swap snapshot refs     |
+| Scale ceiling           | Split large workspaces into addressable sub-documents or blocks                                   | Prevents a single hot document from dominating client memory and load time        |
 
 ## 4. Open Questions and Follow-Up Hooks
 

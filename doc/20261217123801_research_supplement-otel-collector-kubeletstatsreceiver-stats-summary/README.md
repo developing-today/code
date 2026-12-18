@@ -11,13 +11,13 @@
 
 `kubeletstatsreceiver` (stability: `beta` for metrics) runs typically in a DaemonSet OpenTelemetry Collector and polls the local node kubelet `/stats/summary` endpoint to emit node, pod, container, and volume resource metrics into the metrics pipeline.
 
-| Configuration Knob | Default / Valid Values | Endpoint & RBAC Impact |
-| --- | --- | --- |
-| `metric_groups` | Default: `container`, `pod`, `node` (valid: `container`, `pod`, `node`, `volume`) | Controls which `/stats/summary` entity tiers are converted into metrics. |
-| `extra_metadata_labels` | Empty by default | Triggers additional queries to the kubelet `/pods` endpoint to enrich resource attributes (also required for `{request,limit}_utilization` metrics). |
-| `k8s_api_config` | Unset by default | Enables direct Kubernetes API lookups for persistent-volume metadata and legacy node-capacity calculations; requires matching RBAC permissions. |
-| `collect_all_network_interfaces` | `false` | When `false`, scrapes only the default network interface; setting `true` adds the `interface` attribute and increases cardinality proportionally. |
-| `metrics` / `resource_attributes` | Receiver-defined defaults | Fine-grained per-metric and per-resource-attribute enable/disable switches. |
+| Configuration Knob                | Default / Valid Values                                                            | Endpoint & RBAC Impact                                                                                                                               |
+| --------------------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `metric_groups`                   | Default: `container`, `pod`, `node` (valid: `container`, `pod`, `node`, `volume`) | Controls which `/stats/summary` entity tiers are converted into metrics.                                                                             |
+| `extra_metadata_labels`           | Empty by default                                                                  | Triggers additional queries to the kubelet `/pods` endpoint to enrich resource attributes (also required for `{request,limit}_utilization` metrics). |
+| `k8s_api_config`                  | Unset by default                                                                  | Enables direct Kubernetes API lookups for persistent-volume metadata and legacy node-capacity calculations; requires matching RBAC permissions.      |
+| `collect_all_network_interfaces`  | `false`                                                                           | When `false`, scrapes only the default network interface; setting `true` adds the `interface` attribute and increases cardinality proportionally.    |
+| `metrics` / `resource_attributes` | Receiver-defined defaults                                                         | Fine-grained per-metric and per-resource-attribute enable/disable switches.                                                                          |
 
 ## 2. Semantic Convention Migration Feature Gates
 

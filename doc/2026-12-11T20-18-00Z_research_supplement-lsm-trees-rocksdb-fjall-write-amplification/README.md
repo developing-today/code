@@ -40,12 +40,12 @@ RocksDB's BlobDB (inspired by the WiscKey design) separates values exceeding `mi
 
 ## 3. Design Implications for ID
 
-| Workload Profile | Storage Guidance for ID | Guardrail |
-| :--- | :--- | :--- |
-| Small metadata / tags / indexes | Keep inline in B-tree (SQLite/LMDB) or LSM SSTables with bloom filters | Benchmark point-read p99 and prefix-scan throughput on realistic key distributions |
-| Large docs / snapshots (>16 KiB) | Separate payloads into content-addressed blob files; store only hashes/pointers in the index | Prevents LSM compaction write-amplification cliffs and SSD wear |
-| Pure-Rust embedded option | Evaluate `fjall` when an embedded write-heavy KV store is needed without C++ FFI | Keep storage behind a narrow port/trait so backends stay swappable |
-| Compaction I/O isolation | Rate-limit background compaction and monitor write-stall metrics | Prevents compaction bursts from spiking interactive read/write p99 latency |
+| Workload Profile                 | Storage Guidance for ID                                                                      | Guardrail                                                                          |
+| :------------------------------- | :------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- |
+| Small metadata / tags / indexes  | Keep inline in B-tree (SQLite/LMDB) or LSM SSTables with bloom filters                       | Benchmark point-read p99 and prefix-scan throughput on realistic key distributions |
+| Large docs / snapshots (>16 KiB) | Separate payloads into content-addressed blob files; store only hashes/pointers in the index | Prevents LSM compaction write-amplification cliffs and SSD wear                    |
+| Pure-Rust embedded option        | Evaluate `fjall` when an embedded write-heavy KV store is needed without C++ FFI             | Keep storage behind a narrow port/trait so backends stay swappable                 |
+| Compaction I/O isolation         | Rate-limit background compaction and monitor write-stall metrics                             | Prevents compaction bursts from spiking interactive read/write p99 latency         |
 
 ## 4. Open Questions and Follow-Up Hooks
 

@@ -11,23 +11,26 @@ RFC 8619 (Standards Track, June 2019, R. Housley) assigns ASN.1 `AlgorithmIdenti
 
 ## 2. Assigned Object Identifiers & ASN.1 Module
 
-All three algorithm OIDs are registered under the IANA *SMI Security for S/MIME Algorithms* arc (`1.2.840.113549.1.9.16.3`):
+All three algorithm OIDs are registered under the IANA _SMI Security for S/MIME Algorithms_ arc (`1.2.840.113549.1.9.16.3`):
 
-| Identifier | Underlying Hash | OID |
-| --- | --- | --- |
-| `id-alg-hkdf-with-sha256` | SHA-256 | `1.2.840.113549.1.9.16.3.28` |
-| `id-alg-hkdf-with-sha384` | SHA-384 | `1.2.840.113549.1.9.16.3.29` |
-| `id-alg-hkdf-with-sha512` | SHA-512 | `1.2.840.113549.1.9.16.3.30` |
+| Identifier                | Underlying Hash | OID                          |
+| ------------------------- | --------------- | ---------------------------- |
+| `id-alg-hkdf-with-sha256` | SHA-256         | `1.2.840.113549.1.9.16.3.28` |
+| `id-alg-hkdf-with-sha384` | SHA-384         | `1.2.840.113549.1.9.16.3.29` |
+| `id-alg-hkdf-with-sha512` | SHA-512         | `1.2.840.113549.1.9.16.3.30` |
 
 Additionally, Section 5 assigns the ASN.1 module OID under `1.2.840.113549.1.9.16.0`:
+
 - `id-mod-hkdf-oid-2019`: `1.2.840.113549.1.9.16.0.68`
 
 ### Normative Parameter Constraint
+
 Because the digest algorithm is fixed by the OID itself (as reflected in fixed-digest APIs such as OpenSSL `HKDF-SHA256` / `HKDF-SHA384` / `HKDF-SHA512`), the `parameters` field of the ASN.1 `AlgorithmIdentifier` **MUST be absent** (never encoded as ASN.1 `NULL`).
 
 ## 3. Downstream Protocol Usage (CMS & Post-Quantum KEMs)
 
 RFC 8619 OIDs are widely referenced as the standard KDF identifiers in modern ASN.1 cryptographic protocols, notably:
+
 - **CMS `KEMRecipientInfo` (`RFC 9629`)**: Identifies the HKDF-SHA2 instantiation used to derive a key-encryption key (KEK) from a KEM shared keying value and DER-encoded `CMSORIforKEMOtherInfo`.
 - **Security-level pairing**: Post-quantum CMS profiles (such as ML-KEM / Kyber with AES Key Wrap) match `id-alg-hkdf-with-sha256` to 128-bit security levels (`aes128-Wrap`), `id-alg-hkdf-with-sha384` to 192-bit levels (`aes192-Wrap`), and `id-alg-hkdf-with-sha512` to 256-bit levels (`aes256-Wrap`).
 

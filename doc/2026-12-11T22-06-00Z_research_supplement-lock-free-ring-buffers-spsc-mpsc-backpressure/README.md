@@ -34,12 +34,12 @@ When incoming request rate exceeds service capacity, queuing indefinitely increa
 
 ## 3. Design Implications for ID
 
-| Pipeline Type | Queue Primitive & Policy | Guardrail |
-| :--- | :--- | :--- |
-| Durable writes / indexing | Bounded `tokio::sync::mpsc` + `reserve().await` backpressure | Never use unbounded channels for user-driven write streams |
-| Live presence / cursor broadcasts | `tokio::sync::broadcast` or `watch` (drop-oldest / latest-value wins) | Slow WebSocket clients lag and resync rather than stalling all peers |
-| HTTP / RPC ingress | Bounded concurrency limit + fast `503`/`429` load shedding | Keep `/healthz` and `/readyz` outside the sheddable concurrency pool |
-| Hot lock-free counters | `CachePadded<AtomicUsize>` with `Acquire`/`Release` | Prefer vetted crates (`crossbeam`, `tokio`) over hand-rolled `unsafe` atomics |
+| Pipeline Type                     | Queue Primitive & Policy                                              | Guardrail                                                                     |
+| :-------------------------------- | :-------------------------------------------------------------------- | :---------------------------------------------------------------------------- |
+| Durable writes / indexing         | Bounded `tokio::sync::mpsc` + `reserve().await` backpressure          | Never use unbounded channels for user-driven write streams                    |
+| Live presence / cursor broadcasts | `tokio::sync::broadcast` or `watch` (drop-oldest / latest-value wins) | Slow WebSocket clients lag and resync rather than stalling all peers          |
+| HTTP / RPC ingress                | Bounded concurrency limit + fast `503`/`429` load shedding            | Keep `/healthz` and `/readyz` outside the sheddable concurrency pool          |
+| Hot lock-free counters            | `CachePadded<AtomicUsize>` with `Acquire`/`Release`                   | Prefer vetted crates (`crossbeam`, `tokio`) over hand-rolled `unsafe` atomics |
 
 ## 4. Open Questions and Follow-Up Hooks
 

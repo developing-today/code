@@ -15,14 +15,15 @@ fragile background drip processes.
 
 ## 2. Algorithm Comparison (`A64`)
 
-| Algorithm | State per Key | Boundary Burst Behavior | Background Process | Trade-Off Summary |
-| --- | --- | --- | --- | --- |
-| **Fixed Window Counter** | 1 integer + TTL | Allows up to 2x limit across boundary | None | Simplest, but vulnerable to edge-of-window bursts |
-| **Sliding Window Log** | Sorted set of timestamps | Exact rolling window | None | Exact, but O(N) memory per key under high RPS |
-| **Token Bucket (Lazy Refill)** | Tokens + last-refill timestamp | Controlled by bucket capacity `B` | None | Smooth refill with explicit burst allowance |
-| **GCRA (Generic Cell Rate)** | Single timestamp (`TAT`) | Controlled by delay tolerance `tau` | None | Equivalent to leaky/token bucket in O(1) space with a single scalar |
+| Algorithm                      | State per Key                  | Boundary Burst Behavior               | Background Process | Trade-Off Summary                                                   |
+| ------------------------------ | ------------------------------ | ------------------------------------- | ------------------ | ------------------------------------------------------------------- |
+| **Fixed Window Counter**       | 1 integer + TTL                | Allows up to 2x limit across boundary | None               | Simplest, but vulnerable to edge-of-window bursts                   |
+| **Sliding Window Log**         | Sorted set of timestamps       | Exact rolling window                  | None               | Exact, but O(N) memory per key under high RPS                       |
+| **Token Bucket (Lazy Refill)** | Tokens + last-refill timestamp | Controlled by bucket capacity `B`     | None               | Smooth refill with explicit burst allowance                         |
+| **GCRA (Generic Cell Rate)**   | Single timestamp (`TAT`)       | Controlled by delay tolerance `tau`   | None               | Equivalent to leaky/token bucket in O(1) space with a single scalar |
 
 Primary references:
+
 - Brandur, "Rate Limiting, Cells, and GCRA": https://brandur.org/rate-limiting
 - Brandur, "Service Limits" (`redis-cell` / `CL.THROTTLE`): https://brandur.org/service-limits
 - Generic cell rate algorithm (GCRA) overview: https://en.wikipedia.org/wiki/Generic_cell_rate_algorithm
@@ -30,11 +31,13 @@ Primary references:
 ## 3. GCRA Math & Single-Timestamp State (`A65`)
 
 Given a sustained rate of `R` requests per period `P` and maximum burst `B`:
+
 - **Emission interval**: `T = P / R` (ideal spacing between requests).
 - **Delay tolerance**: `tau = T * B` (accumulated burst credit).
 - **Theoretical Arrival Time (`TAT`)**: Stored as a single timestamp per key.
 
 When a request arrives at time `t`:
+
 1. Compute `allow_at = TAT - tau`.
 2. If `t < allow_at`, **deny** the request and return `Retry-After = allow_at - t`.
 3. Otherwise **allow** the request and update `new_TAT = max(t, TAT) + T` (setting

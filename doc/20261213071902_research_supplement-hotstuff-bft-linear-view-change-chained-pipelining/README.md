@@ -12,6 +12,7 @@ This supplement synthesizes HotStuff from [HotStuff: BFT Consensus in the Lens o
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Linear `O(n)` Authenticator Complexity & Threshold Signatures
+
 - **Star Topology + Threshold Signatures**: Instead of PBFT's all-to-all `O(n^2)` broadcast (and `O(n^3)` view change), HotStuff routes votes through the view leader and aggregates `k = 2f + 1` partial signatures from a `(k, n)`-threshold signature scheme into a single constant-size **Quorum Certificate (`QC`)**.
 - **Complexity Comparison (after GST)**:
   - **PBFT**: `O(n^2)` normal path, `O(n^3)` view change (optimistically responsive).
@@ -19,17 +20,18 @@ This supplement synthesizes HotStuff from [HotStuff: BFT Consensus in the Lens o
   - **HotStuff**: **`O(n)`** normal path, **`O(n)`** view change, **`O(f * n)`** across `f` consecutive leader failures, **and** optimistically responsive (committing at actual network delay after GST without waiting for a worst-case delay bound).
 
 ### 2.2 Three-Phase Core, `safeNode` Predicate & Chained Pipelining
+
 - **Why Three Phases (Prepare, Pre-Commit, Commit)**: Adding a third voting phase lets replicas lock only after a `Pre-Commit QC` exists, so a new leader simply picks the **highest `QC`** it receives from `n - f` `new-view` messages without proving why earlier proposals failed -- unlocking linear `O(n)` view change while preserving optimistic responsiveness.
 - **`safeNode` & Pacemaker Separation**: HotStuff decouples **safety** (voting/commit rules enforced by `safeNode(node, qc)`) from **liveness** (the **Pacemaker** module that advances views and synchronizes leaders after GST).
 - **Chained HotStuff**: Because every phase has the exact same vote/QC structure, Chained HotStuff pipelines views so a single QC simultaneously serves as Prepare for block `b''`, Pre-Commit for `b'`, and Commit for `b` (a **three-chain** commit rule), amortizing latency and enabling frequent leader rotation.
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Liveness stalls across asynchronous partitions | Pacemaker timeouts fail to overlap honest replicas in the same view after GST | Implement exponential view-timeout backoff and view-synchronization messages inside the Pacemaker |
+| Hazard                                             | Root Cause                                                                            | Guardrail                                                                                                                           |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Liveness stalls across asynchronous partitions     | Pacemaker timeouts fail to overlap honest replicas in the same view after GST         | Implement exponential view-timeout backoff and view-synchronization messages inside the Pacemaker                                   |
 | Safety regression when customizing leader rotation | Relaxing the `safeNode` predicate or committing on a 2-chain without synchronous wait | Preserve the full `safeNode` locking rule and 3-chain commit invariant unless adopting an explicit 2-phase responsive variant proof |
-| Leader bandwidth bottleneck on huge validator sets | Single leader still fans out proposals to `n` replicas (`O(n)` per leader) | Combine HotStuff with erasure-coded proposal dissemination or rotating leaders per view |
+| Leader bandwidth bottleneck on huge validator sets | Single leader still fans out proposals to `n` replicas (`O(n)` per leader)            | Combine HotStuff with erasure-coded proposal dissemination or rotating leaders per view                                             |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

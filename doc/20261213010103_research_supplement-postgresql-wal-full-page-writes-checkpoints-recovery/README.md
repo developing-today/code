@@ -29,9 +29,9 @@ delta-only WAL replay cannot repair.
 
 ## 3. Checkpoint Pacing & I/O Smoothing (`H113`)
 
-| Parameter | Default | Role in WAL & I/O Balance |
-| --- | --- | --- |
-| `checkpoint_completion_target` | `0.9` | Spreads dirty-buffer writes across 90% of the checkpoint interval to avoid I/O spikes; reducing it is discouraged |
+| Parameter                             | Default        | Role in WAL & I/O Balance                                                                                                                                              |
+| ------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checkpoint_completion_target`        | `0.9`          | Spreads dirty-buffer writes across 90% of the checkpoint interval to avoid I/O spikes; reducing it is discouraged                                                      |
 | `checkpoint_timeout` / `max_wal_size` | `5min` / `1GB` | Controls how frequently checkpoints trigger; overly frequent checkpoints cause FPI write amplification, while overly sparse checkpoints lengthen crash-recovery replay |
 
 - **Checkpoint Is Not a Backup**: A checkpoint establishes a WAL crash-recovery

@@ -14,11 +14,11 @@
 
 ## 2. Reproducibility Flags: `--locked`, `--offline`, and `--frozen`
 
-| Flag | Lockfile Check | Network Access | Typical Use |
-| --- | --- | --- | --- |
-| `--locked` | Fails if `Cargo.lock` is missing or would be modified | Allowed | CI pre-fetch stage (`cargo fetch --locked`) |
-| `--offline` | Allowed to resolve using only locally cached crates | Prohibited | Disconnected local builds; note that resolution may pick older cached versions if `Cargo.lock` is absent |
-| `--frozen` | Equivalent to `--locked --offline` | Prohibited | Hermetic build stages after `cargo fetch --locked` |
+| Flag        | Lockfile Check                                        | Network Access | Typical Use                                                                                              |
+| ----------- | ----------------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------- |
+| `--locked`  | Fails if `Cargo.lock` is missing or would be modified | Allowed        | CI pre-fetch stage (`cargo fetch --locked`)                                                              |
+| `--offline` | Allowed to resolve using only locally cached crates   | Prohibited     | Disconnected local builds; note that resolution may pick older cached versions if `Cargo.lock` is absent |
+| `--frozen`  | Equivalent to `--locked --offline`                    | Prohibited     | Hermetic build stages after `cargo fetch --locked`                                                       |
 
 - Equivalent configuration can be set via `net.offline = true` in `.cargo/config.toml` or `CARGO_NET_OFFLINE=true`.
 

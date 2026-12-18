@@ -1,7 +1,7 @@
 # RFC 7089 -- HTTP Framework for Time-Based Access to Resource States (Memento)
 
 - **Track / Cells**: Track C (`C451`, `C452`, `C453`)
-- **Primary Source**: H. Van de Sompel, M. Nelson, and R. Sanderson, *RFC 7089: HTTP Framework for Time-Based Access to Resource States -- Memento* (Informational, December 2013): https://www.rfc-editor.org/info/rfc7089/
+- **Primary Source**: H. Van de Sompel, M. Nelson, and R. Sanderson, _RFC 7089: HTTP Framework for Time-Based Access to Resource States -- Memento_ (Informational, December 2013): https://www.rfc-editor.org/info/rfc7089/
 
 ## Architectural Abstractions
 

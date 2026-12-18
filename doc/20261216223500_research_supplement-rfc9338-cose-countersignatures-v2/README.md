@@ -16,10 +16,10 @@ RFC 9338 (published December 2022 as part of Internet Standard STD 96, updating 
 
 IANA registers two unprotected COSE header parameters for version 2 countersignatures:
 
-| Header Parameter | Label | Form | Capabilities |
-|---|---:|---|---|
-| `Countersignature version 2` | `11` | Full (`COSE_Countersignature`) | Mirrors `COSE_Signature` with protected headers, unprotected headers, and signature bytes; supports one or multiple countersignatures. |
-| `Countersignature0 version 2` | `12` | Abbreviated (`COSE_Countersignature0`) | Carries only raw signature bytes as a `bstr`; omits signer protected headers (`sign_protected`). |
+| Header Parameter              | Label | Form                                   | Capabilities                                                                                                                           |
+| ----------------------------- | ----: | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `Countersignature version 2`  |  `11` | Full (`COSE_Countersignature`)         | Mirrors `COSE_Signature` with protected headers, unprotected headers, and signature bytes; supports one or multiple countersignatures. |
+| `Countersignature0 version 2` |  `12` | Abbreviated (`COSE_Countersignature0`) | Carries only raw signature bytes as a `bstr`; omits signer protected headers (`sign_protected`).                                       |
 
 Because labels `11` and `12` live in the unprotected header map, adding or stripping a countersignature does not invalidate the primary object's protected header serialization.
 

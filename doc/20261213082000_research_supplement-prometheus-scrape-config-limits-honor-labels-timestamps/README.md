@@ -12,7 +12,9 @@ This supplement synthesizes Prometheus `global` and `<scrape_config>` ingestion 
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Scrape Timing & Ingestion Blast-Radius Limits
+
 Every `<scrape_config>` inherits defaults from `global` and can override them per job:
+
 - **`scrape_interval` & `scrape_timeout`**: Defaults are `1m` and `10s`. `scrape_timeout` **cannot be greater than `scrape_interval`**; exceeding it fails configuration validation.
 - **`body_size_limit`** (default `0` = unlimited, e.g., `100MB`): Uncompressed HTTP response bodies larger than this limit fail the scrape immediately before full sample ingestion (experimental).
 - **`sample_limit`** (default `0`): Per-scrape cap on the number of scraped samples accepted post `metric_relabel_configs`; exceeding it marks the entire scrape failed rather than partially ingesting.
@@ -24,16 +26,17 @@ Every `<scrape_config>` inherits defaults from `global` and can override them pe
 - **`native_histogram_bucket_limit`** (default `0`): Caps buckets per native histogram; combined with `native_histogram_min_bucket_factor`, Prometheus reduces histogram resolution until bucket counts fit within the limit rather than dropping the whole scrape.
 
 ### 2.2 Label & Timestamp Conflict Semantics
+
 - **`honor_labels`** (default `false`): Controls how Prometheus resolves collisions between target-exposed labels and server-attached labels (`job`, `instance`, service-discovery labels). With `false`, Prometheus prefixes the scraped label with `exported_` and preserves server-attached labels; setting `true` trusts target-supplied labels (intended for federation or Pushgateway, never untrusted workloads).
 - **`honor_timestamps`** (default `true`): Controls whether Prometheus uses explicit timestamps emitted by the target (`true`) or replaces them with the scrape timestamp (`false`). Setting `honor_timestamps: false` protects TSDB ingestion against targets with skewed clocks or stale cached timestamps.
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Cardinality explosion OOM-kills Prometheus | Unbounded `sample_limit` / `body_size_limit` on multi-tenant or high-churn jobs | Set explicit `sample_limit`, `body_size_limit`, and `label_value_length_limit` on every `scrape_config` |
-| Target spoofs `job` or `instance` labels | Enabling `honor_labels: true` on non-federated application endpoints | Keep `honor_labels: false` by default; reserve `true` strictly for trusted federation / Pushgateway jobs |
-| Out-of-order / rejected samples from exporter clock skew | Target emits stale or future timestamps with `honor_timestamps: true` | Set `honor_timestamps: false` unless target-side timestamps are strictly required and synchronized |
+| Hazard                                                   | Root Cause                                                                      | Guardrail                                                                                                |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Cardinality explosion OOM-kills Prometheus               | Unbounded `sample_limit` / `body_size_limit` on multi-tenant or high-churn jobs | Set explicit `sample_limit`, `body_size_limit`, and `label_value_length_limit` on every `scrape_config`  |
+| Target spoofs `job` or `instance` labels                 | Enabling `honor_labels: true` on non-federated application endpoints            | Keep `honor_labels: false` by default; reserve `true` strictly for trusted federation / Pushgateway jobs |
+| Out-of-order / rejected samples from exporter clock skew | Target emits stale or future timestamps with `honor_timestamps: true`           | Set `honor_timestamps: false` unless target-side timestamps are strictly required and synchronized       |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

@@ -14,14 +14,14 @@ PostgreSQL stores row-level locks directly inside heap tuple headers (using tran
 
 `pgrowlocks('table_name')` returns one row per currently locked heap tuple:
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `locked_row` | `tid` | Physical tuple identifier `(block, offset)` of the locked row |
-| `locker` | `xid` | Transaction ID of the locker, or multixact ID when `multi` is true |
-| `multi` | `boolean` | `true` when multiple transactions concurrently hold locks via a multixact |
-| `xids` | `xid[]` | Array of locking transaction IDs (expanded for multixacts) |
-| `modes` | `text[]` | Lock modes held: `For Key Share`, `For Share`, `For No Key Update`, `No Key Update`, `For Update`, or `Update` |
-| `pids` | `integer[]` | Backend process IDs corresponding to the locking transactions |
+| Column       | Type        | Meaning                                                                                                        |
+| ------------ | ----------- | -------------------------------------------------------------------------------------------------------------- |
+| `locked_row` | `tid`       | Physical tuple identifier `(block, offset)` of the locked row                                                  |
+| `locker`     | `xid`       | Transaction ID of the locker, or multixact ID when `multi` is true                                             |
+| `multi`      | `boolean`   | `true` when multiple transactions concurrently hold locks via a multixact                                      |
+| `xids`       | `xid[]`     | Array of locking transaction IDs (expanded for multixacts)                                                     |
+| `modes`      | `text[]`    | Lock modes held: `For Key Share`, `For Share`, `For No Key Update`, `No Key Update`, `For Update`, or `Update` |
+| `pids`       | `integer[]` | Backend process IDs corresponding to the locking transactions                                                  |
 
 - Note on PostgreSQL 17+ mode naming: `Share` and `Key Share` labels were aligned to `For Share` and `For Key Share` for consistency with SQL `SELECT ... FOR ...` syntax.
 

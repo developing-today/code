@@ -13,25 +13,28 @@ A local-first personal datastore handles sensitive user knowledge and credential
 ## 2. Primary Precedents and Mechanisms
 
 ### E46: Build Provenance and Attestations (SLSA v1.0 & `in-toto`)
+
 - **SLSA v1.0 Build Levels**: Defines progressive assurance levels from basic scripted provenance (Build L1) to hosted build-service signed provenance (Build L2) and hardened, isolated, non-falsifiable build platforms (Build L3) ([SLSA v1.0 Spec](https://slsa.dev/spec/v1.0/)).
 - **`in-toto` Attestation Framework**: Provides a standard JSON envelope (`Statement` binding artifact SHA256 subjects to typed `predicate` payloads such as SLSA Provenance or VEX) so downstream consumers can verify build origin mechanically before executing a binary ([in-toto](https://in-toto.io/)).
 
 ### E47: Keyless Artifact Signing and Transparency (Sigstore)
+
 - **Sigstore Stack**: Replaces brittle long-lived GPG/signing keys with short-lived X.509 certificates issued by Fulcio (bound to CI OIDC workload identities), signed via Cosign, and recorded in the immutable Rekor transparency log so any unauthorized release signature is publicly auditable ([Sigstore Documentation](https://docs.sigstore.dev/)).
 - **Consumer Verification**: Users and package managers verify both the artifact digest and the exact CI repository/workflow OIDC identity embedded in the Fulcio certificate rather than trusting a manually copied public key.
 
 ### E48: Rust Dependency Auditing (`cargo-vet` & RustSec)
+
 - **RustSec Advisory Database**: Tracks known vulnerabilities (`RUSTSEC-*`), unmaintained crates, and unsound APIs across crates.io, enforced in CI via `cargo-audit` or `cargo-deny` ([RustSec](https://github.com/rustsec/rustsec)).
 - **Mozilla `cargo-vet`**: Goes beyond known-CVE blacklists by requiring every third-party crate version in `Cargo.lock` to have an explicit audit entry (local or imported from trusted organizations like Mozilla, Google, or Bytecode Alliance) and tracking incremental diff audits on version bumps ([cargo-vet](https://mozilla.github.io/cargo-vet/)).
 
 ## 3. Comparative Design Matrix
 
-| Control Layer | Threat Mitigated | Primary Tool / Standard | Enforcement Point |
-| :--- | :--- | :--- | :--- |
-| Known CVE / unsoundness check | Publicly disclosed vulns in crates | RustSec (`cargo-audit` / `cargo-deny`) | PR CI + nightly cron |
-| Source-level dependency review | Malicious crate publish / account takeover | `cargo-vet` (diff audits + imports) | `Cargo.lock` change gate |
-| Build provenance attestation | Compromised developer laptop / tampered binary | SLSA v1.0 + `in-toto` | Release CI workflow |
-| Public signature transparency | Rogue release signing / key theft | Sigstore (Fulcio + Rekor + Cosign) | Release publish + user verify |
+| Control Layer                  | Threat Mitigated                               | Primary Tool / Standard                | Enforcement Point             |
+| :----------------------------- | :--------------------------------------------- | :------------------------------------- | :---------------------------- |
+| Known CVE / unsoundness check  | Publicly disclosed vulns in crates             | RustSec (`cargo-audit` / `cargo-deny`) | PR CI + nightly cron          |
+| Source-level dependency review | Malicious crate publish / account takeover     | `cargo-vet` (diff audits + imports)    | `Cargo.lock` change gate      |
+| Build provenance attestation   | Compromised developer laptop / tampered binary | SLSA v1.0 + `in-toto`                  | Release CI workflow           |
+| Public signature transparency  | Rogue release signing / key theft              | Sigstore (Fulcio + Rekor + Cosign)     | Release publish + user verify |
 
 ## 4. Concrete Implications for `pkgs/id`
 
@@ -41,8 +44,8 @@ A local-first personal datastore handles sensitive user knowledge and credential
 
 ## 5. Primary Sources (Verified HTTP 200)
 
-1. OpenSSF, *SLSA v1.0 Specification*: https://slsa.dev/spec/v1.0/
-2. Sigstore Documentation, *Fulcio, Rekor, and Cosign*: https://docs.sigstore.dev/
-3. Mozilla, *`cargo-vet` Supply-Chain Auditing for Rust*: https://mozilla.github.io/cargo-vet/
-4. RustSec, *RustSec Advisory Database* (GitHub): https://github.com/rustsec/rustsec
-5. Linux Foundation, *`in-toto` Attestation Framework*: https://in-toto.io/
+1. OpenSSF, _SLSA v1.0 Specification_: https://slsa.dev/spec/v1.0/
+2. Sigstore Documentation, _Fulcio, Rekor, and Cosign_: https://docs.sigstore.dev/
+3. Mozilla, _`cargo-vet` Supply-Chain Auditing for Rust_: https://mozilla.github.io/cargo-vet/
+4. RustSec, _RustSec Advisory Database_ (GitHub): https://github.com/rustsec/rustsec
+5. Linux Foundation, _`in-toto` Attestation Framework_: https://in-toto.io/

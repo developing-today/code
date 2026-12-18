@@ -9,8 +9,8 @@
 
 Dynamic dispatch in Rust uses trait objects (`&dyn Trait`, `Box<dyn Trait>`)
 to erase concrete types behind a uniform interface without monomorphization
-code bloat. However, only *dyn-compatible* traits (formerly called *object
-safe* prior to Rust 1.84.0) can be turned into `dyn Trait`. Understanding the
+code bloat. However, only _dyn-compatible_ traits (formerly called _object
+safe_ prior to Rust 1.84.0) can be turned into `dyn Trait`. Understanding the
 fat-pointer representation and the exact compiler rules prevents late-stage API
 refactors when designing plugin or registry traits.
 
@@ -29,13 +29,13 @@ refactors when designing plugin or registry traits.
 
 ## 3. Dyn-Compatibility Rules (Formerly Object Safety) (`D92`)
 
-| Requirement | Why the Compiler Enforces It | Disallowed Example |
-| --- | --- | --- |
-| **No `Self: Sized` supertrait** | `dyn Trait` is unsized (`!Sized`), so `dyn Trait` could not implement `Trait` | `trait Foo: Sized` |
-| **No generic type parameters on dispatchable methods** | A vtable has a fixed slot per method and cannot store infinitely many monomorphizations | `fn parse<T>(&self, x: T)` |
-| **No `Self` by value in args or return (except receiver)** | Caller does not know concrete size or layout of `Self` across the vtable boundary | `fn clone_val(&self) -> Self` |
+| Requirement                                                | Why the Compiler Enforces It                                                                           | Disallowed Example                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| **No `Self: Sized` supertrait**                            | `dyn Trait` is unsized (`!Sized`), so `dyn Trait` could not implement `Trait`                          | `trait Foo: Sized`                                                                              |
+| **No generic type parameters on dispatchable methods**     | A vtable has a fixed slot per method and cannot store infinitely many monomorphizations                | `fn parse<T>(&self, x: T)`                                                                      |
+| **No `Self` by value in args or return (except receiver)** | Caller does not know concrete size or layout of `Self` across the vtable boundary                      | `fn clone_val(&self) -> Self`                                                                   |
 | **No `async fn` or return-position `impl Trait` (RPITIT)** | Each concrete implementor returns a distinct opaque future/type whose size is unknown at the call site | `async fn run(&self)` (stabilized in 1.75 for static dispatch, not yet natively dyn-compatible) |
-| **No associated constants or unconstrained GATs** | Vtables do not carry arbitrary constant payloads or generic associated type projections | `const ID: u32;` |
+| **No associated constants or unconstrained GATs**          | Vtables do not carry arbitrary constant payloads or generic associated type projections                | `const ID: u32;`                                                                                |
 
 ## 4. `where Self: Sized` Opt-Outs & Design Patterns (`D93`)
 

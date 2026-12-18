@@ -16,11 +16,11 @@ fractional integer counts, and missed scrape-gap anomalies.
 
 ## 2. Function Semantics & Trade-Offs (`G94`)
 
-| Function | Samples Used in Window | Output Unit | Primary Use Case |
-| --- | --- | --- | --- |
-| **`rate(v[d])`** | All samples in range `d` (first-to-last delta plus reset adjustments) | Per-second average rate | Throughput charts, SLO alerting, recording rules |
-| **`irate(v[d])`** | Only the **last two** samples within range `d` | Per-second instantaneous rate | Zoomed-in volatile graphs of fast-moving counters (avoid in alerts or long-range graphs) |
-| **`increase(v[d])`** | All samples in range `d` (equivalent to `rate(v[d]) * d_seconds`) | Estimated total increase over `d` | Total request/error counts over an interval (e.g., `[1h]`, `[24h]`) |
+| Function             | Samples Used in Window                                                | Output Unit                       | Primary Use Case                                                                         |
+| -------------------- | --------------------------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------- |
+| **`rate(v[d])`**     | All samples in range `d` (first-to-last delta plus reset adjustments) | Per-second average rate           | Throughput charts, SLO alerting, recording rules                                         |
+| **`irate(v[d])`**    | Only the **last two** samples within range `d`                        | Per-second instantaneous rate     | Zoomed-in volatile graphs of fast-moving counters (avoid in alerts or long-range graphs) |
+| **`increase(v[d])`** | All samples in range `d` (equivalent to `rate(v[d]) * d_seconds`)     | Estimated total increase over `d` | Total request/error counts over an interval (e.g., `[1h]`, `[24h]`)                      |
 
 - **Counters Only**: Never apply `rate()`, `irate()`, or `increase()` to
   gauges; a legitimate downward drop in a gauge is misinterpreted as a counter
@@ -52,7 +52,7 @@ fractional integer counts, and missed scrape-gap anomalies.
   interval (minimum 2 samples to return a value), and preferably `4x` the scrape
   interval to tolerate a missed scrape without dropping series.
 - **Apply Before Aggregating**: Always compute `rate()` or `increase()` on the
-  raw counter series *before* calling `sum()` or `avg()` (`sum(rate(x[5m]))`,
+  raw counter series _before_ calling `sum()` or `avg()` (`sum(rate(x[5m]))`,
   never `rate(sum(x)[5m])`), because summing first masks individual pod resets.
 - **Error-Ratio Consistency**: Compute ratios by dividing matching `rate()` or
   matching `increase()` expressions over identical range windows.

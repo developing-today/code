@@ -17,12 +17,12 @@
 
 When `--error-format=json` is active, the `--json` flag accepts a comma-separated list of options that refine the emitted JSON stream. Cargo routinely invokes `rustc` with `--error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat`:
 
-| `--json` Option | Effect |
-| --- | --- |
+| `--json` Option            | Effect                                                                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `diagnostic-rendered-ansi` | Includes ANSI color escape sequences inside the `rendered` field of diagnostic JSON objects (by default, `rendered` omits ANSI color codes) |
-| `diagnostic-short` | Uses the `short` diagnostic style for the `rendered` text field inside JSON diagnostics |
-| `artifacts` | Instructs `rustc` to emit JSON artifact notification objects as output files (`dep-info`, `metadata`, `link`, etc.) are written |
-| `future-incompat` | Emits structured JSON reports for future-incompatibility lint warnings so build tools can aggregate and surface upcoming breaking changes |
+| `diagnostic-short`         | Uses the `short` diagnostic style for the `rendered` text field inside JSON diagnostics                                                     |
+| `artifacts`                | Instructs `rustc` to emit JSON artifact notification objects as output files (`dep-info`, `metadata`, `link`, etc.) are written             |
+| `future-incompat`          | Emits structured JSON reports for future-incompatibility lint warnings so build tools can aggregate and surface upcoming breaking changes   |
 
 ## 3. Tooling Integration Patterns
 

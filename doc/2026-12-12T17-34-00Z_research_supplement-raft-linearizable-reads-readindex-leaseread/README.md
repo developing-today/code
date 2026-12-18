@@ -16,11 +16,11 @@ clock assumptions.
 
 ## 2. Comparing Raft Linearizable Read Strategies (`A94`)
 
-| Strategy | Disk / Log Overhead | Network Round-Trips | Clock Assumption |
-| --- | --- | --- | --- |
-| **Log-Routed Read** | High (appends & fsyncs a read entry to Raft WAL) | 1 AppendEntries quorum RTT | None (purely asynchronous safety) |
-| **`ReadIndex`** | **Zero** (no WAL write) | 1 batched heartbeat quorum RTT | None (purely asynchronous safety) |
-| **`LeaseRead`** | **Zero** (no WAL write) | **Zero** during valid lease window | **Bounded clock drift** (unsafe under severe clock skew or long GC/VM pauses) |
+| Strategy            | Disk / Log Overhead                              | Network Round-Trips                | Clock Assumption                                                              |
+| ------------------- | ------------------------------------------------ | ---------------------------------- | ----------------------------------------------------------------------------- |
+| **Log-Routed Read** | High (appends & fsyncs a read entry to Raft WAL) | 1 AppendEntries quorum RTT         | None (purely asynchronous safety)                                             |
+| **`ReadIndex`**     | **Zero** (no WAL write)                          | 1 batched heartbeat quorum RTT     | None (purely asynchronous safety)                                             |
+| **`LeaseRead`**     | **Zero** (no WAL write)                          | **Zero** during valid lease window | **Bounded clock drift** (unsafe under severe clock skew or long GC/VM pauses) |
 
 ## 3. `ReadIndex` Protocol & Linearizable Follower Reads (`A95`)
 

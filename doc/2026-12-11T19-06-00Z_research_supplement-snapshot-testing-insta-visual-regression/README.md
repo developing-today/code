@@ -36,12 +36,12 @@ Playwright provides both bitmap comparisons (`toHaveScreenshot`) and structural 
 
 ## 3. Comparative Summary
 
-| Verification Layer | Comparison Unit | Cross-OS Stability | Primary Regression Caught |
-| --- | --- | --- | --- |
-| `insta` structured snapshots | Normalized YAML/JSON | High | CLI, AST, and diagnostic format changes |
-| Golden wire vectors | Exact bytes | 100% deterministic | Wire layout and signature digest breaks |
-| Playwright ARIA snapshots | Semantic tree | High across OSes | Missing labels, broken roles, UI structure bugs |
-| Playwright visual baselines | Rendered pixels | Pinned Linux container | CSS layout, overlap, and spacing bugs |
+| Verification Layer           | Comparison Unit      | Cross-OS Stability     | Primary Regression Caught                       |
+| ---------------------------- | -------------------- | ---------------------- | ----------------------------------------------- |
+| `insta` structured snapshots | Normalized YAML/JSON | High                   | CLI, AST, and diagnostic format changes         |
+| Golden wire vectors          | Exact bytes          | 100% deterministic     | Wire layout and signature digest breaks         |
+| Playwright ARIA snapshots    | Semantic tree        | High across OSes       | Missing labels, broken roles, UI structure bugs |
+| Playwright visual baselines  | Rendered pixels      | Pinned Linux container | CSS layout, overlap, and spacing bugs           |
 
 ## 4. Design Takeaways for ID
 

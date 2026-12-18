@@ -40,12 +40,12 @@ unused_dependencies = "deny"
 
 ## 4. Complementary CI and Build Controls (Cargo 1.97-1.100)
 
-| Setting / Behavior | Release | Role in CI and Build Pipelines |
-| --- | --- | --- |
-| `build.warnings = "deny"` | Cargo 1.97+ | Controls how lint warnings from local packages are treated without passing `-Dwarnings` via `RUSTFLAGS` (which can break upstream dependencies or cache keys). |
-| `resolver.lockfile-path` | Cargo 1.97+ | Specifies an alternate path for `Cargo.lock` during resolution, supporting read-only source trees and hermetic build mounts. |
-| `cargo-install` lockfile default | Cargo 1.100 | Uses the lockfile packaged inside the `.crate` tarball by default; `--locked` in `cargo install` becomes a no-op. |
-| Intermediate build artifact layout | Cargo 1.100 | Internal build directory layout changed; external tooling must consume Cargo JSON messages (`--message-format=json`) instead of hard-coding target directory paths. |
+| Setting / Behavior                       | Release     | Role in CI and Build Pipelines                                                                                                                                                              |
+| ---------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build.warnings = "deny"`                | Cargo 1.97+ | Controls how lint warnings from local packages are treated without passing `-Dwarnings` via `RUSTFLAGS` (which can break upstream dependencies or cache keys).                              |
+| `resolver.lockfile-path`                 | Cargo 1.97+ | Specifies an alternate path for `Cargo.lock` during resolution, supporting read-only source trees and hermetic build mounts.                                                                |
+| `cargo-install` lockfile default         | Cargo 1.100 | Uses the lockfile packaged inside the `.crate` tarball by default; `--locked` in `cargo install` becomes a no-op.                                                                           |
+| Intermediate build artifact layout       | Cargo 1.100 | Internal build directory layout changed; external tooling must consume Cargo JSON messages (`--message-format=json`) instead of hard-coding target directory paths.                         |
 | Edition 2024 `default-features` override | Cargo 1.99+ | Workspace members on Edition 2024+ can set `dep = { workspace = true, default-features = false }` to disable default features even when `[workspace.dependencies]` enables them (RFC 3945). |
 
 ## 5. Verification Checklist for Adopting Workspaces

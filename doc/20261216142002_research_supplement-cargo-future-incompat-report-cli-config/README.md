@@ -10,13 +10,13 @@ By default, `rustc` caps lints inside external dependencies (`--cap-lints allow`
 
 ## 2. CLI Commands and Flags
 
-| Command / Flag | Purpose | Notes |
-| --- | --- | --- |
-| `cargo report future-incompatibilities` | Displays the most recent saved future-incompat report | Alias `cargo report future-incompat` is accepted; exits `0` on success, `101` on failure. |
-| `--id <ID>` | Selects a specific Cargo-generated report identifier | Matches the ID printed in the build summary notice; defaults to the latest report when omitted. |
-| `-p, --package <SPEC>` | Filters the report to a single package (e.g., `my-dep@0.0.1`) | Useful in large workspaces with dozens of transitive dependencies. |
-| `--future-incompat-report` | Re-runs a build (`cargo check` / `cargo build`) and prints the full report inline | Avoids a separate `cargo report` invocation in ephemeral CI logs. |
-| `--locked` / `--offline` | Enforces lockfile parity or offline execution | Supported as standard manifest options on `cargo report future-incompatibilities`. |
+| Command / Flag                          | Purpose                                                                           | Notes                                                                                           |
+| --------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `cargo report future-incompatibilities` | Displays the most recent saved future-incompat report                             | Alias `cargo report future-incompat` is accepted; exits `0` on success, `101` on failure.       |
+| `--id <ID>`                             | Selects a specific Cargo-generated report identifier                              | Matches the ID printed in the build summary notice; defaults to the latest report when omitted. |
+| `-p, --package <SPEC>`                  | Filters the report to a single package (e.g., `my-dep@0.0.1`)                     | Useful in large workspaces with dozens of transitive dependencies.                              |
+| `--future-incompat-report`              | Re-runs a build (`cargo check` / `cargo build`) and prints the full report inline | Avoids a separate `cargo report` invocation in ephemeral CI logs.                               |
+| `--locked` / `--offline`                | Enforces lockfile parity or offline execution                                     | Supported as standard manifest options on `cargo report future-incompatibilities`.              |
 
 ### Common Inspection Examples
 

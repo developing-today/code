@@ -40,7 +40,6 @@ If every attempted surface rejects dispatch (for example, HTTP 422 “Actions ha
 
 The `--repo` value is the repository to build or test. Fleet chooses the runner repository independently; `fleet queue surfaces` prints the configured placement registry. The runner identity must be able to fetch the target. The public fork pool cannot build private targets.
 
-
 ### Targeted ID smoke checks
 
 For a small ID change that needs a synchronous result before merge, select

@@ -5,7 +5,7 @@
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
   - The Cargo Book, `cargo init`: https://doc.rust-lang.org/cargo/commands/cargo-init.html
-  - The Cargo Book, *Cargo Commands*: https://doc.rust-lang.org/cargo/commands/
+  - The Cargo Book, _Cargo Commands_: https://doc.rust-lang.org/cargo/commands/
 
 ## 1. Directory Creation vs. In-Place Initialization (I286)
 
@@ -22,10 +22,10 @@
 
 ## 2. Rust Edition, VCS Initialization, and Registry Controls (I287)
 
-| Flag | Default / Behavior | Allowed Values |
-| :--- | :--- | :--- |
-| `--edition <edition>` | Sets `package.edition` in `Cargo.toml` (default `2024` on current toolchains). | `2015`, `2018`, `2021`, `2024` |
-| `--vcs <vcs>` | Initializes a new VCS repository (default `git`, or `cargo-new.vcs` config value, or `none` if already inside an existing VCS repository). | `git`, `hg`, `pijul`, `fossil`, `none` |
+| Flag                    | Default / Behavior                                                                                                                                                            | Allowed Values                            |
+| :---------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------- |
+| `--edition <edition>`   | Sets `package.edition` in `Cargo.toml` (default `2024` on current toolchains).                                                                                                | `2015`, `2018`, `2021`, `2024`            |
+| `--vcs <vcs>`           | Initializes a new VCS repository (default `git`, or `cargo-new.vcs` config value, or `none` if already inside an existing VCS repository).                                    | `git`, `hg`, `pijul`, `fossil`, `none`    |
 | `--registry <registry>` | Sets `package.publish` in `Cargo.toml` to restrict publishing to the named registry; falls back to `registry.default` config if configured, otherwise leaves `publish` unset. | Any registry name defined in Cargo config |
 
 ## 3. Configuration Overrides, Common Flags, and Exit Status (I288)

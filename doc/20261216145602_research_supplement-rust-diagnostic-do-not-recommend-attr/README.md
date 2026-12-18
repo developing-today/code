@@ -8,16 +8,16 @@
 
 In Rust libraries with layered generic traits or blanket implementations (such as ORMs, serialization frameworks, or type-level state machines), a missing trait bound on a user's concrete type often causes `rustc` to traverse internal blanket `impl` blocks and emit confusing errors pointing to private helper traits rather than the public trait the caller actually failed to satisfy.
 
-The **`#[diagnostic::do_not_recommend]`** attribute -- defined alongside `#[diagnostic::on_unimplemented]` in the Rust Reference's *Diagnostic attributes* chapter -- instructs the compiler **not** to suggest or report a specific trait implementation as a candidate when explaining a failed trait bound, steering the diagnostic back toward the high-level trait the user invoked.
+The **`#[diagnostic::do_not_recommend]`** attribute -- defined alongside `#[diagnostic::on_unimplemented]` in the Rust Reference's _Diagnostic attributes_ chapter -- instructs the compiler **not** to suggest or report a specific trait implementation as a candidate when explaining a failed trait bound, steering the diagnostic back toward the high-level trait the user invoked.
 
 ## 2. Semantics and Behavioral Guarantees
 
-| Aspect | Guarantee |
-| --- | --- |
-| **Type Checking & Coherence** | Strictly zero impact on trait resolution, method dispatch, coherence, or generated code. It affects compiler error reporting only. |
-| **Target Item** | Applied directly to a `trait` implementation (`impl ... for ...`) that acts as an internal bridge, blanket fallback, or unidiomatic conversion path. |
-| **Diagnostic Effect** | Tells `rustc` not to surface that trait implementation in unsatisfied-bound notes/suggestions, instead reporting the outer missing trait bound directly. |
-| **Forward Compatibility** | Part of the `#[diagnostic::...]` namespace, where unknown or unsupported diagnostic hints are designed to degrade gracefully without breaking compilation. |
+| Aspect                        | Guarantee                                                                                                                                                  |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Type Checking & Coherence** | Strictly zero impact on trait resolution, method dispatch, coherence, or generated code. It affects compiler error reporting only.                         |
+| **Target Item**               | Applied directly to a `trait` implementation (`impl ... for ...`) that acts as an internal bridge, blanket fallback, or unidiomatic conversion path.       |
+| **Diagnostic Effect**         | Tells `rustc` not to surface that trait implementation in unsatisfied-bound notes/suggestions, instead reporting the outer missing trait bound directly.   |
+| **Forward Compatibility**     | Part of the `#[diagnostic::...]` namespace, where unknown or unsupported diagnostic hints are designed to degrade gracefully without breaking compilation. |
 
 ### Conceptual Usage Pattern
 
@@ -34,8 +34,8 @@ Without `#[diagnostic::do_not_recommend]`, passing a type that does not implemen
 
 ## 3. Interaction with `#[diagnostic::on_unimplemented]`
 
-- **`on_unimplemented`** customizes the *message, label, and note* shown when a specific trait is not satisfied.
-- **`do_not_recommend`** prunes noisy *blanket or intermediate `impl` blocks* from the trait-solver error search tree so the compiler actually reaches and displays the right top-level trait error (including any `on_unimplemented` message attached to it).
+- **`on_unimplemented`** customizes the _message, label, and note_ shown when a specific trait is not satisfied.
+- **`do_not_recommend`** prunes noisy _blanket or intermediate `impl` blocks_ from the trait-solver error search tree so the compiler actually reaches and displays the right top-level trait error (including any `on_unimplemented` message attached to it).
 
 ## 4. Library Authoring Guidelines
 

@@ -16,15 +16,16 @@ violations, and memory leaks directly.
 
 ## 2. UB Classes & Aliasing Models Checked by Miri (`I55`)
 
-| Check Category | What Miri Detects | Relevant Flag / Note |
-| --- | --- | --- |
-| **Memory & Alignment** | Out-of-bounds accesses, use-after-free, uninitialized reads, unaligned accesses/references | Always enabled by default |
-| **Invariants & Intrinsics** | Invalid `bool` / enum discriminants, reaching `unreachable_unchecked`, overlapping `copy_nonoverlapping` | Always enabled by default |
-| **Concurrency & Weak Memory** | Data races and emulation of weak memory effects (atomic reads returning stale values) | Catches missing `Acquire`/`Release` pairs even on x86-64 hosts |
+| Check Category                        | What Miri Detects                                                                                               | Relevant Flag / Note                                              |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| **Memory & Alignment**                | Out-of-bounds accesses, use-after-free, uninitialized reads, unaligned accesses/references                      | Always enabled by default                                         |
+| **Invariants & Intrinsics**           | Invalid `bool` / enum discriminants, reaching `unreachable_unchecked`, overlapping `copy_nonoverlapping`        | Always enabled by default                                         |
+| **Concurrency & Weak Memory**         | Data races and emulation of weak memory effects (atomic reads returning stale values)                           | Catches missing `Acquire`/`Release` pairs even on x86-64 hosts    |
 | **Aliasing (Stacked / Tree Borrows)** | Reference aliasing violations under Stacked Borrows (default) or Tree Borrows (`MIRIFLAGS=-Zmiri-tree-borrows`) | Tree Borrows relaxes certain patterns rejected by Stacked Borrows |
-| **Memory Leaks & Endianness** | Allocations unreachable from global statics at exit; cross-interpretation for big/little-endian targets | Emulates other target triples without target hardware |
+| **Memory Leaks & Endianness**         | Allocations unreachable from global statics at exit; cross-interpretation for big/little-endian targets         | Emulates other target triples without target hardware             |
 
 Primary references:
+
 - `rust-lang/miri` official repository & capabilities overview: https://github.com/rust-lang/miri
 - Miri Tree Borrows flag (`MIRIFLAGS=-Zmiri-tree-borrows`) discussion: https://github.com/rust-lang/miri/issues/3657
 

@@ -17,12 +17,12 @@
 
 ## 2. Parallel Restore (`-j` / `--jobs`) and Atomicity Trade-Offs
 
-| Option | Behavior | Hard Compatibility Constraints |
-| --- | --- | --- |
-| `-j njobs` / `--jobs=njobs` | Runs data loading, index builds, and constraint creation concurrently across up to `njobs` sessions. | Requires custom (`-Fc`) or directory (`-Fd`) format from a regular file/directory (never stdin/pipe). Mutually exclusive with `--single-transaction`. |
-| `-1` / `--single-transaction` | Wraps the entire restore in `BEGIN` / `COMMIT` for all-or-nothing atomicity. | Implies `--exit-on-error`. Cannot be combined with `--jobs` (`-j`) or `--create` (`-C`). |
-| `-e` / `--exit-on-error` | Halts immediately on the first SQL error instead of continuing and leaving a partially restored schema. | Default `pg_restore` behavior continues past errors unless `-e` or `-1` is explicitly passed. |
-| `--section=pre-data\|data\|post-data` | Restores one phase at a time (`pre-data` DDL, `data` table rows + large objects, `post-data` indexes/triggers/rules/constraints). | Enables custom actions or differing `-j` concurrency between bulk data load and index builds. |
+| Option                                | Behavior                                                                                                                          | Hard Compatibility Constraints                                                                                                                        |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-j njobs` / `--jobs=njobs`           | Runs data loading, index builds, and constraint creation concurrently across up to `njobs` sessions.                              | Requires custom (`-Fc`) or directory (`-Fd`) format from a regular file/directory (never stdin/pipe). Mutually exclusive with `--single-transaction`. |
+| `-1` / `--single-transaction`         | Wraps the entire restore in `BEGIN` / `COMMIT` for all-or-nothing atomicity.                                                      | Implies `--exit-on-error`. Cannot be combined with `--jobs` (`-j`) or `--create` (`-C`).                                                              |
+| `-e` / `--exit-on-error`              | Halts immediately on the first SQL error instead of continuing and leaving a partially restored schema.                           | Default `pg_restore` behavior continues past errors unless `-e` or `-1` is explicitly passed.                                                         |
+| `--section=pre-data\|data\|post-data` | Restores one phase at a time (`pre-data` DDL, `data` table rows + large objects, `post-data` indexes/triggers/rules/constraints). | Enables custom actions or differing `-j` concurrency between bulk data load and index builds.                                                         |
 
 ## 3. Selective and Reordered Restores via TOC Lists (`-l` / `-L`)
 

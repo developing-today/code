@@ -18,15 +18,16 @@ plaintext XORs or compromising authentication keys.
 
 ## 2. Construction, POLYVAL & AES-GCM Comparison (`B82`)
 
-| Property | Standard AES-GCM | AES-GCM-SIV (RFC 8452) |
-| --- | --- | --- |
-| **Per-Nonce Key Derivation** | Uses the static key directly for CTR and GHASH | Derives fresh per-nonce **message-encryption key** and **message-authentication key** from the key-generating key and 96-bit nonce |
-| **Authenticator & Input** | GHASH computed over **ciphertext** + AAD | **POLYVAL** (byte-reversed GHASH over $GF(2^{128})$) computed over **plaintext** + AAD |
-| **Synthetic IV / Counter Block** | Derived directly from nonce + counter | 128-bit tag = `AES_ENC(msg_enc_key, (POLYVAL XOR nonce) & mask)` becomes both the authentication tag and the initial CTR block (with top bit set) |
-| **Nonce-Reuse Failure Mode** | Catastrophic (plaintext XOR leak + GHASH key recovery / universal forgery) | Minimal deterministic leak (equality of identical `(nonce, AAD, plaintext)` tuples only) |
-| **Pass Count & Throughput** | Single-pass streaming encryption/decryption | **Two-pass encryption** (must hash full plaintext before encrypting); decryption is ~5% slower than AES-GCM on multi-KB messages, encryption ~2/3 the speed |
+| Property                         | Standard AES-GCM                                                           | AES-GCM-SIV (RFC 8452)                                                                                                                                      |
+| -------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Per-Nonce Key Derivation**     | Uses the static key directly for CTR and GHASH                             | Derives fresh per-nonce **message-encryption key** and **message-authentication key** from the key-generating key and 96-bit nonce                          |
+| **Authenticator & Input**        | GHASH computed over **ciphertext** + AAD                                   | **POLYVAL** (byte-reversed GHASH over $GF(2^{128})$) computed over **plaintext** + AAD                                                                      |
+| **Synthetic IV / Counter Block** | Derived directly from nonce + counter                                      | 128-bit tag = `AES_ENC(msg_enc_key, (POLYVAL XOR nonce) & mask)` becomes both the authentication tag and the initial CTR block (with top bit set)           |
+| **Nonce-Reuse Failure Mode**     | Catastrophic (plaintext XOR leak + GHASH key recovery / universal forgery) | Minimal deterministic leak (equality of identical `(nonce, AAD, plaintext)` tuples only)                                                                    |
+| **Pass Count & Throughput**      | Single-pass streaming encryption/decryption                                | **Two-pass encryption** (must hash full plaintext before encrypting); decryption is ~5% slower than AES-GCM on multi-KB messages, encryption ~2/3 the speed |
 
 Key parameters & usage bounds (RFC 8452):
+
 - **Algorithms**: `AEAD_AES_128_GCM_SIV` (16-byte key) and
   `AEAD_AES_256_GCM_SIV` (32-byte key); both use a **96-bit (12-byte) nonce**
   and produce a **128-bit (16-byte) tag** appended to the ciphertext.
@@ -35,6 +36,7 @@ Key parameters & usage bounds (RFC 8452):
   specific nonce more than $2^8$ times under one key.
 
 Primary references:
+
 - RFC 8452 -- AES-GCM-SIV: Nonce Misuse-Resistant Authenticated Encryption (Gueron, Langley, Lindell, April 2019): https://www.rfc-editor.org/info/rfc8452/
 - IETF 127 IPSECME -- Using AES-GCM-SIV in IKEv2 and ESP (design & comparison with AES-GCM): https://datatracker.ietf.org/meeting/127/materials/slides-127-ipsecme-aes-gcm-siv-for-ipsec-00
 

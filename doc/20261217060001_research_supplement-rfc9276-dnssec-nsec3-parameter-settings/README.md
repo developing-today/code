@@ -16,12 +16,12 @@ For zones that choose NSEC3, RFC 9276 recommends the canonical parameter tuple:
 bcp.example. IN NSEC3PARAM 1 0 0 -
 ```
 
-| Parameter | Recommended Value | Rationale |
-| --- | --- | --- |
-| Hash Algorithm | `1` (SHA-1) | Only defined NSEC3 hash algorithm; see RFC 8624 for DNSSEC algorithm guidance |
+| Parameter       | Recommended Value             | Rationale                                                                                                                                                   |
+| --------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hash Algorithm  | `1` (SHA-1)                   | Only defined NSEC3 hash algorithm; see RFC 8624 for DNSSEC algorithm guidance                                                                               |
 | Flags / Opt-Out | `0` (disabled for most zones) | Opt-Out is NOT RECOMMENDED for small or relatively static zones; reserve for very large, highly dynamic zones with a small percentage of signed delegations |
-| Iterations | `0` (no extra iterations) | Minimizes CPU burden and computational DoS risk on validating resolvers |
-| Salt | `-` (empty, 0 octets) | Eliminates operational complexity of salt rotation and full-chain re-signing |
+| Iterations      | `0` (no extra iterations)     | Minimizes CPU burden and computational DoS risk on validating resolvers                                                                                     |
+| Salt            | `-` (empty, 0 octets)         | Eliminates operational complexity of salt rotation and full-chain re-signing                                                                                |
 
 ## 3. Opt-Out Trade-Offs & Resolver Threshold Alignment
 

@@ -30,11 +30,11 @@ Supported selectable fields depend on the Kubernetes resource type:
 
 Field selectors support only equality-based operators:
 
-| Operator | Meaning |
-| --- | --- |
-| `=` | Field value equals target string |
-| `==` | Exact synonym for `=` |
-| `!=` | Field value does not equal target string |
+| Operator | Meaning                                  |
+| -------- | ---------------------------------------- |
+| `=`      | Field value equals target string         |
+| `==`     | Exact synonym for `=`                    |
+| `!=`     | Field value does not equal target string |
 
 Set-based operators (`in`, `notin`, `exists`) supported by label selectors are **not** supported in field selectors.
 

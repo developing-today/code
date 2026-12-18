@@ -15,12 +15,12 @@ RFC 6585 Section 5 defines `431 (Request Header Fields Too Large)` for when a se
 
 ## 2. Operational Distinctions (`431` vs. `413`, `414`, and `400`)
 
-| Status Code | Oversized Request Component | Typical Remediation |
-| --- | --- | --- |
-| `431 Request Header Fields Too Large` | Single header field or total header block | Shrink tokens/headers; audit proxy header injection; tune server header buffer |
-| `413 Content Too Large` | Request message payload/body | Reduce upload payload or raise body-size limit |
-| `414 URI Too Long` | Request target / query string | Move large parameters into a `POST` body |
-| `400 Bad Request` | General syntax/framing error (note: some proxies like nginx emit `400` when a header exceeds `large_client_header_buffers`) | Inspect proxy/gateway logs before application route handlers |
+| Status Code                           | Oversized Request Component                                                                                                 | Typical Remediation                                                            |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `431 Request Header Fields Too Large` | Single header field or total header block                                                                                   | Shrink tokens/headers; audit proxy header injection; tune server header buffer |
+| `413 Content Too Large`               | Request message payload/body                                                                                                | Reduce upload payload or raise body-size limit                                 |
+| `414 URI Too Long`                    | Request target / query string                                                                                               | Move large parameters into a `POST` body                                       |
+| `400 Bad Request`                     | General syntax/framing error (note: some proxies like nginx emit `400` when a header exceeds `large_client_header_buffers`) | Inspect proxy/gateway logs before application route handlers                   |
 
 Because reverse proxies and HTTP servers enforce header buffers (for example, Node.js's default 16 KiB `maxHeaderSize` or nginx's `large_client_header_buffers`) **before** dispatching to application code, `431` rejections typically occur at the HTTP parser or gateway layer rather than inside route handlers.
 

@@ -18,12 +18,12 @@ authenticated back-channel `POST` and passing only an opaque, short-lived
 
 ## 2. Back-Channel Push Flow & Metadata (`E103`)
 
-| Step / Field | Contract & Semantics |
-| --- | --- |
+| Step / Field                                                          | Contract & Semantics                                                                                                                                                                                                                   |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **1. Back-Channel `POST` to `pushed_authorization_request_endpoint`** | Client authenticates using the same client authentication method as the token endpoint and submits standard authorization parameters (or a JAR RFC 9101 `request` JWT). Server MUST reject requests that already supply `request_uri`. |
-| **2. PAR Response (`request_uri`, `expires_in`)** | Server returns a short-lived `request_uri` reference and `expires_in` lifetime in seconds (typically 5-600s). The server does not need to expose request contents to third parties at that URI. |
-| **3. Front-Channel Redirect** | Client redirects the user-agent to the authorization endpoint with only `client_id` and `request_uri`, usable regardless of OIDC `require_request_uri_registration` metadata. |
-| **Enforcement Metadata (`require_pushed_authorization_requests`)** | Boolean discovery and client registration metadata (default `false`); when `true`, the authorization server rejects non-PAR front-channel authorization requests. |
+| **2. PAR Response (`request_uri`, `expires_in`)**                     | Server returns a short-lived `request_uri` reference and `expires_in` lifetime in seconds (typically 5-600s). The server does not need to expose request contents to third parties at that URI.                                        |
+| **3. Front-Channel Redirect**                                         | Client redirects the user-agent to the authorization endpoint with only `client_id` and `request_uri`, usable regardless of OIDC `require_request_uri_registration` metadata.                                                          |
+| **Enforcement Metadata (`require_pushed_authorization_requests`)**    | Boolean discovery and client registration metadata (default `false`); when `true`, the authorization server rejects non-PAR front-channel authorization requests.                                                                      |
 
 ## 3. Security Mitigations & Threat Model (`E104`)
 
@@ -48,8 +48,8 @@ RFC 9126 Section 7 calls out five specific threat classes and required defenses:
 ## 4. Operational Notes (`E105`)
 
 - **PAR Does Not Replace PKCE**: PAR protects integrity and confidentiality of
-  the *authorization request*, whereas PKCE protects redemption of the
-  *authorization code* at the token endpoint. High-security OAuth 2.0 / OIDC
+  the _authorization request_, whereas PKCE protects redemption of the
+  _authorization code_ at the token endpoint. High-security OAuth 2.0 / OIDC
   profiles (such as FAPI 2.0) require both together.
 
 ## 5. Primary References

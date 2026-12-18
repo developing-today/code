@@ -21,10 +21,10 @@ This supplement documents the binary layout and safety invariants of [FlatBuffer
 
 ## 3. Tables vs. Structs and Schema Evolution (`C197`)
 
-| Construct | Layout Mutability | Presence / Defaults | Storage |
-| --- | --- | --- | --- |
-| `table` | Evolvable (new fields appended at end of vtable; old fields deprecated, never deleted) | Optional; omitted scalars return schema default (or `0`), omitted strings/vectors/tables/structs return `null` | Referenced via `uoffset_t`; field offsets looked up through 16-bit `voffset_t` entries in `vtable` |
-| `struct` | Fixed binary layout (cannot add/remove/reorder fields without breaking compatibility) | All fields always present inline; cannot be empty; cannot reference itself | Stored in-place inside parent table or contiguously in a vector |
+| Construct | Layout Mutability                                                                      | Presence / Defaults                                                                                            | Storage                                                                                            |
+| --------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `table`   | Evolvable (new fields appended at end of vtable; old fields deprecated, never deleted) | Optional; omitted scalars return schema default (or `0`), omitted strings/vectors/tables/structs return `null` | Referenced via `uoffset_t`; field offsets looked up through 16-bit `voffset_t` entries in `vtable` |
+| `struct`  | Fixed binary layout (cannot add/remove/reorder fields without breaking compatibility)  | All fields always present inline; cannot be empty; cannot reference itself                                     | Stored in-place inside parent table or contiguously in a vector                                    |
 
 - **Non-canonical layout**: Because fields in a table may be serialized in any physical order (for alignment packing) and vtables may be deduplicated, two valid FlatBuffers encoders can produce different byte sequences for identical logical data. Never hash raw FlatBuffer bytes for semantic equality.
 

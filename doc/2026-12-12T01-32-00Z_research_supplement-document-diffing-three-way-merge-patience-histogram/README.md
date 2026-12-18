@@ -16,13 +16,14 @@ blank lines, Markdown headings), obscuring actual author intent.
 
 ## 2. Line-Based Diff Algorithms (`A52`)
 
-| Algorithm | Core Heuristic | Complexity | Human Readability on Prose/Code | Rust Crate Support |
-| --- | --- | --- | --- | --- |
-| **Myers O(ND)** | Shortest edit script (SES) via greedy diagonal search | O((N+M)D) | Fast and minimal, but can split logical blocks across repeated braces/blank lines | `similar`, `imara-diff` |
-| **Patience** | Anchors LCS strictly on lines appearing *uniquely* once in both inputs, then recurses | O(N log N) typical | High readability on structured code/headings; avoids matching common blank lines | `similar` |
-| **Histogram** | Generalizes Patience by preferring lowest-occurrence lines (not only unique ones) | Faster than Patience in practice | Best default balance of speed and readable block alignment (Git's modern preferred alternative) | `imara-diff` |
+| Algorithm       | Core Heuristic                                                                        | Complexity                       | Human Readability on Prose/Code                                                                 | Rust Crate Support      |
+| --------------- | ------------------------------------------------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------- |
+| **Myers O(ND)** | Shortest edit script (SES) via greedy diagonal search                                 | O((N+M)D)                        | Fast and minimal, but can split logical blocks across repeated braces/blank lines               | `similar`, `imara-diff` |
+| **Patience**    | Anchors LCS strictly on lines appearing _uniquely_ once in both inputs, then recurses | O(N log N) typical               | High readability on structured code/headings; avoids matching common blank lines                | `similar`               |
+| **Histogram**   | Generalizes Patience by preferring lowest-occurrence lines (not only unique ones)     | Faster than Patience in practice | Best default balance of speed and readable block alignment (Git's modern preferred alternative) | `imara-diff`            |
 
 Primary references:
+
 - Git diff algorithms (`myers`, `minimal`, `patience`, `histogram`): https://git-scm.com/docs/git-diff
 - Git three-way merge (`git-merge-file`, `diff3`/`zdiff3`): https://git-scm.com/docs/git-merge-file
 - Difftastic structural/AST-aware diffing: https://difftastic.wilfred.me.uk/

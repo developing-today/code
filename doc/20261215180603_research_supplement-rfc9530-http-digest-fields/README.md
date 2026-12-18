@@ -4,19 +4,19 @@
 - **Track / Tasks**: Track E (`E286`, `E287`, `E288`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 9530, *Digest Fields*, Proposed Standard, February 2024 (obsoletes RFC 3230): https://www.rfc-editor.org/info/rfc9530/
+  - IETF RFC 9530, _Digest Fields_, Proposed Standard, February 2024 (obsoletes RFC 3230): https://www.rfc-editor.org/info/rfc9530/
   - HTTPBIS Digest Headers Specification Draft (`draft-ietf-httpbis-digest-headers-13`): https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-digest-headers-13
 
 ## 1. Field Taxonomy: Content vs. Representation (E286)
 
 RFC 9530 obsoletes RFC 3230 and its legacy `Digest` and `Want-Digest` headers, replacing them with four HTTP Structured Field Dictionaries that explicitly separate wire message content from selected representation data:
 
-| Field Name | Category | Scope |
-| :--- | :--- | :--- |
-| `Content-Digest` | Integrity field | Covers the actual HTTP message content bytes transferred in this message (HTTP Semantics Section 6.4). |
-| `Repr-Digest` | Integrity field | Covers the full selected representation data (HTTP Semantics Section 8.1), including across partial/range requests (`206 Partial Content`) or `Content-Location` references. |
-| `Want-Content-Digest` | Integrity preference field | Expresses sender preference for algorithms to include in `Content-Digest`. |
-| `Want-Repr-Digest` | Integrity preference field | Expresses sender preference for algorithms to include in `Repr-Digest`. |
+| Field Name            | Category                   | Scope                                                                                                                                                                        |
+| :-------------------- | :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Content-Digest`      | Integrity field            | Covers the actual HTTP message content bytes transferred in this message (HTTP Semantics Section 6.4).                                                                       |
+| `Repr-Digest`         | Integrity field            | Covers the full selected representation data (HTTP Semantics Section 8.1), including across partial/range requests (`206 Partial Content`) or `Content-Location` references. |
+| `Want-Content-Digest` | Integrity preference field | Expresses sender preference for algorithms to include in `Content-Digest`.                                                                                                   |
+| `Want-Repr-Digest`    | Integrity preference field | Expresses sender preference for algorithms to include in `Repr-Digest`.                                                                                                      |
 
 Both `Content-Digest` and `Repr-Digest` are tied to the representation's `Content-Encoding` and `Content-Type`: changing content coding (for example, applying `gzip`) changes the digest bytes.
 

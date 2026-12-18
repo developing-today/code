@@ -12,14 +12,14 @@ if [[ ${1-} == --print ]]; then
   print_only=true
   shift
 fi
-(( $# > 0 )) || usage
+(($# > 0)) || usage
 seen=:
 for check in "$@"; do
   case "$check" in
-    core|cli|web|reach|book|roster) ;;
-    *) usage ;;
+  core | cli | web | reach | book | roster) ;;
+  *) usage ;;
   esac
-  [[ "$seen" != *":$check:"* ]] || usage
+  [[ $seen != *":$check:"* ]] || usage
   seen+="$check:"
 done
 
@@ -43,11 +43,11 @@ run() {
 
 for check in "$@"; do
   case "$check" in
-    core)   run pkgs/id cargo test --locked -p id-core --lib residency:: ;;
-    cli)    run pkgs/id cargo test --locked -p id-cli --lib app_manifest::tests ;;
-    web)    run pkgs/id cargo test --locked -p id-web --lib templates::tests ;;
-    reach)  run . bash .github/scripts/check-rust-module-reach.sh . pkgs/id ;;
-    book)   run . python3 -B scripts/docs-check/check_books.py --book id ;;
-    roster) run . python3 -B pkgs/id/scripts/app_roster.py --check ;;
+  core) run pkgs/id cargo test --locked -p id-core --lib residency:: ;;
+  cli) run pkgs/id cargo test --locked -p id-cli --lib app_manifest::tests ;;
+  web) run pkgs/id cargo test --locked -p id-web --lib templates::tests ;;
+  reach) run . bash .github/scripts/check-rust-module-reach.sh . pkgs/id ;;
+  book) run . python3 -B scripts/docs-check/check_books.py --book id ;;
+  roster) run . python3 -B pkgs/id/scripts/app_roster.py --check ;;
   esac
 done

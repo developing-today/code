@@ -25,12 +25,12 @@ Whereas Spanner incurs cross-region consensus/2PC latency on writes and Calvin r
 
 ## 3. Trade-Offs vs. Spanner and Calvin
 
-| Dimension | Spanner | Calvin | SLOG |
-| --- | --- | --- | --- |
-| Consistency | Strict serializability | Strict serializability | Strict serializability |
-| Local write latency | Cross-region Paxos/2PC | Global Paxos sequencing | Intra-region (single-home fast path) |
-| High-contention throughput | Reduced by 2PL over WAN | High (deterministic lock-free WAN) | High (deterministic ordering outside lock window) |
-| Locality assumption | General | General | Best when workload exhibits regional access locality |
+| Dimension                  | Spanner                 | Calvin                             | SLOG                                                 |
+| -------------------------- | ----------------------- | ---------------------------------- | ---------------------------------------------------- |
+| Consistency                | Strict serializability  | Strict serializability             | Strict serializability                               |
+| Local write latency        | Cross-region Paxos/2PC  | Global Paxos sequencing            | Intra-region (single-home fast path)                 |
+| High-contention throughput | Reduced by 2PL over WAN | High (deterministic lock-free WAN) | High (deterministic ordering outside lock window)    |
+| Locality assumption        | General                 | General                            | Best when workload exhibits regional access locality |
 
 - **Empirical Takeaway**: In the PVLDB 2019 evaluation, SLOG reduced transaction latency by more than an order of magnitude compared to Spanner and Calvin on locality-rich workloads while retaining deterministic high throughput under contention.
 

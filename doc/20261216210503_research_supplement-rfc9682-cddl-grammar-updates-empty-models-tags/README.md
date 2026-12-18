@@ -7,7 +7,7 @@
 
 ## Overview
 
-**RFC 9682** (*Updates to the Concise Data Definition Language (CDDL) Grammar*, Proposed Standard, November 2024, C. Bormann) formally updates **RFC 8610** to resolve accumulated ABNF errata and introduce two small, high-leverage grammar extensions often referred to as the "CDDL 1.1" milestone.
+**RFC 9682** (_Updates to the Concise Data Definition Language (CDDL) Grammar_, Proposed Standard, November 2024, C. Bormann) formally updates **RFC 8610** to resolve accumulated ABNF errata and introduce two small, high-leverage grammar extensions often referred to as the "CDDL 1.1" milestone.
 
 All changes in RFC 9682 are **backward compatible** (every valid RFC 8610 CDDL document remains valid under RFC 9682), though not necessarily forward compatible with un-updated RFC 8610 parsers.
 

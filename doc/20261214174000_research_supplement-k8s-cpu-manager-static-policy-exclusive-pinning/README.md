@@ -12,7 +12,7 @@ This supplement synthesizes [Kubernetes Documentation: Control CPU Management Po
 ## 2. `none` vs `static` Policy & Exclusive Pinning Rules (`F220`)
 
 - **Configuration**: Enabled via the `--cpu-manager-policy` kubelet flag or `cpuManagerPolicy` in `KubeletConfiguration` (`none` default vs `static`).
-- **Eligibility for exclusive CPUs**: Under the `static` policy, kubelet maintains a shared CPU pool for all `BestEffort` pods, `Burstable` pods, and `Guaranteed` containers with *fractional* CPU requests. **Only** containers that belong to a `Guaranteed` QoS pod (`requests == limits` for CPU and memory) **and** specify *integer* CPU requests are granted exclusive CPUs on the node, improving CPU cache affinity and lowering scheduling jitter for latency-sensitive workloads.
+- **Eligibility for exclusive CPUs**: Under the `static` policy, kubelet maintains a shared CPU pool for all `BestEffort` pods, `Burstable` pods, and `Guaranteed` containers with _fractional_ CPU requests. **Only** containers that belong to a `Guaranteed` QoS pod (`requests == limits` for CPU and memory) **and** specify _integer_ CPU requests are granted exclusive CPUs on the node, improving CPU cache affinity and lowering scheduling jitter for latency-sensitive workloads.
 
 ## 3. Mandatory CPU Reservations & Policy Options (`F221`)
 

@@ -12,6 +12,7 @@ This supplement synthesizes OpenTelemetry trace modeling rules from [Traces -- O
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 `Span Status`: `Unset` vs `Ok` vs `Error`
+
 Every span carries a status code that can be updated at any time before the span ends:
 
 - **`Unset` (default)**: Indicates the operation completed without a recorded error. Instrumentation libraries should leave successful spans as **`Unset`** rather than forcing `Ok`.
@@ -19,21 +20,24 @@ Every span carries a status code that can be updated at any time before the span
 - **`Ok`**: Reserved for application developers who want to **explicitly** assert that a span is error-free (for example, overriding a library-level error condition that the application intentionally handled and recovered from). Setting `Ok` on every normal span is unnecessary and discouraged in shared instrumentation libraries.
 
 ### 2.2 `Span Events` & `RecordException` Decoupling
+
 - **Embedded Structured Messages**: A span event is a timestamped, structured log-like record attached to a span (with its own attributes) representing something that happened during the span's lifetime.
 - **Exceptions Do Not Automatically Force `Error`**: Recording an exception via `RecordException` (capturing `exception.type`, `exception.message`, and stack trace) is **decoupled** from setting span status to `Error`. This allows recording a caught/retried exception event on a span whose final status remains `Unset` or `Ok`. When an unhandled failure occurs, instrumentation must **both** record the exception event and set status to `Error`.
 
 ### 2.3 `Span Links` vs Parent-Child Relationships
+
 A span can be created with zero or more `Span Links`, each pointing to another `SpanContext`. Unlike a parent-child edge (which implies synchronous nested execution within one trace tree), a `Span Link` expresses a **causal association** without making the new span a child -- essential for:
+
 - Batch consumers processing messages produced by multiple upstream traces.
 - Asynchronous queue workers, fan-in/fan-out workflows, or scheduled follow-up jobs.
 
 ## 3. Instrumentation Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
+| Hazard                                                         | Root Cause                                                                               | Guardrail                                                                                                                       |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Application cannot suppress expected errors in instrumentation | Library unconditionally stamps `Status = Ok` or conflates `RecordException` with `Error` | Leave normal spans `Unset` in libraries; set `Error` only on true operation failure and reserve `Ok` for explicit app overrides |
-| Missing error flags in trace UI despite stack traces | Calling `RecordException` without also setting `Status = Error` on fatal failures | Always pair `RecordException` with `set_status(Error)` when the span itself fails |
-| Broken giant traces on batch workers | Attaching a batch consumer as a child of one arbitrary producer trace | Start a new root span for the batch worker and attach every producer `SpanContext` via `Span Links` |
+| Missing error flags in trace UI despite stack traces           | Calling `RecordException` without also setting `Status = Error` on fatal failures        | Always pair `RecordException` with `set_status(Error)` when the span itself fails                                               |
+| Broken giant traces on batch workers                           | Attaching a batch consumer as a child of one arbitrary producer trace                    | Start a new root span for the batch worker and attach every producer `SpanContext` via `Span Links`                             |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

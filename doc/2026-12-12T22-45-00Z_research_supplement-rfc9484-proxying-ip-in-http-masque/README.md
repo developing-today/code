@@ -21,11 +21,11 @@ connect-ip`, returning `2xx` + `Capsule-Protocol: ?1`), endpoints exchange
 three control capsules over the request stream while carrying raw IP packets in
 HTTP Datagrams (Context ID `0`):
 
-| Capsule | Purpose | Semantics |
-| --- | --- | --- |
-| **`ADDRESS_REQUEST` (type `0x02`)** | Client requests IP address assignment from its peer | Optionally includes a preferred address/prefix |
-| **`ADDRESS_ASSIGN`** | Assigns one or more IP prefixes to the peer's tunnel interface | Commonly replies to `ADDRESS_REQUEST`, but endpoints MAY also send `ADDRESS_ASSIGN` unprompted |
-| **`ROUTE_ADVERTISEMENT`** | Advertises routable destination IP prefixes and allowed IP protocols | Tells the peer which traffic should be routed into the tunnel (e.g., default route vs split-tunnel CIDRs) |
+| Capsule                             | Purpose                                                              | Semantics                                                                                                 |
+| ----------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **`ADDRESS_REQUEST` (type `0x02`)** | Client requests IP address assignment from its peer                  | Optionally includes a preferred address/prefix                                                            |
+| **`ADDRESS_ASSIGN`**                | Assigns one or more IP prefixes to the peer's tunnel interface       | Commonly replies to `ADDRESS_REQUEST`, but endpoints MAY also send `ADDRESS_ASSIGN` unprompted            |
+| **`ROUTE_ADVERTISEMENT`**           | Advertises routable destination IP prefixes and allowed IP protocols | Tells the peer which traffic should be routed into the tunnel (e.g., default route vs split-tunnel CIDRs) |
 
 ## 3. Target Scoping vs Unspecified Tunnels (`C107`)
 

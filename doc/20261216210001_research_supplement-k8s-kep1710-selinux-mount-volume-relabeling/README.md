@@ -9,7 +9,7 @@
 
 On Linux nodes running SELinux in enforcing mode, traditional Kubernetes volume mounting passes `:Z` to the container runtime so the runtime recursively traverses and relabels every file on a mounted volume before container startup. For persistent volumes containing millions of files or backed by remote filesystems, recursive relabeling introduces severe Pod startup latency.
 
-**KEP-1710** (*Speed up SELinux volume relabeling using mounts*) eliminates recursive traversal by mounting eligible volumes with the `-o context=<SELinux label>` mount option, applying the SELinux label across the entire mount in **O(1) constant time**.
+**KEP-1710** (_Speed up SELinux volume relabeling using mounts_) eliminates recursive traversal by mounting eligible volumes with the `-o context=<SELinux label>` mount option, applying the SELinux label across the entire mount in **O(1) constant time**.
 
 ## Preconditions for Constant-Time `-o context=` Mounting
 

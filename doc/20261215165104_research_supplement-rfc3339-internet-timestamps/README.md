@@ -3,7 +3,7 @@
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b214` / Track C (`C283`-`C285`)
 - **Primary References**:
-  - G. Klyne, C. Newman, *Date and Time on the Internet: Timestamps*, IETF RFC 3339, Standards Track, July 2002 (`https://www.rfc-editor.org/info/rfc3339/`).
+  - G. Klyne, C. Newman, _Date and Time on the Internet: Timestamps_, IETF RFC 3339, Standards Track, July 2002 (`https://www.rfc-editor.org/info/rfc3339/`).
   - SEDATE / IXDTF update to RFC 3339 Section 4.3 (`https://datatracker.ietf.org/doc/html/draft-ietf-sedate-datetime-extended-11`).
 
 ## 1. Profile of ISO 8601

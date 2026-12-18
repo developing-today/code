@@ -13,23 +13,23 @@ RFC 8428 (Standards Track, August 2018) specifies **Sensor Measurement Lists (Se
 
 To avoid repeating long device identifiers, timestamps, or units across consecutive readings, **Base fields** apply cumulatively to the current record and subsequent records until overridden:
 
-| Field | JSON/XML Label | CBOR Label | Type / Semantics |
-| --- | --- | --- | --- |
-| Base Version | `bver` | `-1` | Integer; SenML specification version |
-| Base Name | `bn` | `-2` | String; prepended to each record's `n` |
-| Base Time | `bt` | `-3` | Number; added to each record's `t` |
-| Base Unit | `bu` | `-4` | String; default unit when `u` is absent |
-| Base Value | `bv` | `-5` | Number; added to numeric `v` values |
-| Base Sum | `bs` | `-6` | Number; added to `s` sum values |
-| Name | `n` | `0` | String; sensor name suffix |
-| Unit | `u` | `1` | String; unit from IANA SenML Units registry |
-| Value | `v` | `2` | Numeric measurement value |
-| String Value | `vs` | `3` | String measurement value |
-| Boolean Value | `vb` | `4` | Boolean measurement value |
-| Sum | `s` | `5` | Integrated sum over time |
-| Time | `t` | `6` | Relative or absolute measurement timestamp |
-| Update Time | `ut` | `7` | Maximum expected time before next update |
-| Data Value | `vd` | `8` | Binary payload (unpadded base64url in JSON/XML; byte string in CBOR) |
+| Field         | JSON/XML Label | CBOR Label | Type / Semantics                                                     |
+| ------------- | -------------- | ---------- | -------------------------------------------------------------------- |
+| Base Version  | `bver`         | `-1`       | Integer; SenML specification version                                 |
+| Base Name     | `bn`           | `-2`       | String; prepended to each record's `n`                               |
+| Base Time     | `bt`           | `-3`       | Number; added to each record's `t`                                   |
+| Base Unit     | `bu`           | `-4`       | String; default unit when `u` is absent                              |
+| Base Value    | `bv`           | `-5`       | Number; added to numeric `v` values                                  |
+| Base Sum      | `bs`           | `-6`       | Number; added to `s` sum values                                      |
+| Name          | `n`            | `0`        | String; sensor name suffix                                           |
+| Unit          | `u`            | `1`        | String; unit from IANA SenML Units registry                          |
+| Value         | `v`            | `2`        | Numeric measurement value                                            |
+| String Value  | `vs`           | `3`        | String measurement value                                             |
+| Boolean Value | `vb`           | `4`        | Boolean measurement value                                            |
+| Sum           | `s`            | `5`        | Integrated sum over time                                             |
+| Time          | `t`            | `6`        | Relative or absolute measurement timestamp                           |
+| Update Time   | `ut`           | `7`        | Maximum expected time before next update                             |
+| Data Value    | `vd`           | `8`        | Binary payload (unpadded base64url in JSON/XML; byte string in CBOR) |
 
 ## 3. Resolution Rules, Value Constraints & Fragment Identifiers
 

@@ -11,7 +11,7 @@ This supplement synthesizes [Rust Standard Library Documentation: `std::slice::C
 
 ## 2. Exact Chunking Semantics & `remainder()` (`D223`)
 
-- **Fixed-length non-overlapping chunks**: Created via `slice.chunks_exact(chunk_size)`, `ChunksExact<'a, T>` yields non-overlapping sub-slices of *exactly* `chunk_size` elements starting from the front of the slice.
+- **Fixed-length non-overlapping chunks**: Created via `slice.chunks_exact(chunk_size)`, `ChunksExact<'a, T>` yields non-overlapping sub-slices of _exactly_ `chunk_size` elements starting from the front of the slice.
 - **Explicit tail handling via `remainder()`**: When `slice.len()` is not evenly divisible by `chunk_size`, the final `0..chunk_size` (at most `chunk_size - 1`) elements are omitted from iteration and exposed directly through `pub fn remainder(&self) -> &'a [T]`. Notably, `remainder()` may be called at any point -- before, during, or after iteration -- and always returns the same trailing slice.
 
 ## 3. Trait Implementations & Random-Access Properties (`D224`)

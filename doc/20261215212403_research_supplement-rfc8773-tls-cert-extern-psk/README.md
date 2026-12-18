@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b223` (`code-producer-seat`, Track B `B295`-`B297`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: R. Housley, IETF RFC 8773 (March 2020, Experimental), *TLS 1.3 Extension for Certificate-Based Authentication with an External Pre-Shared Key* (`https://www.rfc-editor.org/info/rfc8773/`)
+- **Primary Source**: R. Housley, IETF RFC 8773 (March 2020, Experimental), _TLS 1.3 Extension for Certificate-Based Authentication with an External Pre-Shared Key_ (`https://www.rfc-editor.org/info/rfc8773/`)
 
 ## 1. Problem Statement and Motivation
 

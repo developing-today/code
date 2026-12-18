@@ -12,6 +12,7 @@ This supplement synthesizes HTTP/3 connection-level control stream semantics and
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Unidirectional Control Streams (`0x00`) & Critical Errors (Section 6.2.1)
+
 HTTP/3 separates connection management onto a dedicated unidirectional QUIC stream identified by stream type **`0x00`**:
 
 - **Mandatory First `SETTINGS` Frame**: Each peer **MUST** initiate a single control stream at connection start and send a `SETTINGS` frame as its very first frame. Receiving any other frame first is a connection error of type **`H3_MISSING_SETTINGS`**.
@@ -20,10 +21,12 @@ HTTP/3 separates connection management onto a dedicated unidirectional QUIC stre
 - **Flow-Control Credit**: Endpoints **SHOULD** grant sufficient QUIC flow-control credit so the peer's control stream never blocks.
 
 ### 2.2 Unknown Unidirectional Stream Tolerance & Extensions
+
 - **Grease / Forward Compatibility**: A recipient **MUST NOT** treat unknown unidirectional stream types as a connection error, and **MUST** tolerate a unidirectional stream being closed or reset before its stream type header arrives.
 - **No Unnegotiated State-Mutating Streams**: Implementations may speculatively send benign extension stream types, but stream types that alter protocol state or semantics (such as QPACK or stateful extensions) **MUST NOT** be sent until peer support is confirmed.
 
 ### 2.3 `GOAWAY` Graceful Connection Draining
+
 - **Always on Control Stream**: `GOAWAY` is always sent on the control stream.
 - **Direction-Specific Identifier**:
   - **Server-to-Client**: Carries a QUIC **client-initiated bidirectional stream ID** (varint). If a client receives a `GOAWAY` carrying any other stream ID type, it **MUST** treat it as a connection error of type **`H3_ID_ERROR`**.
@@ -32,12 +35,12 @@ HTTP/3 separates connection management onto a dedicated unidirectional QUIC stre
 
 ## 3. Server & Client Implementation Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Connection teardown on peer extension streams | Treating unknown unidirectional stream types as fatal | Ignore/cancel unknown unidirectional stream types cleanly per RFC 9114 Section 6.2 |
-| Deadlocked HTTP/3 control plane | QUIC stream flow-control window starves control stream `0x00` | Provision dedicated flow-control credit for control and QPACK streams |
-| Abrupt client failures during rolling deploys | Closing QUIC connections immediately without `GOAWAY` | Send `GOAWAY` with the last accepted bidirectional stream ID and wait for in-flight streams to drain |
-| Client rejects server `GOAWAY` with `H3_ID_ERROR` | Server encodes a unidirectional or server-initiated stream ID in `GOAWAY` | Ensure server-to-client `GOAWAY` always encodes a valid client-initiated bidirectional stream ID |
+| Hazard                                            | Root Cause                                                                | Guardrail                                                                                            |
+| ------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Connection teardown on peer extension streams     | Treating unknown unidirectional stream types as fatal                     | Ignore/cancel unknown unidirectional stream types cleanly per RFC 9114 Section 6.2                   |
+| Deadlocked HTTP/3 control plane                   | QUIC stream flow-control window starves control stream `0x00`             | Provision dedicated flow-control credit for control and QPACK streams                                |
+| Abrupt client failures during rolling deploys     | Closing QUIC connections immediately without `GOAWAY`                     | Send `GOAWAY` with the last accepted bidirectional stream ID and wait for in-flight streams to drain |
+| Client rejects server `GOAWAY` with `H3_ID_ERROR` | Server encodes a unidirectional or server-initiated stream ID in `GOAWAY` | Ensure server-to-client `GOAWAY` always encodes a valid client-initiated bidirectional stream ID     |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

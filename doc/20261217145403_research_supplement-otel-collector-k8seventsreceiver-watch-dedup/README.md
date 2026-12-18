@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track G (`G400`-`G402`)
 - **Primary Source**:
-  - OpenTelemetry Collector Contrib, *Kubernetes Events Receiver (`k8seventsreceiver`)*: https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/k8seventsreceiver/README.md
+  - OpenTelemetry Collector Contrib, _Kubernetes Events Receiver (`k8seventsreceiver`)_: https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/k8seventsreceiver/README.md
 
 ## 1. Purpose & Deployment Topology
 

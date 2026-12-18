@@ -15,7 +15,7 @@ This supplement synthesizes [PostgreSQL Documentation: F.39. `pg_walinspect`](ht
   - `pg_get_wal_record_info(in_lsn pg_lsn)`: returns metadata for the valid WAL record at or after `in_lsn` (raising an error if no next valid record exists).
   - `pg_get_wal_records_info(start_lsn pg_lsn, end_lsn pg_lsn)`: returns one row per valid WAL record between `start_lsn` and `end_lsn`.
   - `pg_get_wal_block_info(...)`: returns one row per block reference (including `reltablespace`, `reldatabase`, `relfilenode`, `block_data_len`, and `block_fpi_len`); records with zero block references (such as `COMMIT`) emit no rows. Pair with `pg_filenode_relation(reltablespace, relfilenode)` to map modified blocks back to table/index names.
-- **Post-record LSN nuance**: Functions like `pg_logical_emit_message` return the LSN *after* the inserted record; passing that LSN as `in_lsn` or `start_lsn` inspects the *next* record instead.
+- **Post-record LSN nuance**: Functions like `pg_logical_emit_message` return the LSN _after_ the inserted record; passing that LSN as `in_lsn` or `start_lsn` inspects the _next_ record instead.
 
 ## 3. WAL Volume Aggregation & PostgreSQL 16 API Changes (`H236`)
 

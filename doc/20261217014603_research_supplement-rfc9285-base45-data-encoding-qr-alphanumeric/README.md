@@ -11,10 +11,10 @@ RFC 9285 (August 2022) specifies the **Base45** binary-to-text encoding scheme o
 
 ## 2. Encoding Mathematics and Little-Endian Base-45 Digit Order
 
-| Input Chunk | Integer Interpretation | Base-45 Expansion | Output Length |
-| --- | --- | --- | --- |
-| 2 bytes `[a, b]` | `n = (a * 256) + b` (`0..65535`) | `n = c + (d * 45) + (e * 45 * 45)` where `c` is **least significant** (left-most) | 3 characters `[T[c], T[d], T[e]]` |
-| Trailing 1 byte `[a]` (odd length) | `n = a` (`0..255`) | `a = c + (45 * d)` where `c` is least significant | 2 characters `[T[c], T[d]]` |
+| Input Chunk                        | Integer Interpretation           | Base-45 Expansion                                                                 | Output Length                     |
+| ---------------------------------- | -------------------------------- | --------------------------------------------------------------------------------- | --------------------------------- |
+| 2 bytes `[a, b]`                   | `n = (a * 256) + b` (`0..65535`) | `n = c + (d * 45) + (e * 45 * 45)` where `c` is **least significant** (left-most) | 3 characters `[T[c], T[d], T[e]]` |
+| Trailing 1 byte `[a]` (odd length) | `n = a` (`0..255`)               | `a = c + (45 * d)` where `c` is least significant                                 | 2 characters `[T[c], T[d]]`       |
 
 - **Length Invariant**: Even-length byte strings produce Base45 strings with length divisible by 3 (`len % 3 == 0`); odd-length byte strings produce strings with `len % 3 == 2`. A Base45 string with `len % 3 == 1` is always invalid.
 - **Efficiency**: Base45 encodes 2 bytes into 3 characters (50% character expansion, vs 33% for Base64), but inside QR Alphanumeric Mode those 3 characters pack more densely than Base64 in QR Byte Mode.

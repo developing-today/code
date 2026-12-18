@@ -21,14 +21,14 @@ Every Structured Field declares exactly one top-level structure: **List**,
 **Dictionary**, or **Item** (each optionally carrying `;key=val` Parameters).
 RFC 9651 expands RFC 8941's Bare Items with **Dates** and **Display Strings**:
 
-| Bare Item Type | Wire Syntax Example | Key Constraint |
-| --- | --- | --- |
-| **Integer / Decimal** | `42`, `-3.141` | 15-digit max integer; decimal limited to 12 integer + 3 fractional digits |
-| **String / Token** | `"hello"`, `foo/bar` | ASCII printable only (`String`); identifier syntax (`Token`) |
-| **Byte Sequence** | `:cHJldGVuZCB0aGlzIGlzIGJpbmFyeQ==:` | Standard Base64 wrapped in colons (`:`) |
-| **Boolean** | `?1`, `?0` | True (`?1`) or False (`?0`); boolean `true` parameters omit `=?1` |
-| **Date (new in RFC 9651)** | `@1659578233` | Integer Unix seconds prefixed with `@` |
-| **Display String (new in RFC 9651)** | `%"Hello %c3%bc"` | UTF-8 string with lowercase percent-encoding for non-ASCII / special bytes |
+| Bare Item Type                       | Wire Syntax Example                  | Key Constraint                                                             |
+| ------------------------------------ | ------------------------------------ | -------------------------------------------------------------------------- |
+| **Integer / Decimal**                | `42`, `-3.141`                       | 15-digit max integer; decimal limited to 12 integer + 3 fractional digits  |
+| **String / Token**                   | `"hello"`, `foo/bar`                 | ASCII printable only (`String`); identifier syntax (`Token`)               |
+| **Byte Sequence**                    | `:cHJldGVuZCB0aGlzIGlzIGJpbmFyeQ==:` | Standard Base64 wrapped in colons (`:`)                                    |
+| **Boolean**                          | `?1`, `?0`                           | True (`?1`) or False (`?0`); boolean `true` parameters omit `=?1`          |
+| **Date (new in RFC 9651)**           | `@1659578233`                        | Integer Unix seconds prefixed with `@`                                     |
+| **Display String (new in RFC 9651)** | `%"Hello %c3%bc"`                    | UTF-8 string with lowercase percent-encoding for non-ASCII / special bytes |
 
 ## 3. Strict Fail-Closed Parsing & Canonical Serialization (`C113`)
 

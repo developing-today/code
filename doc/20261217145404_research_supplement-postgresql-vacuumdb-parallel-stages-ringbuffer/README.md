@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track H (`H400`-`H402`)
 - **Primary Source**:
-  - PostgreSQL Documentation, *`vacuumdb` -- garbage-collect and analyze a PostgreSQL database*: https://www.postgresql.org/docs/current/app-vacuumdb.html
+  - PostgreSQL Documentation, _`vacuumdb` -- garbage-collect and analyze a PostgreSQL database_: https://www.postgresql.org/docs/current/app-vacuumdb.html
 
 ## 1. Overview & Relation Selection
 
@@ -15,7 +15,7 @@
 ## 2. Post-Upgrade Statistics (`--analyze-in-stages` & `--missing-stats-only`)
 
 - **`--analyze-in-stages`**: Runs `ANALYZE` only (no `VACUUM`) across multiple stages with progressively higher statistics targets so freshly upgraded (`pg_upgrade`) or restored clusters obtain usable optimizer statistics quickly before computing full-resolution histograms.
-  - **Caveat on live databases**: Running `--analyze-in-stages` against a database that already has good statistics can *transiently worsen* query plans during the early low-target stages.
+  - **Caveat on live databases**: Running `--analyze-in-stages` against a database that already has good statistics can _transiently worsen_ query plans during the early low-target stages.
 - **`--missing-stats-only`**: Used only with `--analyze-only` or `--analyze-in-stages` to restrict analysis to relations lacking statistics. Requires `SELECT` privileges on `pg_statistic` and `pg_statistic_ext_data` (superuser-restricted by default).
 
 ## 3. Parallelism, Ring-Buffer Tuning, and Lock/Visibility Controls

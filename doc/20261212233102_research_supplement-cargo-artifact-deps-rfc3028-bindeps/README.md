@@ -22,11 +22,11 @@ Under nightly `-Z bindeps`, a crate declares artifact dependencies in
 `[dependencies]`, `[build-dependencies]`, or `[dev-dependencies]` using the
 `artifact` key:
 
-| Field | Accepted Values | Effect |
-| --- | --- | --- |
-| `artifact` | `"bin"`, `"bin:<name>"`, `"staticlib"`, `"cdylib"`, or array of kinds | Tells Cargo which non-`lib` targets to compile and expose |
-| `lib` | `true` / `false` (default `false` when `artifact` is set) | Opts back into also linking the dependency's library crate |
-| `target` | `"target"` or an explicit target triple (default: host for `build-dependencies`, target for normal/dev) | Controls cross-compilation target selection for the built artifact |
+| Field      | Accepted Values                                                                                         | Effect                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `artifact` | `"bin"`, `"bin:<name>"`, `"staticlib"`, `"cdylib"`, or array of kinds                                   | Tells Cargo which non-`lib` targets to compile and expose          |
+| `lib`      | `true` / `false` (default `false` when `artifact` is set)                                               | Opts back into also linking the dependency's library crate         |
+| `target`   | `"target"` or an explicit target triple (default: host for `build-dependencies`, target for normal/dev) | Controls cross-compilation target selection for the built artifact |
 
 - **Dependency-Graph Freshness**: Because Cargo owns the artifact unit in the
   build graph, editing the helper binary's source automatically invalidates and

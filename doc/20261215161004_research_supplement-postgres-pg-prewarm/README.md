@@ -2,7 +2,7 @@
 
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b213` / Track H (`H280`-`H282`)
-- **Primary Reference**: PostgreSQL Documentation, *Appendix F.31: `pg_prewarm` -- preload relation data into buffer caches* (`https://www.postgresql.org/docs/current/pgprewarm.html`).
+- **Primary Reference**: PostgreSQL Documentation, _Appendix F.31: `pg_prewarm` -- preload relation data into buffer caches_ (`https://www.postgresql.org/docs/current/pgprewarm.html`).
 
 ## 1. Purpose and Manual Prewarming API
 
@@ -32,6 +32,7 @@ pg_prewarm(
 When loaded via `shared_preload_libraries = 'pg_prewarm'`, `pg_prewarm` runs a background worker that periodically snapshots the block identifiers currently resident in shared buffers to a file named `autoprewarm.blocks`. Upon server restart, it uses **2 background workers** to reload those recorded blocks back into shared buffers.
 
 Control functions:
+
 - `autoprewarm_start_worker() RETURNS void`: Manually launches the main `autoprewarm` worker if automatic startup was disabled at server start.
 - `autoprewarm_dump_now() RETURNS int8`: Immediately writes the current shared buffer contents to `autoprewarm.blocks` and returns the number of records written.
 

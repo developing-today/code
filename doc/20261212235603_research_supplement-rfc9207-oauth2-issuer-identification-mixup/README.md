@@ -37,11 +37,11 @@ an explicit `iss` parameter to the authorization response.
 
 ## 3. Client Validation Rules (`E110`)
 
-| Step | Client Action | On Failure |
-| --- | --- | --- |
-| **1. Bind Expected Issuer** | Record the selected AS's expected `issuer` in the client's session/state before redirecting the user agent | N/A |
-| **2. Require `iss` When Advertised** | If the selected AS advertises `authorization_response_iss_parameter_supported: true`, require `iss` to be present in the callback | Abort flow; do not send `code` to token endpoint |
-| **3. Exact String Comparison** | Decode `iss` from `application/x-www-form-urlencoded` and compare byte-for-byte with the expected `issuer` (no fuzzy URL normalization) | Reject response immediately |
+| Step                                 | Client Action                                                                                                                           | On Failure                                       |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| **1. Bind Expected Issuer**          | Record the selected AS's expected `issuer` in the client's session/state before redirecting the user agent                              | N/A                                              |
+| **2. Require `iss` When Advertised** | If the selected AS advertises `authorization_response_iss_parameter_supported: true`, require `iss` to be present in the callback       | Abort flow; do not send `code` to token endpoint |
+| **3. Exact String Comparison**       | Decode `iss` from `application/x-www-form-urlencoded` and compare byte-for-byte with the expected `issuer` (no fuzzy URL normalization) | Reject response immediately                      |
 
 - **No Leakage Before Validation**: Clients MUST validate `iss` **before**
   sending the authorization `code` to any token endpoint; otherwise, a mix-up

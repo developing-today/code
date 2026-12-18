@@ -20,12 +20,12 @@ Stabilized in Rust 1.77.0 from RFC 3308, `core::mem::offset_of!($Container, $fie
 
 ## 3. Dynamically Sized Types (DSTs) and Layout Stability
 
-| Case | Allowed in `offset_of!`? | Rationale |
-|---|---|---|
-| `Sized` field inside a `!Sized` container (e.g., `Struct<dyn Debug>`, field `a: u8`) | Yes | The `Sized` prefix field has a statically fixed offset independent of tail metadata. |
-| `!Sized` tail field (e.g., `b: dyn Debug`) | No (`E0277`) | Alignment of `dyn Trait` is only known dynamically from the vtable at runtime. |
-| `#[repr(C)]` struct field | Yes (stable ABI) | Field order and padding follow C layout rules. |
-| Default `#[repr(Rust)]` struct field | Yes (valid at compile time, layout unspecified) | Offsets may vary across compiler versions or generic monomorphizations (even for zero-sized `PhantomData<T>`). |
+| Case                                                                                 | Allowed in `offset_of!`?                        | Rationale                                                                                                      |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `Sized` field inside a `!Sized` container (e.g., `Struct<dyn Debug>`, field `a: u8`) | Yes                                             | The `Sized` prefix field has a statically fixed offset independent of tail metadata.                           |
+| `!Sized` tail field (e.g., `b: dyn Debug`)                                           | No (`E0277`)                                    | Alignment of `dyn Trait` is only known dynamically from the vtable at runtime.                                 |
+| `#[repr(C)]` struct field                                                            | Yes (stable ABI)                                | Field order and padding follow C layout rules.                                                                 |
+| Default `#[repr(Rust)]` struct field                                                 | Yes (valid at compile time, layout unspecified) | Offsets may vary across compiler versions or generic monomorphizations (even for zero-sized `PhantomData<T>`). |
 
 When computing the offset of a `!Sized` tail field at runtime, inspect a concrete pointer or reference using raw-borrow syntax and `byte_offset_from_unsigned` rather than `offset_of!`.
 

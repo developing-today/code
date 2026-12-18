@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track B (`B403`-`B405`)
 - **Primary Source**:
-  - D. Cooper et al., *Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile*, IETF Standards Track, RFC 5280 (May 2008; obsoletes RFC 3280): https://www.rfc-editor.org/info/rfc5280/
+  - D. Cooper et al., _Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile_, IETF Standards Track, RFC 5280 (May 2008; obsoletes RFC 3280): https://www.rfc-editor.org/info/rfc5280/
 
 ## 1. Profile Scope & Certificate Structure
 

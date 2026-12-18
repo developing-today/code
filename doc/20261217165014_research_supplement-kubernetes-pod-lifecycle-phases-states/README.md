@@ -9,13 +9,13 @@
 
 Pods are ephemeral objects assigned a unique UID and scheduled once to a node; they are never rescheduled after node loss. `status.phase` provides a high-level summary with five values:
 
-| Phase | Meaning |
-| --- | --- |
-| `Pending` | Accepted by the cluster, but one or more containers are not yet set up and ready (includes scheduling wait and image pulls). |
-| `Running` | Bound to a node and all containers created; at least one container is running, starting, or restarting. |
-| `Succeeded` | All containers terminated with exit code `0` and will not be restarted. |
-| `Failed` | All containers terminated, at least one exited non-zero or was terminated by the system, and it will not be restarted. |
-| `Unknown` | Pod state cannot be obtained, typically due to communication loss with the node. |
+| Phase       | Meaning                                                                                                                      |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `Pending`   | Accepted by the cluster, but one or more containers are not yet set up and ready (includes scheduling wait and image pulls). |
+| `Running`   | Bound to a node and all containers created; at least one container is running, starting, or restarting.                      |
+| `Succeeded` | All containers terminated with exit code `0` and will not be restarted.                                                      |
+| `Failed`    | All containers terminated, at least one exited non-zero or was terminated by the system, and it will not be restarted.       |
+| `Unknown`   | Pod state cannot be obtained, typically due to communication loss with the node.                                             |
 
 If a node dies or disconnects from the cluster, Kubernetes applies a policy that transitions Pods on the lost node to `Failed` after the timeout period.
 

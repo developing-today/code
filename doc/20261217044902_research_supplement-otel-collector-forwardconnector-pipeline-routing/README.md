@@ -11,12 +11,12 @@
 
 ## 2. Signal Support & Zero-Config Surface
 
-| Property | Specification |
-| --- | --- |
-| Distributions | `core`, `contrib`, `k8s` |
-| Signal pairs | Same-signal forwarding (`traces -> traces`, `metrics -> metrics`, `logs -> logs`, `profiles -> profiles`) |
-| Stability | `beta` for traces, metrics, and logs; `alpha` for profiles |
-| Configuration settings | None (`connectors: { forward: {} }`) |
+| Property               | Specification                                                                                             |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| Distributions          | `core`, `contrib`, `k8s`                                                                                  |
+| Signal pairs           | Same-signal forwarding (`traces -> traces`, `metrics -> metrics`, `logs -> logs`, `profiles -> profiles`) |
+| Stability              | `beta` for traces, metrics, and logs; `alpha` for profiles                                                |
+| Configuration settings | None (`connectors: { forward: {} }`)                                                                      |
 
 `forwardconnector` intentionally exposes **no configuration parameters**. Its factory (`NewFactory()`) registers an empty `Config` struct, and all routing topology is expressed declaratively in `service.pipelines` by listing `forward` (or named instances such as `forward/debug`) as an exporter of one or more upstream pipelines and as a receiver of one or more downstream pipelines.
 

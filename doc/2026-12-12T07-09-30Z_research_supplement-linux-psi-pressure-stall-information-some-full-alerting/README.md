@@ -24,9 +24,9 @@ some avg10=0.00 avg60=0.00 avg300=0.00 total=0
 full avg10=0.00 avg60=0.00 avg300=0.00 total=0
 ```
 
-| Line | Definition | Operational Meaning |
-| --- | --- | --- |
-| **`some`** | % of time at least one runnable task is stalled waiting for the resource | Early latency impact; other tasks may still make productive CPU progress |
+| Line       | Definition                                                                  | Operational Meaning                                                                                                                |
+| ---------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **`some`** | % of time at least one runnable task is stalled waiting for the resource    | Early latency impact; other tasks may still make productive CPU progress                                                           |
 | **`full`** | % of time **all** non-idle tasks are stalled simultaneously on the resource | Pure wasted CPU cycles / **thrashing** (memory refault storms or saturated I/O queue); severe tail-latency and throughput collapse |
 
 `avg10`, `avg60`, and `avg300` are 10s, 60s, and 300s moving averages (0-100%),
@@ -34,6 +34,7 @@ and `total` is cumulative stall time in microseconds for computing exact
 Prometheus `rate()` deltas over arbitrary scrape intervals.
 
 Primary references:
+
 - Linux Kernel Documentation -- PSI (Pressure Stall Information): https://docs.kernel.org/accounting/psi.html
 
 ## 3. Threshold Selection & Proactive Load Shedding (`G65`)

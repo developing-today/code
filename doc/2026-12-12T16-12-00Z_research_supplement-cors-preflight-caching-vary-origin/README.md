@@ -16,12 +16,12 @@ trusting `Access-Control-Allow-Origin: null`).
 
 ## 2. Credentialed Requests & Wildcard Restrictions (`E88`)
 
-| CORS Header | Strict Browser Rule | Common Misconfiguration |
-| --- | --- | --- |
-| **`Access-Control-Allow-Credentials: true`** | Exact lowercase `"true"` is the only valid directive; omit header entirely if credentials are not allowed | Emitting `false` or assuming cookies/TLS client certs work without `true` |
-| **`Access-Control-Allow-Origin`** | MUST echo a **single explicit origin** (never `*`) whenever credentials are included (`fetch(..., { credentials: "include" })` or `XMLHttpRequest.withCredentials = true`) | Returning `*` with `Allow-Credentials: true` causes the browser to fail the request with a network error |
-| **Preflight (`OPTIONS`) Credentials** | Browser **never** sends cookies or `Authorization` headers on the preflight `OPTIONS` request itself | Requiring authentication middleware on `OPTIONS` preflight endpoints breaks all cross-origin credentialed requests |
-| **`Access-Control-Allow-Origin: null`** | Non-hierarchical schemes (`data:`, `file:`) and sandboxed iframes serialize their origin as `"null"` | Allowing `null` lets **any** attacker origin spawn a sandboxed iframe and read credentialed responses |
+| CORS Header                                  | Strict Browser Rule                                                                                                                                                        | Common Misconfiguration                                                                                            |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| **`Access-Control-Allow-Credentials: true`** | Exact lowercase `"true"` is the only valid directive; omit header entirely if credentials are not allowed                                                                  | Emitting `false` or assuming cookies/TLS client certs work without `true`                                          |
+| **`Access-Control-Allow-Origin`**            | MUST echo a **single explicit origin** (never `*`) whenever credentials are included (`fetch(..., { credentials: "include" })` or `XMLHttpRequest.withCredentials = true`) | Returning `*` with `Allow-Credentials: true` causes the browser to fail the request with a network error           |
+| **Preflight (`OPTIONS`) Credentials**        | Browser **never** sends cookies or `Authorization` headers on the preflight `OPTIONS` request itself                                                                       | Requiring authentication middleware on `OPTIONS` preflight endpoints breaks all cross-origin credentialed requests |
+| **`Access-Control-Allow-Origin: null`**      | Non-hierarchical schemes (`data:`, `file:`) and sandboxed iframes serialize their origin as `"null"`                                                                       | Allowing `null` lets **any** attacker origin spawn a sandboxed iframe and read credentialed responses              |
 
 ## 3. Preflight Caching (`Access-Control-Max-Age`) & `Vary: Origin` (`E89`)
 
@@ -45,7 +45,7 @@ trusting `Access-Control-Allow-Origin: null`).
   matches `https://evil-example.com`) and never reflect arbitrary `Origin`
   values alongside `Access-Control-Allow-Credentials: true`.
 - **Remember CORS Is Not CSRF Protection**: Simple requests (`GET`, `POST` with
-  form content types) execute on the server *without* a preflight and only
+  form content types) execute on the server _without_ a preflight and only
   block response reading; pair CORS with `SameSite` cookies, Fetch Metadata, or
   anti-CSRF tokens for state-changing endpoints.
 

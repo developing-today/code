@@ -4,7 +4,7 @@
 - **Track / Tasks**: Track B (`B292`, `B293`, `B294`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 9149, *TLS Ticket Requests*, T. Pauly, D. Schinazi, and C.A. Wood, Standards Track, April 2022: https://www.rfc-editor.org/info/rfc9149/
+  - IETF RFC 9149, _TLS Ticket Requests_, T. Pauly, D. Schinazi, and C.A. Wood, Standards Track, April 2022: https://www.rfc-editor.org/info/rfc9149/
 
 ## 1. Motivation and Scope (B292)
 
@@ -27,11 +27,11 @@ struct {
 } ServerTicketRequestHint;
 ```
 
-| Handshake Message | Allowed? | Semantics |
-| :--- | :--- | :--- |
-| `ClientHello` | Yes (`ClientTicketRequest`) | `new_session_count`: desired tickets if the server performs a full handshake. `resumption_count`: desired tickets if the server resumes the presented ticket. |
-| `EncryptedExtensions` | Required if server uses extension (`ServerTicketRequestHint`) | `expected_count`: hint of how many `NewSessionTicket` messages the server expects to send on this connection. |
-| `ServerHello` / `HelloRetryRequest` | **MUST NOT** be sent | Client MUST abort with an `illegal_parameter` alert if present in either message. |
+| Handshake Message                   | Allowed?                                                      | Semantics                                                                                                                                                     |
+| :---------------------------------- | :------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ClientHello`                       | Yes (`ClientTicketRequest`)                                   | `new_session_count`: desired tickets if the server performs a full handshake. `resumption_count`: desired tickets if the server resumes the presented ticket. |
+| `EncryptedExtensions`               | Required if server uses extension (`ServerTicketRequestHint`) | `expected_count`: hint of how many `NewSessionTicket` messages the server expects to send on this connection.                                                 |
+| `ServerHello` / `HelloRetryRequest` | **MUST NOT** be sent                                          | Client MUST abort with an `illegal_parameter` alert if present in either message.                                                                             |
 
 ### `HelloRetryRequest` Consistency
 

@@ -10,7 +10,7 @@
 
 1. **Soundex**:
    - `soundex(text) -> text` converts an English-oriented name to a 4-character phonetic code (historically derived from 1880--1910 US Census indexing; less effective for non-English names).
-   - `difference(text, text) -> int` compares the Soundex codes of two strings and returns the count of matching character positions from `0` (no match) to `4` (exact Soundex match) -- note the name measures *similarity*, not distance.
+   - `difference(text, text) -> int` compares the Soundex codes of two strings and returns the count of matching character positions from `0` (no match) to `4` (exact Soundex match) -- note the name measures _similarity_, not distance.
 2. **Metaphone**:
    - `metaphone(source text, max_output_length int) -> text` builds a configurable-length phonetic key using richer English pronunciation rules than Soundex.
 3. **Double Metaphone**:

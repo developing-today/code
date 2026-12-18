@@ -16,16 +16,16 @@ RFC 6570 (Gregorio, Fielding, Hadley, Nottingham, Orchard; March 2012) defines a
 
 ## 2. Expression Operators
 
-| Operator | Name | Prefix | Separator | Named? | Allowed Unencoded Characters |
-| --- | --- | --- | --- | --- | --- |
-| *(none)* | Simple string | *(none)* | `,` | No | Unreserved only |
-| `+` | Reserved expansion | *(none)* | `,` | No | Unreserved + Reserved + valid `%HH` |
-| `#` | Fragment expansion | `#` | `,` | No | Unreserved + Reserved + valid `%HH` |
-| `.` | Label (dot-prefix) | `.` | `.` | No | Unreserved only |
-| `/` | Path segment | `/` | `/` | No | Unreserved only |
-| `;` | Path-style parameter | `;` | `;` | Yes | Unreserved only |
-| `?` | Form-style query | `?` | `&` | Yes | Unreserved only |
-| `&` | Query continuation | `&` | `&` | Yes | Unreserved only |
+| Operator | Name                 | Prefix   | Separator | Named? | Allowed Unencoded Characters        |
+| -------- | -------------------- | -------- | --------- | ------ | ----------------------------------- |
+| _(none)_ | Simple string        | _(none)_ | `,`       | No     | Unreserved only                     |
+| `+`      | Reserved expansion   | _(none)_ | `,`       | No     | Unreserved + Reserved + valid `%HH` |
+| `#`      | Fragment expansion   | `#`      | `,`       | No     | Unreserved + Reserved + valid `%HH` |
+| `.`      | Label (dot-prefix)   | `.`      | `.`       | No     | Unreserved only                     |
+| `/`      | Path segment         | `/`      | `/`       | No     | Unreserved only                     |
+| `;`      | Path-style parameter | `;`      | `;`       | Yes    | Unreserved only                     |
+| `?`      | Form-style query     | `?`      | `&`       | Yes    | Unreserved only                     |
+| `&`      | Query continuation   | `&`      | `&`       | Yes    | Unreserved only                     |
 
 Reserved operators (`=`, `,`, `!`, `@`, `|`) are reserved for future extensions and must not be silently treated as simple variables.
 

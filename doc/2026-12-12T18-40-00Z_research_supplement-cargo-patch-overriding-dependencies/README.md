@@ -15,14 +15,14 @@ URL) while preserving standard dependency resolution.
 
 ## 2. `[patch]` Resolution & SemVer Matching (`I94`)
 
-| Mechanism | Declared In | Graph Changes Allowed? | Primary Use Case |
-| --- | --- | --- | --- |
-| **`[patch.<source>]`** | Workspace-root `Cargo.toml` | Yes (may add/remove dependencies and bump versions) | Testing bugfixes, unpublished minor/major versions, Git forks (`[patch.crates-io]`, `[patch."https://..."]`) |
-| **`paths = [...]`** | `.cargo/config.toml` | **No** (dependency graph must match `Cargo.toml` exactly) | Temporary local quick fixes without touching `Cargo.toml` |
-| **`[replace]`** | Workspace-root `Cargo.toml` | Legacy / **deprecated** | Superseded by `[patch]`; avoid in new manifests |
+| Mechanism              | Declared In                 | Graph Changes Allowed?                                    | Primary Use Case                                                                                             |
+| ---------------------- | --------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **`[patch.<source>]`** | Workspace-root `Cargo.toml` | Yes (may add/remove dependencies and bump versions)       | Testing bugfixes, unpublished minor/major versions, Git forks (`[patch.crates-io]`, `[patch."https://..."]`) |
+| **`paths = [...]`**    | `.cargo/config.toml`        | **No** (dependency graph must match `Cargo.toml` exactly) | Temporary local quick fixes without touching `Cargo.toml`                                                    |
+| **`[replace]`**        | Workspace-root `Cargo.toml` | Legacy / **deprecated**                                   | Superseded by `[patch]`; avoid in new manifests                                                              |
 
 - **Source-Injection Semantics**: `[patch.crates-io]` does not blindly force
-  every crate to use the override; it *adds* the patched package to the
+  every crate to use the override; it _adds_ the patched package to the
   `crates-io` source (replacing an identical version if it already exists).
 - **SemVer Compatibility Required**: Cargo's greedy resolver only selects the
   patched crate if its `Cargo.toml` version satisfies the dependent's SemVer
@@ -32,7 +32,7 @@ URL) while preserving standard dependency resolution.
 
 ## 3. Workspace-Root & Transitive-Ignore Rules (`I95`)
 
-- **Root Manifest Only**: Cargo *only* reads `[patch]` (and `[replace]` /
+- **Root Manifest Only**: Cargo _only_ reads `[patch]` (and `[replace]` /
   `[profile.*]`) from the `Cargo.toml` at the **root of the workspace**. Any
   `[patch]` table placed in a workspace member crate or inside a published
   transitive dependency is silently ignored.

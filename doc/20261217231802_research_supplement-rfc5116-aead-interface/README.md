@@ -32,12 +32,12 @@ The output is a single ciphertext octet string `C` (which includes the authentic
 
 RFC 5116 defines four concrete AEAD algorithms (two AES-GCM, two AES-CCM):
 
-| Algorithm | Key Length (`K_LEN`) | Underlying Mode |
-| --- | --- | --- |
-| `AEAD_AES_128_GCM` | 16 octets (128 bits) | AES-128 GCM |
-| `AEAD_AES_256_GCM` | 32 octets (256 bits) | AES-256 GCM |
-| `AEAD_AES_128_CCM` | 16 octets (128 bits) | AES-128 CCM |
-| `AEAD_AES_256_CCM` | 32 octets (256 bits) | AES-256 CCM |
+| Algorithm          | Key Length (`K_LEN`) | Underlying Mode |
+| ------------------ | -------------------- | --------------- |
+| `AEAD_AES_128_GCM` | 16 octets (128 bits) | AES-128 GCM     |
+| `AEAD_AES_256_GCM` | 32 octets (256 bits) | AES-256 GCM     |
+| `AEAD_AES_128_CCM` | 16 octets (128 bits) | AES-128 CCM     |
+| `AEAD_AES_256_CCM` | 32 octets (256 bits) | AES-256 CCM     |
 
 ### Nonce Reuse Hazard
 

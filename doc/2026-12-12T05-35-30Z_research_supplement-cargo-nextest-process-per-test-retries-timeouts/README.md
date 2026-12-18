@@ -16,14 +16,15 @@ with a two-phase list/run architecture.
 
 ## 2. Two-Phase List/Run Model & Process-per-Test Isolation (`I58`)
 
-| Dimension | `cargo test` | `cargo-nextest` |
-| --- | --- | --- |
-| **Execution phases** | Builds and runs each binary sequentially | Phase 1: `cargo test --no-run` + list tests; Phase 2: schedule all tests across binaries in parallel |
-| **Isolation unit** | Threads inside one binary process | Separate OS process per test |
-| **Long-pole bottlenecks** | A 60s test stalls all subsequent binaries | Scheduler backfills idle workers with tests from other binaries |
-| **Result reporting** | Unstructured binary exit code | Per-test status, timing, leaky-handle detection, and JUnit XML |
+| Dimension                 | `cargo test`                              | `cargo-nextest`                                                                                      |
+| ------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **Execution phases**      | Builds and runs each binary sequentially  | Phase 1: `cargo test --no-run` + list tests; Phase 2: schedule all tests across binaries in parallel |
+| **Isolation unit**        | Threads inside one binary process         | Separate OS process per test                                                                         |
+| **Long-pole bottlenecks** | A 60s test stalls all subsequent binaries | Scheduler backfills idle workers with tests from other binaries                                      |
+| **Result reporting**      | Unstructured binary exit code             | Per-test status, timing, leaky-handle detection, and JUnit XML                                       |
 
 Primary references:
+
 - `cargo-nextest` design ("How it works"): https://nexte.st/docs/design/how-it-works/
 - `cargo-nextest` retries and flaky tests: https://nexte.st/docs/features/retries/
 - `cargo-nextest` slow tests and timeouts: https://nexte.st/docs/features/slow-tests/
@@ -32,6 +33,7 @@ Primary references:
 
 Configured in `.config/nextest.toml` (with per-test `[[profile.<name>.overrides]]`
 using filtersets such as `test(test_e2e)`):
+
 - **Retries with backoff & jitter**: Supports `backoff = "fixed"` or
   `backoff = "exponential"` with `delay`, `max-delay`, and `jitter = true` (uniform
   random factor in `[0.5 * delay, delay]`) to avoid thundering herds against rate-

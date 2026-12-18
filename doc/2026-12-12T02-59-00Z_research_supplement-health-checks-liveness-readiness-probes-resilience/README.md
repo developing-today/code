@@ -15,13 +15,14 @@ cascading outages during transient dependency hiccups.
 
 ## 2. Startup, Liveness & Readiness Probes (`G52`)
 
-| Probe Type | Question Answered | Action on Failure | Independent Execution |
-| --- | --- | --- | --- |
-| **Startup Probe** | Has slow initialization (DB migration, index warm-up) finished? | Kills & restarts container if never succeeds within budget | Blocks liveness and readiness probes until it succeeds once |
-| **Liveness Probe** | Is the process alive and making forward progress (not deadlocked)? | Kills and restarts the container | Runs periodically forever after startup; does **not** wait on readiness |
-| **Readiness Probe** | Can this instance currently accept client traffic? | Removes pod/instance from load balancer / Service endpoints (no restart) | Runs periodically in parallel with liveness |
+| Probe Type          | Question Answered                                                  | Action on Failure                                                        | Independent Execution                                                   |
+| ------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| **Startup Probe**   | Has slow initialization (DB migration, index warm-up) finished?    | Kills & restarts container if never succeeds within budget               | Blocks liveness and readiness probes until it succeeds once             |
+| **Liveness Probe**  | Is the process alive and making forward progress (not deadlocked)? | Kills and restarts the container                                         | Runs periodically forever after startup; does **not** wait on readiness |
+| **Readiness Probe** | Can this instance currently accept client traffic?                 | Removes pod/instance from load balancer / Service endpoints (no restart) | Runs periodically in parallel with liveness                             |
 
 Primary references:
+
 - Kubernetes Liveness, Readiness, and Startup Probes concepts: https://kubernetes.io/docs/concepts/workloads/pods/probes/
 - Configure Liveness, Readiness, and Startup Probes (Kubernetes): https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
 

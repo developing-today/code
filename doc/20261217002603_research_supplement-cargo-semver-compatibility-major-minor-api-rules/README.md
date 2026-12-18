@@ -15,12 +15,12 @@ The Cargo Book's SemVer Compatibility reference (extending RFC 1105) defines how
 
 ## 2. High-Impact Rust API Evolution Rules
 
-| Surface | Breaking (Major) Example | Mitigation / Compatible Pattern |
-| --- | --- | --- |
-| Enums | Adding a variant to a public enum without `#[non_exhaustive]` breaks exhaustive `match` arms. | Mark extensible public enums `#[non_exhaustive]` before first stable release. |
-| Structs | Adding a public field to a struct with all-public fields breaks struct literal construction and pattern matching. | Use `#[non_exhaustive]` or keep at least one private field with constructors/builders. |
-| Traits | Adding a required item or an associated constant that breaks dyn-compatibility (`dyn Trait`) or external `impl`s. | Provide default implementations, or use the **sealed trait** pattern to prevent external implementations. |
-| Visibility & Re-exports | Removing or narrowing visibility of a `pub` item, type alias, or re-export. | Deprecate with `#[deprecated]` first and defer removal to the next major release. |
+| Surface                 | Breaking (Major) Example                                                                                          | Mitigation / Compatible Pattern                                                                           |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Enums                   | Adding a variant to a public enum without `#[non_exhaustive]` breaks exhaustive `match` arms.                     | Mark extensible public enums `#[non_exhaustive]` before first stable release.                             |
+| Structs                 | Adding a public field to a struct with all-public fields breaks struct literal construction and pattern matching. | Use `#[non_exhaustive]` or keep at least one private field with constructors/builders.                    |
+| Traits                  | Adding a required item or an associated constant that breaks dyn-compatibility (`dyn Trait`) or external `impl`s. | Provide default implementations, or use the **sealed trait** pattern to prevent external implementations. |
+| Visibility & Re-exports | Removing or narrowing visibility of a `pub` item, type alias, or re-export.                                       | Deprecate with `#[deprecated]` first and defer removal to the next major release.                         |
 
 ## 3. Cargo Manifest and Feature Compatibility
 

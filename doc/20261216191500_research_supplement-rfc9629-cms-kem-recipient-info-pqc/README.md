@@ -16,6 +16,7 @@ Traditional CMS (`RFC 5652`) key management structures (`KeyTransRecipientInfo` 
 Rather than breaking existing CMS `RecipientInfo` ASN.1 tags, `RFC 9629` uses the `OtherRecipientInfo` extension point (`RFC 5652` Section 6.2.5) identified by the IANA-registered OID `id-ori-kem` (value `3` under `1.2.840.113549.1.9.16.13`, SMI Security for S/MIME Other Recipient Info Identifiers).
 
 Core fields of `KEMRecipientInfo`:
+
 - **`version`**: CMS syntax version; MUST be `0`.
 - **`rid`**: `RecipientIdentifier` (IssuerAndSerialNumber or SubjectKeyIdentifier) naming the recipient's public key.
 - **`kem`**: `KEMAlgorithmIdentifier` identifying the KEM algorithm (e.g., ML-KEM-768, ML-KEM-1024, RSA-KEM).

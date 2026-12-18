@@ -15,7 +15,7 @@
 
 1. **Resource Owner**: The entity (typically an end user) capable of granting access to a protected resource.
 2. **Resource Server**: The server hosting protected resources, capable of accepting and responding to protected resource requests authenticated with access tokens.
-3. **Client**: An application making protected resource requests on behalf of the resource owner and with its authorization (classified as *confidential* or *public* depending on its ability to maintain client authentication integrity).
+3. **Client**: An application making protected resource requests on behalf of the resource owner and with its authorization (classified as _confidential_ or _public_ depending on its ability to maintain client authentication integrity).
 4. **Authorization Server**: The server issuing access tokens to the client after authenticating the resource owner and obtaining authorization.
 
 ## Core Authorization Grants (Section 4)

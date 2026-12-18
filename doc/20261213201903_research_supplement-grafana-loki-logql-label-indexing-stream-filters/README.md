@@ -12,11 +12,13 @@ This supplement synthesizes `LogQL` query structure, line-filter execution order
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Stream Selectors & Chained Log Pipelines
+
 - **Mandatory Stream Selector**: Every `LogQL` query begins with a **log stream selector** (e.g., `{app="api", env="prod"}`) that narrows the query to specific indexed label sets.
 - **Log Pipeline Stages**: Optionally following the stream selector, a log pipeline chains stage expressions that filter, parse (`json`, `logfmt`, `pattern`, `regexp`), or transform log lines and extracted labels.
 - **Label Cardinality Discipline**: Because Loki indexes only stream labels (not full-text log bodies), every unique combination of label values creates a separate log stream. Operators use `logcli` to inspect the number of active log streams and diagnose label cardinality explosions.
 
 ### 2.2 Distributed-Grep Line Filters (`|=`, `!=`, `|~`, `!~`)
+
 - **Fast Pre-Parse Filtering**: Line filter expressions perform a **distributed grep** across aggregated logs from the matched streams, discarding non-matching lines using case-sensitive string or regex operators:
   - `|=` -- log line contains string
   - `!=` -- log line does not contain string
@@ -26,11 +28,11 @@ This supplement synthesizes `LogQL` query structure, line-filter execution order
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Index explosion and tiny fragmented chunks | Promoting high-cardinality fields (`user_id`, `trace_id`, `request_id`) to Loki stream labels | Keep stream labels bounded (`env`, `service`, `namespace`) and extract high-cardinality fields at query time via `| json` / `| logfmt` or structured metadata |
-| Slow `LogQL` queries timing out under high log volume | Running `| json` or `| regexp` across an entire stream before filtering lines | Place literal substring line filters (`|=`, `!=`) ahead of parsers and label filters in the pipeline |
-| Unnoticed stream proliferation | No periodic audit of active streams per tenant/service | Audit stream counts and common/excluded labels using `logcli` and enforce per-tenant `max_streams_per_user` limits |
+| Hazard                                                | Root Cause                                                                                    | Guardrail                                                                                                          |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Index explosion and tiny fragmented chunks            | Promoting high-cardinality fields (`user_id`, `trace_id`, `request_id`) to Loki stream labels | Keep stream labels bounded (`env`, `service`, `namespace`) and extract high-cardinality fields at query time via ` | json`/`                                                | logfmt` or structured metadata          |
+| Slow `LogQL` queries timing out under high log volume | Running `                                                                                     | json`or`                                                                                                           | regexp` across an entire stream before filtering lines | Place literal substring line filters (` | =`, `!=`) ahead of parsers and label filters in the pipeline |
+| Unnoticed stream proliferation                        | No periodic audit of active streams per tenant/service                                        | Audit stream counts and common/excluded labels using `logcli` and enforce per-tenant `max_streams_per_user` limits |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

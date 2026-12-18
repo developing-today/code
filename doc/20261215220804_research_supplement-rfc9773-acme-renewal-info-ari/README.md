@@ -2,12 +2,13 @@
 
 - **Batch**: `21513-b225` (`code-producer-seat`, Track B `B298`-`B300`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: A. Gable, IETF RFC 9773 (June 2025), *Automated Certificate Management Environment (ACME) Renewal Information (ARI) Extension* (`https://www.rfc-editor.org/info/rfc9773/`)
+- **Primary Source**: A. Gable, IETF RFC 9773 (June 2025), _Automated Certificate Management Environment (ACME) Renewal Information (ARI) Extension_ (`https://www.rfc-editor.org/info/rfc9773/`)
 
 ## 1. Problem Statement
 
 Traditional ACME (RFC 8555) clients trigger certificate renewals using fixed local heuristics (cron interval, fixed days before `notAfter`, or a percentage of validity elapsed). Those static schedules prevent Certificate Authorities (CAs) from proactively coordinating clients during two critical scenarios:
-1. **Mass-revocation events**: A CA must revoke affected certificates within strict compliance deadlines (e.g., 24 hours) and needs clients to renew *before* revocation occurs.
+
+1. **Mass-revocation events**: A CA must revoke affected certificates within strict compliance deadlines (e.g., 24 hours) and needs clients to renew _before_ revocation occurs.
 2. **Load smoothing**: A CA wants to spread out upcoming renewal spikes across a fleet rather than handling synchronized thundering herds.
 
 RFC 9773 introduces the **`RenewalInfo`** ACME resource so servers can publish per-certificate `suggestedWindow` objects and clients can signal certificate replacement back to the CA.

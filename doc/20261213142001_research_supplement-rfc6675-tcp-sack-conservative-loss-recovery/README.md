@@ -12,6 +12,7 @@ This supplement synthesizes the SACK-based TCP loss recovery algorithm specified
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Scoreboard Variables & SACK Duplicate ACK Definition
+
 - **SACK Duplicate ACK**: Under RFC 6675, an incoming segment is counted as a duplicate acknowledgment whenever it carries a SACK block identifying previously unacknowledged and un-SACKed octets between `HighACK` and `HighData` -- even if it carries new data, changes the advertised window, or advances the cumulative acknowledgment point (differing from RFC 5681).
 - **Key State Variables**:
   - `HighACK`: Highest sequence number cumulatively acknowledged.
@@ -21,6 +22,7 @@ This supplement synthesizes the SACK-based TCP loss recovery algorithm specified
   - `DupThresh`: Duplicate ACK threshold triggering fast retransmit (default `3`).
 
 ### 2.2 Core Scoreboard Routines (`IsLost`, `SetPipe`, `NextSeg`)
+
 - **`IsLost(SeqNum)`**: Returns true when either at least `DupThresh` discontiguous SACKed sequences have arrived above `SeqNum`, or more than `(DupThresh - 1) * SMSS` octets with sequence numbers greater than `SeqNum` have been SACKed.
 - **`SetPipe()`**: Recomputes `pipe` (estimated unacknowledged octets still in flight) across `[HighACK, HighData]`: every un-SACKed octet where `IsLost()` is false increments `pipe`, and every un-SACKed octet `<= HighRxt` also increments `pipe` (accounting for both original and retransmitted copies in flight).
 - **`NextSeg()`**: Selects the next segment to transmit in strict priority order:
@@ -31,11 +33,11 @@ This supplement synthesizes the SACK-based TCP loss recovery algorithm specified
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| RTO timeout on multiple losses in one RTT | NewReno recovers at most one lost segment per RTT without SACK scoreboard state | Enable SACK (RFC 2018) and RFC 6675 scoreboard recovery so multiple lost segments retransmit within one recovery phase |
-| Tail-loss ACK clock stall when no new data is queued | Remaining un-SACKed tail segment cannot accumulate `DupThresh` SACKs above it | Rely on RFC 6675 Rule 4 (`RescueRxt`) and modern RACK-TLP to prevent full RTO stalls on tail loss |
-| Spurious duplicate retransmissions during recovery | Failing to advance `HighRxt` and `RescueRxt` on initial `HighACK + 1` retransmission | Set both `HighRxt` and `RescueRxt` to the highest sequence number of the initial retransmitted segment per RFC 6675 Section 5 |
+| Hazard                                               | Root Cause                                                                           | Guardrail                                                                                                                     |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| RTO timeout on multiple losses in one RTT            | NewReno recovers at most one lost segment per RTT without SACK scoreboard state      | Enable SACK (RFC 2018) and RFC 6675 scoreboard recovery so multiple lost segments retransmit within one recovery phase        |
+| Tail-loss ACK clock stall when no new data is queued | Remaining un-SACKed tail segment cannot accumulate `DupThresh` SACKs above it        | Rely on RFC 6675 Rule 4 (`RescueRxt`) and modern RACK-TLP to prevent full RTO stalls on tail loss                             |
+| Spurious duplicate retransmissions during recovery   | Failing to advance `HighRxt` and `RescueRxt` on initial `HighACK + 1` retransmission | Set both `HighRxt` and `RescueRxt` to the highest sequence number of the initial retransmitted segment per RFC 6675 Section 5 |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

@@ -18,7 +18,7 @@ This supplement synthesizes [Dremel: Interactive Analysis of Web-Scale Datasets 
 
 ## 3. Record Disassembly & FSM Record Assembly (`A227`)
 
-- **Selective projection via FSM**: To reconstruct records (or a projected subset of columns) from independent column stripes, Dremel compiles a **Finite-State Machine (FSM)** whose states are field readers and whose transitions `(f, l) -> n` are labeled by the *next* repetition level `l`.
+- **Selective projection via FSM**: To reconstruct records (or a projected subset of columns) from independent column stripes, Dremel compiles a **Finite-State Machine (FSM)** whose states are field readers and whose transitions `(f, l) -> n` are labeled by the _next_ repetition level `l`.
 - **Cheap partial scans**: Starting from field `f`, the transition finds `f`'s ancestor repeating at level `l` and jumps to the first leaf field `n` inside that ancestor. When a query projects only a few fields out of a sparse schema with thousands of columns, Dremel constructs a minimal FSM touching only the requested column stripes.
 
 ## 4. Multi-Level Serving Tree Execution (`A228`)

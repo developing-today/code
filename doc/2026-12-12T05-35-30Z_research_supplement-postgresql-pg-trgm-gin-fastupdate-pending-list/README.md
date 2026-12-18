@@ -17,19 +17,21 @@ distinct write-throughput versus tail-latency trade-offs.
 
 `pg_trgm` decomposes alphanumeric text into 3-character trigrams and exposes three
 GUC similarity thresholds:
+
 - `pg_trgm.similarity_threshold` (default `0.3`) for `%` (`similarity(text, text)`).
 - `pg_trgm.word_similarity_threshold` (default `0.6`) for `<%` / `%>`.
 - `pg_trgm.strict_word_similarity_threshold` (default `0.5`) for `<<%` / `%>>`.
 
-| Index Method | Operator Class | Lookup Behavior | Update Cost | Best Workload Fit |
-| --- | --- | --- | --- | --- |
-| **GIN** | `gin_trgm_ops` | Exact inverted posting lists; fast reads | Slower direct updates unless `fastupdate = on` | Read-heavy substring/fuzzy search |
-| **GiST** | `gist_trgm_ops` | Lossy bitmap signature (`siglen`, default 12 bytes); heap recheck required | Faster updates; supports KNN `ORDER BY col <-> q` | Write-heavy tables or top-K nearest-match ranking |
+| Index Method | Operator Class  | Lookup Behavior                                                            | Update Cost                                       | Best Workload Fit                                 |
+| ------------ | --------------- | -------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------- |
+| **GIN**      | `gin_trgm_ops`  | Exact inverted posting lists; fast reads                                   | Slower direct updates unless `fastupdate = on`    | Read-heavy substring/fuzzy search                 |
+| **GiST**     | `gist_trgm_ops` | Lossy bitmap signature (`siglen`, default 12 bytes); heap recheck required | Faster updates; supports KNN `ORDER BY col <-> q` | Write-heavy tables or top-K nearest-match ranking |
 
 Patterns with no extractable trigrams (for example, queries shorter than 3
 characters without word boundaries) degenerate to a full-index scan.
 
 Primary references:
+
 - PostgreSQL `pg_trgm` documentation: https://www.postgresql.org/docs/current/pgtrgm.html
 - PostgreSQL GIN Indexes & Fast Update: https://www.postgresql.org/docs/current/gin.html
 - PostgreSQL `gin_pending_list_limit`: https://www.postgresql.org/docs/current/runtime-config-client.html
@@ -44,6 +46,7 @@ The pending list is flushed into the main inverted tree in bulk during `VACUUM`,
 writer that pushes the list past `gin_pending_list_limit` (default `4MB`).
 
 Operational failure modes:
+
 - **Search degradation**: Every GIN query must scan the entire unsorted pending
   list in addition to the main tree.
 - **Tail-latency spikes**: Whichever foreground write crosses `4MB` pays the full

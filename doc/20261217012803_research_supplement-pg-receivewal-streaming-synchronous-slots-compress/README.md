@@ -13,14 +13,14 @@ Unlike `archive_command` or `archive_library`, which only archive completed WAL 
 
 ## 2. Durability, Synchronous Mode, and Pitfalls
 
-| Flag / Setting | Behavior & Operational Caveat |
-| --- | --- |
-| Default (async flush) | Flushes WAL data to disk only when a segment file closes; minimizes fsync overhead but leaves in-flight partial segments vulnerable to crash loss. |
-| `--synchronous` | Flushes received WAL data to disk immediately and sends a status feedback packet back to the primary regardless of `--status-interval`. Required when acting as a synchronous WAL receiver. |
-| `synchronous_commit = remote_apply` Warning | Because `pg_receivewal` **never replays WAL**, it must NOT match `synchronous_standby_names` when `synchronous_commit = remote_apply`; otherwise commits will block indefinitely waiting for apply confirmation. |
-| `--slot=slotname` | Binds to an existing physical replication slot (`--create-slot` / `--drop-slot` manage lifecycle) and reports flush positions so the primary retains unstreamed WAL. Pair with `max_slot_wal_keep_size` (and `idle_replication_slot_timeout` on PG 18+) to prevent disk exhaustion if the consumer stalls. |
-| `--compress=method[:detail]` | Supports `gzip` (`.gz`), `lz4` (`.lz4`, when built `--with-lz4`), or `none`, with optional compression level (`level=N`). |
-| Reconnect & Signals | Retries non-fatal connection drops indefinitely unless `-n` (`--no-loop`) is passed; exits cleanly with status `0` on `SIGINT` or `SIGTERM`. |
+| Flag / Setting                              | Behavior & Operational Caveat                                                                                                                                                                                                                                                                              |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Default (async flush)                       | Flushes WAL data to disk only when a segment file closes; minimizes fsync overhead but leaves in-flight partial segments vulnerable to crash loss.                                                                                                                                                         |
+| `--synchronous`                             | Flushes received WAL data to disk immediately and sends a status feedback packet back to the primary regardless of `--status-interval`. Required when acting as a synchronous WAL receiver.                                                                                                                |
+| `synchronous_commit = remote_apply` Warning | Because `pg_receivewal` **never replays WAL**, it must NOT match `synchronous_standby_names` when `synchronous_commit = remote_apply`; otherwise commits will block indefinitely waiting for apply confirmation.                                                                                           |
+| `--slot=slotname`                           | Binds to an existing physical replication slot (`--create-slot` / `--drop-slot` manage lifecycle) and reports flush positions so the primary retains unstreamed WAL. Pair with `max_slot_wal_keep_size` (and `idle_replication_slot_timeout` on PG 18+) to prevent disk exhaustion if the consumer stalls. |
+| `--compress=method[:detail]`                | Supports `gzip` (`.gz`), `lz4` (`.lz4`, when built `--with-lz4`), or `none`, with optional compression level (`level=N`).                                                                                                                                                                                  |
+| Reconnect & Signals                         | Retries non-fatal connection drops indefinitely unless `-n` (`--no-loop`) is passed; exits cleanly with status `0` on `SIGINT` or `SIGTERM`.                                                                                                                                                               |
 
 ## 3. Operational Checklist for Near-Zero RPO PITR
 

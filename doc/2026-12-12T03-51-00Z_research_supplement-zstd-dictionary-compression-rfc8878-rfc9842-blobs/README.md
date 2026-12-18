@@ -16,12 +16,13 @@ dictionaries -- extended for HTTP delta transport by RFC 9842.
 
 ## 2. Zstandard Frame & Dictionary Standards (`B58`)
 
-| Standard | Scope | Key Wire-Format Elements | Operational Benefit |
-| --- | --- | --- | --- |
-| **RFC 8878** (`application/zstd`) | Core Zstandard compression format | Independent Zstandard frames + skippable metadata frames; `Window_Descriptor`, `Frame_Content_Size`, optional `Dictionary_ID` (little-endian) | Concatenated frames decompress independently; decoder knows minimum memory window up front |
-| **RFC 9842** (Compression Dictionary Transport) | HTTP dictionary-compressed transport (`dcz`) | 40-byte header: 8-byte fixed magic (`0x5e 0x2a 0x4d 0x18 0x20 0x00 0x00 0x00`) + 32-byte SHA-256 hash of external dictionary | Enables cross-version delta compression over HTTP with cryptographically pinned dictionaries |
+| Standard                                        | Scope                                        | Key Wire-Format Elements                                                                                                                      | Operational Benefit                                                                          |
+| ----------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| **RFC 8878** (`application/zstd`)               | Core Zstandard compression format            | Independent Zstandard frames + skippable metadata frames; `Window_Descriptor`, `Frame_Content_Size`, optional `Dictionary_ID` (little-endian) | Concatenated frames decompress independently; decoder knows minimum memory window up front   |
+| **RFC 9842** (Compression Dictionary Transport) | HTTP dictionary-compressed transport (`dcz`) | 40-byte header: 8-byte fixed magic (`0x5e 0x2a 0x4d 0x18 0x20 0x00 0x00 0x00`) + 32-byte SHA-256 hash of external dictionary                  | Enables cross-version delta compression over HTTP with cryptographically pinned dictionaries |
 
 Primary references:
+
 - RFC 8878 (Zstandard Compression and the `application/zstd` Media Type): https://www.rfc-editor.org/info/rfc8878/
 - RFC 9842 (Compression Dictionary Transport): https://www.rfc-editor.org/info/rfc9842/
 - RFC Editor Zstandard RFC index (including RFC 9659 Window Sizing): https://www.rfc-editor.org/subjects/zstd/

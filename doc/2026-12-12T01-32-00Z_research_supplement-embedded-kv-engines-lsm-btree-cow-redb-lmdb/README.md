@@ -16,14 +16,15 @@ tail latency, crash recovery, and FFI/build complexity.
 
 ## 2. Architecture Comparison (`B52`)
 
-| Engine | Data Structure | Implementation | Concurrency Model | Strengths | Key Risks |
-| --- | --- | --- | --- | --- | --- |
-| **`redb`** | Copy-on-Write B-tree | Pure Rust (zero C/C++ FFI) | Single writer, multiple concurrent MVCC readers | ACID transactions, typed tables, simple Cargo build, crash-safe dual-root commit | Higher write amplification on small random single-key commits; file compaction needed after heavy churn |
-| **`LMDB`** | Memory-mapped CoW B+tree | C library (FFI in Rust) | Single writer, lock-free multi-process MVCC readers | Zero-copy mmap reads, ultra-low read latency, battle-tested crash safety | Fixed upfront `mapsize`, long-lived readers block freelist reuse, unsafe Rust FFI surface around mmap aliasing |
-| **`RocksDB`** | LSM-tree (WAL + MemTable + SSTables) | C++ library | Concurrent writers + MVCC snapshots | High sustained random write throughput, tunable leveled/universal compaction, prefix bloom filters | C++ build/link weight, compaction stalls, higher read amplification without tuned block cache/bloom filters |
-| **`Pebble`** | LSM-tree (RocksDB-inspired) | Pure Go (reference design) | Concurrent writers + snapshots | Clean modern LSM design (range keys, manifest-based recovery, predictable compaction pacing) | Go ecosystem (architectural reference rather than direct Rust dependency) |
+| Engine        | Data Structure                       | Implementation             | Concurrency Model                                   | Strengths                                                                                          | Key Risks                                                                                                      |
+| ------------- | ------------------------------------ | -------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **`redb`**    | Copy-on-Write B-tree                 | Pure Rust (zero C/C++ FFI) | Single writer, multiple concurrent MVCC readers     | ACID transactions, typed tables, simple Cargo build, crash-safe dual-root commit                   | Higher write amplification on small random single-key commits; file compaction needed after heavy churn        |
+| **`LMDB`**    | Memory-mapped CoW B+tree             | C library (FFI in Rust)    | Single writer, lock-free multi-process MVCC readers | Zero-copy mmap reads, ultra-low read latency, battle-tested crash safety                           | Fixed upfront `mapsize`, long-lived readers block freelist reuse, unsafe Rust FFI surface around mmap aliasing |
+| **`RocksDB`** | LSM-tree (WAL + MemTable + SSTables) | C++ library                | Concurrent writers + MVCC snapshots                 | High sustained random write throughput, tunable leveled/universal compaction, prefix bloom filters | C++ build/link weight, compaction stalls, higher read amplification without tuned block cache/bloom filters    |
+| **`Pebble`**  | LSM-tree (RocksDB-inspired)          | Pure Go (reference design) | Concurrent writers + snapshots                      | Clean modern LSM design (range keys, manifest-based recovery, predictable compaction pacing)       | Go ecosystem (architectural reference rather than direct Rust dependency)                                      |
 
 Primary references:
+
 - `redb` crate documentation: https://docs.rs/redb/latest/redb/
 - `redb` repository & design notes: https://github.com/cberner/redb
 - Symas LMDB architecture overview: https://www.symas.com/lmdb.php

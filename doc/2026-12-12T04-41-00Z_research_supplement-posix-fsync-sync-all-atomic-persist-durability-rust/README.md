@@ -15,14 +15,15 @@ entry are explicitly flushed to storage.
 
 ## 2. Rust Durability & Atomic-Replace Primitives (`B61`)
 
-| Primitive | Semantics | Important Caveats |
-| --- | --- | --- |
-| **`File::sync_all()`** | Synchronizes both file data and file metadata to storage (`fsync`) | Use when durability errors must be explicitly detected and handled |
-| **`File::sync_data()`** | Synchronizes file content without necessarily flushing non-essential metadata (`fdatasync`) | Reduces disk operations for append-only WAL writes; some platforms fall back to `sync_all` |
-| **`NamedTempFile::with_prefix_in(prefix, dir)` + `persist(path)`** | Creates a temp file in the target directory and atomically replaces `path` via rename | Cannot persist across different filesystems; **neither file contents nor containing directory are synchronized** by `persist` |
-| **`BufWriter` + `File`** | `std::fs::File` does not buffer reads/writes; wrap in `BufWriter` for many small writes | Always call `flush()` on `BufWriter` *before* `sync_all()` so user-space buffers reach the kernel first |
+| Primitive                                                          | Semantics                                                                                   | Important Caveats                                                                                                             |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **`File::sync_all()`**                                             | Synchronizes both file data and file metadata to storage (`fsync`)                          | Use when durability errors must be explicitly detected and handled                                                            |
+| **`File::sync_data()`**                                            | Synchronizes file content without necessarily flushing non-essential metadata (`fdatasync`) | Reduces disk operations for append-only WAL writes; some platforms fall back to `sync_all`                                    |
+| **`NamedTempFile::with_prefix_in(prefix, dir)` + `persist(path)`** | Creates a temp file in the target directory and atomically replaces `path` via rename       | Cannot persist across different filesystems; **neither file contents nor containing directory are synchronized** by `persist` |
+| **`BufWriter` + `File`**                                           | `std::fs::File` does not buffer reads/writes; wrap in `BufWriter` for many small writes     | Always call `flush()` on `BufWriter` _before_ `sync_all()` so user-space buffers reach the kernel first                       |
 
 Primary references:
+
 - Rust Standard Library `std::fs::File` (`sync_all`, `sync_data`, buffering): https://doc.rust-lang.org/std/fs/struct.File.html
 - `tempfile::NamedTempFile` (`with_prefix_in`, `persist` caveats): https://docs.rs/tempfile/*/tempfile/struct.NamedTempFile.html
 
@@ -32,7 +33,7 @@ Primary references:
    so the temp file resides on the same filesystem mount as `target_path` (avoiding
    cross-device `EXDEV` errors on rename).
 2. **Write, Flush & `sync_all()` the Temp File**: Flush any `BufWriter` and invoke
-   `tmp.as_file().sync_all()?` *before* calling `persist` so the new inode's data
+   `tmp.as_file().sync_all()?` _before_ calling `persist` so the new inode's data
    blocks are on disk before the directory entry points to it.
 3. **Atomically Replace via `persist(target_path)`**: Atomically swaps the directory
    entry so concurrent readers observe either the complete old file or the complete new

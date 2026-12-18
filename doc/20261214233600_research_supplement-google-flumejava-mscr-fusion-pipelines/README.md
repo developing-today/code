@@ -7,7 +7,7 @@
 
 ## 1. Purpose and Scope
 
-This supplement synthesizes Craig Chambers et al., [*"FlumeJava: Easy, Efficient Data-Parallel Pipelines"* (PLDI 2010)](https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/35650.pdf), alongside [FlumeJava Architecture Notes](https://stephenholiday.com/notes/flumejava/), focusing on its deferred `PCollection` DAG, core primitives, and `MSCR` (MapShuffleCombineReduce) fusion optimizer.
+This supplement synthesizes Craig Chambers et al., [_"FlumeJava: Easy, Efficient Data-Parallel Pipelines"_ (PLDI 2010)](https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/35650.pdf), alongside [FlumeJava Architecture Notes](https://stephenholiday.com/notes/flumejava/), focusing on its deferred `PCollection` DAG, core primitives, and `MSCR` (MapShuffleCombineReduce) fusion optimizer.
 
 ## 2. Core Abstractions & Deferred Execution (`A238`)
 
