@@ -213,3 +213,17 @@ expect {
     empty = Page.reflow(0, 3, prior, NoFocus) ?? crash "valid empty list"
     truncated.start == 6 and truncated.end == 7 and empty.pages == 0
 }
+
+expect {
+    reversed = Selected({ anchor: 7, cursor: 2 })
+    is_selection(Selection.after_insert_range(10, reversed, 2, 3), 10, 5)
+        and is_selection(Selection.after_insert_range(10, reversed, 5, 3), 10, 2)
+        and is_selection(Selection.after_insert_range(10, reversed, 10, 3), 7, 2)
+}
+expect {
+    edge = 18446744073709551615.U64
+    original = Selected({ anchor: edge - 2, cursor: 0 })
+    is_selection(Selection.after_insert_range(edge - 1, original, 0, 1), edge - 1, 1)
+        and is_selection(Selection.after_insert_range(edge - 1, original, 0, 2), edge - 2, 0)
+        and is_selection(Selection.after_insert_range(8, Selected({ anchor: 12, cursor: 1 }), 9, 1), 7, 1)
+}

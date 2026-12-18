@@ -81,6 +81,24 @@ Selection := {}.{
         }
     }
 
+    ## Rebase after inserting rows before the given index in the old list.
+    ## Keep the anchor/cursor on the same surviving rows. New rows between
+    ## those endpoints are covered by the contiguous selection.
+    ## Invalid or overflowing inserts only normalize stale endpoints.
+    after_insert_range : U64, [Empty, Selected(Range)], U64, U64 -> [Empty, Selected(Range)]
+    after_insert_range = |total, current, before, count| {
+        normalized = resize(total, current)
+        if before > total or count > 18446744073709551615 - total {
+            normalized
+        } else match normalized {
+            Empty => Empty
+            Selected(span) => Selected({
+                anchor: if span.anchor >= before { span.anchor + count } else { span.anchor },
+                cursor: if span.cursor >= before { span.cursor + count } else { span.cursor },
+            })
+        }
+    }
+
     ## Normalize either drag direction into the same half-open interval as Page.
     bounds : U64, [Empty, Selected(Range)] -> Bounds
     bounds = |total, current| match Selection.resize(total, current) {
