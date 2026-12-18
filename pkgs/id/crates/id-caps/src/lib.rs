@@ -53,6 +53,7 @@ pub mod performance_rank;
 pub mod platform_declaration;
 pub mod platform_performance;
 pub mod platform_performance_fixture;
+pub mod population_budget;
 pub mod portal;
 pub mod preflight;
 pub mod preflight_text;
