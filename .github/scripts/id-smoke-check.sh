@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [--print] <core|cli|web|reach|book|roster> [...]" >&2
+  echo "usage: $0 [--print] <core|cli|web|render|reach|book|roster> [...]" >&2
   exit 2
 }
 
@@ -16,7 +16,7 @@ fi
 seen=:
 for check in "$@"; do
   case "$check" in
-  core | cli | web | reach | book | roster) ;;
+  core | cli | web | render | reach | book | roster) ;;
   *) usage ;;
   esac
   [[ $seen != *":$check:"* ]] || usage
@@ -42,14 +42,15 @@ run() {
 }
 
 run_test() (
-  local package="$1" filter="$2" log
+  local package="$1" target="$2" filter="$3" log
+  local -a command=(cargo test --locked -p "$package" "$target" "$filter")
   if $print_only; then
-    run pkgs/id cargo test --locked -p "$package" --lib "$filter"
+    run pkgs/id "${command[@]}"
     return
   fi
   log=$(mktemp)
   trap 'rm -f -- "$log"' EXIT
-  CARGO_TERM_COLOR=never run pkgs/id cargo test --locked -p "$package" --lib "$filter" 2>&1 | tee "$log"
+  CARGO_TERM_COLOR=never run pkgs/id "${command[@]}" 2>&1 | tee "$log"
   if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$log"; then
     printf 'ID smoke check did not pass any tests for %s (%s).\n' "$package" "$filter" >&2
     return 1
@@ -58,9 +59,10 @@ run_test() (
 
 for check in "$@"; do
   case "$check" in
-  core) run_test id-core residency:: ;;
-  cli) run_test id-cli app_manifest::tests ;;
-  web) run_test id-web templates::tests ;;
+  core) run_test id-core --lib residency:: ;;
+  cli) run_test id-cli --lib app_manifest::tests ;;
+  web) run_test id-web --lib templates::tests ;;
+  render) run_test id-render --test pipeline ;;
   reach) run . bash .github/scripts/check-rust-module-reach.sh . pkgs/id ;;
   book) run . python3 -B scripts/docs-check/check_books.py --book id ;;
   roster) run . python3 -B pkgs/id/scripts/app_roster.py --check ;;
