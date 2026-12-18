@@ -37,7 +37,11 @@ val seedModules by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("generated/moduleAssets"))
 }
 
-val slot = providers.gradleProperty("launchpadDebugSlot").orNull
+val requestedSlot = providers.gradleProperty("launchpadDebugSlot").orNull
+require(!privateTrial || requestedSlot == null || requestedSlot == "privatepreview") {
+    "The private module trial uses the privatepreview debug slot."
+}
+val slot = if (privateTrial) "privatepreview" else requestedSlot
 if (slot != null) {
     require(slot.matches(Regex("[a-z][a-z0-9]{0,15}"))) {
         "launchpadDebugSlot must be 1-16 lowercase letters or digits and start with a letter"
@@ -63,7 +67,7 @@ android {
         signingConfig = null
     }
     buildTypes.getByName("debug") {
-        applicationIdSuffix = debugSuffix + if (privateTrial) ".privatepreview" else ""
+        applicationIdSuffix = debugSuffix
         buildConfigField("boolean", "PRIVATE_MODULES", privateTrial.toString())
         signingConfig = null
     }

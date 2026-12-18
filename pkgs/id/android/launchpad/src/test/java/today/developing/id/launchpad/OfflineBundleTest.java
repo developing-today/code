@@ -28,10 +28,13 @@ public final class OfflineBundleTest {
         assertTrue(Files.isRegularFile(assets.resolve("try/community/target.mjs")));
         // Only variant-specific sources may supply offline modules.
         if (!BuildConfig.DEBUG) assertFalse(BuildConfig.PRIVATE_MODULES);
+        if (BuildConfig.PRIVATE_MODULES) {
+            assertEquals("today.developing.id.launchpad.debug.slot.privatepreview", BuildConfig.APPLICATION_ID);
+        }
         Path bundledModules = assets.resolve("try/player/apps");
         if (Files.isDirectory(bundledModules)) {
             try (var files = Files.list(bundledModules)) {
-                assertFalse("Offline app modules belong in the private store, not APK assets",
+                assertFalse("Offline modules must be staged by variant, outside common assets",
                         files.anyMatch(Files::isRegularFile));
             }
         }
