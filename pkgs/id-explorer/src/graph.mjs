@@ -1,5 +1,6 @@
 // Public-only graph. A descriptor ID never encodes where its bytes live.
 // Catalog references resolve only through the host's trusted inventory.
+import { blake3 } from "@noble/hashes/blake3.js";
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { activity, appVerb, targets, relations, subjectOf } from "../community/action-record.mjs";
 import { normalizeTarget, normalizeCategory } from "../community/discussion.mjs";
@@ -10,6 +11,14 @@ import { catalogSprite, catalogVersion } from "./sprite-catalog.mjs";
 const utf8 = new TextEncoder();
 const INLINE = 4096, MAX_PACK = 8 << 20, MAX_OBJECTS = 250;
 const MAX_SPRITE = 1 << 20;
+const DEFAULT_CHUNK_BYTES = 256 * 1024;
+const MAX_CHUNK_BYTES = 8 << 20;
+const MAX_TREE_LEAF_BYTES = 1 << 20;
+const MAX_TREE_FANOUT = 32;
+const MAX_R2_CONCURRENCY = 4;
+const MAX_D1_BATCH_STMTS = 80;
+const MAX_D1_PARAMS = 90;
+const UPLOAD_TTL_MS = 30 * 60_000;
 const CATALOG = "id:catalog";
 const common = {"cache-control":"no-store","x-content-type-options":"nosniff"};
 // Allow cross-origin reads of public data without session credentials.
@@ -19,13 +28,16 @@ function anonymous(response) {
   return response;
 }
 const json = (body, status=200) => Response.json(body,{status,headers:common});
-const binary = bytes => new Response(bytes,{headers:{...common,
+const binary = (bytes, extraHeaders = {}) => new Response(bytes,{headers:{...common,
   "content-type":"application/octet-stream","content-disposition":"attachment",
-  "content-security-policy":"default-src 'none'; sandbox"}});
+  "content-security-policy":"default-src 'none'; sandbox", ...extraHeaders}});
 class Problem extends Error {
-  constructor(message,status) { super(message); this.status = status; }
+  constructor(message,status,headers=null) { super(message); this.status = status; this.headers = headers; }
 }
-function check(ok,message,status=400) { if (!ok) throw new Problem(message,status); }
+function check(ok,message,status=400,headers=null) { if (!ok) throw new Problem(message,status,headers); }
+function toHex(bytes) {
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
 function id(value) {
   check(typeof value==="string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(value),"Invalid graph ID");
   return value;
@@ -37,6 +49,11 @@ function room(value) {
 function number(value,max) {
   const n=Number(value);
   check(/^[1-9]\d*$/.test(value) && Number.isSafeInteger(n) && n<=max,"Invalid page parameter");
+  return n;
+}
+function nonNegInt(value,max=Number.MAX_SAFE_INTEGER) {
+  const n=Number(value);
+  check(/^(?:0|[1-9]\d*)$/.test(String(value)) && Number.isSafeInteger(n) && n>=0 && n<=max,"Invalid numeric parameter");
   return n;
 }
 
@@ -95,6 +112,32 @@ async function init(db) {
     // Publication authority stays separate from general user-importable links.
     "CREATE TABLE IF NOT EXISTS publication_actions(seq INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,verb TEXT NOT NULL,body TEXT NOT NULL,edge TEXT UNIQUE NOT NULL)",
     "CREATE TABLE IF NOT EXISTS publication_refs(ref TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(ref,seq)) WITHOUT ROWID",
+    "CREATE INDEX IF NOT EXISTS events_room_id ON events(room,id,seq)",
+    // Large chunked R2 media manifests (id.blob/v1 + optional id.file-tree/v1) and resumable upload sessions.
+    `CREATE TABLE IF NOT EXISTS blob_manifests(
+      id TEXT PRIMARY KEY, root_hash TEXT NOT NULL, byte_len INTEGER NOT NULL,
+      chunk_bytes INTEGER NOT NULL, chunk_count INTEGER NOT NULL, media_type TEXT NOT NULL,
+      tree_root TEXT, mode TEXT NOT NULL, actor TEXT NOT NULL, created INTEGER NOT NULL)`,
+    "CREATE INDEX IF NOT EXISTS blob_manifests_hash ON blob_manifests(root_hash)",
+    `CREATE TABLE IF NOT EXISTS blob_chunks(
+      manifest_id TEXT NOT NULL, idx INTEGER NOT NULL, offset INTEGER NOT NULL, size INTEGER NOT NULL,
+      chunk_hash TEXT NOT NULL, r2_key TEXT NOT NULL, PRIMARY KEY(manifest_id,idx)) WITHOUT ROWID`,
+    "CREATE INDEX IF NOT EXISTS blob_chunks_range ON blob_chunks(manifest_id,offset,size)",
+    "CREATE INDEX IF NOT EXISTS blob_chunks_hash ON blob_chunks(chunk_hash,manifest_id)",
+    `CREATE TABLE IF NOT EXISTS graph_uploads(
+      upload_id TEXT PRIMARY KEY, actor TEXT NOT NULL, room TEXT NOT NULL,
+      total_size INTEGER NOT NULL, chunk_bytes INTEGER NOT NULL, expected_hash TEXT,
+      media_type TEXT NOT NULL, label TEXT NOT NULL, status TEXT NOT NULL,
+      created INTEGER NOT NULL, expires INTEGER NOT NULL, result_id TEXT)`,
+    "CREATE INDEX IF NOT EXISTS graph_uploads_exp ON graph_uploads(status,expires)",
+    `CREATE TABLE IF NOT EXISTS graph_upload_parts(
+      upload_id TEXT NOT NULL, part_idx INTEGER NOT NULL, offset INTEGER NOT NULL, size INTEGER NOT NULL,
+      chunk_hash TEXT NOT NULL, r2_key TEXT NOT NULL, PRIMARY KEY(upload_id,part_idx)) WITHOUT ROWID`,
+    `CREATE TABLE IF NOT EXISTS archived_windows(
+      first_seq INTEGER NOT NULL, last_seq INTEGER NOT NULL,
+      first_json TEXT NOT NULL, last_json TEXT NOT NULL, PRIMARY KEY(first_seq,last_seq)) WITHOUT ROWID`,
+    `CREATE TABLE IF NOT EXISTS graph_shard_epochs(
+      shard_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, state TEXT NOT NULL, updated INTEGER NOT NULL)`,
   ].map(sql=>db.prepare(sql)));
   try {
     await db.batch([
@@ -110,12 +153,12 @@ async function init(db) {
       END`,
       `CREATE TRIGGER IF NOT EXISTS blobs_fts_ai AFTER INSERT ON blobs WHEN new.data IS NOT NULL BEGIN
         INSERT INTO objects_fts(oid, body, preview)
-          SELECT o.id, '', CAST(new.data AS TEXT) FROM objects o
+          SELECT o.id, o.body, CAST(new.data AS TEXT) FROM objects o
           WHERE o.hash = new.hash AND json_extract(o.body, '$.format') IN ('text', 'json');
       END`,
       `CREATE TRIGGER IF NOT EXISTS post_context_fts_ai AFTER INSERT ON post_context WHEN new.preview IS NOT NULL BEGIN
         INSERT INTO objects_fts(oid, body, preview)
-          SELECT e.id, '', new.preview FROM events e WHERE e.seq = new.seq;
+          SELECT e.id, COALESCE(o.body, ''), new.preview FROM events e LEFT JOIN objects o ON o.id = e.id WHERE e.seq = new.seq;
       END`,
       `INSERT INTO objects_fts(oid, body, preview)
         SELECT o.id, o.body, COALESCE(
@@ -123,7 +166,8 @@ async function init(db) {
           CASE WHEN b.data IS NOT NULL AND json_extract(o.body, '$.format') IN ('text', 'json') THEN CAST(b.data AS TEXT) ELSE '' END
         )
         FROM objects o LEFT JOIN blobs b ON b.hash = o.hash
-        WHERE NOT EXISTS (SELECT 1 FROM objects_fts LIMIT 1)`,
+        WHERE NOT EXISTS (SELECT 1 FROM objects_fts LIMIT 1)
+          AND (SELECT count(*) FROM (SELECT 1 FROM objects LIMIT 5001)) <= 5000`,
     ].map(sql=>db.prepare(sql)));
   } catch { /* Environments without FTS5 fall back to LIKE scans in searchGraph(). */ }
   ready.add(db);
@@ -135,16 +179,43 @@ function addObject(db,batch,oid,obj,actor,created) {
     VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(oid,JSON.stringify(obj),
     obj.hash??null,obj.from??null,obj.to??null,obj.undirected?1:0,obj.subject??null,actor,created));
 }
-async function saveBlobs(db,bucket,batch,blobs) {
+
+async function runBatched(db, statements, chunkSize = MAX_D1_BATCH_STMTS) {
+  const results = [];
+  for (let i = 0; i < statements.length; i += chunkSize) {
+    const res = await db.batch(statements.slice(i, i + chunkSize));
+    if (Array.isArray(res)) results.push(...res);
+  }
+  return results;
+}
+
+async function putPool(items, concurrency, fn) {
+  const limit = Math.max(1, Math.min(MAX_R2_CONCURRENCY, concurrency || MAX_R2_CONCURRENCY));
+  const inflight = new Set();
+  for (const item of items) {
+    const p = Promise.resolve().then(() => fn(item)).finally(() => inflight.delete(p));
+    inflight.add(p);
+    if (inflight.size >= limit) await Promise.race(inflight);
+  }
+  await Promise.all(inflight);
+}
+
+async function saveBlobs(db,bucket,batch,blobs,concurrency=MAX_R2_CONCURRENCY) {
   // pack() and unpack() both verify the digest and exact length. Blobs
   // missing from a metadata-only pack never reserve or poison a hash.
-  for (const [hash,bytes] of blobs) {
-    const external=bytes.length>INLINE;
-    if (external) await bucket.put(key(hash),bytes,{onlyIf:{etagDoesNotMatch:"*"}});
+  const entries = [...blobs];
+  const external = entries.filter(([, bytes]) => bytes.length > INLINE);
+  if (external.length) {
+    await putPool(external, concurrency, ([hash, bytes]) =>
+      bucket.put(key(hash), bytes, { onlyIf: { etagDoesNotMatch: "*" } }));
+  }
+  for (const [hash, bytes] of entries) {
+    const isExt = bytes.length > INLINE;
     batch.push(db.prepare("INSERT INTO blobs(hash,size,data) VALUES(?,?,?) ON CONFLICT(hash) DO NOTHING")
-      .bind(hash,bytes.length,external?null:bytes.slice().buffer));
+      .bind(hash, bytes.length, isExt ? null : bytes.slice().buffer));
   }
 }
+
 async function loadBlob(bucket,obj,row) {
   check(row.size===obj.size,"Content unavailable for this descriptor",404);
   const value = row.data===null ? await (await bucket.get(key(obj.hash)))?.arrayBuffer() : row.data;
@@ -152,6 +223,700 @@ async function loadBlob(bucket,obj,row) {
   const bytes=new Uint8Array(value);
   check(bytes.length===obj.size && digest(bytes)===obj.hash,"Stored content failed verification",503);
   return bytes;
+}
+
+export function parseHttpRange(header, totalSize) {
+  if (header == null) return null;
+  check(Number.isSafeInteger(totalSize) && totalSize >= 0, "Invalid blob size", 400);
+  check(typeof header === "string", "Invalid Range header", 400);
+  const m = /^bytes=(.+)$/i.exec(header.trim());
+  check(m, "Invalid Range header", 400);
+  const spec = m[1].trim();
+  check(!spec.includes(","), "Multiple byte ranges are not supported", 416, { "content-range": `bytes */${totalSize}` });
+  const parts = /^(\d*)-(\d*)$/.exec(spec);
+  check(parts && (parts[1] !== "" || parts[2] !== ""), "Invalid Range header", 400);
+  if (parts[1] === "") {
+    const suffix = Number(parts[2]);
+    check(Number.isSafeInteger(suffix) && suffix >= 0, "Invalid Range header", 400);
+    if (suffix === 0 || totalSize === 0) {
+      throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+    }
+    return { start: Math.max(0, totalSize - suffix), end: totalSize - 1 };
+  }
+  const start = Number(parts[1]);
+  check(Number.isSafeInteger(start) && start >= 0, "Invalid Range header", 400);
+  if (parts[2] === "") {
+    if (start >= totalSize || totalSize === 0) {
+      throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+    }
+    return { start, end: totalSize - 1 };
+  }
+  const end = Number(parts[2]);
+  check(Number.isSafeInteger(end) && end >= 0, "Invalid Range header", 400);
+  if (start > end || start >= totalSize || totalSize === 0) {
+    throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+  }
+  return { start, end: Math.min(end, totalSize - 1) };
+}
+
+async function* iterateByteSource(source, signal) {
+  if (source == null) return;
+  if (source instanceof Uint8Array) { if (source.byteLength) yield source; return; }
+  if (source instanceof ArrayBuffer) { const u = new Uint8Array(source); if (u.byteLength) yield u; return; }
+  if (typeof Blob !== "undefined" && source instanceof Blob) {
+    const reader = source.stream().getReader();
+    try {
+      for (;;) {
+        signal?.throwIfAborted?.();
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value?.byteLength) yield value instanceof Uint8Array ? value : new Uint8Array(value);
+      }
+    } finally { reader.releaseLock(); }
+    return;
+  }
+  if (typeof source.getReader === "function") {
+    const reader = source.getReader();
+    try {
+      for (;;) {
+        signal?.throwIfAborted?.();
+        const { done, value } = await reader.read();
+        if (done) break;
+        check(value instanceof Uint8Array || ArrayBuffer.isView(value) || value instanceof ArrayBuffer, "Expected binary stream chunks");
+        const u = value instanceof Uint8Array ? value : value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+        if (u.byteLength) yield u;
+      }
+    } finally { reader.releaseLock(); }
+    return;
+  }
+  if (typeof source[Symbol.asyncIterator] === "function" || typeof source[Symbol.iterator] === "function") {
+    for await (const part of source) {
+      signal?.throwIfAborted?.();
+      check(part instanceof Uint8Array || ArrayBuffer.isView(part) || part instanceof ArrayBuffer, "Expected binary chunks");
+      const u = part instanceof Uint8Array ? part : part instanceof ArrayBuffer ? new Uint8Array(part) : new Uint8Array(part.buffer, part.byteOffset, part.byteLength);
+      if (u.byteLength) yield u;
+    }
+    return;
+  }
+  throw new Problem("Expected Uint8Array, ReadableStream, or AsyncIterable source", 400);
+}
+
+async function* streamFixedChunks(source, chunkBytes, signal) {
+  let buf = new Uint8Array(chunkBytes);
+  let used = 0;
+  for await (const part of iterateByteSource(source, signal)) {
+    for (let off = 0; off < part.byteLength;) {
+      signal?.throwIfAborted?.();
+      const take = Math.min(chunkBytes - used, part.byteLength - off);
+      buf.set(part.subarray(off, off + take), used);
+      off += take;
+      used += take;
+      if (used === chunkBytes) {
+        yield buf;
+        buf = new Uint8Array(chunkBytes);
+        used = 0;
+      }
+    }
+  }
+  if (used > 0) yield buf.subarray(0, used);
+}
+
+async function insertChunkRows(db, manifestId, chunks) {
+  const stmts = [];
+  const rowsPerStmt = 15; // 15 * 6 = 90 <= D1 C17 100 bound params limit
+  for (let i = 0; i < chunks.length; i += rowsPerStmt) {
+    const slice = chunks.slice(i, i + rowsPerStmt);
+    const placeholders = slice.map(() => "(?,?,?,?,?,?)").join(",");
+    const args = [];
+    for (const c of slice) args.push(manifestId, c.idx, c.offset, c.size, c.chunkHash, c.r2Key);
+    stmts.push(db.prepare(
+      `INSERT OR IGNORE INTO blob_chunks(manifest_id,idx,offset,size,chunk_hash,r2_key) VALUES ${placeholders}`,
+    ).bind(...args));
+  }
+  await runBatched(db, stmts, 50);
+}
+
+export async function putLargeGraphBlob(db, bucket, source, options = {}) {
+  check(db && bucket, "Public graph unavailable", 503);
+  await init(db);
+  const {
+    actor = "id:system",
+    created = Date.now(),
+    chunkBytes = DEFAULT_CHUNK_BYTES,
+    mediaType = "application/octet-stream",
+    label = "id.blob/v1",
+    metadata = null,
+    room: targetRoom = null,
+    multipart = true,
+    buildFileTree = false,
+    merkle = false,
+    maxConcurrency = MAX_R2_CONCURRENCY,
+    signal,
+  } = options;
+  check(Number.isSafeInteger(chunkBytes) && chunkBytes >= 1024 && chunkBytes <= MAX_CHUNK_BYTES,
+    "chunkBytes must be between 1 KiB and 8 MiB");
+  check(!buildFileTree || chunkBytes <= MAX_TREE_LEAF_BYTES,
+    "id.file-tree/v1 leaves must be <= 1 MiB");
+  check(typeof mediaType === "string" && mediaType.length > 0 && mediaType.length <= 128, "Invalid mediaType");
+  check(typeof label === "string" && label.length > 0 && label.length <= 256, "Invalid label");
+  if (targetRoom != null) room(targetRoom);
+
+  const concurrency = Math.max(1, Math.min(MAX_R2_CONCURRENCY, Number(maxConcurrency) || MAX_R2_CONCURRENCY));
+  const hasher = merkle ? null : blake3.create();
+  const chunksMeta = [];
+  const seenHashes = new Set();
+  const inflight = new Set();
+  let dedupedChunks = 0;
+  let totalBytes = 0;
+  let idx = 0;
+
+  // Optional bounded-memory 32-way id.file-tree/v1 builder (compatible with super/segments.mjs).
+  const treeLevels = [];
+  const treeNodesToPut = new Set();
+  let treePackCount = 0;
+  async function flushTreeLevel(node) {
+    const row = treeLevels[node.level] ??= [];
+    row.push(node);
+    if (row.length === MAX_TREE_FANOUT) {
+      const children = row.splice(0);
+      const bodyBytes = utf8.encode(JSON.stringify(children));
+      const hash = digest(bodyBytes);
+      const file = { kind: "file", format: "json", label: "id.file-tree/v1", hash, size: bodyBytes.length, sources: [] };
+      const treePack = pack({ objects: new Map([[descriptor(file), file]]), blobs: new Map([[hash, bodyBytes]]) }, true);
+      const treeId = digest(treePack);
+      treePackCount++;
+      await bucket.put(key(treeId), treePack, { onlyIf: { etagDoesNotMatch: "*" } });
+      await flushTreeLevel({ id: treeId, size: children.reduce((s, c) => s + c.size, 0), level: node.level + 1 });
+    }
+  }
+
+  let useMultipart = false;
+  let mpu = null;
+  let mpuKey = null;
+  const mpuParts = [];
+  const canMultipart = multipart && typeof bucket.createMultipartUpload === "function" && chunkBytes >= (5 << 20);
+
+  try {
+    for await (const rawChunk of streamFixedChunks(source, chunkBytes, signal)) {
+      signal?.throwIfAborted?.();
+      const chunk = rawChunk.byteLength === rawChunk.buffer.byteLength && rawChunk.byteOffset === 0
+        ? rawChunk : new Uint8Array(rawChunk);
+      if (hasher) hasher.update(chunk);
+      const chunkHash = digest(chunk);
+      const offset = totalBytes;
+      const size = chunk.byteLength;
+      totalBytes += size;
+
+      if (idx === 0 && canMultipart && size === chunkBytes) {
+        // Initialize multipart lazily when first full chunk arrives; single-chunk tiny streams fall back if completed on chunk 0.
+        mpuKey = `public/v1/mp-${crypto.randomUUID()}`;
+        mpu = await bucket.createMultipartUpload(mpuKey);
+        useMultipart = true;
+      }
+
+      if (useMultipart) {
+        const partNumber = idx + 1;
+        const r2Key = mpuKey;
+        chunksMeta.push({ idx, offset, size, chunkHash, r2Key });
+        const p = mpu.uploadPart(partNumber, chunk).then(uploaded => {
+          mpuParts.push({ partNumber, etag: uploaded.etag });
+        }).finally(() => inflight.delete(p));
+        inflight.add(p);
+        if (inflight.size >= concurrency) await Promise.race(inflight);
+      } else {
+        const r2Key = key(chunkHash);
+        chunksMeta.push({ idx, offset, size, chunkHash, r2Key });
+        if (seenHashes.has(chunkHash)) {
+          dedupedChunks++;
+        } else {
+          seenHashes.add(chunkHash);
+          const p = bucket.put(r2Key, chunk, { onlyIf: { etagDoesNotMatch: "*" } }).finally(() => inflight.delete(p));
+          inflight.add(p);
+          if (inflight.size >= concurrency) await Promise.race(inflight);
+        }
+      }
+
+      if (buildFileTree) {
+        const leafFile = { kind: "file", format: "bytes", label: "id.file-slice/v1", hash: chunkHash, size, sources: [] };
+        const leafPack = pack({ objects: new Map([[descriptor(leafFile), leafFile]]), blobs: new Map([[chunkHash, chunk]]) }, true);
+        const leafId = digest(leafPack);
+        treePackCount++;
+        const lp = bucket.put(key(leafId), leafPack, { onlyIf: { etagDoesNotMatch: "*" } }).finally(() => treeNodesToPut.delete(lp));
+        treeNodesToPut.add(lp);
+        if (treeNodesToPut.size >= concurrency) await Promise.race(treeNodesToPut);
+        await flushTreeLevel({ id: leafId, size, level: 0 });
+      }
+      idx++;
+    }
+    await Promise.all(inflight);
+    await Promise.all(treeNodesToPut);
+    if (useMultipart && mpu) {
+      mpuParts.sort((a, b) => a.partNumber - b.partNumber);
+      await mpu.complete(mpuParts);
+    }
+  } catch (err) {
+    if (mpu && typeof mpu.abort === "function") await mpu.abort().catch(() => {});
+    throw err;
+  }
+
+  let treeRoot = null;
+  if (buildFileTree) {
+    if (chunksMeta.length === 0) {
+      const empty = new Uint8Array();
+      const emptyHash = digest(empty);
+      const leafFile = { kind: "file", format: "bytes", label: "id.file-slice/v1", hash: emptyHash, size: 0, sources: [] };
+      const leafPack = pack({ objects: new Map([[descriptor(leafFile), leafFile]]), blobs: new Map([[emptyHash, empty]]) }, true);
+      const leafId = digest(leafPack);
+      await bucket.put(key(leafId), leafPack, { onlyIf: { etagDoesNotMatch: "*" } });
+      await flushTreeLevel({ id: leafId, size: 0, level: 0 });
+    }
+    for (let i = 0; i < treeLevels.length; i++) {
+      const row = treeLevels[i];
+      if (!row?.length) continue;
+      if (row.length === 1 && i === treeLevels.length - 1) {
+        treeRoot = row[0];
+        break;
+      }
+      const children = row.splice(0);
+      const bodyBytes = utf8.encode(JSON.stringify(children));
+      const hash = digest(bodyBytes);
+      const file = { kind: "file", format: "json", label: "id.file-tree/v1", hash, size: bodyBytes.length, sources: [] };
+      const treePack = pack({ objects: new Map([[descriptor(file), file]]), blobs: new Map([[hash, bodyBytes]]) }, true);
+      const treeId = digest(treePack);
+      await bucket.put(key(treeId), treePack, { onlyIf: { etagDoesNotMatch: "*" } });
+      const next = { id: treeId, size: children.reduce((s, c) => s + c.size, 0), level: children[0].level + 1 };
+      if (!treeLevels[i + 1]?.length && i === treeLevels.length - 1) {
+        treeRoot = next;
+        break;
+      }
+      await flushTreeLevel(next);
+    }
+  }
+
+  const contentId = hasher
+    ? "content/raw-blake3-256." + toHex(hasher.digest())
+    : digest(utf8.encode(JSON.stringify(chunksMeta.map(c => [c.chunkHash, c.size]))));
+  const mode = useMultipart ? "multipart" : "chunked";
+  const manifestJson = {
+    schema: "id.blob/v1",
+    content_id: contentId,
+    byte_len: totalBytes,
+    chunk_bytes: chunkBytes,
+    chunk_count: chunksMeta.length,
+    mode,
+    media_type: mediaType,
+    ...(chunksMeta.length <= 16384
+      ? { chunks: chunksMeta.map(c => ({ hash: c.chunkHash, size: c.size, key: c.r2Key })) }
+      : { chunks_external: true }),
+    ...(treeRoot ? { tree_root: treeRoot } : {}),
+    ...(metadata ? { metadata } : {}),
+  };
+  const manifestBytes = utf8.encode(JSON.stringify(manifestJson));
+  const manifestHash = digest(manifestBytes);
+  const manifestObj = {
+    kind: "file",
+    format: "json",
+    hash: manifestHash,
+    size: manifestBytes.length,
+    label,
+    sources: ["id:blob/v1/" + contentId],
+  };
+  const manifestId = descriptor(manifestObj);
+  const headerBatch = [];
+  addObject(db, headerBatch, manifestId, manifestObj, actor, created);
+  await saveBlobs(db, bucket, headerBatch, [[manifestHash, manifestBytes]], concurrency);
+  headerBatch.push(db.prepare(
+    `INSERT OR IGNORE INTO blob_manifests(id,root_hash,byte_len,chunk_bytes,chunk_count,media_type,tree_root,mode,actor,created)
+     VALUES(?,?,?,?,?,?,?,?,?,?)`,
+  ).bind(
+    manifestId, contentId, totalBytes, chunkBytes, chunksMeta.length, mediaType,
+    treeRoot ? JSON.stringify(treeRoot) : null, mode, actor, created,
+  ));
+  if (targetRoom) {
+    headerBatch.push(db.prepare("INSERT INTO events(room,id,actor,created) VALUES(?,?,?,?) ON CONFLICT(room,id,actor) DO NOTHING")
+      .bind(targetRoom, manifestId, actor, created));
+  }
+  await runBatched(db, headerBatch);
+  if (chunksMeta.length) await insertChunkRows(db, manifestId, chunksMeta);
+
+  return {
+    id: manifestId,
+    object: manifestObj,
+    contentId,
+    byteLength: totalBytes,
+    chunkBytes,
+    chunkCount: chunksMeta.length,
+    dedupedChunks,
+    mode,
+    treeRoot,
+    treePackCount,
+  };
+}
+
+export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}) {
+  check(db && bucket, "Public graph unavailable", 503);
+  await init(db);
+  id(targetIdOrHash);
+  const manifest = await db.prepare(
+    `SELECT * FROM blob_manifests WHERE id = ? OR root_hash = ? LIMIT 1`,
+  ).bind(targetIdOrHash, targetIdOrHash).first();
+
+  if (manifest) {
+    const totalSize = manifest.byte_len;
+    const etag = manifest.root_hash;
+    let start = 0, end = totalSize - 1, isPartial = false;
+    if (options.rangeHeader != null) {
+      const parsed = parseHttpRange(options.rangeHeader, totalSize);
+      start = parsed.start;
+      end = parsed.end;
+      isPartial = true;
+    } else if (options.offset !== undefined || options.length !== undefined) {
+      const off = nonNegInt(options.offset ?? 0);
+      const len = nonNegInt(options.length ?? (totalSize - off));
+      if (len === 0) {
+        check(off <= totalSize, "Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+        return {
+          stream: new ReadableStream({ start(c) { c.close(); } }),
+          totalSize, start: off, end: off - 1, length: 0, etag, contentType: manifest.media_type,
+          chunked: true, chunkBytes: manifest.chunk_bytes, isPartial: true, manifest,
+        };
+      }
+      if (off >= totalSize || totalSize === 0) {
+        throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+      }
+      start = off;
+      end = Math.min(off + len - 1, totalSize - 1);
+      isPartial = true;
+    } else if (options.start !== undefined || options.end !== undefined) {
+      const inclusive = options.inclusive !== false;
+      start = nonNegInt(options.start ?? 0);
+      end = options.end !== undefined ? (inclusive ? nonNegInt(options.end) : nonNegInt(options.end) - 1) : totalSize - 1;
+      if (totalSize === 0 || start > end || start >= totalSize) {
+        throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+      }
+      end = Math.min(end, totalSize - 1);
+      isPartial = start > 0 || end < totalSize - 1 || options.start !== undefined || options.end !== undefined;
+    }
+
+    if (totalSize === 0) {
+      return {
+        stream: new ReadableStream({ start(c) { c.close(); } }),
+        totalSize: 0, start: 0, end: -1, length: 0, etag, contentType: manifest.media_type,
+        chunked: true, chunkBytes: manifest.chunk_bytes, isPartial: false, manifest,
+      };
+    }
+
+    let chunks;
+    if (manifest.chunk_bytes > 0 && manifest.mode !== "variable") {
+      const firstIdx = Math.floor(start / manifest.chunk_bytes);
+      const lastIdx = Math.floor(end / manifest.chunk_bytes);
+      chunks = (await db.prepare(
+        `SELECT idx, offset, size, chunk_hash, r2_key FROM blob_chunks
+         WHERE manifest_id = ? AND idx BETWEEN ? AND ? ORDER BY idx ASC`,
+      ).bind(manifest.id, firstIdx, lastIdx).all()).results;
+    } else {
+      chunks = (await db.prepare(
+        `SELECT idx, offset, size, chunk_hash, r2_key FROM blob_chunks
+         WHERE manifest_id = ? AND offset <= ? AND (offset + size) > ? ORDER BY idx ASC`,
+      ).bind(manifest.id, end, start).all()).results;
+    }
+    check(chunks.length > 0, "Content temporarily unavailable", 503);
+
+    const readChunkSlice = async (c) => {
+      options.signal?.throwIfAborted?.();
+      const getOpts = manifest.mode === "multipart" ? { range: { offset: c.offset, length: c.size } } : undefined;
+      const obj = await bucket.get(c.r2_key, getOpts);
+      const buf = obj ? await obj.arrayBuffer() : null;
+      check(buf != null, "Content temporarily unavailable", 503);
+      let bytes = new Uint8Array(buf);
+      if (manifest.mode === "multipart" && bytes.length === totalSize && bytes.length > c.size) {
+        bytes = bytes.subarray(c.offset, c.offset + c.size);
+      }
+      check(bytes.length === c.size && digest(bytes) === c.chunk_hash, "Stored content failed verification", 503);
+      const localStart = Math.max(0, start - c.offset);
+      const localEnd = Math.min(c.size, end + 1 - c.offset);
+      return bytes.subarray(localStart, localEnd);
+    };
+
+    // Eagerly verify the first chunk before emitting HTTP headers so bit corruption fails closed with 503.
+    const firstSlice = await readChunkSlice(chunks[0]);
+    let cursor = 0;
+    const stream = new ReadableStream({
+      async pull(controller) {
+        try {
+          if (cursor === 0) {
+            cursor = 1;
+            controller.enqueue(firstSlice);
+            if (chunks.length === 1) controller.close();
+            return;
+          }
+          if (cursor >= chunks.length) { controller.close(); return; }
+          const slice = await readChunkSlice(chunks[cursor++]);
+          controller.enqueue(slice);
+          if (cursor >= chunks.length) controller.close();
+        } catch (err) {
+          controller.error(err);
+        }
+      },
+    });
+    return {
+      stream, totalSize, start, end, length: end - start + 1, etag,
+      contentType: manifest.media_type, chunked: true, chunkBytes: manifest.chunk_bytes, isPartial, manifest,
+    };
+  }
+
+  // Fallback to legacy single-object / inline blobs table.
+  const row = await db.prepare(
+    `SELECT o.id, o.body, b.size, b.data FROM objects o LEFT JOIN blobs b ON b.hash = o.hash WHERE o.id = ?`,
+  ).bind(targetIdOrHash).first();
+  check(row, "Unknown graph object", 404);
+  const obj = JSON.parse(row.body);
+  check(obj.kind === "file", "Expected a file", 404);
+  check(row.size === obj.size, "Content unavailable for this descriptor", 404);
+  const totalSize = obj.size;
+  let start = 0, end = totalSize - 1, isPartial = false;
+  if (options.rangeHeader != null) {
+    const parsed = parseHttpRange(options.rangeHeader, totalSize);
+    start = parsed.start;
+    end = parsed.end;
+    isPartial = true;
+  } else if (options.offset !== undefined || options.length !== undefined) {
+    const off = nonNegInt(options.offset ?? 0);
+    const len = nonNegInt(options.length ?? (totalSize - off));
+    if (len === 0) {
+      check(off <= totalSize, "Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+      return {
+        stream: new ReadableStream({ start(c) { c.close(); } }),
+        totalSize, start: off, end: off - 1, length: 0, etag: obj.hash,
+        contentType: "application/octet-stream", chunked: false, chunkBytes: totalSize, isPartial: true,
+      };
+    }
+    if (off >= totalSize || totalSize === 0) {
+      throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+    }
+    start = off;
+    end = Math.min(off + len - 1, totalSize - 1);
+    isPartial = true;
+  } else if (options.start !== undefined || options.end !== undefined) {
+    const inclusive = options.inclusive !== false;
+    start = nonNegInt(options.start ?? 0);
+    end = options.end !== undefined ? (inclusive ? nonNegInt(options.end) : nonNegInt(options.end) - 1) : totalSize - 1;
+    if (totalSize === 0 || start > end || start >= totalSize) {
+      throw new Problem("Requested range not satisfiable", 416, { "content-range": `bytes */${totalSize}` });
+    }
+    end = Math.min(end, totalSize - 1);
+    isPartial = start > 0 || end < totalSize - 1 || options.start !== undefined || options.end !== undefined;
+  }
+
+  let slice;
+  if (row.data !== null || !isPartial) {
+    const full = await loadBlob(bucket, obj, row);
+    slice = totalSize === 0 ? full : full.subarray(start, end + 1);
+  } else {
+    const len = end - start + 1;
+    const r2Obj = await bucket.get(key(obj.hash), { range: { offset: start, length: len } });
+    const buf = r2Obj ? await r2Obj.arrayBuffer() : null;
+    check(buf != null, "Content temporarily unavailable", 503);
+    let bytes = new Uint8Array(buf);
+    if (bytes.length === totalSize && len < totalSize) {
+      bytes = bytes.subarray(start, end + 1);
+    }
+    check(bytes.length === len, "Stored content failed verification", 503);
+    slice = bytes;
+  }
+  const stream = new ReadableStream({
+    start(controller) {
+      if (slice.byteLength) controller.enqueue(slice);
+      controller.close();
+    },
+  });
+  return {
+    stream, totalSize, start, end, length: totalSize === 0 ? 0 : end - start + 1,
+    etag: obj.hash, contentType: "application/octet-stream", chunked: false, chunkBytes: totalSize, isPartial,
+  };
+}
+
+export async function putChunkedPack(db, bucket, itemsOrPack, options = {}) {
+  check(db && bucket, "Public graph unavailable", 503);
+  await init(db);
+  const {
+    actor = "id:system",
+    created = Date.now(),
+    room: targetRoom = null,
+    batchChunkSize = MAX_D1_BATCH_STMTS,
+    concurrency = MAX_R2_CONCURRENCY,
+    dedupeExisting = true,
+    createPackRoot = false,
+  } = options;
+  if (targetRoom != null) room(targetRoom);
+  const limitBatch = Math.max(1, Math.min(100, Number(batchChunkSize) || MAX_D1_BATCH_STMTS));
+
+  let objectsMap = new Map();
+  let blobsMap = new Map();
+  if (itemsOrPack?.objects instanceof Map) {
+    objectsMap = itemsOrPack.objects;
+    blobsMap = itemsOrPack.blobs instanceof Map ? itemsOrPack.blobs : new Map();
+  } else if (Array.isArray(itemsOrPack) || (itemsOrPack && typeof itemsOrPack[Symbol.iterator] === "function")) {
+    if (options.blobs instanceof Map) blobsMap = options.blobs;
+    for (const obj of itemsOrPack) {
+      const oid = descriptor(obj);
+      objectsMap.set(oid, obj);
+    }
+  } else {
+    throw new Problem("Expected pack object or descriptor iterable", 400);
+  }
+  check(objectsMap.size > 0, "Expected at least 1 graph object", 400);
+
+  // Pre-validate EVERY object descriptor and EVERY supplied blob BEFORE mutating D1 or R2 (atomic rollback guarantee).
+  const validatedObjects = new Map();
+  const validatedBlobs = new Map();
+  const blobMeta = new Map();
+  let bytesTotal = 0;
+  for (const [oid, obj] of objectsMap) {
+    id(oid);
+    check(descriptor(obj) === oid, "Descriptor digest mismatch", 400);
+    validatedObjects.set(oid, obj);
+    if (obj.kind === "file") {
+      check(!blobMeta.has(obj.hash) || blobMeta.get(obj.hash) === obj.size, "Conflicting content sizes", 400);
+      blobMeta.set(obj.hash, obj.size);
+    }
+  }
+  for (const [hash, raw] of blobsMap) {
+    id(hash);
+    const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    check(digest(bytes) === hash, "Blob digest mismatch", 400);
+    if (blobMeta.has(hash)) check(bytes.length === blobMeta.get(hash), "Blob length mismatch", 400);
+    if (!validatedBlobs.has(hash)) {
+      validatedBlobs.set(hash, bytes);
+      bytesTotal += bytes.length;
+    }
+  }
+
+  // Deduplicate already-persisted blob hashes in <= 90-param IN chunks per D1 C17.
+  const existingHashes = new Set();
+  if (dedupeExisting && validatedBlobs.size > 0) {
+    const hashes = [...validatedBlobs.keys()];
+    for (let i = 0; i < hashes.length; i += MAX_D1_PARAMS) {
+      const slice = hashes.slice(i, i + MAX_D1_PARAMS);
+      const { results } = await db.prepare(
+        `SELECT hash FROM blobs WHERE hash IN (${slice.map(() => "?").join(",")})`,
+      ).bind(...slice).all();
+      for (const r of results) existingHashes.add(r.hash);
+    }
+  }
+
+  const newBlobs = new Map();
+  const oversizedBlobs = new Map();
+  for (const [hash, bytes] of validatedBlobs) {
+    if (existingHashes.has(hash)) continue;
+    if (bytes.length > MAX_CHUNK_BYTES / 2) oversizedBlobs.set(hash, bytes);
+    else newBlobs.set(hash, bytes);
+  }
+
+  // Stream any > 4 MiB blobs via putLargeGraphBlob first.
+  for (const [, bytes] of oversizedBlobs) {
+    await putLargeGraphBlob(db, bucket, bytes, { actor, created });
+  }
+
+  const stmts = [];
+  let root = null;
+  if (createPackRoot) {
+    const summaryObj = { kind: "pack", label: validatedObjects.size + " objects", size: validatedObjects.size };
+    root = digest(utf8.encode(JSON.stringify(summaryObj)));
+    addObject(db, stmts, root, summaryObj, actor, created);
+  }
+  const objEntries = [...validatedObjects];
+  const objsPerStmt = 10; // 10 * 9 = 90 <= D1 C17 100 bound params
+  for (let i = 0; i < objEntries.length; i += objsPerStmt) {
+    const slice = objEntries.slice(i, i + objsPerStmt);
+    const args = [];
+    for (const [oid, obj] of slice) {
+      args.push(oid, JSON.stringify(obj), obj.hash ?? null, obj.from ?? null, obj.to ?? null,
+        obj.undirected ? 1 : 0, obj.subject ?? null, actor, created);
+    }
+    stmts.push(db.prepare(
+      `INSERT INTO objects(id,body,hash,src,dst,symmetric,subject,actor,created) VALUES ${slice.map(() => "(?,?,?,?,?,?,?,?,?)").join(",")} ON CONFLICT(id) DO NOTHING`,
+    ).bind(...args));
+  }
+  if (root) {
+    for (let i = 0; i < objEntries.length; i += 45) {
+      const slice = objEntries.slice(i, i + 45);
+      const args = [];
+      for (const [oid] of slice) args.push(root, oid);
+      stmts.push(db.prepare(
+        `INSERT OR IGNORE INTO members(root,member) VALUES ${slice.map(() => "(?,?)").join(",")}`,
+      ).bind(...args));
+    }
+  }
+  if (targetRoom) {
+    for (let i = 0; i < objEntries.length; i += 20) {
+      const slice = objEntries.slice(i, i + 20);
+      const args = [];
+      for (const [oid] of slice) args.push(targetRoom, oid, actor, created);
+      stmts.push(db.prepare(
+        `INSERT INTO events(room,id,actor,created) VALUES ${slice.map(() => "(?,?,?,?)").join(",")} ON CONFLICT(room,id,actor) DO NOTHING`,
+      ).bind(...args));
+    }
+  }
+  const blobEntries = [...newBlobs];
+  const extBlobs = blobEntries.filter(([, bytes]) => bytes.length > INLINE);
+  if (extBlobs.length) {
+    await putPool(extBlobs, concurrency, ([hash, bytes]) =>
+      bucket.put(key(hash), bytes, { onlyIf: { etagDoesNotMatch: "*" } }));
+  }
+  for (let i = 0; i < blobEntries.length; i += 30) {
+    const slice = blobEntries.slice(i, i + 30);
+    const args = [];
+    for (const [hash, bytes] of slice) {
+      args.push(hash, bytes.length, bytes.length > INLINE ? null : bytes.slice().buffer);
+    }
+    stmts.push(db.prepare(
+      `INSERT INTO blobs(hash,size,data) VALUES ${slice.map(() => "(?,?,?)").join(",")} ON CONFLICT(hash) DO NOTHING`,
+    ).bind(...args));
+  }
+  const batches = Math.ceil(stmts.length / limitBatch);
+  await runBatched(db, stmts, limitBatch);
+
+  return {
+    root,
+    objectCount: validatedObjects.size,
+    uniqueBlobs: validatedBlobs.size,
+    dedupedBlobs: existingHashes.size,
+    batchCount: batches,
+    bytesTotal,
+  };
+}
+
+export async function cleanupExpiredUploads(db, bucket, now = Date.now()) {
+  check(db && bucket, "Public graph unavailable", 503);
+  await init(db);
+  const expired = (await db.prepare(
+    `SELECT upload_id FROM graph_uploads WHERE status IN ('uploading','aborted') AND expires <= ? LIMIT 64`,
+  ).bind(now).all()).results;
+  let cleanedUploads = 0, deletedChunks = 0;
+  for (const { upload_id } of expired) {
+    const parts = (await db.prepare(
+      `SELECT chunk_hash, r2_key FROM graph_upload_parts WHERE upload_id = ?`,
+    ).bind(upload_id).all()).results;
+    await db.batch([
+      db.prepare("DELETE FROM graph_upload_parts WHERE upload_id = ?").bind(upload_id),
+      db.prepare("DELETE FROM graph_uploads WHERE upload_id = ?").bind(upload_id),
+    ]);
+    for (const part of parts) {
+      const stillLive = await db.prepare(
+        `SELECT 1 FROM blob_chunks WHERE chunk_hash = ? UNION ALL SELECT 1 FROM graph_upload_parts WHERE chunk_hash = ? LIMIT 1`,
+      ).bind(part.chunk_hash, part.chunk_hash).first();
+      if (!stillLive) {
+        const inlineBlob = await db.prepare("SELECT 1 FROM blobs WHERE hash = ? LIMIT 1").bind(part.chunk_hash).first();
+        if (!inlineBlob) {
+          await bucket.delete?.(part.r2_key);
+          deletedChunks++;
+        }
+      }
+    }
+    cleanedUploads++;
+  }
+  return { cleanedUploads, deletedChunks };
 }
 
 async function publicRaster(db,bucket,file) {
@@ -637,9 +1402,14 @@ export function feedQuery(p,viewer=null,range=null) {
     last=range.last;
   }
   if (newer) {
-    const after=number(p.get("after"),Number.MAX_SAFE_INTEGER);
-    if (after>=last) last=0;
-    else first=Math.max(first,after+1);
+    const rawAfter = p.get("after");
+    if (rawAfter === "0" && range?.allowZeroAfter) {
+      // Internal ascending scan from start of shard.
+    } else {
+      const after = number(rawAfter, Number.MAX_SAFE_INTEGER);
+      if (after >= last) last = 0;
+      else first = Math.max(first, after + 1);
+    }
   } else if (p.has("before")) last=Math.min(last,number(p.get("before"),Number.MAX_SAFE_INTEGER)-1);
   const order=newer?"ASC":"DESC";
   const compact=range?.format==="preview-v1";
@@ -744,9 +1514,22 @@ async function checkMirror(primary,{db,first,last,format}) {
   const boundaries=async source=>(await source.prepare(
     "SELECT seq,room,id,actor,created,reply FROM events WHERE seq IN (?,?) ORDER BY seq"
   ).bind(first,last).all()).results;
-  const [expected,actual]=await Promise.all([boundaries(primary),boundaries(db)]);
+  let [expected,actual]=await Promise.all([boundaries(primary),boundaries(db)]);
+  const expectedCount = first===last ? 1 : 2;
+  if (expected.length === 0) {
+    try {
+      const anchor = await primary.prepare(
+        "SELECT first_json,last_json FROM archived_windows WHERE first_seq=? AND last_seq=?",
+      ).bind(first, last).first();
+      if (anchor) {
+        expected = first === last
+          ? [JSON.parse(anchor.first_json)]
+          : [JSON.parse(anchor.first_json), JSON.parse(anchor.last_json)];
+      }
+    } catch { /* Older primary schema without archived_windows table fails closed below. */ }
+  }
   const keys=["seq","room","id","actor","created","reply"];
-  check(expected.length===(first===last?1:2) && actual.length===expected.length &&
+  check(expected.length===expectedCount && actual.length===expected.length &&
     expected.every((row,i)=>keys.every(k=>row[k]===actual[i][k])),"Graph history mismatch",503);
   checkedMirrors.set(db,{primary,first,last,format});
 }
@@ -781,6 +1564,187 @@ async function historyPage(env,p,viewer) {
   return {items,next:null};
 }
 
+// Horizontal write/read shard topology (optional env.GRAPH_SHARDS).
+function fnv1a32(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+function parseShardConfig(env) {
+  if (env?.GRAPH_SHARDS === undefined) return null;
+  const invalid = "Invalid graph shard configuration";
+  let raw;
+  try {
+    raw = typeof env.GRAPH_SHARDS === "string" ? JSON.parse(env.GRAPH_SHARDS) : env.GRAPH_SHARDS;
+  } catch { throw new Problem(invalid, 503); }
+  const epoch = Number.isSafeInteger(raw?.epoch) && raw.epoch > 0 ? raw.epoch : 1;
+  const entries = Array.isArray(raw) ? raw : raw?.shards;
+  check(Array.isArray(entries) && entries.length >= 1 && entries.length <= 128, invalid, 503);
+  const shards = [];
+  const byBinding = new Map();
+  for (let i = 0; i < entries.length; i++) {
+    const e = typeof entries[i] === "string" ? { binding: entries[i] } : entries[i];
+    const binding = e?.binding;
+    check(typeof binding === "string" && /^(?:GRAPH|GRAPH_SHARD_[A-Z0-9_]{1,32})$/.test(binding), invalid, 503);
+    const db = env[binding];
+    check(db && typeof db.prepare === "function", invalid, 503);
+    const state = e.state ?? "active";
+    check(["active", "frozen", "sealed"].includes(state), invalid, 503);
+    const shardEpoch = Number.isSafeInteger(e.epoch) && e.epoch > 0 ? e.epoch : epoch;
+    const shard = {
+      idx: i,
+      shardId: e.id ?? binding,
+      binding,
+      db,
+      epoch: shardEpoch,
+      state,
+      preindexed: e.preindexed === true,
+    };
+    shards.push(shard);
+    byBinding.set(binding, shard);
+    byBinding.set(shard.shardId, shard);
+  }
+  const rooms = raw && !Array.isArray(raw) && raw.rooms && typeof raw.rooms === "object" ? raw.rooms : {};
+  return { epoch, shards, byBinding, rooms };
+}
+
+export function resolveGraphShard(env, keyOrRoom = "general", options = {}) {
+  const cfg = parseShardConfig(env);
+  if (!cfg) {
+    check(env?.GRAPH, "Public graph unavailable", 503);
+    if (options.expectedEpoch != null) {
+      check(Number(options.expectedEpoch) === 1, "Graph shard epoch mismatch", 409);
+    }
+    return { idx: 0, shardId: "GRAPH", binding: "GRAPH", db: env.GRAPH, epoch: 1, state: "active", sharded: false };
+  }
+  const keyStr = String(keyOrRoom ?? "general");
+  let selected = null;
+  if (Object.hasOwn(cfg.rooms, keyStr)) {
+    selected = cfg.byBinding.get(cfg.rooms[keyStr]);
+    check(selected, "Invalid graph shard mapping", 503);
+  } else {
+    selected = cfg.shards[fnv1a32(keyStr) % cfg.shards.length];
+  }
+  if (options.expectedEpoch != null) {
+    check(Number(options.expectedEpoch) === selected.epoch, "Graph shard epoch mismatch", 409);
+  }
+  if (options.write) {
+    check(selected.state === "active", "Graph shard is frozen for migration", 503);
+  }
+  return { ...selected, sharded: true };
+}
+
+function encodeShardCursor(obj) {
+  const bytes = utf8.encode(JSON.stringify(obj));
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return "gs1." + btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function decodeShardCursor(raw) {
+  check(typeof raw === "string" && raw.startsWith("gs1.") && raw.length <= 2048, "Invalid shard cursor");
+  try {
+    const b64 = raw.slice(4).replaceAll("-", "+").replaceAll("_", "/");
+    const bin = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    check(parsed && parsed.v === 1 && typeof parsed.watermarks === "object" && parsed.watermarks !== null, "Invalid shard cursor");
+    return parsed;
+  } catch {
+    throw new Problem("Invalid shard cursor", 400);
+  }
+}
+
+export async function federatedFeed(env, p, viewer = null) {
+  if (env.GRAPH_SHARDS === undefined) return historyPage(env, p, viewer);
+  const feed = p.get("feed");
+  check(["recent","forum","chat","links","connections","room","mine","target"].includes(feed), "Unknown public feed");
+  const hasCompositeCursor = p.has("cursor");
+  if (!hasCompositeCursor) {
+    const singleRoom = feed === "room" ? room(p.get("room")) : ["forum","chat","links","connections"].includes(feed) ? feed : null;
+    if (singleRoom) {
+      const shard = resolveGraphShard(env, singleRoom);
+      if (shard.binding === "GRAPH" && env.GRAPH_HISTORY !== undefined) return historyPage(env, p, viewer);
+      const range = shard.preindexed ? { first: 1, last: Number.MAX_SAFE_INTEGER } : null;
+      const res = await readFeed(shard.db, p, viewer, range);
+      return { ...res, shard: shard.shardId, epoch: shard.epoch };
+    }
+  }
+  const allowed = new Set(["feed","limit","before","after","cursor"]);
+  if (feed === "room" || feed === "target") allowed.add(feed);
+  for (const key of p.keys()) check(allowed.delete(key), "Unexpected or duplicate feed parameter");
+  const decoded = hasCompositeCursor ? decodeShardCursor(p.get("cursor")) : null;
+  const newer = decoded ? decoded.dir === "after" : p.has("after");
+  check(!(newer && p.has("before")), "Choose before or after");
+  check(!(hasCompositeCursor && (p.has("before") || p.has("after"))), "Choose cursor or before/after");
+  const limit = number(p.get("limit") ?? "10", 50);
+  if (feed === "mine") check(viewer, "Sign in at Launchpad to view your public history", 401);
+
+  const cfg = parseShardConfig(env);
+  const singleRoom = feed === "room" ? room(p.get("room")) : ["forum","chat","links","connections"].includes(feed) ? feed : null;
+  const targetShards = singleRoom ? [resolveGraphShard(env, singleRoom)] : cfg.shards;
+
+  const watermarks = decoded?.watermarks ?? {};
+  const perShardResults = new Map();
+  await putPool(targetShards, MAX_R2_CONCURRENCY, async (shard) => {
+    if (!shard.preindexed) await init(shard.db);
+    const sp = new URLSearchParams(p);
+    sp.delete("cursor");
+    sp.set("limit", String(limit));
+    const wm = watermarks[shard.shardId];
+    let internalRange = shard.preindexed ? { first: 1, last: Number.MAX_SAFE_INTEGER } : null;
+    if (wm != null) {
+      sp.delete("before");
+      sp.delete("after");
+      sp.set(newer ? "after" : "before", String(wm));
+    } else if (newer) {
+      sp.delete("before");
+      sp.set("after", "0");
+      internalRange = { first: 1, last: Number.MAX_SAFE_INTEGER, allowZeroAfter: true };
+    }
+    const page = await readFeed(shard.db, sp, viewer, internalRange);
+    perShardResults.set(shard.shardId, { shard, items: page.items, hasMore: page.next !== null });
+  });
+
+  // Bounded k-way merge ordering by (created, shard.idx, seq).
+  const heap = [];
+  for (const { shard, items } of perShardResults.values()) {
+    for (const row of items) {
+      heap.push({ ...row, shardId: shard.shardId, shardIdx: shard.idx, epoch: shard.epoch });
+    }
+  }
+  heap.sort((a, b) => {
+    if (a.created !== b.created) return newer ? a.created - b.created : b.created - a.created;
+    if (a.shardIdx !== b.shardIdx) return a.shardIdx - b.shardIdx;
+    return newer ? a.seq - b.seq : b.seq - a.seq;
+  });
+
+  const merged = heap.slice(0, limit);
+  const nextWatermarks = { ...watermarks };
+  let anyMore = heap.length > limit;
+  for (const itemRow of merged) {
+    const prev = nextWatermarks[itemRow.shardId];
+    nextWatermarks[itemRow.shardId] = prev == null
+      ? itemRow.seq
+      : (newer ? Math.max(prev, itemRow.seq) : Math.min(prev, itemRow.seq));
+  }
+  for (const { shard, hasMore } of perShardResults.values()) {
+    if (hasMore) anyMore = true;
+  }
+  const nextCursor = anyMore ? encodeShardCursor({ v: 1, dir: newer ? "after" : "before", watermarks: nextWatermarks }) : null;
+  return {
+    items: merged,
+    next: nextCursor,
+    cursor: nextCursor,
+    shardEpochs: Object.fromEntries(targetShards.map(s => [s.shardId, s.epoch])),
+  };
+}
+
 // Sorting an OR over all incident edges is expensive for a hub. Take a
 // page from each ordered index, union by sequence (including self-loops
 // just once), and fetch full objects only for the final page.
@@ -798,6 +1762,115 @@ export function adjacencyQuery(direction,activity=false) {
     ${side("dst","incoming",direction==="out")}
     ORDER BY seq DESC LIMIT ?3
   ) page CROSS JOIN objects o ON o.seq=page.seq ORDER BY page.seq DESC`;
+}
+
+// Bounded 2-hop graph traversal using covering adjacency indexes, cycle guard, and keyset pagination.
+export async function queryTwoHop(db, nodeId, options = {}) {
+  check(db, "Public graph unavailable", 503);
+  id(nodeId);
+  await init(db);
+  const {
+    direction = "out",
+    activity = false,
+    allowCycles = false,
+    relation = null,
+    relation2 = null,
+    limit = 25,
+    before = null,
+    cursor = null,
+  } = options;
+  check(["in", "out", "both"].includes(direction), "Expected in, out or both");
+  const boundedLimit = Math.min(Math.max(1, Number(limit) || 25), 50);
+  let cursor1 = Number.MAX_SAFE_INTEGER, cursor2 = Number.MAX_SAFE_INTEGER;
+  if (cursor != null) {
+    const m = /^([1-9]\d*):([1-9]\d*)$/.exec(String(cursor));
+    check(m, "Invalid 2-hop cursor");
+    cursor1 = Number(m[1]);
+    cursor2 = Number(m[2]);
+  } else if (before != null) {
+    cursor1 = nonNegInt(before);
+    cursor2 = 0;
+  }
+
+  const visible = activity ? "" : "AND NOT EXISTS(SELECT 1 FROM publication_actions WHERE edge=objects.id)";
+  const sideLe = (field, index, symmetric) => `SELECT seq FROM (
+    SELECT seq FROM objects INDEXED BY ${symmetric ? "symmetric_" : ""}${index}
+    WHERE ${field}=?1 ${symmetric ? "AND symmetric=1" : ""} AND seq<=?2 ${field === "dst" ? visible : ""} ORDER BY seq DESC LIMIT ?3)`;
+  const hop1Sql = `SELECT o.* FROM (
+    ${sideLe("src", "outgoing", direction === "in")}
+    UNION
+    ${sideLe("dst", "incoming", direction === "out")}
+    ORDER BY seq DESC LIMIT ?3
+  ) page CROSS JOIN objects o ON o.seq=page.seq ORDER BY page.seq DESC`;
+  const hop2Sql = adjacencyQuery(direction, activity);
+
+  const hop1Stmt = db.prepare(hop1Sql);
+  const hop2Stmt = db.prepare(hop2Sql);
+  const hop1PageSize = relation ? 128 : 32;
+  const maxWaves = 8;
+
+  const seen = new Set();
+  const collected = [];
+  let hop1Before = cursor1;
+  let hasMore = false;
+
+  for (let wave = 0; wave < maxWaves; wave++) {
+    const hop1Rows = (await hop1Stmt.bind(nodeId, hop1Before, hop1PageSize).all()).results;
+    if (!hop1Rows.length) break;
+
+    for (const e1 of hop1Rows) {
+      if (e1.seq === cursor1 && cursor2 <= 1) continue;
+      const obj1 = JSON.parse(e1.body);
+      if (relation && obj1.relation !== relation) continue;
+      const mid = e1.src === nodeId ? e1.dst : e1.src;
+
+      let e2Before = e1.seq === cursor1 ? cursor2 : Number.MAX_SAFE_INTEGER;
+      const needed = boundedLimit + 1 - collected.length;
+      const hop2Fetch = relation2 ? 128 : Math.max(needed + 4, 16);
+      for (let sub = 0; sub < (relation2 ? 4 : 2); sub++) {
+        const hop2Rows = (await hop2Stmt.bind(mid, e2Before, hop2Fetch).all()).results;
+        if (!hop2Rows.length) break;
+        for (const e2 of hop2Rows) {
+          if (e2.id === e1.id) continue;
+          const target = e2.src === mid ? e2.dst : e2.src;
+          if (!allowCycles && target === nodeId) continue;
+          const obj2 = JSON.parse(e2.body);
+          if (relation2 && obj2.relation !== relation2) continue;
+          const pairKey = `${e1.id}:${e2.id}`;
+          if (seen.has(pairKey)) continue;
+          seen.add(pairKey);
+          collected.push({
+            seq: e2.seq,
+            firstSeq: e1.seq,
+            secondSeq: e2.seq,
+            via: mid,
+            target,
+            firstEdge: { id: e1.id, object: obj1 },
+            secondEdge: { id: e2.id, object: obj2 },
+            id: e2.id,
+            object: obj2,
+            actor: e2.actor,
+            created: e2.created,
+          });
+          if (collected.length > boundedLimit) {
+            hasMore = true;
+            break;
+          }
+        }
+        if (hasMore || hop2Rows.length < hop2Fetch) break;
+        e2Before = hop2Rows.at(-1).seq;
+      }
+      if (hasMore) break;
+    }
+    if (hasMore || hop1Rows.length < hop1PageSize) break;
+    hop1Before = hop1Rows.at(-1).seq - 1;
+    if (hop1Before < 1) break;
+  }
+
+  const items = collected.slice(0, boundedLimit);
+  const last = items.at(-1);
+  const next = hasMore && last ? `${last.firstSeq}:${last.secondSeq}` : null;
+  return { items, next, hops: 2 };
 }
 
 const escapeLike = (s) => s.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
@@ -821,68 +1894,297 @@ function searchResult(row) {
   };
 }
 
-export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit = 20, forceLike = false } = {}) {
+function parseSearchCursor(cursor) {
+  if (cursor == null) return null;
+  const s = String(cursor);
+  if (s.startsWith("like:")) {
+    const seq = Number(s.slice(5));
+    check(Number.isSafeInteger(seq) && seq > 0, "Invalid search cursor");
+    return { kind: "like", seq };
+  }
+  const idx = s.lastIndexOf(":");
+  check(idx > 0, "Invalid search cursor");
+  const rank = Number(s.slice(0, idx));
+  const seq = Number(s.slice(idx + 1));
+  check(Number.isFinite(rank) && Number.isSafeInteger(seq) && seq > 0, "Invalid search cursor");
+  return { kind: "fts", rank, seq };
+}
+
+export async function searchGraph(db, rawQuery, { room: filterRoom = null, limit = 20, forceLike = false, cursor = null } = {}) {
   check(typeof rawQuery === "string", "Enter a search query.");
   const q = rawQuery.trim().normalize("NFC");
   check(q.length >= 1 && q.length <= 128 && !/[\0\ud800-\udfff]/u.test(q), "Search query must be 1–128 characters.");
+  if (filterRoom != null) room(filterRoom);
   const boundedLimit = Math.min(Math.max(1, Number(limit) || 20), 50);
+  const parsedCursor = parseSearchCursor(cursor);
   await init(db);
   const tokens = [...q.matchAll(/[\p{L}\p{N}_-]+/gu)].map((m) => m[0]).slice(0, 8);
   const roomClause = filterRoom ? "AND e.room = ? " : "";
-  if (!forceLike && tokens.length) {
+  if (!forceLike && tokens.length && parsedCursor?.kind !== "like") {
     const ftsQuery = tokens.map((t) => `"${t}"*`).join(" ");
+    const havingCursor = parsedCursor?.kind === "fts"
+      ? "HAVING (rank > ? OR (rank = ? AND oseq < ?)) "
+      : "";
+    // Join events BEFORE applying LIMIT so selective rooms never lose hits behind >100 global matches.
     const sql = `SELECT o.seq, o.id, o.body, b.data, b.size,
       COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
-      e.room, e.reply, c.preview
-      FROM (SELECT oid, min(bm25(objects_fts)) AS rank
-        FROM objects_fts WHERE objects_fts MATCH ? GROUP BY oid ORDER BY rank, oid LIMIT 100) hit
+      e.room, e.reply, c.preview, hit.rank
+      FROM (
+        SELECT objects_fts.oid AS oid, min(bm25(objects_fts)) AS rank, o.seq AS oseq
+        FROM objects_fts
+        JOIN objects o ON o.id = objects_fts.oid
+        ${filterRoom ? "JOIN events e_f ON e_f.id = objects_fts.oid " : ""}
+        WHERE objects_fts MATCH ?${filterRoom ? " AND e_f.room = ?" : ""}
+        GROUP BY objects_fts.oid
+        ${havingCursor}ORDER BY rank ASC, oseq DESC
+        LIMIT ?
+      ) hit
       JOIN objects o ON o.id = hit.oid
       LEFT JOIN blobs b ON o.hash = b.hash
-      LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id ORDER BY seq LIMIT 1)
+      LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id${filterRoom ? " AND room = ?" : ""} ORDER BY seq LIMIT 1)
       LEFT JOIN post_context c ON c.seq = e.seq
-      WHERE 1=1 ${roomClause}ORDER BY hit.rank, o.seq DESC LIMIT ?`;
-    const args = filterRoom ? [ftsQuery, filterRoom, boundedLimit] : [ftsQuery, boundedLimit];
+      ORDER BY hit.rank ASC, o.seq DESC`;
+    const args = [ftsQuery];
+    if (filterRoom) args.push(filterRoom);
+    if (parsedCursor?.kind === "fts") args.push(parsedCursor.rank, parsedCursor.rank, parsedCursor.seq);
+    args.push(boundedLimit + 1);
+    if (filterRoom) args.push(filterRoom);
     try {
       const { results } = await db.prepare(sql).bind(...args).all();
-      return { query: q, items: results.map(searchResult), next: null };
+      const pageRows = results.slice(0, boundedLimit);
+      const lastRow = pageRows.at(-1);
+      const next = results.length > boundedLimit && lastRow ? `${lastRow.rank}:${lastRow.seq}` : null;
+      return { query: q, items: pageRows.map(searchResult), next };
     } catch { /* Fall back cleanly if FTS5 is unavailable on this SQLite handle. */ }
   }
   const terms = tokens.length ? tokens : [q];
   const termClauses = terms.map(() => `(lower(o.body) LIKE ? ESCAPE '\\' OR lower(COALESCE(c.preview,'')) LIKE ? ESCAPE '\\' OR lower(CASE WHEN b.data IS NOT NULL AND json_extract(o.body, '$.format') IN ('text', 'json') THEN CAST(b.data AS TEXT) ELSE '' END) LIKE ? ESCAPE '\\')`);
-  const sql = `SELECT o.seq, o.id, o.body, b.data, b.size,
-    COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
-    e.room, e.reply, c.preview
-    FROM objects o
-    LEFT JOIN blobs b ON o.hash = b.hash
-    LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id ORDER BY seq LIMIT 1)
-    LEFT JOIN post_context c ON c.seq = e.seq
-    WHERE ${termClauses.join(" AND ")} ${roomClause}ORDER BY o.seq DESC LIMIT ?`;
+  const likeCursorClause = parsedCursor ? (filterRoom ? "AND e.seq < ? " : "AND o.seq < ? ") : "";
+  const sql = filterRoom
+    ? `SELECT e.seq AS cursor_seq, o.seq, o.id, o.body, b.data, b.size,
+        e.actor AS actor, e.created AS created, e.room, e.reply, c.preview
+        FROM events e INDEXED BY timeline
+        JOIN objects o ON o.id = e.id
+        LEFT JOIN blobs b ON o.hash = b.hash
+        LEFT JOIN post_context c ON c.seq = e.seq
+        WHERE e.room = ? AND (${termClauses.join(" AND ")}) ${likeCursorClause}
+        ORDER BY e.seq DESC LIMIT ?`
+    : `SELECT o.seq AS cursor_seq, o.seq, o.id, o.body, b.data, b.size,
+        COALESCE(e.actor, o.actor) AS actor, COALESCE(e.created, o.created) AS created,
+        e.room, e.reply, c.preview
+        FROM objects o
+        LEFT JOIN blobs b ON o.hash = b.hash
+        LEFT JOIN events e ON e.seq = (SELECT seq FROM events WHERE id = o.id ORDER BY seq LIMIT 1)
+        LEFT JOIN post_context c ON c.seq = e.seq
+        WHERE ${termClauses.join(" AND ")} ${likeCursorClause}ORDER BY o.seq DESC LIMIT ?`;
   const args = [];
+  if (filterRoom) args.push(filterRoom);
   for (const term of terms) {
     const pattern = "%" + escapeLike(term.toLowerCase()) + "%";
     args.push(pattern, pattern, pattern);
   }
-  if (filterRoom) args.push(filterRoom);
-  args.push(boundedLimit);
+  if (parsedCursor) args.push(parsedCursor.seq);
+  args.push(filterRoom ? boundedLimit * 2 + 2 : boundedLimit + 1);
   const { results } = await db.prepare(sql).bind(...args).all();
-  return { query: q, items: results.map(searchResult), next: null };
+  const deduped = [];
+  const seen = new Set();
+  for (const r of results) {
+    if (seen.has(r.id)) continue;
+    seen.add(r.id);
+    deduped.push(r);
+    if (deduped.length > boundedLimit) break;
+  }
+  const pageRows = deduped.slice(0, boundedLimit);
+  const lastRow = pageRows.at(-1);
+  const next = deduped.length > boundedLimit && lastRow ? `like:${lastRow.cursor_seq}` : null;
+  return { query: q, items: pageRows.map(searchResult), next };
 }
 
-async function read(db,bucket,p,viewer) {
+async function handleUploadRoute(request, env, viewer, url) {
+  const op = url.searchParams.get("upload");
+  check(["init", "part", "status", "complete", "abort"].includes(op), "Unknown upload operation");
+  const db = resolveGraphShard(env, url.searchParams.get("room") ?? "connections", {
+    write: request.method === "POST",
+    expectedEpoch: request.headers.get("x-graph-epoch"),
+  }).db;
+  await init(db);
+  const now = Date.now();
+  if (request.method === "GET") {
+    check(op === "status", "Use POST for upload mutations", 405);
+    const uploadId = url.searchParams.get("id");
+    check(typeof uploadId === "string" && uploadId.length >= 8 && uploadId.length <= 64, "Invalid upload ID");
+    const row = await db.prepare("SELECT * FROM graph_uploads WHERE upload_id = ?").bind(uploadId).first();
+    check(row, "Unknown upload session", 404);
+    check(viewer && row.actor === viewer, "Upload belongs to another account", 403);
+    const parts = (await db.prepare(
+      "SELECT part_idx, offset, size, chunk_hash FROM graph_upload_parts WHERE upload_id = ? ORDER BY part_idx ASC",
+    ).bind(uploadId).all()).results;
+    return json({
+      uploadId: row.upload_id,
+      status: row.status,
+      totalSize: row.total_size,
+      chunkBytes: row.chunk_bytes,
+      expires: row.expires,
+      resultId: row.result_id ?? null,
+      uploadedParts: parts.map(p => ({ part: p.part_idx, offset: p.offset, size: p.size, hash: p.chunk_hash })),
+      uploadedBytes: parts.reduce((s, p) => s + p.size, 0),
+    });
+  }
+  check(viewer && viewer !== CATALOG, "Sign in at Launchpad to upload", 401);
+  if (op === "init") {
+    check(request.headers.get("content-type")?.split(";")[0] === "application/json", "Expected JSON upload metadata", 415);
+    const len = Number(request.headers.get("content-length"));
+    check(len > 0 && len <= 16384, "Invalid upload init payload", 413);
+    let body;
+    try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await request.arrayBuffer())); }
+    catch { throw new Problem("Invalid JSON", 400); }
+    const totalSize = nonNegInt(body?.totalSize);
+    const chunkBytes = body?.chunkBytes == null ? DEFAULT_CHUNK_BYTES : nonNegInt(body.chunkBytes, MAX_CHUNK_BYTES);
+    check(chunkBytes >= 1024 && chunkBytes <= MAX_CHUNK_BYTES, "chunkBytes must be between 1 KiB and 8 MiB");
+    const targetRoom = body?.room == null ? "connections" : room(body.room);
+    check(targetRoom !== "sprites", "Use Sprite Studio to publish artwork");
+    const expectedHash = body?.expectedHash == null ? null : id(body.expectedHash);
+    const mediaType = typeof body?.mediaType === "string" && body.mediaType.length <= 128 ? body.mediaType : "application/octet-stream";
+    const label = typeof body?.label === "string" && body.label.length > 0 && body.label.length <= 256 ? body.label : "id.blob/v1";
+    const uploadId = crypto.randomUUID();
+    const expires = now + UPLOAD_TTL_MS;
+    await cleanupExpiredUploads(db, env.GRAPH_BLOBS, now);
+    await db.prepare(
+      `INSERT INTO graph_uploads(upload_id,actor,room,total_size,chunk_bytes,expected_hash,media_type,label,status,created,expires,result_id)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)`,
+    ).bind(uploadId, viewer, targetRoom, totalSize, chunkBytes, expectedHash, mediaType, label, "uploading", now, expires).run();
+    return json({ uploadId, totalSize, chunkBytes, room: targetRoom, expires });
+  }
+  const uploadId = url.searchParams.get("id");
+  check(typeof uploadId === "string" && uploadId.length >= 8 && uploadId.length <= 64, "Invalid upload ID");
+  const row = await db.prepare("SELECT * FROM graph_uploads WHERE upload_id = ?").bind(uploadId).first();
+  check(row, "Unknown upload session", 404);
+  check(row.actor === viewer, "Upload belongs to another account", 403);
+  if (op === "abort") {
+    await db.prepare("UPDATE graph_uploads SET status = 'aborted', expires = ? WHERE upload_id = ? AND status = 'uploading'")
+      .bind(now, uploadId).run();
+    const cleaned = await cleanupExpiredUploads(db, env.GRAPH_BLOBS, now);
+    return json({ uploadId, status: "aborted", ...cleaned });
+  }
+  check(row.status === "uploading", "Upload session is no longer active", 409);
+  check(row.expires > now, "Upload session expired", 410);
+  if (op === "part") {
+    const partIdx = nonNegInt(url.searchParams.get("part"));
+    const offset = partIdx * row.chunk_bytes;
+    check(offset < row.total_size || (row.total_size === 0 && partIdx === 0), "Part index exceeds upload size");
+    const len = Number(request.headers.get("content-length") ?? NaN);
+    check(Number.isSafeInteger(len) && len >= 0 && len <= row.chunk_bytes, "Invalid part size", 413);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    check(bytes.byteLength === len, "Length mismatch");
+    check(offset + bytes.byteLength <= row.total_size, "Part exceeds total upload size");
+    check(bytes.byteLength === row.chunk_bytes || offset + bytes.byteLength === row.total_size, "Non-terminal part must equal chunkBytes");
+    const chunkHash = digest(bytes);
+    const r2Key = key(chunkHash);
+    await env.GRAPH_BLOBS.put(r2Key, bytes, { onlyIf: { etagDoesNotMatch: "*" } });
+    await db.prepare(
+      `INSERT INTO graph_upload_parts(upload_id,part_idx,offset,size,chunk_hash,r2_key) VALUES(?,?,?,?,?,?)
+       ON CONFLICT(upload_id,part_idx) DO UPDATE SET offset=excluded.offset,size=excluded.size,chunk_hash=excluded.chunk_hash,r2_key=excluded.r2_key`,
+    ).bind(uploadId, partIdx, offset, bytes.byteLength, chunkHash, r2Key).run();
+    return json({ uploadId, part: partIdx, offset, size: bytes.byteLength, hash: chunkHash });
+  }
+  // op === "complete"
+  const parts = (await db.prepare(
+    "SELECT part_idx, offset, size, chunk_hash, r2_key FROM graph_upload_parts WHERE upload_id = ? ORDER BY part_idx ASC",
+  ).bind(uploadId).all()).results;
+  let expectedOffset = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    check(p.part_idx === i && p.offset === expectedOffset, "Missing or out-of-order upload part", 409);
+    expectedOffset += p.size;
+  }
+  check(expectedOffset === row.total_size, "Incomplete upload bytes", 409);
+
+  let contentId = row.expected_hash;
+  if (!contentId) {
+    if (parts.length <= 64) {
+      const h = blake3.create();
+      for (const p of parts) {
+        const obj = await env.GRAPH_BLOBS.get(p.r2_key);
+        const buf = obj ? await obj.arrayBuffer() : null;
+        check(buf != null, "Uploaded chunk missing from storage", 503);
+        const chunkBytes = new Uint8Array(buf);
+        check(chunkBytes.length === p.size && digest(chunkBytes) === p.chunk_hash, "Uploaded chunk failed verification", 503);
+        h.update(chunkBytes);
+      }
+      contentId = "content/raw-blake3-256." + toHex(h.digest());
+    } else {
+      contentId = digest(utf8.encode(JSON.stringify(parts.map(p => [p.chunk_hash, p.size]))));
+    }
+  } else if (parts.length <= 64) {
+    const h = blake3.create();
+    for (const p of parts) {
+      const obj = await env.GRAPH_BLOBS.get(p.r2_key);
+      const buf = obj ? await obj.arrayBuffer() : null;
+      check(buf != null, "Uploaded chunk missing from storage", 503);
+      const chunkBytes = new Uint8Array(buf);
+      check(chunkBytes.length === p.size && digest(chunkBytes) === p.chunk_hash, "Uploaded chunk failed verification", 503);
+      h.update(chunkBytes);
+    }
+    const actualHash = "content/raw-blake3-256." + toHex(h.digest());
+    check(actualHash === contentId, "Completed payload digest mismatch", 400);
+  }
+
+  const manifestJson = {
+    schema: "id.blob/v1",
+    content_id: contentId,
+    byte_len: row.total_size,
+    chunk_bytes: row.chunk_bytes,
+    chunk_count: parts.length,
+    mode: "chunked",
+    media_type: row.media_type,
+    ...(parts.length <= 16384
+      ? { chunks: parts.map(p => ({ hash: p.chunk_hash, size: p.size, key: p.r2_key })) }
+      : { chunks_external: true }),
+  };
+  const manifestBytes = utf8.encode(JSON.stringify(manifestJson));
+  const manifestHash = digest(manifestBytes);
+  const manifestObj = {
+    kind: "file",
+    format: "json",
+    hash: manifestHash,
+    size: manifestBytes.length,
+    label: row.label,
+    sources: ["id:blob/v1/" + contentId],
+  };
+  const manifestId = descriptor(manifestObj);
+  const commitBatch = [];
+  addObject(db, commitBatch, manifestId, manifestObj, viewer, now);
+  await saveBlobs(db, env.GRAPH_BLOBS, commitBatch, [[manifestHash, manifestBytes]]);
+  commitBatch.push(db.prepare(
+    `INSERT OR IGNORE INTO blob_manifests(id,root_hash,byte_len,chunk_bytes,chunk_count,media_type,tree_root,mode,actor,created)
+     VALUES(?,?,?,?,?,?,?,?,?,?)`,
+  ).bind(manifestId, contentId, row.total_size, row.chunk_bytes, parts.length, row.media_type, null, "chunked", viewer, now));
+  commitBatch.push(db.prepare("DELETE FROM graph_upload_parts WHERE upload_id = ?").bind(uploadId));
+  commitBatch.push(db.prepare("UPDATE graph_uploads SET status = 'completed', result_id = ? WHERE upload_id = ?").bind(manifestId, uploadId));
+  await runBatched(db, commitBatch);
+  if (parts.length) {
+    await insertChunkRows(db, manifestId, parts.map(p => ({
+      idx: p.part_idx, offset: p.offset, size: p.size, chunkHash: p.chunk_hash, r2Key: p.r2_key,
+    })));
+  }
+  return json({ id: manifestId, contentId, byteLength: row.total_size, chunkBytes: row.chunk_bytes, chunkCount: parts.length });
+}
+
+async function read(db,bucket,p,viewer,request=null) {
   const keys=["pull","actionsFor","pack","blob","image","id","node","hash","room","subject","member"];
   const hasSearch=p.has("q") && p.get("room")!=="sprites";
   const modes=keys.filter(k=>p.has(k));
   if (hasSearch) {
     check(modes.length===0 || (modes.length===1 && modes[0]==="room"),"Choose one graph query");
-    for (const key of ["q","room","limit"]) check(p.getAll(key).length<=1,"Duplicate page parameter");
-    for (const key of p.keys()) check(["q","room","limit"].includes(key),"Unexpected search parameter");
+    for (const key of ["q","room","limit","cursor"]) check(p.getAll(key).length<=1,"Duplicate page parameter");
+    for (const key of p.keys()) check(["q","room","limit","cursor"].includes(key),"Unexpected search parameter");
     const filterRoom=p.has("room")?room(p.get("room")):null;
     const limit=number(p.get("limit")??"20",50);
-    return json(await searchGraph(db,p.get("q")??"",{room:filterRoom,limit}));
+    return json(await searchGraph(db,p.get("q")??"",{room:filterRoom,limit,cursor:p.get("cursor")}));
   }
   check(modes.length<=1,"Choose one graph query");
   const mode=modes[0]??"room";
-  for (const key of [...keys,"verb","activity","topics","thread","before","after","limit","target","category","images","details","quoting"]) {
+  for (const key of [...keys,"verb","activity","topics","thread","before","after","limit","target","category","images","details","quoting","hops","cursor","range","offset","length"]) {
     check(p.getAll(key).length<=1,"Duplicate page parameter");
   }
   const topics=p.has("topics"), thread=p.has("thread"), newer=p.has("after");
@@ -890,6 +2192,9 @@ async function read(db,bucket,p,viewer) {
   check(mode==="room" || !(topics || thread || (newer && mode!=="actionsFor") || filtered),"Expected a room query");
   check(!p.has("verb") || mode==="actionsFor","Expected actionsFor with verb");
   check(!p.has("activity") || (mode==="node" && p.get("activity")==="1"),"Expected activity=1 on a node");
+  check(!p.has("hops") || (mode==="node" && ["1","2"].includes(p.get("hops"))), "Expected hops=1 or hops=2 on a node");
+  check(!p.has("cursor") || (mode==="node" && p.get("hops")==="2"), "Unexpected cursor parameter");
+  check(!(p.has("range") || p.has("offset") || p.has("length")) || mode==="blob", "Range parameters require blob query");
   check(!(p.has("quoting") && thread),"Choose quoting or thread");
   check(!p.has("images") || p.get("images")==="1","Expected images=1");
   check(!details || (p.get("details")==="1" && (mode==="id" || mode==="room")),"Expected details=1 on a room or object");
@@ -907,7 +2212,41 @@ async function read(db,bucket,p,viewer) {
     return new Response(bytes,{headers:{...common,"content-type":type,
       "cross-origin-resource-policy":"same-origin","content-security-policy":"default-src 'none'; sandbox"}});
   }
-  if (mode==="blob" || mode==="id") {
+  if (mode==="blob") {
+    check(!(p.has("range") && (p.has("offset") || p.has("length"))), "Choose range or offset/length");
+    let rangeHeader = request?.headers?.get("range") ?? (p.has("range") ? p.get("range") : null);
+    const offset = p.has("offset") ? p.get("offset") : undefined;
+    const length = p.has("length") ? p.get("length") : undefined;
+    if (p.has("length") && !p.has("offset")) throw new Problem("offset is required with length", 400);
+    // Peek manifest/object ETag to honor If-Range before building range response.
+    const metaRow = await db.prepare(
+      `SELECT m.root_hash AS mhash, o.body FROM objects o LEFT JOIN blob_manifests m ON m.id = o.id WHERE o.id = ?
+       UNION ALL
+       SELECT root_hash AS mhash, NULL AS body FROM blob_manifests WHERE root_hash = ? LIMIT 1`,
+    ).bind(query, query).first();
+    check(metaRow, "Unknown graph object", 404);
+    const ifRange = request?.headers?.get("if-range");
+    if (ifRange != null && rangeHeader != null) {
+      const objHash = metaRow.mhash ?? JSON.parse(metaRow.body).hash;
+      const expectedTag = `"${objHash}"`;
+      if (ifRange.trim() !== expectedTag && ifRange.trim() !== objHash) {
+        rangeHeader = null;
+      }
+    }
+    const res = await getGraphBlobRange(db, bucket, query, { rangeHeader, offset, length });
+    const respHeaders = {
+      ...common,
+      "content-type": res.contentType || "application/octet-stream",
+      "content-disposition": "attachment",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "accept-ranges": "bytes",
+      "etag": `"${res.etag}"`,
+      "content-length": String(res.length),
+      ...(res.isPartial ? { "content-range": `bytes ${res.start}-${res.end}/${res.totalSize}` } : {}),
+    };
+    return new Response(res.stream, { status: res.isPartial ? 206 : 200, headers: respHeaders });
+  }
+  if (mode==="id") {
     // An imported descriptor might predate the user's actual post. Use
     // the publisher and timestamp from events for any signed publication.
     const row=await db.prepare(`SELECT o.seq,o.id,o.body,b.data,b.size,e.reply,
@@ -917,12 +2256,32 @@ async function read(db,bucket,p,viewer) {
       LEFT JOIN events e ON e.seq=(SELECT seq FROM events WHERE id=o.id ORDER BY seq LIMIT 1)
       ${details?"LEFT JOIN post_context c ON c.seq=e.seq"+quoteJoins:""} WHERE o.id=?`).bind(query).first();
     check(row,"Unknown graph object",404);
-    if (mode==="id") return json(item(row));
-    const obj=JSON.parse(row.body);
-    check(obj.kind==="file","Expected a file",404);
-    return binary(await loadBlob(bucket,obj,row));
+    const out = item(row);
+    const manifest = await db.prepare("SELECT root_hash,byte_len,chunk_bytes,chunk_count,mode,media_type FROM blob_manifests WHERE id=?").bind(query).first();
+    if (manifest) {
+      out.manifest = {
+        schema: "id.blob/v1",
+        contentId: manifest.root_hash,
+        byteLength: manifest.byte_len,
+        chunkBytes: manifest.chunk_bytes,
+        chunkCount: manifest.chunk_count,
+        mode: manifest.mode,
+        mediaType: manifest.media_type,
+      };
+    }
+    return json(out);
   }
   const limit=number(p.get("limit")??"25",50);
+  if (mode==="node" && p.get("hops")==="2") {
+    const res = await queryTwoHop(db, query, {
+      direction: p.get("direction") ?? "both",
+      activity: p.has("activity"),
+      limit,
+      before: p.get("before"),
+      cursor: p.get("cursor"),
+    });
+    return json({ parent: undefined, ...res, viewer });
+  }
   const before=number(p.get("before")??String(Number.MAX_SAFE_INTEGER),Number.MAX_SAFE_INTEGER);
   let statement, parent;
   if (mode==="room" && query==="sprites") {
@@ -970,6 +2329,15 @@ async function read(db,bucket,p,viewer) {
   return json({parent,items:results.slice(0,limit).map(item),next:results.length>limit?results[limit-1].seq:null,viewer});
 }
 
+async function resolveReadShardForQuery(env, p) {
+  const cfg = parseShardConfig(env);
+  if (!cfg) return [env.GRAPH];
+  if (p.has("room") && (!p.has("q") || p.get("room") !== "sprites")) {
+    return [resolveGraphShard(env, room(p.get("room"))).db];
+  }
+  return cfg.shards.map(s => s.db);
+}
+
 export async function graphResponse(request,env,actor=null,admit=null,committed=null) {
   try {
     const url=new URL(request.url), viewer=actor && !actor.guest?actor.id:null;
@@ -995,17 +2363,88 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
     }
     check(env.GRAPH,"Public graph unavailable",503);
     if (url.searchParams.has("feed")) {
-      const result=json(await historyPage(env,url.searchParams,viewer));
+      const result=json(await federatedFeed(env,url.searchParams,viewer));
       return actor?result:anonymous(result);
     }
     check(env.GRAPH_BLOBS,"Public graph unavailable",503);
-    await init(env.GRAPH);
-    if (reference) return await referenceSprite(request,env);
-    if (write) return await publish(request,env.GRAPH,env.GRAPH_BLOBS,viewer,url,committed);
-    const result = await read(env.GRAPH,env.GRAPH_BLOBS,url.searchParams,viewer);
-    return actor || url.searchParams.has("image") ? result : anonymous(result);
+    if (url.searchParams.has("upload")) {
+      const result = await handleUploadRoute(request, env, viewer, url);
+      return actor ? result : anonymous(result);
+    }
+    if (reference) {
+      await init(env.GRAPH);
+      return await referenceSprite(request,env);
+    }
+    if (write) {
+      let targetKey = url.searchParams.get("room") ?? "general";
+      let reqForPublish = request;
+      if (env.GRAPH_SHARDS !== undefined && !url.searchParams.has("room")) {
+        const rawBytes = new Uint8Array(await request.arrayBuffer());
+        try {
+          const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(rawBytes));
+          if (typeof parsed?.room === "string") targetKey = parsed.room;
+        } catch { /* Handled cleanly in publish(). */ }
+        reqForPublish = new Request(request.url, { method: "POST", headers: request.headers, body: rawBytes });
+      }
+      const shard = resolveGraphShard(env, targetKey, {
+        write: true,
+        expectedEpoch: request.headers.get("x-graph-epoch"),
+      });
+      await init(shard.db);
+      return await publish(reqForPublish, shard.db, env.GRAPH_BLOBS, viewer, url, committed);
+    }
+    if (env.GRAPH_SHARDS === undefined) {
+      await init(env.GRAPH);
+      const result = await read(env.GRAPH, env.GRAPH_BLOBS, url.searchParams, viewer, request);
+      return actor || url.searchParams.has("image") ? result : anonymous(result);
+    }
+    const candidates = await resolveReadShardForQuery(env, url.searchParams);
+    let lastNotFound = null;
+    const isSearch = url.searchParams.has("q") && url.searchParams.get("room") !== "sprites";
+    if (isSearch && candidates.length > 1) {
+      const q = url.searchParams.get("q") ?? "";
+      const limit = number(url.searchParams.get("limit") ?? "20", 50);
+      const collected = [];
+      await putPool(candidates, MAX_R2_CONCURRENCY, async (db) => {
+        await init(db);
+        const res = await searchGraph(db, q, { limit });
+        collected.push(...res.items);
+      });
+      collected.sort((a, b) => (b.created - a.created) || a.id.localeCompare(b.id));
+      const result = json({ query: q, items: collected.slice(0, limit), next: null });
+      return actor ? result : anonymous(result);
+    }
+    for (const db of candidates) {
+      await init(db);
+      try {
+        const result = await read(db, env.GRAPH_BLOBS, url.searchParams, viewer, request);
+        if (candidates.length > 1 && result.status === 200) {
+          const clone = result.clone();
+          const ct = result.headers.get("content-type") ?? "";
+          if (ct.includes("application/json")) {
+            const payload = await clone.json().catch(() => null);
+            if (payload && Array.isArray(payload.items) && payload.items.length === 0) {
+              lastNotFound = result;
+              continue;
+            }
+          }
+        }
+        return actor || url.searchParams.has("image") ? result : anonymous(result);
+      } catch (err) {
+        if (err instanceof Problem && err.status === 404 && candidates.length > 1) {
+          lastNotFound = json({ error: err.message }, 404);
+          continue;
+        }
+        throw err;
+      }
+    }
+    const fallback = lastNotFound ?? json({ error: "Unknown graph object" }, 404);
+    return actor || url.searchParams.has("image") ? fallback : anonymous(fallback);
   } catch (e) {
-    if (e instanceof Problem) return json({error:e.message},e.status);
+    if (e instanceof Problem) {
+      const hdrs = e.headers ? { ...common, ...e.headers } : common;
+      return Response.json({error:e.message}, { status: e.status, headers: hdrs });
+    }
     console.error("Public graph storage operation failed",e.name);
     return json({error:"Public graph temporarily unavailable"},503);
   }

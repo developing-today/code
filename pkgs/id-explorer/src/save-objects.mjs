@@ -1,56 +1,160 @@
 // Private data is scoped by the authenticated ID, never by a URL, an
 // untrusted filename or the public graph. Small writes stay in one SQLite
-// transaction. Large flights stream to a fresh R2 key before the head moves.
+// transaction. Large flights and chunked >32 MiB saves stream to R2 keys
+// before the head moves, supporting HTTP 206 Range reads and safe tombstone GC.
 export const savePath = "/try/store/saves";
 export const saveInternal = "/internal/private-saves";
 const tenant = (store, owner) => store.idFromName("private-saves-v1-" + owner);
 const objectKey = (state, rev) => "launchpad-private/v1/" + state.id.toString() + "/" + rev;
+const chunkObjectKey = (state, chunkId) => "launchpad-private/v1/" + state.id.toString() + "/chunks/" + chunkId;
 const MiB = 1024 * 1024;
+const GiB = 1024 * MiB;
 const maxObject = 32 * MiB, maxTotal = 512 * MiB, maxNames = 65536, page = 200;
+export const maxChunkBytes = 8 * MiB;
+export const defaultChunkBytes = 4 * MiB;
+export const maxChunkedObject = 2 * GiB;
+export const maxChunkedTotal = 5 * GiB;
+const maxStagingBytes = 2 * GiB;
+const maxPendingUploads = 32;
+const maxChunkRateBytes = 4 * GiB;
+const uploadTtlMs = 30 * 60_000;
+export const MIN_REPLAY_GRACE_MS = 300_000;
+export const DEFAULT_TOMBSTONE_GRACE_MS = 7 * 86400_000;
+const TOMBSTONE_ALARM_THRESHOLD = 16;
+
 const noDataHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
-const json = (data, status = 200) => Response.json(data, { status, headers });
-const fail = (status, error) => json({error}, status);
+const json = (data, status = 200, extraHeaders = null) =>
+  Response.json(data, { status, headers: extraHeaders ? { ...headers, ...extraHeaders } : headers });
+const fail = (status, error, extraHeaders = null) => json({ error }, status, extraHeaders);
 const invalid = () => fail(400, "Invalid save request.");
 const unavailable = () => fail(503, "Cannot verify or store this save. Keep your local copy.");
 const quota = () => fail(413, "Save space for this ID is full.");
-const hex = bytes => Array.from(new Uint8Array(bytes), b=>b.toString(16).padStart(2, "0")).join("");
+const utf8 = new TextEncoder();
+const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
 const sha = async bytes => hex(await crypto.subtle.digest("SHA-256", bytes));
 const validOwner = id => typeof id === "string" && /^u-[a-f0-9]{64}$/.test(id) && id !== "u-" + "0".repeat(64);
 const validName = name => typeof name === "string" && name.length > 0 && name.length <= 512 &&
   !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(name);
 const revision = s => typeof s === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(s);
+const validSha256 = s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
+const validBlake3 = s => typeof s === "string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(s);
+
+function parseRangeHeader(header, totalSize) {
+  if (header == null) return { range: null };
+  if (typeof header !== "string") return { error: 400 };
+  const m = /^bytes=(.+)$/i.exec(header.trim());
+  if (!m) return { error: 400 };
+  const spec = m[1].trim();
+  if (spec.includes(",")) return { error: 416 };
+  const parts = /^(\d*)-(\d*)$/.exec(spec);
+  if (!parts || (parts[1] === "" && parts[2] === "")) return { error: 400 };
+  if (parts[1] === "") {
+    const suffix = Number(parts[2]);
+    if (!Number.isSafeInteger(suffix) || suffix < 0) return { error: 400 };
+    if (suffix === 0 || totalSize === 0) return { error: 416 };
+    return { range: { start: Math.max(0, totalSize - suffix), end: totalSize - 1 } };
+  }
+  const start = Number(parts[1]);
+  if (!Number.isSafeInteger(start) || start < 0) return { error: 400 };
+  if (parts[2] === "") {
+    if (start >= totalSize || totalSize === 0) return { error: 416 };
+    return { range: { start, end: totalSize - 1 } };
+  }
+  const end = Number(parts[2]);
+  if (!Number.isSafeInteger(end) || end < 0) return { error: 400 };
+  if (start > end || start >= totalSize || totalSize === 0) return { error: 416 };
+  return { range: { start, end: Math.min(end, totalSize - 1) } };
+}
 
 function command(header) {
   if (!header || header.length > 8192) return;
   let c;
   try { c = JSON.parse(decodeURIComponent(header)); } catch { return; }
-  if (!validOwner(c?.owner) || !["app","sprite","notebook","flight"].includes(c.kind)) return;
+  if (!validOwner(c?.owner) || !["app", "sprite", "notebook", "flight"].includes(c.kind)) return;
   if (c.op === "list") return c.cursor == null || validName(c.cursor) ? c : undefined;
+  if (c.op === "quota") return c;
+  if (c.op === "compact") {
+    if (c.graceMs !== undefined && (!Number.isSafeInteger(c.graceMs) || c.graceMs < 0)) return;
+    if (c.limit !== undefined && (!Number.isSafeInteger(c.limit) || c.limit < 1 || c.limit > 1000)) return;
+    return c;
+  }
+  if (c.op === "upload_part") {
+    if (!revision(c.uploadId) || !Number.isSafeInteger(c.idx) || c.idx < 0) return;
+    if (c.hash !== undefined && !validSha256(c.hash)) return;
+    if (c.blake3 !== undefined && !validBlake3(c.blake3)) return;
+    return c;
+  }
+  if (c.op === "upload_status" || c.op === "upload_abort") {
+    return revision(c.uploadId) ? c : undefined;
+  }
   if (!validName(c.name)) return;
-  if (c.op === "read") return revision(c.rev) ? c : undefined;
-  if (!["write","remove"].includes(c.op) || (c.base !== null && !revision(c.base))) return;
-  if (c.op === "write" && c.hash !== undefined && (typeof c.hash !== "string" || !/^[a-f0-9]{64}$/.test(c.hash))) return;
+  if (c.op === "read") {
+    if (!revision(c.rev)) return;
+    if (c.range !== undefined && typeof c.range !== "string") return;
+    if (c.offset !== undefined && (!Number.isSafeInteger(c.offset) || c.offset < 0)) return;
+    if (c.length !== undefined && (!Number.isSafeInteger(c.length) || c.length < 0)) return;
+    return c;
+  }
+  if (c.op === "upload_init") {
+    if (c.base !== null && !revision(c.base)) return;
+    if (!Number.isSafeInteger(c.totalSize) || c.totalSize < 0 || c.totalSize > maxChunkedObject) return;
+    const cb = c.chunkBytes ?? defaultChunkBytes;
+    if (!Number.isSafeInteger(cb) || cb < 1024 || cb > maxChunkBytes) return;
+    if (!validSha256(c.hash) && !validBlake3(c.hash)) return;
+    if (c.format !== undefined && !["raw", "id.blob/v1", "id.file-tree/v1"].includes(c.format)) return;
+    return { ...c, chunkBytes: cb };
+  }
+  if (c.op === "upload_commit") {
+    return revision(c.uploadId) && (c.base === null || revision(c.base)) ? c : undefined;
+  }
+  if (!["write", "remove"].includes(c.op) || (c.base !== null && !revision(c.base))) return;
+  if (c.op === "write" && c.hash !== undefined && !validSha256(c.hash)) return;
   return c;
 }
 
 export async function routeSaves(request, store, actor) {
-  if (request.method !== "POST") return fail(405, "Use POST.");
-  if (!actor || actor.guest || !validOwner(actor.id)) return fail(401, "A save ID is required.");
-  if (request.headers.get("origin") !== new URL(request.url).origin ||
-      request.headers.get("content-type")?.split(";")[0] !== "application/octet-stream")
-    return fail(403, "Save from this site.");
+  const url = new URL(request.url);
   const header = request.headers.get("x-id-save");
+  const isReadMethod = request.method === "GET" || request.method === "HEAD";
+  const sameSite = request.headers.get("sec-fetch-site") === "same-origin" || request.headers.get("origin") === url.origin;
+  if (request.method !== "POST" && !(isReadMethod && header && sameSite)) {
+    return fail(405, "Use POST.");
+  }
+  if (!actor || actor.guest || !validOwner(actor.id)) return fail(401, "A save ID is required.");
+  if (request.method === "POST") {
+    if (request.headers.get("origin") !== url.origin ||
+        request.headers.get("content-type")?.split(";")[0] !== "application/octet-stream")
+      return fail(403, "Save from this site.");
+  } else if (!sameSite) {
+    return fail(403, "Save from this site.");
+  }
   const c = command(header);
   if (!c) return invalid();
+  if (isReadMethod && !["read", "list", "quota", "upload_status"].includes(c.op)) {
+    return fail(405, "Use POST.");
+  }
   if (actor.id !== c.owner) return fail(403, "Save ID changed. Reload to continue.");
-  const size = Number(request.headers.get("content-length") ?? (request.body ? NaN : 0));
-  if (!Number.isSafeInteger(size) || size < 0 || size > maxObject || (size && !request.body) ||
-      (c.op !== "write" && size > 0)) return fail(413, "Unexpected save size.");
-  if (size > MiB && !c.hash) return invalid();
+  const size = isReadMethod ? 0 : Number(request.headers.get("content-length") ?? (request.body ? NaN : 0));
+  const maxBody = c.op === "upload_part" ? maxChunkBytes : maxObject;
+  const expectsBody = c.op === "write" || c.op === "upload_part";
+  if (!Number.isSafeInteger(size) || size < 0 || size > maxBody || (size && !request.body) ||
+      (!expectsBody && size > 0)) return fail(413, "Unexpected save size.");
+  if (c.op === "write" && size > MiB && !c.hash) return invalid();
+
+  const fwdHeaders = {
+    "x-id-save": header,
+    "x-private-owner": actor.id,
+    "x-private-length": String(size),
+  };
+  const range = request.headers.get("range");
+  if (range) fwdHeaders.range = range;
+  const ifRange = request.headers.get("if-range");
+  if (ifRange) fwdHeaders["if-range"] = ifRange;
   return store.get(tenant(store, actor.id)).fetch("https://saves.internal" + saveInternal, {
-    method: "POST", body: size ? request.body : null,
-    headers: { "x-id-save": header, "x-private-owner": actor.id, "x-private-length": String(size) },
+    method: request.method,
+    body: size ? request.body : null,
+    headers: fwdHeaders,
   });
 }
 
@@ -58,16 +162,44 @@ function createTables(sql) {
   sql.exec("CREATE TABLE IF NOT EXISTS save_heads (" +
     "kind TEXT, name TEXT, rev TEXT UNIQUE, prior TEXT, hash TEXT, size INTEGER, updated INTEGER, deleted INTEGER, " +
     "PRIMARY KEY(kind,name))");
+  sql.exec("CREATE INDEX IF NOT EXISTS save_heads_gc ON save_heads(deleted, updated) WHERE deleted = 1");
   sql.exec("CREATE TABLE IF NOT EXISTS save_bodies (rev TEXT PRIMARY KEY, data BLOB NOT NULL)");
   sql.exec("CREATE TABLE IF NOT EXISTS save_usage (slot INTEGER PRIMARY KEY, names INTEGER, bytes INTEGER)");
   sql.exec("INSERT OR IGNORE INTO save_usage VALUES(1,0,0)");
   sql.exec("CREATE TABLE IF NOT EXISTS save_rates (minute INTEGER PRIMARY KEY, n INTEGER, bytes INTEGER)");
   sql.exec("CREATE TABLE IF NOT EXISTS save_retired (rev TEXT PRIMARY KEY, size INTEGER, expires INTEGER)");
+  // Additive chunked R2 manifest tables (keep original 5 tables' column counts 100% intact).
+  sql.exec("CREATE TABLE IF NOT EXISTS save_chunk_usage (slot INTEGER PRIMARY KEY, bytes INTEGER)");
+  sql.exec("INSERT OR IGNORE INTO save_chunk_usage VALUES(1,0)");
+  sql.exec("CREATE TABLE IF NOT EXISTS save_chunk_rates (minute INTEGER PRIMARY KEY, n INTEGER, bytes INTEGER)");
+  sql.exec("CREATE TABLE IF NOT EXISTS save_chunk_heads (rev TEXT PRIMARY KEY, chunk_count INTEGER, chunk_bytes INTEGER, format TEXT)");
+  sql.exec("CREATE TABLE IF NOT EXISTS save_chunks (" +
+    "chunk_key TEXT PRIMARY KEY, sha256 TEXT NOT NULL, blake3 TEXT, size INTEGER NOT NULL, " +
+    "refcount INTEGER NOT NULL DEFAULT 0, expires INTEGER)");
+  sql.exec("CREATE INDEX IF NOT EXISTS save_chunks_exp ON save_chunks(refcount, expires)");
+  sql.exec("CREATE TABLE IF NOT EXISTS save_parts (" +
+    "rev TEXT NOT NULL, idx INTEGER NOT NULL, offset INTEGER NOT NULL, size INTEGER NOT NULL, " +
+    "sha256 TEXT NOT NULL, blake3 TEXT, chunk_key TEXT NOT NULL, PRIMARY KEY(rev, idx))");
+  sql.exec("CREATE INDEX IF NOT EXISTS save_parts_range ON save_parts(rev, offset, size)");
+  sql.exec("CREATE TABLE IF NOT EXISTS save_uploads (" +
+    "upload_id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, base TEXT, " +
+    "total_size INTEGER NOT NULL, chunk_bytes INTEGER NOT NULL, hash TEXT NOT NULL, format TEXT, " +
+    "created INTEGER NOT NULL, expires INTEGER NOT NULL)");
+  sql.exec("CREATE TABLE IF NOT EXISTS save_retired_chunks (chunk_key TEXT PRIMARY KEY, size INTEGER, expires INTEGER)");
 }
 
-function admit(sql, size) {
-  const minute = Math.floor(Date.now()/60000);
+function admit(sql, size, isChunkedR2 = false) {
+  const minute = Math.floor(Date.now() / 60000);
   sql.exec("DELETE FROM save_rates WHERE minute<>?", minute);
+  if (isChunkedR2) {
+    sql.exec("DELETE FROM save_chunk_rates WHERE minute<>?", minute);
+    const okOps = sql.exec("INSERT INTO save_rates VALUES(?,1,0) ON CONFLICT(minute) DO UPDATE SET " +
+      "n=n+1 WHERE n<2400 RETURNING n", minute).toArray().length === 1;
+    if (!okOps) return false;
+    return sql.exec("INSERT INTO save_chunk_rates VALUES(?,1,?) ON CONFLICT(minute) DO UPDATE SET " +
+      "n=n+1, bytes=bytes+excluded.bytes WHERE n<2400 AND bytes+excluded.bytes<=? RETURNING n",
+      minute, size, maxChunkRateBytes).toArray().length === 1;
+  }
   return sql.exec("INSERT INTO save_rates VALUES(?,1,?) ON CONFLICT(minute) DO UPDATE SET " +
     "n=n+1, bytes=bytes+excluded.bytes WHERE n<2400 AND bytes+excluded.bytes<=? RETURNING n",
     minute, size, 256 * MiB).toArray().length === 1;
@@ -77,45 +209,207 @@ const head = (sql, c) => sql.exec("SELECT * FROM save_heads WHERE kind=? AND nam
 const item = row => row ? {
   name: row.name, rev: row.rev, hash: row.hash, size: row.size, updated: row.updated, deleted: !!row.deleted,
 } : null;
-const conflict = row => json({item:item(row)}, 409);
+const conflict = row => json({ item: item(row) }, 409);
+
+function quotaInfo(sql) {
+  const usage = sql.exec("SELECT names,bytes FROM save_usage WHERE slot=1").toArray()[0] ?? { names: 0, bytes: 0 };
+  const chunked = sql.exec("SELECT bytes FROM save_chunk_usage WHERE slot=1").toArray()[0] ?? { bytes: 0 };
+  const tombstones = sql.exec("SELECT count(*) n FROM save_heads WHERE deleted=1").toArray()[0]?.n ?? 0;
+  return {
+    names: usage.names,
+    maxNames,
+    bytes: usage.bytes,
+    maxTotal,
+    chunkedBytes: chunked.bytes,
+    maxChunkedTotal,
+    maxObject,
+    maxChunkedObject,
+    tombstones,
+  };
+}
+
 function list(sql, c) {
   const rows = sql.exec("SELECT * FROM save_heads WHERE kind=? AND name>? ORDER BY name LIMIT ?",
     c.kind, c.cursor ?? "", page + 1).toArray();
-  const cursor = rows.length > page ? rows[page-1].name : null;
-  return json({items: rows.slice(0,page).map(item), cursor});
+  const cursor = rows.length > page ? rows[page - 1].name : null;
+  return json({ items: rows.slice(0, page).map(item), cursor });
 }
 
-async function read(state, bucket, row, c) {
+function compactTombstones(sql, now, { graceMs = DEFAULT_TOMBSTONE_GRACE_MS, limit = 256, minGraceMs = MIN_REPLAY_GRACE_MS } = {}) {
+  const effectiveGrace = Math.max(minGraceMs, graceMs);
+  const cutoff = now - effectiveGrace;
+  const rows = sql.exec(
+    `SELECT h.kind, h.name, h.rev, h.prior FROM save_heads h INDEXED BY save_heads_gc
+     WHERE h.deleted = 1 AND h.updated <= ?
+       AND NOT EXISTS (SELECT 1 FROM save_parts p WHERE p.rev = h.rev)
+       AND NOT EXISTS (SELECT 1 FROM save_parts p WHERE p.rev = h.prior)
+       AND NOT EXISTS (SELECT 1 FROM save_retired r WHERE r.rev = h.rev)
+       AND NOT EXISTS (SELECT 1 FROM save_retired r WHERE r.rev = h.prior)
+     ORDER BY h.updated ASC LIMIT ?`,
+    cutoff, limit,
+  ).toArray();
+  if (!rows.length) return { reclaimedNames: 0, reclaimedBytes: 0 };
+  let reclaimedBytes = 0;
+  const byKind = new Map();
+  for (const r of rows) {
+    reclaimedBytes += 256 + utf8.encode(r.name).byteLength;
+    let list = byKind.get(r.kind);
+    if (!list) byKind.set(r.kind, (list = []));
+    list.push(r.name);
+  }
+  for (const [kind, names] of byKind) {
+    for (let i = 0; i < names.length; i += 80) {
+      const slice = names.slice(i, i + 80);
+      sql.exec(
+        `DELETE FROM save_heads WHERE kind=? AND deleted=1 AND name IN (${slice.map(() => "?").join(",")})`,
+        kind, ...slice,
+      );
+    }
+  }
+  sql.exec("UPDATE save_usage SET names = max(0, names - ?), bytes = max(0, bytes - ?) WHERE slot=1",
+    rows.length, reclaimedBytes);
+  return { reclaimedNames: rows.length, reclaimedBytes };
+}
+
+async function read(state, bucket, row, c, request) {
   if (!row || row.rev !== c.rev) return conflict(row);
   if (row.deleted) return fail(404, "This save was removed.");
+  const { sql } = state.storage;
+  const chunkHead = sql.exec("SELECT * FROM save_chunk_heads WHERE rev=?", row.rev).toArray()[0];
+
+  let rangeSpec = request?.headers?.get("range") ?? c.range ?? null;
+  const ifRange = request?.headers?.get("if-range");
+  if (ifRange != null && rangeSpec != null) {
+    const expectedTag = `"${row.rev}"`;
+    if (ifRange.trim() !== expectedTag && ifRange.trim() !== row.rev) rangeSpec = null;
+  }
+
+  let parsedRange = null;
+  if (rangeSpec != null) {
+    const res = parseRangeHeader(rangeSpec, row.size);
+    if (res.error === 416) {
+      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}` });
+    }
+    if (res.error) return fail(400, "Invalid Range header.");
+    parsedRange = res.range;
+  } else if (c.offset !== undefined || c.length !== undefined) {
+    const off = c.offset ?? 0;
+    const len = c.length ?? (row.size - off);
+    if (row.size === 0 || off >= row.size || (len === 0 && off > row.size)) {
+      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}` });
+    }
+    if (len === 0) parsedRange = { start: off, end: off - 1, empty: true };
+    else parsedRange = { start: off, end: Math.min(off + len - 1, row.size - 1) };
+  }
+
+  const isPartial = parsedRange !== null;
+  const start = parsedRange ? parsedRange.start : 0;
+  const end = parsedRange ? parsedRange.end : row.size - 1;
+  const contentLen = parsedRange?.empty ? 0 : (row.size === 0 ? 0 : end - start + 1);
+  const respHeaders = {
+    ...headers,
+    "content-type": "application/octet-stream",
+    "content-security-policy": "default-src 'none'; sandbox",
+    "accept-ranges": "bytes",
+    "etag": `"${row.rev}"`,
+    "content-length": String(contentLen),
+    ...(isPartial ? { "content-range": `bytes ${start}-${end}/${row.size}` } : {}),
+  };
+
+  if (request?.method === "HEAD") {
+    return new Response(null, { status: isPartial ? 206 : 200, headers: respHeaders });
+  }
+
+  if (chunkHead) {
+    if (row.size === 0 || parsedRange?.empty) {
+      return new Response(new Uint8Array(), { status: isPartial ? 206 : 200, headers: respHeaders });
+    }
+    const parts = sql.exec(
+      "SELECT idx, offset, size, sha256, chunk_key FROM save_parts WHERE rev=? AND offset <= ? AND (offset + size) > ? ORDER BY idx ASC",
+      row.rev, end, start,
+    ).toArray();
+    if (!parts.length) return unavailable();
+
+    const readPartSlice = async (p) => {
+      const obj = await bucket.get(p.chunk_key);
+      if (!obj) return null;
+      const buf = obj.body ? await new Response(obj.body).arrayBuffer() : await obj.arrayBuffer?.();
+      if (!buf || buf.byteLength !== p.size) return null;
+      const actualSha = await sha(buf);
+      if (actualSha !== p.sha256) return null;
+      const bytes = new Uint8Array(buf);
+      const localStart = Math.max(0, start - p.offset);
+      const localEnd = Math.min(p.size, end + 1 - p.offset);
+      return bytes.subarray(localStart, localEnd);
+    };
+
+    const firstSlice = await readPartSlice(parts[0]);
+    if (!firstSlice) return unavailable();
+    let idx = 0;
+    const stream = new ReadableStream({
+      async pull(controller) {
+        if (idx === 0) {
+          idx = 1;
+          controller.enqueue(firstSlice);
+          if (parts.length === 1) controller.close();
+          return;
+        }
+        if (idx >= parts.length) { controller.close(); return; }
+        const slice = await readPartSlice(parts[idx++]);
+        if (!slice) { controller.error(new Error("Corrupt chunk")); return; }
+        controller.enqueue(slice);
+        if (idx >= parts.length) controller.close();
+      },
+    });
+    return new Response(stream, { status: isPartial ? 206 : 200, headers: respHeaders });
+  }
+
   let body;
   if (row.size <= MiB) {
-    body = state.storage.sql.exec("SELECT data FROM save_bodies WHERE rev=?", row.rev).toArray()[0]?.data;
+    body = sql.exec("SELECT data FROM save_bodies WHERE rev=?", row.rev).toArray()[0]?.data;
     if (body?.byteLength !== row.size || await sha(body) !== row.hash) return unavailable();
+    if (isPartial) {
+      const u = new Uint8Array(body).subarray(start, end + 1);
+      body = u.slice().buffer;
+    }
   } else {
-    const obj = await bucket.get(objectKey(state, row.rev));
-    if (!obj?.body || obj.size !== row.size || hex(obj.checksums?.sha256) !== row.hash) return unavailable();
-    body = obj.body;
+    if (!isPartial) {
+      const obj = await bucket.get(objectKey(state, row.rev));
+      if (!obj?.body || obj.size !== row.size || hex(obj.checksums?.sha256) !== row.hash) return unavailable();
+      body = obj.body;
+    } else {
+      const obj = await bucket.get(objectKey(state, row.rev), { range: { offset: start, length: contentLen } });
+      if (!obj) return unavailable();
+      const rawBuf = obj.body ? await new Response(obj.body).arrayBuffer() : await obj.arrayBuffer?.();
+      if (!rawBuf) return unavailable();
+      let bytes = new Uint8Array(rawBuf);
+      if (bytes.length === row.size && contentLen < row.size) {
+        bytes = bytes.subarray(start, end + 1);
+      }
+      if (bytes.length !== contentLen) return unavailable();
+      body = bytes;
+    }
   }
-  return new Response(body, {headers:{...headers, "content-type":"application/octet-stream"}});
+  return new Response(body, { status: isPartial ? 206 : 200, headers: respHeaders });
 }
 
 // The same commit that publishes a new head removes its staging lease and
 // retires any old object. Cancellation leaves a bounded, expiring lease.
-async function schedule(storage) {
+async function schedule(storage, at = Date.now() + 60000) {
   if (storage.setAlarm && !await storage.getAlarm()) {
     await storage.put("private-save-tenant", true);
-    await storage.setAlarm(Date.now()+60000);
+    await storage.setAlarm(at);
   }
 }
 
-export async function sweepSaves(state, bucket, now = Date.now()) {
+export async function sweepSaves(state, bucket, now = Date.now(), options = {}) {
   const storage = state.storage;
   if (!await storage.get("private-save-tenant")) return false;
   const sql = storage.sql;
+  createTables(sql);
   // Arm the retry first. A failed R2 delete never loses its SQLite receipt.
   await storage.setAlarm(now + 60000);
-  for (const {rev} of sql.exec("SELECT rev FROM save_retired WHERE expires<=? LIMIT 64", now).toArray()) {
+  for (const { rev } of sql.exec("SELECT rev FROM save_retired WHERE expires<=? LIMIT 64", now).toArray()) {
     try {
       await bucket.delete(objectKey(state, rev));
       sql.exec("DELETE FROM save_retired WHERE rev=?", rev);
@@ -123,16 +417,106 @@ export async function sweepSaves(state, bucket, now = Date.now()) {
       break;
     }
   }
-  if (!sql.exec("SELECT 1 FROM save_retired LIMIT 1").toArray().length) await storage.deleteAlarm();
+  // Sweep expired staged chunked uploads and move orphan unreferenced chunks into retired queue.
+  for (const { upload_id } of sql.exec("SELECT upload_id FROM save_uploads WHERE expires<=? LIMIT 32", now).toArray()) {
+    storage.transactionSync(() => {
+      const parts = sql.exec("SELECT chunk_key FROM save_parts WHERE rev=?", upload_id).toArray();
+      sql.exec("DELETE FROM save_parts WHERE rev=?", upload_id);
+      sql.exec("DELETE FROM save_uploads WHERE upload_id=?", upload_id);
+      for (const { chunk_key } of parts) {
+        const chunk = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", chunk_key).toArray()[0];
+        if (chunk && chunk.refcount <= 0) {
+          sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", chunk_key);
+          sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, chunk.size);
+        }
+      }
+    });
+  }
+  for (const { chunk_key, size } of sql.exec(
+    "SELECT chunk_key, size FROM save_chunks WHERE refcount<=0 AND expires IS NOT NULL AND expires<=? LIMIT 64", now,
+  ).toArray()) {
+    sql.exec("DELETE FROM save_chunks WHERE chunk_key=? AND refcount<=0", chunk_key);
+    sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, size);
+  }
+  for (const { chunk_key } of sql.exec("SELECT chunk_key FROM save_retired_chunks WHERE expires<=? LIMIT 64", now).toArray()) {
+    try {
+      await bucket.delete(chunk_key);
+      sql.exec("DELETE FROM save_retired_chunks WHERE chunk_key=?", chunk_key);
+    } catch {
+      break;
+    }
+  }
+
+  const graceMs = Math.max(MIN_REPLAY_GRACE_MS, options.graceMs ?? DEFAULT_TOMBSTONE_GRACE_MS);
+  const maxCompact = options.maxCompact ?? 65536;
+  let compactedTotal = 0;
+  while (compactedTotal < maxCompact) {
+    const step = storage.transactionSync(() =>
+      compactTombstones(sql, now, { graceMs, limit: Math.min(1024, maxCompact - compactedTotal) }),
+    );
+    compactedTotal += step.reclaimedNames;
+    if (step.reclaimedNames === 0) break;
+  }
+
+  const nextRetired = sql.exec("SELECT min(expires) AS t FROM save_retired").toArray()[0]?.t;
+  const nextRetiredChunk = sql.exec("SELECT min(expires) AS t FROM save_retired_chunks").toArray()[0]?.t;
+  const nextUploadExp = sql.exec("SELECT min(expires) AS t FROM save_uploads").toArray()[0]?.t;
+  const tombInfo = sql.exec("SELECT count(*) AS n, min(updated) AS oldest FROM save_heads WHERE deleted=1").toArray()[0];
+  const alarmThreshold = options.alarmThreshold ?? TOMBSTONE_ALARM_THRESHOLD;
+  const nextGc = (tombInfo?.n ?? 0) >= alarmThreshold && tombInfo?.oldest != null ? tombInfo.oldest + graceMs : null;
+
+  const candidates = [nextRetired, nextRetiredChunk, nextUploadExp, nextGc].filter(v => v != null);
+  if (candidates.length) {
+    await storage.setAlarm(Math.max(now + 60000, Math.min(...candidates)));
+  } else {
+    await storage.deleteAlarm();
+  }
   return true;
 }
 
-function fits(sql, c, old, size) {
-  const usage = sql.exec("SELECT names,bytes FROM save_usage WHERE slot=1").toArray()[0];
-  const extra = old ? 0 : 256 + new TextEncoder().encode(c.name).byteLength;
-  const delta = size - (old?.size ?? 0) + extra;
-  if ((!old && usage.names >= maxNames) || usage.bytes + delta > maxTotal) return;
-  return delta;
+function fits(sql, c, old, size, isChunked = false, now = Date.now()) {
+  let usage = sql.exec("SELECT names,bytes FROM save_usage WHERE slot=1").toArray()[0];
+  const chunked = sql.exec("SELECT bytes FROM save_chunk_usage WHERE slot=1").toArray()[0] ?? { bytes: 0 };
+  const extra = old ? 0 : 256 + utf8.encode(c.name).byteLength;
+  const oldInlineOrSingle = old ? (sql.exec("SELECT 1 FROM save_chunk_heads WHERE rev=?", old.rev).toArray().length ? 0 : old.size) : 0;
+  const oldChunked = old ? (sql.exec("SELECT 1 FROM save_chunk_heads WHERE rev=?", old.rev).toArray().length ? old.size : 0) : 0;
+  const deltaBytes = (isChunked ? 0 : size) - oldInlineOrSingle + extra;
+  const deltaChunked = (isChunked ? size : 0) - oldChunked;
+
+  if ((!old && usage.names >= maxNames) || usage.bytes + deltaBytes > maxTotal) {
+    // Emergency compaction of aged tombstones before denying quota.
+    compactTombstones(sql, now, { graceMs: DEFAULT_TOMBSTONE_GRACE_MS, limit: 256 });
+    usage = sql.exec("SELECT names,bytes FROM save_usage WHERE slot=1").toArray()[0];
+    if ((!old && usage.names >= maxNames) || usage.bytes + deltaBytes > maxTotal) {
+      compactTombstones(sql, now, { graceMs: MIN_REPLAY_GRACE_MS, limit: 256 });
+      usage = sql.exec("SELECT names,bytes FROM save_usage WHERE slot=1").toArray()[0];
+    }
+  }
+  if ((!old && usage.names >= maxNames) || usage.bytes + deltaBytes > maxTotal) return;
+  if (chunked.bytes + deltaChunked > maxChunkedTotal) return;
+  return { deltaBytes, deltaChunked };
+}
+
+function retirePreviousRevision(sql, old) {
+  if (!old) return;
+  const oldChunkHead = sql.exec("SELECT 1 FROM save_chunk_heads WHERE rev=?", old.rev).toArray().length > 0;
+  if (oldChunkHead) {
+    const parts = sql.exec("SELECT chunk_key FROM save_parts WHERE rev=?", old.rev).toArray();
+    for (const { chunk_key } of parts) {
+      sql.exec("UPDATE save_chunks SET refcount = max(0, refcount - 1) WHERE chunk_key=?", chunk_key);
+      const ch = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", chunk_key).toArray()[0];
+      if (ch && ch.refcount <= 0) {
+        sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", chunk_key);
+        sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, ch.size);
+      }
+    }
+    sql.exec("DELETE FROM save_parts WHERE rev=?", old.rev);
+    sql.exec("DELETE FROM save_chunk_heads WHERE rev=?", old.rev);
+  } else if (old.size > MiB) {
+    sql.exec("INSERT INTO save_retired VALUES(?,?,0)", old.rev, old.size);
+  } else if (!old.deleted) {
+    sql.exec("DELETE FROM save_bodies WHERE rev=?", old.rev);
+  }
 }
 
 function activate(sql, c, rev, size, hash, data) {
@@ -142,9 +526,10 @@ function activate(sql, c, rev, size, hash, data) {
   // returns its original receipt, even after a lost acknowledgement.
   if (old && (c.base === old.prior || c.base === old.rev) &&
       !!old.deleted === deleted && old.size === size && old.hash === hash)
-    return json({item:item(old)});
+    return json({ item: item(old) });
+  if (!old && deleted && c.base === null) return fail(404, "Save not found.");
   if ((old?.rev ?? null) !== c.base) return conflict(old);
-  const delta = fits(sql, c, old, size);
+  const delta = fits(sql, c, old, size, false);
   if (delta === undefined) return quota();
   if (size > MiB) {
     if (!sql.exec("DELETE FROM save_retired WHERE rev=? AND expires>? RETURNING rev",
@@ -153,28 +538,167 @@ function activate(sql, c, rev, size, hash, data) {
     if (size) sql.exec("INSERT INTO save_bodies VALUES(?,?)", rev, data);
     else sql.exec("INSERT INTO save_bodies VALUES(?,zeroblob(0))", rev);
   }
-  if (old?.size > MiB) sql.exec("INSERT INTO save_retired VALUES(?,?,0)", old.rev, old.size);
-  else if (old && !old.deleted) sql.exec("DELETE FROM save_bodies WHERE rev=?", old.rev);
+  retirePreviousRevision(sql, old);
   sql.exec("INSERT OR REPLACE INTO save_heads VALUES(?,?,?,?,?,?,?,?)",
     c.kind, c.name, rev, c.base, hash, size, Date.now(), Number(deleted));
-  sql.exec("UPDATE save_usage SET names=names+?, bytes=bytes+? WHERE slot=1", old ? 0 : 1, delta);
-  return json({item:item(head(sql, c))});
+  sql.exec("UPDATE save_usage SET names=names+?, bytes=bytes+? WHERE slot=1", old ? 0 : 1, delta.deltaBytes);
+  sql.exec("UPDATE save_chunk_usage SET bytes=max(0, bytes+?) WHERE slot=1", delta.deltaChunked);
+  return json({ item: item(head(sql, c)) });
+}
+
+async function handleChunkedOp(state, bucket, request, c, size) {
+  const { storage } = state;
+  const { sql } = storage;
+  const now = Date.now();
+  if (c.op === "quota") return json({ quota: quotaInfo(sql) });
+  if (c.op === "compact") {
+    const res = storage.transactionSync(() =>
+      compactTombstones(sql, now, { graceMs: Math.max(MIN_REPLAY_GRACE_MS, c.graceMs ?? DEFAULT_TOMBSTONE_GRACE_MS), limit: c.limit ?? 256 }),
+    );
+    return json({ ...res, quota: quotaInfo(sql) });
+  }
+  if (c.op === "upload_status") {
+    const up = sql.exec("SELECT * FROM save_uploads WHERE upload_id=?", c.uploadId).toArray()[0];
+    if (!up) return fail(404, "Upload session not found.");
+    const parts = sql.exec("SELECT idx, offset, size, sha256 FROM save_parts WHERE rev=? ORDER BY idx ASC", c.uploadId).toArray();
+    return json({
+      uploadId: up.upload_id,
+      name: up.name,
+      totalSize: up.total_size,
+      chunkBytes: up.chunk_bytes,
+      expires: up.expires,
+      uploadedParts: parts,
+      uploadedBytes: parts.reduce((s, p) => s + p.size, 0),
+      quota: quotaInfo(sql),
+    });
+  }
+  if (c.op === "upload_abort") {
+    const up = sql.exec("SELECT * FROM save_uploads WHERE upload_id=?", c.uploadId).toArray()[0];
+    if (!up) return fail(404, "Upload session not found.");
+    storage.transactionSync(() => {
+      const parts = sql.exec("SELECT chunk_key FROM save_parts WHERE rev=?", c.uploadId).toArray();
+      sql.exec("DELETE FROM save_parts WHERE rev=?", c.uploadId);
+      sql.exec("DELETE FROM save_uploads WHERE upload_id=?", c.uploadId);
+      for (const { chunk_key } of parts) {
+        const ch = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", chunk_key).toArray()[0];
+        if (ch && ch.refcount <= 0) {
+          sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", chunk_key);
+          sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, ch.size);
+        }
+      }
+    });
+    await schedule(storage);
+    return json({ uploadId: c.uploadId, aborted: true });
+  }
+  if (c.op === "upload_init") {
+    const old = head(sql, c);
+    if ((old?.rev ?? null) !== c.base) return conflict(old);
+    if (fits(sql, c, old, c.totalSize, true, now) === undefined) return quota();
+    const pending = sql.exec(
+      "SELECT count(*) n, coalesce(sum(total_size),0) bytes FROM save_uploads WHERE expires>?", now,
+    ).toArray()[0];
+    if (pending.n >= maxPendingUploads || pending.bytes + c.totalSize > maxStagingBytes) {
+      return fail(429, "Too many staged uploads. Retry shortly.");
+    }
+    const uploadId = crypto.randomUUID();
+    const expires = now + uploadTtlMs;
+    sql.exec("INSERT INTO save_uploads VALUES(?,?,?,?,?,?,?,?,?,?)",
+      uploadId, c.kind, c.name, c.base, c.totalSize, c.chunkBytes, c.hash, c.format ?? "raw", now, expires);
+    await schedule(storage, Math.min(now + 60000, expires));
+    return json({
+      uploadId, name: c.name, totalSize: c.totalSize, chunkBytes: c.chunkBytes, expires, quota: quotaInfo(sql),
+    });
+  }
+  if (c.op === "upload_part") {
+    const up = sql.exec("SELECT * FROM save_uploads WHERE upload_id=?", c.uploadId).toArray()[0];
+    if (!up) return fail(404, "Upload session not found.");
+    if (up.expires <= now) return fail(410, "Upload session expired.");
+    const offset = c.idx * up.chunk_bytes;
+    if (offset >= up.total_size && !(up.total_size === 0 && c.idx === 0)) return invalid();
+    if (offset + size > up.total_size) return invalid();
+    if (size !== up.chunk_bytes && offset + size !== up.total_size) return invalid();
+
+    let partBytes = null;
+    let partSha = c.hash;
+    if (!partSha) {
+      const buf = await request.arrayBuffer();
+      if (buf.byteLength !== size) return invalid();
+      partBytes = new Uint8Array(buf);
+      partSha = await sha(partBytes);
+    }
+    const existingPart = sql.exec("SELECT * FROM save_parts WHERE rev=? AND idx=?", c.uploadId, c.idx).toArray()[0];
+    if (existingPart && existingPart.size === size && existingPart.sha256 === partSha) {
+      return json({ uploadId: c.uploadId, idx: c.idx, offset, size, sha256: partSha });
+    }
+
+    const chunkKey = chunkObjectKey(state, crypto.randomUUID());
+    const sha256Buf = Uint8Array.from(partSha.match(/../g), b => parseInt(b, 16)).buffer;
+    const putBody = partBytes ?? (size ? request.body : new Uint8Array(0));
+    const obj = await bucket.put(chunkKey, putBody, { sha256: sha256Buf });
+    if (!obj || obj.size !== size || hex(obj.checksums?.sha256) !== partSha) return unavailable();
+
+    storage.transactionSync(() => {
+      if (existingPart) {
+        const oldChunk = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", existingPart.chunk_key).toArray()[0];
+        if (oldChunk && oldChunk.refcount <= 0) {
+          sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", existingPart.chunk_key);
+          sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", existingPart.chunk_key, oldChunk.size);
+        }
+      }
+      sql.exec("INSERT INTO save_chunks VALUES(?,?,?,?,0,?)", chunkKey, partSha, c.blake3 ?? null, size, up.expires);
+      sql.exec("INSERT OR REPLACE INTO save_parts VALUES(?,?,?,?,?,?,?)",
+        c.uploadId, c.idx, offset, size, partSha, c.blake3 ?? null, chunkKey);
+    });
+    return json({ uploadId: c.uploadId, idx: c.idx, offset, size, sha256: partSha });
+  }
+  // op === "upload_commit"
+  const up = sql.exec("SELECT * FROM save_uploads WHERE upload_id=?", c.uploadId).toArray()[0];
+  if (!up) return fail(404, "Upload session not found.");
+  if (up.name !== c.name || up.kind !== c.kind || up.expires <= now) return invalid();
+  const parts = sql.exec("SELECT * FROM save_parts WHERE rev=? ORDER BY idx ASC", c.uploadId).toArray();
+  let expectedOffset = 0;
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].idx !== i || parts[i].offset !== expectedOffset) return fail(409, "Incomplete upload parts.");
+    expectedOffset += parts[i].size;
+  }
+  if (expectedOffset !== up.total_size) return fail(409, "Incomplete upload parts.");
+
+  const rev = crypto.randomUUID();
+  return storage.transactionSync(() => {
+    const old = head(sql, c);
+    if ((old?.rev ?? null) !== c.base) return conflict(old);
+    const delta = fits(sql, c, old, up.total_size, true, now);
+    if (delta === undefined) return quota();
+    for (const p of parts) {
+      sql.exec("UPDATE save_chunks SET refcount = refcount + 1, expires = NULL WHERE chunk_key=?", p.chunk_key);
+    }
+    sql.exec("UPDATE save_parts SET rev=? WHERE rev=?", rev, c.uploadId);
+    sql.exec("INSERT INTO save_chunk_heads VALUES(?,?,?,?)", rev, parts.length, up.chunk_bytes, up.format ?? "raw");
+    sql.exec("DELETE FROM save_uploads WHERE upload_id=?", c.uploadId);
+    retirePreviousRevision(sql, old);
+    sql.exec("INSERT OR REPLACE INTO save_heads VALUES(?,?,?,?,?,?,?,0)",
+      c.kind, c.name, rev, c.base, up.hash, up.total_size, now);
+    sql.exec("UPDATE save_usage SET names=names+?, bytes=bytes+? WHERE slot=1", old ? 0 : 1, delta.deltaBytes);
+    sql.exec("UPDATE save_chunk_usage SET bytes=max(0, bytes+?) WHERE slot=1", delta.deltaChunked);
+    return json({ item: item(head(sql, c)) });
+  });
 }
 
 async function mutate(state, bucket, request, c, size, old) {
+  if (!old && c.op === "remove" && c.base === null) return fail(404, "Save not found.");
   if ((old?.rev ?? null) !== c.base && old?.prior !== c.base) return conflict(old);
-  const {storage} = state, {sql} = storage;
-  if (fits(sql, c, old, size) === undefined) return quota();
+  const { storage } = state, { sql } = storage;
+  if (fits(sql, c, old, size, false) === undefined) return quota();
   const rev = crypto.randomUUID();
   let data, hash = noDataHash;
   if (size > MiB) {
     await schedule(storage);
-    const {n,bytes} = sql.exec("SELECT count(*) n,coalesce(sum(size),0) bytes FROM save_retired").toArray()[0];
+    const { n, bytes } = sql.exec("SELECT count(*) n,coalesce(sum(size),0) bytes FROM save_retired").toArray()[0];
     if (n >= 256 || bytes + size > 256 * MiB) return fail(429, "Finishing uploads. Retry shortly.");
     sql.exec("INSERT INTO save_retired VALUES(?,?,?)", rev, size, Date.now() + 1800000);
-    const sha256 = Uint8Array.from(c.hash.match(/../g), b => parseInt(b,16)).buffer;
+    const sha256 = Uint8Array.from(c.hash.match(/../g), b => parseInt(b, 16)).buffer;
     try {
-      const obj = await bucket.put(objectKey(state, rev), request.body, {sha256});
+      const obj = await bucket.put(objectKey(state, rev), request.body, { sha256 });
       if (!obj || obj.size !== size || hex(obj.checksums?.sha256) !== c.hash) return unavailable();
       return storage.transactionSync(() => activate(sql, c, rev, size, c.hash));
     } finally {
@@ -188,7 +712,7 @@ async function mutate(state, bucket, request, c, size, old) {
     hash = await sha(data);
     if (data.byteLength !== size || (c.hash && c.hash !== hash)) return invalid();
   }
-  if (old?.size > MiB) await schedule(storage);
+  if (old?.size > MiB || c.op === "remove") await schedule(storage);
   return storage.transactionSync(() => activate(sql, c, rev, size, hash, data));
 }
 
@@ -198,14 +722,18 @@ export async function serveSaves(state, store, request, bucket) {
     return fail(404, "Unknown save ID.");
   const c = command(request.headers.get("x-id-save"));
   const size = Number(request.headers.get("x-private-length"));
-  if (!c || c.owner !== owner || !Number.isSafeInteger(size) || size < 0 || size > maxObject) return invalid();
+  const maxBody = c?.op === "upload_part" ? maxChunkBytes : maxObject;
+  if (!c || c.owner !== owner || !Number.isSafeInteger(size) || size < 0 || size > maxBody) return invalid();
   try {
-    const {sql} = state.storage;
+    const { sql } = state.storage;
     createTables(sql);
-    if (!admit(sql, size)) return fail(429, "Retry saves in a minute.");
+    if (!admit(sql, size, c.op === "upload_part")) return fail(429, "Retry saves in a minute.");
     if (c.op === "list") return list(sql, c);
+    if (["quota", "compact", "upload_init", "upload_part", "upload_commit", "upload_abort", "upload_status"].includes(c.op)) {
+      return await handleChunkedOp(state, bucket, request, c, size);
+    }
     const old = head(sql, c);
-    if (c.op === "read") return await read(state, bucket, old, c);
+    if (c.op === "read") return await read(state, bucket, old, c, request);
     return await mutate(state, bucket, request, c, size, old);
   } catch {
     return unavailable();
