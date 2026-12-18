@@ -581,3 +581,32 @@ fn native_embed_slot_uses_a_labelled_passive_fallback() {
         assert!(!emit_native_json(&native, &report).contains("example.invalid"));
     }
 }
+
+#[test]
+fn preformatted_whitespace_survives_web_and_native_json_artifacts() {
+    use id_render::{lower::emit_json, lower_native::emit_native_json};
+
+    let source = concat!(
+        r#"<document version="1"><page title="Example"><pre>  first"#,
+        "\n\tsecond\n  ",
+        r#"</pre><text>  ordinary   prose  </text></page></document>"#,
+    );
+    let doc = id_render::parse_and_validate(source).unwrap();
+    for platform in ["web", "mac", "windows", "gnome"] {
+        let target = TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: BTreeSet::new(),
+        };
+        let composed = compose_document(&doc, &target, &ComposeData::default()).unwrap();
+        let json = if platform == "web" {
+            let (web, report) = lower_web(&doc, &composed).unwrap();
+            emit_json(&web, &report)
+        } else {
+            let (native, report) = lower_native(&doc, &composed).unwrap();
+            emit_native_json(&native, &report)
+        };
+        assert!(json.contains(r#""  first\n\tsecond\n  ""#), "{platform}: {json}");
+        assert!(json.contains(r#""ordinary prose""#), "{platform}: {json}");
+    }
+}
