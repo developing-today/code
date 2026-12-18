@@ -31,27 +31,38 @@ fn world_preflight_reads_a_manifest_without_joining_or_writing() {
     let original = manifest.to_canonical_json().unwrap().into_bytes();
     fs::write(&path, &original).unwrap();
 
-    let invoke = || {
-        Command::new(env!("CARGO_BIN_EXE_id"))
-            .args(["world", "preflight", "--manifest"])
-            .arg(&path)
-            .current_dir(dir.path())
-            .output()
-            .unwrap()
+    let invoke = |json| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_id"));
+        command.args(["world", "preflight", "--manifest"]).arg(&path);
+        if json {
+            command.arg("--json");
+        }
+        command.current_dir(dir.path()).output().unwrap()
     };
-    let output = invoke();
+    let output = invoke(false);
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("Offline parity preview"));
     assert!(stdout.contains("example-world"));
     assert!(stdout.contains("no live host, release trust, or admission check"));
+    let json_output = invoke(true);
+    assert!(json_output.status.success(), "{json_output:?}");
+    assert!(json_output.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["world_id"], "example-world");
+    assert_eq!(report["manifest_digest"], manifest.manifest_digest);
+    assert_eq!(report["surface"], "cli_terminal");
+    assert_eq!(report["verification"], "local_manifest_integrity");
+    assert_eq!(report["live_checks_performed"], false);
+    assert_eq!(report["parity_card"].as_str(), stdout.split_once('\n').map(|(_, body)| body));
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 
     let mut changed = serde_json::to_value(&manifest).unwrap();
     changed["world_id"] = serde_json::json!("different-world");
     fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
-    let rejected = invoke();
+    let rejected = invoke(true);
     assert!(!rejected.status.success());
     assert!(rejected.stdout.is_empty());
     assert!(
@@ -60,7 +71,7 @@ fn world_preflight_reads_a_manifest_without_joining_or_writing() {
     );
 
     fs::write(&path, vec![b' '; MAX_PREFLIGHT_MANIFEST_BYTES + 1]).unwrap();
-    let oversized = invoke();
+    let oversized = invoke(false);
     assert!(!oversized.status.success());
     assert!(oversized.stdout.is_empty());
 }

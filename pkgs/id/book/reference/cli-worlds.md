@@ -174,6 +174,12 @@ card. The preview does not check a live host or release trust, grant consent,
 or admit a player. Use the normal [join](#join) for those live checks. No
 capability or admin token is required for the local preview.
 
+Add `--json` to receive one versioned report with the world ID, manifest
+digest, CLI surface and the same card text. A report says
+`verification: "local_manifest_integrity"` and
+`live_checks_performed: false`; it is not a join receipt or a trust decision.
+Invalid manifests produce no JSON on stdout.
+
 ## `join`
 
 Joins a world and chats. Stdin lines are chat; `/input <hex>` sends opaque input. Server frames print as JSON lines on stdout.
