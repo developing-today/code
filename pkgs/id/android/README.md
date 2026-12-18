@@ -20,8 +20,10 @@ The module reads the generated catalog and only enables offline playback
 when both a catalog entry and its compiled module are present. Without
 that directory the smaller APK still opens online editions.
 
-Install the [signed release](#release-and-preview-installs) on Android
-8.0 or later. Open **ID Launchpad** and choose an app. The catalog starts
+On Android 8.0 or later, install the [signed APK](https://github.com/developing-today/code/releases/tag/id-launchpad-android).
+Developers can [build and sign their own APK](#release-and-preview-installs).
+
+Open **ID Launchpad** and choose an app. The catalog starts
 with the same generated Roc inventory as Explorer, then refreshes the
 guest catalog from the public Launchpad. Refresh adds platforms, downloads
 and publisher releases. Its last public snapshot remains available offline.

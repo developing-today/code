@@ -10,9 +10,10 @@ application platform built on the Iroh networking stack.
   to browse apps and read public Chat and Forums without an account.
   Sign in to publish or post. The public catalog is separate from the
   Access-protected Explorer workspace and from the hosted Worker scaffold.
-- **Android:** ID Launchpad browses the same public catalog and plays bundled
-  apps offline. See the [Android build and install guide](https://github.com/developing-today/code/blob/main/pkgs/id/android/README.md)
-  for signed builds and which features need a connection.
+- **Android:** [Install the signed ID Launchpad APK](https://github.com/developing-today/code/releases/tag/id-launchpad-android)
+  to browse the same public catalog and play bundled apps offline.
+  See the [Android build and install guide](https://github.com/developing-today/code/blob/main/pkgs/id/android/README.md)
+  for build instructions and details on which features need a connection.
 - **Your own node:** Follow the [quickstart](getting-started/quickstart.md)
   for the CLI, or [run the web UI](reference/web-ui.md) against your own data.
 
