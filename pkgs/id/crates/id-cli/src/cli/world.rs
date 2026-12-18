@@ -1344,6 +1344,9 @@ pub enum WorldCommand {
         /// Local JSON manifest to validate and display. No host is contacted.
         #[arg(long, value_name = "FILE")]
         manifest: PathBuf,
+        /// Expected lowercase BLAKE3 digest of the saved manifest.
+        #[arg(long, value_name = "HEX")]
+        expect_manifest_digest: Option<String>,
         /// Emit one JSON report; no live checks are performed.
         #[arg(long)]
         json: bool,

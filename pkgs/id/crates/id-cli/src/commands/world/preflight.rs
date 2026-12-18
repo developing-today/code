@@ -11,7 +11,17 @@ use id_caps::session_synth::{
 };
 use id_caps::world_caps::PROVIDER_REGISTRY;
 
-pub(super) fn inspect_manifest(path: &Path, json: bool) -> Result<String> {
+pub(super) fn inspect_manifest(
+    path: &Path,
+    expected_digest: Option<&str>,
+    json: bool,
+) -> Result<String> {
+    if let Some(digest) = expected_digest {
+        ensure!(
+            digest.len() == 64 && digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "expected manifest digest must be 64 lowercase hexadecimal characters"
+        );
+    }
     let mut bytes = Vec::new();
     File::open(path)
         .with_context(|| format!("open preflight manifest {}", path.display()))?
@@ -25,6 +35,12 @@ pub(super) fn inspect_manifest(path: &Path, json: bool) -> Result<String> {
     let text = std::str::from_utf8(&bytes).context("read preflight manifest as UTF-8")?;
     let manifest = WorldPreflightManifest::from_canonical_json(text, &PROVIDER_REGISTRY)
         .context("verify local preflight manifest integrity")?;
+    if let Some(digest) = expected_digest {
+        ensure!(
+            manifest.manifest_digest == digest,
+            "preflight manifest does not match the expected digest"
+        );
+    }
     let decl = cli_terminal_platform_declaration(
         default_surface_identity(BuiltinSurface::CliTerminal),
         1,

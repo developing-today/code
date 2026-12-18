@@ -687,8 +687,15 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             endpoint.close().await;
             Ok(())
         }
-        WorldCommand::Preflight { manifest, json } => {
-            print!("{}", preflight::inspect_manifest(&manifest, json)?);
+        WorldCommand::Preflight {
+            manifest,
+            expect_manifest_digest,
+            json,
+        } => {
+            print!(
+                "{}",
+                preflight::inspect_manifest(&manifest, expect_manifest_digest.as_deref(), json)?
+            );
             Ok(())
         }
         WorldCommand::Contract {

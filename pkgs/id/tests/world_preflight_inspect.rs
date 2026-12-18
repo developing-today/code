@@ -111,3 +111,52 @@ fn world_preflight_rejects_oversize_before_utf8_validation() {
     assert!(stderr.contains("read preflight manifest as UTF-8"));
     assert!(!stderr.contains("exceeds"));
 }
+
+#[test]
+fn world_preflight_expected_digest_refuses_other_valid_manifests() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("manifest.json");
+    let build = |world: &str| {
+        WorldPreflightManifest::build(
+            world,
+            "example-release",
+            PurityLevel::UnscopedImpure,
+            vec!["roc-world".to_owned()],
+            &CapRequirementsDoc {
+                schema_version: CAP_EXPR_SCHEMA_VERSION,
+                required: CapExpr::atom("Ui"),
+                optional: vec![],
+            },
+            &CapOfferSet::from_names(["Ui"]),
+            None,
+            vec![],
+            None,
+            &PROVIDER_REGISTRY,
+        )
+        .unwrap()
+    };
+    let first = build("example-world");
+    let second = build("another-world");
+    assert_ne!(first.manifest_digest, second.manifest_digest);
+    fs::write(&path, second.to_canonical_json().unwrap()).unwrap();
+    let invoke = |json: bool, expected: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_id"));
+        command.args(["world", "preflight", "--manifest"]).arg(&path);
+        command.args(["--expect-manifest-digest", expected]);
+        if json {
+            command.arg("--json");
+        }
+        command.current_dir(dir.path()).output().unwrap()
+    };
+    for json in [false, true] {
+        let matched = invoke(json, &second.manifest_digest);
+        assert!(matched.status.success(), "{matched:?}");
+        let mismatched = invoke(json, &first.manifest_digest);
+        assert!(!mismatched.status.success());
+        assert!(mismatched.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&mismatched.stderr).contains("does not match"));
+    }
+    let malformed = invoke(true, "not-a-digest");
+    assert!(!malformed.status.success() && malformed.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&malformed.stderr).contains("64 lowercase hexadecimal"));
+}
