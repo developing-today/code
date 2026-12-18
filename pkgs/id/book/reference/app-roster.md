@@ -1,6 +1,6 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `d9045da1835df3d3fd8b2e960f794fad7f2af12aaac265bbc74b00ba3c401c74` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `d81960d1e394a8f00558a59bed4d9deb48a90b508b8b5adb1e22d602dcbe0523` (sorted paths and manifest contents).
 
 Tracked app manifests: **279**.
 
@@ -113,7 +113,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `gin-rummy` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `glass-orchard` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `glimmer-otter` | `program/` | roc-world, roc-web-wasm, roc-stdio |
-| `go` | `program/` | roc-world, roc-web-wasm |
+| `go` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `gopher-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `grade-gpa-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `graph-explorer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
