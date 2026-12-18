@@ -29,6 +29,8 @@ fn collect(source: &A11yNode, nodes: &mut Vec<(NodeId, Node)>) -> NodeId {
         "heading" => Role::Heading,
         "image" => Role::Image,
         "link" => Role::Link,
+        "list" => Role::List,
+        "item" => Role::ListItem,
         "text" => Role::Label,
         _ => Role::Group,
     };

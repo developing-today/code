@@ -31,3 +31,24 @@ fn accesskit_preview_keeps_order_and_named_controls_without_live_focus() {
     assert_eq!(update.nodes[4].1.role(), Role::Button);
     assert_eq!(update.nodes[4].1.label(), Some("Save"));
 }
+
+#[test]
+fn accesskit_preview_preserves_list_structure_and_item_order() {
+    let fixture = r#"<document version="1"><page title="Checklist">
+        <list kind="ordered"><item>Pack radio</item><item>Check battery</item></list>
+    </page></document>"#;
+    let result = preview(fixture, &[TargetPlan::new("mac")]).unwrap();
+    let artifact = match result.outcome("mac").unwrap() {
+        TargetOutcome::Rendered { artefact: Artefact::Native(artifact), .. } => artifact,
+        other => unreachable!("unexpected result: {other:?}"),
+    };
+    let update = initial_tree(artifact);
+    let list = &update.nodes[2].1;
+    assert_eq!(list.role(), Role::List);
+    assert_eq!(list.children(), [NodeId(3), NodeId(4)]);
+    let entries = &update.nodes[3..5];
+    assert_eq!(entries[0].1.role(), Role::ListItem);
+    assert_eq!(entries[0].1.label(), Some("Pack radio"));
+    assert_eq!(entries[1].1.role(), Role::ListItem);
+    assert_eq!(entries[1].1.label(), Some("Check battery"));
+}
