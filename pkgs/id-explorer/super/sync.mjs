@@ -217,6 +217,9 @@ export function connect(api) {
       return
     }
     if(m.type==='pose') members.set(m.player.id,peer(m.player,m.at))
+    // A shared frame can contain our own movement. Authority acknowledgments
+    // alone advance the local anchor. Apply repeated peer updates in order.
+    if(m.type==='poses')for(const q of m.players)if(q.id!==attached)members.set(q.id,q)
     if(m.type==='leave') members.delete(m.id)
     if(m.type==='chat'&&online()) api.message(m.player,m.text)
     if(m.type==='edit') {
@@ -248,7 +251,7 @@ export function connect(api) {
     let ws
     try { ws=socket=new WebSocket(url) } catch {disconnected();return}
     seen=performance.now()
-    ws.onopen=()=>{if(ws===socket) send({type:'hi',key,expected:attached,...profile()})}
+    ws.onopen=()=>{if(ws===socket) send({type:'hi',batch:1,key,expected:attached,...profile()})}
     ws.onmessage=e=>{if(ws===socket) receive(JSON.parse(e.data))}
     ws.onclose=e=>{
       if(ws!==socket) return

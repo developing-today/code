@@ -6,6 +6,7 @@ import {trajectory} from './atmosphere.mjs'
 // One official hotel. Route only /api/super/world to superRequest after session lookup.
 // Requires a SQLite-backed Durable Object binding named SUPER_WORLD.
 const LIMIT = 96, WINDOW = 65536, SPEED = 400
+const FRAME_MS = 5, FRAME_MIN_SOCKETS = 4
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
 const safe = (s,n) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,n) : ''
 const size = s => new TextEncoder().encode(s).length
@@ -237,6 +238,7 @@ export class SuperWorld {
     this.blocked=this.controls.blocked
   }
   async fetch(request) {
+    this.flushPoses()
     if(this.ctx.getWebSockets().length>=LIMIT) return new Response('Full',{status:503})
     const [client,ws]=Object.values(new WebSocketPair())
     this.ctx.acceptWebSocket(ws)
@@ -246,6 +248,7 @@ export class SuperWorld {
     return new Response(null,{status:101,webSocket:client})
   }
   async alarm() {
+    this.flushPoses()
     const now=Date.now()
     for(const ws of this.ctx.getWebSockets()) {
       const a=ws.deserializeAttachment()
@@ -262,9 +265,51 @@ export class SuperWorld {
     return this.others(ws).map(s=>presence(s.deserializeAttachment())).filter(Boolean)
   }
   publish(packet,except) {
+    this.flushPoses()
     const data=JSON.stringify(packet)
     for(const s of this.others(except)) {
       try { if(s.deserializeAttachment().player) s.send(data) } catch { /* peer closed */ }
+    }
+  }
+  // Only ordinary, accepted movement can wait for a frame. Hold no sockets or
+  // session cache across hibernation. The live timer keeps this instance awake
+  // until delivery, and each frame owns its callback even after an early drain.
+  queuePose(ws,player) {
+    if(!this.frame) {
+      if(this.ctx.getWebSockets().length<FRAME_MIN_SOCKETS)
+        return this.publish({type:'pose',player},ws)
+      const frame=this.frame={players:[]}
+      frame.timer=setTimeout(()=>{
+        if(this.frame===frame)this.flushPoses()
+      },FRAME_MS)
+    }
+    // All profile fields are bounded primitives. Preserve repeated poses by
+    // the same author and their exact order, including non-moving emotes.
+    this.frame.players.push({...player})
+    if(this.frame.players.length>=LIMIT)this.flushPoses()
+  }
+  flushPoses() {
+    const frame=this.frame
+    if(!frame)return
+    this.frame=null
+    clearTimeout(frame.timer)
+    const {players}=frame
+    const only=players.every(p=>p.id===players[0].id)?players[0].id:null
+    let encoded,legacy
+    for(const ws of this.ctx.getWebSockets()) {
+      if(ws.readyState!==1)continue
+      try {
+        const a=ws.deserializeAttachment()
+        if(!a?.player||only===a.player.id)continue
+        if(a.batch===1) {
+          encoded??=JSON.stringify({type:'poses',players})
+          ws.send(encoded)
+        } else {
+          legacy??=players.map(player=>JSON.stringify({type:'pose',player}))
+          for(let i=0;i<players.length;i++)
+            if(players[i].id!==a.player.id)ws.send(legacy[i])
+        }
+      } catch { /* One lost connection must not prevent peer delivery. */ }
     }
   }
   record(actor,kind,payload) {
@@ -283,18 +328,22 @@ export class SuperWorld {
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
     })
     ws.serializeAttachment(a)
-    this.publish({type:'pose',player:presence(a),at:a.trip?Date.now():undefined},ws)
+    if(kind==='pose'&&a.batch===1)this.queuePose(ws,p)
+    else this.publish({type:'pose',player:presence(a),at:a.trip?Date.now():undefined},ws)
     send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
   }
   async webSocketMessage(ws,raw) {
     if(typeof raw!=='string'||size(raw)>24576) return ws.close(1009,'size')
     let m
     try { m=JSON.parse(raw) } catch { return ws.close(1007,'json') }
+    if(m?.type!=='pose')this.flushPoses()
     const a=ws.deserializeAttachment(),now=Date.now()
     if(!m||!charge(a,now,m.type==='chat'?10:m.type==='postcard'?5:m.type==='edit'?4:1)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
     if(m.type==='hi'&&!a.player&&typeof m.key==='string'&&/^[a-f0-9-]{36}$/.test(m.key)) {
       const id=a.user||'g-'+await digest('guest:'+m.key)
+      // The digest may have yielded while other sockets were moving.
+      this.flushPoses()
       if(ws.readyState!==1||ws.deserializeAttachment().player) return
       // A tab left open through a sign-in change must not publish its old
       // profile, location and queued trace into a different account.
@@ -304,6 +353,7 @@ export class SuperWorld {
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
       const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
       a.player={...profile(m),id,x,y,view:''}
+      if(m.batch===1)a.batch=1
       a.n=n
       a.time=updated
       a.credit=500
@@ -400,6 +450,7 @@ export class SuperWorld {
       return
     }
     const reject=()=>{
+      this.flushPoses()
       const interrupted=!!a.trip
       a.trip=null
       ws.serializeAttachment(a)
@@ -441,6 +492,7 @@ export class SuperWorld {
     this.save(ws,a,'pose',{player:p,points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
   }
   webSocketClose(ws,code) {
+    this.flushPoses()
     try {ws.close(1000,'left')} catch { /* already closed */ }
     const p=ws.deserializeAttachment()?.player
     if(!p||this.people(ws).some(q=>q.id===p.id)) return
