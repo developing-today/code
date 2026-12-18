@@ -1,0 +1,217 @@
+// A signed-in profile has a separate directory and a private, account-bound
+// composer. Its drafts and messages never enter public rooms or share links.
+import {personID,shortID} from "../player/club/identity.mjs";
+
+function node(tag,text,cls){
+  const el=document.createElement(tag);
+  if(text!=null)el.textContent=text;
+  if(cls)el.className=cls;
+  return el;
+}
+function button(text,action){
+  const el=node("button",text);
+  el.type="button";
+  el.onclick=action;
+  return el;
+}
+
+export function socialPanel({viewer,subject,command,personBadge,openProfile,expanded,active}){
+  const own=viewer===subject;
+  const root=node("div",null,"id-social");
+  const tools=node("div",null,"id-social-tools"),body=node("div"),status=node("small");
+  status.setAttribute("role","status");
+  root.append(tools,body,status);
+  let generation=0,timer,current=null,showDirectory=expanded,showThread=false;
+  const valid=token=>token===generation && active() && root.isConnected && !document.hidden;
+  const request=async(action,params={})=>{
+    const data=await command({op:"social",owner:viewer,action,...(action==="directory"?{}:{subject}),...params});
+    if(data.viewer!==viewer || (action!=="directory" && data.subject!==subject))throw Error("Refresh your profile.");
+    return data;
+  };
+  function clear(){
+    ++generation;
+    clearTimeout(timer);
+    tools.replaceChildren();
+    body.replaceChildren();
+    status.textContent="";
+    current=null;
+  }
+  async function refresh(action=own?"directory":"status",params={}){
+    clear();
+    const token=generation;
+    status.textContent="Checking connections…";
+    try{
+      const data=await request(action,params);
+      if(!valid(token))return;
+      status.textContent="";
+      current=data;
+      if(own)directory(data);
+      else controls(data);
+    }catch(error){
+      if(!valid(token))return;
+      status.textContent=error.message;
+      tools.append(button("Refresh connections",()=>refresh()));
+    }
+  }
+  function directory({edges,pairs}){
+    const incoming=pairs.filter(p=>!p.accepted && p.sender!==viewer);
+    const title="Friends & messages"+(incoming.length?" · "+incoming.length+" pending":"");
+    const toggle=button(title,()=>{
+      showDirectory=!showDirectory;
+      if(showDirectory)refresh();
+      else display();
+    });
+    tools.append(toggle);
+    function display(){
+      body.replaceChildren();
+      toggle.setAttribute("aria-expanded",String(showDirectory));
+      if(!showDirectory)return;
+      const lookup=node("input");
+      lookup.setAttribute("aria-label","Full Launchpad ID");
+      lookup.placeholder="Paste a full Launchpad ID";
+      const find=node("div",null,"id-social-tools");
+      find.append(lookup,button("View profile",()=>{
+        const id=lookup.value.trim();
+        if(!personID(id)){status.textContent="Paste the full u- ID from Inspect full ID.";return;}
+        openProfile(id);
+      }));
+      body.append(find);
+      const groups=[
+        ["Requests",incoming],["Friends",pairs.filter(p=>p.accepted)],
+        ["Sent",pairs.filter(p=>!p.accepted && p.sender===viewer)],
+        ["Following",edges.filter(p=>!p.blocked)],["Blocked",edges.filter(p=>p.blocked)]
+      ];
+      if(!edges.length && !pairs.length)body.append(node("p","Tap a name in Chat or Forums to follow someone or send a friend request."));
+      for(const [label,rows] of groups){
+        if(!rows.length)continue;
+        const group=node("details");
+        const summary=node("summary",label+" · "+rows.length);
+        group.append(summary);
+        function populate(){
+          if(!group.open || group.childElementCount>1)return;
+          for(const {id,accepted} of rows){
+            const row=node("div",null,"id-social-tools");
+            row.append(personBadge(id,viewer));
+            if(accepted)row.append(button("Message",()=>openProfile(id,true)));
+            group.append(row);
+          }
+        }
+        group.ontoggle=populate;
+        group.open=["Requests","Friends"].includes(label);
+        populate();
+        body.append(group);
+      }
+      body.append(button("Refresh list",()=>refresh()));
+    }
+    display();
+  }
+  function controls({blocked,following,pair}){
+    const change=(label,action,params={},warning)=>button(label,()=>{
+      if(warning&&!confirm(warning))return;
+      showThread=false;
+      refresh(action,params);
+    });
+    const ticket=pair?.ticket;
+    if(blocked)tools.append(change("Unblock","unblock"));
+    else{
+      tools.append(change(following?"Unfollow":"Follow",following?"unfollow":"follow"));
+      if(!pair)tools.append(change("Add friend","invite"));
+      else if(pair.accepted){
+        const toggle=button(showThread?"Close messages":"Message",()=>{
+          showThread=!showThread;
+          clearTimeout(timer);
+          ++generation;
+          tools.replaceChildren();
+          body.replaceChildren();
+          status.textContent="";
+          controls(current);
+        });
+        toggle.setAttribute("aria-expanded",String(showThread));
+        tools.append(toggle);
+        if(showThread)conversation(ticket);
+      }else if(pair.sender===viewer)tools.append(change("Cancel request","dismiss",{ticket}));
+      else tools.append(change("Accept request","accept",{ticket}),change("Decline","dismiss",{ticket}));
+    }
+    if(!blocked){
+      if(!pair?.accepted)body.append(node("small",pair?
+        (pair.sender===viewer?"Request sent. Messaging unlocks when accepted.":"Friend request. Accept to allow direct messages and reopen any previous history."):
+        "Follow saves this profile privately. Friends can message each other."));
+      const more=node("details");
+      more.append(node("summary","Manage contact"));
+      if(pair?.accepted)more.append(change("Remove friend","disconnect",{ticket},
+        "End messaging? Previous messages will be available if you become friends again."));
+      more.append(change("Block","block",{},"Block friend requests and direct messages from this ID? This also removes the friendship and your follow."));
+      body.append(more);
+    }
+    body.append(button("Friends & messages",()=>openProfile(viewer,true)));
+  }
+  function conversation(ticket){
+    const box=node("section",null,"id-dm");
+    const history=node("div",null,"id-dm-history"),input=node("textarea");
+    const token=generation;
+    const isCurrent=()=>valid(token) && box.isConnected;
+    input.placeholder="Write a direct message…";
+    input.setAttribute("aria-label","Direct message");
+    input.autocomplete="off";input.rows=2;input.maxLength=1500;
+    for(const type of ["input","keypress","keydown","keyup","paste","copy","change"])input.addEventListener(type,e=>e.stopPropagation());
+    const feedback=node("small");
+    feedback.setAttribute("role","status");
+    let pending,sequence=0,before=null,readingOld=false,latest=null;
+    const send=button("Send",()=>{
+      if(!input.value.trim() || input.disabled)return;
+      if(pending?.text!==input.value)pending={text:input.value,nonce:crypto.randomUUID()};
+      update("send",pending);
+    });
+    const earlier=button("Older",()=>update("read",{before}));
+    const refresh=button("Latest",()=>update("read"));
+    const nav=node("div",null,"id-social-tools");
+    nav.append(earlier,refresh);
+    box.append(node("small","Only you and this friend can read this chat in Launchpad. Messages are stored on the server without end-to-end encryption."),nav,history,input,send,feedback);
+    body.append(box);
+    earlier.hidden=true;
+    async function update(action,params={},poll=false){
+      if(!isCurrent() || input.disabled)return;
+      const seq=++sequence;
+      clearTimeout(timer);
+      const sending=action==="send";
+      if(sending)input.disabled=send.disabled=refresh.disabled=earlier.disabled=true;
+      try{
+        const data=await request(action,{ticket,...params});
+        if(!isCurrent() || seq!==sequence)return;
+        if(data.ticket!==ticket)throw Error("Reopen the conversation.");
+        if(sending){input.value="";pending=null;}
+        feedback.textContent="";
+        if(poll && latest===data.messages.at(-1)?.id)return;
+        const end=history.scrollTop+history.clientHeight>=history.scrollHeight-12;
+        if(poll && !end){feedback.textContent="New messages · tap Latest";return;}
+        history.replaceChildren();
+        latest=data.messages.at(-1)?.id;
+        readingOld=Boolean(params.before);
+        before=data.before;
+        earlier.hidden=!before;
+        for(const row of data.messages){
+          const item=node("div",null,row.sender===viewer?"id-dm-out":"id-dm-in");
+          const text=node("p",row.text);
+          text.dir="auto";
+          item.append(node("small",(row.sender===viewer?"You":shortID(subject))+" · "+new Date(row.created).toLocaleString()),text);
+          history.append(item);
+        }
+        if(!data.messages.length)history.append(node("p","No messages yet."));
+        history.scrollTop=history.scrollHeight;
+      }catch(error){
+        if(!isCurrent() || seq!==sequence)return;
+        if([401,403,409].includes(error.status)){showThread=false;refreshProfile();return;}
+        feedback.textContent=error.message;
+      }finally{
+        if(isCurrent() && seq===sequence){
+          input.disabled=send.disabled=refresh.disabled=earlier.disabled=false;
+          if(!readingOld)timer=setTimeout(()=>update("read",{},true),6000);
+        }
+      }
+    }
+    update("read");
+  }
+  const refreshProfile=()=>refresh();
+  if(!own)showThread=expanded;
+  return {root,clear,refresh:refreshProfile};
+}
