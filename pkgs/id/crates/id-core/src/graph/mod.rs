@@ -9,6 +9,7 @@
 
 pub mod accelerator;
 pub mod append_list;
+pub mod app_kinds;
 pub mod attribute;
 pub mod blob_object;
 pub mod board_intake;
