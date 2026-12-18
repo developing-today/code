@@ -151,12 +151,15 @@ fn text_element(kind: &str, text: String) -> SemanticDocNode {
     element(kind, BTreeMap::new(), Some(text), Vec::new())
 }
 
-fn tree_title_attrs(attrs: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    let title = attrs
+pub(crate) fn tree_title(attrs: &BTreeMap<String, String>) -> Option<String> {
+    attrs
         .get("label")
         .and_then(|label| one_line_text(label))
-        .or_else(|| attrs.get("title").and_then(|title| one_line_text(title)));
-    title.map_or_else(BTreeMap::new, |title| {
+        .or_else(|| attrs.get("title").and_then(|title| one_line_text(title)))
+}
+
+fn tree_title_attrs(attrs: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    tree_title(attrs).map_or_else(BTreeMap::new, |title| {
         BTreeMap::from([("title".to_owned(), title)])
     })
 }
