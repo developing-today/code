@@ -19,3 +19,16 @@ Report p50, p95 and p99, maximum and counts exceeding 1 or 10 ms. A positive del
 - Smaller uncertain increases are recorded as drift. Increases in the identical SQL control are listed separately.
 - A smoke run or fewer than 500 observations per design in either load mode is insufficient. Neither condition can pass the guard.
 - Pass means no detected or large unresolved regression in these reverse-read cases. Check forward semantic equivalence in actor-window and activity tests separately. A pass alone does not establish a speedup or justify deployment.
+
+## Decision on December 18, 2026
+
+Keep the existing 257-key seek and 256-key page budget. The [matched trial](https://github.com/developing-today-forks/fleet/actions/runs/50311136082) on 71f429c4 compared all three plans on the same runner with 1,200 isolated and 5,388 contended observations per design per workload. [Full results](../../../doc/super/paired.json) include query plans and intervals.
+
+| Read with concurrent appends | Baseline p95 ms | Boundary p95 ms | Covering p95 ms |
+| ---------------------------- | --------------: | --------------: | --------------: |
+| Primary dense                |          0.8753 |          0.8317 |          0.8767 |
+| Primary sparse               |          0.3309 |          0.3177 |          0.3476 |
+| Sealed sparse                |          0.2401 |          0.2592 |          0.2529 |
+| Sealed absent                |          0.2069 |          0.2268 |          0.2149 |
+
+Both alternatives failed the regression guard. The first improved live dense reads but lost on sealed sparse and absent targets. The identical-SQL control also drifted. Repeat before attributing small changes to the plan. For #27763 try routing only primary reads to the boundary design, then separate hydration costs from index work. Aim for a further tenfold reduction in the slowest local p95 while checking p99 and write cost. Measure hosted latency independently.

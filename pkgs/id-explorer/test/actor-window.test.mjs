@@ -40,8 +40,10 @@ for(const compact of [false,true])test('Actor windows • exact boundaries in '+
       if(count===257&&limit===25&&target==='id:rare'){
         const {sql,args}=feedQuery(p,'a',range)
         const detail=db.prepare('EXPLAIN QUERY PLAN '+sql).all(...args).map(r=>r.detail)
-        assert.ok(detail.filter(s=>s.includes('SEARCH')&&s.includes('event_actor')).length>=2)
-        if(!compact)assert.ok(detail.some(s=>s.includes('SEARCH x USING INTEGER PRIMARY KEY')))
+        assert.match(sql,/LIMIT 257\b/)
+        assert.ok(detail.includes('MATERIALIZE candidates'))
+        assert.ok(detail.some(s=>s.includes('SEARCH events USING COVERING INDEX event_actor')))
+        assert.ok(!detail.some(s=>/^SCAN (events|post_context|x|e)\b/.test(s)))
       }
     }
   }
