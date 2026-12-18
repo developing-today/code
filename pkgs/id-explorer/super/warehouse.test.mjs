@@ -337,7 +337,6 @@ test('ORA-WH-CLEARANCE • #27753 perimeter clearance around terminal, single 3-
   const storage=new Map()
   const m=station(t,storage)
   const pillar=m.find('terminal')
-  const rand=rng(0xc1ea2a9c)
   // Scan perimeter starts around terminal box [93..135] x [55..91].
   let checked=0,checkedLarge=0
   for(let sx=70;sx<=190;sx+=5) for(let sy=35;sy<=135;sy+=5){
@@ -401,5 +400,4 @@ test('ORA-WH-CLEARANCE • #27753 perimeter clearance around terminal, single 3-
   m2.rows[0].onclick()
   assert.equal(m2.floor.riding(),true)
   assert.deepEqual(m2.signals.at(-1).target,b)
-  void rand
 })

@@ -218,11 +218,31 @@ function pool(root,api) {
   const hit=find('[data-hit]'), editButton=find('[data-edit]'), rackButton=find('[data-rack]')
   const range=find('input'), select=find('select')
   for (let i=0;i<16;i++) select.add(new Option(i ? 'Ball '+i : 'Cue',String(i)))
-  let angle=0, edit=false, rolling=false, drag=null, picked=-1, job=0, last=null
+  let angle=0, edit=false, rolling=false, drag=null, activePointer=null, picked=-1, job=0, last=null
   let balls=rack().balls
+  const hostWindow=globalThis.window
   const draw=(layout=balls,racking=false)=>drawPool(ctx,layout,angle,+range.value/100,edit,+select.value,rolling,racking)
-  const orient=()=>{
+  const finishDrag=()=>{
     drag=null
+    activePointer=null
+    hostWindow?.removeEventListener?.('pointerup',onWindowUp)
+    hostWindow?.removeEventListener?.('pointercancel',onWindowCancel)
+    hostWindow?.removeEventListener?.('blur',onWindowCancel)
+  }
+  const onWindowUp=e=>{
+    if (drag && (activePointer===null || e?.pointerId===activePointer || e?.isPrimary)) {
+      finishDrag()
+      if (!rolling) draw()
+    }
+  }
+  const onWindowCancel=e=>{
+    if (drag && (!e || e.type==='blur' || activePointer===null || e.pointerId===activePointer)) {
+      finishDrag()
+      if (!rolling) draw()
+    }
+  }
+  const orient=()=>{
+    finishDrag()
     el.classList.toggle('br-tall',portrait.matches)
     el.width=portrait.matches ? 848 : 1360
     el.height=portrait.matches ? 1360 : 848
@@ -235,7 +255,7 @@ function pool(root,api) {
   const accept=(s,localFrames)=>{
     if (!validBalls(s?.balls) || s.id && last===s.id) return
     last=s.id
-    drag=null
+    finishDrag()
     cancelAnimationFrame(job)
     let frames=localFrames || []
     if (!localFrames && validBalls(s.shot?.from)) frames=shoot(s.shot.from,s.shot.angle,s.shot.power)
@@ -261,7 +281,7 @@ function pool(root,api) {
   const saved=api.read('pool',rack())
   if (validBalls(saved?.balls)) { balls=saved.balls; last=saved.id }
   api.watch('pool',s=>accept(s??rack()))
-  api.onClose(()=>cancelAnimationFrame(job))
+  api.onClose(()=>{finishDrag();cancelAnimationFrame(job)})
   function save(s,frames) {
     s.id=crypto.randomUUID()
     accept(s,frames)
@@ -297,6 +317,10 @@ function pool(root,api) {
   el.oncontextmenu=e=>e.preventDefault()
   el.onpointerdown=e=>{
     if (rolling || drag || !e.isPrimary || e.button!==0) return
+    activePointer=e.pointerId
+    hostWindow?.addEventListener?.('pointerup',onWindowUp)
+    hostWindow?.addEventListener?.('pointercancel',onWindowCancel)
+    hostWindow?.addEventListener?.('blur',onWindowCancel)
     try { el.setPointerCapture(e.pointerId) } catch {}
     const p=point(e)
     drag=p
@@ -310,7 +334,8 @@ function pool(root,api) {
     }
   }
   el.onpointermove=e=>{
-    if (!e.isPrimary || !drag || rolling) return
+    if (!e.isPrimary || !drag || rolling || (activePointer!==null && e.pointerId!==activePointer)) return
+    if (e.buttons===0) { finishDrag(); draw(); return }
     const p=point(e)
     if (edit) {
       if (picked===-1 || dist(drag,p)>7) relocate(...p,false)
@@ -322,7 +347,7 @@ function pool(root,api) {
     }
   }
   el.onpointerup=e=>{
-    if (!drag || !e.isPrimary) return
+    if (!drag || !e.isPrimary || (activePointer!==null && e.pointerId!==activePointer)) return
     const p=point(e)
     if (edit && p[1]<354 && (picked===-1 || dist(drag,p)>7)) relocate(...p,true)
     else if (!edit && dist(p,drag)>7) {
@@ -331,9 +356,14 @@ function pool(root,api) {
       strike()
     }
     else draw()
-    drag=null
+    finishDrag()
   }
-  el.onpointercancel=()=>{ drag=null; if (!rolling) draw() }
+  el.onpointercancel=e=>{
+    if (!e || activePointer===null || e.pointerId===activePointer) {
+      finishDrag()
+      if (!rolling) draw()
+    }
+  }
   el.onkeydown=e=>{
     if (rolling || (!e.key.startsWith('Arrow') && e.code!=='Space')) return
     e.preventDefault()

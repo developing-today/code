@@ -34,7 +34,7 @@ try{
     if(req.method()!=='GET'||url.origin!==origin)return route.abort()
     if(url.href===home)return route.fulfill({body:'<!doctype html><title>Frame test</title><body></body>',
       headers:{'content-type':'text/html','content-security-policy':policy}})
-    if(url.pathname!=='/try/garden/api'&&!/^\/try\/(?:player|community|reach|haven|live|graph|media|assets|shared)\//.test(url.pathname))return route.abort()
+    if(url.pathname!=='/try/garden/api'&&!/^\/try\/(?:player|community|reach|haven|live|realms|tables|flight|crew|signal|graph|media|assets|shared)\//.test(url.pathname))return route.abort()
     return route.continue()
   })
   await context.routeWebSocket('**/*',socket=>socket.close())
@@ -52,7 +52,7 @@ try{
     page.on('response',res=>{
       if(game.id!=='garden')return
       const resUrl=new URL(res.url())
-      if(resUrl.origin!==origin||resUrl.pathname!=='/try/garden/api'||res.request().method()!=='GET')return
+      if(resUrl.origin!==origin||resUrl.pathname!=='/try/garden/api'||res.request().method()!=='GET'||!resUrl.searchParams.has('plot'))return
       gardenResponses.push(res.json().then(
         body=>({status:res.status(),revision:Number.isInteger(body?.revision)&&body.revision>=0?body.revision:null}),
         ()=>({status:res.status(),revision:null})
@@ -86,12 +86,18 @@ try{
           const sync=child.locator('main.bc .bc-sync')
           assert.equal((await sync.innerText()).trim(),'Shared plot · Up to date')
           assert.equal(await sync.evaluate(el=>el.classList.contains('bc-warning')),false)
-          const parsed=await Promise.all(gardenResponses)
-          const domRev=Number(await board.getAttribute('data-revision'))
+          let resTimer
+          const parsed=await Promise.race([
+            Promise.all(gardenResponses),
+            new Promise((_,reject)=>{resTimer=setTimeout(()=>reject(new Error('Garden API response body timed out')),15000)})
+          ]).finally(()=>clearTimeout(resTimer))
+          const rawRev=await board.getAttribute('data-revision')
+          const domRev=rawRev!==null&&/^\d+$/.test(rawRev)?Number(rawRev):-1
           const gardenMeta=parsed.find(r=>r.status===200&&r.revision===domRev)
-          assert.ok(gardenMeta&&Number.isInteger(domRev)&&domRev>=0,'GET /try/garden/api did not return 200 matching data-revision')
+          assert.ok(gardenMeta&&domRev>=0,'GET /try/garden/api did not return 200 matching data-revision')
           assert.equal(gardenBlockedWrites,writesBefore,'Non-GET writes attempted against /try/garden/api')
           phase='garden canvas'
+          await board.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
           const canvasInfo=await board.evaluate(el=>{
             const rect=el.getBoundingClientRect()
             const canvas=el.tagName==='CANVAS'?el:el.querySelector('canvas')

@@ -214,7 +214,7 @@ test('ORA-EVENTS-ISOLATION • #27757 symmetric A/B stores, independent reloads,
   assert.deepEqual(design(mk(storeB),'festival'),[2,3,2])
 })
 
-test('ORA-EVENTS-EDITOR • invalid select values rejected, keep()===false reports status, reconnect unlocks and stale base disables publish',t=>{
+test('ORA-EVENTS-EDITOR • strict select validation (F1), keep() false/read-back error (F2), submit unlock when offline or !writable (F3), stale base lock (F4) and offline status (F5)',t=>{
   const nodes=[]
   const previous=Object.getOwnPropertyDescriptor(globalThis,'document')
   t.after(()=>{if(previous)Object.defineProperty(globalThis,'document',previous);else delete globalThis.document})
@@ -224,13 +224,14 @@ test('ORA-EVENTS-EDITOR • invalid select values rejected, keep()===false repor
     return node
   }
   Object.defineProperty(globalThis,'document',{value:{createElement:element},configurable:true})
-  let online=true,writable=true,listener,failSave=false
+  let online=true,writable=true,listener,failSave=false,saveResult=undefined,throwRead=false,stored={}
   const closes=[],state={festival:[0,0,0]}
   const api={
     panel:()=>{nodes.length=0;return element('panel')},
     onClose:fn=>closes.push(fn),say(){},close:()=>{for(const fn of closes.splice(0))fn()},
     online:()=>online,writable:()=>writable,
-    local:()=>({}),save:()=>{if(failSave)throw Error('quota')},
+    local:(k,f)=>{if(throwRead)throw Error('SecurityError');return stored[k]??f},
+    save:(k,v)=>{if(failSave)throw Error('quota');if(saveResult===false)return false;stored[k]=structuredClone(v)},
     read:read(state),watch:(_,fn)=>{listener=fn},write:()=>true
   }
   const table=decorated.find(o=>o.booth==='booth8')
@@ -238,24 +239,40 @@ test('ORA-EVENTS-EDITOR • invalid select values rejected, keep()===false repor
   const btn=text=>nodes.find(n=>n.tag==='button'&&n.textContent===text)
   const status=nodes.find(n=>n.tag==='p')
   const select=nodes.find(n=>n.tag==='select')
-  // Malformed select value ignored without corrupting preview.
-  for(const bad of ['99','NaN','-1']){
+  // F1: Malformed and coerced select values rejected without corrupting preview.
+  for(const bad of ['99','NaN','-1','','   ','0.0',' 1 ','1e0','0x1',null]){
     select.value=bad
     select.onchange()
-    assert.deepEqual(design(api,'festival'),[0,0,0])
+    assert.deepEqual(design(api,'festival'),[0,0,0],'rejected '+String(bad))
     assert.equal(select.value,'0')
   }
-  // Storage failure on keep() surfaces clear feedback instead of silent no-op.
+  // F2: Throwing save, explicit false save (even if stored JSON matches), and throwing read-back all fail safely.
   failSave=true
   btn('Keep on device').onclick()
   assert.match(status.textContent,/Could not save on this device/)
   failSave=false
-  // External change while idle makes base stale -> Share with room stays disabled!
+  const matchingData={festival:[0,0,0]}
+  stored['events.v1']=structuredClone(matchingData)
+  saveResult=false
+  assert.equal(keep(api,'festival',[0,0,0]),false,'explicit api.save()===false must return false even when local matches')
+  saveResult=undefined
+  throwRead=true
+  assert.equal(keep(api,'festival',[1,0,0]),false,'throwing api.local() read-back must return false')
+  throwRead=false
+  stored={}
+  // F5: Idle + offline watch shows offline guidance instead of room-changed message.
+  online=false;writable=false
+  listener([0,0,0])
+  assert.equal(btn('Share with room').disabled,true)
+  assert.match(status.textContent,/Offline/)
+  assert.doesNotMatch(status.textContent,/The room changed/)
+  // External change while idle online makes base stale -> Share with room stays disabled.
+  online=true;writable=true
   state.festival=[2,1,0]
   listener([2,1,0])
   assert.equal(btn('Share with room').disabled,true)
   assert.match(status.textContent,/Show shared to review/)
-  // Fresh panel, submit, then connectivity drops while !writable -> unlocks immediately without waiting 10s!
+  // F3a: Submit, then connectivity drops while !writable -> unlocks immediately without waiting 10s.
   api.close()
   decorate(api,table,make(),true)
   const sel2=nodes.find(n=>n.tag==='select'),status2=nodes.find(n=>n.tag==='p')
@@ -266,4 +283,30 @@ test('ORA-EVENTS-EDITOR • invalid select values rejected, keep()===false repor
   listener([2,1,0])
   assert.equal(sel2.disabled,false)
   assert.match(status2.textContent,/Connection lost/)
+  // F3b: Submit, then online && !writable -> unlocks immediately without waiting 10s.
+  online=true;writable=true
+  api.close()
+  decorate(api,table,make(),true)
+  const sel3=nodes.find(n=>n.tag==='select'),status3=nodes.find(n=>n.tag==='p')
+  sel3.value='1';sel3.onchange()
+  nodes.find(n=>n.tag==='button'&&n.textContent==='Share with room').onclick()
+  assert.equal(sel3.disabled,true)
+  online=true;writable=false
+  listener([2,1,0])
+  assert.equal(sel3.disabled,false)
+  assert.match(status3.textContent,/Cannot share right now/)
+  // F4: Submit conflict -> lock(false) leaves Share with room disabled because base is stale.
+  online=true;writable=true
+  api.close()
+  decorate(api,table,make(),true)
+  const sel4=nodes.find(n=>n.tag==='select'),status4=nodes.find(n=>n.tag==='p')
+  const pub4=nodes.find(n=>n.tag==='button'&&n.textContent==='Share with room')
+  sel4.value='1';sel4.onchange()
+  pub4.onclick()
+  assert.equal(sel4.disabled,true)
+  state.festival=[3,0,0]
+  listener([3,0,0])
+  assert.equal(sel4.disabled,false)
+  assert.equal(pub4.disabled,true,'Share with room must stay disabled after conflict during submit')
+  assert.match(status4.textContent,/Show shared to review/)
 })

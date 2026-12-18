@@ -132,10 +132,20 @@ test('ORA-BR-CRT • eight disjoint SVG prop hit targets inspect outside <svg>, 
   }
   const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
   const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const makeEl=tag=>({
+    tagName:tag.toUpperCase(),
+    children:[],
+    style:{},
+    textContent:'',
+    append(...els){this.children.push(...els)},
+    classList:{toggle:()=>true},
+    setAttribute(){}
+  })
   const propEls=CRT_PROPS.map(p=>({dataset:{prop:p.id},getAttribute:k=>k==='data-prop'?p.id:null}))
-  const deskButtons=Array.from({length:72},()=>({}))
   const note={textContent:''},zoom={textContent:'Enlarge keyboard',setAttribute(){}}
-  const keys={append(){},classList:{toggle:()=>true}}
+  const keys=makeEl('div')
+  const collectButtons=node=>node.children.flatMap(ch=>ch.tagName==='BUTTON'?[ch]:collectButtons(ch))
+  let lastDeskButtons=[]
   const root={
     _html:'',
     set innerHTML(v){this._html=v},
@@ -147,7 +157,11 @@ test('ORA-BR-CRT • eight disjoint SVG prop hit targets inspect outside <svg>, 
       return null
     },
     querySelectorAll(s){
-      if(s==='.br-desk button')return deskButtons
+      if(s==='.br-desk button'){
+        const mouseCount=(this._html.match(/<button class="br-mouse"/g)||[]).length
+        lastDeskButtons=[...collectButtons(keys),...Array.from({length:mouseCount},()=>makeEl('button'))]
+        return lastDeskButtons
+      }
       if(s==='[data-prop]')return propEls
       return []
     }
@@ -155,7 +169,7 @@ test('ORA-BR-CRT • eight disjoint SVG prop hit targets inspect outside <svg>, 
   const panel={append(){}}
   const sounds=[],writes=[]
   let firstRoot=true
-  Object.defineProperty(globalThis,'document',{value:{createElement:tag=>tag==='div'&&firstRoot?(firstRoot=false,root):{append(){},style:{},textContent:''}},configurable:true})
+  Object.defineProperty(globalThis,'document',{value:{createElement:tag=>tag==='div'&&firstRoot?(firstRoot=false,root):makeEl(tag)},configurable:true})
   Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:true}),configurable:true})
   t.after(()=>{
     if(oldDoc)Object.defineProperty(globalThis,'document',oldDoc);else delete globalThis.document
@@ -169,7 +183,10 @@ test('ORA-BR-CRT • eight disjoint SVG prop hit targets inspect outside <svg>, 
   assert.equal((svgBefore.match(/role="button"/g)||[]).length,8)
   assert.ok(root.innerHTML.indexOf('class="br-prop-note"')>svgEnd,'<output> must live outside <svg>')
   assert.equal((root.innerHTML.match(/<button class="br-mouse"/g)||[]).length,1)
-  assert.equal(deskButtons.length,72)
+  const realKeyButtons=collectButtons(keys)
+  assert.equal(realKeyButtons.length,71,'real appended keyboard buttons in .br-keys')
+  assert.equal(lastDeskButtons.length,72,'71 keyboard buttons + 1 .br-mouse button')
+  assert.ok(lastDeskButtons.every(b=>typeof b.onclick==='function'))
   // Trigger pointer click on outlet and Enter/Space keyboard activation on cord & trash.
   propEls[0].onclick()
   assert.equal(note.textContent,CRT_PROPS[0].text)
@@ -185,6 +202,81 @@ test('ORA-BR-CRT • eight disjoint SVG prop hit targets inspect outside <svg>, 
   assert.deepEqual(writes,[])
   assert.equal(root.innerHTML.slice(svgStart,svgEnd),svgBefore,'<svg> markup invariant')
   assert.doesNotMatch(root.innerHTML,/C:\\>|MS-DOS|BIOS|Welcome to/i)
+})
+
+test('ORA-BR-POOL-POINTER • F7 throwing setPointerCapture + outside release clears drag via window listeners and prevents unintended shots',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldOpt=Object.getOwnPropertyDescriptor(globalThis,'Option')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const winListeners=new Map()
+  const addWin=(ev,fn)=>{if(!winListeners.has(ev))winListeners.set(ev,new Set());winListeners.get(ev).add(fn)}
+  const rmWin=(ev,fn)=>{winListeners.get(ev)?.delete(fn)}
+  const fireWin=(ev,e)=>{for(const fn of [...(winListeners.get(ev)||[])])fn(e)}
+  const captureCalls=[]
+  const ctx=new Proxy({canvas:{width:1360,height:848},createRadialGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})
+  const canvas={
+    width:1360,height:848,classList:{toggle(){}},
+    getContext:()=>ctx,
+    getBoundingClientRect:()=>({left:0,top:0,width:680,height:424}),
+    setPointerCapture(id){captureCalls.push(id);throw Error('NotFoundError')}
+  }
+  const bySel={
+    canvas,
+    '[data-hit]':{disabled:false,hidden:false},
+    '[data-edit]':{disabled:false,textContent:'Edit',setAttribute(){}},
+    '[data-rack]':{disabled:false},
+    input:{value:'85',parentNode:{hidden:false}},
+    select:{value:'0',hidden:true,add(){}}
+  }
+  const root={innerHTML:'',className:'',querySelector:s=>bySel[s]}
+  const closers=[],writes=[]
+  Object.defineProperty(globalThis,'document',{value:{createElement:tag=>tag==='div'?root:{textContent:''}},configurable:true})
+  Object.defineProperty(globalThis,'window',{value:{addEventListener:addWin,removeEventListener:rmWin},configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:false,addEventListener(){},removeEventListener(){}}),configurable:true})
+  Object.defineProperty(globalThis,'Option',{value:function(label,value){this.label=label;this.value=value},configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:()=>1,configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  t.after(()=>{
+    for(const fn of closers)fn()
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['Option',oldOpt],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
+  backroom('pool',{
+    panel:()=>({append(){}}),
+    read:()=>rack(),
+    write:(k,v)=>{writes.push([k,v]);return true},
+    watch(){},
+    sound(){},
+    onClose:fn=>closers.push(fn)
+  })
+  // Drag with throwing setPointerCapture, release outside canvas (window pointerup), then stationary click.
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:2,clientX:190,clientY:190,buttons:1})
+  assert.deepEqual(captureCalls,[2])
+  assert.equal(winListeners.get('pointerup')?.size,1,'window pointerup listener attached during drag')
+  canvas.onpointermove({isPrimary:true,pointerId:2,clientX:120,clientY:190,buttons:1})
+  fireWin('pointerup',{type:'pointerup',isPrimary:true,pointerId:2})
+  assert.equal(winListeners.get('pointerup')?.size,0,'outside pointerup must fire and clean up drag listeners')
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:3,clientX:250,clientY:190,buttons:1})
+  canvas.onpointerup({isPrimary:true,pointerId:3,clientX:250,clientY:190})
+  assert.equal(writes.length,0,'outside release must clear drag so next stationary click does not shoot')
+  // A fresh drag shot after outside release must still work (proving drag was not left stuck on pointerId 2).
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:3,clientX:250,clientY:190,buttons:1})
+  canvas.onpointerup({isPrimary:true,pointerId:3,clientX:200,clientY:190})
+  assert.equal(writes.length,1,'new drag after outside release shoots normally')
+  // buttons===0 on pointermove also clears drag cleanly.
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:4,clientX:190,clientY:190,buttons:1})
+  canvas.onpointermove({isPrimary:true,pointerId:4,clientX:120,clientY:190,buttons:0})
+  assert.equal(winListeners.get('pointerup')?.size,0,'buttons===0 must clean up drag listeners')
+  canvas.onpointerup({isPrimary:true,pointerId:4,clientX:120,clientY:190})
+  assert.equal(writes.length,1,'buttons===0 must cancel drag before pointerup')
+  // Listener cleanup on close.
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:5,clientX:190,clientY:190,buttons:1})
+  for(const fn of closers.splice(0))fn()
+  for(const set of winListeners.values()) assert.equal(set.size,0,'window listeners cleaned up on close')
 })
 
 test('ORA-BR-POOL-SCORELESS • S11.4/S13.10 pool engine and UI remain strictly scoreless and untutorialized',()=>{

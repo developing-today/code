@@ -183,55 +183,155 @@ test('ORA-RALLY-MBT • 200 seeded shared-turn operations preserve single owner,
   }
 })
 
-test('ORA-RALLY-POINTER • setPointerCapture failure falls back cleanly to activePointer tracking and idle viewer pauses RAF',t=>{
+test('ORA-RALLY-POINTER • real practice run exercises throwing setPointerCapture, activePointer steering, outside release, buttons===0, idle/offline RAF pause, replay-close repaint and throwing unsub (F6)',t=>{
+  // F6a: Throwing unsub() inside cleanup() must NOT drop api.write('rally', next).
+  const lease=claim(idle(),'player',100)
+  let writable=false,watchCb=null
+  const sent=[]
+  passTurn({
+    player:{id:'player'},online:()=>true,read:()=>lease,writable:()=>writable,
+    write:(k,v)=>sent.push([k,v]),
+    watch:(k,fn)=>{watchCb=fn;return ()=>{throw Error('unsub boom 2')}}
+  },lease,15,()=>105,()=>{})
+  writable=true
+  assert.doesNotThrow(()=>watchCb())
+  assert.deepEqual(sent,[['rally',release(lease,'player',105,15)]],'api.write must still run if unsub throws')
+
+  // F6b: Synchronous watch callback + throwing returned unsub() must NOT throw out of passTurn().
+  writable=false
+  const sentSync=[]
+  assert.doesNotThrow(()=>passTurn({
+    player:{id:'player'},online:()=>true,read:()=>lease,writable:()=>writable,
+    write:(k,v)=>sentSync.push([k,v]),
+    watch:(k,fn)=>{writable=true;fn();return ()=>{throw Error('unsub boom')}}
+  },lease,11,()=>106,()=>{}))
+  assert.deepEqual(sentSync,[['rally',release(lease,'player',106,11)]])
+
+  // DOM harness for viewer idle RAF pause, practice pointer capture/tracking, offline active pause and replay-close repaint.
   const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
   const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
   const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
   const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
   const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
-  const byTag={}
+  const winListeners=new Map()
+  const addWin=(ev,fn)=>{if(!winListeners.has(ev))winListeners.set(ev,new Set());winListeners.get(ev).add(fn)}
+  const rmWin=(ev,fn)=>{winListeners.get(ev)?.delete(fn)}
+  const fireWin=(ev,e)=>{for(const fn of [...(winListeners.get(ev)||[])])fn(e)}
+  let captureCalls=[],rafCalls=0,rafQueue=[],now=1000,fillTexts=[]
   const makeEl=tag=>{
-    const el={tag,style:{},children:[],textContent:'',hidden:false,disabled:false,value:'0',checked:false,
+    return {tag,style:{},children:[],textContent:'',hidden:false,disabled:false,value:'0',checked:false,
       parentElement:{hidden:false},className:'',
       append(...a){this.children.push(...a)},appendChild(a){this.children.push(a);return a},
       replaceChildren(){this.children=[]},setAttribute(){},focus(){},
       getBoundingClientRect:()=>({left:0,top:0,width:480,height:360}),
-      setPointerCapture(){throw Error('synthetic pointer')},
-      getContext:()=>new Proxy({createLinearGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})}
-    ;(byTag[tag]??=[]).push(el)
-    return el
+      setPointerCapture(id){captureCalls.push(id);throw Error('synthetic pointer')},
+      getContext:()=>new Proxy({
+        createLinearGradient:()=>({addColorStop(){}}),
+        fillText:(str)=>fillTexts.push(String(str))
+      },{get:(o,k)=>o[k]??(()=>{})})}
   }
-  const map={}
-  const root=makeEl('div')
-  root.querySelector=s=>{
-    if(!map[s]){
-      const tag=s==='canvas'?'canvas':s==='output'?'output':s==='strong'?'strong':s==='ol'?'ol':s==='small'?'small':s==='details'?'details':'button'
-      map[s]=makeEl(tag)
+  const makeHarness=()=>{
+    const map={},root=makeEl('div')
+    root.querySelector=s=>{
+      if(!map[s]){
+        const tag=s==='canvas'?'canvas':s==='output'?'output':s==='strong'?'strong':s==='ol'?'ol':s==='small'?'small':s==='details'?'details':'button'
+        map[s]=makeEl(tag)
+      }
+      return map[s]
     }
-    return map[s]
+    return {map,root}
   }
-  let rafCalls=0,closeFn,firstRoot=true
-  Object.defineProperty(globalThis,'document',{value:{hidden:false,createElement:t=>t==='div'&&firstRoot?(firstRoot=false,root):makeEl(t),addEventListener(){},removeEventListener(){}},configurable:true})
-  Object.defineProperty(globalThis,'window',{value:{addEventListener(){},removeEventListener(){}},configurable:true})
+  let currentRoot=null
+  Object.defineProperty(globalThis,'document',{value:{hidden:false,createElement:t=>t==='div'&&currentRoot?(t=currentRoot,currentRoot=null,t):makeEl(t),addEventListener(){},removeEventListener(){}},configurable:true})
+  Object.defineProperty(globalThis,'window',{value:{addEventListener:addWin,removeEventListener:rmWin},configurable:true})
   Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:true}),configurable:true})
-  Object.defineProperty(globalThis,'requestAnimationFrame',{value:()=>{rafCalls++;return rafCalls},configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:cb=>{rafCalls++;rafQueue.push(cb);return rafCalls},configurable:true})
   Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
   t.after(()=>{
     for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF]]){
       if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
     }
   })
-  const api={
-    player:{id:'p1',game:'',view:''},people:()=>[],online:()=>true,read:()=>idle(),
-    local:(_,f)=>f,save(){},log(){},say(){},sound(){},write:()=>true,
-    panel:()=>({appendChild(){}}),watch:()=>()=>{},onClose:fn=>{closeFn=fn}
+
+  const pumpRaf=(stepMs=20)=>{
+    const cb=rafQueue.shift()
+    if(cb){now+=stepMs;cb(now)}
   }
-  rally(api,true)
-  assert.equal(rafCalls,0,'idle viewer schedules zero 60 Hz RAF ticks')
-  const canvas=map.canvas
-  // Calling onpointerdown with throwing setPointerCapture must not throw.
-  assert.doesNotThrow(()=>canvas.onpointerdown({isPrimary:true,button:0,pointerId:7,clientX:240,clientY:200}))
-  assert.doesNotThrow(()=>canvas.onpointermove({isPrimary:true,pointerId:7,clientX:120,clientY:200}))
-  assert.doesNotThrow(()=>canvas.onpointerup({pointerId:7}))
-  closeFn?.()
+
+  // 1. Separate watch=true idle viewer schedules zero RAF.
+  {
+    const h=makeHarness();currentRoot=h.root
+    let closeFn
+    rally({
+      player:{id:'p1',game:'',view:''},people:()=>[],online:()=>true,read:()=>idle(),
+      local:(_,f)=>f,save(){},log(){},say(){},sound(){},write:()=>true,
+      panel:()=>({appendChild(){}}),watch:()=>()=>{},onClose:fn=>{closeFn=fn}
+    },true)
+    assert.equal(rafCalls,0,'idle viewer schedules zero 60 Hz RAF ticks')
+    closeFn?.()
+  }
+
+  // 2. Offline active lease schedules zero follow-up RAF.
+  {
+    rafCalls=0;rafQueue=[]
+    const activeLease=claim(idle(),'other',Date.now())
+    const h=makeHarness();currentRoot=h.root
+    let closeFn
+    rally({
+      player:{id:'p1',game:'',view:''},people:()=>[],online:()=>false,read:()=>activeLease,
+      local:(_,f)=>f,save(){},log(){},say(){},sound(){},write:()=>true,
+      panel:()=>({appendChild(){}}),watch:()=>()=>{},onClose:fn=>{closeFn=fn}
+    },true)
+    assert.equal(rafCalls,0,'offline active lease must not spin 60 Hz RAF')
+    closeFn?.()
+  }
+
+  // 3. Real practice run: setPointerCapture MUST be called (and throw), activePointer steers paddle,
+  // outside release/buttons===0 stops steering, and closing replay while !active() repaints summary.
+  {
+    rafCalls=0;rafQueue=[];captureCalls=[];fillTexts=[]
+    const logs=[],h=makeHarness();currentRoot=h.root
+    let closeFn
+    rally({
+      player:{id:'p1',game:'',view:''},people:()=>[],online:()=>true,read:()=>idle(),
+      local:(_,f)=>f,save(){},log:(_,e)=>logs.push(e),say(){},sound(){},write:()=>true,
+      panel:()=>({appendChild(){}}),watch:()=>()=>{},onClose:fn=>{closeFn=fn}
+    },false)
+    h.map['[data-practice]'].onclick()
+    const canvas=h.map.canvas
+    assert.doesNotThrow(()=>canvas.onpointerdown({isPrimary:true,button:0,pointerId:7,clientX:240,clientY:200,buttons:1}))
+    assert.deepEqual(captureCalls,[7],'setPointerCapture must actually be invoked during playing()')
+    pumpRaf(20)
+    assert.ok(logs.some(e=>e.action==='input'&&e.control==='pointer'&&e.power===240))
+    canvas.onpointermove({isPrimary:true,pointerId:7,clientX:120,clientY:200,buttons:1})
+    pumpRaf(20)
+    assert.ok(logs.some(e=>e.action==='input'&&e.control==='pointer'&&e.power===120),'activePointer move must steer')
+    // Non-active pointer ignored.
+    canvas.onpointermove({isPrimary:true,pointerId:99,clientX:400,clientY:200,buttons:1})
+    pumpRaf(20)
+    assert.equal(logs.some(e=>e.action==='input'&&e.control==='pointer'&&e.power===400),false,'non-active pointer must be ignored')
+    // Release outside canvas via window pointerup stops steering.
+    fireWin('pointerup',{pointerId:7})
+    canvas.onpointermove({isPrimary:true,pointerId:7,clientX:360,clientY:200,buttons:1})
+    pumpRaf(20)
+    assert.equal(logs.some(e=>e.action==='input'&&e.control==='pointer'&&e.power===360),false,'after outside pointerup steering must stop')
+    // buttons===0 stops steering cleanly.
+    canvas.onpointerdown({isPrimary:true,button:0,pointerId:8,clientX:200,clientY:200,buttons:1})
+    assert.deepEqual(captureCalls,[7,8])
+    canvas.onpointermove({isPrimary:true,pointerId:8,clientX:300,clientY:200,buttons:0})
+    canvas.onpointermove({isPrimary:true,pointerId:8,clientX:420,clientY:200,buttons:1})
+    pumpRaf(20)
+    assert.equal(logs.some(e=>e.action==='input'&&e.control==='pointer'&&e.power===420),false,'buttons===0 must release activePointer')
+    // Finish practice -> open replay -> close replay while !active() repaints summary immediately.
+    h.map['[data-end]'].onclick()
+    assert.equal(h.map['[data-replay]'].hidden,false)
+    h.map['[data-replay]'].onclick() // open replay
+    const rafBeforeClose=rafCalls
+    fillTexts.length=0
+    h.map['[data-replay]'].onclick() // close replay while !active()
+    assert.equal(rafCalls,rafBeforeClose,'closing replay while idle must not start 60 Hz RAF')
+    assert.ok(fillTexts.some(s=>/^Score \d+$/.test(s)),'closing replay while idle must repaint summary frame synchronously: '+JSON.stringify(fillTexts))
+    closeFn?.()
+    for(const set of winListeners.values()) assert.equal(set.size,0,'window pointer listeners cleaned up on close')
+  }
 })

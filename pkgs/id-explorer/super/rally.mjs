@@ -143,7 +143,7 @@ export function passTurn(api,lease,score,now=Date.now,delay=setTimeout) {
   const cleanup=()=>{
     done=true
     if(delay===setTimeout&&timer!==null){clearTimeout(timer);timer=null}
-    if(typeof unsub==='function'){const off=unsub;unsub=null;off()}
+    if(typeof unsub==='function'){const off=unsub;unsub=null;try{off()}catch{}}
   }
   function attempt() {
     if(done)return
@@ -159,7 +159,7 @@ export function passTurn(api,lease,score,now=Date.now,delay=setTimeout) {
         watching=true
         // Always unsubscribe explicitly so calling passTurn inside onClose cannot leak.
         const off=api.watch('rally',()=>{if(!done)attempt()})
-        if(done){if(typeof off==='function')off()}
+        if(done){if(typeof off==='function'){try{off()}catch{}}}
         else unsub=typeof off==='function'?off:null
       }
       if(done)return
@@ -499,7 +499,7 @@ export function rally(api,watch=false,deal) {
       shown=caption
       remoteId=''
     }
-    if (playing()||active()) {
+    if (playing()||(active()&&online)) {
       shown=''
       wake()
     }
@@ -512,17 +512,27 @@ export function rally(api,watch=false,deal) {
     input={target:clamp(Math.round(480*(e.clientX-rect.left)/rect.width),0,480)}
   }
   function stopPointer(e) {
-    if (activePointer!==null && (!e || e.pointerId===activePointer)) activePointer=null
+    if (activePointer!==null && (!e || e.pointerId===activePointer)) {
+      activePointer=null
+      window.removeEventListener('pointerup',stopPointer)
+      window.removeEventListener('pointercancel',stopPointer)
+    }
   }
   canvas.oncontextmenu=e=>e.preventDefault()
   canvas.onpointerdown=e=>{
     if (!playing() || !e.isPrimary || e.button!==0) return
+    stopPointer()
     activePointer=e.pointerId
+    window.addEventListener('pointerup',stopPointer)
+    window.addEventListener('pointercancel',stopPointer)
     try { canvas.setPointerCapture(e.pointerId) } catch {}
     steer(e)
   }
   canvas.onpointermove=e=>{
-    if (activePointer!==null && e.pointerId===activePointer) steer(e)
+    if (activePointer!==null && e.pointerId===activePointer) {
+      if (e.buttons===0) { stopPointer(e); return }
+      steer(e)
+    }
   }
   canvas.onpointerup=stopPointer
   canvas.onpointercancel=stopPointer
@@ -565,6 +575,7 @@ export function rally(api,watch=false,deal) {
       shown=''
       update()
       if (active()) wake()
+      else render(performance.now())
       return
     } else if (record && !playing() && !watch) {
       try {

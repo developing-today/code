@@ -34,7 +34,7 @@ function flight(from,to,t,still) {
   }
 }
 export function replayTrip(person,now,still=false) {
-  if(!Array.isArray(person.trip)||person.trip.length!==6||!person.trip.every(Number.isFinite))return person
+  if(!Number.isFinite(now)||!Array.isArray(person.trip)||person.trip.length!==6||!person.trip.every(Number.isFinite))return person
   const [start,x,y,u,v,back]=person.trip
   if(now<start||now-start>120000)return person
   const from={x,y,kind:back?'iris':'tube'},to={x:u,y:v,kind:back?'tube':'iris'}
@@ -504,20 +504,27 @@ export function warehouse(api) {
     form.oninput=()=>{ask.hidden=true}
     form.onsubmit=e=>{
       e.preventDefault()
+      registered()
       const p=address(X.value,Y.value)
       if(!allowed(p)) {status.textContent='NOT FOUND';return}
       if(!api.online()){status.textContent='MAINTENANCE';return}
       if(full&&Math.max(p.x,p.y)>100){
-        if(api.freight?.()&&!api.freight().warned&&api.registerStation(s,p)===false){
-          status.textContent='MAINTENANCE'
-          return
+        const remote=api.freight?.()
+        if(remote&&!remote.warned){
+          let ok
+          try{ok=api.registerStation(s,p)}catch{ok=false}
+          if(ok===false){
+            status.textContent='MAINTENANCE'
+            return
+          }
         }
-        if(!prefs.warned) {
+        if(!prefs.warned&&!remote?.warned) {
           prefs.warned=true;save();ask.hidden=false
           ask.children[0].onclick=()=>begin(o,p)
           ask.children[1].onclick=()=>{ask.hidden=true}
           return
         }
+        if(remote?.warned&&!prefs.warned){prefs.warned=true;save()}
         api.say('Alrighty')
       }
       begin(o,p)
@@ -610,7 +617,8 @@ export function warehouse(api) {
     return true
   }
   function drawRide(c,drawPlayer,ride=trip,subject=player) {
-    if(!ride)return
+    if(!ride||!Number.isFinite(ride.t)||!ride.from||!ride.to)return
+    if(!Number.isFinite(subject?.x)||!Number.isFinite(subject?.y))return
     const {t,from,to}=ride
     if(ride.still) {
       drawPlayer(c,subject.x,subject.y)

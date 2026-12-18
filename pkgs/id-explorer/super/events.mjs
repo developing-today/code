@@ -54,8 +54,10 @@ export function keep(api,key,value){
   if(value===null)local.delete(key)
   else local.set(key,[...value])
   const data=Object.fromEntries(local)
-  try{api.save('events.v1',data)}catch{return false}
-  if(JSON.stringify(api.local('events.v1',null))!==JSON.stringify(data))return false
+  try{
+    if(api.save('events.v1',data)===false)return false
+    if(JSON.stringify(api.local('events.v1',null))!==JSON.stringify(data))return false
+  }catch{return false}
   view.local=local
   view.preview.delete(key)
   return true
@@ -223,8 +225,13 @@ export function decorate(api,table,hotel,festival=false) {
     labels.forEach((s,i)=>{node(select,'option',s).value=String(i)})
     select.value=String(draft[index])
     select.onchange=()=>{
+      const raw=select.value
+      if(typeof raw!=='string'||!/^\d+$/.test(raw)){
+        select.value=String(draft[index])
+        return
+      }
       const next=[...draft]
-      next[index]=Number(select.value)
+      next[index]=Number(raw)
       if(!validDecor(key,next)){
         select.value=String(draft[index])
         return
@@ -268,7 +275,7 @@ export function decorate(api,table,hotel,festival=false) {
     submitting=active
     for(const input of group.querySelectorAll('select'))input.disabled=active
     for(const b of panel.querySelectorAll('button'))b.disabled=active
-    publish.disabled=active||!api.writable(key)
+    publish.disabled=active||!api.writable(key)||!same(base,shared(api,key))
   }
   const publish=btn('Share with room',()=>{
     if(!api.writable(key))return
@@ -293,14 +300,16 @@ export function decorate(api,table,hotel,festival=false) {
   if(hall(table.booth))btn(festival?'Dress this table':'Festival hall',()=>decorate(api,table,hotel,!festival))
   api.watch(key,value=>{
     const writable=api.writable(key),online=api.online()
-    if(!writable&&online)return
     if(submitting) {
+      lock(false)
       if(!online){
-        lock(false)
         status.textContent='Connection lost. Keep this look on your device or retry when online.'
         return
       }
-      lock(false)
+      if(!writable){
+        status.textContent='Cannot share right now. Move closer or keep this look on your device.'
+        return
+      }
       if(validDecor(key,value)&&same(value,draft)){
         if(view.local.has(key)&&!keep(api,key,null)){
           status.textContent='Shared look updated. Could not remove the personal override.'
@@ -311,7 +320,10 @@ export function decorate(api,table,hotel,festival=false) {
       }else status.textContent='The room changed. Show shared to review.'
     }else{
       publish.disabled=!writable||!same(base,shared(api,key))
-      status.textContent='The room changed. Show shared to review.'
+      if(!online)status.textContent='Offline · Keep on device remains available.'
+      else if(!same(base,shared(api,key)))status.textContent='The room changed. Show shared to review.'
+      else if(!writable)status.textContent='Cannot share right now. Keep on device remains available.'
+      else status.textContent='The room changed. Show shared to review.'
     }
   })
   api.onClose(()=>{clearTimeout(timer);view.preview.delete(key)})

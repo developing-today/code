@@ -194,7 +194,7 @@ test('ORA-TUBE-ADDR • S12.26 signed integer grammar, -0 normalization and 2-di
   assert.match(src,/width:calc\(2ch \+ 10px\)/)
 })
 
-test('ORA-TUBE-SMOOSH • S12.11 large avatars smoosh to tube width while small, medium and unknown stay uncompressed',t=>{
+test('ORA-TUBE-SMOOSH • S12.11 large avatars smoosh to tube width while small, medium and unknown stay uncompressed',()=>{
   const rand=rng(0x5a005411)
   for(const kind of ['small','medium',undefined,'bogus','__proto__','toString']){
     for(let i=0;i<25;i++){
@@ -224,7 +224,6 @@ test('ORA-TUBE-SMOOSH • S12.11 large avatars smoosh to tube width while small,
   scales.length=0
   floor.drawRide(ctx,()=>{},{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:4.5,still:false},{x:1088,y:0,scaleClass:'large'})
   assert.deepEqual(scales.at(-1),[1,1])
-  void t
 })
 
 test('ORA-TUBE-CHOREO • S12.12-16 rideStage progresses monotonically through all 7 phases without underground drawPlayer or extra rise translate',()=>{
@@ -255,9 +254,34 @@ test('ORA-TUBE-CHOREO • S12.12-16 rideStage progresses monotonically through a
   assert.ok(translations[1][1]>0&&translations[1][1]<78,'rise translation is index 1')
 })
 
-test('ORA-TUBE-ATMO • S12.31 UI copy contains zero explanatory lore text',()=>{
+function extractStringLiterals(src) {
+  const out=[]
+  let i=0
+  while(i<src.length){
+    const ch=src[i],next=src[i+1]
+    if(ch==='/'&&next==='/'){while(i<src.length&&src[i]!=='\n')i++;continue}
+    if(ch==='/'&&next==='*'){i+=2;while(i<src.length&&!(src[i]==='*'&&src[i+1]==='/'))i++;i+=2;continue}
+    if(ch==="'"||ch==='"'||ch==='`'){
+      const quote=ch
+      let buf=''
+      i++
+      while(i<src.length&&src[i]!==quote){
+        if(src[i]==='\\'&&i+1<src.length){buf+=src[i]+src[i+1];i+=2;continue}
+        buf+=src[i++]
+      }
+      out.push(buf)
+      i++
+      continue
+    }
+    i++
+  }
+  return out
+}
+
+test('ORA-TUBE-ATMO • S12.31 UI copy contains zero explanatory lore text across single, double and template literals',()=>{
   const src=readFileSync(new URL('./tube.mjs',import.meta.url),'utf8')
-  const strings=src.match(/'[^'\n]*'/g)||[]
+  const strings=extractStringLiterals(src)
+  assert.ok(strings.length>20,'expected real string literals scanned')
   const joined=strings.join(' ')
   assert.doesNotMatch(joined,/\b(tutorial|because|lore|how to|secret|forever|teleport|siberia)\b/i)
 })
@@ -295,4 +319,46 @@ test('ORA-TUBE-OFFLINE-INIT • offline-first greeting updates from server INITI
   slots.form.onsubmit({preventDefault(){}})
   assert.equal(slots.div.textContent,'MAINTENANCE')
   assert.equal(storage.get('transit.v1').warned,false,'refused registerStation must not persist warned')
+})
+
+test('ORA-TUBE-WARN-AND-NAN • F3 open-panel warning syncs from api.freight(), throwing registerStation fails closed, and NaN ride clocks are safe',t=>{
+  const saved=globalThis.document
+  if(!saved)globalThis.document={createElement:()=>({})}
+  const storage=new Map(),messages=[],trips=[]
+  let remote={actor:'u1',entries:[{x:0,y:0}],warned:false},throwStation=false,closeFn
+  const [X,Y,star,copy,go]=Array.from({length:5},()=>({}))
+  const slots={div:{},canvas:{getContext:()=>new Proxy({},{get:()=>()=>{}})},form:{elements:[X,Y,star,copy,go]},
+    aside:{children:[{},{}],hidden:true},'[type=search]':{value:''},nav:{rows:[],append(b){this.rows.push(b)},replaceChildren(){this.rows=[]}}}
+  const api={
+    player:{id:'u1',x:114,y:73},catalog:[],people:()=>[],online:()=>true,
+    local:(k,f)=>structuredClone(storage.get(k)??f),save:(k,v)=>storage.set(k,structuredClone(v)),
+    panel:()=>({querySelector:s=>slots[s.slice(9)]}),onClose:fn=>{closeFn=fn},close:()=>closeFn?.(),
+    say:m=>messages.push(m),sound(){},transit:p=>trips.push(p),freight:()=>remote,
+    registerStation:(p,target)=>{if(target&&throwStation)throw Error('socket closed');return true}
+  }
+  t.after(()=>{api.close();if(!saved)delete globalThis.document})
+  const floor=warehouse(api)
+  floor.act(floor.objects(0,0).find(o=>o.kind==='terminal'))
+  // Throwing registerStation must not throw or persist warned=true.
+  throwStation=true
+  X.value='105';Y.value='0'
+  assert.doesNotThrow(()=>slots.form.onsubmit({preventDefault(){}}))
+  assert.equal(slots.div.textContent,'MAINTENANCE')
+  assert.equal(storage.get('transit.v1').warned,false)
+  assert.equal(trips.length,0)
+  // F3: While Device 1 panel stays open, Device 2 warns on server -> Device 1 says Alrighty without second warning.
+  throwStation=false
+  remote={actor:'u1',entries:[{x:0,y:0}],warned:true}
+  slots.form.onsubmit({preventDefault(){}})
+  assert.equal(slots.aside.hidden,true,'must not warn a second time')
+  assert.deepEqual(messages,['Alrighty'])
+  assert.equal(trips.length,1)
+  assert.equal(storage.get('transit.v1').warned,true)
+  // Non-finite replayTrip clock and drawRide t=NaN must emit zero NaN transforms/positions.
+  const rider={x:0,y:0,trip:[10000,0,0,1088,0,0]}
+  assert.equal(replayTrip(rider,NaN),rider)
+  const ops=[]
+  const ctx=new Proxy({rotate:a=>ops.push(['rotate',a]),scale:(x,y)=>ops.push(['scale',x,y]),translate:(x,y)=>ops.push(['translate',x,y])},{get:(o,k)=>o[k]??(()=>{})})
+  floor.drawRide(ctx,()=>ops.push(['draw']),{from:{x:0,y:0,kind:'tube'},to:{x:1088,y:0,kind:'iris'},t:NaN,still:false},{x:0,y:0})
+  assert.equal(ops.length,0,'drawRide(NaN) must emit zero canvas calls')
 })

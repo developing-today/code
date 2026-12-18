@@ -289,3 +289,137 @@ test('S12 fresh device • welcome restores registration, prior notice and an au
   assert.deepEqual(calls.at(-1).target,origin)
   assert.equal(calls.at(-1).returning,true)
 })
+
+function cursorSql(db) {
+  const wrap=rows=>{
+    let used=false
+    const check=()=>{if(used)throw new Error('SqlStorageCursor already consumed');used=true}
+    return {
+      [Symbol.iterator](){check();return rows[Symbol.iterator]()},
+      toArray(){check();return rows.slice()},
+      one(){check();if(!rows.length)throw new Error('no rows');return rows[0]},
+      raw(){check();return rows.map(r=>Object.values(r))}
+    }
+  }
+  return {exec:(q,...values)=>wrap(db.prepare(q).all(...values))}
+}
+
+test('ORA-REG-CURSOR • Cloudflare DO SqlStorageCursor (iterable only, no Array methods, single-consumption) works across register, restore, listPage, permits and eviction',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite){t.skip('Requires node:sqlite');return}
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql=cursorSql(db)
+  db.exec('CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, actor TEXT, kind TEXT, payload TEXT)')
+  const activeGuest='g-cursor-active'
+  const store=openRegistration(sql,{maxGuestProfiles:3,guestStaleMs:100,isActiveGuest:id=>id===activeGuest})
+  for(let i=0;i<140;i++){
+    const pt={x:4*i,y:0}
+    const r=store.register({id:one,x:pt.x*1088,y:0},pt,i===2?far:undefined,1000+i)
+    assert.ok(r)
+    assert.equal(r.warning,i===2)
+  }
+  const snap=store.restore(one,origin,2000)
+  assert.equal(snap.entries.length,128)
+  assert.equal(snap.total,140)
+  assert.equal(snap.hasMore,true)
+  assert.ok(snap.entries.some(p=>p.x===0&&p.y===0))
+  const seen=new Set()
+  let cursor=null
+  while(true){
+    const page=store.listPage(one,cursor,32)
+    for(const p of page.entries) seen.add(p.x+','+p.y)
+    if(!page.hasMore)break
+    cursor=page.nextCursor
+  }
+  assert.equal(seen.size,140)
+  assert.equal(store.permits(one,{x:0,y:0}),true)
+  assert.equal(store.permits(one,{x:4*139,y:0}),true)
+  // Exercise >64-row eviction cursor batching under strict cursor wrapper.
+  store.register({id:activeGuest,x:0,y:0},origin,undefined,2000)
+  for(let i=0;i<70;i++){
+    const gid='g-cur-'+String(i).padStart(3,'0')
+    store.register({id:gid,x:0,y:0},origin,undefined,2000)
+    if(i%2===0)store.register({id:gid,x:4*1088,y:0},other,undefined,2000)
+  }
+  assert.equal(store.permits(activeGuest,origin),true)
+  assert.ok(store.count('g-cur-000')===0||db.prepare('SELECT count(*) AS n FROM super_stops_meta WHERE guest=1').get().n<71)
+})
+
+test('ORA-REG-HARDEN • F1 meta wipe reconciliation, F2 finite player guard, F4 freight recovery + trip coord validation, F5 legacy.guest, partial row wipe and now=NaN',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite){t.skip('Requires node:sqlite');return}
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql=cursorSql(db)
+  db.exec('CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, actor TEXT, kind TEXT, payload TEXT)')
+  const store=openRegistration(sql)
+
+  // F2: NaN, undefined, null, "", non-finite player coords must be rejected; now=NaN/undefined sanitized.
+  for(const bad of [
+    {id:one,x:NaN,y:0},{id:one,x:undefined,y:0},{id:one,x:0,y:NaN},{id:one,x:0,y:undefined},
+    {id:one,x:null,y:0},{id:one,x:'',y:0},{id:one,x:'0',y:0},{id:one,x:Infinity,y:0},{id:one,x:0,y:-Infinity}
+  ]){
+    assert.equal(store.register(bad,origin,undefined,1000),null,'bad player '+JSON.stringify(bad))
+  }
+  assert.ok(store.register({id:one,x:0,y:0},origin,undefined,NaN))
+  assert.ok(store.register({id:one,x:4*1088,y:0},other,undefined,undefined))
+  assert.equal(store.count(one),2)
+
+  // F1: partial super_stops_meta wipe with intact super_stop_rows must NOT cause seq collisions or dropped rows.
+  const f1='u-'+'f'.repeat(32)
+  for(let i=0;i<5;i++){
+    const pt={x:4*i,y:0}
+    store.register({id:f1,x:pt.x*1088,y:0},pt,undefined,100+i)
+  }
+  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(100,f1,'trip',JSON.stringify({phase:'start',trip:[100,0,0,4*1088,0,0]}))
+  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(101,f1,'trip',JSON.stringify({phase:'start',trip:[101,4*1088,0,8*1088,0,0]}))
+  db.prepare('DELETE FROM super_stops_meta WHERE actor=?').run(f1)
+  const restoredF1=store.restore(f1,{x:0,y:0},500)
+  assert.equal(restoredF1.total,5)
+  assert.equal(restoredF1.entries.length,5)
+  store.register({id:f1,x:20*1088,y:0},{x:20,y:0},undefined,501)
+  const seqRows=db.prepare('SELECT seq FROM super_stop_rows WHERE actor=? ORDER BY seq DESC').all(f1).map(r=>r.seq)
+  assert.equal(new Set(seqRows).size,6,'zero duplicate seq after meta wipe')
+  const f1Seen=new Set()
+  let cur=null
+  while(true){
+    const page=store.listPage(f1,cur,1)
+    assert.equal(page.total,6)
+    for(const p of page.entries) f1Seen.add(p.x+','+p.y)
+    if(!page.hasMore)break
+    cur=page.nextCursor
+  }
+  assert.equal(f1Seen.size,6,'keyset paging sees all 6 rows after meta wipe')
+
+  // F4: freight-only recovery restores entries + warning; malformed huge/fractional trip coords do NOT warn.
+  const f4a='u-'+'4'.repeat(32)
+  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(200,f4a,'freight',JSON.stringify({x:0,y:0,greeting:'INITIALIZED',warning:true}))
+  const r4a=store.restore(f4a,{x:0,y:0},300)
+  assert.deepEqual(r4a.entries,[origin])
+  assert.equal(r4a.warned,true)
+  assert.equal(r4a.total,1)
+  const f4b='u-'+'5'.repeat(32)
+  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(200,f4b,'trip','not-json')
+  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(201,f4b,'trip',JSON.stringify({phase:'start',trip:[201,0,0,1e308,0,0]}))
+  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(202,f4b,'trip',JSON.stringify({phase:'start',trip:[202,0,0,100.6*1088,0,0]}))
+  const r4b=store.restore(f4b,{x:0,y:0},300)
+  assert.deepEqual(r4b.entries,[origin])
+  assert.equal(r4b.warned,false,'non-grid/infinite trip targets must not set warned=1')
+
+  // F5: legacy.guest column preserved during migrate().
+  const f5u='u-'+'8'.repeat(32), f5g='g-legacy-signed'
+  db.prepare('INSERT INTO super_stops(actor,guest,touched,data) VALUES(?,?,?,?)').run(f5u,1,100,JSON.stringify({entries:[origin],warned:false}))
+  db.prepare('INSERT INTO super_stops(actor,guest,touched,data) VALUES(?,?,?,?)').run(f5g,0,100,JSON.stringify({entries:[origin],warned:true}))
+  store.restore(f5u,origin,200)
+  store.restore(f5g,origin,200)
+  assert.equal(db.prepare('SELECT guest FROM super_stops_meta WHERE actor=?').get(f5u).guest,1)
+  assert.equal(db.prepare('SELECT guest FROM super_stops_meta WHERE actor=?').get(f5g).guest,0)
+
+  // REG-PARTIAL-WIPE-ROWS: clearing super_stop_rows reconciles stop_count=0 while keeping permanent flags.
+  db.prepare('DELETE FROM super_stop_rows WHERE actor=?').run(f4a)
+  const wiped=store.restore(f4a,origin,400)
+  assert.deepEqual(wiped,{entries:[],warned:true,total:0,hasMore:false,nextCursor:null})
+  assert.equal(store.count(f4a),0)
+  assert.deepEqual(store.flags(f4a),{initialized:true,warned:true,total:0})
+})
