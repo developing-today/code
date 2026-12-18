@@ -307,3 +307,46 @@ fn native_code_and_preformatted_text_use_monospace_descriptors() {
         }
     }
 }
+
+#[test]
+fn native_divider_and_status_line_preserve_distinct_semantics() {
+    let document = id_render::parse_and_validate(
+        r#"<document version="1"><page title="Example"><divider></divider><status-bar title="Connection">Ready</status-bar><status-bar>Saved</status-bar></page></document>"#,
+    )
+    .expect("separator and status lines validate");
+    for (platform, separator, status) in [
+        ("mac", "separator rule", "status text region"),
+        ("windows", "separator line", "TextBlock status region"),
+        ("gnome", "GtkSeparator", "GtkLabel status region"),
+    ] {
+        let target = TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: BTreeSet::new(),
+        };
+        let composed = compose_document(&document, &target, &ComposeData::default()).unwrap();
+        let (native, report) = lower_native(&document, &composed).unwrap();
+        let nodes = &native.a11y.children[0].children;
+        assert_eq!(nodes.len(), 3);
+        assert_eq!(nodes[0].role, "separator");
+        assert!(nodes[0].name.is_empty());
+        assert_eq!(nodes[1].role, "status (live region)");
+        assert_eq!(nodes[1].name, "Connection");
+        assert_eq!(nodes[2].role, "status (live region)");
+        assert_eq!(nodes[2].name, "Saved");
+
+        for (kind, control, count) in [("divider", separator, 1), ("status-bar", status, 2)] {
+            assert_eq!(
+                native.control_sequence.iter().filter(|entry| {
+                    entry.kind == kind && entry.control == control
+                }).count(),
+                count,
+                "{platform}: {kind}",
+            );
+            assert!(
+                !report.element_defaults.iter().any(|entry| entry.kind == kind),
+                "{platform}: {kind}",
+            );
+        }
+    }
+}
