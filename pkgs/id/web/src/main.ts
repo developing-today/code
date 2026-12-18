@@ -19,7 +19,9 @@ import {
   type IdentityState,
   isTemporaryIdentity,
   needsRefresh,
+  refreshSession,
   saveIdentity,
+  sessionExpiryStatus,
   updateDisplayName,
 } from "./identity-session";
 import {
@@ -334,6 +336,51 @@ let clearFileSearch: (() => void) | undefined;
 const { fetchPartial, navigateTo } = createNavigation({ onPartialSwapped, onMainSwapped });
 
 /**
+ * Session-expiry warning (#26195): shown only inside the warning
+ * window derived in identity-session.ts. The refresh action uses the
+ * existing validation flow (a fresh token, no navigation); on success
+ * the stamp moves and the banner removes itself on the re-check.
+ */
+function updateSessionExpiryWarning(): void {
+  const status = sessionExpiryStatus();
+  let banner = document.getElementById("identity-expiry-warning");
+  if (!status.warningDue || status.timeToExpiryMs === null) {
+    banner?.remove();
+    return;
+  }
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "identity-expiry-warning";
+    banner.setAttribute("role", "alert");
+    const text = document.createElement("span");
+    text.id = "identity-expiry-warning-text";
+    const action = document.createElement("button");
+    action.type = "button";
+    action.textContent = "Refresh session";
+    action.addEventListener("click", () => {
+      action.disabled = true;
+      void refreshSession()
+        .then((identity) => {
+          if (identity) currentIdentity = identity;
+        })
+        .catch(() => {
+          // Non-critical — the banner re-check below keeps it visible.
+        })
+        .finally(() => {
+          action.disabled = false;
+          updateSessionExpiryWarning();
+        });
+    });
+    banner.append(text, action);
+    document.body.prepend(banner);
+  }
+  const hours = Math.max(1, Math.round(status.timeToExpiryMs / (60 * 60 * 1000)));
+  const label = hours >= 48 ? `${Math.round(hours / 24)} days` : `${hours} hours`;
+  const text = document.getElementById("identity-expiry-warning-text");
+  if (text) text.textContent = `Your session expires in ${label}. `;
+}
+
+/**
  * Called after #main content is swapped. Handles re-initialization of UI components
  * including scroll behavior, navigation state, editor, filters, and auto-refresh.
  */
@@ -361,6 +408,7 @@ function onMainSwapped(): void {
         // Non-critical — token stays valid until 30-day expiry
       });
   }
+  updateSessionExpiryWarning();
 
   const newPath = window.location.pathname;
 
