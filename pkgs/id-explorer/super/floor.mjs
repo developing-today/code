@@ -16,7 +16,7 @@ const plans = [
   ['Den', 1900, 220, 3072, 1300],
   ['Hall', 840, 220, 3072, 5336],
 ].map(([name,left,top,right,bottom])=>({name,left,top,right,bottom}))
-const room = (x,y) => plans.find(p=>x>=p.left && x<p.right && y>=p.top && y<p.bottom)?.name ?? (y<220?'Warehouse':'Hall')
+const room = (x,y) => plans.find(p=>x>=p.left && (x<p.right || (p.right===3072 && x===3072)) && y>=p.top && (y<p.bottom || (p.bottom===5336 && y===5336)))?.name ?? (y<220?'Warehouse':'Hall')
 const exterior = {left:-1460,top:220,right:3072,bottom:5336}
 function bounds(x,y) {
   const name = room(x,y)
@@ -141,7 +141,8 @@ export function floor(api) {
   let slot=0
   for(const [y,groups,count] of [[1450,[-1110,-445],3],[978,[-1210,-785,-360],2]]) {
     for(const cx of groups) for(const dy of [0,154]) for(let i=0;i<count;i++) {
-      const game=api.catalog[slot%api.catalog.length]
+      const list=Array.isArray(api?.catalog)?api.catalog:[]
+      const game=list.length?list[slot%list.length]:undefined
       place('cabinet',cx+156*(i-(count-1)/2),y+dy,62,48,game?.title??'Cabinet',{game,slot:slot++,facing:dy?'south':'north'})
     }
   }
@@ -314,7 +315,10 @@ export function floor(api) {
         const e=kind==='shutter'?75:26, hue=kind==='gate'?p.gold:kind==='shutter'?p.rose:p.neon
         if(!o.solid){
           if(kind==='shutter'&&h>w)break
-          rect(a,b,w,h,'#100d246a');rect(a,b,w,3,hue);break
+          rect(a,b,w,h,'#100d246a')
+          if(h>w)rect(a,b,3,h,hue)
+          else rect(a,b,w,3,hue)
+          break
         }
         block(a,b,w,h,e,p.metal,p.stone,hue)
         for(let i=7;i<e;i+=8)rect(a,b+h-i,w,2,p.ink)
@@ -435,7 +439,6 @@ export function floor(api) {
         }
         break
       case 'fridge': {
-        rect(33,-9,16,6,p.ink);rect(41,-33,9,19,p.ivory);rect(42,-21,7,16,p.ink)
         block(a,b,w,h,94,p.ivory,p.metal,p.ivory)
         if(api.read('fridge',{}).open) {
           rect(a+6,-49,w-12,84,p.stone)
@@ -444,6 +447,9 @@ export function floor(api) {
         }else{
           rect(a,-24,w,5,p.stone);rect(a+9,-15,6,33,p.ivory)
         }
+        // Wall outlet & plugged-in cord on the visible room-facing flank (world x=730..754, clear of east wall x=830..850 and open door y=-56..44).
+        rect(-62,-120,16,22,p.ivory);rect(-58,-115,3,5,p.ink);rect(-51,-115,3,5,p.ink)
+        rect(-58,-108,8,8,p.dark);rect(-55,-100,3,24,p.ink);rect(-55,-79,17,3,p.ink)
         break
       }
       case 'crt':

@@ -22,466 +22,1023 @@ import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
 
-const destination=takeRoom(window)
-const place=destination?.owner
-// A fragment navigation to a different room must replace all world state,
-// even when an invitation is opened in the currently running hotel tab.
-addEventListener('hashchange',()=>{if(destination||/^#(?:place|invite)/.test(location.hash))location.reload()})
-const $=id=>document.getElementById(id), canvas=$('world'), ctx=canvas.getContext?.('2d',{alpha:false})
-const dialog=$('panel'), compose=$('compose'), field=compose.querySelector('input')
-const player={...spawn,face:1,emote:'',jump:0,game:'',view:''}
-const held=new Set(), joy={x:0,y:0}, bubbles=speech(), chat=[]
-let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false, atmo, tube, travel, session
-function local(k,fallback){try{return JSON.parse(localStorage.getItem(storageKey(scope,place,k)))??fallback}catch{return fallback}}
-function save(k,v){try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
-function say(text){notice=text;till=performance.now()+2700}
-function release(){held.clear();joy.x=joy.y=0;$('stick').firstElementChild.style.transform='';$('run').classList.remove('active')}
-function clean(){for(const fn of exits.splice(0))fn();$('content').replaceChildren();release()}
-function close(){clean();dialog.close();canvas.focus({preventScroll:true})}
-function panel(title){
-  clean();compose.hidden=true;$('title').textContent=title
-  if(!dialog.open)dialog.showModal()
-  $('panel').scrollTop=0
-  return $('content')
-}
-dialog.oncancel=e=>{e.preventDefault();close()}
-$('exit').onclick=close
-function add(root,tag,text){const e=document.createElement(tag);e.textContent=text;root.append(e);return e}
-function button(root,label,fn){const e=add(root,'button',label);e.onclick=fn;return e}
-function link(root,label,url){const a=add(root,'a',label);a.href=url;return a}
-function message(p,text,seq,proof){
-  if(!p||local('mute.'+p.id,false))return
-  bubbles.push(p.id,text,performance.now())
-  $('spoken').textContent=api.contacts.label(p)+' · '+text
-  chat.push({id:p.id,name:p.name,text,seq,proof});if(chat.length>40)chat.shift()
-}
-function clearSpeaker(id){
-  bubbles.delete(id)
-  if(chat.at(-1)?.id===id)$('spoken').textContent=''
-}
-function recover(fn){
-  tube?.cancel()
-  const b=$('recover');b.hidden=false
-  b.onclick=()=>{
-    const root=panel('Reconnect')
-    add(root,'p','The server could not verify your path. Your position may return to your last online stop. Local changes to shared objects will be replaced.')
-    const status=add(root,'p','')
-    status.setAttribute('role','status')
-    button(root,'Return online',()=>{
-      if(!fn()){
-        status.textContent='No connection yet. Try again when the hotel reconnects.'
-        return
-      }
-      b.hidden=true
-      close()
-    })
-    button(root,'Stay offline',close)
+export const STICK_DEAD_ZONE = 10
+export const STICK_RUN_ZONE = 48
+export const STICK_DIAGONAL_RATIO = 0.383
+export const BACKROOM_MIN_X = -72
+export const BACKROOM_MAX_X = 840
+export const BACKROOM_WIDTH = BACKROOM_MAX_X - BACKROOM_MIN_X
+
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+const within = (v, l, r) => (l > r ? (l + r) / 2 : Math.min(r, Math.max(l, v)))
+
+const CODE_TO_ACTION = new Map([
+  ['KeyW', 'w'], ['ArrowUp', 'w'],
+  ['KeyS', 's'], ['ArrowDown', 's'],
+  ['KeyA', 'a'], ['ArrowLeft', 'a'],
+  ['KeyD', 'd'], ['ArrowRight', 'd'],
+  ['KeyX', 'x'],
+  ['Space', ' '],
+  ['ShiftLeft', 'shift'], ['ShiftRight', 'shift'],
+  ['Enter', 'enter'],
+  ['Escape', 'escape'],
+  ['KeyR', 'r'],
+])
+const KEY_FALLBACK_TO_ACTION = new Map([
+  ['w', 'w'], ['arrowup', 'w'],
+  ['s', 's'], ['arrowdown', 's'],
+  ['a', 'a'], ['arrowleft', 'a'],
+  ['d', 'd'], ['arrowright', 'd'],
+  ['x', 'x'],
+  [' ', ' '],
+  ['shift', 'shift'],
+  ['enter', 'enter'],
+  ['escape', 'escape'],
+  ['r', 'r'],
+])
+
+export function isEditableElement(el) {
+  if (!el) return false
+  if (el.isContentEditable) return true
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : ''
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  if (typeof el.closest === 'function') {
+    return Boolean(
+      el.closest('input,select,textarea,[contenteditable],[role="textbox"],[role="slider"],[role="combobox"]')
+    )
   }
-}
-function concealPrivate(){
-  compose.hidden=true
-  field.value=''
-  $('spoken').textContent=''
-  if(dialog.open)close()
-}
-function accountChanged(){
-  if(place){roomClosed=true;canvas.hidden=true;session?.stop()}
-  concealPrivate()
-  const root=panel('Account changed')
-  $('exit').hidden=true
-  dialog.oncancel=e=>e.preventDefault()
-  add(root,'p','Reload Super to join with your current Launchpad profile.')
-  button(root,'Reload Super',()=>location.reload())
-}
-let roomClosed=false
-function roomDenied(){
-  roomClosed=true
-  concealPrivate()
-  session?.stop()
-  canvas.hidden=true
-  $('exit').hidden=true
-  $('status').textContent='Disconnected'
-  dialog.oncancel=e=>e.preventDefault()
-  roomGate(api,'Room unavailable',scope==='guest'
-    ?'Sign in to Launchpad and reopen your original room link.'
-    :'Check your connection and ask the owner for access or a current invitation.')
-  if(scope==='guest')link($('content'),'Open Launchpad','/try/store/')
-}
-const api={place,roomDenied,owner:()=>scope,applySkin:()=>location.reload(),player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
-  sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args)}
-function log(...args){api.log(...args)}
-function express(value){
-  if(tube.riding()||player.emote==='fall'){close();return}
-  const ttl=duration(value)
-  travel.stand();player.emote=value;emoteUntil=ttl?performance.now()+ttl:0
-  log('input',{action:'gesture',value});close();api.pose()
-}
-function launch(game,watch=false){
-  if(!game)return
-  log('launch',{game:game.id,phase:watch?'watch':'play'})
-  if(game.id==='lanterns')return lanterns(api,game.mirror)
-  if(game.id==='rally'){rally(api,watch,game.seed);return}
-  const root=panel(game.title+(api.online()?'':' *'))
-  if(!game.launch)return
-  const url=new URL(game.launch,location.origin)
-  if(url.origin!==location.origin||!url.pathname.startsWith('/try/'))return
-  player.game=game.id;api.pose()
-  const frame=add(root,'iframe','')
-  frame.title=game.title;frame.allow='fullscreen; gamepad';frame.src=url.href
-  link(root,'Open full page ↗',url.href)
-  api.onClose(()=>{log('end',{game:game.id});player.game='';player.view='';api.pose()})
-}
-function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
-function menu(){
-  const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
-  button(root,'Rooms',()=>rooms(api))
-  api.contacts.protect()
-  button(root,'Read the room (R)',readRoom)
-  for(const [id,label] of choices)button(root,label,()=>express(id))
-  if(api.online()&&player.id.startsWith('u-')&&api.rallyScores?.().some(r=>r.tag===player.id.slice(-6)))
-    button(root,'Show court trophy',()=>express('trophy'))
-  add(root,'p','Walk with the pad or WASD. X interacts. Shift runs. Space jumps. Enter chats. Tap a nearby object to use it.')
-  button(root,atmo.muted()?'Sound on':'Mute',()=>{atmo.mute();log('settings',{key:'audio',value:!atmo.muted()});menu()})
-  button(root,'Sound & light',()=>atmo.settings())
-  button(root,'Route journal',()=>session.show())
-  button(root,'Change name',()=>{
-    const form=panel('Public display name'), input=add(form,'input','')
-    input.value=player.name;input.maxLength=24;input.setAttribute('aria-label','Display name')
-    button(form,'Save',()=>{const s=input.value.trim();if(s){player.name=s;save('name',s);api.pose();close()}})
-  })
-  button(root,hide?'Show frozen players':'Hide frozen players',()=>{hide=!hide;save('hide',hide);menu()})
-  button(root,'Personal records',()=>boards(api))
-  button(root,'My friends',()=>friends(api,menu)).disabled=!api.contacts.unlock()
-  button(root,'Room safety',()=>roomSafety(api,menu))
-  link(root,'Launchpad ↗','/try/store/')
-  add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
-  for(const p of api.people()){
-    const line=add(root,'div',api.contacts.label(p)+' · '+api.room(p.x,p.y)+' ');line.className='people'
-    button(line,'Private contact',()=>editContact(api,menu,p)).disabled=!api.contacts.unlock()
-    if(p.game==='rally'&&p.view&&api.read('rally',{}).turn===p.id)button(line,'Watch Rally',()=>launch(api.catalog[0],true))
-    if(p.game)button(line,'Open '+p.game,()=>launch(api.catalog.find(g=>g.id===p.game)))
-    const k='mute.'+p.id
-    button(line,local(k,false)?'Unmute':'Mute chat',()=>{save(k,!local(k,false));clearSpeaker(p.id);menu()})
-    button(line,'Block',()=>roomSafety(api,menu,p))
-  }
-  add(root,'small','Names are self-chosen. The room records activity, positions and chat. Device history can be managed in Route journal.')
-  if(place)add(root,'small','Launchpad games and public feedback use their own services outside this room.')
-  for(const s of chat.slice(-12)){
-    if(api.safety.hidden(s.id)||local('mute.'+s.id,false))continue
-    const row=add(root,'p',api.contacts.label(s)+' · '+s.text)
-    if(s.id!==player.id&&s.proof)button(row,'Report',()=>roomSafety(api,menu,null,s))
-  }
-}
-function cards(table){
-  const root=panel('Table deck')
-  const output=add(root,'div','');output.className='card'
-  function show(state){
-    const n=state?.deck[state.index-1]
-    output.textContent=n==null?'♠':'A23456789TJQK'[n%13]+'♠♥♦♣'[Math.floor(n/13)]
-    output.style.color=n>=13&&n<39?'#bc2950':'#241942'
-  }
-  show(api.read('cards'));api.watch('cards',show)
-  button(root,'Draw',()=>{
-    const deck=api.read('cards')
-    if(!deck||deck.index===52)return shuffle()
-    api.write('cards',{...deck,index:deck.index+1})
-  })
-  function shuffle(){
-    const deck=Array.from({length:52},(_,i)=>i)
-    for(let i=51;i>0;i--){const j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
-    api.write('cards',{deck,index:1})
-  }
-  button(root,'Shuffle',shuffle)
-  if(table.booth)button(root,'Dress booth',()=>decorate(api,table,hotel))
-}
-function interact(o=active){
-  if(dialog.open||!compose.hidden||tube.riding())return
-  log('input',{action:'interact',key:o?.kind})
-  if(atmo.kick(player.jump>0))return
-  if(travel.seat()){travel.stand();return}
-  if(!o){say('Move a little closer');return}
-  if(o.station&&tube.act(o))return
-  api.sound('click')
-  const kind=o.activity||o.kind
-  if(o.kind==='chair'){travel.sit(o);emoteUntil=0}
-  if(['crt','fridge','pool','chess'].includes(kind))return backroom(kind,api)
-  if(atmo.act(o))return
-  switch(kind){
-    case 'desk':{
-      const root=panel('Reception')
-      add(root,'p','Welcome to Super. Walk north for the arcade, east to the pitches, or around the corner for the bar. Press X near an object to use it.')
-      button(root,'Meet people',menu)
-      button(root,'Postcards',()=>postcards(api))
-      button(root,'Bar',()=>atmo.act({kind:'bar'}))
-      const discuss=button(root,'Public feedback',()=>launch({id:'irc',title:'Public feedback · Super',
-        launch:'/try/player/?app=irc&room=links&target=id%3Aapp%2Fsuper'}))
-      discuss.disabled=!api.online()
-      add(root,'small',discuss.disabled?'Reconnect to open the public discussion.':'Messages in this discussion are public. Leave out personal details.')
-      link(root,'Track development ↗','https://github.com/developing-today/code/issues/27657')
-      link(root,'Community ↗','/try/community/')
-      break
-    }
-    case 'shop':wardrobe(api);break
-    case 'cabinet':launch(o.game);break
-    case 'cards':cards(o);break
-    case 'table':if(o.booth)decorate(api,o,hotel);break
-    case 'sink':say('The tap drips.');break
-    case 'locked':say('Locked');break
-  }
-}
-const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce64']
-function startInput(){
-  function talk(){if(!dialog.open){release();compose.hidden=false;field.focus()}}
-  function dismiss(){compose.hidden=true;field.value='';canvas.focus()}
-  $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
-  compose.onsubmit=e=>{
-    e.preventDefault()
-    const text=field.value.trim()
-    if(text&&api.chat(text)){log('chat',{action:'send'});dismiss()}
-  }
-  const fast=()=>held.has('shift')
-  const jump=()=>{travel.jump(fast());log('input',{action:'jump'})}
-  const mappings={arrowup:'w',arrowdown:'s',arrowleft:'a',arrowright:'d'}
-  function key(e){const k=e.key.toLowerCase();return mappings[k]||k}
-  addEventListener('keydown',e=>{
-    if(dialog.open)return
-    if(!compose.hidden){if(e.key==='Escape')dismiss();return}
-    if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return
-    const k=key(e)
-    if(k==='r'){e.preventDefault();if(!e.repeat)readRoom();return}
-    if(!['w','a','s','d','x',' ','shift','enter','escape'].includes(k))return
-    if(e.target.tagName==='BUTTON'&&(k==='enter'||k===' '))return
-    e.preventDefault()
-    if(e.repeat)return
-    held.add(k);log('input',{key:k,phase:'down'})
-    if(k==='x')interact()
-    if(k===' '&&!tube.riding())jump()
-    if(k==='enter')talk()
-    if(k==='escape')menu()
-  })
-  addEventListener('keyup',e=>{const k=key(e);if(held.delete(k))log('input',{key:k,phase:'up'})})
-  addEventListener('blur',release)
-  document.addEventListener('visibilitychange',()=>{release();log(document.hidden?'pause':'resume',{action:'visibility'})})
-  function pointer(el,start,end){
-    el.oncontextmenu=e=>e.preventDefault()
-    el.onpointerdown=e=>{e.preventDefault();el.setPointerCapture(e.pointerId);start(e)}
-    el.onlostpointercapture=end
-  }
-  $('act').onclick=()=>interact()
-  $('jump').onclick=()=>{if(!tube.riding())jump()}
-  pointer($('run'),()=>{held.add('shift');log('input',{key:'shift',phase:'down'});$('run').classList.add('active')},()=>{held.delete('shift');log('input',{key:'shift',phase:'up'});$('run').classList.remove('active')})
-  const stick=$('stick')
-  function steer(e){
-    if(!stick.hasPointerCapture(e.pointerId))return
-    const r=stick.getBoundingClientRect(),x=e.clientX-r.x-r.width/2,y=e.clientY-r.y-r.height/2
-    const scale=Math.max(36,Math.hypot(x,y))
-    joy.x=x/scale;joy.y=y/scale
-    stick.firstElementChild.style.transform='translate('+joy.x*32+'px,'+joy.y*32+'px)'
-    log('input',{action:'stick',x:joy.x,y:joy.y})
-  }
-  pointer(stick,steer,()=>{joy.x=joy.y=0;stick.firstElementChild.style.transform='';log('input',{action:'stick',x:0,y:0})})
-  stick.onpointermove=steer
-  canvas.onpointerdown=e=>{
-    if(!compose.hidden||tube.riding())return
-    const pos={x:cam.x+(e.clientX-innerWidth/2)/zoom,y:cam.y+(e.clientY-innerHeight/2)/zoom}
-    const o=near(pos,nearby.filter(o=>gap(player,o)<88))
-    if(o&&gap(pos,o)<48)interact(o)
-  }
-  return ()=>({x:joy.x+Number(held.has('d'))-Number(held.has('a')),y:joy.y+Number(held.has('s'))-Number(held.has('w')),fast:fast()})
+  const role = el.getAttribute?.('role')
+  return role === 'textbox' || role === 'slider' || role === 'combobox'
 }
 
-let refreshArcade
-let cam={...spawn},zoom=1,nearby=[],previous=0,lastPose=0,lastSample='',lastRoom='',directions,hotel,sprites
-const within=(v,l,r)=>l>r?(l+r)/2:Math.min(r,Math.max(l,v))
-const placed=[],wraps=new Map()
-let labelView,marks,chrome
-const staticMarks=matchMedia('(prefers-reduced-motion: reduce)').matches
-function tag(p,t,offset,accent){
-  if(!t)return
-  ctx.font='bold 13px system-ui';ctx.textAlign='center';ctx.textBaseline='middle'
-  const width=Math.min(224,Math.floor(labelView.right-labelView.left)-20)
-  if(width<10)return
-  const key=width+'|'+accent+'|'+t
-  let shape=wraps.get(key)
-  if(!shape){
-    const measure=s=>ctx.measureText(s).width
-    const lines=wrapBubble(t,measure,width,accent?4:1)
-    shape={w:18+Math.min(width,Math.max(0,...lines.map(measure))),h:6+16*lines.length,lines}
-    if(wraps.size>=256)wraps.delete(wraps.keys().next().value)
-    wraps.set(key,shape)
+export function isButtonLike(el) {
+  if (!el) return false
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : ''
+  if (tag === 'BUTTON' || tag === 'SUMMARY') return true
+  if (typeof el.closest === 'function') {
+    return Boolean(el.closest('button,summary,a[href],[role="button"]'))
   }
-  const {w,h,lines}=shape
-  const box=placeLabel(p.x,p.y-p.jump-offset+11,w,h,labelView,placed)
-  if(!box)return
-  ctx.fillStyle=accent?(chrome?.badgeText??'#fff2cf'):(chrome?.badgeBg??'#171126e6')
-  ctx.beginPath();ctx.roundRect(box.left,box.top,w,h,7);ctx.fill()
-  if(accent){
-    const tail=Math.min(box.right-10,Math.max(box.left+10,p.x))
-    ctx.beginPath();ctx.moveTo(tail-3,box.bottom-1);ctx.lineTo(tail+3,box.bottom-1)
-    ctx.lineTo(tail,box.bottom+3);ctx.fill()
-  }
-  ctx.fillStyle=accent?(chrome?.badgeBg??'#161124'):(chrome?.badgeText??'#fff1da')
-  for(let i=0;i<lines.length;i++)ctx.fillText(lines[i],box.x,box.top+11+16*i)
+  return el.getAttribute?.('role') === 'button'
 }
-function render(dt){
-  const dpr=Math.min(2,devicePixelRatio||1),W=innerWidth,H=innerHeight
-  if(canvas.width!==Math.round(W*dpr)||canvas.height!==Math.round(H*dpr)){canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr)}
-  zoom=within(Math.min(W/660,H/530),.88,1.56)
-  const w=W/zoom,h=H/zoom,warehouse=player.y<220
-  let x=player.x,y=player.y
-  if(!warehouse){
-    const b=hotel.bounds(x,y)
-    x=within(x,b.left+w/2,b.right-w/2);y=within(y,b.top+h/2,b.bottom-h/2)
-    // Keep the full silhouette visible on the near side of a door.
-    x=within(x,player.x-w/2+55,player.x+w/2-55)
-    y=within(y,player.y-h/2+50,player.y+h/2-Math.min(195,h*.46))
+
+export function createKeyOwners() {
+  const owners = new Map()
+  const actionSources = new Map()
+  function mapEvent(e) {
+    if (e?.code && CODE_TO_ACTION.has(e.code)) {
+      return { sourceId: `key:${e.code}`, action: CODE_TO_ACTION.get(e.code) }
+    }
+    const key = typeof e?.key === 'string' ? e.key.toLowerCase() : ''
+    if (KEY_FALLBACK_TO_ACTION.has(key)) {
+      return { sourceId: `key:${e?.code || key}`, action: KEY_FALLBACK_TO_ACTION.get(key) }
+    }
+    return null
   }
-  const snap=tube.riding()||Math.hypot(x-cam.x,y-cam.y)>1300
-  const weight=snap?1:1-Math.exp(-dt*9)
-  cam.x+=(x-cam.x)*weight;cam.y+=(y-cam.y)*weight
-  x=cam.x;y=cam.y
-  const scale=dpr*zoom
-  ctx.setTransform(scale,0,0,scale,Math.round((w/2-x)*scale),Math.round((h/2-y)*scale))
-  ctx.imageSmoothingEnabled=false;ctx.fillStyle='#130e22';ctx.fillRect(x-w/2-2,y-h/2-2,w+4,h+4)
-  const scene=[ctx,x,y,w,h]
-  if(y+h/2>=220)hotel.draw(...scene)
-  if(y-h/2<=220&&x+w/2> -544)tube.draw(...scene)
-  const visible=o=>Math.abs(x-o.x)<w/2+(o.w||0)/2+110&&Math.abs(y-o.y)<h/2+(o.h||0)/2+160
-  const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player]
-  const drawables=y+h/2>=180?hotel.objects.filter(visible):[]
-  if(y+h/2>=220)atmo.draw(...scene)
-  for(const o of [...drawables,...actors].sort((a,b)=>a.y-b.y)){
-    if(o.kind){hotel.paint(ctx,o);continue}
-    if(o===player&&tube.riding())continue
-    ctx.save()
-    if(o!==player&&!api.online())ctx.filter='grayscale(1)'
-    if(o!==player&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
-    const chair=o===player&&travel.seat()
-    sprites.avatar(ctx,chair?{...o,x:chair.x,y:chair.y}:o);ctx.restore()
+  function releaseSource(sourceId) {
+    const action = owners.get(sourceId)
+    if (action === undefined) return null
+    owners.delete(sourceId)
+    const set = actionSources.get(action)
+    if (set) {
+      set.delete(sourceId)
+      if (!set.size) actionSources.delete(action)
+    }
+    return action
   }
-  if(tube.riding())tube.drawRide(ctx,(c,x,y)=>sprites.avatar(c,{...player,x,y}))
-  if(y+h/2>=220)atmo.effects(...scene)
-  placed.length=0
-  labelView={left:x-w/2+6,right:x+w/2-6,top:y-h/2+4,bottom:y+h/2}
-  const time=performance.now(),visibleActors=[]
-  for(const p of actors.reverse()){
-    if((p===player&&tube.riding())||p.ride)continue
-    if(Math.abs(p.x-x)>w/2+14)continue
-    tag(p,api.contacts.label(p,true),66,false)
-    visibleActors.push(p)
+  function pressSource(sourceId, action) {
+    const prev = owners.get(sourceId)
+    if (prev !== undefined && prev !== action) releaseSource(sourceId)
+    owners.set(sourceId, action)
+    let set = actionSources.get(action)
+    if (!set) { set = new Set(); actionSources.set(action, set) }
+    set.add(sourceId)
+    return action
   }
-  // Give every visible speaker a turn before placing older bubbles.
-  for(let i=0;i<3;i++)for(const p of visibleActors){
-    const line=bubbles.lines(p.id,time)[i]
-    if(line)tag(p,line.text,92,true)
+  function press(e) {
+    const mapped = mapEvent(e)
+    if (!mapped) return null
+    pressSource(mapped.sourceId, mapped.action)
+    return mapped
   }
-  for(const p of visibleActors){
-    const trophy=p.emote==='trophy'
-    if(!trophy&&!stickers.includes(p.emote))continue
-    if(!marks){tag(p,trophy?'🏆 Court top ten':p.emote,92,true);continue}
-    const box=placeLabel(p.x,p.y-(p.jump||0)-81,trophy?112:30,trophy?45:40,labelView,placed)
-    if(!box)continue
-    ctx.save()
-    const frozen=p!==player&&!api.online()
-    if(frozen)ctx.filter='grayscale(1)'
-    marks.drawMark(ctx,p,box,time,staticMarks||frozen)
-    ctx.restore()
+  function release(e) {
+    const mapped = mapEvent(e)
+    if (!mapped) return null
+    const released = releaseSource(mapped.sourceId)
+    return released !== null ? { sourceId: mapped.sourceId, action: released } : null
   }
-  canvas.dataset.x=Math.round(player.x);canvas.dataset.y=Math.round(player.y)
+  function clear() {
+    const removed = [...actionSources.keys()]
+    owners.clear()
+    actionSources.clear()
+    return removed
+  }
+  return {
+    owners,
+    mapEvent,
+    press,
+    release,
+    pressSource,
+    releaseSource,
+    has: action => (actionSources.get(action)?.size ?? 0) > 0,
+    sourceCount: action => actionSources.get(action)?.size ?? 0,
+    clear,
+  }
 }
-function frame(t){
-  if(roomClosed)return
-  const dt=Math.max(0,Math.min(.05,(t-previous)/1000));previous=t
-  const input=directions()
-  atmo.step(dt);player.drunk=atmo.drunk()
-  const p=player
-  nearby=p.y<220?tube.objects(p.x,p.y):hotel.objects.filter(o=>Math.abs(p.x-o.x)<o.w/2+170&&Math.abs(p.y-o.y)<o.h/2+170)
-  if(!tube.step(dt,input)&&!api.validating()&&!dialog.open&&compose.hidden)travel.step(dt,input,nearby)
-  else p.moving=false
-  if(p.emote==='fall'||p.emote==='sit')emoteUntil=0
-  else if((emoteUntil&&t>=emoteUntil)||interrupt(p.emote,p.moving,p.jump>0)||tube.riding()){
-    p.emote='';emoteUntil=0
+
+export function computeStick(dx, dy, opts = {}) {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    return { active: false, x: 0, y: 0, fast: false, distance: 0 }
   }
-  active=near(p,nearby)
-  if(t-lastPose>=150){
-    api.contacts.poll()
-    refreshArcade()
-    api.pose();lastPose=t
-    session.capture(t,p,api.people(),api.online())
-    const pose={x:Math.round(p.x),y:Math.round(p.y),jump:Math.round(p.jump),emote:p.emote,game:p.game}
-    const s=JSON.stringify(pose)
-    if(s!==lastSample){log('pose',pose);lastSample=s}
-    const zone=api.room(p.x,p.y)
-    if(zone!==lastRoom){visit(api,zone);lastRoom=zone}
-    $('room').textContent=zone
-    $('status').textContent=api.validating()?'Checking route…':api.online()?'● Online · '+(api.people().length+1):'○ Offline *'
+  const deadZone = Number.isFinite(opts?.deadZone) && opts.deadZone >= 0 ? opts.deadZone : STICK_DEAD_ZONE
+  const runZone = Number.isFinite(opts?.runZone) && opts.runZone >= 0 ? opts.runZone : STICK_RUN_ZONE
+  const length = Math.hypot(dx, dy)
+  if (!Number.isFinite(length)) {
+    return { active: false, x: 0, y: 0, fast: false, distance: 0 }
   }
-  const hint=t<till?notice:tube.riding()?'':travel.seat()?'X · Stand':active?'X · '+active.label:''
-  if(hint!==$('hint').textContent)$('hint').textContent=hint
-  if(ctx)render(dt)
-  requestAnimationFrame(frame)
+  if (length < deadZone) {
+    return { active: true, x: 0, y: 0, fast: false, distance: length }
+  }
+  const fast = length >= runZone
+  const absX = Math.abs(dx), absY = Math.abs(dy)
+  const sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1
+  if (Math.min(absX, absY) > length * STICK_DIAGONAL_RATIO) {
+    return { active: true, x: sx * Math.SQRT1_2, y: sy * Math.SQRT1_2, fast, distance: length }
+  }
+  return absX >= absY
+    ? { active: true, x: sx, y: 0, fast, distance: length }
+    : { active: true, x: 0, y: sy, fast, distance: length }
 }
-async function boot(){
-  // Match the HTML preload's CORS and same-origin credentials defaults.
-  // Never put the personalized response in the service worker's shell cache.
-  const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
-  scope=hotelScope(store?.actor)
-  if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
-  const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({id,title,launch,namespace,featured})=>({id,title,launch,namespace,featured:featured===true}))
-  if(listings?.length)save('catalog',listings)
-  const available=listings?.length?listings:local('catalog',[])
-  api.catalog=catalog(available.filter(o=>o.id!=='lanterns'))
-  api.catalog.push({id:'lanterns',title:'Lanterns'})
-  const id=scope==='guest'?local('seed','u-'+crypto.randomUUID().replaceAll('-','').repeat(2)):scope
-  save('seed',id)
-  const n=parseInt(id.slice(-6),16)||101
-  Object.assign(player,{id,name:local('name',store?.actor?.alias||defaultAlias(n)),color:local('color',colors[n%colors.length]),avatar:store?.actor?.avatar||encodePortrait(portraitFor(id)),hue:n%360})
-  hide=local('hide',false)
-  Object.assign(api,connect(api,destination))
-  api.contacts=contacts(api,()=>{$('spoken').textContent=''})
-  addEventListener('storage',api.contacts.storage)
-  document.addEventListener('visibilitychange',api.contacts.poll)
-  addEventListener('pagehide',api.contacts.lock)
-  if(place){
+
+export function bindPointerControl(el, { onStart, onMove, onEnd } = {}) {
+  let activePointer = null
+  let pointerHandled = false
+  if (el) el.oncontextmenu = e => e.preventDefault?.()
+  function down(e) {
+    e?.preventDefault?.()
+    const pid = e?.pointerId ?? 0
+    activePointer = pid
+    try { el?.setPointerCapture?.(pid) } catch { /* headless or unsupported fallback */ }
+    pointerHandled = true
+    onStart?.(e, pid)
+  }
+  function move(e) {
+    const pid = e?.pointerId ?? 0
+    if (activePointer === null || pid !== activePointer) return
+    onMove?.(e, pid)
+  }
+  function finish(e, cancelled) {
+    const pid = e?.pointerId ?? 0
+    if (activePointer === null || pid !== activePointer) return
+    activePointer = null
+    if (cancelled) pointerHandled = false
+    try {
+      if (el?.hasPointerCapture?.(pid)) el.releasePointerCapture?.(pid)
+    } catch { /* ignore */ }
+    onEnd?.(e, pid, cancelled)
+  }
+  if (el?.addEventListener) {
+    el.addEventListener('pointerdown', down)
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', e => finish(e, false))
+    el.addEventListener('pointercancel', e => finish(e, true))
+    el.addEventListener('lostpointercapture', e => finish(e, false))
+  }
+  return {
+    isHandled: () => pointerHandled,
+    consumeHandled: () => { const v = pointerHandled; pointerHandled = false; return v },
+    activePointer: () => activePointer,
+    reset() { activePointer = null; pointerHandled = false },
+  }
+}
+
+export function createFrameScheduler(opts = {}) {
+  const simHz = opts.simHz ?? 60
+  const drawHz = opts.drawHz ?? 60
+  const fallbackDrawHz = opts.fallbackDrawHz ?? 30
+  const slowFrameMs = opts.slowFrameMs ?? 18
+  const slowStreakThreshold = opts.slowStreakThreshold ?? 3
+  const fastRecoverThreshold = opts.fastRecoverThreshold ?? 12
+  const maxSubsteps = opts.maxSubsteps ?? 4
+  const simStepMs = 1000 / simHz
+  let prefersReducedMotion = Boolean(opts.prefersReducedMotion)
+  let effectiveDrawHz = drawHz
+  let slowStreak = 0
+  let fastStreak = 0
+  let lastDrawMs = null
+  let lastTickMs = null
+  let simAccumMs = 0
+  let dirty = true
+  let wasActive = false
+  let droppedTicks = 0
+  return {
+    step(nowMs, lastWorkMs = null, hasActivity = false) {
+      const t = Number.isFinite(nowMs) ? nowMs : (lastTickMs ?? 0)
+      const deltaMs = lastTickMs === null ? 0 : Math.max(0, Math.min(250, t - lastTickMs))
+      lastTickMs = t
+      const idleStop = Boolean(prefersReducedMotion && !hasActivity)
+      if (hasActivity) wasActive = true
+      else if (wasActive) { dirty = true; wasActive = false }
+      let rawSteps = 0
+      if (idleStop) {
+        simAccumMs = 0
+      } else {
+        simAccumMs += deltaMs
+        rawSteps = Math.floor(simAccumMs / simStepMs)
+        if (rawSteps > maxSubsteps) {
+          droppedTicks += rawSteps - maxSubsteps
+          rawSteps = maxSubsteps
+        }
+        simAccumMs = Math.max(0, simAccumMs - rawSteps * simStepMs)
+      }
+      if (lastWorkMs != null && Number.isFinite(lastWorkMs) && lastWorkMs >= 0) {
+        if (lastWorkMs > slowFrameMs) {
+          slowStreak += 1
+          fastStreak = 0
+          if (slowStreak >= slowStreakThreshold) effectiveDrawHz = fallbackDrawHz
+        } else if (lastWorkMs <= 10) {
+          // Accept 0ms fast frames so sub-millisecond frames recover from 30Hz back to 60Hz.
+          fastStreak += 1
+          slowStreak = 0
+          if (fastStreak >= fastRecoverThreshold) effectiveDrawHz = drawHz
+        }
+      }
+      const drawIntervalMs = 1000 / effectiveDrawHz
+      const drawReady = lastDrawMs === null || t - lastDrawMs >= drawIntervalMs - 0.5
+      const shouldDraw = dirty || (!idleStop && drawReady)
+      if (shouldDraw) {
+        dirty = false
+        lastDrawMs = t
+      }
+      return { simSteps: rawSteps, simDtSec: 1 / simHz, shouldDraw, effectiveHz: effectiveDrawHz, droppedTicks, requestIdleStop: idleStop }
+    },
+    markDirty() { dirty = true },
+    setReducedMotion(value) { prefersReducedMotion = Boolean(value); dirty = true },
+    getState: () => ({ effectiveHz: effectiveDrawHz, slowStreak, fastStreak, prefersReducedMotion, dirty, droppedTicks }),
+  }
+}
+
+export function computeCamera({ player, cam, viewportW, viewportH, bounds, riding = false, reducedMotion = false, dt = 0 }) {
+  if (!Number.isFinite(viewportW) || !Number.isFinite(viewportH) || viewportW <= 0 || viewportH <= 0) {
+    return { valid: false, zoom: 1, w: 0, h: 0, x: cam?.x ?? 0, y: cam?.y ?? 0, targetX: cam?.x ?? 0, targetY: cam?.y ?? 0, snapped: true }
+  }
+  const px = Number.isFinite(player?.x) ? player.x : 0
+  const py = Number.isFinite(player?.y) ? player.y : 0
+  const cx = Number.isFinite(cam?.x) ? cam.x : px
+  const cy = Number.isFinite(cam?.y) ? cam.y : py
+  const zoom = within(Math.min(viewportW / 660, viewportH / 530), 0.88, 1.56)
+  const w = viewportW / zoom, h = viewportH / zoom
+  const warehouse = py < 220
+  let x = px, y = py
+  if (!warehouse && bounds) {
+    const isBackroom = bounds.left === BACKROOM_MIN_X && bounds.right === BACKROOM_MAX_X
+    if (isBackroom && w > bounds.right - bounds.left) {
+      // Pin Backroom east wall flush to the right screen edge on wide viewports (S11.10).
+      x = bounds.right - w / 2
+    } else {
+      x = within(x, bounds.left + w / 2, bounds.right - w / 2)
+      x = within(x, px - w / 2 + 55, px + w / 2 - 55)
+    }
+    y = within(y, bounds.top + h / 2, bounds.bottom - h / 2)
+    y = within(y, py - h / 2 + 50, py + h / 2 - Math.min(195, h * 0.46))
+  }
+  const snap = Boolean(riding || reducedMotion || Math.hypot(x - cx, y - cy) > 1300)
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.1, dt) : 0
+  const weight = snap ? 1 : 1 - Math.exp(-safeDt * 9)
+  return { valid: true, zoom, w, h, x: cx + (x - cx) * weight, y: cy + (y - cy) * weight, targetX: x, targetY: y, snapped: snap }
+}
+
+export function screenToWorld(clientX, clientY, cam, zoom, metrics = {}) {
+  if (!Number.isFinite(clientX) || !Number.isFinite(clientY) || !Number.isFinite(zoom) || zoom <= 0) return null
+  const cx = Number.isFinite(cam?.x) ? cam.x : 0
+  const cy = Number.isFinite(cam?.y) ? cam.y : 0
+  const rectW = metrics.rectWidth, rectH = metrics.rectHeight
+  if (!Number.isFinite(rectW) || rectW <= 0 || !Number.isFinite(rectH) || rectH <= 0) {
+    const vw = Number.isFinite(metrics.viewportWidth) && metrics.viewportWidth > 0 ? metrics.viewportWidth : 0
+    const vh = Number.isFinite(metrics.viewportHeight) && metrics.viewportHeight > 0 ? metrics.viewportHeight : 0
+    if (!vw || !vh) return null
+    return { x: cx + (clientX - vw / 2) / zoom, y: cy + (clientY - vh / 2) / zoom }
+  }
+  const rectLeft = Number.isFinite(metrics.rectLeft) ? metrics.rectLeft : 0
+  const rectTop = Number.isFinite(metrics.rectTop) ? metrics.rectTop : 0
+  const offsetW = Number.isFinite(metrics.offsetWidth) && metrics.offsetWidth > 0 ? metrics.offsetWidth : rectW
+  const offsetH = Number.isFinite(metrics.offsetHeight) && metrics.offsetHeight > 0 ? metrics.offsetHeight : rectH
+  const clientW = metrics.clientWidth !== undefined ? metrics.clientWidth : offsetW
+  const clientH = metrics.clientHeight !== undefined ? metrics.clientHeight : offsetH
+  const borderLeft = Number.isFinite(metrics.clientLeft) ? metrics.clientLeft : 0
+  const borderTop = Number.isFinite(metrics.clientTop) ? metrics.clientTop : 0
+  if (!Number.isFinite(clientW) || clientW <= 0 || !Number.isFinite(clientH) || clientH <= 0) return null
+  const localCssX = ((clientX - rectLeft) * offsetW) / rectW - borderLeft
+  const localCssY = ((clientY - rectTop) * offsetH) / rectH - borderTop
+  return {
+    x: cx + (localCssX - clientW / 2) / zoom,
+    y: cy + (localCssY - clientH / 2) / zoom,
+  }
+}
+
+export function backroomShroudAlpha({ playerX = 0, playerY = 0, camX = 0, viewW = 0, reducedMotion = false, panSpan = 160 } = {}) {
+  if (playerY < 220) return 0
+  const inBackroom = playerX >= BACKROOM_MIN_X && playerY >= 220 && playerY < 1840
+  if (!inBackroom) return 1
+  if (reducedMotion) return 0
+  const safeSpan = Number.isFinite(panSpan) && panSpan > 0 ? panSpan : 160
+  const rightEdge = (Number.isFinite(camX) ? camX : 0) + (Number.isFinite(viewW) ? viewW / 2 : 0)
+  const progress = clamp((rightEdge - BACKROOM_MIN_X) / safeSpan, 0, 1)
+  return 1 - progress
+}
+
+export function gatherNearby(p, tubeObjects = [], hotelObjects = []) {
+  const fromHotel = (Array.isArray(hotelObjects) ? hotelObjects : []).filter(
+    o => o && Math.abs(p.x - o.x) < (o.w || 0) / 2 + 170 && Math.abs(p.y - o.y) < (o.h || 0) / 2 + 170
+  )
+  const fromTube = Array.isArray(tubeObjects) ? tubeObjects : []
+  const nearThreshold = Math.abs((p?.y ?? 0) - 220) < 90
+  if (!nearThreshold) return (p?.y ?? 0) < 220 ? fromTube : fromHotel
+  const seenRefs = new Set()
+  const seenKeys = new Set()
+  const merged = []
+  for (const list of [fromTube, fromHotel]) {
+    for (const o of list) {
+      if (!o || seenRefs.has(o)) continue
+      const k = `${o.kind ?? ''}:${o.x}:${o.y}:${o.key ?? ''}`
+      if (seenKeys.has(k)) continue
+      seenRefs.add(o); seenKeys.add(k)
+      merged.push(o)
+    }
+  }
+  return merged
+}
+
+export function computeLabelView(camX, camY, viewW, viewH, zoom = 1, insets = {}) {
+  const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1
+  const leftPx = Number.isFinite(insets.left) && insets.left >= 0 ? insets.left : 6
+  const rightPx = Number.isFinite(insets.right) && insets.right >= 0 ? insets.right : 6
+  const topPx = Number.isFinite(insets.top) && insets.top >= 0 ? insets.top : 72
+  const bottomPx = Number.isFinite(insets.bottom) && insets.bottom >= 0 ? insets.bottom : 24
+  const left = camX - viewW / 2 + Math.max(6, leftPx / z)
+  const right = camX + viewW / 2 - Math.max(6, rightPx / z)
+  const top = camY - viewH / 2 + Math.max(4, topPx / z)
+  const bottom = camY + viewH / 2 - Math.max(4, bottomPx / z)
+  return {
+    left: Math.min(left, right),
+    right: Math.max(left, right),
+    top: Math.min(top, bottom),
+    bottom: Math.max(top, bottom),
+  }
+}
+
+export function createChatTimestamps(clock = () => performance.now()) {
+  const entries = new Map()
+  const order = []
+  const ensure = key => {
+    const k = String(key)
+    let rec = entries.get(k)
+    if (!rec) {
+      rec = { key: k, submitTs: null, echoTs: null, paintTs: null }
+      entries.set(k, rec)
+      order.push(k)
+      if (order.length > 64) entries.delete(order.shift())
+    }
+    return rec
+  }
+  const stamp = (key, field, ts) => {
+    const rec = ensure(key)
+    const val = Number.isFinite(ts) ? ts : clock()
+    if (rec[field] === null) rec[field] = val
+    return rec
+  }
+  return {
+    markSubmit: (key, ts) => stamp(key, 'submitTs', ts),
+    markEcho: (key, ts) => stamp(key, 'echoTs', ts),
+    markPaint: (key, ts) => stamp(key, 'paintTs', ts),
+    get: key => entries.get(String(key)) ?? null,
+    latest: () => (order.length ? entries.get(order[order.length - 1]) : null),
+    summary: () => {
+      const rec = order.length ? entries.get(order[order.length - 1]) : null
+      if (!rec) return null
+      return {
+        key: rec.key,
+        submitToEchoMs: rec.submitTs != null && rec.echoTs != null ? Number((rec.echoTs - rec.submitTs).toFixed(2)) : null,
+        echoToPaintMs: rec.echoTs != null && rec.paintTs != null ? Number((rec.paintTs - rec.echoTs).toFixed(2)) : null,
+        submitToPaintMs: rec.submitTs != null && rec.paintTs != null ? Number((rec.paintTs - rec.submitTs).toFixed(2)) : null,
+      }
+    },
+    flush: () => { entries.clear(); order.length = 0 },
+  }
+}
+
+export const resolveSyncState = (entity, online) => entity?.syncState ?? (online ? 'live' : 'stale')
+
+export function formatReducedMotionIndicator(indicator) {
+  if (!indicator) return ''
+  if (indicator.label === 'heavy_intoxication') return 'Steady view · heavy sway'
+  if (indicator.label === 'tipsy') return 'Steady view · tipsy sway'
+  return 'Steady view · mild sway'
+}
+
+const HAS_DOM = typeof document !== 'undefined' && typeof window !== 'undefined' && Boolean(document.getElementById?.('world'))
+if (HAS_DOM) {
+  const destination=takeRoom(window)
+  const place=destination?.owner
+  // A fragment navigation to a different room must replace all world state,
+  // even when an invitation is opened in the currently running hotel tab.
+  addEventListener('hashchange',()=>{if(destination||/^#(?:place|invite)/.test(location.hash))location.reload()})
+  const $=id=>document.getElementById(id), canvas=$('world'), ctx=canvas.getContext?.('2d',{alpha:false})
+  const dialog=$('panel'), compose=$('compose'), field=compose.querySelector('input')
+  const player={...spawn,face:1,emote:'',jump:0,game:'',view:''}
+  const keyOwners=createKeyOwners(), joy={x:0,y:0}, bubbles=speech(), chat=[]
+  const chatTiming=createChatTimestamps()
+  let pendingSubmitKey=null, submitSeq=0
+  let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false, atmo, tube, travel, session
+  let stickControl=null, runControl=null, actControl=null, jumpControl=null
+  let rafId=0, scheduler=null, lastWorkMs=null
+  const motionMedia=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
+  let mediaReduced=Boolean(motionMedia?.matches)
+  const isReduced=()=>Boolean(mediaReduced||api.stage?.()?.still)
+  function local(k,fallback){try{return JSON.parse(localStorage.getItem(storageKey(scope,place,k)))??fallback}catch{return fallback}}
+  function save(k,v){try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
+  function scheduleFrame(){
+    if(!rafId&&!roomClosed&&!document.hidden&&scheduler){
+      rafId=requestAnimationFrame(frame)
+    }
+  }
+  function wake(){
+    scheduler?.markDirty()
+    scheduleFrame()
+  }
+  function say(text){notice=text;till=performance.now()+2700;wake()}
+  function release(){
+    const cleared=keyOwners.clear()
+    for(const k of cleared)log('input',{key:k,phase:'up'})
+    const hadStick=joy.x!==0||joy.y!==0
+    joy.x=joy.y=0
+    const thumb=$('stick')?.firstElementChild
+    if(thumb)thumb.style.transform=''
+    if(hadStick)log('input',{action:'stick',x:0,y:0})
+    $('run')?.classList.remove('active')
+    stickControl?.reset();runControl?.reset()
+  }
+  function clean(){for(const fn of exits.splice(0))fn();$('content').replaceChildren();release()}
+  function close(){clean();dialog.close();canvas.focus({preventScroll:true});wake()}
+  function panel(title){
+    clean();compose.hidden=true;$('title').textContent=title
+    if(!dialog.open)dialog.showModal()
+    $('panel').scrollTop=0
+    wake()
+    return $('content')
+  }
+  dialog.oncancel=e=>{e.preventDefault();close()}
+  $('exit').onclick=close
+  function add(root,tag,text){const e=document.createElement(tag);e.textContent=text;root.append(e);return e}
+  function button(root,label,fn){const e=add(root,'button',label);e.onclick=fn;return e}
+  function link(root,label,url){const a=add(root,'a',label);a.href=url;return a}
+  function message(p,text,seq,proof){
+    if(!p||local('mute.'+p.id,false))return
+    const now=performance.now()
+    bubbles.push(p.id,text,now)
+    const key=seq!=null?'seq:'+seq:(p.id===player.id&&pendingSubmitKey?pendingSubmitKey:'msg:'+(++submitSeq))
+    if(p.id===player.id&&pendingSubmitKey){
+      const pending=chatTiming.get(pendingSubmitKey)
+      if(pending&&key!==pendingSubmitKey)chatTiming.markSubmit(key,pending.submitTs)
+      pendingSubmitKey=null
+    }
+    chatTiming.markEcho(key,now)
+    $('spoken').textContent=api.contacts.label(p)+' · '+text
+    chat.push({id:p.id,name:p.name,text,seq,proof,timingKey:key});if(chat.length>40)chat.shift()
+    const summary=chatTiming.summary()
+    if(summary)canvas.dataset.chatTiming=JSON.stringify(summary)
+    wake()
+  }
+  function clearSpeaker(id){
+    bubbles.delete(id)
+    if(chat.at(-1)?.id===id)$('spoken').textContent=''
+    wake()
+  }
+  function recover(fn){
+    tube?.cancel()
+    const b=$('recover');b.hidden=false
+    b.onclick=()=>{
+      const root=panel('Reconnect')
+      add(root,'p','The server could not verify your path. Your position may return to your last online stop. Local changes to shared objects will be replaced.')
+      const status=add(root,'p','')
+      status.setAttribute('role','status')
+      button(root,'Return online',()=>{
+        if(!fn()){
+          status.textContent='No connection yet. Try again when the hotel reconnects.'
+          return
+        }
+        b.hidden=true
+        close()
+      })
+      button(root,'Stay offline',close)
+    }
+    wake()
+  }
+  function concealPrivate(){
+    compose.hidden=true
+    field.value=''
+    $('spoken').textContent=''
+    if(dialog.open)close()
+  }
+  function accountChanged(){
+    if(place){roomClosed=true;canvas.hidden=true;session?.stop()}
+    concealPrivate()
+    const root=panel('Account changed')
     $('exit').hidden=true
     dialog.oncancel=e=>e.preventDefault()
-    roomGate(api,'Entering room','Checking access…')
-    const timeout=setTimeout(()=>{api.stop();roomDenied()},15000)
-    const admitted=await api.rooms.ready
-    clearTimeout(timeout)
-    if(!admitted||roomClosed)return
-    close()
-    document.querySelector('.sign b').textContent='ROOM'
-    $('exit').hidden=false
-    dialog.oncancel=e=>{e.preventDefault();close()}
-    $('talk').setAttribute('aria-label','Chat in this room')
-    field.setAttribute('aria-label','Room message')
-    field.placeholder='Message this room'
-    compose.querySelector('small').textContent='This room records chat.'
+    add(root,'p','Reload Super to join with your current Launchpad profile.')
+    button(root,'Reload Super',()=>location.reload())
   }
-  session=journal(api)
-  api.skin=skin(api);api.palette=api.skin.palette
-  sprites=art(api);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
-  hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
-  for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
-  tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)
-  cam={x:player.x,y:player.y}
-  refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))
-  refreshArcade()
-  directions=startInput()
-  log('start',{game:'super'});log('settings',{sound:!atmo.muted()})
-  say((api.rooms.current()?.name||'Public room')+' · Chat and movement are recorded')
-  requestAnimationFrame(t=>{
-    if(roomClosed)return
-    frame(t)
-    if(!ctx){readRoom();return}
-    performance.mark('super:first-frame')
-    import('./marks.mjs').then(module=>{
-      chrome=module.chrome(api.skin.id)
-      marks=module
-    }).catch(()=>{})
-  })
-  if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.mjs',{scope:'./'}).catch(()=>{})
-  addEventListener('pagehide',e=>{if(!e.persisted){clean();log('end',{game:'super'});session.stop();api.stop()}})
+  let roomClosed=false
+  function roomDenied(){
+    roomClosed=true
+    concealPrivate()
+    session?.stop()
+    canvas.hidden=true
+    $('exit').hidden=true
+    $('status').textContent='Disconnected'
+    dialog.oncancel=e=>e.preventDefault()
+    roomGate(api,'Room unavailable',scope==='guest'
+      ?'Sign in to Launchpad and reopen your original room link.'
+      :'Check your connection and ask the owner for access or a current invitation.')
+    if(scope==='guest')link($('content'),'Open Launchpad','/try/store/')
+  }
+  const api={place,roomDenied,owner:()=>scope,applySkin:()=>location.reload(),player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
+    sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args)}
+  function log(...args){api.log(...args)}
+  function express(value){
+    if(tube.riding()||player.emote==='fall'){close();return}
+    const ttl=duration(value)
+    travel.stand();player.emote=value;emoteUntil=ttl?performance.now()+ttl:0
+    log('input',{action:'gesture',value});close();api.pose();wake()
+  }
+  function launch(game,watch=false){
+    if(!game)return
+    log('launch',{game:game.id,phase:watch?'watch':'play'})
+    if(game.id==='lanterns')return lanterns(api,game.mirror)
+    if(game.id==='rally'){rally(api,watch,game.seed);return}
+    const root=panel(game.title+(api.online()?'':' *'))
+    if(!game.launch)return
+    const url=new URL(game.launch,location.origin)
+    if(url.origin!==location.origin||!url.pathname.startsWith('/try/'))return
+    player.game=game.id;api.pose()
+    const frameEl=add(root,'iframe','')
+    frameEl.title=game.title;frameEl.allow='fullscreen; gamepad';frameEl.src=url.href
+    link(root,'Open full page ↗',url.href)
+    api.onClose(()=>{log('end',{game:game.id});player.game='';player.view='';api.pose()})
+  }
+  function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
+  function menu(){
+    const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
+    button(root,'Rooms',()=>rooms(api))
+    api.contacts.protect()
+    button(root,'Read the room (R)',readRoom)
+    for(const [id,label] of choices)button(root,label,()=>express(id))
+    if(api.online()&&player.id.startsWith('u-')&&api.rallyScores?.().some(r=>r.tag===player.id.slice(-6)))
+      button(root,'Show court trophy',()=>express('trophy'))
+    add(root,'p','Walk with the pad or WASD. X interacts. Shift runs. Space jumps. Enter chats. R reads the room. Tap a nearby object to use it.')
+    button(root,atmo.muted()?'Sound on':'Mute',()=>{atmo.mute();log('settings',{key:'audio',value:!atmo.muted()});menu()})
+    button(root,'Sound & light',()=>atmo.settings())
+    button(root,'Route journal',()=>session.show())
+    button(root,'Change name',()=>{
+      const rootPanel=panel('Public display name')
+      const form=document.createElement('form')
+      const input=add(form,'input','')
+      input.value=player.name;input.maxLength=24;input.setAttribute('aria-label','Display name')
+      const submit=add(form,'button','Save');submit.type='submit'
+      form.onsubmit=e=>{
+        e.preventDefault()
+        const s=input.value.trim()
+        if(s){player.name=s;save('name',s);api.pose();close()}
+      }
+      rootPanel.append(form)
+      input.focus()
+    })
+    button(root,hide?'Show frozen players':'Hide frozen players',()=>{hide=!hide;save('hide',hide);menu()})
+    button(root,'Personal records',()=>boards(api))
+    button(root,'My friends',()=>friends(api,menu)).disabled=!api.contacts.unlock()
+    button(root,'Room safety',()=>roomSafety(api,menu))
+    link(root,'Launchpad ↗','/try/store/')
+    add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
+    for(const p of api.people()){
+      const line=add(root,'div',api.contacts.label(p)+' · '+api.room(p.x,p.y)+' ');line.className='people'
+      button(line,'Private contact',()=>editContact(api,menu,p)).disabled=!api.contacts.unlock()
+      if(p.game==='rally'&&p.view&&api.read('rally',{}).turn===p.id)button(line,'Watch Rally',()=>launch(api.catalog[0],true))
+      if(p.game)button(line,'Open '+p.game,()=>launch(api.catalog.find(g=>g.id===p.game)))
+      const k='mute.'+p.id
+      button(line,local(k,false)?'Unmute':'Mute chat',()=>{save(k,!local(k,false));clearSpeaker(p.id);menu()})
+      button(line,'Block',()=>roomSafety(api,menu,p))
+    }
+    add(root,'small','Names are self-chosen. The room records activity, positions and chat. Device history can be managed in Route journal.')
+    if(place)add(root,'small','Launchpad games and public feedback use their own services outside this room.')
+    for(const s of chat.slice(-12)){
+      if(api.safety.hidden(s.id)||local('mute.'+s.id,false))continue
+      const row=add(root,'p',api.contacts.label(s)+' · '+s.text)
+      if(s.id!==player.id&&s.proof)button(row,'Report',()=>roomSafety(api,menu,null,s))
+    }
+  }
+  function cards(table){
+    const root=panel('Table deck')
+    const output=add(root,'div','');output.className='card'
+    function show(state){
+      const n=state?.deck[state.index-1]
+      output.textContent=n==null?'♠':'A23456789TJQK'[n%13]+'♠♥♦♣'[Math.floor(n/13)]
+      output.style.color=n>=13&&n<39?'#bc2950':'#241942'
+    }
+    show(api.read('cards'));api.watch('cards',show)
+    button(root,'Draw',()=>{
+      const deck=api.read('cards')
+      if(!deck||deck.index===52)return shuffle()
+      api.write('cards',{...deck,index:deck.index+1})
+    })
+    function shuffle(){
+      const deck=Array.from({length:52},(_,i)=>i)
+      for(let i=51;i>0;i--){const j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
+      api.write('cards',{deck,index:1})
+    }
+    button(root,'Shuffle',shuffle)
+    if(table.booth)button(root,'Dress booth',()=>decorate(api,table,hotel))
+  }
+  function interact(o=active){
+    if(dialog.open||!compose.hidden||tube.riding())return
+    wake()
+    log('input',{action:'interact',key:o?.kind})
+    if(atmo.kick(player.jump>0))return
+    if(travel.seat()){travel.stand();return}
+    if(!o){say('Move a little closer');return}
+    if(o.station&&tube.act(o))return
+    api.sound('click')
+    const kind=o.activity||o.kind
+    if(o.kind==='chair'){travel.sit(o);emoteUntil=0}
+    if(['crt','fridge','pool','chess'].includes(kind))return backroom(kind,api)
+    if(atmo.act(o))return
+    switch(kind){
+      case 'desk':{
+        const root=panel('Reception')
+        add(root,'p','Welcome to Super. Walk north for the arcade, east to the pitches, or around the corner for the bar. Press X near an object to use it.')
+        button(root,'Meet people',menu)
+        button(root,'Postcards',()=>postcards(api))
+        button(root,'Bar',()=>atmo.act({kind:'bar'}))
+        const discuss=button(root,'Public feedback',()=>launch({id:'irc',title:'Public feedback · Super',
+          launch:'/try/player/?app=irc&room=links&target=id%3Aapp%2Fsuper'}))
+        discuss.disabled=!api.online()
+        add(root,'small',discuss.disabled?'Reconnect to open the public discussion.':'Messages in this discussion are public. Leave out personal details.')
+        link(root,'Track development ↗','https://github.com/developing-today/code/issues/27657')
+        link(root,'Community ↗','/try/community/')
+        break
+      }
+      case 'shop':wardrobe(api);break
+      case 'cabinet':launch(o.game);break
+      case 'cards':cards(o);break
+      case 'table':if(o.booth)decorate(api,o,hotel);break
+      case 'sink':say('The tap drips.');break
+      case 'locked':say('Locked');break
+    }
+  }
+  const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce64']
+  function startInput(){
+    let stickFast=false
+    function talk(){if(!dialog.open){release();compose.hidden=false;field.focus();wake()}}
+    function dismiss(){compose.hidden=true;field.value='';canvas.focus();wake()}
+    $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
+    compose.onsubmit=e=>{
+      e.preventDefault()
+      const text=field.value.trim()
+      if(!text)return
+      const submitKey='local:'+(++submitSeq)
+      pendingSubmitKey=submitKey
+      chatTiming.markSubmit(submitKey,performance.now())
+      if(api.chat(text)){log('chat',{action:'send'});dismiss()}
+      else pendingSubmitKey=null
+    }
+    const fast=()=>keyOwners.has('shift')||stickFast
+    const jump=()=>{travel.jump(fast());log('input',{action:'jump'});wake()}
+    addEventListener('keydown',e=>{
+      if(dialog.open)return
+      if(!compose.hidden){if(e.key==='Escape')dismiss();return}
+      if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return
+      if(isEditableElement(e.target))return
+      const mapped=keyOwners.mapEvent(e)
+      if(!mapped)return
+      const k=mapped.action
+      if((k==='enter'||k===' ')&&isButtonLike(e.target))return
+      if(k==='r'){e.preventDefault();if(!e.repeat)readRoom();return}
+      e.preventDefault()
+      if(e.repeat)return
+      keyOwners.pressSource(mapped.sourceId,k)
+      log('input',{key:k,phase:'down'})
+      wake()
+      if(k==='x')interact()
+      if(k===' '&&!tube.riding())jump()
+      if(k==='enter')talk()
+      if(k==='escape')menu()
+    })
+    addEventListener('keyup',e=>{
+      const released=keyOwners.release(e)
+      if(released){log('input',{key:released.action,phase:'up'});wake()}
+    })
+    addEventListener('blur',()=>{release();wake()})
+    addEventListener('pagehide',e=>{release();if(!e.persisted){clean();log('end',{game:'super'});session?.stop();api.stop?.()}})
+    addEventListener('resize',wake)
+    document.addEventListener('visibilitychange',()=>{
+      release()
+      log(document.hidden?'pause':'resume',{action:'visibility'})
+      if(!document.hidden)wake()
+    })
+    motionMedia?.addEventListener?.('change',e=>{
+      mediaReduced=Boolean(e.matches)
+      scheduler?.setReducedMotion(isReduced())
+      wake()
+    })
+    const actEl=$('act'), jumpEl=$('jump')
+    actControl=bindPointerControl(actEl,{onStart:()=>interact()})
+    actEl.onclick=e=>{if(e.detail>0&&actControl.consumeHandled())return;interact()}
+    jumpControl=bindPointerControl(jumpEl,{onStart:()=>{if(!tube.riding())jump()}})
+    jumpEl.onclick=e=>{if(e.detail>0&&jumpControl.consumeHandled())return;if(!tube.riding())jump()}
+    runControl=bindPointerControl($('run'),{
+      onStart:(_e,pid)=>{keyOwners.pressSource(`ptr:${pid}:run`,'shift');log('input',{key:'shift',phase:'down'});$('run').classList.add('active');wake()},
+      onEnd:(_e,pid)=>{keyOwners.releaseSource(`ptr:${pid}:run`);log('input',{key:'shift',phase:'up'});if(!keyOwners.has('shift'))$('run').classList.remove('active');wake()},
+    })
+    const stick=$('stick')
+    function applyStick(e){
+      const r=stick.getBoundingClientRect()
+      const dx=e.clientX-r.x-r.width/2, dy=e.clientY-r.y-r.height/2
+      const out=computeStick(dx,dy)
+      if(!out.active){resetStick();return}
+      joy.x=out.x;joy.y=out.y;stickFast=out.fast
+      stick.firstElementChild.style.transform='translate('+joy.x*32+'px,'+joy.y*32+'px)'
+      log('input',{action:'stick',x:joy.x,y:joy.y})
+      wake()
+    }
+    function resetStick(){
+      const had=joy.x!==0||joy.y!==0||stickFast
+      joy.x=joy.y=0;stickFast=false
+      stick.firstElementChild.style.transform=''
+      if(had)log('input',{action:'stick',x:0,y:0})
+      wake()
+    }
+    stickControl=bindPointerControl(stick,{onStart:applyStick,onMove:applyStick,onEnd:resetStick})
+    canvas.onpointerdown=e=>{
+      if(!compose.hidden||tube.riding())return
+      const r=canvas.getBoundingClientRect()
+      const pos=screenToWorld(e.clientX,e.clientY,cam,zoom,{
+        rectLeft:r.left,rectTop:r.top,rectWidth:r.width,rectHeight:r.height,
+        offsetWidth:canvas.offsetWidth,offsetHeight:canvas.offsetHeight,
+        clientWidth:canvas.clientWidth,clientHeight:canvas.clientHeight,
+        clientLeft:canvas.clientLeft,clientTop:canvas.clientTop,
+        viewportWidth:innerWidth,viewportHeight:innerHeight,
+      })
+      if(!pos)return
+      const o=near(pos,nearby.filter(o=>gap(player,o)<88))
+      if(o&&gap(pos,o)<48)interact(o)
+    }
+    return ()=>({x:joy.x+Number(keyOwners.has('d'))-Number(keyOwners.has('a')),y:joy.y+Number(keyOwners.has('s'))-Number(keyOwners.has('w')),fast:fast()})
+  }
+
+  let refreshArcade
+  let cam={...spawn},zoom=1,nearby=[],previous=0,lastPose=0,lastSample='',lastRoom='',directions,hotel,sprites
+  const placed=[],wraps=new Map()
+  let labelView,marks,chrome
+  function domInsets(){
+    const hudRect=$('hud')?.getBoundingClientRect?.()
+    const hintEl=$('hint')
+    const hintRect=hintEl&&hintEl.textContent?hintEl.getBoundingClientRect?.():null
+    const footEl=document.querySelector('footer')
+    const footStyle=footEl&&globalThis.getComputedStyle?getComputedStyle(footEl):null
+    const footRect=footEl&&footStyle?.display!=='none'?footEl.getBoundingClientRect?.():null
+    const keysEl=$('keys')
+    const keysStyle=keysEl&&globalThis.getComputedStyle?getComputedStyle(keysEl):null
+    const keysRect=keysEl&&keysStyle?.display!=='none'?keysEl.getBoundingClientRect?.():null
+    return {
+      top:Math.max(hudRect?.bottom??0,hintRect?.bottom??0,12),
+      bottom:Math.max(footRect?.height?innerHeight-footRect.top:0,keysRect?.height?innerHeight-keysRect.top:0,12),
+      left:6,
+      right:6,
+    }
+  }
+  function tag(p,t,offset,accent){
+    if(!t)return
+    ctx.font='bold 13px system-ui';ctx.textAlign='center';ctx.textBaseline='middle'
+    const width=Math.min(224,Math.floor(labelView.right-labelView.left)-20)
+    if(width<10)return
+    const key=width+'|'+accent+'|'+t
+    let shape=wraps.get(key)
+    if(!shape){
+      const measure=s=>ctx.measureText(s).width
+      const lines=wrapBubble(t,measure,width,accent?4:1)
+      shape={w:18+Math.min(width,Math.max(0,...lines.map(measure))),h:6+16*lines.length,lines}
+      if(wraps.size>=256)wraps.delete(wraps.keys().next().value)
+      wraps.set(key,shape)
+    }
+    const {w,h,lines}=shape
+    const box=placeLabel(p.x,p.y-(p.jump||0)-offset+11,w,h,labelView,placed)
+    if(!box)return
+    ctx.fillStyle=accent?(chrome?.badgeText??'#fff2cf'):(chrome?.badgeBg??'#171126e6')
+    ctx.beginPath();ctx.roundRect(box.left,box.top,w,h,7);ctx.fill()
+    if(accent){
+      const tail=Math.min(box.right-10,Math.max(box.left+10,p.x))
+      ctx.beginPath();ctx.moveTo(tail-3,box.bottom-1);ctx.lineTo(tail+3,box.bottom-1)
+      ctx.lineTo(tail,box.bottom+3);ctx.fill()
+    }
+    ctx.fillStyle=accent?(chrome?.badgeBg??'#161124'):(chrome?.badgeText??'#fff1da')
+    for(let i=0;i<lines.length;i++)ctx.fillText(lines[i],box.x,box.top+11+16*i)
+  }
+  function render(dt){
+    const W=innerWidth,H=innerHeight
+    if(!Number.isFinite(W)||!Number.isFinite(H)||W<=0||H<=0)return
+    const dpr=Math.min(2,devicePixelRatio||1)
+    if(canvas.width!==Math.round(W*dpr)||canvas.height!==Math.round(H*dpr)){canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr)}
+    const reduced=isReduced()
+    const bounds=player.y<220?null:hotel.bounds(player.x,player.y)
+    const nextCam=computeCamera({player,cam,viewportW:W,viewportH:H,bounds,riding:tube.riding(),reducedMotion:reduced,dt})
+    if(!nextCam.valid)return
+    zoom=nextCam.zoom
+    const w=nextCam.w,h=nextCam.h
+    cam.x=nextCam.x;cam.y=nextCam.y
+    const x=cam.x,y=cam.y
+    const scale=dpr*zoom
+    ctx.setTransform(scale,0,0,scale,Math.round((w/2-x)*scale),Math.round((h/2-y)*scale))
+    ctx.imageSmoothingEnabled=false;ctx.fillStyle='#130e22';ctx.fillRect(x-w/2-2,y-h/2-2,w+4,h+4)
+    const scene=[ctx,x,y,w,h]
+    if(y+h/2>=220)hotel.draw(...scene)
+    if(y-h/2<=220&&x+w/2> -544)tube.draw(...scene)
+    const visible=o=>Math.abs(x-o.x)<w/2+(o.w||0)/2+110&&Math.abs(y-o.y)<h/2+(o.h||0)/2+160
+    const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player]
+    const drawables=y+h/2>=180?hotel.objects.filter(visible):[]
+    // Always draw atmo.draw() so loose soccer balls north of y=220 render in the Warehouse (#27723).
+    // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
+    atmo.draw(...scene)
+    for(const o of [...drawables,...actors].sort((a,b)=>a.y-b.y)){
+      if(o.kind){hotel.paint(ctx,o);continue}
+      if(o===player&&tube.riding())continue
+      const syncState=o===player?'live':resolveSyncState(o,api.online())
+      ctx.save()
+      if(syncState!=='live'&&typeof ctx.filter==='string')ctx.filter='grayscale(1)'
+      if(o!==player&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
+      const chair=o===player&&travel.seat()
+      sprites.avatar(ctx,chair?{...o,x:chair.x,y:chair.y,syncState}:{...o,syncState});ctx.restore()
+    }
+    const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
+    if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>230&&y-h/2<1830){
+      ctx.save()
+      ctx.globalAlpha=shroudAlpha
+      ctx.fillStyle='#130e22'
+      ctx.fillRect(-62,230,892,1600)
+      ctx.restore()
+    }
+    if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))
+    if(y+h/2>=220)atmo.effects(...scene)
+    placed.length=0
+    labelView=computeLabelView(x,y,w,h,zoom,domInsets())
+    const time=performance.now(),visibleActors=[]
+    for(const p of actors.reverse()){
+      if((p===player&&tube.riding())||p.ride)continue
+      if(Math.abs(p.x-x)>w/2+14)continue
+      if(p!==player&&shroudAlpha>0.5&&p.x>=-62&&p.y>=220&&p.y<1840)continue
+      const syncState=p===player?'live':resolveSyncState(p,api.online())
+      const baseLabel=api.contacts.label(p,true)
+      const label=syncState==='offline-authored*'?baseLabel+' *':syncState==='stale'?baseLabel+' · stale':baseLabel
+      tag(p,label,66,false)
+      visibleActors.push(p)
+    }
+    // Give every visible speaker a turn before placing older bubbles.
+    let paintedBubble=false
+    for(let i=0;i<3;i++)for(const p of visibleActors){
+      const line=bubbles.lines(p.id,time)[i]
+      if(line){tag(p,line.text,92,true);paintedBubble=true}
+    }
+    if(paintedBubble&&chat.length){
+      const latest=chat[chat.length-1]
+      if(latest.timingKey){
+        chatTiming.markPaint(latest.timingKey,time)
+        const summary=chatTiming.summary()
+        if(summary)canvas.dataset.chatTiming=JSON.stringify(summary)
+      }
+    }
+    for(const p of visibleActors){
+      const trophy=p.emote==='trophy'
+      if(!trophy&&!stickers.includes(p.emote))continue
+      if(!marks){tag(p,trophy?'🏆 Court top ten':p.emote,92,true);continue}
+      const box=placeLabel(p.x,p.y-(p.jump||0)-81,trophy?112:30,trophy?45:40,labelView,placed)
+      if(!box)continue
+      ctx.save()
+      const frozen=p!==player&&resolveSyncState(p,api.online())!=='live'
+      if(frozen&&typeof ctx.filter==='string')ctx.filter='grayscale(1)'
+      marks.drawMark(ctx,p,box,time,reduced||frozen)
+      ctx.restore()
+    }
+    canvas.dataset.x=Math.round(player.x);canvas.dataset.y=Math.round(player.y)
+  }
+  let lastReduced=mediaReduced
+  function frame(t){
+    rafId=0
+    if(roomClosed||document.hidden)return
+    const now=performance.now()
+    const dt=previous?Math.max(0,Math.min(.05,(t-previous)/1000)):0
+    previous=t
+    const curReduced=isReduced()
+    if(curReduced!==lastReduced){lastReduced=curReduced;scheduler?.setReducedMotion(curReduced)}
+    const input=directions()
+    const movingInput=Boolean(input.x||input.y||player.moving||player.jump>0||tube.riding())
+    const activeAnim=Boolean(emoteUntil||bubbles.lines(player.id,now)?.length||(!curReduced))
+    const plan=scheduler?scheduler.step(now,lastWorkMs,movingInput||activeAnim):{shouldDraw:true,requestIdleStop:false}
+    atmo.step(dt);player.drunk=atmo.drunk()
+    const p=player
+    nearby=gatherNearby(p,tube.objects(p.x,p.y),hotel.objects)
+    if(!tube.step(dt,input)&&!api.validating()&&!dialog.open&&compose.hidden)travel.step(dt,input,nearby)
+    else p.moving=false
+    if(p.emote==='fall'||p.emote==='sit')emoteUntil=0
+    else if((emoteUntil&&now>=emoteUntil)||interrupt(p.emote,p.moving,p.jump>0)||tube.riding()){
+      p.emote='';emoteUntil=0
+    }
+    active=near(p,nearby)
+    if(now-lastPose>=150){
+      api.contacts.poll()
+      refreshArcade()
+      api.pose();lastPose=now
+      session.capture(now,p,api.people(),api.online())
+      const pose={x:Math.round(p.x),y:Math.round(p.y),jump:Math.round(p.jump),emote:p.emote,game:p.game}
+      const s=JSON.stringify(pose)
+      if(s!==lastSample){log('pose',pose);lastSample=s}
+      const zone=api.room(p.x,p.y)
+      if(zone!==lastRoom){visit(api,zone);lastRoom=zone}
+      $('room').textContent=zone
+      $('status').textContent=api.validating()?'Checking route…':api.online()?'● Online · '+(api.people().length+1):'○ Offline *'
+    }
+    const hint=now<till?notice:tube.riding()?'':travel.seat()?'X · Stand':active?'X · '+active.label:''
+    if(hint!==$('hint').textContent)$('hint').textContent=hint
+    const motionEl=$('motion-note')
+    if(motionEl){
+      const motionText=formatReducedMotionIndicator(atmo.reducedMotionIndicator?.())
+      motionEl.textContent=motionText
+      motionEl.hidden=!motionText
+    }
+    if(ctx&&plan.shouldDraw)render(dt)
+    lastWorkMs=Math.max(0,performance.now()-now)
+    if(!plan.requestIdleStop)scheduleFrame()
+  }
+  async function boot(){
+    // Match the HTML preload's CORS and same-origin credentials defaults.
+    // Never put the personalized response in the service worker's shell cache.
+    const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
+    scope=hotelScope(store?.actor)
+    if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
+    const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({id,title,launch,namespace,featured})=>({id,title,launch,namespace,featured:featured===true}))
+    if(listings?.length)save('catalog',listings)
+    const available=listings?.length?listings:local('catalog',[])
+    api.catalog=catalog(available.filter(o=>o.id!=='lanterns'))
+    api.catalog.push({id:'lanterns',title:'Lanterns'})
+    const id=scope==='guest'?local('seed','u-'+crypto.randomUUID().replaceAll('-','').repeat(2)):scope
+    save('seed',id)
+    const n=parseInt(id.slice(-6),16)||101
+    Object.assign(player,{id,name:local('name',store?.actor?.alias||defaultAlias(n)),color:local('color',colors[n%colors.length]),avatar:store?.actor?.avatar||encodePortrait(portraitFor(id)),hue:n%360})
+    hide=local('hide',false)
+    Object.assign(api,connect(api,destination))
+    api.contacts=contacts(api,()=>{$('spoken').textContent=''})
+    addEventListener('storage',api.contacts.storage)
+    document.addEventListener('visibilitychange',api.contacts.poll)
+    addEventListener('pagehide',api.contacts.lock)
+    if(place){
+      $('exit').hidden=true
+      dialog.oncancel=e=>e.preventDefault()
+      roomGate(api,'Entering room','Checking access…')
+      const timeout=setTimeout(()=>{api.stop();roomDenied()},15000)
+      const admitted=await api.rooms.ready
+      clearTimeout(timeout)
+      if(!admitted||roomClosed)return
+      close()
+      document.querySelector('.sign b').textContent='ROOM'
+      $('exit').hidden=false
+      dialog.oncancel=e=>{e.preventDefault();close()}
+      $('talk').setAttribute('aria-label','Chat in this room')
+      field.setAttribute('aria-label','Room message')
+      field.placeholder='Message this room'
+      compose.querySelector('small').textContent='This room records chat.'
+    }
+    session=journal(api)
+    api.skin=skin(api);if(api.skin&&!api.skin.overrides)api.skin.overrides={};api.palette=api.skin.palette
+    sprites=art(api);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
+    hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
+    for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
+    tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)
+    cam={x:player.x,y:player.y}
+    refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))
+    refreshArcade()
+    directions=startInput()
+    scheduler=createFrameScheduler({prefersReducedMotion:isReduced()})
+    log('start',{game:'super'});log('settings',{sound:!atmo.muted()})
+    say((api.rooms.current()?.name||'Public room')+' · Chat and movement are recorded')
+    rafId=requestAnimationFrame(t=>{
+      if(roomClosed)return
+      frame(t)
+      if(!ctx){readRoom();return}
+      performance.mark('super:first-frame')
+      import('./marks.mjs').then(module=>{
+        chrome=module.chrome(api.skin.id)
+        marks=module
+        wake()
+      }).catch(()=>{})
+    })
+    if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.mjs',{scope:'./'}).catch(()=>{})
+  }
+  boot().catch(e=>{$('hint').textContent='Could not enter Super. Reload to try again.';console.error(e)})
 }
-boot().catch(e=>{$('hint').textContent='Could not enter Super. Reload to try again.';console.error(e)})

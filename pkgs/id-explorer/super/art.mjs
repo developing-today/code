@@ -3,7 +3,9 @@ import {poseClock} from './expressions.mjs'
 import {stitch} from './wardrobe.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
+export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
 const defaultNeon=['#78f0bd','#ff8194','#ffcf63','#9d9aff','#72ddeb','#fb98e6']
+const scaleFor=p=>SCALE_FACTORS[Object.hasOwn(SCALE_FACTORS,p?.scaleClass)?p.scaleClass:'medium']
 function seed(value) {
   const text=String(value)
   let h=2166136261
@@ -88,6 +90,11 @@ function fallback(c,n,primary,trim,t) {
 
 export function art(api) {
   const neon=api.skin?.neon?.length?api.skin.neon:defaultNeon
+  const overrides=api.skin?.overrides&&typeof api.skin.overrides==='object'?api.skin.overrides:{}
+  const coatOverride=typeof overrides.coat==='string'&&overrides.coat?overrides.coat:null
+  const trimOverride=typeof overrides.trim==='string'&&overrides.trim?overrides.trim:null
+  const skinTint=typeof overrides.skinTint==='string'&&overrides.skinTint?overrides.skinTint:null
+  const inkTone=typeof overrides.ink==='string'&&overrides.ink?overrides.ink:ink
   const media=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   const reduced=()=>!!(api.stage?.()?.still||media?.matches)
   const portraits=new Map(),motion=poseClock()
@@ -97,21 +104,39 @@ export function art(api) {
   }
   function avatar(c,p) {
     const id=p.id||p.name||'guest', variant=typeof p.avatar==='string'?p.avatar:'', key=[id,variant,p.hue,p.palette,p.color].join('|')
+    const now=Date.now()
     let sprite=portraits.get(key)
-    if(!sprite || (profiles && !sprite.ready)) {
-      const n=seed(id)
-      let head=null
+    const shouldRetry=sprite && !sprite.ready && profiles && now>=sprite.nextRetryAt
+    if(!sprite || shouldRetry) {
+      const n=sprite?.n??seed(id)
+      const retries=sprite?.retries??0
+      let head=null,failed=false
       if(profiles && (!variant || variant.startsWith('p2:'))) {
-        try { head=faceImage(profiles,id,variant,p.hue,p.palette) } catch { /* use pixel face */ }
+        try { head=faceImage(profiles,id,variant,p.hue,p.palette); if(!head) failed=true } catch { failed=true }
       }
-      const primary=p.color||neon[n%neon.length],trim=neon[(n>>>8)%neon.length]
-      sprite={head,n,primary,trim,ready:!!profiles}
+      const primary=p.color||coatOverride||neon[n%neon.length],trim=trimOverride||neon[(n>>>8)%neon.length]
+      const nextRetries=failed?retries+1:retries
+      const ready=!!head || (!failed && !!profiles) || nextRetries>=5
+      sprite={head,n,primary,trim,ready,retries:nextRetries,nextRetryAt:failed?now+1000:0}
+      if(head && typeof head==='object' && 'onerror' in head) {
+        const ref=sprite
+        head.onerror=()=>{
+          ref.head=null
+          ref.retries+=1
+          ref.ready=ref.retries>=5
+          ref.nextRetryAt=Date.now()+1000
+        }
+      }
       if(portraits.size>=192) portraits.delete(portraits.keys().next().value)
       portraits.set(key,sprite)
     }
-    const {head,n,primary,trim}=sprite
-    const still=reduced() || (p.id!==api.player?.id && !api.online())
-    const now=Date.now(),ms=still?1200:now+n%1321
+    const {head,n}=sprite
+    const syncState=p.syncState??'live', isStale=syncState!=='live'
+    const primary=isStale?'#7f828d':(coatOverride&&!p.color?coatOverride:sprite.primary)
+    const trim=isStale?'#b2b5be':(trimOverride||sprite.trim)
+    const online=typeof api.online==='function'?api.online():true
+    const still=reduced() || (p.id!==api.player?.id && (!online || isStale))
+    const ms=still?1200:now+n%1321
     const pose=motion(id,p.emote,now,still)
     const dance=p.emote==='dance'||p.emote==='dance_rave'
     const oneArm=p.emote==='tip_hat'||p.emote==='wave'
@@ -120,13 +145,18 @@ export function art(api) {
     const beat=pose?.waveSin??Math.sin(ms/124)
     const swing=(dance||p.moving)&&!still?beat:0
     const bounce=still?0:Math.round(pose?.bobPx??(p.moving?Math.abs(beat)*2:Math.sin(ms/382)*.7))
+    const s=scaleFor(p)
     c.save()
+    if(isStale) {
+      if(typeof c.filter==='string') c.filter='grayscale(1)'
+      else c.globalAlpha=(typeof c.globalAlpha==='number'?c.globalAlpha:1)*.78
+    }
     c.translate(Math.round(p.x),Math.round(p.y))
     c.fillStyle='#100e205e'
     c.beginPath()
-    c.ellipse(0,0,fall?22:13,5,0,0,Math.PI*2)
+    c.ellipse(0,0,(fall?22:13)*s,5*s,0,0,Math.PI*2)
     c.fill()
-    c.scale(p.face===-1?-1:1,1)
+    c.scale((p.face===-1?-1:1)*s,s)
     c.translate(0,seat?-8:-Math.round(jump))
     if(fall) {c.translate(-19,-3);c.rotate(Math.PI*.46)}
     else if(!still)c.rotate((pose?.tiltRad??0)+buzz*.19*Math.sin(ms/250))
@@ -169,6 +199,16 @@ export function art(api) {
       c.imageSmoothingEnabled=true
       c.drawImage(head,-20,-49,40,40)
     } else fallback(c,n,primary,trim,ms)
+    if(skinTint) {
+      c.save()
+      c.globalAlpha=.18
+      box(c,-10,-40,20,19,skinTint)
+      c.restore()
+    }
+    if(inkTone!==ink) {
+      // Accent rim when skin overrides ink.
+      box(c,-8,-22,16,1,inkTone)
+    }
     if(buzz>.03) {
       box(c,-9,-25,5,2,'#ff6e78')
       box(c,5,-25,5,2,'#ff6e78')

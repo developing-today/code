@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { atmosphere, audible, soundField, denTime, birdPose, overflight, mixSettings, blocked, crosses, sky, strength, trajectory } from './atmosphere.mjs'
-import { pitches } from './floor.mjs'
+import { atmosphere, audible, soundField, denTime, birdPose, overflight, mixSettings, blocked, crosses, sky, strength, trajectory, createBarrierCache, reducedMotionIndicator, MAX_BALL_SPEED } from './atmosphere.mjs'
+import { floor, pitches } from './floor.mjs'
 
 const kick={x:0,y:0,z:0,vx:480,vy:0,vz:0}
 
@@ -230,4 +230,83 @@ test('gesture oracle • den voices wait for input, fire once per step and obey 
   env.mute()
   env.step()
   assert.ok(started.length>count)
+})
+
+test('trajectory fuzz oracle • NaN/Infinity/null sanitize cleanly and extreme velocity clamps fast',()=>{
+  const bad=trajectory({x:NaN,y:Infinity,z:-9,vx:NaN,vy:Infinity,vz:Infinity},[null,{x:NaN,y:0,w:10,h:10}])
+  assert.ok(bad.frames.every(f=>Number.isFinite(f.x)&&Number.isFinite(f.y)&&Number.isFinite(f.z)&&f.z>=0))
+  const t0=performance.now()
+  const extreme=trajectory({x:0,y:0,z:0,vx:1e6,vy:1e6,vz:0},[])
+  const ms=performance.now()-t0
+  assert.ok(ms<25,'extreme trajectory too slow: '+ms+'ms')
+  assert.ok(Math.hypot(extreme.frames[0].vx,extreme.frames[0].vy)<=MAX_BALL_SPEED+1e-6)
+  // Normal kick speeds (480 / 620) must never be clamped.
+  assert.equal(trajectory({x:0,y:0,z:0,vx:620,vy:0,vz:54},[]).frames[0].vx,620)
+})
+
+test('barrier cache oracle (#27766) • matches uncached scan, invalidates on gate toggle, computes <1ms per step',()=>{
+  const state={}
+  const model=floor({catalog:[{id:'rally',title:'Rally'}],read:(k,d)=>state[k]??d})
+  const cache=createBarrierCache(model.objects)
+  const sources=model.objects.filter(o=>['music','jukebox','fire','desk','fridge','window'].includes(o.kind))
+  const rawBarriers=cache.all()
+  const listener={x:2470,y:1900}
+  const cached=soundField(listener,sources,cache)
+  const uncached=soundField(listener,sources,rawBarriers)
+  assert.equal(cached.size,uncached.size)
+  for(const [src,val] of uncached)assert.ok(Math.abs(cached.get(src)-val)<1e-12)
+  const v0=cache.version()
+  state.gate1s=false
+  const v1=cache.version()
+  assert.ok(v1>v0)
+  // Verify attenuation changes across an open gate vs closed gate.
+  const srcBehind={kind:'jukebox',x:2470,y:2200,w:40,h:40}
+  const gateOpen=audible({x:2470,y:1900},srcBehind,cache)
+  state.gate1s=true
+  const gateClosed=audible({x:2470,y:1900},srcBehind,cache)
+  assert.ok(gateOpen>gateClosed)
+  const t0=performance.now()
+  for(let i=0;i<200;i++)soundField(listener,sources,cache)
+  const perStep=(performance.now()-t0)/200
+  assert.ok(perStep<1,'cached soundField exceeded 1ms: '+perStep)
+})
+
+test('reducedMotionIndicator & server clockOffset oracle (S8.14, S9.5)',t=>{
+  assert.equal(reducedMotionIndicator(0.8,false),null)
+  assert.equal(reducedMotionIndicator(0.01,true),null)
+  assert.equal(reducedMotionIndicator(NaN,true),null)
+  assert.deepEqual(reducedMotionIndicator(0.1,true),{level:0.1,label:'mild',tellLevel:1})
+  assert.deepEqual(reducedMotionIndicator(0.4,true),{level:0.4,label:'tipsy',tellLevel:2})
+  assert.deepEqual(reducedMotionIndicator(0.8,true),{level:0.8,label:'heavy_intoxication',tellLevel:3})
+  const noon=18*3600000
+  t.mock.method(Date,'now',()=>noon)
+  const writes=[]
+  const env=atmosphere({player:{x:pitches[0].x-30,y:pitches[0].y},objects:[],read:(k,d)=>d,local:(k,d)=>d,write:(...a)=>writes.push(a),clockOffsetMs:0})
+  env.step()
+  assert.equal(env.night(),false)
+  env.setClockOffset(12*3600000)
+  env.setClockOffset(NaN)
+  assert.equal(env.clockOffset(),12*3600000)
+  env.step()
+  assert.equal(env.night(),true)
+  assert.equal(env.kick(),true)
+  assert.equal(writes[0][1].t,noon+12*3600000)
+})
+
+test('Warehouse ball draw oracle (#27723) • atmo.draw renders loose ball north of y=220 while atmo.effects stays silent',()=>{
+  let draws=0
+  const c=new Proxy({
+    save(){},restore(){},
+    fillRect(...args){assert.ok(args.every(Number.isFinite));draws++},
+    createRadialGradient(){return {addColorStop(){}}}
+  },{get:(o,key)=>o[key]??(()=>{})})
+  const env=atmosphere({
+    player:{x:0,y:120},objects:[],local:(k,d)=>d,
+    read:(k,d)=>k==='ball0'?{x:0,y:120,z:0,vx:0,vy:0,vz:0,t:0}:d,
+  })
+  env.step()
+  env.effects(c,0,0,320,500)
+  assert.equal(draws,0)
+  env.draw(c,0,120,320,240)
+  assert.ok(draws>0)
 })
