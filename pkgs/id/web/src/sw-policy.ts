@@ -242,7 +242,13 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     const cached = await shell.match(request.url);
     if (cached) return cached;
     const response = await fetchFn(request);
-    if (response.ok) await shell.put(request.url, response.clone());
+    if (response.ok) {
+      try {
+        await shell.put(request.url, response.clone());
+      } catch {
+        // The live response is still usable when optional caching fails.
+      }
+    }
     return response;
   }
 
@@ -259,7 +265,11 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
       return offlineBlobResponse();
     }
     if (isCacheableBlobResponse(response)) {
-      await blobs.put(key, response.clone());
+      try {
+        await blobs.put(key, response.clone());
+      } catch {
+        return response;
+      }
       await trimCache(blobs, MAX_CACHED_BLOBS);
     }
     return response;
