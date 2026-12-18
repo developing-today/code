@@ -126,7 +126,11 @@ def read_example(name):
 def encode_changed(original, value):
     # Preserve exact bytes for a semantically unchanged input. In particular,
     # its hash is part of the checker report and must not drift on a no-op.
-    return original if decode(original) == value else encode(value)
+    # Sorted JSON ignores object key order but does not inherit Python's
+    # equality between True, 1, and 1.0. Never hash the comparison form.
+    before = json.dumps(decode(original), sort_keys=True, allow_nan=False)
+    after = json.dumps(value, sort_keys=True, allow_nan=False)
+    return original if before == after else encode(value)
 
 
 def generate(binary):

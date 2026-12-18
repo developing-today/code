@@ -178,6 +178,21 @@ class ContractMetadataTest(unittest.TestCase):
                     before,
                 )
 
+    def test_pin_type_changes_force_a_fixture_rewrite(self):
+        correct = {"contract": {"version": 1, "revision": 1, "digest": "pin"}}
+        for version, revision in (("true", "1"), ("1", "true"), ("1.0", "1")):
+            with self.subTest(version=version, revision=revision):
+                original = (
+                    '{"contract":{"version":' + version + ',"revision":'
+                    + revision + ',"digest":"pin"}}'
+                ).encode()
+                self.assertEqual(fixture.encode_changed(original, correct), fixture.encode(correct))
+
+    def test_pin_noop_preserves_original_bytes_and_object_key_order(self):
+        original = b'{ "contract" : { "version": 1, "digest": "pin", "revision": 1 } }'
+        reordered = {"contract": {"digest": "pin", "revision": 1, "version": 1}}
+        self.assertEqual(fixture.encode_changed(original, reordered), original)
+
     def test_duplicate_frame_key_is_rejected_by_loader(self):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key: inspection"):
             fixture.decode('{"client_frames":{"inspection":{},"inspection":{}}}')
