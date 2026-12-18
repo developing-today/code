@@ -237,12 +237,22 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     }
   }
 
+  async function readOptionalCache(name: string, key: string) {
+    try {
+      const cache = await caches.open(name);
+      const cached = await cache.match(key);
+      return { cache, cached };
+    } catch {
+      // A browser that denies CacheStorage can still serve live resources.
+      return { cache: undefined, cached: undefined };
+    }
+  }
+
   async function assetCacheFirst(manifest: ShellManifest, request: Request): Promise<Response> {
-    const shell = await caches.open(shellCacheName(manifest));
-    const cached = await shell.match(request.url);
+    const { cache: shell, cached } = await readOptionalCache(shellCacheName(manifest), request.url);
     if (cached) return cached;
     const response = await fetchFn(request);
-    if (response.ok) {
+    if (shell && response.ok) {
       try {
         await shell.put(request.url, response.clone());
       } catch {
@@ -255,8 +265,7 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
   async function blobCacheFirst(request: Request): Promise<Response> {
     // The query (`?filename=`) selects the served headers, so it stays in the key.
     const key = pageCacheKey(request.url);
-    const blobs = await caches.open(BLOBS_CACHE_NAME);
-    const cached = await blobs.match(key);
+    const { cache: blobs, cached } = await readOptionalCache(BLOBS_CACHE_NAME, key);
     if (cached) return cached;
     let response: Response;
     try {
@@ -264,7 +273,7 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     } catch {
       return offlineBlobResponse();
     }
-    if (isCacheableBlobResponse(response)) {
+    if (blobs && isCacheableBlobResponse(response)) {
       try {
         await blobs.put(key, response.clone());
       } catch {
