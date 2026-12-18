@@ -509,6 +509,17 @@ fn collect_inline_text(node: &SemanticNode, out: &mut String) {
     }
 }
 
+fn projected_audio_label(el: &SemanticElement, preferred: &str, alternate: &str, default: &str) -> String {
+    let readable = |key| {
+        attr_str(el, key)
+            .map(strip_controls)
+            .filter(|label| !label.trim().is_empty())
+    };
+    readable(preferred)
+        .or_else(|| readable(alternate))
+        .unwrap_or_else(|| default.to_owned())
+}
+
 fn project_node(
     node: &SemanticNode,
     indent: usize,
@@ -681,11 +692,7 @@ fn project_node(
                 }
             }
             "music-score" => {
-                let label = attr_str(el, "title")
-                    .or_else(|| attr_str(el, "caption"))
-                    .map(strip_controls)
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| "Music".to_owned());
+                let label = projected_audio_label(el, "title", "caption", "Music");
                 let mut parts = Vec::new();
                 if let Some(fmt) = attr_str(el, "format")
                     .map(|f| f.trim().to_ascii_lowercase())
@@ -705,11 +712,7 @@ fn project_node(
                 }
             }
             "ambient-loop" => {
-                let label = attr_str(el, "caption")
-                    .or_else(|| attr_str(el, "label"))
-                    .map(strip_controls)
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| "Ambient".to_owned());
+                let label = projected_audio_label(el, "caption", "label", "Ambient");
                 match attr_number(el, "gain").filter(|g| (0.0..=1.0).contains(g)) {
                     Some(gain) => lines.push(format!(
                         "{pad}[{} (loop; {}%)]",
@@ -720,11 +723,7 @@ fn project_node(
                 }
             }
             "spatial-source" => {
-                let label = attr_str(el, "caption")
-                    .or_else(|| attr_str(el, "label"))
-                    .map(strip_controls)
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| "Sound source".to_owned());
+                let label = projected_audio_label(el, "caption", "label", "Sound source");
                 let has_any = ["x", "y", "z"].iter().any(|k| el.attrs.contains_key(*k));
                 if has_any {
                     let x = el
@@ -935,6 +934,23 @@ mod tests {
         assert!(text.contains("Load: 1 4.5 2"), "{text}");
         assert!(text.contains("- src"), "{text}");
         assert!(text.contains("- main.rs"), "{text}");
+    }
+
+    #[test]
+    fn wire_audio_projection_preserves_readable_alternate_labels() {
+        let root = r#"{"kind":"page","children":[
+            {"kind":"music-score","attrs":{"title":"  ","caption":"Evening score"}},
+            {"kind":"ambient-loop","attrs":{"caption":"  ","label":"Window rain"}},
+            {"kind":"spatial-source","attrs":{"caption":"  ","label":"Harbor buoy"}}
+        ]}"#;
+        let parsed = parse_surface(&v2_surface(2, root)).unwrap().unwrap();
+        let WorldSurface::Semantic(surface) = parsed else {
+            panic!("expected WorldSurface::Semantic");
+        };
+        let text = surface.text_projection();
+        assert!(text.contains("[Evening score]"), "{text}");
+        assert!(text.contains("[Window rain (loop)]"), "{text}");
+        assert!(text.contains("[Spatial: Harbor buoy]"), "{text}");
     }
 
     #[test]
