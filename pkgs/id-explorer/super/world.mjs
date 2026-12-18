@@ -7,6 +7,7 @@ import {trajectory} from './atmosphere.mjs'
 // Requires a SQLite-backed Durable Object binding named SUPER_WORLD.
 const LIMIT = 96, WINDOW = 65536, SPEED = 400
 const FRAME_MS = 5, FRAME_MIN_SOCKETS = 4
+const COMMIT_MS = 2, COMMIT_LIMIT = 16
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
 const safe = (s,n) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,n) : ''
 const size = s => new TextEncoder().encode(s).length
@@ -289,6 +290,7 @@ export class SuperWorld {
     if(this.frame.players.length>=LIMIT)this.flushPoses()
   }
   flushPoses() {
+    this.commitPoses()
     const frame=this.frame
     if(!frame)return
     this.frame=null
@@ -315,13 +317,64 @@ export class SuperWorld {
   record(actor,kind,payload) {
     const [{seq}]=[...this.sql.exec('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?) RETURNING seq',
       Date.now(),actor,kind,JSON.stringify(payload))]
+    this.trim(seq)
+    return seq
+  }
+  trim(seq) {
     if(!(seq%512)) {
       this.sql.exec('DELETE FROM events WHERE seq<=?',seq-WINDOW)
       this.sql.exec('DELETE FROM anchors WHERE id IN (SELECT id FROM anchors WHERE updated<? LIMIT 512)',Date.now()-30*86400000)
     }
-    return seq
+  }
+  // Experimental, separately negotiated. One validated movement per socket.
+  // A second message from that socket observes its committed predecessor.
+  queueCommit(ws,a,data) {
+    if(!this.commits) {
+      if(this.ctx.getWebSockets().length<FRAME_MIN_SOCKETS)return false
+      const group=this.commits={moves:new Map()}
+      group.timer=setTimeout(()=>{
+        if(this.commits===group)this.commitPoses()
+      },COMMIT_MS)
+    }
+    this.commits.moves.set(ws,{a,payload:JSON.stringify(data)})
+    if(this.commits.moves.size>=COMMIT_LIMIT)this.commitPoses()
+    return true
+  }
+  commitPoses() {
+    const group=this.commits
+    if(!group)return
+    this.commits=null
+    clearTimeout(group.timer)
+    // Each statement has <=80 bound parameters, with no interpolated inputs.
+    const events=[],anchors=[]
+    for(const {a,payload} of group.moves.values()) {
+      const {id,x,y}=a.player
+      events.push(a.time,id,'pose',payload)
+      anchors.push(id,x,y,a.n,a.time)
+    }
+    const rows=shape=>Array(group.moves.size).fill(shape).join(',')
+    try {
+      this.ctx.storage.transactionSync(()=>{
+        const ids=[...this.sql.exec('INSERT INTO events(at,actor,kind,payload) VALUES '+
+          rows('(?,?,?,?)')+' RETURNING seq',...events)]
+        this.sql.exec('INSERT OR REPLACE INTO anchors VALUES '+rows('(?,?,?,?,?)'),...anchors)
+        for(const {seq} of ids)this.trim(seq)
+      })
+    } catch(error) {
+      // None of these local traces was accepted. A reconnect replays against
+      // the last good anchor. Never acknowledge a failed storage transaction.
+      for(const ws of group.moves.keys())try{ws.close(1011,'Commit failed')}catch{}
+      throw error
+    }
+    for(const [ws,{a}] of group.moves) {
+      try {ws.serializeAttachment(a)}
+      catch {try{ws.close(1011,'Session failed')}catch{}}
+      this.queuePose(ws,a.player)
+      if(ws.readyState===1)send(ws,{type:'ack',x:a.player.x,y:a.player.y,n:a.n})
+    }
   }
   save(ws,a,kind,data) {
+    if(kind==='pose'&&a.commit===1&&this.queueCommit(ws,a,data))return
     const p=a.player
     this.ctx.storage.transactionSync(()=>{
       this.record(p.id,kind,data)
@@ -337,7 +390,9 @@ export class SuperWorld {
     let m
     try { m=JSON.parse(raw) } catch { return ws.close(1007,'json') }
     if(m?.type!=='pose')this.flushPoses()
+    else if(this.commits?.moves.has(ws))this.commitPoses()
     const a=ws.deserializeAttachment(),now=Date.now()
+    if(a.commit!==1)this.commitPoses()
     if(!m||!charge(a,now,m.type==='chat'?10:m.type==='postcard'?5:m.type==='edit'?4:1)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
     if(m.type==='hi'&&!a.player&&typeof m.key==='string'&&/^[a-f0-9-]{36}$/.test(m.key)) {
@@ -354,10 +409,11 @@ export class SuperWorld {
       const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
       a.player={...profile(m),id,x,y,view:''}
       if(m.batch===1)a.batch=1
+      if(a.batch===1&&m.commit===1)a.commit=1
       a.n=n
       a.time=updated
       a.credit=500
-      send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws),at:now})
+      send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws),at:now,commit:a.commit})
       this.save(ws,a,'join',a.player)
       return
     }
