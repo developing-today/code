@@ -229,3 +229,39 @@ fn native_note_uses_a_standard_text_control_and_retains_its_name() {
         );
     }
 }
+
+#[test]
+fn native_titled_panel_preserves_the_region_name_and_child_content() {
+    let document = id_render::parse_and_validate(
+        r#"<document version="1"><page title="Settings"><panel title="Storage"><text>Local files.</text></panel></page></document>"#,
+    )
+    .expect("titled panel document validates");
+    for (platform, expected) in [
+        ("mac", "grouped box composition"),
+        ("windows", "card container composition"),
+        ("gnome", "card style class composition"),
+    ] {
+        let target = TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: BTreeSet::new(),
+        };
+        let composed = compose_document(&document, &target, &ComposeData::default()).unwrap();
+        let (native, report) = lower_native(&document, &composed).unwrap();
+        let panel = &native.a11y.children[0].children[0];
+        assert_eq!(panel.kind, "panel", "{platform}");
+        assert_eq!(panel.role, "region with label", "{platform}");
+        assert_eq!(panel.name, "Storage", "{platform}");
+        assert_eq!(panel.children[0].name, "Local files.", "{platform}");
+        assert!(
+            native.control_sequence.iter().any(|entry| {
+                entry.kind == "panel" && entry.control == expected
+            }),
+            "{platform}"
+        );
+        assert!(
+            !report.element_defaults.iter().any(|entry| entry.kind == "panel"),
+            "{platform}"
+        );
+    }
+}

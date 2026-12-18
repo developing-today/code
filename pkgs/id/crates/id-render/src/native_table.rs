@@ -79,6 +79,12 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
         gnome: "card style class composition",
     },
     ControlRow {
+        kind: "panel",
+        mac: "grouped box composition",
+        windows: "card container composition",
+        gnome: "card style class composition",
+    },
+    ControlRow {
         kind: "nav",
         mac: "source-list sidebar",
         windows: "NavigationView",
