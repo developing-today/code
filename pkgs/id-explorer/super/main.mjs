@@ -1,5 +1,5 @@
 import {placeLabel,wrapBubble} from './labels.mjs'
-import {account,takeRoom,storageKey,roomGate,rooms} from './places.mjs'
+import {account,hotelScope,takeRoom,storageKey,roomGate,rooms} from './places.mjs'
 import {choices,duration,interrupt,speech,stickers} from './expressions.mjs'
 import {contacts,editContact,friends} from './contacts.mjs'
 import {postcards} from './postcards.mjs'
@@ -425,7 +425,7 @@ async function boot(){
   // Match the HTML preload's CORS and same-origin credentials defaults.
   // Never put the personalized response in the service worker's shell cache.
   const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
-  scope=store?.actor?.guest===false&&store.actor.id||'guest'
+  scope=hotelScope(store?.actor)
   if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
   const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({id,title,launch,namespace,featured})=>({id,title,launch,namespace,featured:featured===true}))
   if(listings?.length)save('catalog',listings)
