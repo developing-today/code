@@ -53,7 +53,8 @@ fleet queue dispatch --repo developing-today/code --ref <branch-or-sha> \
 
 The choices are `core` (residency tests), `cli` (app manifest tests),
 `web` (HTML template tests), `render` (portable renderer parser and validation
-integration tests), `reach` (ID Rust module coverage), `book`
+integration tests), `netsim` (one exact seeded replay-window test),
+`reach` (ID Rust module coverage), `book`
 (ID documentation checks), and `roster` (app roster checks). They run
 sequentially as selected, with Rust incrementality disabled for this
 short-lived runner. Run `bash .github/scripts/id-smoke-check.sh --print web reach`
