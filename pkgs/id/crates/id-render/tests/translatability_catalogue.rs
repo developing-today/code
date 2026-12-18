@@ -106,7 +106,6 @@ fn three_way_39_element_vocabulary_bijection_and_table_coverage() {
                 | "code"
                 | "pre"
                 | "divider"
-                | "panel"
                 | "split"
                 | "status-bar"
                 | "embed-slot"
