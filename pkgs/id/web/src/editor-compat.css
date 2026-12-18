@@ -166,6 +166,47 @@ img.ProseMirror-separator {
   padding: 0 2px;
 }
 
+/* Auto-collapsed editor chrome (#26242): the controller in
+   editor-chrome.ts toggles .editor-chrome-collapsed on .editor-page
+   after idle; the header/footer shrink to a slim bar. Hover and
+   focus-within re-expand them in pure CSS too, so a focused control is
+   never left inside invisible chrome. */
+.editor-page .editor-inline-header,
+.editor-page .editor-inline-footer:not(.floating) {
+  transition:
+    max-height 0.2s ease,
+    opacity 0.2s ease,
+    padding 0.2s ease;
+}
+
+.editor-page.editor-chrome-collapsed .editor-inline-header {
+  max-height: 6px;
+  min-height: 6px;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  opacity: 0.35;
+}
+
+.editor-page.editor-chrome-collapsed .editor-inline-footer:not(.floating) {
+  max-height: 6px;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  opacity: 0.35;
+}
+
+.editor-page.editor-chrome-collapsed .editor-inline-header:hover,
+.editor-page.editor-chrome-collapsed:focus-within .editor-inline-header,
+.editor-page.editor-chrome-collapsed .editor-inline-footer:not(.floating):hover,
+.editor-page.editor-chrome-collapsed:focus-within .editor-inline-footer:not(.floating) {
+  max-height: 64px;
+  padding-top: revert;
+  padding-bottom: revert;
+  overflow: visible;
+  opacity: 1;
+}
+
 /* Legacy styles - hide if present */
 .editor-page-header,
 .editor-page-footer {
