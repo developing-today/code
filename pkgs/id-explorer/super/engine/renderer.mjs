@@ -61,6 +61,8 @@ export function createFrameScheduler(opts = {}) {
   let fastStreak = 0;
   let targetHzOverride = opts.targetHz ?? null;
   let prefersReducedMotion = Boolean(opts.prefersReducedMotion);
+  let dirty = true;
+  let wasActive = Boolean(opts.initialActive);
 
   function setTargetHz(hz) {
     targetHzOverride = hz === 30 || hz === 60 ? hz : null;
@@ -68,7 +70,15 @@ export function createFrameScheduler(opts = {}) {
   }
 
   function setReducedMotion(enabled) {
-    prefersReducedMotion = Boolean(enabled);
+    const next = Boolean(enabled);
+    if (next !== prefersReducedMotion) {
+      prefersReducedMotion = next;
+      dirty = true;
+    }
+  }
+
+  function markDirty() {
+    dirty = true;
   }
 
   function reset(nowMs = 0) {
@@ -78,13 +88,17 @@ export function createFrameScheduler(opts = {}) {
     slowStreak = 0;
     fastStreak = 0;
     effectiveDrawHz = targetHzOverride ?? drawHz;
+    dirty = true;
+    wasActive = Boolean(opts.initialActive);
   }
 
-  function step(nowMs, lastWorkMs = 0, hasActivity = true) {
+  function step(nowMs, lastWorkMs = null, hasActivity = true) {
     const t = Number.isFinite(nowMs) ? nowMs : 0;
     if (lastSimMs === null) {
       lastSimMs = t;
       lastDrawMs = t;
+      dirty = false;
+      wasActive = Boolean(hasActivity);
       return {
         simSteps: 0,
         simDtSec: 1 / simHz,
@@ -109,8 +123,25 @@ export function createFrameScheduler(opts = {}) {
       simAccumMs -= rawSteps * simStepMs;
     }
 
+    const idleStop = Boolean(prefersReducedMotion && !hasActivity);
+    if (hasActivity) {
+      wasActive = true;
+    } else if (wasActive) {
+      dirty = true;
+      wasActive = false;
+    }
+    if (idleStop) {
+      simAccumMs = 0;
+    }
+
     // Monitor frame cost to auto-fallback 60 Hz -> 30 Hz under sustained load.
-    if (targetHzOverride === null && Number.isFinite(lastWorkMs) && lastWorkMs > 0) {
+    // Explicitly allow 0ms fast frames so sub-millisecond frames recover from 30Hz -> 60Hz.
+    if (
+      targetHzOverride === null &&
+      lastWorkMs != null &&
+      Number.isFinite(lastWorkMs) &&
+      lastWorkMs >= 0
+    ) {
       if (lastWorkMs > slowFrameMs) {
         slowStreak += 1;
         fastStreak = 0;
@@ -129,11 +160,11 @@ export function createFrameScheduler(opts = {}) {
     const activeHz = targetHzOverride ?? effectiveDrawHz;
     const drawIntervalMs = 1000 / activeHz;
     const drawReady = lastDrawMs === null || t - lastDrawMs >= drawIntervalMs - 0.5;
-    const idleSuppressed = prefersReducedMotion && !hasActivity && rawSteps === 0;
-    const shouldDraw = !idleSuppressed && drawReady;
+    const shouldDraw = dirty || (!idleStop && drawReady);
 
     if (shouldDraw) {
       lastDrawMs = t;
+      dirty = false;
     }
 
     return {
@@ -142,13 +173,14 @@ export function createFrameScheduler(opts = {}) {
       shouldDraw,
       effectiveHz: activeHz,
       droppedTicks,
-      requestIdleStop: Boolean(idleSuppressed),
+      requestIdleStop: idleStop,
     };
   }
 
   return {
     step,
     reset,
+    markDirty,
     setTargetHz,
     setReducedMotion,
     getEffectiveHz: () => targetHzOverride ?? effectiveDrawHz,
@@ -212,13 +244,16 @@ function defaultDrawAvatar(ctx, entity, px, py, palette) {
 
   // Elevated body
   ctx.save();
-  ctx.translate(fin(px), fin(py - zLift));
-  if (entity.posture === "fall") {
-    ctx.rotate(Math.PI / 2);
+  try {
+    ctx.translate(fin(px), fin(py - zLift));
+    if (entity.posture === "fall") {
+      ctx.rotate(Math.PI / 2);
+    }
+    ctx.fillStyle = palette.avatarBody;
+    ctx.fillRect(fin(-rPx), fin(-rPx * 2.1), fin(rPx * 2), fin(rPx * 2.1));
+  } finally {
+    ctx.restore();
   }
-  ctx.fillStyle = palette.avatarBody;
-  ctx.fillRect(fin(-rPx), fin(-rPx * 2.1), fin(rPx * 2), fin(rPx * 2.1));
-  ctx.restore();
 }
 
 export function renderWorld(ctx, frame, viewport, camState, opts = {}) {
@@ -231,8 +266,8 @@ export function renderWorld(ctx, frame, viewport, camState, opts = {}) {
   const vh = fin(viewport.height, 360);
   const camX = fin(camState?.x, 0);
   const camY = fin(camState?.y, 0);
-  const viewW = fin(camState?.viewW, vw / TILE_PX);
-  const viewH = fin(camState?.viewH, vh / TILE_PX);
+  const viewW = Number.isFinite(camState?.viewW) && camState.viewW > 0 ? camState.viewW : vw / TILE_PX;
+  const viewH = Number.isFinite(camState?.viewH) && camState.viewH > 0 ? camState.viewH : vh / TILE_PX;
   const minX = camX - 2;
   const maxX = camX + viewW + 2;
   const minY = camY - 2;
@@ -309,6 +344,15 @@ export function renderWorld(ctx, frame, viewport, camState, opts = {}) {
 
     if (topology) {
       for (const obj of topology.getAllObjects?.() ?? []) {
+        if (
+          !obj ||
+          !Number.isFinite(obj.x) ||
+          !Number.isFinite(obj.y) ||
+          !Number.isFinite(obj.w ?? 0) ||
+          !Number.isFinite(obj.h ?? 0)
+        ) {
+          continue;
+        }
         if (obj.kind === "wall" && (obj.w > 1000 || obj.h > 1000)) {
           // Clip huge warehouse boundaries to visible slice so all draw args stay small & finite.
           const cx = clamp(obj.x, minX, maxX);
@@ -335,6 +379,15 @@ export function renderWorld(ctx, frame, viewport, camState, opts = {}) {
         });
       }
       for (const net of topology.getNets?.() ?? []) {
+        if (
+          !net ||
+          !Number.isFinite(net.x) ||
+          !Number.isFinite(net.y) ||
+          !Number.isFinite(net.w ?? 0) ||
+          !Number.isFinite(net.h ?? 0)
+        ) {
+          continue;
+        }
         if (net.x + net.w < minX || net.x > maxX || net.y + net.h < minY || net.y > maxY) continue;
         renderItems.push({
           id: net.id,
@@ -346,7 +399,9 @@ export function renderWorld(ctx, frame, viewport, camState, opts = {}) {
       }
     }
 
-    for (const ball of frame?.balls ?? []) {
+    const balls = Array.isArray(frame?.balls) ? frame.balls : [];
+    for (const ball of balls) {
+      if (!ball || !Number.isFinite(ball.x) || !Number.isFinite(ball.y)) continue;
       if (ball.x + 1 < minX || ball.x - 1 > maxX || ball.y + 1 < minY || ball.y - 1 > maxY) continue;
       renderItems.push({
         id: ball.id ?? "ball",
@@ -357,12 +412,14 @@ export function renderWorld(ctx, frame, viewport, camState, opts = {}) {
       });
     }
 
+    const entityList = Array.isArray(frame?.entities) ? frame.entities : [];
     const actors = [
-      ...(frame?.entities ?? []),
+      ...entityList,
       ...(frame?.avatar ? [frame.avatar] : []),
     ];
     for (const ent of actors) {
-      if (!ent || ent.x + 2 < minX || ent.x - 2 > maxX || ent.y + 2 < minY || ent.y - 2 > maxY) continue;
+      if (!ent || !Number.isFinite(ent.x) || !Number.isFinite(ent.y)) continue;
+      if (ent.x + 2 < minX || ent.x - 2 > maxX || ent.y + 2 < minY || ent.y - 2 > maxY) continue;
       renderItems.push({
         id: ent.id ?? "avatar",
         sortY: ent.y,
@@ -454,7 +511,7 @@ export function mountEngineLoop({
   let viewport = computeViewportScale(canvas.clientWidth, canvas.clientHeight);
   let rafId = 0;
   let destroyed = false;
-  let lastWorkMs = 0;
+  let lastWorkMs = null;
 
   function resize() {
     if (destroyed || !canvas.clientWidth || !canvas.clientHeight) return;
@@ -491,14 +548,19 @@ export function mountEngineLoop({
     lastWorkMs = Math.max(0, t1 - t0);
 
     if (!plan.requestIdleStop) {
-      requestDraw();
+      scheduleFrame();
+    }
+  }
+
+  function scheduleFrame() {
+    if (!rafId && !destroyed && !resolvedDoc?.hidden && resolvedWin?.requestAnimationFrame) {
+      rafId = resolvedWin.requestAnimationFrame(tick);
     }
   }
 
   function requestDraw() {
-    if (!rafId && !destroyed && !resolvedDoc?.hidden && resolvedWin?.requestAnimationFrame) {
-      rafId = resolvedWin.requestAnimationFrame(tick);
-    }
+    scheduler.markDirty();
+    scheduleFrame();
   }
 
   const onReducedChange = () => {

@@ -71,6 +71,7 @@ export function createInputController(opts = {}) {
   const runZone = Number.isFinite(opts.runZone) ? opts.runZone : STICK_RUN_ZONE;
   const owners = new Map(); // sourceId -> action
   const actionSources = new Map(); // action -> Set<sourceId>
+  const sweepHooks = new Set();
   const edgeQueue = { jump: false, action: false, kick: false };
   let runToggle = false;
   let modalOpen = false;
@@ -89,7 +90,20 @@ export function createInputController(opts = {}) {
     distance: 0,
   };
 
+  function runSweeps() {
+    for (const fn of sweepHooks) {
+      fn();
+    }
+  }
+
+  function registerSweep(fn) {
+    if (typeof fn !== "function") return () => {};
+    sweepHooks.add(fn);
+    return () => sweepHooks.delete(fn);
+  }
+
   function hasAction(action) {
+    runSweeps();
     const set = actionSources.get(action);
     return Boolean(set && set.size > 0);
   }
@@ -126,12 +140,26 @@ export function createInputController(opts = {}) {
 
   function setStick(dx, dy, stickOpts = {}) {
     if (modalOpen) return;
-    const dz = Number.isFinite(stickOpts.deadZone) ? stickOpts.deadZone : deadZone;
-    const rz = Number.isFinite(stickOpts.runZone) ? stickOpts.runZone : runZone;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+      releaseStick();
+      return;
+    }
+    const dz =
+      Number.isFinite(stickOpts?.deadZone) && stickOpts.deadZone >= 0
+        ? stickOpts.deadZone
+        : deadZone;
+    const rz =
+      Number.isFinite(stickOpts?.runZone) && stickOpts.runZone >= 0
+        ? stickOpts.runZone
+        : runZone;
     const length = Math.hypot(dx, dy);
+    if (!Number.isFinite(length)) {
+      releaseStick();
+      return;
+    }
 
     stick.active = true;
-    if (stickOpts.pointerId !== undefined) stick.pointerId = stickOpts.pointerId;
+    if (stickOpts?.pointerId !== undefined) stick.pointerId = stickOpts.pointerId;
     stick.dx = dx;
     stick.dy = dy;
     stick.distance = length;
@@ -195,9 +223,15 @@ export function createInputController(opts = {}) {
     if (modalOpen) cancelAll("modal");
   }
 
+  function hasActionRaw(action) {
+    const set = actionSources.get(action);
+    return Boolean(set && set.size > 0);
+  }
+
   function sample() {
-    const keyX = (hasAction("E") ? 1 : 0) - (hasAction("W") ? 1 : 0);
-    const keyY = (hasAction("S") ? 1 : 0) - (hasAction("N") ? 1 : 0);
+    runSweeps();
+    const keyX = (hasActionRaw("E") ? 1 : 0) - (hasActionRaw("W") ? 1 : 0);
+    const keyY = (hasActionRaw("S") ? 1 : 0) - (hasActionRaw("N") ? 1 : 0);
     let moveX = keyX;
     let moveY = keyY;
     const keyMag = Math.hypot(keyX, keyY);
@@ -211,14 +245,14 @@ export function createInputController(opts = {}) {
       moveY = stick.moveY;
     }
 
-    const jump = hasAction("jump") || edgeQueue.jump;
-    const action = hasAction("action") || edgeQueue.action;
-    const kick = hasAction("kick") || edgeQueue.kick;
+    const jump = hasActionRaw("jump") || edgeQueue.jump;
+    const action = hasActionRaw("action") || edgeQueue.action;
+    const kick = hasActionRaw("kick") || edgeQueue.kick;
 
     return {
       moveX,
       moveY,
-      run: hasAction("run") || runToggle || stick.sprinting,
+      run: hasActionRaw("run") || runToggle || stick.sprinting,
       jump,
       jumpPressed: jump,
       action,
@@ -249,10 +283,14 @@ export function createInputController(opts = {}) {
     setRunToggle,
     setModalOpen,
     cancelAll,
+    registerSweep,
     sample,
     consumeEdges,
     hasAction,
-    getOwnersSize: () => owners.size,
+    getOwnersSize: () => {
+      runSweeps();
+      return owners.size;
+    },
     getStick: () => ({ ...stick }),
   };
 }
@@ -292,6 +330,7 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
   let stickOriginY = 0;
   let stickDragging = false;
   let suppressCanvasClick = false;
+  const activeButtonPointers = new Map(); // sourceId -> btn
 
   function isModalOpen() {
     if (!resolvedDoc?.querySelector) return false;
@@ -301,8 +340,40 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
   function cancelIfUnavailable(reason) {
     activeStickPointer = null;
     stickDragging = false;
+    activeButtonPointers.clear();
     controller.cancelAll(reason);
   }
+
+  function syncModalState() {
+    if (isModalOpen()) {
+      activeStickPointer = null;
+      stickDragging = false;
+      suppressCanvasClick = false;
+      activeButtonPointers.clear();
+      controller.setModalOpen(true);
+      return true;
+    }
+    controller.setModalOpen(false);
+    return false;
+  }
+
+  function sweepDisconnected() {
+    if (resolvedDoc?.hidden || (canvas && canvas.isConnected === false)) {
+      activeButtonPointers.clear();
+      cancelIfUnavailable("disconnected");
+      return;
+    }
+    const rootDisconnected = controlsRoot?.isConnected === false;
+    for (const [sourceId, btn] of activeButtonPointers) {
+      if (rootDisconnected || btn.isConnected === false) {
+        controller.release(sourceId);
+        activeButtonPointers.delete(sourceId);
+      }
+    }
+  }
+
+  const unregisterSweep = controller.registerSweep?.(sweepDisconnected) ?? null;
+  signal.addEventListener("abort", () => unregisterSweep?.(), { once: true });
 
   if (resolvedWin) {
     resolvedWin.addEventListener("blur", () => cancelIfUnavailable("blur"), { signal });
@@ -311,11 +382,15 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
     resolvedWin.addEventListener(
       "keyup",
       (e) => {
+        sweepDisconnected();
         const mapped = mapKeyEventToAction(e);
         if (mapped) controller.release(mapped.sourceId);
       },
       { signal }
     );
+    for (const type of ["pointerup", "pointercancel"]) {
+      resolvedWin.addEventListener(type, () => sweepDisconnected(), { signal });
+    }
   }
 
   if (resolvedDoc) {
@@ -330,20 +405,17 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
       "keydown",
       (e) => {
         if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+        sweepDisconnected();
         if (resolvedDoc.hidden || (canvas && canvas.isConnected === false)) {
           cancelIfUnavailable("disconnected");
           return;
         }
-        if (isModalOpen()) {
-          controller.setModalOpen(true);
-          return;
-        }
-        controller.setModalOpen(false);
+        if (syncModalState()) return;
         if (isEditableElement(e.target)) return;
 
         const mapped = mapKeyEventToAction(e);
         if (!mapped) return;
-        if (mapped.action === "jump" && isButtonLike(e.target)) return;
+        if ((mapped.action === "jump" || mapped.action === "action") && isButtonLike(e.target)) return;
         e.preventDefault?.();
         if (e.repeat) return;
         controller.press(mapped.sourceId, mapped.action);
@@ -353,11 +425,15 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
     resolvedDoc.addEventListener(
       "keyup",
       (e) => {
+        sweepDisconnected();
         const mapped = mapKeyEventToAction(e);
         if (mapped) controller.release(mapped.sourceId);
       },
       { signal }
     );
+    for (const type of ["pointerup", "pointercancel"]) {
+      resolvedDoc.addEventListener(type, () => sweepDisconnected(), { signal });
+    }
   }
 
   if (canvas) {
@@ -365,13 +441,15 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
     canvas.addEventListener(
       "pointerdown",
       (e) => {
-        if (e.button !== 0 || (e.isPrimary !== undefined && !e.isPrimary)) return;
-        if (activeStickPointer !== null || resolvedDoc?.hidden || canvas.isConnected === false) return;
-        if (isModalOpen()) return void controller.setModalOpen(true);
+        if ((e.button !== undefined && e.button !== 0) || (e.isPrimary !== undefined && !e.isPrimary)) return;
+        sweepDisconnected();
+        if (resolvedDoc?.hidden || canvas.isConnected === false) return;
+        if (syncModalState()) return;
+        if (activeStickPointer !== null) return;
         suppressCanvasClick = false;
-        activeStickPointer = e.pointerId;
-        stickOriginX = e.clientX ?? 0;
-        stickOriginY = e.clientY ?? 0;
+        activeStickPointer = e.pointerId ?? 0;
+        stickOriginX = Number.isFinite(e.clientX) ? e.clientX : 0;
+        stickOriginY = Number.isFinite(e.clientY) ? e.clientY : 0;
         stickDragging = false;
         try {
           canvas.setPointerCapture?.(e.pointerId);
@@ -385,13 +463,21 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
     canvas.addEventListener(
       "pointermove",
       (e) => {
-        if (e.pointerId !== activeStickPointer) return;
-        if (resolvedDoc?.hidden || canvas.isConnected === false || isModalOpen()) {
+        if ((e.pointerId ?? 0) !== activeStickPointer) return;
+        if (resolvedDoc?.hidden || canvas.isConnected === false) {
           cancelIfUnavailable("interrupted");
           return;
         }
-        const dx = (e.clientX ?? 0) - stickOriginX;
-        const dy = (e.clientY ?? 0) - stickOriginY;
+        if (isModalOpen()) {
+          syncModalState();
+          return;
+        }
+        if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) {
+          controller.releaseStick();
+          return;
+        }
+        const dx = e.clientX - stickOriginX;
+        const dy = e.clientY - stickOriginY;
         if (Math.hypot(dx, dy) >= STICK_DEAD_ZONE) {
           stickDragging = true;
           suppressCanvasClick = true;
@@ -411,7 +497,7 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
       canvas.addEventListener(
         type,
         (e) => {
-          if (e.pointerId !== activeStickPointer) return;
+          if ((e.pointerId ?? 0) !== activeStickPointer) return;
           if (stickDragging) suppressCanvasClick = true;
           activeStickPointer = null;
           stickDragging = false;
@@ -443,20 +529,23 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
     for (const btn of controlsRoot.querySelectorAll("button[data-action]")) {
       const action = btn.dataset?.action;
       if (!action) continue;
-      let captured = false;
+      let pointerHandled = false;
 
       btn.addEventListener(
         "pointerdown",
         (e) => {
           if (e.button !== undefined && e.button !== 0) return;
-          if (resolvedDoc?.hidden || btn.isConnected === false || isModalOpen()) return;
-          captured = false;
+          sweepDisconnected();
+          if (resolvedDoc?.hidden || btn.isConnected === false || controlsRoot?.isConnected === false) return;
+          if (syncModalState()) return;
+          const pid = e.pointerId ?? 0;
+          const sourceId = `ptr:${pid}:${action}`;
           try {
-            btn.setPointerCapture?.(e.pointerId);
-            captured = true;
+            btn.setPointerCapture?.(pid);
           } catch {
-            captured = false;
+            // Pointer capture may be unavailable; pointerHandled tracks activation independently.
           }
+          pointerHandled = true;
           e.preventDefault?.();
           if (action === "run_toggle") {
             const next = btn.getAttribute?.("aria-pressed") !== "true";
@@ -464,7 +553,9 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
             controller.setRunToggle(next);
             return;
           }
-          controller.press(`ptr:${e.pointerId}:${action}`, action);
+          if (controller.press(sourceId, action)) {
+            activeButtonPointers.set(sourceId, btn);
+          }
         },
         { signal }
       );
@@ -473,7 +564,13 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
         btn.addEventListener(
           type,
           (e) => {
-            controller.release(`ptr:${e.pointerId}:${action}`);
+            const pid = e.pointerId ?? 0;
+            const sourceId = `ptr:${pid}:${action}`;
+            controller.release(sourceId);
+            activeButtonPointers.delete(sourceId);
+            if (type === "pointercancel") {
+              pointerHandled = false;
+            }
           },
           { signal }
         );
@@ -482,11 +579,15 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
       btn.addEventListener(
         "click",
         (e) => {
-          if (captured && (e.detail ?? 0) > 0) {
-            captured = false;
+          if (pointerHandled && (e.detail ?? 0) > 0) {
+            pointerHandled = false;
             e.stopImmediatePropagation?.();
             return;
           }
+          pointerHandled = false;
+          sweepDisconnected();
+          if (resolvedDoc?.hidden || btn.isConnected === false || controlsRoot?.isConnected === false) return;
+          if (syncModalState()) return;
           if (action === "run_toggle") {
             const next = btn.getAttribute?.("aria-pressed") !== "true";
             btn.setAttribute?.("aria-pressed", next ? "true" : "false");
@@ -507,6 +608,7 @@ export function attachInputDom({ controller, canvas = null, controlsRoot = null,
   return {
     isModalOpen,
     destroy() {
+      unregisterSweep?.();
       cancelIfUnavailable("destroy");
       listeners.abort();
     },

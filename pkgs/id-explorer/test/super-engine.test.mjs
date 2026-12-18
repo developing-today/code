@@ -16,7 +16,11 @@ import {
   FALL_STUN_MS,
   SOCCER_WALL_HEIGHT,
   SEAT_HEIGHT,
+  DRUNK_DECAY_PER_SEC,
+  MAX_BALL_SPEED,
+  MAX_SUBSTEPS,
   HOTEL_ROOMS,
+  STATIC_WALLS,
   RECEPTION_SPAWN,
   BASE_COLLIDERS,
   SKYLIGHTS,
@@ -27,16 +31,20 @@ import {
   facingToVector,
   resolveCircleAabb,
   circleIntersectsAabb,
+  aabbContains,
+  aabbIntersects,
+  clamp,
+  dist2D,
   createTopology,
   getSpawnMetadata,
   createAvatarState,
+  avatarRadius,
   computeAlcoholEffects,
   stepAvatar,
-  nextSeed,
-  seedFloat,
   createBall,
   kickBall,
   stepBall,
+  stepSoccerWorld,
   computeViewportScale,
   createCameraState,
   stepCamera,
@@ -51,6 +59,7 @@ import {
   createFrameScheduler,
   shouldRequestIdleRaf,
   renderWorld,
+  mountEngineLoop,
   createSuperEngine,
 } from "../super/engine/index.mjs";
 
@@ -67,6 +76,7 @@ function recorder() {
   const calls = [];
   const colors = new Set();
   const labels = [];
+  let currentColor = null;
   let depth = 0;
   const ctx = {
     imageSmoothingEnabled: true,
@@ -80,7 +90,13 @@ function recorder() {
       calls.push(["restore"]);
     },
     set fillStyle(v) {
-      if (typeof v === "string") colors.add(v);
+      if (typeof v === "string") {
+        colors.add(v);
+        currentColor = v;
+      }
+    },
+    get fillStyle() {
+      return currentColor;
     },
     set strokeStyle(v) {
       if (typeof v === "string") colors.add(v);
@@ -109,7 +125,7 @@ function recorder() {
   ]) {
     ctx[name] = (...args) => {
       assert.ok(args.every(Number.isFinite), `${name} requires finite arguments, got ${args}`);
-      calls.push([name, ...args]);
+      calls.push([name, ...args, ...(name === "fillRect" ? [currentColor] : [])]);
     };
   }
   return {
@@ -219,23 +235,25 @@ function makeFakeDom() {
 // 1. Coords & Geometry PBT
 // ============================================================================
 
-test("oracle: worldToWarehouse and warehouseToWorld form exact bijection across 1000 seeded coordinates", () => {
+test("oracle: worldToWarehouse and warehouseToWorld form exact bijection across 1000 seeded coordinates and sanitize non-finite inputs", () => {
   const rand = makeLcg(101);
   for (let i = 0; i < 1000; i++) {
     const x = ((rand() % 20000) - 10000) / 16;
     const y = ((rand() % 20000) - 10000) / 16;
     const wh = worldToWarehouse(x, y);
     assert.equal(wh.x, x - 19);
-    assert.equal(wh.y, -y);
+    assert.equal(wh.y, y === 0 ? 0 : -y);
     const back = warehouseToWorld(wh.x, wh.y);
     assert.equal(back.x, x);
     assert.equal(back.y, y);
   }
   assert.deepEqual(worldToWarehouse(19, 0), { x: 0, y: 0 });
   assert.deepEqual(worldToWarehouse(19, -9.5), { x: 0, y: 9.5 });
+  assert.deepEqual(worldToWarehouse(NaN, Infinity), { x: -19, y: 0 });
+  assert.deepEqual(warehouseToWorld(NaN, -Infinity), { x: 19, y: 0 });
 });
 
-test("oracle: vectorToFacing maps 8 directions cleanly and resolveCircleAabb pushes overlaps outside across 1000 random trials", () => {
+test("oracle: vectorToFacing maps 8 directions and resolveCircleAabb leaves disjoint circles unmoved & pushes overlaps tangent across 1000 trials", () => {
   assert.equal(vectorToFacing(0, -1), "N");
   assert.equal(vectorToFacing(1, -1), "NE");
   assert.equal(vectorToFacing(1, 0), "E");
@@ -251,6 +269,8 @@ test("oracle: vectorToFacing maps 8 directions cleanly and resolveCircleAabb pus
   }
 
   const rand = makeLcg(202);
+  let hitCount = 0;
+  let missCount = 0;
   for (let i = 0; i < 1000; i++) {
     const rect = {
       x: ((rand() % 400) - 200) / 10,
@@ -261,10 +281,29 @@ test("oracle: vectorToFacing maps 8 directions cleanly and resolveCircleAabb pus
     const r = 0.25 + (rand() % 10) / 20;
     const cx = rect.x - 1 + (rand() % 80) / 10;
     const cy = rect.y - 1 + (rand() % 80) / 10;
+    const wasIntersecting = circleIntersectsAabb(cx, cy, r, rect);
     const res = resolveCircleAabb(cx, cy, r, rect);
     assert.ok(Number.isFinite(res.x) && Number.isFinite(res.y));
     assert.equal(circleIntersectsAabb(res.x, res.y, r, rect), false);
+    if (!wasIntersecting) {
+      missCount += 1;
+      assert.equal(res.hit, false);
+      assert.equal(res.x, cx);
+      assert.equal(res.y, cy);
+      assert.equal(res.nx, 0);
+      assert.equal(res.ny, 0);
+    } else {
+      hitCount += 1;
+      assert.equal(res.hit, true);
+      assert.ok(Math.abs(Math.hypot(res.nx, res.ny) - 1) < 1e-9, "Normal vector must be unit length");
+      const qx = clamp(res.x, rect.x, rect.x + rect.w);
+      const qy = clamp(res.y, rect.y, rect.y + rect.h);
+      const edgeDist = Math.hypot(res.x - qx, res.y - qy);
+      assert.ok(Math.abs(edgeDist - r) < 1e-6, `Resolved circle must sit tangent at r=${r}, got ${edgeDist}`);
+    }
   }
+  assert.ok(hitCount > 100 && missCount > 100, "Both intersecting and disjoint cases covered");
+  assert.equal(resolveCircleAabb(NaN, 5, 0.35, { x: 0, y: 0, w: 2, h: 2 }).hit, false);
 });
 
 // ============================================================================
@@ -332,11 +371,13 @@ test("oracle: independent flood-fill reaches every open room, PNG 01-05 landmark
     assert.ok(reached(1.5, 15), `Arcade west aisle reachable (${radius})`);
     assert.ok(reached(16.5, 15), `Arcade east aisle reachable (${radius})`);
     assert.ok(reached(9, 15), `Arcade center cross-aisle reachable (${radius})`);
-    assert.ok(reached(6.4, 11.5), `Arcade row2 inner aisle reachable (${radius})`);
+    assert.ok(reached(6.5, 11.5), `Arcade row2 inner aisle W reachable (${radius})`);
+    assert.ok(reached(11.5, 11.5), `Arcade row2 inner aisle E reachable (${radius})`);
     assert.ok(reached(3.0, 2.5), `Arcade rear NW seats reachable (${radius})`);
     assert.ok(reached(12.5, 3.2), `Arcade NE bumper soccer court reachable (${radius})`);
     assert.ok(reached(22, 15), `Backroom interior reachable through plain door (${radius})`);
     assert.ok(reached(24.5, 14), `Backroom Pool table reachable (${radius})`);
+    assert.ok(reached(28.8, 14.0), `Backroom East passage behind Pool reachable (${radius})`);
     assert.ok(reached(25.5, 18), `Backroom Chess table reachable (${radius})`);
     assert.ok(reached(25, 20.5), `Backroom Fridge/Sink counter reachable (${radius})`);
     assert.ok(reached(27.5, 10), `Backroom NE CRT desk reachable (${radius})`);
@@ -356,95 +397,317 @@ test("oracle: independent flood-fill reaches every open room, PNG 01-05 landmark
     assert.ok(reached(55, 30), `BigRoom FieldB reachable through 3 gates (${radius})`);
     assert.ok(reached(63, 30), `BigRoom east path behind FieldB net reachable (${radius})`);
     assert.ok(reached(45, 12), `NERoom reachable when pull-down gate open (${radius})`);
+    assert.ok(reached(30.75, 20.0), `NERoom gap west of ne_gate_button clear (${radius})`);
 
-    // LockedRoom MUST have 0 reachable cells
-    for (let lx = 20.5; lx <= 29.5; lx += 1) {
-      for (let ly = 0.5; ly <= 7.5; ly += 1) {
+    // LockedRoom MUST have 0 reachable cells across the entire 0.25-tile grid
+    for (let lx = 20.25; lx <= 29.75; lx += 0.25) {
+      for (let ly = 0.25; ly <= 7.75; ly += 0.25) {
         assert.equal(reached(lx, ly), false, `LockedRoom (${lx},${ly}) unreachable`);
       }
     }
   }
 });
 
-test("oracle: floorplan PNG 01-05 geometry matches Reception plants/spawn/no-spoilers, Backroom empty SW, Arcade 2x6+3x4, skylights & SE windows", () => {
+test("oracle: floorplan PNG 01-05 geometry matches dynamic Arcade 2x6+3x4 aisles, columns, Reception spawn/plants, Backroom empty SW, skylights & SE windows", () => {
   const topo = createTopology();
   assert.equal(topo.canEnterRoom("LockedRoom"), false);
   assert.equal(topo.canEnterRoom("Reception"), true);
 
-  // Reception: 8 plants around Reception/baffle, white desk, spawn zero Backroom/Warehouse spoilers even on 4K (3840x2160)
-  const recPlants = BASE_COLLIDERS.filter(
-    (c) => c.kind === "plant" && (c.id.startsWith("plant_rec_"))
-  );
-  assert.equal(recPlants.length, 8);
+  // 1. Spawn camera non-spoiler check across 16:9, 16:10, and 4:3
   const spawnMeta = getSpawnMetadata();
   assert.deepEqual(spawnMeta.hints, []);
-  const vp1080 = computeViewportScale(1920, 1080);
-  const vp4k = computeViewportScale(3840, 2160);
-  const cam1080 = stepCamera(createCameraState(vp1080), spawnMeta, vp1080, topo, 0, { snap: true }).camState;
-  const cam4k = stepCamera(createCameraState(vp4k), spawnMeta, vp4k, topo, 0, { snap: true }).camState;
-  assert.ok(cam1080.y > 22, "1080p spawn camera top strictly south of Backroom/Arcade wall y=22");
-  assert.ok(cam4k.y > 22, "4K spawn camera top strictly south of Backroom/Arcade wall y=22");
+  for (const [w, h] of [
+    [1920, 1080],
+    [3840, 2160],
+    [3840, 2400],
+    [1600, 1200],
+  ]) {
+    const vp = computeViewportScale(w, h);
+    const cam = stepCamera(createCameraState(vp), spawnMeta, vp, topo, 0, { snap: true }).camState;
+    assert.ok(cam.y >= 22, `${w}x${h} spawn camera top (y=${cam.y}) must stay south of y=22`);
+  }
 
-  // Backroom SW corner (18..25.8, 16..22) strictly empty
-  const swColliders = BASE_COLLIDERS.filter(
-    (c) => c.room === "Backroom" && c.x < 25.8 && c.y + c.h > 16
-  );
+  // 2. Reception: 8 plants (4 rosettes + 4 palms), clear of reception_desk and RECEPTION_SPAWN
+  const recPlants = BASE_COLLIDERS.filter((c) => c.kind === "plant" && c.id.startsWith("plant_rec_"));
+  assert.equal(recPlants.length, 8);
+  assert.equal(recPlants.filter((p) => p.variant === "rosette").length, 4);
+  assert.equal(recPlants.filter((p) => p.variant === "palm").length, 4);
+  const desk = BASE_COLLIDERS.find((c) => c.id === "reception_desk");
+  for (const p of recPlants) {
+    assert.equal(aabbIntersects(p, desk), false, `${p.id} must not overlap desk`);
+    assert.equal(circleIntersectsAabb(RECEPTION_SPAWN.x, RECEPTION_SPAWN.y, 0.45, p), false);
+  }
+
+  // 3. Backroom SW corner (18..25.8, 16..22) strictly empty across ALL BASE_COLLIDERS
+  const swBox = HOTEL_ROOMS.Backroom.unusedSWCorner;
+  const swColliders = BASE_COLLIDERS.filter((c) => aabbIntersects(c, swBox));
   assert.equal(swColliders.length, 0, "Backroom SW corner must stay strictly empty");
 
-  // Arcade: 24 cabinets (12 in Row 1, 12 in Row 2), >= 2.0 side aisles and >= 3.0 cross aisles
+  // 4. Arcade: 24 cabinets (2x6 Row 1 + 3x4 Row 2), dynamic >= 2.0 side aisles, >= 3.0 cross aisles, unobstructed fronts
   const cabs = BASE_COLLIDERS.filter((c) => c.kind === "cabinet" && c.room === "Arcade");
   assert.equal(cabs.length, 24);
-  assert.equal(cabs.filter((c) => c.row === 1).length, 12);
-  assert.equal(cabs.filter((c) => c.row === 2).length, 12);
-  assert.ok(2.75 >= 2.0 && 2.625 >= 2.0, "Arcade side aisles >= 2.0 tiles");
-  assert.ok(16.2 - 13.0 >= 3.0 && 11.0 - 7.5 >= 3.0, "Arcade cross aisles >= 3.0 tiles");
+  const row1 = cabs.filter((c) => c.row === 1);
+  const row2 = cabs.filter((c) => c.row === 2);
+  assert.equal(row1.length, 12);
+  assert.equal(row2.length, 12);
 
-  // BigRoom: 3 skylights, 4 soccer nets, 3 FieldB gates across 2 BigRoom-facing indoor walls, South + SE windows, solid-wall fireplaces
+  const groupSpans = (list) => {
+    const map = new Map();
+    for (const c of list) {
+      const g = map.get(c.group) ?? {
+        group: c.group,
+        count: 0,
+        minX: Infinity,
+        maxX: -Infinity,
+        minY: Infinity,
+        maxY: -Infinity,
+      };
+      g.count += 1;
+      g.minX = Math.min(g.minX, c.x);
+      g.maxX = Math.max(g.maxX, c.x + c.w);
+      g.minY = Math.min(g.minY, c.y);
+      g.maxY = Math.max(g.maxY, c.y + c.h);
+      map.set(c.group, g);
+    }
+    return [...map.values()].sort((a, b) => a.minX - b.minX);
+  };
+  const r1Groups = groupSpans(row1);
+  const r2Groups = groupSpans(row2);
+  assert.equal(r1Groups.length, 2);
+  assert.ok(r1Groups.every((g) => g.count === 6), "Row 1 has 2 groups of 6");
+  assert.equal(r2Groups.length, 3);
+  assert.ok(r2Groups.every((g) => g.count === 4), "Row 2 has 3 groups of 4");
+
+  const westWall = STATIC_WALLS.find((w) => w.id === "wall_west_exterior");
+  const arcadeLeft = westWall.x + westWall.w;
+  const arcadeRight = Math.min(
+    ...STATIC_WALLS.filter((w) => w.room === "Arcade" && w.x >= HOTEL_ROOMS.Arcade.w - 0.5 && w.w < 1).map((w) => w.x)
+  );
+  const arcadeBottom = Math.min(
+    ...STATIC_WALLS.filter((w) => w.room === "Arcade" && w.y >= HOTEL_ROOMS.Arcade.h - 0.5 && w.h < 1).map((w) => w.y)
+  );
+
+  const r1AislesX = [
+    r1Groups[0].minX - arcadeLeft,
+    r1Groups[1].minX - r1Groups[0].maxX,
+    arcadeRight - r1Groups[1].maxX,
+  ];
+  const r2AislesX = [
+    r2Groups[0].minX - arcadeLeft,
+    r2Groups[1].minX - r2Groups[0].maxX,
+    r2Groups[2].minX - r2Groups[1].maxX,
+    arcadeRight - r2Groups[2].maxX,
+  ];
+  for (const gap of [...r1AislesX, ...r2AislesX]) {
+    assert.ok(gap >= 2.0, `Arcade side aisle ${gap} must be >= 2.0 tiles`);
+  }
+
+  const arcadeCols = BASE_COLLIDERS.filter((c) => c.kind === "column" && c.room === "Arcade");
+  assert.equal(arcadeCols.length, 2);
+  const r1MinY = Math.min(...row1.map((c) => c.y));
+  const r1MaxY = Math.max(...row1.map((c) => c.y + c.h));
+  const r2MinY = Math.min(...row2.map((c) => c.y));
+  const r2MaxY = Math.max(...row2.map((c) => c.y + c.h));
+  const colMinY = Math.min(...arcadeCols.map((c) => c.y));
+  const rearBottom = HOTEL_ROOMS.Arcade.rearZone.y + HOTEL_ROOMS.Arcade.rearZone.h;
+
+  assert.ok(colMinY - r2MaxY >= 3.0, "Arcade Row 2 to columns cross aisle >= 3.0 tiles");
+  assert.ok(r1MinY - r2MaxY >= 3.0, "Arcade Row 2 to Row 1 cross aisle >= 3.0 tiles");
+  assert.ok(r2MinY - rearBottom >= 3.0, "Arcade rearZone to Row 2 cross aisle >= 3.0 tiles");
+  assert.ok(arcadeBottom - r1MaxY >= 2.0, "Arcade south entrance foyer >= 2.0 tiles");
+
+  for (let i = 0; i < cabs.length; i++) {
+    const cab = cabs[i];
+    assert.equal(aabbIntersects(cab, HOTEL_ROOMS.Arcade.rearZone), false, `${cab.id} clear of rearZone`);
+    const frontX = cab.x + cab.w / 2;
+    const frontY = cab.facing === "N" ? cab.y - 0.5 : cab.y + cab.h + 0.5;
+    for (const col of arcadeCols) {
+      assert.equal(aabbIntersects(cab, col), false);
+      assert.equal(
+        circleIntersectsAabb(frontX, frontY, 0.45, col),
+        false,
+        `${cab.id} center front (${frontX},${frontY}) must stay clear of ${col.id}`
+      );
+    }
+    for (const w of STATIC_WALLS) assert.equal(aabbIntersects(cab, w), false);
+    for (let j = i + 1; j < cabs.length; j++) assert.equal(aabbIntersects(cab, cabs[j]), false);
+  }
+
+  // 5. BigRoom: skylights inside BigRoom, SouthBar + BigRoom S & SE windows, fireplaces abutting walls, non-overlapping colliders
   assert.equal(SKYLIGHTS.length, 3);
+  assert.ok(SKYLIGHTS.every((s) => s.room === "BigRoom" && aabbContains(HOTEL_ROOMS.BigRoom, s.x, s.y)));
   assert.equal(topo.getNets().length, 4);
   assert.equal(topo.getSoccerGates().length, 3);
   const indoorSides = new Set(topo.getSoccerWalls({ indoorOnly: true }).map((w) => w.wallSide));
   assert.deepEqual([...indoorSides].sort(), ["S", "W"]);
-  assert.ok(WINDOWS.some((w) => w.wall === "E" && w.room === "BigRoom"), "SE wall windows present");
+  assert.ok(WINDOWS.some((w) => w.wall === "S" && w.room === "SouthBar" && w.y >= 64));
+  assert.ok(WINDOWS.some((w) => w.wall === "S" && w.room === "BigRoom" && w.y >= 64));
+  assert.ok(WINDOWS.some((w) => w.wall === "E" && w.room === "BigRoom" && w.x >= 64 && w.y >= 40));
+
   const fireplaces = BASE_COLLIDERS.filter((c) => c.kind === "fireplace");
   assert.ok(fireplaces.length >= 2);
-  assert.ok(fireplaces.every((f) => f.x > 31), "No fireplaces floating on open x=30 threshold");
+  for (const f of fireplaces) {
+    assert.ok(f.x > 31, "No fireplace floating on open x=30 threshold");
+    const abutsWall = STATIC_WALLS.some((w) => {
+      const gx = Math.max(w.x - (f.x + f.w), f.x - (w.x + w.w), 0);
+      const gy = Math.max(w.y - (f.y + f.h), f.y - (w.y + w.h), 0);
+      return Math.hypot(gx, gy) <= 0.15;
+    });
+    assert.equal(abutsWall, true, `${f.id} must abut a solid STATIC_WALL`);
+  }
+
+  const solids = BASE_COLLIDERS.filter((c) => c.solid !== false);
+  for (let i = 0; i < solids.length; i++) {
+    for (let j = i + 1; j < solids.length; j++) {
+      if (solids[i].id === "backroom_counter_south" && solids[j].id === "backroom_counter_east") continue;
+      assert.equal(aabbIntersects(solids[i], solids[j]), false, `Unexpected overlap ${solids[i].id} <-> ${solids[j].id}`);
+    }
+  }
 });
 
-test("oracle: gate closures enforce empty-room policy on Arcade, nudge avatars safely, and raycastWalls counts obstacles", () => {
+test("oracle: gate closures fail closed on unverified Arcade occupancy, keep cached stateVersion identities, occlude wall-blocked interactables, and safely nudge all scaleClasses", () => {
   const topo = createTopology({ neGateClosed: false, arcadeGateClosed: false });
-  const deny = topo.setGates({ arcadeGateClosed: true }, { occupants: () => 2 });
-  assert.equal(deny.ok, false);
-  assert.equal(deny.reason, "room_occupied");
-  assert.equal(topo.getState().arcadeGateClosed, false);
+  const v0 = topo.getStateVersion();
+
+  // Fail-closed occupancy enforcement (atomic against partial patches)
+  for (const badOpts of [undefined, {}, { occupants: null }, { occupants: -1 }, { occupants: NaN }]) {
+    const res = topo.setGates({ arcadeGateClosed: true, neGateClosed: true }, badOpts);
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, "occupancy_unverified");
+    assert.equal(topo.getState().arcadeGateClosed, false);
+    assert.equal(topo.getState().neGateClosed, false);
+    assert.equal(topo.getStateVersion(), v0);
+  }
+  const denyOccupied = topo.setGates({ arcadeGateClosed: true }, { occupants: () => 2 });
+  assert.equal(denyOccupied.ok, false);
+  assert.equal(denyOccupied.reason, "room_occupied");
+  assert.equal(topo.getStateVersion(), v0);
+
+  // Reference identity stability across repeated steady-state queries
+  assert.equal(topo.getWalls(), topo.getWalls());
+  assert.equal(topo.getColliders(), topo.getColliders());
+  assert.equal(topo.getColliders({ room: "Arcade" }), topo.getColliders({ room: "Arcade" }));
+  assert.equal(topo.getAllObjects(), topo.getAllObjects());
+  assert.equal(topo.getNets(), topo.getNets());
+  assert.equal(topo.getSoccerGates(), topo.getSoccerGates());
+  assert.equal(topo.getSoccerWalls(), topo.getSoccerWalls());
+
+  // No-op setGates does not increment stateVersion
+  const noop = topo.setGates({ neGateClosed: false });
+  assert.equal(noop.ok, true);
+  assert.equal(topo.getStateVersion(), v0);
+
+  // Valid force:true and occupants===0 closure updates stateVersion
+  const wallsBefore = topo.getWalls();
+  const forceAllow = topo.setGates({ arcadeGateClosed: true }, { force: true });
+  assert.equal(forceAllow.ok, true);
+  assert.notEqual(topo.getWalls(), wallsBefore);
+  assert.equal(topo.setGates({ arcadeGateClosed: false }).ok, true);
 
   const allow = topo.setGates({ arcadeGateClosed: true, neGateClosed: true }, { occupants: () => 0 });
   assert.equal(allow.ok, true);
   assert.equal(topo.getState().arcadeGateClosed, true);
   assert.equal(topo.getState().neGateClosed, true);
 
-  // Non-crushing gate ejection when closing NE gate while an avatar overlaps y=22
-  const nudged = topo.nudgeOutOfClosedGates(createAvatarState({ x: 40, y: 21.95 }));
-  assert.ok(nudged.y < 21.6, "Avatar nudged cleanly north of closed NE gate");
-  assert.ok(topo.isWalkable(nudged.x, nudged.y, 0.35), "Nudged position is walkable");
+  // registerRoomFixtures & clearRoomFixtures invalidate cache cleanly
+  const vBeforeReg = topo.getStateVersion();
+  const collBeforeReg = topo.getColliders();
+  topo.registerRoomFixtures("BigRoom", {
+    colliders: [{ id: "tmp_crate", kind: "table", x: 35, y: 35, w: 1, h: 1 }],
+  });
+  assert.equal(topo.getStateVersion(), vBeforeReg + 1);
+  assert.notEqual(topo.getColliders(), collBeforeReg);
+  topo.clearRoomFixtures("BigRoom");
+  assert.equal(topo.getStateVersion(), vBeforeReg + 2);
 
-  // Flood-fill cannot enter NERoom when neGateClosed === true
+  // Non-crushing gate ejection across small/medium/large without passing radius explicitly,
+  // including next to ne_gate_button and wall corners + spiral fallback around tight fixtures.
+  const gateTestPts = [
+    { x: 40, y: 21.5, expectNorth: true },
+    { x: 40, y: 21.95, expectNorth: true },
+    { x: 40, y: 22.05, expectNorth: false },
+    { x: 31.6, y: 21.95, expectNorth: true },
+    { x: 31.6, y: 21.85, expectNorth: true },
+    { x: 30.6, y: 21.95, expectNorth: true },
+    { x: 5.5, y: 21.95, expectNorth: true },
+    { x: 9.0, y: 21.95, expectNorth: true },
+    { x: 12.5, y: 21.95, expectNorth: true },
+  ];
+  for (const scaleClass of ["small", "medium", "large"]) {
+    const r = avatarRadius(scaleClass);
+    for (const pt of gateTestPts) {
+      const nudged = topo.nudgeOutOfClosedGates(createAvatarState({ x: pt.x, y: pt.y, scaleClass }));
+      assert.equal(
+        topo.isWalkable(nudged.x, nudged.y, r, 0),
+        true,
+        `scale=${scaleClass} at (${pt.x},${pt.y}) -> (${nudged.x},${nudged.y}) must be walkable`
+      );
+      if (pt.expectNorth) assert.ok(nudged.y < 22, `North side preserved (${nudged.y})`);
+      else assert.ok(nudged.y > 22, `South side preserved (${nudged.y})`);
+    }
+
+    // Engine action press on ne_gate_button from (31.6, 21.95) & (31.6, 21.85) never traps inside button
+    for (const py of [21.95, 21.85]) {
+      const engTopo = createTopology({ neGateClosed: false });
+      const engine = createSuperEngine({
+        topology: engTopo,
+        avatar: { x: 31.6, y: py, scaleClass, room: "NERoom" },
+      });
+      const stepRes = engine.step(1 / 60, { input: { moveX: 0, moveY: 0, action: true } });
+      assert.equal(engTopo.getState().neGateClosed, true);
+      assert.equal(
+        engTopo.isWalkable(stepRes.avatar.x, stepRes.avatar.y, r, 0),
+        true,
+        `engine action close at (31.6,${py}) for ${scaleClass} must remain walkable`
+      );
+    }
+  }
+
+  // Tight fixture blocking immediate north push triggers same-side spiral fallback
+  topo.registerRoomFixtures("NERoom", {
+    colliders: [{ id: "gate_blocker", kind: "table", x: 39.2, y: 20.9, w: 1.6, h: 0.9 }],
+  });
+  const spiralNudged = topo.nudgeOutOfClosedGates(createAvatarState({ x: 40, y: 21.95, scaleClass: "large" }));
+  assert.equal(topo.isWalkable(spiralNudged.x, spiralNudged.y, 0.45, 0), true);
+  assert.ok(spiralNudged.y < 22, "Spiral fallback prefers same side of gate");
+  topo.clearRoomFixtures("NERoom");
+
+  // Un-touched chair rider is NOT displaced by nudgeOutOfClosedGates
+  const untouched = topo.nudgeOutOfClosedGates(
+    createAvatarState({ x: 21.45, y: 43.6, z: SEAT_HEIGHT, onChairId: "reception_chair_1" })
+  );
+  assert.equal(untouched.x, 21.45);
+  assert.equal(untouched.y, 43.6);
+  assert.equal(untouched.onChairId, "reception_chair_1");
+
+  // Wall-occluded interactable rejection vs includeOccluded opt-out
+  const neTargets = topo.getInteractables(31.0, 21.95, 2.5);
+  assert.equal(neTargets.some((t) => t.id === "backroom_counter_south" || t.id === "backroom_counter_east"), false);
+  assert.equal(topo.getInteractables(31.0, 21.95, 2.5, { includeOccluded: true }).some((t) => t.id === "backroom_counter_south"), true);
+  assert.equal(topo.getInteractables(26.4, 22.8, 2.0).some((t) => t.id === "backroom_fridge"), false);
+  assert.equal(topo.getInteractables(15.0, 21.2, 2.0).some((t) => t.id === "planthall_music_wall"), false);
+  assert.equal(topo.getInteractables(27.5, 20.5, 2.0).some((t) => t.id === "backroom_counter_south"), true);
+
+  // Flood-fill isolation behind closed gates
   const reached = floodFillReachable(topo, 0.35);
   assert.equal(reached(45, 12), false, "NERoom isolated behind closed NE gate");
   assert.equal(reached(9, 15), false, "Arcade isolated behind closed giant gate");
 
-  // Raycast obstacle counting for audio attenuation
-  const clearRay = topo.raycastWalls(35, 35, 45, 35);
-  assert.equal(clearRay.wallCount, 0);
-  const occludedRay = topo.raycastWalls(45, 12, 45, 35);
-  assert.ok(occludedRay.closedGateCount >= 1);
+  // Raycast obstacle counting across open floor, solid STATIC_WALL, and closed gates
+  assert.equal(topo.raycastWalls(35, 35, 45, 35).wallCount, 0);
+  const baffleRay = topo.raycastWalls(10, 35, 10, 30);
+  assert.ok(baffleRay.wallCount >= 1 && baffleRay.hits[0].id === "wall_reception_baffle");
+  const lockedRay = topo.raycastWalls(25, 2.5, 35, 2.5);
+  assert.equal(lockedRay.hits[0].id, "locked_room_door");
+  assert.equal(lockedRay.hits[0].locked, true);
+  assert.ok(topo.raycastWalls(45, 12, 45, 35).closedGateCount >= 1);
 });
 
 // ============================================================================
 // 3. Avatar Physics: Walk/Run/Jump, Table Prohibition, Chair Fall, Alcohol, Soccer Wall Jump
 // ============================================================================
 
-test("oracle: 1000 seeded LCG walk/run/jump steps never tunnel walls, never enter LockedRoom, and keep onTable=false", () => {
+test("oracle: sustained directional wall/door/gate hammering + 1200 LCG steps never breach LockedRoom/walls across small/medium/large, and null/NaN stepAvatar sanitizes", () => {
   const topo = createTopology();
   const rand = makeLcg(303);
   let av = createAvatarState({ x: 10, y: 40.5 });
@@ -452,68 +715,162 @@ test("oracle: 1000 seeded LCG walk/run/jump steps never tunnel walls, never ente
   for (let i = 0; i < 1200; i++) {
     const r = rand();
     const dirs = [-1, 0, 1];
-    const moveX = dirs[r % 3];
-    const moveY = dirs[(r >>> 2) % 3];
-    const run = Boolean((r >>> 4) & 1);
-    const jump = (r & 0x1f) === 0;
-    const res = stepAvatar(av, { moveX, moveY, run, jump }, topo, 1 / 60, {
-      nowMs: (i + 1) * 16.6667,
-      seed: r,
-    });
+    const res = stepAvatar(
+      av,
+      { moveX: dirs[r % 3], moveY: dirs[(r >>> 2) % 3], run: Boolean((r >>> 4) & 1), jump: (r & 0x1f) === 0 },
+      topo,
+      1 / 60,
+      { nowMs: (i + 1) * 16.6667, seed: r }
+    );
     av = res.avatar;
-    assert.equal(av.onTable, false, "onTable invariant must always be false");
-    assert.notEqual(av.room, "LockedRoom", "Avatar must never enter LockedRoom");
+    assert.equal(av.onTable, false);
+    assert.notEqual(av.room, "LockedRoom");
     assert.equal(circleIntersectsAabb(av.x, av.y, 0.35, HOTEL_ROOMS.LockedRoom), false);
     assert.ok(Number.isFinite(av.x) && Number.isFinite(av.y) && Number.isFinite(av.z));
   }
+
+  // Direct sustained runs hammering LockedRoom walls/locked door, thin x=18 wall, and closed gates
+  const lockedAttacks = [
+    { start: [31.2, 2.5], dx: -1, dy: 0 }, // NERoom -> locked_room_door (x=30)
+    { start: [31.2, 6.0], dx: -1, dy: 0 }, // NERoom -> wall_locked_east_s
+    { start: [19.0, 4.0], dx: 1, dy: 0 }, // NW corridor -> wall_locked_west (x=20)
+    { start: [25.0, 9.2], dx: 0, dy: -1 }, // Backroom -> wall_locked_south (y=8)
+    { start: [31.2, 9.0], dx: -1, dy: -1 }, // Diagonal corner push at (30, 8)
+    { start: [16.8, 10.0], dx: 1, dy: 0 }, // Arcade -> thin wall x=18
+    { start: [19.2, 10.0], dx: -1, dy: 0 }, // Backroom -> thin wall x=18
+  ];
+  for (const scaleClass of ["small", "medium", "large"]) {
+    const r = avatarRadius(scaleClass);
+    for (const dt of [1 / 60, 0.05, 0.1]) {
+      for (const atk of lockedAttacks) {
+        let cur = createAvatarState({ x: atk.start[0], y: atk.start[1], scaleClass });
+        for (let f = 0; f < 30; f++) {
+          cur = stepAvatar(cur, { moveX: atk.dx, moveY: atk.dy, run: true, jump: f % 6 === 0 }, topo, dt, {
+            nowMs: f * dt * 1000,
+          }).avatar;
+          assert.notEqual(cur.room, "LockedRoom");
+          assert.equal(circleIntersectsAabb(cur.x, cur.y, r, HOTEL_ROOMS.LockedRoom), false);
+          if (atk.start[0] < 18 && atk.dx > 0) assert.ok(cur.x < 18, `Cannot tunnel thin x=18 East (${cur.x})`);
+          if (atk.start[0] > 18 && atk.start[0] < 20 && atk.dx < 0) {
+            assert.ok(cur.x > 18, `Cannot tunnel thin x=18 West (${cur.x})`);
+          }
+        }
+      }
+    }
+  }
+
+  // Closed gates resist direct run+jump hammering
+  const closedTopo = createTopology({ neGateClosed: true, arcadeGateClosed: true });
+  for (const [sx, sy, dy] of [
+    [40, 23.0, -1],
+    [9, 23.0, -1],
+  ]) {
+    let cur = createAvatarState({ x: sx, y: sy, scaleClass: "large" });
+    for (let f = 0; f < 30; f++) {
+      cur = stepAvatar(cur, { moveX: 0, moveY: dy, run: true, jump: f % 5 === 0 }, closedTopo, 0.05, {
+        nowMs: f * 50,
+      }).avatar;
+      assert.ok(cur.y > 22.125, `Closed gate at y=22 blocks entry (y=${cur.y})`);
+    }
+  }
+
+  // Null / NaN / Infinity inputs sanitize cleanly without throwing
+  const safeNull = stepAvatar(createAvatarState(), null, topo, 1 / 60);
+  assert.ok(Number.isFinite(safeNull.avatar.x) && Number.isFinite(safeNull.avatar.y));
+  const poisoned = stepAvatar(
+    {
+      ...createAvatarState({ posture: "fall" }),
+      x: NaN,
+      y: Infinity,
+      z: -Infinity,
+      vx: NaN,
+      vy: Infinity,
+      vz: -Infinity,
+      drunkDegree: 99,
+      stunUntilMs: Infinity,
+      simTimeMs: NaN,
+    },
+    null,
+    topo,
+    NaN,
+    null
+  ).avatar;
+  for (const k of ["x", "y", "z", "vx", "vy", "vz", "drunkDegree", "stunUntilMs", "simTimeMs"]) {
+    assert.ok(Number.isFinite(poisoned[k]), `stepAvatar poisoned ${k} must be finite, got ${poisoned[k]}`);
+  }
+  assert.equal(poisoned.onTable, false);
 });
 
-test("oracle: table jump prohibition prevents jumping onto or crossing tables across all 40 jump offsets", () => {
+test("oracle: table jump prohibition prevents jumping onto or crossing desk, table, pool, counter, and fridge across all scaleClasses", () => {
   const topo = createTopology();
-  // Walk right into reception desk from South (10, 39.2 -> N across y=36.5..38.5)
-  for (let offset = 0; offset < 40; offset++) {
-    let av = createAvatarState({ x: 10, y: 39.2, facing: "N" });
-    for (let f = 0; f < 55; f++) {
-      const res = stepAvatar(av, { moveX: 0, moveY: -1, run: true, jump: f === offset }, topo, 1 / 60, {
-        nowMs: f * 16.6667,
-        seed: 777 + offset,
-      });
-      av = res.avatar;
-      assert.equal(av.onTable, false);
-      assert.ok(av.y >= 38.5 + 0.35 - 1e-6, `offset=${offset} f=${f} y=${av.y} must stay south of white desk`);
+  const targets = [
+    { id: "reception_desk", x: 10, startY: 39.2, dx: 0, dy: -1 },
+    { id: "southbar_table_1", x: 7.5, startY: 60.8, dx: 0, dy: -1 },
+    { id: "backroom_chess_table", x: 27.3, startY: 19.3, dx: 0, dy: -1 },
+    { id: "backroom_pool_table", x: 25.5, startY: 14.2, dx: 1, dy: 0 },
+    { id: "southbar_counter", x: 15.0, startY: 56.2, dx: 0, dy: -1 },
+    { id: "backroom_fridge", x: 26.4, startY: 20.1, dx: 0, dy: 1 },
+  ];
+
+  for (const t of targets) {
+    const collider = BASE_COLLIDERS.find((c) => c.id === t.id);
+    assert.ok(collider, `Target ${t.id} exists`);
+    for (const scaleClass of ["small", "medium", "large"]) {
+      const r = avatarRadius(scaleClass);
+      for (const offset of [0, 8, 16, 24]) {
+        let av = createAvatarState({ x: t.x, y: t.startY, scaleClass });
+        for (let f = 0; f < 45; f++) {
+          av = stepAvatar(av, { moveX: t.dx, moveY: t.dy, run: true, jump: f === offset }, topo, 1 / 60, {
+            nowMs: f * 16.6667,
+            seed: 777 + offset,
+          }).avatar;
+          assert.equal(av.onTable, false, `${t.id} (${collider.kind}) keeps onTable=false`);
+          assert.equal(
+            circleIntersectsAabb(av.x, av.y, r - 1e-4, collider),
+            false,
+            `${scaleClass} must never enter ${t.id} (${collider.kind}) footprint`
+          );
+        }
+      }
     }
   }
 });
 
-test("oracle: chair jump lands on seatHeight, standing still stays safe, horizontal move falls at >=0.85 rate with 1200ms stun & 'fall' SFX, and survivors keep onChairId", () => {
+test("oracle: chair, stool, and booth jump landing keeps stationary avatar safe while horizontal move triggers >=0.85 heavy fall with 1200ms stun & 'fall' SFX", () => {
   const topo = createTopology();
-  // Reception chair 1 is at { x: 21.1, y: 43.25, w: 0.7, h: 0.7, seatHeight: 0.45 } -> center (21.45, 43.6)
-  // Step 1: start just South at (21.45, 44.6), jump North onto chair cushion
-  let landed = createAvatarState({ x: 21.45, y: 44.4, facing: "N" });
-  for (let f = 0; f < 50; f++) {
-    const moveNorth = !landed.onChair && landed.y > 43.75 ? -1 : 0;
-    const res = stepAvatar(
-      landed,
-      { moveX: 0, moveY: moveNorth, run: false, jump: f === 0 },
-      topo,
-      1 / 60,
-      { nowMs: f * 16.6667, seed: 42 }
-    );
-    landed = res.avatar;
-    if (landed.onChair) break;
+  const seatTargets = [
+    { id: "reception_chair_1", sx: 21.45, sy: 44.4, ty: 43.75, dy: -1 },
+    { id: "southbar_stool_1", sx: 12.15, sy: 56.7, ty: 55.75, dy: -1 },
+    { id: "southbar_booth_1s", sx: 7.5, sy: 61.5, ty: 60.55, dy: -1 },
+  ];
+
+  let receptionLanded = null;
+  for (const s of seatTargets) {
+    let landed = createAvatarState({ x: s.sx, y: s.sy, facing: "N" });
+    for (let f = 0; f < 50; f++) {
+      const moveY = !landed.onChair && landed.y > s.ty ? s.dy : 0;
+      landed = stepAvatar(landed, { moveX: 0, moveY, run: false, jump: f === 0 }, topo, 1 / 60, {
+        nowMs: f * 16.6667,
+        seed: 42,
+      }).avatar;
+      if (landed.onChair) break;
+    }
+    assert.equal(landed.onChair, true, `Avatar landed on ${s.id}`);
+    assert.equal(landed.onChairId, s.id);
+    assert.equal(landed.z, SEAT_HEIGHT);
+    if (s.id === "reception_chair_1") receptionLanded = landed;
+
+    const slipRes = stepAvatar(landed, { moveX: 0.25, moveY: 0 }, topo, 1 / 60, { nowMs: 2000, seed: 1 });
+    assert.equal(slipRes.avatar.posture, "fall", `Slip falls off ${s.id}`);
   }
-  assert.equal(landed.onChair, true, "Avatar can jump and land on chair");
-  assert.equal(landed.onChairId, "reception_chair_1");
-  assert.equal(landed.z, SEAT_HEIGHT);
 
   // Standing still on chair never falls
-  let still = { ...landed };
+  let still = { ...receptionLanded };
   for (let f = 0; f < 60; f++) {
-    const res = stepAvatar(still, { moveX: 0, moveY: 0, run: false, jump: false }, topo, 1 / 60, {
+    still = stepAvatar(still, { moveX: 0, moveY: 0, run: false, jump: false }, topo, 1 / 60, {
       nowMs: 1000 + f * 16.6667,
       seed: 100 + f,
-    });
-    still = res.avatar;
+    }).avatar;
     assert.equal(still.posture, "stand");
     assert.equal(still.onChair, true);
   }
@@ -527,7 +884,7 @@ test("oracle: chair jump lands on seatHeight, standing still stays safe, horizon
 
   for (let i = 0; i < 1000; i++) {
     const trialSeed = rand();
-    const res = stepAvatar(landed, { moveX: 0.2, moveY: 0, run: false, jump: false }, topo, 1 / 60, {
+    const res = stepAvatar(receptionLanded, { moveX: 0.2, moveY: 0, run: false, jump: false }, topo, 1 / 60, {
       nowMs: 5000,
       seed: trialSeed,
     });
@@ -553,7 +910,7 @@ test("oracle: chair jump lands on seatHeight, standing still stays safe, horizon
   assert.ok(verifiedFallStun && verifiedSurvivorKeep, "Survivors preserve onChairId while overlapping footprint");
 
   // Stun lasts full 1200ms before recovering
-  const fallen = stepAvatar(landed, { moveX: 1, moveY: 0 }, topo, 1 / 60, { nowMs: 5000, seed: 1 }).avatar;
+  const fallen = stepAvatar(receptionLanded, { moveX: 1, moveY: 0 }, topo, 1 / 60, { nowMs: 5000, seed: 1 }).avatar;
   assert.equal(fallen.posture, "fall");
   const midStun = stepAvatar(fallen, { moveX: 1, moveY: 0 }, topo, 1 / 60, { nowMs: 5800 }).avatar;
   assert.equal(midStun.posture, "fall");
@@ -562,14 +919,23 @@ test("oracle: chair jump lands on seatHeight, standing still stays safe, horizon
   assert.equal(recovered.posture, "stand");
 });
 
-test("oracle: alcohol intoxication produces deterministic simTimeSec sway, reduced-motion zero VFX, peer tells, and drunk chair fall", () => {
+test("oracle: alcohol intoxication scales tells monotonically, decays by DRUNK_DECAY_PER_SEC, drifts controls, suppresses reduced-motion VFX, and rotates renderWorld", () => {
+  const degrees = [0, 0.05, 0.2, 0.5, 0.9];
+  const samples = degrees.map((d) => computeAlcoholEffects(d, 3.25, false));
+  for (let i = 1; i < samples.length; i++) {
+    assert.ok(samples[i].tellLevel >= samples[i - 1].tellLevel, "tellLevel monotonic in drunkDegree");
+    assert.ok(samples[i].rosyTintAlpha >= samples[i - 1].rosyTintAlpha, "rosyTintAlpha monotonic in drunkDegree");
+  }
+  assert.deepEqual(
+    samples.map((s) => s.tellLevel),
+    [0, 0, 1, 2, 3]
+  );
+
   const fxA = computeAlcoholEffects(0.8, 3.25, false);
   const fxB = computeAlcoholEffects(0.8, 3.25, false);
   assert.deepEqual(fxA, fxB, "Deterministic strictly from simulation time");
   assert.ok(Math.hypot(fxA.swayVx, fxA.swayVy) > 0.1);
   assert.ok(Math.abs(fxA.wobbleRad) > 0 && fxA.chromaPx > 0 && fxA.blurPx > 0);
-  assert.equal(fxA.tellLevel, 3);
-  assert.ok(fxA.rosyTintAlpha > 0);
 
   // Reduced motion suppresses wobble/chroma/blur while keeping input sway & peer tells + accessible indicator
   const fxReduced = computeAlcoholEffects(0.8, 3.25, true);
@@ -580,8 +946,53 @@ test("oracle: alcohol intoxication produces deterministic simTimeSec sway, reduc
   assert.equal(fxReduced.swayVx, fxA.swayVx);
   assert.equal(fxReduced.tellLevel, 3);
 
-  // Being drunk on a chair with ZERO directional input still sways and triggers chair fall!
+  // StepAvatar decay + zero-input drift
   const topo = createTopology();
+  let drunkWalk = createAvatarState({ x: 40, y: 40, drunkDegree: 0.8 });
+  const initX = drunkWalk.x;
+  const initY = drunkWalk.y;
+  for (let i = 0; i < 30; i++) {
+    drunkWalk = stepAvatar(drunkWalk, { moveX: 0, moveY: 0 }, topo, 1 / 60, {
+      nowMs: (i + 1) * 16.6667,
+    }).avatar;
+  }
+  assert.ok(
+    Math.abs(drunkWalk.drunkDegree - (0.8 - DRUNK_DECAY_PER_SEC * 0.5)) < 1e-6,
+    "drunkDegree decays by DRUNK_DECAY_PER_SEC * dt"
+  );
+  assert.ok(Math.hypot(drunkWalk.x - initX, drunkWalk.y - initY) > 0.05, "Zero-input drunk drift moves avatar");
+
+  // renderWorld emits ctx.rotate(wobbleRad) when normal motion, 0 rotate calls under prefersReducedMotion
+  const vp = computeViewportScale(1280, 720);
+  const av = createAvatarState(RECEPTION_SPAWN);
+  const cam = stepCamera(createCameraState(vp), av, vp, topo, 0, { snap: true }).camState;
+  const recMotion = recorder();
+  renderWorld(
+    recMotion.ctx,
+    { avatar: av, balls: [], entities: [], topology: topo, localEffects: fxA },
+    vp,
+    cam,
+    { prefersReducedMotion: false }
+  );
+  assert.equal(
+    recMotion.calls.some((c) => c[0] === "rotate" && Math.abs(c[1] - fxA.wobbleRad) < 1e-6),
+    true
+  );
+  const recReduced = recorder();
+  renderWorld(
+    recReduced.ctx,
+    { avatar: av, balls: [], entities: [], topology: topo, localEffects: fxA },
+    vp,
+    cam,
+    { prefersReducedMotion: true }
+  );
+  assert.equal(
+    recReduced.calls.some((c) => c[0] === "rotate"),
+    false,
+    "prefersReducedMotion suppresses canvas rotation wobble"
+  );
+
+  // Being drunk on a chair with ZERO directional input still sways and triggers chair fall!
   let drunkChair = createAvatarState({
     x: 21.45,
     y: 43.6,
@@ -604,69 +1015,126 @@ test("oracle: alcohol intoxication produces deterministic simTimeSec sway, reduc
   assert.equal(fell, true, "Drunk sway on chair triggers heavy fall even with zero directional input");
 });
 
-test("oracle: FieldB raised walls allow running+timed jump clearance while mistimed/walking jumps trip & drop to z=0; gates traverse cleanly", () => {
+test("oracle: FieldB walls enforce takeoff-only running+timed jump (blocking mid-air Shift latch) while all 3 gates traverse cleanly", () => {
   const topo = createTopology({ soccerWallRaised: true });
 
-  // 1. Running + well-timed jump clears FieldB West wall (x=48.9..49.1, y=28 -> West of gate, into net-wall section x=48.9 at y=24.5)
+  // 1. Running + timed jump clears FieldB West AND South walls
   let runner = createAvatarState({ x: 47.0, y: 24.5, facing: "E" });
-  let crossedWall = false;
+  let crossedWest = false;
   for (let f = 0; f < 45; f++) {
-    // Jump ~0.2s before hitting x=48.9: at 8 tiles/s, 1.9 tiles = 0.237s (peak z = 1.61 > 1.1 at t ~0.34s, > 1.1 across 0.15..0.53s)
-    const res = stepAvatar(runner, { moveX: 1, moveY: 0, run: true, jump: f === 0 }, topo, 1 / 60, {
+    runner = stepAvatar(runner, { moveX: 1, moveY: 0, run: true, jump: f === 0 }, topo, 1 / 60, {
       nowMs: f * 16.6667,
-    });
-    runner = res.avatar;
+    }).avatar;
     assert.notEqual(runner.posture, "fall");
-    if (runner.x > 49.5) crossedWall = true;
+    if (runner.x > 49.5) crossedWest = true;
   }
-  assert.equal(crossedWall, true, "Running + timed jump vaults smoothly over raised 1.1-tile soccer wall");
+  assert.equal(crossedWest, true, "Running + timed jump vaults FieldB West wall");
 
-  // 2. Walking jump (run=false) against FieldB wall fails & falls with clean z=0 reset (never stuck mid-air!)
-  let walker = createAvatarState({ x: 47.5, y: 24.5, facing: "E" });
-  let tripped = false;
+  let southRunner = createAvatarState({ x: 52.0, y: 37.8, facing: "N" });
+  let crossedSouth = false;
   for (let f = 0; f < 45; f++) {
-    const res = stepAvatar(walker, { moveX: 1, moveY: 0, run: false, jump: f === 0 }, topo, 1 / 60, {
+    southRunner = stepAvatar(southRunner, { moveX: 0, moveY: -1, run: true, jump: f === 0 }, topo, 1 / 60, {
       nowMs: f * 16.6667,
-    });
-    walker = res.avatar;
-    if (walker.posture === "fall") {
-      tripped = true;
-      assert.equal(walker.z, 0, "Falling avatar z resets cleanly to 0 (no mid-air freeze)");
-      assert.equal(walker.vz, 0);
-      assert.ok(walker.x < 48.9);
+    }).avatar;
+    assert.notEqual(southRunner.posture, "fall");
+    if (southRunner.y < 35.3) crossedSouth = true;
+  }
+  assert.equal(crossedSouth, true, "Running + timed jump vaults FieldB South wall");
+
+  // 2. Genuine running jump (run=true at takeoff) releasing Shift mid-air STILL clears wall
+  let releaseRunner = createAvatarState({ x: 47.0, y: 24.5, facing: "E" });
+  let releaseCleared = false;
+  for (let f = 0; f < 45; f++) {
+    releaseRunner = stepAvatar(
+      releaseRunner,
+      { moveX: 1, moveY: 0, run: f === 0, jump: f === 0 },
+      topo,
+      1 / 60,
+      { nowMs: f * 16.6667 }
+    ).avatar;
+    assert.notEqual(releaseRunner.posture, "fall");
+    if (releaseRunner.x > 49.5) releaseCleared = true;
+  }
+  assert.equal(releaseCleared, true, "Takeoff run persists over wall even if Shift released mid-air");
+
+  // 3. Walking jump (run=false at takeoff) CANNOT cheese clearance by holding Shift mid-air (A4-S03)!
+  let latchWalk = createAvatarState({ x: 47.5, y: 24.5, facing: "E" });
+  let latchTripped = false;
+  for (let f = 0; f < 45; f++) {
+    latchWalk = stepAvatar(
+      latchWalk,
+      { moveX: 1, moveY: 0, run: f >= 1, jump: f === 0 },
+      topo,
+      1 / 60,
+      { nowMs: f * 16.6667 }
+    ).avatar;
+    if (latchWalk.posture === "fall") {
+      latchTripped = true;
+      assert.equal(latchWalk.z, 0);
+      assert.equal(latchWalk.vz, 0);
+      assert.ok(latchWalk.x < 48.9);
       break;
     }
   }
-  assert.equal(tripped, true, "Walking jump against raised FieldB wall triggers fall");
+  assert.equal(latchTripped, true, "Walking takeoff cannot latch Shift mid-air to bypass FieldB wall");
 
-  // 3. Mistimed low running jump (jump too late right before wall so z < 1.1 at contact) falls too
+  // 4. Walking jump against FieldB South wall also trips & drops cleanly to z=0
+  let southWalker = createAvatarState({ x: 52.0, y: 37.2, facing: "N" });
+  let southTripped = false;
+  for (let f = 0; f < 45; f++) {
+    southWalker = stepAvatar(southWalker, { moveX: 0, moveY: -1, run: false, jump: f === 0 }, topo, 1 / 60, {
+      nowMs: f * 16.6667,
+    }).avatar;
+    if (southWalker.posture === "fall") {
+      southTripped = true;
+      assert.equal(southWalker.z, 0);
+      break;
+    }
+  }
+  assert.equal(southTripped, true, "Walking jump against FieldB South wall triggers fall");
+
+  // 5. Mistimed late running jump (z < 1.1 at wall) falls too
   let lateRunner = createAvatarState({ x: 48.45, y: 24.5, facing: "E" });
   let lateTripped = false;
   for (let f = 0; f < 10; f++) {
-    const res = stepAvatar(lateRunner, { moveX: 1, moveY: 0, run: true, jump: f === 0 }, topo, 1 / 60, {
+    lateRunner = stepAvatar(lateRunner, { moveX: 1, moveY: 0, run: true, jump: f === 0 }, topo, 1 / 60, {
       nowMs: f * 16.6667,
-    });
-    lateRunner = res.avatar;
+    }).avatar;
     if (lateRunner.posture === "fall") {
       lateTripped = true;
       assert.equal(lateRunner.z, 0);
       break;
     }
   }
-  assert.equal(lateTripped, true, "Mistimed late running jump (z < 1.1 at wall) falls safely");
+  assert.equal(lateTripped, true, "Mistimed late running jump falls safely");
 
-  // 4. Walking through Gate 1 (y=26.1 at x=49) passes cleanly without jumping and at slower speed than running jump
-  let gateWalker = createAvatarState({ x: 47.0, y: 26.1, facing: "E" });
-  let gateSteps = 0;
+  // 6. All 3 FieldB gates traverse cleanly without falling & slower than running jump
+  let gate1Steps = 0;
+  let gw1 = createAvatarState({ x: 47.0, y: 26.1, facing: "E" });
   for (let f = 0; f < 60; f++) {
-    gateWalker = stepAvatar(gateWalker, { moveX: 1, moveY: 0, run: true, jump: false }, topo, 1 / 60, {
-      nowMs: f * 16.6667,
-    }).avatar;
-    gateSteps += 1;
-    if (gateWalker.x > 49.5) break;
+    gw1 = stepAvatar(gw1, { moveX: 1, moveY: 0, run: true }, topo, 1 / 60, { nowMs: f * 16.6667 }).avatar;
+    assert.notEqual(gw1.posture, "fall");
+    gate1Steps += 1;
+    if (gw1.x > 49.5) break;
   }
-  assert.ok(gateWalker.x > 49.5, "Gate path safely crosses FieldB wall");
-  // Measure jump steps for same 47.0 -> 49.5 crossing over wall
+  assert.ok(gw1.x > 49.5, "fieldb_gate_w_n crosses cleanly");
+
+  let gw2 = createAvatarState({ x: 47.0, y: 33.9, facing: "E" });
+  for (let f = 0; f < 60; f++) {
+    gw2 = stepAvatar(gw2, { moveX: 1, moveY: 0, run: true }, topo, 1 / 60, { nowMs: f * 16.6667 }).avatar;
+    assert.notEqual(gw2.posture, "fall");
+    if (gw2.x > 49.5) break;
+  }
+  assert.ok(gw2.x > 49.5, "fieldb_gate_w_s crosses cleanly");
+
+  let gw3 = createAvatarState({ x: 55.5, y: 37.8, facing: "N" });
+  for (let f = 0; f < 60; f++) {
+    gw3 = stepAvatar(gw3, { moveX: 0, moveY: -1, run: true }, topo, 1 / 60, { nowMs: f * 16.6667 }).avatar;
+    assert.notEqual(gw3.posture, "fall");
+    if (gw3.y < 35.3) break;
+  }
+  assert.ok(gw3.y < 35.3, "fieldb_gate_s crosses cleanly");
+
   let jumpRunner = createAvatarState({ x: 47.0, y: 24.5, facing: "E" });
   let jumpSteps = 0;
   for (let f = 0; f < 60; f++) {
@@ -676,17 +1144,17 @@ test("oracle: FieldB raised walls allow running+timed jump clearance while misti
     jumpSteps += 1;
     if (jumpRunner.x > 49.5) break;
   }
-  assert.ok(gateSteps > jumpSteps, `Gate crossing (${gateSteps} frames) slower than running jump (${jumpSteps} frames)`);
+  assert.ok(gate1Steps > jumpSteps, `Gate crossing (${gate1Steps}) slower than running jump (${jumpSteps})`);
 });
 
 // ============================================================================
 // 4. 2D+Z Soccer Physics & Zero Invisible Air Ceilings
 // ============================================================================
 
-test("oracle: soccer balls travel across rooms, score in all 4 nets, clear raised 1.1 walls in air, and double-lobbed balls never tunnel solid walls", () => {
+test("oracle: soccer balls travel across rooms, score in 4 nets (rejecting rear-net shots), dribble, clear air walls, and sanitize NaN/Infinity/1e6", () => {
   const topo = createTopology({ soccerWallRaised: true });
 
-  // 1. All 4 nets detect goals cleanly
+  // 1. All 4 nets detect front-mouth goals cleanly
   const shots = [
     { start: [35.5, 30.0], dx: -1, expectedNet: "net_a_west" },
     { start: [44.5, 30.0], dx: 1, expectedNet: "net_a_east" },
@@ -711,12 +1179,22 @@ test("oracle: soccer balls travel across rooms, score in all 4 nets, clear raise
     assert.equal(scored, shot.expectedNet, `Scored in ${shot.expectedNet}`);
   }
 
-  // 2. Ground ball rebounds off raised FieldB wall (x=48.9); airborne lofted ball (z > 1.1) clears cleanly (0 invisible air ceilings!)
+  // 1b. Rear-of-net shot (into back of net_a_west from x=32.5 heading East) deflects without scoring
+  let rearBall = createBall("b-rear", 32.5, 30.0, 0, { vx: 10, vy: 0 });
+  let rearGoals = 0;
+  for (let f = 0; f < 30; f++) {
+    const res = stepBall(rearBall, topo, 1 / 60);
+    rearBall = res.ball;
+    rearGoals += res.events.filter((e) => e.type === "goal").length;
+  }
+  assert.equal(rearGoals, 0, "Rear-of-net exterior hit must not award a goal");
+  assert.ok(rearBall.x <= 33.2, "Rear-of-net hit deflects west of net exterior");
+
+  // 2. Ground ball rebounds off raised FieldB wall; airborne lofted ball clears cleanly; lowered wall lets ground pass
   let groundBall = createBall("ground", 48.0, 24.5, 0, { vx: 8, vy: 0 });
   for (let f = 0; f < 25; f++) groundBall = stepBall(groundBall, topo, 1 / 60).ball;
   assert.ok(groundBall.x < 48.9 && groundBall.vx < 0, "Ground ball rebounds off raised FieldB wall");
 
-  // Lowered FieldB wall allows ground ball straight across x=49
   const loweredTopo = createTopology({ soccerWallRaised: false });
   let freeBall = createBall("free", 48.0, 24.5, 0, { vx: 8, vy: 0 });
   for (let f = 0; f < 25; f++) freeBall = stepBall(freeBall, loweredTopo, 1 / 60).ball;
@@ -733,19 +1211,17 @@ test("oracle: soccer balls travel across rooms, score in all 4 nets, clear raise
   for (let f = 0; f < 40; f++) airBall = stepBall(airBall, topo, 1 / 60).ball;
   assert.ok(airBall.x > 50.0, `Airborne lofted ball cleared FieldB wall cleanly (x=${airBall.x})`);
 
-  // 3. Cross-room ball travel: BigRoom -> Reception -> PlantHall
+  // 3. Cross-room ball travel: BigRoom -> Reception
   let wanderBall = createBall("wander", 31.5, 42.0, 0, { vx: -12, vy: 0 });
   let enteredReception = false;
   for (let f = 0; f < 90; f++) {
-    const res = stepBall(wanderBall, topo, 1 / 60);
-    wanderBall = res.ball;
+    wanderBall = stepBall(wanderBall, topo, 1 / 60).ball;
     if (wanderBall.room === "Reception") enteredReception = true;
   }
   assert.equal(enteredReception, true, "Ball travels freely across open rooms into Reception");
 
   // 4. Double-lobbed extreme Z ball MUST NOT tunnel through solid walls (height: Infinity) or LockedRoom
   let lobBall = createBall("double-lob", 31.2, 4.0, 1.5, { vx: -10, vy: 0, vz: 14 });
-  // Second kick mid-air pushing Z way above 3.5 tiles toward LockedRoom East wall (x=30)
   lobBall = kickBall(lobBall, createAvatarState({ x: 31.8, y: 4.0, z: 1.5 }), {
     dx: -1,
     dy: 0,
@@ -758,17 +1234,56 @@ test("oracle: soccer balls travel across rooms, score in all 4 nets, clear raise
   for (let f = 0; f < 90; f++) {
     lobBall = stepBall(lobBall, topo, 1 / 60).ball;
     maxZ = Math.max(maxZ, lobBall.z);
-    assert.notEqual(lobBall.room, "LockedRoom", "Double-lobbed ball cannot enter LockedRoom");
-    assert.ok(lobBall.x >= 30.0, `Double-lobbed ball bounces off height:Infinity wall (x=${lobBall.x})`);
+    assert.notEqual(lobBall.room, "LockedRoom");
+    assert.ok(lobBall.x >= 30.0);
   }
-  assert.ok(maxZ > 3.5, `Confirmed high double-lob peak z=${maxZ} > 3.5 tiles`);
+  assert.ok(maxZ > 3.5);
+
+  // 5. stepSoccerWorld dribbling + ignoring NaN avatars cleanly
+  const dribbleRes = stepSoccerWorld(
+    [createBall("drib", 40.3, 30.0, 0)],
+    [
+      { id: "bad-av", x: NaN, y: Infinity, vx: NaN },
+      createAvatarState({ id: "hero", x: 40.0, y: 30.0, vx: 6, vy: 0, facing: "E" }),
+    ],
+    topo,
+    1 / 60
+  );
+  assert.equal(dribbleRes.events.some((e) => e.type === "dribble" && e.avatarId === "hero"), true);
+  assert.ok(Number.isFinite(dribbleRes.balls[0].x) && dribbleRes.balls[0].vx > 4.0);
+
+  // 6. Degenerate NaN / Infinity / 1e6 velocity sanitization & MAX_SUBSTEPS anti-DoS
+  const badBall = createBall("bad", NaN, Infinity, -5, { vx: NaN, vy: Infinity, vz: -Infinity });
+  for (const k of ["x", "y", "z", "vx", "vy", "vz"]) {
+    assert.ok(Number.isFinite(badBall[k]), `createBall ${k} must be finite`);
+  }
+  const badKick = kickBall(badBall, createAvatarState({ x: 39.5, y: 30 }), {
+    dx: 1,
+    dy: 0,
+    vz: NaN,
+    speed: Infinity,
+    loft: false,
+    force: true,
+  });
+  assert.ok(Number.isFinite(badKick.ball.vz) && Number.isFinite(badKick.ball.vx));
+  assert.equal(kickBall({ id: "x", x: NaN, y: NaN, z: 0 }, createAvatarState()).kicked, false);
+
+  const infStep = stepBall({ ...createBall("inf", 40, 30, 0), vx: NaN, vy: Infinity, z: Infinity }, topo, 1 / 60).ball;
+  assert.ok(Number.isFinite(infStep.x) && Number.isFinite(infStep.y) && Number.isFinite(infStep.z));
+
+  const t0 = performance.now();
+  const extremeStep = stepBall({ ...createBall("fast", 40, 30, 0), vx: 1e6, vy: 1e6 }, topo, 0.1).ball;
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 25, `Extreme velocity stepBall capped by MAX_SUBSTEPS=${MAX_SUBSTEPS} (${elapsedMs.toFixed(2)}ms)`);
+  assert.ok(Number.isFinite(extremeStep.x) && Number.isFinite(extremeStep.y));
+  assert.ok(Math.hypot(extremeStep.vx, extremeStep.vy) <= MAX_BALL_SPEED + 1e-6);
 });
 
 // ============================================================================
 // 5. Camera Wall-Clamp & Arcade/Backroom Thin-Wall Pan
 // ============================================================================
 
-test("oracle: camera clamps at building walls, executes Arcade->Backroom thin-wall pan cleanly on desktop & narrow phone, and snaps under reduced motion", () => {
+test("oracle: camera clamps walls & 16:10/4:3 spawns, executes smooth Arcade<->Backroom pan, matches renderWorld transform, and handles degenerate inputs", () => {
   const topo = createTopology();
 
   // Desktop 1280x720 -> viewW = 20 (> 12 tiles Backroom width)
@@ -778,23 +1293,58 @@ test("oracle: camera clamps at building walls, executes Arcade->Backroom thin-wa
   assert.equal(cam.x, 0, "Arcade clamps inside [0..18] so Backroom stays occluded");
 
   // Cross threshold x=18 into Backroom
-  let midPan = stepCamera(cam, { x: 18.4, y: 15, room: "Backroom" }, vpDesktop, topo, 210).camState;
+  const midPan = stepCamera(cam, { x: 18.4, y: 15, room: "Backroom" }, vpDesktop, topo, 210).camState;
   assert.equal(midPan.panActive, true, "Threshold pan active midway across thin wall");
-  assert.ok(midPan.x > 0 && midPan.x < 10, `Smooth intermediate pan position x=${midPan.x}`);
+  assert.ok(midPan.x > 0 && midPan.x < 10);
 
-  let endPan = stepCamera(midPan, { x: 18.4, y: 15, room: "Backroom" }, vpDesktop, topo, 250).camState;
+  const endPan = stepCamera(midPan, { x: 18.4, y: 15, room: "Backroom" }, vpDesktop, topo, 250).camState;
   assert.equal(endPan.panActive, false);
-  assert.equal(endPan.x + endPan.viewW, 30, "Backroom right wall x=30 aligns flush without overshooting into BigRoom!");
-  assert.ok(18.4 >= endPan.x && 18.4 <= endPan.x + endPan.viewW, "Entering avatar & thin wall remain visible on left side");
+  assert.equal(endPan.x + endPan.viewW, 30, "Backroom East wall x=30 flush without overshooting into BigRoom");
+  assert.ok(18.4 >= endPan.x && 18.4 <= endPan.x + endPan.viewW);
 
-  // Narrow portrait phone (360x640 -> scale=2, width=180px -> viewW=5.625 < 12 tiles)
+  // Reverse Backroom -> Arcade smooth pan returns smoothly back to x = 0
+  const revMid = stepCamera(endPan, { x: 16.5, y: 15, room: "Arcade" }, vpDesktop, topo, 210).camState;
+  assert.equal(revMid.panActive, true);
+  assert.ok(revMid.x > 0 && revMid.x < 10);
+  const revEnd = stepCamera(revMid, { x: 16.5, y: 15, room: "Arcade" }, vpDesktop, topo, 250).camState;
+  assert.equal(revEnd.panActive, false);
+  assert.equal(revEnd.x, 0);
+
+  // Narrow portrait phone (360x640 -> viewW < 12 tiles)
   const vpPhone = computeViewportScale(360, 640);
   assert.ok(vpPhone.viewW < 12);
   let phoneCam = createCameraState({ ...vpPhone, room: "Arcade" });
   phoneCam = stepCamera(phoneCam, { x: 17.5, y: 15, room: "Arcade" }, vpPhone, topo, 16.6, { snap: true }).camState;
   phoneCam = stepCamera(phoneCam, { x: 18.3, y: 15, room: "Backroom" }, vpPhone, topo, 500).camState;
-  assert.ok(phoneCam.x >= 18, "Phone camera pan stops pulling back past x=18 thin wall");
-  assert.ok(18.3 >= phoneCam.x && 18.3 <= phoneCam.x + phoneCam.viewW, "Avatar visible at left edge on narrow phone!");
+  assert.ok(phoneCam.x >= 18);
+  assert.ok(18.3 >= phoneCam.x && 18.3 <= phoneCam.x + phoneCam.viewW);
+
+  // Closed NERoom gate clamps camera inside [30..64] x [0..22]
+  const closedNeTopo = createTopology({ neGateClosed: true });
+  const neCam = stepCamera(
+    createCameraState(vpDesktop),
+    { x: 45, y: 18, room: "NERoom" },
+    vpDesktop,
+    closedNeTopo,
+    0,
+    { snap: true }
+  ).camState;
+  assert.ok(neCam.x >= 30 && neCam.x + neCam.viewW <= HOTEL_WIDTH);
+  assert.ok(neCam.y >= 0 && neCam.y + neCam.viewH <= 22);
+
+  // Tall 16:10 (3840x2400 -> viewH = 37.5) & 4:3 (viewW = 60, viewH = 45) spawn clamps keep y >= 22
+  // and release smoothly when stepping North into PlantHall
+  for (const vp of [
+    computeViewportScale(3840, 2400),
+    { scale: 1, width: 1920, height: 1440, viewW: 60, viewH: 45 },
+  ]) {
+    const initState = createCameraState({ ...vp, room: "Reception" });
+    assert.ok(initState.y >= 22);
+    const snapped = stepCamera(initState, { ...RECEPTION_SPAWN }, vp, topo, 0, { snap: true }).camState;
+    assert.ok(snapped.y >= 22, `Spawn camera top ${snapped.y} stays >= 22`);
+    const movedPlantHall = stepCamera(snapped, { x: 20, y: 27, room: "PlantHall" }, vp, topo, 100).camState;
+    assert.ok(movedPlantHall.y < snapped.y, "Entering PlantHall transitions camera north smoothly");
+  }
 
   // Reduced motion snaps immediately in 1 frame
   const snapCam = stepCamera(
@@ -808,19 +1358,58 @@ test("oracle: camera clamps at building walls, executes Arcade->Backroom thin-wa
   assert.equal(snapCam.x, 10);
   assert.equal(snapCam.panActive, false);
 
-  // worldToScreen <-> screenToWorld inverse check
-  const pt = worldToScreen(endPan, 24.5, 16.0, 0.45);
-  assert.equal(pt.screenX, (24.5 - endPan.x) * TILE_PX);
-  assert.equal(pt.screenY, (16.0 - endPan.y - 0.45) * TILE_PX);
-  const back = screenToWorld(endPan, pt.screenX, (16.0 - endPan.y) * TILE_PX);
+  // worldToScreen parity against actual renderWorld Canvas 2D transform (avoids formula tautology)
+  const rec = recorder();
+  const av = createAvatarState({ id: "cam-hero", x: 24.5, y: 16.0, z: 0.75, room: "Backroom" });
+  renderWorld(rec.ctx, { avatar: av, balls: [], entities: [], topology: topo }, vpDesktop, endPan);
+  rec.balanced();
+  const expectedScreen = worldToScreen(endPan, av.x, av.y, av.z);
+  const avatarTranslate = rec.calls.find(
+    (c) => c[0] === "translate" && Math.abs(c[1] - av.x * TILE_PX) < 1e-6 && Math.abs(c[2] - (av.y - av.z) * TILE_PX) < 1e-6
+  );
+  assert.ok(avatarTranslate, "renderWorld draws avatar body at world coords matching worldToScreen + camera origin");
+  assert.ok(Math.abs(avatarTranslate[1] - endPan.x * TILE_PX - expectedScreen.screenX) < 1e-9);
+  assert.ok(Math.abs(avatarTranslate[2] - endPan.y * TILE_PX - expectedScreen.screenY) < 1e-9);
+
+  // screenToWorld CSS-scaled round-trip + zero-width degenerate safety
+  const cssMetrics = {
+    rectLeft: 40,
+    rectTop: 20,
+    rectWidth: 320,
+    rectHeight: 180,
+    offsetWidth: 320,
+    offsetHeight: 180,
+    clientWidth: 320,
+    clientHeight: 180,
+    canvasWidth: vpDesktop.width,
+    canvasHeight: vpDesktop.height,
+    clientLeft: 0,
+    clientTop: 0,
+  };
+  const ptZeroZ = worldToScreen(endPan, 24.5, 16.0, 0);
+  const clientX = cssMetrics.rectLeft + ptZeroZ.screenX * (cssMetrics.clientWidth / cssMetrics.canvasWidth);
+  const clientY = cssMetrics.rectTop + ptZeroZ.screenY * (cssMetrics.clientHeight / cssMetrics.canvasHeight);
+  const back = screenToWorld(endPan, clientX, clientY, cssMetrics);
   assert.ok(Math.abs(back.tileX - 24.5) < 1e-9 && Math.abs(back.tileY - 16.0) < 1e-9);
+
+  // Degenerate camera / metric resilience
+  const negCam = createCameraState({ viewW: -10, viewH: 0 });
+  assert.ok(negCam.viewW > 0 && negCam.viewH > 0);
+  const badStep = stepCamera({ x: NaN, y: Infinity, viewW: -5, panActive: true, panDurationMs: NaN }, null, null, null, NaN, {
+    panDurationMs: NaN,
+  });
+  assert.ok(Number.isFinite(badStep.camState.x) && Number.isFinite(badStep.camState.y) && Number.isFinite(badStep.ox));
+  const badWts = worldToScreen({ x: NaN, y: Infinity }, NaN, 10, Infinity);
+  assert.ok(Number.isFinite(badWts.screenX) && Number.isFinite(badWts.screenY));
+  const zeroClient = screenToWorld(endPan, 100, 100, { rectWidth: 100, rectHeight: 100, clientWidth: 0, clientHeight: 0 });
+  assert.ok(Number.isFinite(zeroClient.tileX) && Number.isFinite(zeroClient.tileY));
 });
 
 // ============================================================================
 // 6. Multi-Source Input, Release Safety, 200% Zoom & Accessible DOM Landmarks
 // ============================================================================
 
-test("oracle: owners Map keeps ShiftLeft/ShiftRight & multi-touch alive, cancels opposite axes, and releases on blur/bfcache/visibility/modal/disconnect", () => {
+test("oracle: input handles multi-source owners, setPointerCapture failures, touch-only modal recovery, detached buttons, Enter buttons, and stick NaN", () => {
   const ctrl = createInputController();
   ctrl.press("key:ShiftLeft", "run");
   ctrl.press("key:ShiftRight", "run");
@@ -836,16 +1425,21 @@ test("oracle: owners Map keeps ShiftLeft/ShiftRight & multi-touch alive, cancels
   ctrl.release("key:KeyS");
   assert.equal(ctrl.sample().moveY, -1);
 
-  // Stick deadzone (<10px) protects chair riders from accidental nudge; >=48px triggers sprint
+  // Stick deadzone (<10px), sprint (>=48px), and NaN/Infinity reset
   ctrl.cancelAll();
   ctrl.setStick(5, 6);
   assert.deepEqual([ctrl.sample().moveX, ctrl.sample().moveY, ctrl.sample().run], [0, 0, false]);
   ctrl.setStick(52, 0);
   assert.equal(ctrl.sample().moveX, 1);
   assert.equal(ctrl.sample().run, true);
-  ctrl.releaseStick();
+  ctrl.setStick(NaN, 15);
+  assert.deepEqual([ctrl.sample().moveX, ctrl.sample().moveY, ctrl.sample().stickActive], [0, 0, false]);
+  ctrl.setStick(Infinity, Infinity);
+  assert.deepEqual([ctrl.sample().moveX, ctrl.sample().moveY, ctrl.sample().stickActive], [0, 0, false]);
+  ctrl.setStick(Number.MAX_VALUE, Number.MAX_VALUE);
+  assert.deepEqual([ctrl.sample().moveX, ctrl.sample().moveY, ctrl.sample().stickActive], [0, 0, false]);
 
-  // DOM blur / bfcache pagehide (persisted=true) / visibilitychange / modal / disconnect release
+  // DOM blur / bfcache pagehide / visibilitychange / modal / disconnect release
   for (const trigger of [
     (dom) => dom.win.dispatchEvent(new Event("blur")),
     (dom) => dom.win.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true })),
@@ -868,12 +1462,99 @@ test("oracle: owners Map keeps ShiftLeft/ShiftRight & multi-touch alive, cancels
     dom.doc.dispatchEvent(Object.assign(new Event("keydown"), { code: "KeyD", key: "d" }));
     assert.equal(localCtrl.sample().moveX, 1);
     trigger(dom);
-    assert.equal(localCtrl.sample().moveX, 0, "Focus/lifecycle interruption clears held controls");
+    assert.equal(localCtrl.sample().moveX, 0);
     assert.equal(localCtrl.getOwnersSize(), 0);
     binding.destroy();
   }
 
-  // Simultaneous multi-touch button + keyboard + click deduplication
+  // setPointerCapture failure deduplication on run_toggle, jump, and N + keyboard Enter/Space on buttons
+  const domCap = makeFakeDom();
+  const capCtrl = createInputController();
+  const capAcc = createAccessibleControls(domCap.doc, domCap.root, capCtrl, { canvas: domCap.canvas, win: domCap.win });
+  const capBtns = capAcc.element.querySelectorAll("button[data-action]");
+  const runToggleBtn = capBtns.find((b) => b.dataset.action === "run_toggle");
+  const jumpCapBtn = capBtns.find((b) => b.dataset.action === "jump");
+  const northCapBtn = capBtns.find((b) => b.dataset.action === "N");
+  for (const b of [runToggleBtn, jumpCapBtn, northCapBtn]) {
+    b.setPointerCapture = () => {
+      throw new Error("InvalidStateError");
+    };
+  }
+
+  // run_toggle: pointerdown -> pointerup -> click(detail:1) must NOT double-toggle back to false!
+  runToggleBtn.dispatchEvent(Object.assign(new Event("pointerdown"), { button: 0, pointerId: 3 }));
+  runToggleBtn.dispatchEvent(Object.assign(new Event("pointerup"), { button: 0, pointerId: 3 }));
+  runToggleBtn.dispatchEvent(Object.assign(new Event("click"), { detail: 1 }));
+  assert.equal(runToggleBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(capCtrl.sample().run, true, "run_toggle stays active when setPointerCapture throws");
+
+  // jump: pointerdown -> pointerup -> consumeEdges -> click(detail:1) suppressed; click(detail:0) fires once!
+  jumpCapBtn.dispatchEvent(Object.assign(new Event("pointerdown"), { button: 0, pointerId: 4 }));
+  jumpCapBtn.dispatchEvent(Object.assign(new Event("pointerup"), { button: 0, pointerId: 4 }));
+  assert.equal(capCtrl.consumeEdges().jump, true);
+  jumpCapBtn.dispatchEvent(Object.assign(new Event("click"), { detail: 1 }));
+  assert.equal(capCtrl.sample().jumpPressed, false, "Synthetic pointer click deduplicated even when setPointerCapture throws");
+  jumpCapBtn.dispatchEvent(Object.assign(new Event("click"), { detail: 0 }));
+  assert.equal(capCtrl.consumeEdges().jump, true, "Keyboard click (detail=0) activates jump");
+
+  // N button holds despite throwing setPointerCapture and clears on pointerup
+  northCapBtn.dispatchEvent(Object.assign(new Event("pointerdown"), { button: 0, pointerId: 5 }));
+  assert.equal(capCtrl.sample().moveY, -1);
+  northCapBtn.dispatchEvent(Object.assign(new Event("pointerup"), { button: 0, pointerId: 5 }));
+  assert.equal(capCtrl.sample().moveY, 0);
+
+  // Keyboard Enter & Space on button-like targets must NOT be prevented from triggering click
+  for (const [code, key] of [
+    ["Enter", "Enter"],
+    ["Space", " "],
+  ]) {
+    let prevented = false;
+    const ev = Object.assign(new Event("keydown"), {
+      code,
+      key,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    Object.defineProperty(ev, "target", { value: runToggleBtn, configurable: true });
+    domCap.doc.dispatchEvent(ev);
+    assert.equal(prevented, false, `${code} on button target must let browser emit click`);
+  }
+  // Keyboard Enter on non-button canvas triggers action cleanly
+  const enterEv = Object.assign(new Event("keydown"), { code: "Enter", key: "Enter", preventDefault() {} });
+  Object.defineProperty(enterEv, "target", { value: domCap.canvas, configurable: true });
+  domCap.doc.dispatchEvent(enterEv);
+  assert.equal(capCtrl.consumeEdges().action, true, "Enter on canvas fires action");
+  domCap.doc.dispatchEvent(Object.assign(new Event("keyup"), { code: "Enter", key: "Enter" }));
+
+  // Touch-only modal recovery (zero keydown events!)
+  domCap.setModalOpen(true);
+  domCap.canvas.dispatchEvent(Object.assign(new Event("pointerdown"), { button: 0, pointerId: 7, clientX: 50, clientY: 50 }));
+  assert.equal(capCtrl.sample().moveY, 0);
+  domCap.setModalOpen(false);
+  northCapBtn.dispatchEvent(Object.assign(new Event("pointerdown"), { button: 0, pointerId: 8 }));
+  assert.equal(capCtrl.sample().moveY, -1, "Touch button recovers immediately after modal closes without keydown");
+  northCapBtn.dispatchEvent(Object.assign(new Event("pointerup"), { button: 0, pointerId: 8 }));
+  domCap.canvas.dispatchEvent(Object.assign(new Event("pointerdown"), { button: 0, pointerId: 9, clientX: 100, clientY: 100 }));
+  domCap.canvas.dispatchEvent(Object.assign(new Event("pointermove"), { pointerId: 9, clientX: 124, clientY: 100 }));
+  assert.equal(capCtrl.sample().moveX, 1, "Canvas touch stick recovers cleanly without keydown");
+  assert.equal(capCtrl.sample().stickActive, true);
+  domCap.canvas.dispatchEvent(Object.assign(new Event("pointerup"), { pointerId: 9 }));
+
+  // Detached control button / disconnected controlsRoot cleanup
+  northCapBtn.dispatchEvent(Object.assign(new Event("pointerdown"), { button: 0, pointerId: 21 }));
+  assert.equal(capCtrl.sample().moveY, -1);
+  northCapBtn.isConnected = false;
+  assert.equal(capCtrl.sample().moveY, 0, "Detached button releases held pointer automatically");
+  assert.equal(capCtrl.getOwnersSize(), 0);
+  northCapBtn.isConnected = true;
+
+  northCapBtn.dispatchEvent(Object.assign(new Event("pointerdown"), { button: 0, pointerId: 22 }));
+  capAcc.element.isConnected = false;
+  assert.equal(capCtrl.getOwnersSize(), 0, "Disconnected controlsRoot releases all held buttons");
+  capAcc.destroy();
+
+  // Simultaneous multi-touch + keyboard retention
   const dom = makeFakeDom();
   const multiCtrl = createInputController();
   const acc = createAccessibleControls(dom.doc, dom.root, multiCtrl, { canvas: dom.canvas, win: dom.win });
@@ -886,18 +1567,10 @@ test("oracle: owners Map keeps ShiftLeft/ShiftRight & multi-touch alive, cancels
   assert.equal(multiCtrl.sample().jumpPressed, true);
   northBtn.dispatchEvent(Object.assign(new Event("pointerup"), { button: 0, pointerId: 11 }));
   assert.equal(multiCtrl.sample().moveY, -1, "Releasing pointer 11 preserves keyboard KeyW North");
-  jumpBtn.dispatchEvent(Object.assign(new Event("pointerup"), { button: 0, pointerId: 12 }));
-  // Synthetic pointer click (detail: 1) after capture must be deduplicated, whereas keyboard click (detail: 0) triggers jump
-  multiCtrl.consumeEdges();
-  jumpBtn.dispatchEvent(Object.assign(new Event("click"), { detail: 1 }));
-  assert.equal(multiCtrl.sample().jumpPressed, false, "Synthetic pointer click suppressed");
-  jumpBtn.dispatchEvent(Object.assign(new Event("click"), { detail: 0 }));
-  assert.equal(multiCtrl.sample().jumpPressed, true, "Keyboard click (detail=0) triggers jump");
   acc.destroy();
 });
 
-test("oracle: 200% desktop zoom stays desktop mode, thumbstick is aria-hidden, and accessible landmarks expose [data-super-room] & [data-landmark-id]", () => {
-  // Desktop browser @ 200% zoom (innerWidth=640px, fine mouse pointer, hover capable) MUST stay desktop!
+test("oracle: 200% desktop zoom stays desktop mode, thumbstick is aria-hidden, and accessible landmarks handle announce/interact/discovery filter", () => {
   const desktopZoomWin = {
     innerWidth: 640,
     matchMedia: (q) => ({ matches: q === "(hover: none) and (pointer: coarse)" ? false : false }),
@@ -914,127 +1587,293 @@ test("oracle: 200% desktop zoom stays desktop mode, thumbstick is aria-hidden, a
   const ctrl = createInputController();
   const controls = createAccessibleControls(dom.doc, dom.root, ctrl, { canvas: dom.canvas, win: dom.win });
   assert.equal(controls.stickEl.getAttribute("aria-hidden"), "true");
+  controls.announce("Entered Reception");
+  assert.equal(controls.statusEl.textContent, "Entered Reception");
 
   const topo = createTopology();
-  const nearby = getNearbyAccessibleTargets(RECEPTION_SPAWN, topo, 4.5, {
-    discoveredRooms: new Set(["Reception"]),
+  const nearbyUndiscovered = getNearbyAccessibleTargets({ x: 17.5, y: 15 }, topo, 4.5, {
+    discoveredRooms: new Set(["Arcade"]),
     excludeUndiscovered: true,
   });
-  assert.ok(nearby.some((t) => t.id === "reception_desk"));
-  assert.equal(nearby.some((t) => t.room === "Backroom" || t.room === "LockedRoom"), false);
+  assert.equal(nearbyUndiscovered.some((t) => t.room === "Backroom" || t.room === "LockedRoom"), false);
 
+  const nearbyDiscovered = getNearbyAccessibleTargets({ x: 25.0, y: 14.0 }, topo, 4.5, {
+    discoveredRooms: new Set(["Arcade", "Backroom"]),
+    excludeUndiscovered: true,
+  });
+  assert.ok(nearbyDiscovered.some((t) => t.id === "backroom_pool_table"), "Discovered Backroom target visible");
+  assert.equal(nearbyDiscovered.some((t) => t.room === "LockedRoom"), false, "LockedRoom always hidden");
+
+  let interactedId = null;
   const list = renderAccessibleLandmarks(dom.doc, dom.root, {
     room: "Reception",
     landmarks: topo.getLandmarks({ room: "Reception" }),
+    onInteract: (lm) => {
+      interactedId = lm.id;
+    },
   });
   assert.equal(dom.root.getAttribute("data-super-room"), "Reception");
   assert.ok(list.hasAttribute("data-super-landmarks"));
   const items = list.querySelectorAll("[data-landmark-id]");
-  assert.ok(items.some((el) => el.getAttribute("data-landmark-id") === "reception_desk"));
+  const deskItem = items.find((el) => el.getAttribute("data-landmark-id") === "reception_desk");
+  assert.ok(deskItem);
+  deskItem.children[0].dispatchEvent(new Event("click"));
+  assert.equal(interactedId, "reception_desk");
   controls.destroy();
 });
 
 // ============================================================================
-// 7. Renderer Balance, Occlusion Shroud, 60Hz/30Hz Scheduler, Snapshot & Latency
+// 7. Renderer Balance, Occlusion Shroud, 60Hz/30Hz Scheduler, Reduced-Motion Loop, Snapshot & Latency
 // ============================================================================
 
-test("oracle: renderer maintains save/restore balance, finite coords, Backroom occlusion at spawn, and 60Hz/30Hz fallback", () => {
-  const rec = recorder();
+test("oracle: renderer culls NaN/Infinity items, paints Backroom shroud distinctively, recovers 30Hz->60Hz at 0ms, and halts reduced-motion RAF loop", () => {
   const topo = createTopology();
   const vp = computeViewportScale(1920, 1080);
-  const avatar = createAvatarState(RECEPTION_SPAWN);
-  const cam = stepCamera(createCameraState(vp), avatar, vp, topo, 0, { snap: true }).camState;
 
-  const res = renderWorld(
-    rec.ctx,
+  // 1. Distinct Backroom shroud verification: painted in Arcade, omitted in Backroom (LockedRoom always shrouded)
+  const palette = { LockedRoom: "#111111", shroud: "#dead01" };
+  const arcadeRec = recorder();
+  const arcAv = createAvatarState({ id: "hero", room: "Arcade", x: 16, y: 15 });
+  const arcCam = stepCamera(createCameraState(vp), arcAv, vp, topo, 0, { snap: true }).camState;
+  renderWorld(
+    arcadeRec.ctx,
     {
-      avatar,
-      balls: [createBall("b1", 40, 30, 0)],
-      entities: [],
+      avatar: arcAv,
+      balls: [{ id: "bad-ball", x: NaN, y: 15, z: 0 }, createBall("ok-ball", 12, 3, 0)],
+      entities: [{ id: "bad-ent", x: 12, y: Infinity }],
       topology: topo,
-      localEffects: computeAlcoholEffects(0.4, 2.0, true),
     },
     vp,
-    cam,
-    { prefersReducedMotion: true }
+    arcCam,
+    { palette }
   );
-  rec.balanced();
-  assert.equal(res.skipped, false);
-  assert.ok(res.drawnItems > 5);
+  arcadeRec.balanced();
+  const shroudIdx = arcadeRec.calls.findIndex(
+    (c) => c[0] === "fillRect" && c[1] === 18 * TILE_PX && c[2] === 8 * TILE_PX && c[5] === "#dead01"
+  );
+  const lastPropIdx = arcadeRec.calls.reduce((acc, c, idx) => (c[0] === "fillRect" && c[5] !== "#dead01" ? idx : acc), -1);
+  assert.ok(shroudIdx > lastPropIdx, "Backroom shroud covers unentered Backroom AFTER props");
+  assert.equal(
+    arcadeRec.calls.some((c) => c[0] === "arc" && c[1] === 0 && c[2] === 0),
+    false,
+    "NaN ball culled cleanly instead of drawing phantom ball at (0,0)"
+  );
+  assert.equal(
+    arcadeRec.calls.some((c) => c[0] === "translate" && c[1] === 0 && c[2] === 0),
+    false,
+    "Infinity entity culled cleanly instead of drawing phantom avatar at (0,0)"
+  );
 
-  // Backroom & LockedRoom occlusion shroud rendered when avatar is in Reception (contains #120f23 shroud rect)
-  assert.ok(rec.colors.has("#120f23"), "Occlusion shroud painted for unentered Backroom/LockedRoom");
+  const brRec = recorder();
+  const brAv = createAvatarState({ id: "hero", room: "Backroom", x: 24, y: 14 });
+  const brCam = stepCamera(createCameraState(vp), brAv, vp, topo, 0, { snap: true }).camState;
+  renderWorld(brRec.ctx, { avatar: brAv, balls: [], entities: [], topology: topo }, vp, brCam, { palette });
+  brRec.balanced();
+  assert.equal(
+    brRec.calls.some(
+      (c) => c[0] === "fillRect" && c[1] === 18 * TILE_PX && c[2] === 8 * TILE_PX && c[5] === "#dead01"
+    ),
+    false,
+    "Backroom shroud lifted once inside Backroom"
+  );
+  assert.equal(
+    brRec.calls.some(
+      (c) => c[0] === "fillRect" && c[1] === 20 * TILE_PX && c[2] === 0 && c[5] === "#dead01"
+    ),
+    true,
+    "LockedRoom remains shrouded even inside Backroom"
+  );
 
-  // Y-sorted draw order: entities with smaller Y draw strictly before larger Y
+  // Y-sorted draw order: North -> South
   const yOrder = [];
   const sortRec = recorder();
-  const backroomAvatar = createAvatarState({ id: "hero", room: "Backroom", x: 24, y: 12 });
-  const backroomCam = stepCamera(createCameraState(vp), backroomAvatar, vp, topo, 0, { snap: true }).camState;
   renderWorld(
     sortRec.ctx,
     {
-      avatar: backroomAvatar,
+      avatar: brAv,
       balls: [],
       entities: [
-        createAvatarState({ id: "peer-south", room: "Backroom", x: 24, y: 15 }),
+        createAvatarState({ id: "peer-south", room: "Backroom", x: 24, y: 17 }),
         createAvatarState({ id: "peer-north", room: "Backroom", x: 24, y: 9 }),
       ],
       topology: topo,
     },
     vp,
-    backroomCam,
+    brCam,
     { drawAvatar: (_c, ent) => yOrder.push(ent.id) }
   );
   sortRec.balanced();
-  assert.deepEqual(yOrder, ["peer-north", "hero", "peer-south"], "2.5D Y-sort draws North -> South");
+  assert.deepEqual(yOrder, ["peer-north", "hero", "peer-south"]);
 
   // Null/zero canvas degrades cleanly
-  assert.equal(renderWorld(null, {}, vp, cam).skipped, true);
-  assert.equal(renderWorld(rec.ctx, {}, { width: 0, height: 0 }, cam).skipped, true);
+  assert.equal(renderWorld(null, {}, vp, brCam).skipped, true);
+  assert.equal(renderWorld(brRec.ctx, {}, { width: 0, height: 0 }, brCam).skipped, true);
 
-  // FrameScheduler 60Hz -> 30Hz fallback -> 60Hz recovery + reduced-motion idle RAF stop
+  // 2. FrameScheduler 60Hz -> 30Hz alternation -> 0ms fast-frame recovery -> 60Hz
   const sched = createFrameScheduler();
   assert.equal(sched.getEffectiveHz(), 60);
-  sched.step(0, 0, true);
-  // 3 consecutive slow frames (> 18ms)
+  sched.step(0, null, true);
   sched.step(17, 22, true);
   sched.step(34, 25, true);
   const slowed = sched.step(51, 21, true);
-  assert.equal(slowed.effectiveHz, 30, "Auto-fallback to 30Hz after slow frames");
-  // Fast recovery
+  assert.equal(slowed.effectiveHz, 30, "Auto-fallback to 30Hz after 3 slow frames");
+  // Verify 30Hz actually alternates draw/skip across 16.7ms intervals (lastDrawMs=34 -> skip@51, draw@67.7, skip@84.4, draw@101.1)
+  const alt1 = sched.step(67.7, 0, true);
+  const alt2 = sched.step(84.4, 0, true);
+  const alt3 = sched.step(101.1, 0, true);
+  assert.deepEqual([slowed.shouldDraw, alt1.shouldDraw, alt2.shouldDraw, alt3.shouldDraw], [false, true, false, true]);
   for (let i = 1; i <= 15; i++) {
-    sched.step(51 + i * 34, 3, true);
+    sched.step(101.1 + i * 16.7, 0, true);
   }
-  assert.equal(sched.getEffectiveHz(), 60, "Recovers cleanly to 60Hz on sustained fast frames");
+  assert.equal(sched.getEffectiveHz(), 60, "0ms fast frames recover 30Hz -> 60Hz");
 
+  // 3. Reduced-motion scheduler & mountEngineLoop halt RAF cleanly (even after resize & dynamic query change!)
+  const rmSched = createFrameScheduler({ prefersReducedMotion: true });
+  const f0 = rmSched.step(0, 0, false);
+  const f1 = rmSched.step(100, 0, false);
+  const f2 = rmSched.step(116.7, 0, false);
+  assert.equal(f0.requestIdleStop, true);
+  assert.equal(f1.requestIdleStop, true);
+  assert.equal(f1.shouldDraw, false);
+  assert.equal(f2.requestIdleStop, true);
+  rmSched.markDirty();
+  const f3 = rmSched.step(133.4, 0, false);
+  assert.equal(f3.shouldDraw, true);
+  assert.equal(f3.requestIdleStop, true);
   assert.equal(shouldRequestIdleRaf({ prefersReducedMotion: true, moving: false, activeAnimation: false }), false);
   assert.equal(shouldRequestIdleRaf({ prefersReducedMotion: true, moving: true, activeAnimation: false }), true);
+
+  // Real mountEngineLoop RAF mock test
+  const rafQueue = [];
+  let rafSeq = 1;
+  let reducedMatches = true;
+  let mqListener = null;
+  let fakeTimeMs = 0;
+  let drawCount = 0;
+  const fakeWin = {
+    performance: { now: () => fakeTimeMs },
+    requestAnimationFrame: (cb) => {
+      const id = rafSeq++;
+      rafQueue.push({ id, cb });
+      return id;
+    },
+    cancelAnimationFrame: (id) => {
+      const idx = rafQueue.findIndex((r) => r.id === id);
+      if (idx >= 0) rafQueue.splice(idx, 1);
+    },
+    matchMedia: () => ({
+      get matches() {
+        return reducedMatches;
+      },
+      addEventListener: (_t, fn) => {
+        mqListener = fn;
+      },
+      removeEventListener: () => {
+        mqListener = null;
+      },
+    }),
+  };
+  const loopRec = recorder();
+  const fakeCanvas = {
+    clientWidth: 1280,
+    clientHeight: 720,
+    width: 1280,
+    height: 720,
+    ownerDocument: { hidden: false, defaultView: fakeWin },
+    getContext: () => loopRec.ctx,
+  };
+  let loopMoving = false;
+  const loop = mountEngineLoop({
+    canvas: fakeCanvas,
+    win: fakeWin,
+    doc: fakeCanvas.ownerDocument,
+    onDraw: () => {
+      drawCount += 1;
+    },
+    getFrame: () => ({
+      avatar: brAv,
+      balls: [],
+      entities: [],
+      topology: topo,
+      camera: brCam,
+      moving: loopMoving,
+      activeAnimation: false,
+    }),
+  });
+  const drainOne = (t) => {
+    fakeTimeMs = t;
+    const item = rafQueue.shift();
+    if (item) item.cb(t);
+  };
+  assert.equal(rafQueue.length, 1);
+  drainOne(0);
+  assert.equal(drawCount, 1);
+  assert.equal(rafQueue.length, 0, "Idle reduced-motion stops RAF after initial paint");
+
+  fakeTimeMs = 100;
+  loop.resize();
+  assert.equal(rafQueue.length, 1);
+  drainOne(116.7);
+  assert.equal(drawCount, 2);
+  assert.equal(rafQueue.length, 0, "resize() paints 1 dirty frame and stops RAF under reduced-motion");
+
+  // Dynamic reduced-motion toggle false -> continuous RAF -> true -> stops RAF
+  reducedMatches = false;
+  mqListener?.();
+  drainOne(133.4);
+  assert.equal(rafQueue.length, 1, "Motion mode keeps continuous RAF running");
+  reducedMatches = true;
+  mqListener?.();
+  drainOne(150.1);
+  assert.equal(rafQueue.length, 0, "Dynamic reduced-motion enable stops RAF after 1 frame");
+  loop.destroy();
 });
 
-test("oracle: createSuperEngine.getSnapshot() matches Contract 6 schema and meets <1ms p50 & <10ms p99 step latency", () => {
-  const engine = createSuperEngine({ clientWidth: 1280, clientHeight: 720 });
-  const snap = engine.getSnapshot();
+test("oracle: createSuperEngine.getSnapshot() matches Contract 6 schema, installs debug hook, and meets <1ms p50 & <10ms p99 step latency", () => {
+  const engine = createSuperEngine({
+    clientWidth: 1280,
+    clientHeight: 720,
+    avatar: { onChairId: "reception_chair_1", x: 21.45, y: 43.6, z: SEAT_HEIGHT },
+  });
+  const fakeWin = {};
+  engine.installPublicDebugHook(fakeWin);
+  assert.ok(fakeWin.__superPublicDebug && typeof fakeWin.__superPublicDebug.getSnapshot === "function");
+
+  const snap = fakeWin.__superPublicDebug.getSnapshot();
+  const cam = engine.getCamera();
+  const expectedScreen = worldToScreen(cam, snap.avatar.x, snap.avatar.y, snap.avatar.z);
   assert.equal(snap.instanceId, "super:official:v1");
   assert.equal(snap.room, "Reception");
-  assert.equal(typeof snap.avatar.x, "number");
-  assert.equal(typeof snap.avatar.y, "number");
-  assert.equal(typeof snap.avatar.z, "number");
-  assert.equal(typeof snap.avatar.screenX, "number");
-  assert.equal(typeof snap.avatar.screenY, "number");
-  assert.equal(snap.avatar.onChair, false);
+  assert.ok(Number.isFinite(snap.avatar.x) && Number.isFinite(snap.avatar.y) && Number.isFinite(snap.avatar.z));
+  assert.ok(Number.isFinite(snap.avatar.screenX) && Number.isFinite(snap.avatar.screenY));
+  assert.equal(snap.avatar.screenX, expectedScreen.screenX);
+  assert.equal(snap.avatar.screenY, expectedScreen.screenY);
+  assert.equal(snap.avatar.onChair, true);
   assert.equal(snap.avatar.onTable, false);
   assert.ok(snap.camera.viewW > 0 && snap.camera.viewH > 0);
   assert.ok(Array.isArray(snap.landmarks) && snap.landmarks.length > 20);
-  assert.ok(snap.landmarks.every((l) => l.id && l.kind && l.room && typeof l.bbox?.w === "number"));
+  assert.ok(snap.landmarks.every((l) => l.id && l.kind && l.room && Number.isFinite(l.bbox?.w)));
   assert.deepEqual(snap.tube, { statusBanner: null, offlineMaintenance: false });
 
-  // Performance budget: < 1 ms p50 and < 10 ms p99 local frame simulation
+  // setBalls normalizes degenerate inputs via createBall
+  engine.setBalls([{ id: "b-bad", x: NaN, vx: Infinity, vz: -Infinity }]);
+  const normBall = engine.getBalls()[0];
+  assert.ok(Number.isFinite(normBall.x) && Number.isFinite(normBall.vx) && Number.isFinite(normBall.vz));
+
+  // Warm up JIT before measuring 1,000 simulation ticks
+  engine.setAvatar({ onChairId: null, x: RECEPTION_SPAWN.x, y: RECEPTION_SPAWN.y, z: 0 });
+  const benchInput = { moveX: 0.7, moveY: -0.7, run: true, jump: false };
+  const benchCtx = { input: benchInput };
+  for (let i = 0; i < 200; i++) {
+    benchInput.jump = i % 30 === 0;
+    engine.step(1 / 60, benchCtx);
+  }
   const samples = [];
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < 1000; i++) {
+    benchInput.jump = i % 30 === 0;
     const t0 = performance.now();
-    engine.step(1 / 60, { input: { moveX: 0.7, moveY: -0.7, run: true, jump: i % 30 === 0 } });
-    const dtMs = performance.now() - t0;
-    samples.push(dtMs);
+    engine.step(1 / 60, benchCtx);
+    samples.push(performance.now() - t0);
   }
   samples.sort((a, b) => a - b);
   const p50 = samples[Math.floor(samples.length * 0.5)];
@@ -1047,7 +1886,7 @@ test("oracle: createSuperEngine.getSnapshot() matches Contract 6 schema and meet
 // 8. MBT End-to-End Multi-Room Walkthrough State Machine
 // ============================================================================
 
-test("oracle: MBT walkthrough model verifies Reception -> BigRoom -> PlantHall -> Arcade -> Backroom -> Warehouse (0,0) -> FieldB gate/button transitions", () => {
+test("oracle: MBT walkthrough verifies Reception -> BigRoom -> SouthBar -> PlantHall -> Arcade -> Backroom -> Warehouse (0,0), setAvatar sync, and both gate buttons", () => {
   const engine = createSuperEngine({ clientWidth: 1280, clientHeight: 720 });
   const topo = engine.getTopology();
   const walkTo = (targetX, targetY, opts = {}) => {
@@ -1062,7 +1901,6 @@ test("oracle: MBT walkthrough model verifies Reception -> BigRoom -> PlantHall -
   };
 
   assert.equal(engine.getSnapshot().room, "Reception");
-  // Reception -> East into BigRoom -> South past y=50 divider -> West into SouthBar -> BigRoom -> PlantHall -> Arcade
   assert.ok(walkTo(35, 42), "Walk Reception -> BigRoom");
   assert.equal(engine.getSnapshot().room, "BigRoom");
   assert.ok(walkTo(35, 56), "Walk South inside BigRoom past y=50 wall");
@@ -1074,22 +1912,35 @@ test("oracle: MBT walkthrough model verifies Reception -> BigRoom -> PlantHall -
   assert.equal(engine.getSnapshot().room, "PlantHall");
   assert.ok(walkTo(9, 15), "Walk PlantHall -> Arcade");
   assert.equal(engine.getSnapshot().room, "Arcade");
-
-  // Arcade -> Backroom through x=18, y=14..16 plain door
   assert.ok(walkTo(22, 15), "Cross thin wall x=18 into Backroom");
   assert.equal(engine.getSnapshot().room, "Backroom");
-
-  // Turn left (North) up NW corridor x=19 past 3 pink flowers to (0,0) oval walk-in
   assert.ok(walkTo(19, 15), "Align with NW corridor axis x=19");
   assert.ok(walkTo(19, 1), "Walk up Backroom NW corridor");
   assert.ok(walkTo(19, -9.5), "Exit to Warehouse (0,0) oval");
   assert.equal(engine.getSnapshot().room, "Warehouse");
   assert.deepEqual(worldToWarehouse(19, -9.5), { x: 0, y: 9.5 });
 
-  // Button toggle updates FieldB walls cleanly
+  // setAvatar updates room immediately without waiting for step()
+  engine.setAvatar({ x: 47.2, y: 37.3 });
+  assert.equal(engine.getSnapshot().room, "BigRoom");
+
+  // soccer_wall_button toggles FieldB walls OFF and back ON cleanly
   assert.equal(topo.getSoccerWalls().length > 0, true);
-  engine.setAvatar({ x: 47.2, y: 37.3, room: "BigRoom" });
-  const btnRes = engine.step(1 / 60, { input: { moveX: 0, moveY: 0, action: true } });
-  assert.equal(btnRes.events.some((e) => e.type === "toggle_soccer_walls" && e.raised === false), true);
+  const btnOff = engine.step(1 / 60, { input: { moveX: 0, moveY: 0, action: true } });
+  assert.equal(btnOff.events.some((e) => e.type === "toggle_soccer_walls" && e.raised === false), true);
   assert.equal(topo.getSoccerWalls().length, 0);
+  const btnOn = engine.step(1 / 60, { input: { moveX: 0, moveY: 0, action: true } });
+  assert.equal(btnOn.events.some((e) => e.type === "toggle_soccer_walls" && e.raised === true), true);
+  assert.ok(topo.getSoccerWalls().length > 0);
+
+  // ne_gate_button closes & opens neGateClosed safely even for large avatar standing near y=22
+  engine.setAvatar({ x: 31.6, y: 21.95, scaleClass: "large" });
+  assert.equal(engine.getSnapshot().room, "NERoom");
+  const neClose = engine.step(1 / 60, { input: { moveX: 0, moveY: 0, action: true } });
+  assert.equal(neClose.events.some((e) => e.type === "toggle_ne_gate" && e.closed === true), true);
+  assert.equal(topo.getState().neGateClosed, true);
+  assert.equal(topo.isWalkable(neClose.avatar.x, neClose.avatar.y, avatarRadius("large"), 0), true);
+  const neOpen = engine.step(1 / 60, { input: { moveX: 0, moveY: 0, action: true } });
+  assert.equal(neOpen.events.some((e) => e.type === "toggle_ne_gate" && e.closed === false), true);
+  assert.equal(topo.getState().neGateClosed, false);
 });

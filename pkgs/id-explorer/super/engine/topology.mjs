@@ -591,8 +591,8 @@ export const BASE_COLLIDERS = Object.freeze([
 
   // === Arcade (2x6 + 3x4 cabinets + structural columns + back seats + mini bumper soccer court) ===
   ...buildArcadeCabinets(),
-  prop("arcade_col_1", "column", "Arcade", 6.2, 16.2, 0.6, 0.6, { label: "Arcade Column" }),
-  prop("arcade_col_2", "column", "Arcade", 11.2, 16.2, 0.6, 0.6, { label: "Arcade Column" }),
+  prop("arcade_col_1", "column", "Arcade", 6.7, 16.2, 0.6, 0.6, { label: "Arcade Column" }),
+  prop("arcade_col_2", "column", "Arcade", 10.7, 16.2, 0.6, 0.6, { label: "Arcade Column" }),
   prop("arcade_back_seat_1", "chair", "Arcade", 1.5, 0.85, 1.6, 0.7, { interactive: true, label: "Arcade Seat" }),
   prop("arcade_back_seat_2", "chair", "Arcade", 3.8, 0.85, 1.6, 0.7, { interactive: true, label: "Arcade Seat" }),
   // Arcade bumper-rail mini soccer court perimeter (NE of Arcade, leaves open gates at W & S)
@@ -676,7 +676,7 @@ export const BASE_COLLIDERS = Object.freeze([
   prop("bigroom_island_3_chair_e", "chair", "BigRoom", 46.7, 55.3, 0.7, 0.7, { interactive: true, label: "Lounge Seat" }),
 
   // === NERoom (Cozy Day Den / Night Rave + gate button + seating/table) ===
-  prop("ne_gate_button", "button", "NERoom", 31.2, 20.6, 0.9, 0.9, {
+  prop("ne_gate_button", "button", "NERoom", 31.4, 19.6, 0.9, 0.9, {
     gateKey: "neGateClosed",
     interactive: true,
     label: "Den Pull-Down Gate",
@@ -728,117 +728,161 @@ export function canEnterRoom(roomId) {
   return roomId !== "LockedRoom" && ROOM_IDS.includes(roomId);
 }
 
+const EMPTY_ARRAY = Object.freeze([]);
+const SOLID_BASE_COLLIDERS = Object.freeze(BASE_COLLIDERS.filter((c) => c.solid !== false));
+
 export function createTopology(initial = {}) {
+  const init = initial && typeof initial === "object" ? initial : {};
   const state = {
-    neGateClosed: Boolean(initial.neGateClosed ?? false),
-    arcadeGateClosed: Boolean(initial.arcadeGateClosed ?? false),
-    soccerWallRaised: Boolean(initial.soccerWallRaised ?? true),
-    eventLayout: initial.eventLayout ?? "standard",
+    neGateClosed: Boolean(init.neGateClosed ?? false),
+    arcadeGateClosed: Boolean(init.arcadeGateClosed ?? false),
+    soccerWallRaised: Boolean(init.soccerWallRaised ?? true),
+    eventLayout: init.eventLayout ?? "standard",
   };
 
   // Extra per-room fixtures registered dynamically by M3c/M4 without mutating core static lists.
   const roomFixtures = new Map();
+  let stateVersion = 0;
+  let cacheVersion = -1;
+  let cache = null;
 
-  function getDynamicGates() {
-    const list = [];
+  function ensureCache() {
+    if (cache && cacheVersion === stateVersion) return cache;
+
+    const dynamicGatesList = [];
     if (state.neGateClosed) {
-      list.push({
-        id: "ne_pull_down_gate",
-        kind: "gate",
-        room: "NERoom",
-        gateKey: "neGateClosed",
-        x: 30,
-        y: 21.875,
-        w: 34,
-        h: 0.25,
-        solid: true,
-        fullHeight: true,
-        blocksJump: true,
-        allowStandOn: false,
-        height: Infinity,
-      });
+      dynamicGatesList.push(
+        Object.freeze({
+          id: "ne_pull_down_gate",
+          kind: "gate",
+          room: "NERoom",
+          gateKey: "neGateClosed",
+          x: 30,
+          y: 21.875,
+          w: 34,
+          h: 0.25,
+          solid: true,
+          fullHeight: true,
+          blocksJump: true,
+          allowStandOn: false,
+          height: Infinity,
+        })
+      );
     }
     if (state.arcadeGateClosed) {
-      list.push({
-        id: "arcade_giant_gate",
-        kind: "gate",
-        room: "Arcade",
-        gateKey: "arcadeGateClosed",
-        x: 5,
-        y: 21.875,
-        w: 8,
-        h: 0.25,
-        solid: true,
-        fullHeight: true,
-        blocksJump: true,
-        allowStandOn: false,
-        height: Infinity,
-      });
+      dynamicGatesList.push(
+        Object.freeze({
+          id: "arcade_giant_gate",
+          kind: "gate",
+          room: "Arcade",
+          gateKey: "arcadeGateClosed",
+          x: 5,
+          y: 21.875,
+          w: 8,
+          h: 0.25,
+          solid: true,
+          fullHeight: true,
+          blocksJump: true,
+          allowStandOn: false,
+          height: Infinity,
+        })
+      );
     }
-    return list;
+
+    const dynamicGates = dynamicGatesList.length ? Object.freeze(dynamicGatesList) : EMPTY_ARRAY;
+    const wallAndGateObstacles = Object.freeze([...STATIC_WALLS, ...dynamicGates]);
+    const walls = state.soccerWallRaised
+      ? Object.freeze([...wallAndGateObstacles, ...FIELD_B_WALLS])
+      : wallAndGateObstacles;
+
+    const solidRoomFixtureColliders = [];
+    const roomFixtureObjects = [];
+    const roomFixtureNets = [];
+    const decalsList = [];
+    for (const extras of roomFixtures.values()) {
+      for (const item of extras.colliders ?? EMPTY_ARRAY) {
+        roomFixtureObjects.push(item);
+        if (item.solid !== false) solidRoomFixtureColliders.push(item);
+      }
+      for (const item of extras.interactables ?? EMPTY_ARRAY) {
+        roomFixtureObjects.push(item);
+      }
+      for (const net of extras.nets ?? EMPTY_ARRAY) {
+        roomFixtureNets.push(net);
+      }
+      for (const decal of extras.decals ?? EMPTY_ARRAY) {
+        decalsList.push(decal);
+      }
+    }
+
+    const colliders = Object.freeze([...walls, ...SOLID_BASE_COLLIDERS, ...solidRoomFixtureColliders]);
+    const allObjects = Object.freeze([...walls, ...BASE_COLLIDERS, ...roomFixtureObjects]);
+    const nets = roomFixtureNets.length ? Object.freeze([...SOCCER_NETS, ...roomFixtureNets]) : SOCCER_NETS;
+    const decals = decalsList.length ? Object.freeze(decalsList) : EMPTY_ARRAY;
+    const soccerGates = Object.freeze(
+      FIELD_B_GATES.map((g) => Object.freeze({ ...g, active: state.soccerWallRaised }))
+    );
+    const soccerWallsAll = Object.freeze(
+      FIELD_B_WALLS.map((w) => Object.freeze({ ...w, raised: state.soccerWallRaised }))
+    );
+    const soccerWallsIndoor = Object.freeze(soccerWallsAll.filter((w) => w.indoorWall));
+
+    cache = {
+      dynamicGates,
+      wallAndGateObstacles,
+      walls,
+      colliders,
+      collidersByRoom: new Map(),
+      allObjects,
+      nets,
+      decals,
+      soccerGates,
+      soccerWallsAll,
+      soccerWallsIndoor,
+    };
+    cacheVersion = stateVersion;
+    return cache;
   }
 
   function getWalls() {
-    const walls = [...STATIC_WALLS, ...getDynamicGates()];
-    if (state.soccerWallRaised) {
-      walls.push(...FIELD_B_WALLS);
-    }
-    return walls;
+    return ensureCache().walls;
   }
 
   function getColliders(opts = {}) {
-    const list = [...STATIC_WALLS, ...getDynamicGates()];
-    if (state.soccerWallRaised) {
-      list.push(...FIELD_B_WALLS);
+    const c = ensureCache();
+    if (!opts?.room) return c.colliders;
+    let roomList = c.collidersByRoom.get(opts.room);
+    if (!roomList) {
+      roomList = Object.freeze(c.colliders.filter((item) => !item.room || item.room === opts.room));
+      c.collidersByRoom.set(opts.room, roomList);
     }
-    for (const item of BASE_COLLIDERS) {
-      if (item.solid !== false) list.push(item);
-    }
-    for (const extras of roomFixtures.values()) {
-      for (const item of extras.colliders ?? []) {
-        if (item.solid !== false) list.push(item);
-      }
-    }
-    if (opts.room) {
-      return list.filter((c) => !c.room || c.room === opts.room);
-    }
-    return list;
+    return roomList;
   }
 
   function getAllObjects() {
-    const list = [...STATIC_WALLS, ...getDynamicGates(), ...BASE_COLLIDERS];
-    if (state.soccerWallRaised) list.push(...FIELD_B_WALLS);
-    for (const extras of roomFixtures.values()) {
-      if (extras.colliders) list.push(...extras.colliders);
-      if (extras.interactables) list.push(...extras.interactables);
-    }
-    return list;
+    return ensureCache().allObjects;
   }
 
   function getSoccerWalls(opts = {}) {
-    if (!state.soccerWallRaised && !opts.includeLowered) return [];
-    const list = opts.indoorOnly ? FIELD_B_WALLS.filter((w) => w.indoorWall) : FIELD_B_WALLS;
-    return list.map((w) => ({ ...w, raised: state.soccerWallRaised }));
+    if (!state.soccerWallRaised && !opts?.includeLowered) return EMPTY_ARRAY;
+    const c = ensureCache();
+    return opts?.indoorOnly ? c.soccerWallsIndoor : c.soccerWallsAll;
   }
 
   function getSoccerGates() {
-    return FIELD_B_GATES.map((g) => ({ ...g, active: state.soccerWallRaised }));
+    return ensureCache().soccerGates;
   }
 
   function getNets() {
-    const nets = [...SOCCER_NETS];
-    for (const extras of roomFixtures.values()) {
-      if (extras.nets) nets.push(...extras.nets);
-    }
-    return nets;
+    return ensureCache().nets;
   }
 
   function getSkylights() {
-    return [...SKYLIGHTS];
+    return SKYLIGHTS;
   }
 
   function getWindows() {
-    return [...WINDOWS];
+    return WINDOWS;
   }
 
   function getLandmarks(opts = {}) {
@@ -879,10 +923,10 @@ export function createTopology(initial = {}) {
     }
 
     let items = [...map.values()];
-    if (opts.room) {
+    if (opts?.room) {
       items = items.filter((l) => l.room === opts.room);
     }
-    if (opts.excludeUndiscovered) {
+    if (opts?.excludeUndiscovered) {
       const seen = opts.discoveredRooms instanceof Set ? opts.discoveredRooms : new Set(opts.discoveredRooms ?? []);
       items = items.filter((l) => {
         if (l.room === "LockedRoom") return false;
@@ -894,7 +938,11 @@ export function createTopology(initial = {}) {
     return items;
   }
 
-  function getInteractables(x, y, maxDist = 3.0) {
+  function getInteractables(x, y, maxDist = 3.0, opts = {}) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(maxDist) || maxDist < 0) {
+      return [];
+    }
+    const includeOccluded = Boolean(opts?.includeOccluded);
     const seen = new Set();
     const out = [];
     for (const o of getAllObjects()) {
@@ -907,6 +955,13 @@ export function createTopology(initial = {}) {
       const ny = Math.max(o.y, Math.min(y, o.y + (o.h ?? 0)));
       const d = dist2D(x, y, nx, ny);
       if (d <= maxDist) {
+        if (!includeOccluded && d > 1e-6) {
+          const ray = raycastWalls(x, y, nx, ny);
+          const blocked = ray.hits.some(
+            (h) => h.id !== o.id && (h.kind !== "gate" && (h.kind !== "door" || h.locked)) && h.t < 1 - 1e-6
+          );
+          if (blocked) continue;
+        }
         out.push({
           id: o.id,
           kind: o.kind,
@@ -924,7 +979,7 @@ export function createTopology(initial = {}) {
   }
 
   function isWalkable(x, y, radius = 0.35, z = 0) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(radius) || radius <= 0) return false;
     if (x - radius < 0) return false;
     if (y >= 0 && (x + radius > HOTEL_WIDTH || y + radius > HOTEL_HEIGHT)) return false;
     const room = roomAt(x, y);
@@ -932,7 +987,7 @@ export function createTopology(initial = {}) {
     // Also reject circle overlap with LockedRoom box [20..30] x [0..8]
     if (circleIntersectsAabb(x, y, radius, HOTEL_ROOMS.LockedRoom)) return false;
 
-    for (const c of getColliders()) {
+    for (const c of ensureCache().colliders) {
       if (c.solid === false) continue;
       const colHeight = c.height ?? (c.kind === "soccer_wall" || c.kind === "bumper_rail" ? SOCCER_WALL_HEIGHT : Infinity);
       if (z > colHeight && !c.blocksJump) continue;
@@ -941,65 +996,211 @@ export function createTopology(initial = {}) {
     return true;
   }
 
-  function nudgeOutOfClosedGates(avatar, radius = 0.35) {
-    let nextX = avatar.x;
-    let nextY = avatar.y;
-    for (const gate of getDynamicGates()) {
-      if (circleIntersectsAabb(nextX, nextY, radius, gate)) {
-        const midY = gate.y + gate.h / 2;
-        nextY = nextY < midY ? gate.y - radius - 0.05 : gate.y + gate.h + radius + 0.05;
+  function nudgeOutOfClosedGates(avatar, radius = null) {
+    const safeAv = avatar && typeof avatar === "object" ? avatar : {};
+    const r =
+      Number.isFinite(radius) && radius > 0
+        ? radius
+        : safeAv.scaleClass === "large"
+          ? 0.45
+          : safeAv.scaleClass === "small"
+            ? 0.29
+            : 0.35;
+    const origX = Number.isFinite(safeAv.x) ? safeAv.x : RECEPTION_SPAWN.x;
+    const origY = Number.isFinite(safeAv.y) ? safeAv.y : RECEPTION_SPAWN.y;
+    const gates = ensureCache().dynamicGates;
+
+    let primaryGate = null;
+    for (const gate of gates) {
+      if (circleIntersectsAabb(origX, origY, r, gate)) {
+        primaryGate = gate;
+        break;
       }
     }
+
+    if (!primaryGate) {
+      return {
+        ...safeAv,
+        x: origX,
+        y: origY,
+        room: roomAt(origX, origY) ?? safeAv.room,
+      };
+    }
+
+    let nextX = origX;
+    let nextY = origY;
+    const primaryMidY = primaryGate.y + primaryGate.h / 2;
+    const preferNorth = origY < primaryMidY;
+
+    for (const gate of gates) {
+      if (circleIntersectsAabb(nextX, nextY, r, gate)) {
+        const midY = gate.y + gate.h / 2;
+        nextY = nextY < midY ? gate.y - r - 0.05 : gate.y + gate.h + r + 0.05;
+      }
+    }
+
+    const colliders = ensureCache().colliders;
+    for (let pass = 0; pass < 4; pass++) {
+      if (nextX - r < 0) nextX = r;
+      if (nextY >= 0) {
+        if (nextX + r > HOTEL_WIDTH) nextX = HOTEL_WIDTH - r;
+        if (nextY + r > HOTEL_HEIGHT) nextY = HOTEL_HEIGHT - r;
+      }
+      if (circleIntersectsAabb(nextX, nextY, r, HOTEL_ROOMS.LockedRoom)) {
+        const res = resolveCircleAabb(nextX, nextY, r, HOTEL_ROOMS.LockedRoom);
+        nextX = res.x;
+        nextY = res.y;
+      }
+      for (const c of colliders) {
+        if (c.solid === false) continue;
+        if (circleIntersectsAabb(nextX, nextY, r, c)) {
+          if (c.kind === "gate") {
+            const gMidY = c.y + c.h / 2;
+            const gNorth = origY < gMidY;
+            nextY = gNorth ? Math.min(nextY, c.y - r - 0.01) : Math.max(nextY, c.y + c.h + r + 0.01);
+          } else {
+            const res = resolveCircleAabb(nextX, nextY, r, c);
+            nextX = res.x;
+            nextY = res.y;
+          }
+        }
+      }
+    }
+
+    const wrongSide = (preferNorth && nextY >= primaryMidY) || (!preferNorth && nextY <= primaryMidY);
+    if (!isWalkable(nextX, nextY, r, 0) || wrongSide) {
+      const anchors = [
+        [nextX, nextY],
+        [origX, origY],
+      ];
+      for (const requireSameSide of [true, false]) {
+        let best = null;
+        let bestDistSq = Infinity;
+        for (let ring = 1; ring <= 16; ring++) {
+          const dist = ring * 0.25;
+          for (let aIdx = 0; aIdx < 16; aIdx++) {
+            const angle = (aIdx / 16) * Math.PI * 2;
+            const cos = Math.cos(angle);
+            const sin = Math.sin(angle);
+            for (const [ax, ay] of anchors) {
+              const cx = ax + cos * dist;
+              const cy = ay + sin * dist;
+              if (requireSameSide) {
+                if (preferNorth && cy >= primaryMidY - 0.125) continue;
+                if (!preferNorth && cy <= primaryMidY + 0.125) continue;
+              }
+              if (isWalkable(cx, cy, r, 0)) {
+                const dx = cx - origX;
+                const dy = cy - origY;
+                const dSq = dx * dx + dy * dy;
+                if (dSq < bestDistSq) {
+                  bestDistSq = dSq;
+                  best = [cx, cy];
+                }
+              }
+            }
+          }
+        }
+        if (best) {
+          nextX = best[0];
+          nextY = best[1];
+          break;
+        }
+      }
+    }
+
     return {
-      ...avatar,
+      ...safeAv,
       x: nextX,
       y: nextY,
-      room: roomAt(nextX, nextY) ?? avatar.room,
+      room: roomAt(nextX, nextY) ?? safeAv.room,
     };
   }
 
   function setGates(patch = {}, opts = {}) {
-    if (patch.arcadeGateClosed === true && opts.occupants !== undefined) {
-      const count = typeof opts.occupants === "function" ? opts.occupants("Arcade") : opts.occupants?.Arcade ?? 0;
+    const safePatch = patch && typeof patch === "object" ? patch : {};
+    const safeOpts = opts && typeof opts === "object" ? opts : {};
+    if (safePatch.arcadeGateClosed === true && safeOpts.force !== true) {
+      if (safeOpts.occupants === undefined || safeOpts.occupants === null) {
+        return { ok: false, reason: "occupancy_unverified", room: "Arcade", state: { ...state } };
+      }
+      const count =
+        typeof safeOpts.occupants === "function"
+          ? safeOpts.occupants("Arcade")
+          : typeof safeOpts.occupants === "number"
+            ? safeOpts.occupants
+            : safeOpts.occupants?.Arcade;
+      if (!Number.isFinite(count) || count < 0) {
+        return { ok: false, reason: "occupancy_unverified", room: "Arcade", state: { ...state } };
+      }
       if (count > 0) {
         return { ok: false, reason: "room_occupied", room: "Arcade", state: { ...state } };
       }
     }
-    if (patch.neGateClosed !== undefined) state.neGateClosed = Boolean(patch.neGateClosed);
-    if (patch.arcadeGateClosed !== undefined) state.arcadeGateClosed = Boolean(patch.arcadeGateClosed);
-    if (patch.soccerWallRaised !== undefined) state.soccerWallRaised = Boolean(patch.soccerWallRaised);
-    if (patch.eventLayout !== undefined) state.eventLayout = String(patch.eventLayout);
+    let changed = false;
+    if (safePatch.neGateClosed !== undefined) {
+      const nextVal = Boolean(safePatch.neGateClosed);
+      if (nextVal !== state.neGateClosed) {
+        state.neGateClosed = nextVal;
+        changed = true;
+      }
+    }
+    if (safePatch.arcadeGateClosed !== undefined) {
+      const nextVal = Boolean(safePatch.arcadeGateClosed);
+      if (nextVal !== state.arcadeGateClosed) {
+        state.arcadeGateClosed = nextVal;
+        changed = true;
+      }
+    }
+    if (safePatch.soccerWallRaised !== undefined) {
+      const nextVal = Boolean(safePatch.soccerWallRaised);
+      if (nextVal !== state.soccerWallRaised) {
+        state.soccerWallRaised = nextVal;
+        changed = true;
+      }
+    }
+    if (safePatch.eventLayout !== undefined) {
+      const nextVal = String(safePatch.eventLayout);
+      if (nextVal !== state.eventLayout) {
+        state.eventLayout = nextVal;
+        changed = true;
+      }
+    }
+    if (changed) stateVersion += 1;
     return { ok: true, state: { ...state } };
   }
 
   function registerRoomFixtures(roomId, fixtures = {}) {
     if (!ROOM_IDS.includes(roomId)) return false;
+    const f = fixtures && typeof fixtures === "object" ? fixtures : {};
     roomFixtures.set(roomId, {
-      colliders: [...(fixtures.colliders ?? [])].map((c) => ({ ...c, room: c.room ?? roomId })),
-      interactables: [...(fixtures.interactables ?? [])].map((c) => ({ ...c, room: c.room ?? roomId })),
-      nets: [...(fixtures.nets ?? [])].map((n) => ({ ...n, room: n.room ?? roomId })),
-      decals: [...(fixtures.decals ?? [])],
+      colliders: [...(f.colliders ?? [])].map((c) => Object.freeze({ ...c, room: c.room ?? roomId })),
+      interactables: [...(f.interactables ?? [])].map((c) => Object.freeze({ ...c, room: c.room ?? roomId })),
+      nets: [...(f.nets ?? [])].map((n) => Object.freeze({ ...n, room: n.room ?? roomId })),
+      decals: [...(f.decals ?? [])].map((d) => Object.freeze({ ...d })),
     });
+    stateVersion += 1;
     return true;
   }
 
   function clearRoomFixtures(roomId) {
-    return roomFixtures.delete(roomId);
+    const deleted = roomFixtures.delete(roomId);
+    if (deleted) stateVersion += 1;
+    return deleted;
   }
 
   function getRoomDecals() {
-    const out = [];
-    for (const extras of roomFixtures.values()) {
-      if (extras.decals) out.push(...extras.decals);
-    }
-    return out;
+    return ensureCache().decals;
   }
 
   function raycastWalls(x1, y1, x2, y2) {
+    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) {
+      return { hits: [], wallCount: 0, closedGateCount: 0, distance: 0 };
+    }
     const hits = [];
     let wallCount = 0;
     let closedGateCount = 0;
-    const obstacles = [...STATIC_WALLS, ...getDynamicGates()];
+    const obstacles = ensureCache().wallAndGateObstacles;
     for (const obs of obstacles) {
       if (obs.solid === false) continue;
       const hit = raycastSegmentAabb(x1, y1, x2, y2, obs);
@@ -1007,6 +1208,7 @@ export function createTopology(initial = {}) {
         hits.push({
           id: obs.id,
           kind: obs.kind,
+          locked: Boolean(obs.locked),
           t: hit.t,
           x: hit.x,
           y: hit.y,
@@ -1036,6 +1238,7 @@ export function createTopology(initial = {}) {
 
   return {
     getState: () => ({ ...state }),
+    getStateVersion: () => stateVersion,
     setGates,
     nudgeOutOfClosedGates,
     registerRoomFixtures,

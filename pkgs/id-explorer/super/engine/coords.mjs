@@ -52,16 +52,20 @@ export function pxToTile(px) {
 }
 
 export function worldToWarehouse(x, y) {
+  const sx = Number.isFinite(x) ? x : 0;
+  const sy = Number.isFinite(y) ? y : 0;
   return {
-    x: x + WAREHOUSE_BRIDGE.offsetX,
-    y: y === 0 ? 0 : -y,
+    x: sx + WAREHOUSE_BRIDGE.offsetX,
+    y: sy === 0 ? 0 : -sy,
   };
 }
 
 export function warehouseToWorld(wx, wy) {
+  const sx = Number.isFinite(wx) ? wx : 0;
+  const sy = Number.isFinite(wy) ? wy : 0;
   return {
-    x: wx - WAREHOUSE_BRIDGE.offsetX,
-    y: wy === 0 ? 0 : -wy,
+    x: sx - WAREHOUSE_BRIDGE.offsetX,
+    y: sy === 0 ? 0 : -sy,
   };
 }
 
@@ -99,6 +103,19 @@ export function aabbIntersects(a, b) {
 }
 
 export function circleIntersectsAabb(cx, cy, r, rect) {
+  if (
+    !rect ||
+    !Number.isFinite(cx) ||
+    !Number.isFinite(cy) ||
+    !Number.isFinite(r) ||
+    r <= 0 ||
+    !Number.isFinite(rect.x) ||
+    !Number.isFinite(rect.y) ||
+    !Number.isFinite(rect.w) ||
+    !Number.isFinite(rect.h)
+  ) {
+    return false;
+  }
   const qx = clamp(cx, rect.x, rect.x + rect.w);
   const qy = clamp(cy, rect.y, rect.y + rect.h);
   const dx = cx - qx;
@@ -108,6 +125,19 @@ export function circleIntersectsAabb(cx, cy, r, rect) {
 }
 
 export function resolveCircleAabb(cx, cy, r, rect) {
+  if (
+    !rect ||
+    !Number.isFinite(cx) ||
+    !Number.isFinite(cy) ||
+    !Number.isFinite(r) ||
+    r <= 0 ||
+    !Number.isFinite(rect.x) ||
+    !Number.isFinite(rect.y) ||
+    !Number.isFinite(rect.w) ||
+    !Number.isFinite(rect.h)
+  ) {
+    return { x: Number.isFinite(cx) ? cx : 0, y: Number.isFinite(cy) ? cy : 0, hit: false, nx: 0, ny: 0 };
+  }
   const minX = rect.x;
   const maxX = rect.x + rect.w;
   const minY = rect.y;

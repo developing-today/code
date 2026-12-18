@@ -47,41 +47,55 @@ export function seedFloat(seed) {
 }
 
 export function createAvatarState(overrides = {}) {
-  const onChairId = overrides.onChairId ?? null;
-  const x = Number.isFinite(overrides.x) ? overrides.x : RECEPTION_SPAWN.x;
-  const y = Number.isFinite(overrides.y) ? overrides.y : RECEPTION_SPAWN.y;
+  const ov = overrides && typeof overrides === "object" ? overrides : {};
+  const onChairId = ov.onChairId ?? null;
+  const x = Number.isFinite(ov.x) ? ov.x : RECEPTION_SPAWN.x;
+  const y = Number.isFinite(ov.y) ? ov.y : RECEPTION_SPAWN.y;
+  const safeZ = Number.isFinite(ov.z) ? Math.max(0, ov.z) : 0;
   return {
-    id: overrides.id ?? "local",
-    displayName: overrides.displayName ?? "Visitor",
-    portraitP2: overrides.portraitP2 ?? "p2:00000000",
-    hue: overrides.hue ?? null,
-    colorMode: overrides.colorMode ?? "standard",
-    scaleClass: overrides.scaleClass ?? "medium",
-    room: overrides.room ?? roomAt(x, y) ?? "Reception",
+    id: ov.id ?? "local",
+    displayName: ov.displayName ?? "Visitor",
+    portraitP2: ov.portraitP2 ?? "p2:00000000",
+    hue: ov.hue ?? null,
+    colorMode: ov.colorMode ?? "standard",
+    scaleClass: ov.scaleClass ?? "medium",
+    room: ov.room ?? roomAt(x, y) ?? "Reception",
     x,
     y,
-    z: Number.isFinite(overrides.z) ? Math.max(0, overrides.z) : 0,
-    vx: Number.isFinite(overrides.vx) ? overrides.vx : 0,
-    vy: Number.isFinite(overrides.vy) ? overrides.vy : 0,
-    vz: Number.isFinite(overrides.vz) ? overrides.vz : 0,
-    facing: overrides.facing ?? RECEPTION_SPAWN.facing,
-    run: Boolean(overrides.run),
-    posture: overrides.posture ?? "stand",
+    z: safeZ,
+    vx: Number.isFinite(ov.vx) ? ov.vx : 0,
+    vy: Number.isFinite(ov.vy) ? ov.vy : 0,
+    vz: Number.isFinite(ov.vz) ? ov.vz : 0,
+    facing: ov.facing ?? RECEPTION_SPAWN.facing,
+    run: Boolean(ov.run),
+    posture: ov.posture ?? "stand",
     onChairId,
     onChair: Boolean(onChairId),
     onTable: false, // Hard invariant A4-P02: avatars can NEVER stand on tables.
-    stunUntilMs: Number.isFinite(overrides.stunUntilMs) ? overrides.stunUntilMs : 0,
-    drunkDegree: clamp(overrides.drunkDegree ?? 0, 0, 1),
-    action: overrides.action ?? null,
-    sticker: overrides.sticker ?? null,
-    activeAchievement: overrides.activeAchievement ?? null,
-    role: overrides.role ?? "guest",
-    muted: Boolean(overrides.muted),
-    simTimeMs: Number.isFinite(overrides.simTimeMs) ? overrides.simTimeMs : 0,
-    rngSeed: (overrides.rngSeed ?? 0x9e3779b9) >>> 0,
-    jumpRun: Boolean(overrides.jumpRun),
+    stunUntilMs: Number.isFinite(ov.stunUntilMs) ? Math.max(0, ov.stunUntilMs) : 0,
+    drunkDegree: clamp(Number.isFinite(ov.drunkDegree) ? ov.drunkDegree : 0, 0, 1),
+    action: ov.action ?? null,
+    sticker: ov.sticker ?? null,
+    activeAchievement: ov.activeAchievement ?? null,
+    role: ov.role ?? "guest",
+    muted: Boolean(ov.muted),
+    simTimeMs: Number.isFinite(ov.simTimeMs) ? ov.simTimeMs : 0,
+    rngSeed: (ov.rngSeed ?? 0x9e3779b9) >>> 0,
+    jumpRun: Boolean(ov.jumpRun ?? (safeZ > 0 && ov.run)),
   };
 }
+
+const ZERO_ALCOHOL_EFFECTS = Object.freeze({
+  swayVx: 0,
+  swayVy: 0,
+  wobbleRad: 0,
+  chromaPx: 0,
+  blurPx: 0,
+  reducedMotionIndicator: null,
+  tellLevel: 0,
+  hiccup: false,
+  rosyTintAlpha: 0,
+});
 
 // Pure deterministic alcohol model driven strictly by simulation time (never wall clock).
 export function computeAlcoholEffects(drunkDegree = 0, simTimeSec = 0, prefersReducedMotion = false) {
@@ -89,17 +103,7 @@ export function computeAlcoholEffects(drunkDegree = 0, simTimeSec = 0, prefersRe
   const t = Number.isFinite(simTimeSec) ? simTimeSec : 0;
 
   if (d <= 0.01) {
-    return {
-      swayVx: 0,
-      swayVy: 0,
-      wobbleRad: 0,
-      chromaPx: 0,
-      blurPx: 0,
-      reducedMotionIndicator: null,
-      tellLevel: 0,
-      hiccup: false,
-      rosyTintAlpha: 0,
-    };
+    return ZERO_ALCOHOL_EFFECTS;
   }
 
   // Control drift / sway always affects input regardless of reduced-motion preference.
@@ -189,25 +193,47 @@ function isFullHeightBlock(c) {
 }
 
 export function stepAvatar(avatar, input = {}, topology, dtSec = 1 / 60, ctx = {}) {
+  const safeAvatar = avatar && typeof avatar === "object" ? avatar : createAvatarState();
+  const safeInput = input && typeof input === "object" ? input : {};
+  const safeCtx = ctx && typeof ctx === "object" ? ctx : {};
   const dt = clamp(Number.isFinite(dtSec) ? dtSec : 0, 0, 0.1);
-  const next = { ...avatar, onTable: false };
+  const nextX = Number.isFinite(safeAvatar.x) ? safeAvatar.x : RECEPTION_SPAWN.x;
+  const nextY = Number.isFinite(safeAvatar.y) ? safeAvatar.y : RECEPTION_SPAWN.y;
+  const nextZ = Number.isFinite(safeAvatar.z) ? Math.max(0, safeAvatar.z) : 0;
+  const prevSimMs = Number.isFinite(safeAvatar.simTimeMs) ? safeAvatar.simTimeMs : 0;
+  const next = {
+    ...safeAvatar,
+    x: nextX,
+    y: nextY,
+    z: nextZ,
+    vx: Number.isFinite(safeAvatar.vx) ? safeAvatar.vx : 0,
+    vy: Number.isFinite(safeAvatar.vy) ? safeAvatar.vy : 0,
+    vz: Number.isFinite(safeAvatar.vz) ? safeAvatar.vz : 0,
+    drunkDegree: clamp(Number.isFinite(safeAvatar.drunkDegree) ? safeAvatar.drunkDegree : 0, 0, 1),
+    stunUntilMs: Number.isFinite(safeAvatar.stunUntilMs) ? Math.max(0, safeAvatar.stunUntilMs) : 0,
+    simTimeMs: prevSimMs,
+    room: roomAt(nextX, nextY) ?? (canEnterRoom(safeAvatar.room) ? safeAvatar.room : "Reception"),
+    onChairId: safeAvatar.onChairId ?? null,
+    onChair: Boolean(safeAvatar.onChairId),
+    onTable: false,
+  };
   const events = [];
 
-  const nowMs = Number.isFinite(ctx.nowMs) ? ctx.nowMs : (next.simTimeMs ?? 0) + dt * 1000;
+  const nowMs = Number.isFinite(safeCtx.nowMs) ? safeCtx.nowMs : prevSimMs + dt * 1000;
   next.simTimeMs = nowMs;
   const simTimeSec = nowMs / 1000;
-  let seed = (ctx.seed !== undefined ? ctx.seed : next.rngSeed ?? 0x9e3779b9) >>> 0;
-  const prefersReducedMotion = Boolean(ctx.prefersReducedMotion);
+  let seed = (safeCtx.seed !== undefined ? safeCtx.seed : next.rngSeed ?? 0x9e3779b9) >>> 0;
+  const prefersReducedMotion = Boolean(safeCtx.prefersReducedMotion);
   const r = avatarRadius(next.scaleClass);
 
   // Decay alcohol smoothly over simulation time.
-  next.drunkDegree = clamp((next.drunkDegree ?? 0) - DRUNK_DECAY_PER_SEC * dt, 0, 1);
+  next.drunkDegree = clamp(next.drunkDegree - DRUNK_DECAY_PER_SEC * dt, 0, 1);
   const localEffects = computeAlcoholEffects(next.drunkDegree, simTimeSec, prefersReducedMotion);
 
   // Handle active fall stun without ever freezing mid-air.
   if (next.posture === "fall") {
     if (next.z > 0) {
-      next.vz = (next.vz ?? 0) - GRAVITY * dt;
+      next.vz = next.vz - GRAVITY * dt;
       next.z = Math.max(0, next.z + next.vz * dt);
       if (next.z === 0) next.vz = 0;
     } else {
@@ -219,7 +245,7 @@ export function stepAvatar(avatar, input = {}, topology, dtSec = 1 / 60, ctx = {
     next.onChairId = null;
     next.onChair = false;
     next.onTable = false;
-    if (nowMs < (next.stunUntilMs ?? 0)) {
+    if (nowMs < next.stunUntilMs) {
       next.rngSeed = seed;
       return { avatar: next, events, seed, localEffects };
     }
@@ -228,8 +254,8 @@ export function stepAvatar(avatar, input = {}, topology, dtSec = 1 / 60, ctx = {
     events.push({ type: "recover", sfx: "recover", atMs: nowMs });
   }
 
-  let inX = Number.isFinite(input.moveX) ? input.moveX : 0;
-  let inY = Number.isFinite(input.moveY) ? input.moveY : 0;
+  let inX = Number.isFinite(safeInput.moveX) ? safeInput.moveX : 0;
+  let inY = Number.isFinite(safeInput.moveY) ? safeInput.moveY : 0;
   const inMag = Math.hypot(inX, inY);
   if (inMag > 1) {
     inX /= inMag;
@@ -254,8 +280,15 @@ export function stepAvatar(avatar, input = {}, topology, dtSec = 1 / 60, ctx = {
     }
   }
 
-  const wantsRun = Boolean(input.run);
-  const speedScale = (wantsRun ? RUN_SPEED : WALK_SPEED) * (inGate ? SOCCER_GATE_SPEED_FACTOR : 1);
+  const colliders = topology?.getColliders ? topology.getColliders() : [];
+  const standingChair = next.onChairId ? colliders.find((c) => c.id === next.onChairId) : null;
+  const supportZ = standingChair ? standingChair.seatHeight ?? SEAT_HEIGHT : 0;
+
+  const wantsRun = Boolean(safeInput.run);
+  const isTakeoff = Boolean(safeInput.jump) && next.z <= supportZ + 0.04 && next.vz <= 0;
+  const isAirborne = next.z > 0.05 && !next.onChair && !isTakeoff;
+  const effectiveRun = isAirborne ? Boolean(next.jumpRun) : wantsRun;
+  const speedScale = (effectiveRun ? RUN_SPEED : WALK_SPEED) * (inGate ? SOCCER_GATE_SPEED_FACTOR : 1);
 
   let vx = 0;
   let vy = 0;
@@ -266,11 +299,7 @@ export function stepAvatar(avatar, input = {}, topology, dtSec = 1 / 60, ctx = {
   }
 
   // Jump initiation (only from ground or standing on chair).
-  const colliders = topology?.getColliders ? topology.getColliders() : [];
-  const standingChair = next.onChairId ? colliders.find((c) => c.id === next.onChairId) : null;
-  const supportZ = standingChair ? standingChair.seatHeight ?? SEAT_HEIGHT : 0;
-
-  if (input.jump && next.z <= supportZ + 0.04 && next.vz <= 0) {
+  if (isTakeoff) {
     next.vz = JUMP_VZ;
     next.jumpRun = wantsRun && inMag > 0.1;
     next.onChairId = null;
@@ -281,7 +310,7 @@ export function stepAvatar(avatar, input = {}, topology, dtSec = 1 / 60, ctx = {
     // Moving horizontally (including alcohol sway!) while standing on a chair risks a heavy fall (A4-P03).
     seed = nextSeed(seed);
     const roll = seedFloat(seed);
-    const fallProb = Math.min(0.99, CHAIR_FALL_PROBABILITY + (next.drunkDegree ?? 0) * 0.11);
+    const fallProb = Math.min(0.99, CHAIR_FALL_PROBABILITY + next.drunkDegree * 0.11);
     if (roll < fallProb) {
       const chairId = next.onChairId;
       next.posture = "fall";
@@ -318,7 +347,7 @@ export function stepAvatar(avatar, input = {}, topology, dtSec = 1 / 60, ctx = {
   const totalDx = vx * dt;
   const totalDy = vy * dt;
   const moveDist = Math.hypot(totalDx, totalDy);
-  const steps = Math.max(1, Math.ceil(moveDist / 0.12));
+  const steps = Number.isFinite(moveDist) ? Math.min(256, Math.max(1, Math.ceil(moveDist / 0.12))) : 1;
   const subDx = totalDx / steps;
   const subDy = totalDy / steps;
 
@@ -355,8 +384,7 @@ export function stepAvatar(avatar, input = {}, topology, dtSec = 1 / 60, ctx = {
       if (c.kind === "soccer_wall" || c.kind === "bumper_rail") {
         if (!circleIntersectsAabb(cx, cy, r, c)) continue;
         const wallH = c.height ?? SOCCER_WALL_HEIGHT;
-        const runningJumpClear =
-          (wantsRun || next.jumpRun) && (inMag > 0.1 || next.jumpRun) && next.z >= wallH;
+        const runningJumpClear = Boolean(next.jumpRun) && next.z >= wallH;
         if (runningJumpClear) continue;
 
         const res = resolveCircleAabb(cx, cy, r, c);
@@ -462,7 +490,7 @@ export function stepAvatar(avatar, input = {}, topology, dtSec = 1 / 60, ctx = {
 
   next.vx = vx;
   next.vy = vy;
-  next.run = wantsRun && inMag > 0.1;
+  next.run = effectiveRun && inMag > 0.1;
   next.onChair = Boolean(next.onChairId);
   next.onTable = false; // Hard invariant: never stand on tables.
   next.room = roomAt(next.x, next.y) ?? next.room;
@@ -476,7 +504,7 @@ export function stepAvatar(avatar, input = {}, topology, dtSec = 1 / 60, ctx = {
     next.posture = "stand";
   }
 
-  if (input.action) {
+  if (safeInput.action) {
     events.push({ type: "action", x: next.x, y: next.y, room: next.room, atMs: nowMs });
   }
 

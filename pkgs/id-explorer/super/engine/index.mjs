@@ -8,72 +8,88 @@ export * from "./input.mjs";
 export * from "./renderer.mjs";
 
 import { dist2D } from "./coords.mjs";
-import { createTopology, RECEPTION_SPAWN } from "./topology.mjs";
-import { createAvatarState, stepAvatar, computeAlcoholEffects } from "./physics.mjs";
+import { createTopology, RECEPTION_SPAWN, roomAt } from "./topology.mjs";
+import { createAvatarState, stepAvatar, computeAlcoholEffects, avatarRadius } from "./physics.mjs";
 import { createBall, kickBall, stepSoccerWorld } from "./soccer-physics.mjs";
 import { computeViewportScale, createCameraState, stepCamera, worldToScreen } from "./camera.mjs";
 import { createInputController } from "./input.mjs";
 import { createFrameScheduler, renderWorld } from "./renderer.mjs";
 
 export function createSuperEngine(config = {}) {
-  const topology = config.topology ?? createTopology(config.topologyState);
+  const cfg = config && typeof config === "object" ? config : {};
+  const topology = cfg.topology ?? createTopology(cfg.topologyState);
   let avatar = createAvatarState({
-    id: config.avatarId ?? "local",
+    id: cfg.avatarId ?? "local",
     x: RECEPTION_SPAWN.x,
     y: RECEPTION_SPAWN.y,
     z: RECEPTION_SPAWN.z,
     facing: RECEPTION_SPAWN.facing,
-    ...config.avatar,
+    ...(cfg.avatar && typeof cfg.avatar === "object" ? cfg.avatar : {}),
   });
   let balls = (
-    config.balls ?? [
-      createBall("ball-field-a", 40, 30, 0),
-      createBall("ball-field-b", 55.5, 30, 0),
-    ]
-  ).map((b) => ({ ...b }));
-  let entities = (config.entities ?? []).map((e) => ({ ...e }));
+    Array.isArray(cfg.balls)
+      ? cfg.balls
+      : [
+          createBall("ball-field-a", 40, 30, 0),
+          createBall("ball-field-b", 55.5, 30, 0),
+        ]
+  ).map((b, i) => createBall(b?.id ?? `ball-${i + 1}`, b?.x, b?.y, b?.z, b));
+  let entities = (Array.isArray(cfg.entities) ? cfg.entities : []).map((e) => ({ ...e }));
 
-  let viewport = config.viewport ?? computeViewportScale(config.clientWidth ?? 1280, config.clientHeight ?? 720);
+  let viewport = cfg.viewport ?? computeViewportScale(cfg.clientWidth ?? 1280, cfg.clientHeight ?? 720);
   let camera = createCameraState({
     viewW: viewport.viewW,
     viewH: viewport.viewH,
     room: avatar.room,
-    ...config.camera,
+    ...(cfg.camera && typeof cfg.camera === "object" ? cfg.camera : {}),
   });
   // Initialize camera flush to starting focus
   camera = stepCamera(camera, avatar, viewport, topology, 0, { snap: true }).camState;
 
-  const input = config.input ?? createInputController();
-  const scheduler = config.scheduler ?? createFrameScheduler(config.schedulerOpts);
-  const instanceId = config.instanceId ?? "super:official:v1";
+  const input = cfg.input ?? createInputController();
+  const scheduler = cfg.scheduler ?? createFrameScheduler(cfg.schedulerOpts);
+  const instanceId = cfg.instanceId ?? "super:official:v1";
   let tube = {
     statusBanner: null,
     offlineMaintenance: false,
-    ...config.tube,
+    ...(cfg.tube && typeof cfg.tube === "object" ? cfg.tube : {}),
   };
-  let localEffects = computeAlcoholEffects(avatar.drunkDegree, avatar.simTimeMs / 1000, Boolean(config.prefersReducedMotion));
+  let localEffects = computeAlcoholEffects(avatar.drunkDegree, avatar.simTimeMs / 1000, Boolean(cfg.prefersReducedMotion));
+
+  const soloActor = [avatar];
+  const stepInput = { moveX: 0, moveY: 0, run: false, jump: false, action: false, kick: false };
+  const physCtx = { nowMs: undefined, seed: undefined, prefersReducedMotion: Boolean(cfg.prefersReducedMotion) };
+  const camOpts = { prefersReducedMotion: Boolean(cfg.prefersReducedMotion), snap: false };
 
   function step(dtSec = 1 / 60, ctx = {}) {
-    const sampled = ctx.input ?? input.sample();
-    const edges = ctx.input ? { jump: Boolean(ctx.input.jump), action: Boolean(ctx.input.action), kick: Boolean(ctx.input.kick) } : input.consumeEdges();
+    const safeCtx = ctx && typeof ctx === "object" ? ctx : {};
+    const sampled = safeCtx.input ?? input.sample();
+    const hasCtxInput = Boolean(safeCtx.input);
+    const edges = hasCtxInput
+      ? null
+      : input.consumeEdges();
 
-    const stepInput = {
-      ...sampled,
-      jump: Boolean(sampled.jump || edges.jump),
-      action: Boolean(sampled.action || edges.action),
-      kick: Boolean(sampled.kick || edges.kick),
-    };
+    stepInput.moveX = sampled.moveX ?? 0;
+    stepInput.moveY = sampled.moveY ?? 0;
+    stepInput.run = Boolean(sampled.run);
+    stepInput.jump = hasCtxInput ? Boolean(sampled.jump) : Boolean(sampled.jump || edges.jump);
+    stepInput.action = hasCtxInput ? Boolean(sampled.action) : Boolean(sampled.action || edges.action);
+    stepInput.kick = hasCtxInput ? Boolean(sampled.kick) : Boolean(sampled.kick || edges.kick);
 
-    const pRes = stepAvatar(avatar, stepInput, topology, dtSec, {
-      ...ctx,
-      prefersReducedMotion: Boolean(ctx.prefersReducedMotion ?? config.prefersReducedMotion),
-    });
+    const reduced = Boolean(safeCtx.prefersReducedMotion ?? cfg.prefersReducedMotion);
+    physCtx.nowMs = safeCtx.nowMs;
+    physCtx.seed = safeCtx.seed;
+    physCtx.prefersReducedMotion = reduced;
+
+    const pRes = stepAvatar(avatar, stepInput, topology, dtSec, physCtx);
     avatar = pRes.avatar;
     localEffects = pRes.localEffects;
-    const events = [...pRes.events];
+    const events = pRes.events;
 
     // Context action button interactions (e.g. soccer wall toggle / NE pull-down gate).
-    if (edges.action) {
+    const actionEdge = hasCtxInput ? stepInput.action : edges.action;
+    const kickEdge = hasCtxInput ? stepInput.kick : edges.kick;
+    if (actionEdge) {
       const nearby = topology.getInteractables(avatar.x, avatar.y, 1.8);
       const target = nearby[0] ?? null;
       if (target) {
@@ -84,7 +100,7 @@ export function createSuperEngine(config = {}) {
         } else if (target.id === "ne_gate_button") {
           const cur = topology.getState().neGateClosed;
           topology.setGates({ neGateClosed: !cur });
-          if (!cur) avatar = topology.nudgeOutOfClosedGates(avatar);
+          if (!cur) avatar = topology.nudgeOutOfClosedGates(avatar, avatarRadius(avatar.scaleClass));
           events.push({ type: "toggle_ne_gate", closed: !cur });
         } else {
           events.push({ type: "interact", targetId: target.id, kind: target.kind, room: target.room });
@@ -93,7 +109,7 @@ export function createSuperEngine(config = {}) {
     }
 
     // Kick nearest soccer ball in range when kick pressed.
-    if (edges.kick) {
+    if (kickEdge) {
       let bestIdx = -1;
       let bestDist = Infinity;
       for (let i = 0; i < balls.length; i++) {
@@ -104,25 +120,32 @@ export function createSuperEngine(config = {}) {
         }
       }
       if (bestIdx >= 0) {
-        const kRes = kickBall(balls[bestIdx], avatar, {
-          loft: Boolean(ctx.loft ?? (stepInput.run || avatar.z > 0.08)),
-        });
+        const loft = Boolean(safeCtx.loft ?? (stepInput.run || avatar.z > 0.08));
+        const kRes = kickBall(balls[bestIdx], avatar, { loft });
         if (kRes.kicked) {
           balls[bestIdx] = kRes.ball;
-          events.push({ type: "kick", ballId: kRes.ball.id, loft: Boolean(ctx.loft ?? (stepInput.run || avatar.z > 0.08)) });
+          events.push({ type: "kick", ballId: kRes.ball.id, loft });
         }
       }
     }
 
-    const sRes = stepSoccerWorld(balls, [avatar, ...entities], topology, dtSec);
+    let actorList;
+    if (entities.length === 0) {
+      soloActor[0] = avatar;
+      actorList = soloActor;
+    } else {
+      actorList = [avatar, ...entities];
+    }
+    const sRes = stepSoccerWorld(balls, actorList, topology, dtSec);
     balls = sRes.balls;
-    if (sRes.events.length) events.push(...sRes.events);
+    if (sRes.events.length) {
+      for (let i = 0; i < sRes.events.length; i++) events.push(sRes.events[i]);
+    }
 
-    const vp = ctx.viewport ?? viewport;
-    const cRes = stepCamera(camera, avatar, vp, topology, dtSec * 1000, {
-      prefersReducedMotion: Boolean(ctx.prefersReducedMotion ?? config.prefersReducedMotion),
-      snap: Boolean(ctx.snapCamera),
-    });
+    const vp = safeCtx.viewport ?? viewport;
+    camOpts.prefersReducedMotion = reduced;
+    camOpts.snap = Boolean(safeCtx.snapCamera);
+    const cRes = stepCamera(camera, avatar, vp, topology, dtSec * 1000, camOpts);
     camera = cRes.camState;
 
     return {
@@ -135,12 +158,13 @@ export function createSuperEngine(config = {}) {
   }
 
   function render(ctx, customViewport = viewport, opts = {}) {
+    const safeOpts = opts && typeof opts === "object" ? opts : {};
     return renderWorld(
       ctx,
       { avatar, balls, entities, topology, localEffects },
       customViewport,
       camera,
-      { prefersReducedMotion: Boolean(opts.prefersReducedMotion ?? config.prefersReducedMotion), ...opts }
+      { prefersReducedMotion: Boolean(safeOpts.prefersReducedMotion ?? cfg.prefersReducedMotion), ...safeOpts }
     );
   }
 
@@ -193,17 +217,23 @@ export function createSuperEngine(config = {}) {
     getSnapshot,
     getTopology: () => topology,
     getAvatar: () => ({ ...avatar }),
-    setAvatar(patch) {
-      avatar = createAvatarState({ ...avatar, ...patch });
+    setAvatar(patch = {}) {
+      const safePatch = patch && typeof patch === "object" ? patch : {};
+      const next = createAvatarState({ ...avatar, ...safePatch });
+      if (safePatch.room === undefined) {
+        next.room = roomAt(next.x, next.y) ?? next.room;
+      }
+      avatar = next;
       return avatar;
     },
     getBalls: () => balls.map((b) => ({ ...b })),
-    setBalls(nextBalls) {
-      balls = nextBalls.map((b) => ({ ...b }));
+    setBalls(nextBalls = []) {
+      const list = Array.isArray(nextBalls) ? nextBalls : [];
+      balls = list.map((b, i) => createBall(b?.id ?? `ball-${i + 1}`, b?.x, b?.y, b?.z, b));
     },
     getEntities: () => entities.map((e) => ({ ...e })),
-    setEntities(nextEntities) {
-      entities = nextEntities.map((e) => ({ ...e }));
+    setEntities(nextEntities = []) {
+      entities = (Array.isArray(nextEntities) ? nextEntities : []).map((e) => ({ ...e }));
     },
     setViewport(nextViewport) {
       viewport = nextViewport;
@@ -211,8 +241,10 @@ export function createSuperEngine(config = {}) {
     getCamera: () => ({ ...camera }),
     getInput: () => input,
     getScheduler: () => scheduler,
-    setTubeState(patch) {
-      tube = { ...tube, ...patch };
+    setTubeState(patch = {}) {
+      if (patch && typeof patch === "object") {
+        tube = { ...tube, ...patch };
+      }
     },
     installPublicDebugHook(targetWin) {
       if (targetWin && typeof targetWin === "object") {
