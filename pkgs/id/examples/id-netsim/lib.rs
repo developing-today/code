@@ -332,6 +332,47 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_trace_windows_reconstruct_seeded_replay() {
+        for seed in [0, 1, 7, 41, u64::MAX] {
+            let mut plan = Plan::new(seed, 2, 4).unwrap();
+            plan.set_link_timing(B_TO_A, 0, 0).unwrap();
+            plan.partition(B_TO_A, 13, 14).unwrap();
+            plan.partition(A_TO_B, 18, 25).unwrap();
+
+            // A shared-jitter duplicate crosses the window edge and only the
+            // second observation is dropped. Also pin both extreme ticks.
+            plan.send_with_duplicate(12, B_TO_A, 10_000, 1).unwrap();
+            plan.send(0, B_TO_A, 10_001).unwrap();
+            plan.send(u64::MAX, B_TO_A, 10_002).unwrap();
+            for message in 0..48 {
+                let at = (message * 17) % 38;
+                let direction = if message % 3 == 0 { B_TO_A } else { A_TO_B };
+                if message % 4 == 0 {
+                    plan.send_with_duplicate(at, direction, message, message % 5).unwrap();
+                } else {
+                    plan.send(at, direction, message).unwrap();
+                }
+            }
+
+            let mut stitched = Vec::new();
+            for (first, last) in [(0, 0), (1, 12), (13, 27), (28, 48), (49, u64::MAX)] {
+                stitched.extend(plan.fork().trace_between(first, last).unwrap());
+            }
+            assert_eq!(stitched.len(), 64);
+            let boundary = stitched
+                .iter()
+                .filter(|event| event.message_id == 10_000)
+                .map(|event| (event.arrival, event.sequence, event.outcome))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                boundary,
+                [(12, 0, Outcome::Delivered), (13, 1, Outcome::Partitioned)]
+            );
+            assert_eq!(stitched, plan.trace(), "seed {seed}");
+        }
+    }
+
+    #[test]
     fn staged_delivery_is_only_durable_if_a_retry_survives_the_partition() {
         use super::journal::{JournalError, VirtualJournal};
 
