@@ -88,6 +88,19 @@ class ContractMetadataTest(unittest.TestCase):
                     "public-shell fixtures: shell contract root must be a JSON object\n",
                 )
 
+    def test_nonfinite_tokens_are_not_json_numbers(self):
+        for token in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(token=token):
+                with self.assertRaisesRegex(ValueError, f"invalid JSON numeric token: {token}"):
+                    fixture.decode('{"value":' + token + '}')
+        self.assertEqual(fixture.decode('{"value":1.25}'), {"value": 1.25})
+
+    def test_encoder_refuses_nonfinite_values(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                fixture.encode({"value": value})
+        self.assertEqual(fixture.decode(fixture.encode({"value": 1.25})), {"value": 1.25})
+
     def test_duplicate_frame_key_is_rejected_by_loader(self):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key: inspection"):
             fixture.decode('{"client_frames":{"inspection":{},"inspection":{}}}')
