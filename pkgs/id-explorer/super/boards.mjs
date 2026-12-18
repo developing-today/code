@@ -59,7 +59,7 @@ export function record(api,game,transcript) {
       return {ok:false,reason:'A completed, replayable round is required'}
     const {head,frames}=transcript
     const last=frames.at(-1)
-    const mode=game.boardMode?.(last.settings) ?? last.settings.mode ?? 'standard'
+    const mode=(game.boardMode?.(last.settings) ?? last.settings.mode ?? 'standard')+(game.id==='lanterns' && last.state?.seed===1?' mirror':'')
     const hz=game.tickHz ?? (game.id==='rally'?60:last.settings.hz)
     const row=localRow({game:game.id,build:game.build,version:game.version,
       id:head.id,started:head.started,ticks:last.tick,hz,mode,score:result.score,
@@ -143,8 +143,8 @@ export function boards(api,game,transcript) {
   controls.className='br-records'
   const info=add(panel,'p','Only completed rounds count. Times use the game clock.')
   info.setAttribute('role','status')
-  if (game?.id==='rally' && api.launch) {
-    const back=add(controls,'button','← Rally')
+  if (['rally','lanterns'].includes(game?.id) && api.launch) {
+    const back=add(controls,'button',game.id==='rally'?'← Rally':'← Lanterns')
     back.className='br-back'
     back.onclick=()=>api.launch(game)
   }

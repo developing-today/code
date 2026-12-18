@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {address,directory,warehouse,replayTrip} from './tube.mjs'
+import {machine,address,directory,warehouse,replayTrip} from './tube.mjs'
 
 function model() {
   const player={x:0,y:0}, catalog=Array.from({length:4100},(_,i)=>({title:'Game '+i,id:'g'+i}))
@@ -132,4 +132,18 @@ test('Journey oracle covers initialization, warning once, registered returns, ca
   submit(9,2);advance(150);disconnect();advance(1)
   assert.deepEqual(player,before)
   assert.equal(messages.at(-1),'Maintenance')
+})
+
+test('Cabinet variants • fixed deals repeat and never mutate primary launches, other apps or override routes',()=>{
+  const p={x:2,y:0}
+  const base={id:'asteroids',title:'Asteroids',launch:'/try/player/?app=asteroids'}
+  const variant=machine(base,p,3)
+  assert.ok(variant.seed>0)
+  assert.equal(variant.launch,base.launch+'&seed='+variant.seed)
+  assert.deepEqual(machine(base,p,3),variant)
+  assert.equal(base.title,'Asteroids')
+  assert.equal(machine({id:'rally'},p,3).seed,variant.seed)
+  assert.ok(machine({id:'lanterns'},p,3).mirror)
+  for(const item of [{id:'notes',launch:'/try/player/?app=notes'},{...base,launch:base.launch+'&seed=44'},
+    {...base,launch:base.launch+'&peer=example'},{...base,launch:'/try/player/?app=timer'}])assert.equal(machine(item,p,3),item)
 })

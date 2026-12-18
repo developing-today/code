@@ -64,6 +64,22 @@ function first({x,y}) {
   if (r>100000) return Infinity
   return ((r*r+(a>=b?b:2*r-a))*15+y%4*4+x%4)*BANK
 }
+// A duplicate can carry a reproducible machine deal. Never rewrite the
+// primary index, personal app URLs or an unreviewed game's launch parameters.
+const fixedDeal=new Set(['asteroids','freecell','klondike','spider','minesweeper','backgammon','hearts','bridge'])
+export function machine(game,p,slot) {
+  const digit=(Math.imul(p.x,3571)^Math.imul(p.y,1031)^Math.imul(slot+1,65537))>>>0
+  if(!(digit&2))return game
+  const seed=digit%998+1
+  if(game.id==='rally')return {...game,seed,title:'Rally · Serve '+seed}
+  if(game.id==='lanterns')return {...game,mirror:true,title:'Lanterns · Mirror'}
+  if(!fixedDeal.has(game.id)||!game.launch?.startsWith('/try/player/?'))return game
+  const url=new URL(game.launch,'https://super.invalid')
+  if(url.searchParams.get('app')!==game.id||url.searchParams.has('seed')||
+     [...url.searchParams.keys()].some(k=>k!=='app')||url.hash)return game
+  url.searchParams.set('seed',String(seed))
+  return {...game,seed,launch:url.pathname+url.search,title:game.title+' · Deal '+seed}
+}
 function tile(p, catalog) {
   const X=p.x*W, Y=-p.y*H, items=[]
   function add(kind,label,x,y,w,h,extra={}) {
@@ -78,7 +94,8 @@ function tile(p, catalog) {
     const start=first(p)
     for (let i=0;i<BANK && catalog.length;i++) {
       const index=start+i, primary=index<catalog.length
-      const game=catalog[primary?index:((Math.imul(p.x,193)+Math.imul(p.y,311)+i*17)>>>0)%catalog.length]
+      const base=catalog[primary?index:((Math.imul(p.x,193)+Math.imul(p.y,311)+i*17)>>>0)%catalog.length]
+      const game=primary?base:machine(base,p,i)
       const x=(i%6<3?-300:300)+(i%3-1)*80, y=(i<12?-232:p.y?232:132)+(i%12<6?-33:33)
       add('cabinet',game.title,x,y,50,48,{game,primary,slot:i})
     }
