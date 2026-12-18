@@ -34,10 +34,18 @@ and publisher releases. Its last public snapshot remains available offline.
   opens the bundled player without a connection. Its saves stay in that
   player. Public room links always use Live. Publisher downloads and
   external links may use the browser.
-- **Sign in with Google** opens Android’s account picker. **Sign in** also
-  offers your device ID and Google or passkey approval in a browser tab.
-  For browser approval, enter the six digits shown in the app within three
-  minutes and return to Launchpad. **Account** manages linked IDs.
+- Tap **Sign in** to open the account dialog. For signed-out users Android
+  can offer previously authorized Google accounts in a system sheet. Android
+  controls the photo and name shown there. Select an account to continue,
+  or dismiss the sheet to use **Sign in with Google**, your device ID, or
+  Google or a passkey in a browser tab. There is no automatic sign-in.
+- To keep access to your device saves from another sign-in, open **Account**
+  and select **Link device ID with Google or a passkey** from the primary ID.
+  Choose **Continue with Google or a passkey** and enter the app's six digits
+  in the browser within three minutes. Review both IDs, verify your browser
+  account, then return to the app for **Review link** and **Link these IDs**.
+  Both accounts can post and access private libraries and saves as either ID.
+  Only link accounts you own. Switching accounts alone leaves saves separate.
 - **Graph**, **Store**, **Forums** and **Chat** share the app session.
   **Account** shows the last eight digits of the ID confirmed by Launchpad.
   **Check ID** means the session could not be verified. Public directory

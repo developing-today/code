@@ -20,8 +20,6 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageButton;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -88,26 +86,15 @@ public final class LaunchpadActivity extends Activity {
         LinearLayout.LayoutParams gear = new LinearLayout.LayoutParams(dp(48), WRAP_CONTENT);
         gear.setMarginEnd(dp(4));
         bar.addView(appearance, gear);
-        Button account = button("Sign in", () -> hosted(HostedActivity.ACCOUNT), true);
+        Button account = button("Sign in", () -> badge.openAccount(), true);
         bar.addView(account);
         root.addView(bar);
-        // Google's unmodified Android + Web light button, 3x.
-        ImageButton google = new ImageButton(this);
-        badge = new AccountBadge(this, account, google);
-        google.setContentDescription("Sign in with Google");
-        google.setImageResource(R.drawable.google_sign_in);
-        google.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        google.setBackgroundResource(android.R.drawable.list_selector_background);
-        google.setPadding(0, 0, 0, 0);
-        google.setOnClickListener(v -> HostedActivity.google(this));
-        LinearLayout.LayoutParams googleRow = new LinearLayout.LayoutParams(MATCH_PARENT, dp(48));
-        googleRow.topMargin = dp(6);
-        root.addView(google, googleRow);
+        badge = new AccountBadge(this, account);
 
         query = new EditText(this);
         query.setSingleLine(true);
         query.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        query.setHint("Search apps, platforms, capabilities");
+        query.setHint("Search Launchpad");
         query.setTextSize(15);
         query.setHintTextColor(MUTED);
         query.setFilters(new InputFilter[]{new InputFilter.LengthFilter(160)});
