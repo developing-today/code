@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {SuperWorld,rallyTurn,superRequest,validateTrace,destination,allowedEdit,obstacleMap,controls} from './world.mjs'
 import {spawn} from './floor.mjs'
 
@@ -94,6 +95,12 @@ test('kick oracle • real pitch and trajectory required, canonical time and rai
   assert.equal(kick.mask,1020)
   assert.ok(check(player,shot,kick,now+500).error)
   assert.ok(check(player,{...shot,vz:325,vx:480},kick,now+100).value)
+  const north={...shot,x:0,y:175,t:now}
+  assert.equal(allowedEdit('ball0',north,0,0,[]),'')
+  assert.ok(check({x:0,y:177},north,north).value)
+  assert.ok(check(spawn,north,north).error)
+  assert.ok(check({x:0,y:177},north,kick).error)
+  assert.ok(allowedEdit('ball0',{...north,x:-999},0,0,[]))
 })
 
 test('warehouse address oracle • 4×4 district rules and source proximity agree both ways',()=>{
@@ -280,7 +287,7 @@ test('motion frame oracle • mixed protocols, barriers, stale timer, bounded or
   assert.equal(idle.packets.length,0)
 })
 
-test('browser transport oracle • cached peers, observer teardown, offline trace and confirmation before correction',async t=>{
+async function browserRoom(t,owner='guest') {
   const {connect}=await import('./sync.mjs')
   const browser=new EventTarget(),sockets=[]
   class Socket {
@@ -288,10 +295,10 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
     send(msg){this.sent.push(JSON.parse(msg))}
     close(){this.readyState=3;this.onclose?.({code:1000})}
     receive(data){this.onmessage({data:JSON.stringify(data)})}
-    join(){
+    async join(overrides={}){
       this.readyState=1
-      this.onopen()
-      this.receive({type:'welcome',player:{...spawn,id:'self'},n:0,state:{},people:[{...spawn,id:'other'}]})
+      await this.onopen()
+      this.receive({type:'welcome',player:{...spawn,id:this.sent[0].expected},n:0,state:{},people:[{...spawn,id:'other'}],...overrides})
     }
   }
   const originals={}
@@ -301,7 +308,7 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
     originals[key]=Object.getOwnPropertyDescriptor(globalThis,key)
     Object.defineProperty(globalThis,key,{configurable:true,value})
   }
-  let sync,unsubscribe,corrected
+  let sync
   t.after(()=>{
     sync?.stop()
     for(const [key,desc] of Object.entries(originals)) {
@@ -309,21 +316,96 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
       else delete globalThis[key]
     }
   })
-  const player={...spawn,name:'Row'},changes=[]
-  sync=connect({player,local:(k,d)=>k==='visitor.v1'?'b'.repeat(36):d,save(){},say(){},
-    onClose(fn){unsubscribe=fn},recover(fn){corrected=fn}})
+  const player={...spawn,name:'Row'},events={}
+  sync=connect({player,owner:()=>owner,local:(k,d)=>k==='visitor.v1'?'b'.repeat(36):d,save(){},say(text){events.notice=text},
+    onClose(fn){events.unsubscribe=fn},recover(fn){events.corrected=fn}})
+  return {browser,sockets,player,sync,events}
+}
+
+test('first hello oracle • browser scope matches the Worker actor and a different account cannot receive queued moves',async t=>{
+  const owner='u-'+'7'.repeat(64)
+  const {sockets,player,sync,events}=await browserRoom(t,owner)
+  const req=new Request('https://hotel.example/api/super/world',{headers:{Upgrade:'websocket',Origin:'https://hotel.example'}})
+  const headers=await superRequest(req,{SUPER_WORLD:{
+    idFromName:name=>name,get:()=>({fetch:r=>r.headers})
+  }},owner)
+  const ws=sockets[0]
+  player.x+=20
+  sync.pose()
+  await ws.join({player:{...spawn,id:'u-'+'9'.repeat(32)}})
+  assert.equal(ws.sent[0].expected,headers.get('X-Super-Actor'))
+  assert.ok(!JSON.stringify(ws.sent).includes(owner))
+  assert.equal(ws.sent.length,1)
+  assert.equal(ws.readyState,3)
+  assert.match(events.notice,/Account changed/)
+  assert.equal(sync.online(),false)
+  assert.equal(player.x,spawn.x+20)
+})
+
+test('recovery consent oracle • a second connection cannot retry a rejected trace or discard local changes',async t=>{
+  const {browser,sockets,player,sync,events}=await browserRoom(t)
+  const first=sockets[0]
+  await first.join()
+  player.x+=32
+  sync.pose()
+  first.receive({type:'recover',...spawn,n:0})
+  const confirm=events.corrected
+  player.x+=48
+  player.game='lanterns'
+  sync.pose()
+  sync.write('fridge',{open:true})
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  assert.equal(confirm(),false)
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  const second=sockets[1]
+  assert.equal(confirm(),false)
+  await second.join()
+  second.receive({type:'ack',...spawn,n:0})
+  assert.equal(second.sent.length,1)
+  assert.equal(second.sent[0].game,undefined)
+  assert.equal(sync.validating(),false)
+  assert.equal(sync.online(),false)
+  assert.equal(sync.read('fridge').open,true)
+  assert.equal(player.x,spawn.x+80)
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  const third=sockets[2]
+  await third.join({player:{...spawn,x:spawn.x-15,id:player.id},n:7,state:{fridge:{rev:2,value:{open:false}}}})
+  assert.equal(events.corrected,confirm)
+  assert.equal(sync.online(),false)
+  assert.equal(player.x,spawn.x+80)
+  assert.equal(confirm(),true)
+  assert.equal(player.x,spawn.x-15)
+  assert.equal(sync.read('fridge').open,false)
+  assert.equal(sync.online(),true)
+  player.x++
+  sync.pose()
+  assert.equal(third.sent.at(-1).points[0].n,8)
+  assert.equal(confirm(),false)
+  assert.equal(player.x,spawn.x-14)
+})
+
+test('browser transport oracle • cached peers, observer teardown, offline trace and confirmation before correction',async t=>{
+  const {browser,sockets,player,sync,events}=await browserRoom(t)
+  const changes=[]
+  const id='g-'+createHash('sha256').update('guest:'+'b'.repeat(36)).digest('hex').slice(0,32)
   let ws=sockets[0]
   assert.equal(ws.url.protocol,'wss:')
-  ws.join()
-  assert.equal(player.id,'self')
+  await ws.join()
+  assert.equal(ws.sent[0].expected,id)
+  assert.equal(player.id,id)
   assert.equal(ws.sent[0].batch,1)
-  ws.receive({type:'poses',players:[{id:'other',x:5},{id:'self',x:-99},{id:'other',x:9}]})
+  ws.receive({type:'poses',players:[{id:'other',x:5},{id,x:-99},{id:'other',x:9}]})
   assert.deepEqual(sync.people(),[{id:'other',x:9}])
   assert.equal(player.x,spawn.x)
   sync.watch('fridge',v=>changes.push(v))
   sync.write('fridge',{open:true})
   assert.equal(changes[0].open,true)
-  unsubscribe()
+  events.unsubscribe()
   ws.receive({type:'edit',key:'fridge',value:{open:false},rev:2})
   assert.equal(sync.read('fridge').open,false)
   assert.equal(changes.length,1)
@@ -341,8 +423,8 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   navigator.onLine=true
   browser.dispatchEvent(new Event('online'))
   ws=sockets[1]
-  ws.join()
-  assert.equal(ws.sent[0].expected,'self')
+  await ws.join()
+  assert.equal(ws.sent[0].expected,id)
   assert.equal(ws.sent.at(-1).points[0].x,player.x)
   assert.equal(sync.validating(),true)
   assert.equal(sync.online(),false)
@@ -359,7 +441,7 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   ws.receive({type:'leave',id:'other'})
   assert.equal(sync.people().length,1)
   assert.equal(sync.read('fridge').open,true)
-  corrected()
+  events.corrected()
   assert.equal(sync.people().length,0)
   assert.equal(sync.read('fridge').open,false)
   assert.equal(sync.online(),true)
@@ -374,7 +456,7 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   navigator.onLine=true
   browser.dispatchEvent(new Event('online'))
   ws=sockets[2]
-  ws.join()
+  await ws.join()
   assert.equal(sync.online(),false)
   assert.equal(sync.writable('cards'),false)
   ws.receive({type:'ack',...spawn,n:0})

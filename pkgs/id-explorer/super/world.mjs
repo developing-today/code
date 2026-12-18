@@ -118,7 +118,7 @@ function validFixture(k,v) {
     v.board.split('K').length===2&&v.board.split('k').length===2&&['b','w'].includes(v.turn)&&
     typeof v.rights==='string'&&/^K?Q?k?q?$/.test(v.rights)&&int(v.ep,-1,63)&&typeof v.flipped==='boolean'
   if(/^ball[0-2]$/.test(k)) return fields(v,'x','y','z','vx','vy','vz','t','mask')&&
-    bounds(v)&&v.y>=220&&Number.isFinite(v.z)&&v.z>=0&&v.z<=220&&
+    bounds(v)&&Number.isFinite(v.z)&&v.z>=0&&v.z<=220&&
     [v.vx,v.vy,v.vz].every(n=>Number.isFinite(n)&&Math.abs(n)<=800)&&Number.isSafeInteger(v.t)&&
     Math.abs(v.t-Date.now())<120000&&(v.mask===undefined||int(v.mask,0,1023))
   return false

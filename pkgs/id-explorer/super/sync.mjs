@@ -3,14 +3,24 @@ import {postcardLink} from './postcards.mjs'
 // shared revisions. A disputed or oversized trace stays local until confirmed.
 import {replayTrip} from './tube.mjs'
 
+// Bind even the first hello to the profile that owns this tab's local cache.
+// The Worker derives the authoritative actor independently from its session.
+async function expectedActor(scope,key) {
+  const guest=scope==='guest'
+  const input=guest?'guest:'+key:'super:'+scope
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input))
+  return (guest?'g-':'u-')+Array.from(new Uint8Array(hash,0,16),b=>b.toString(16).padStart(2,'0')).join('')
+}
+
 export function connect(api) {
   const p=api.player
+  const scope=api.owner?.()??'guest'
   const cache=api.local('room.v1',{})
   let state=cache.state??{},members=new Map((cache.people??[]).map(q=>[q.id,q]))
   const key=api.local('visitor.v1',null) || crypto.randomUUID()
   api.save('visitor.v1',key)
   const watchers=new Map(),optimistic=new Map()
-  let socket,closed=false,ready=false,riding=false,recovering=false,wait=750,retry,heartbeat
+  let socket,closed=false,ready=false,riding=false,recovering=null,wait=750,retry,heartbeat
   let last=performance.now(),seen=last,previous='',dirty=false
   let anchor=cache.anchor??{x:p.x,y:p.y,n:0},pending=[],n=anchor.n,overflow=false
   if(cache.anchor) Object.assign(p,{x:anchor.x,y:anchor.y})
@@ -146,23 +156,27 @@ export function connect(api) {
     send(packet)
   }
   function reset(m) {
-    if(recovering) return
+    // Keep a single confirmation across reconnects, even if the dialog is
+    // already open. Only its correction point changes with the new socket.
+    if(recovering) {recovering.target=m;return}
     checking=null
-    recovering=true
+    const request=recovering={target:m}
     freeze()
     optimistic.clear()
     riding=false
-    const owner=socket
     api.recover(()=>{
-      if(owner!==socket) return
-      Object.assign(p,{x:m.x,y:m.y})
+      if(recovering!==request||closed||!ready||socket?.readyState!==1)return false
+      const target=request.target
+      Object.assign(p,{x:target.x,y:target.y})
       pending=[]
-      n=m.n
-      acknowledge(m)
-      overflow=recovering=false
+      n=target.n
+      acknowledge(target)
+      overflow=false
+      recovering=null
       thaw()
       last=performance.now()
       previous=''
+      return true
     })
   }
   function receive(m) {
@@ -182,7 +196,6 @@ export function connect(api) {
       }
       attached=m.player.id
       wait=750
-      recovering=false
       checking=null
       freeze()
       state=m.state
@@ -194,6 +207,7 @@ export function connect(api) {
       const committed=pending.some(q=>q.n===m.n&&q.x===initial.x&&q.y===initial.y)
       ready=true
       previous=''
+      if(recovering)return reset(initial)
       if(overflow||(!same&&!committed&&pending.length)) return reset(initial)
       acknowledge(initial)
       if(pending.length)return verifyPending()
@@ -203,7 +217,10 @@ export function connect(api) {
     }
     if(m.type==='recover') return reset(m)
     if(m.type==='ack') {
-      if(recovering)return
+      if(recovering) {
+        if(m.n>recovering.target.n)recovering.target=m
+        return
+      }
       if(!checking)return acknowledge(m)
       // The join itself emits an ack for the OLD anchor. It cannot grant
       // admission. Wait for the final submitted sequence and exact endpoint.
@@ -245,13 +262,32 @@ export function connect(api) {
   }
   function open() {
     if(closed||!navigator.onLine||socket?.readyState<2) return
+    // A replacement may open before the previous close callback. Wait for
+    // its own verified welcome before allowing writes or a correction.
+    ready=false
+    checking=null
     clearTimeout(retry)
     const url=new URL('/api/super/world',location.href)
     url.protocol=url.protocol==='https:'?'wss:':'ws:'
     let ws
     try { ws=socket=new WebSocket(url) } catch {disconnected();return}
     seen=performance.now()
-    ws.onopen=()=>{if(ws===socket) send({type:'hi',batch:1,key,expected:attached,...profile()})}
+    ws.onopen=async()=>{
+      if(ws!==socket||closed)return
+      let expected
+      try {expected=attached??await expectedActor(scope,key)}
+      catch {
+        if(ws===socket&&!closed){
+          closed=true
+          api.say('Cannot verify profile · reload Super')
+          ws.close()
+        }
+        return
+      }
+      if(ws!==socket||closed||ws.readyState!==1)return
+      attached=expected
+      send({type:'hi',batch:1,key,expected,...(recovering?{}:profile())})
+    }
     ws.onmessage=e=>{if(ws===socket) receive(JSON.parse(e.data))}
     ws.onclose=e=>{
       if(ws!==socket) return
