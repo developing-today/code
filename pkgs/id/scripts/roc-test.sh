@@ -88,6 +88,7 @@ echo "=== Hashes: MD5, SHA-1, SHA-256, BLAKE3 and CRC-32 vectors (#26050) ==="
 roc test packages/id-hash/package.roc
 echo "=== JSON text: format, members and string escapes (#26061) ==="
 roc test packages/id-json/package.roc
+roc test packages/id-json/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
