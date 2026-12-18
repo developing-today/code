@@ -720,8 +720,8 @@ function initWorld(): void {
       .split(/[\n,]/)
       .map((id) => id.trim())
       .filter(Boolean);
-    const maxObjects = Number(workingSetMaxObjects.value);
-    const maxBytes = Number(workingSetMaxBytes.value);
+    const maxObjects = workingSetMaxObjects.valueAsNumber;
+    const maxBytes = workingSetMaxBytes.valueAsNumber;
     if (
       ids.length === 0 ||
       ids.length > 64 ||
@@ -734,7 +734,9 @@ function initWorld(): void {
       maxBytes < 0 ||
       maxBytes > 786432
     ) {
-      invalidateWorkingSetPlan("Enter up to 64 unique non-empty IDs and safe non-negative integer limits.");
+      // The form needs correction, not a fresh login or records request.
+      workingSetResults.replaceChildren();
+      workingSetStatus.textContent = "Enter up to 64 unique non-empty IDs and safe non-negative integer limits.";
       return;
     }
     const request: OfflineWorkingSetRequest & { requestId: number } = {
