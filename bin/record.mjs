@@ -234,7 +234,15 @@ export const appendLine = (file, line) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const fd = fs.openSync(file, 'a');
   try {
-    fs.writeSync(fd, line.endsWith('\n') ? line : `${line}\n`);
+    const bytes = Buffer.from(line.endsWith('\n') ? line : `${line}\n`);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = fs.writeSync(fd, bytes, offset, bytes.length - offset);
+      if (!Number.isInteger(written) || written <= 0) {
+        throw new Error('append made no forward progress');
+      }
+      offset += written;
+    }
   } finally {
     fs.closeSync(fd);
   }

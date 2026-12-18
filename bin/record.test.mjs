@@ -192,6 +192,34 @@ test('appendLine writes the whole line in one append', () => {
   assert.deepEqual(readLines(target), ['{"a":1}', '{"b":2}']);
 });
 
+test('appendLine retries short writes until the complete line is present', () => {
+  const target = tmpTarget();
+  const original = fs.writeSync;
+  let calls = 0;
+  fs.writeSync = (fd, buffer, offset, length) => {
+    calls += 1;
+    return original(fd, buffer, offset, Math.min(length, 3));
+  };
+  try {
+    appendLine(target, '{"kind":"partial"}');
+  } finally {
+    fs.writeSync = original;
+  }
+  assert.ok(calls > 1);
+  assert.deepEqual(readLines(target), ['{"kind":"partial"}']);
+});
+
+test('appendLine throws when a write permanently makes no progress', () => {
+  const target = tmpTarget();
+  const original = fs.writeSync;
+  fs.writeSync = () => 0;
+  try {
+    assert.throws(() => appendLine(target, '{"kind":"stuck"}'), /no forward progress/);
+  } finally {
+    fs.writeSync = original;
+  }
+});
+
 test('CLI: argument, stdin, quarantine and unwritable all exit 0', () => {
   const target = tmpTarget();
   const env = { ...process.env, AI_RECORDINGS_FILE: target };
