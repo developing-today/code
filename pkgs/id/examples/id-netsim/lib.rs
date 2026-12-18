@@ -7,6 +7,9 @@
 pub mod clock;
 pub mod journal;
 
+#[cfg(test)]
+mod ticket_compaction;
+
 const MAX_EVENTS: usize = 4096;
 const MAX_PARTITIONS: usize = 128;
 const MAX_LINK_TIMINGS: usize = 128;
