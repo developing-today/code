@@ -488,6 +488,25 @@ describe("createShellWorker", () => {
     expect(response?.headers.get("cache-control")).toBe("no-store");
   });
 
+  it.each(["keys", "delete"] as const)("returns the fetched blob when trim %s fails", async (method) => {
+    const { caches, worker } = setup(async () => blob("live blob"));
+    const cache = await caches.open(BLOBS_CACHE_NAME);
+    for (let i = 0; i < MAX_CACHED_BLOBS; i++) {
+      await cache.put(`${ORIGIN}/blob/seed-${i}`, blob("seed"));
+    }
+    const upkeep = vi.spyOn(cache, method).mockRejectedValueOnce(new DOMException("unavailable", "SecurityError"));
+    const first = await worker.respond(new Request(`${ORIGIN}/blob/after-full`));
+    expect(upkeep).toHaveBeenCalledOnce();
+    expect(first?.status).toBe(200);
+    expect(await first?.text()).toBe("live blob");
+    expect(cache.entries.size).toBe(MAX_CACHED_BLOBS + 1);
+
+    const next = await worker.respond(new Request(`${ORIGIN}/blob/after-recovery`));
+    expect(next?.status).toBe(200);
+    expect(cache.entries.size).toBe(MAX_CACHED_BLOBS);
+    expect(cache.entries.has(`${ORIGIN}/blob/seed-0`)).toBe(false);
+  });
+
   it("never keeps a blob the server does not mark immutable", async () => {
     const { worker, caches } = setup(async () => blob("x", { headers: { "cache-control": "no-cache" } }));
     expect((await worker.respond(new Request(`${ORIGIN}/blob/abc123`)))?.status).toBe(200);
