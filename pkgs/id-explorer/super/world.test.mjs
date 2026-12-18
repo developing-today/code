@@ -173,6 +173,38 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   assert.equal(c.packets[0].state.cards.value.index,1)
   assert.equal(c.packets[0].player.x,x+15)
   assert.equal(sql.exec("SELECT count(*) AS n FROM events WHERE kind='edit'")[0].n,1)
+
+  // Start from a persisted warehouse checkpoint. New connections join a
+  // moving scene with a server time reference, never an invented endpoint.
+  sql.exec('INSERT INTO anchors VALUES(?,?,?,?,?)','rider',0,0,0,clock)
+  const rider=visitor('rider'),source={x:0,y:0},target={x:101,y:2}
+  await post(rider,{...hi,trip:[1,2,3,4,5,6]})
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  await post(rider,{type:'trip',phase:'start',source,target,returning:false})
+  const event=c.packets.at(-1)
+  assert.deepEqual(event.player.trip,[clock,0,0,101*1088,-2*896,0])
+  assert.equal(event.at,clock)
+  assert.ok(JSON.stringify(event.player.trip).length<100)
+  assert.equal(rider.packets.at(-1).x,0)
+  clock+=2000
+  const newcomer=visitor('newcomer')
+  await post(newcomer,hi)
+  const late=newcomer.packets[0]
+  assert.deepEqual(late.people.find(q=>q.id==='rider').trip,event.player.trip)
+  assert.equal(late.at-event.at,2000)
+  clock+=4000
+  await post(rider,{type:'trip',phase:'finish'})
+  assert.equal(rider.packets.at(-1).x,101*1088)
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  assert.equal(c.packets.at(-1).player.y,-2*896)
+  await post(rider,{type:'trip',phase:'start',source:target,target:source,returning:true})
+  assert.equal(c.packets.at(-1).player.trip[5],1)
+  await post(rider,{type:'trip',phase:'cancel'})
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  assert.equal(c.packets.at(-1).player.x,101*1088)
+  const log=sql.exec("SELECT payload FROM events WHERE kind='trip' ORDER BY seq").map(row=>JSON.parse(row.payload))
+  assert.deepEqual(log.map(e=>e.phase),['start','finish','start','cancel'])
+  assert.deepEqual(log[0].trip,event.player.trip)
 })
 
 test('browser transport oracle • cached peers, observer teardown, offline trace and confirmation before correction',async t=>{
@@ -235,7 +267,14 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   ws.join()
   assert.equal(ws.sent[0].expected,'self')
   assert.equal(ws.sent.at(-1).points[0].x,player.x)
+  assert.equal(sync.validating(),true)
+  assert.equal(sync.online(),false)
+  assert.equal(sync.chat('hold'),false)
+  assert.equal(sync.rallyInput({}),false)
+  ws.receive({type:'ack',...spawn,n:0})
+  assert.equal(sync.online(),false)
   ws.receive({type:'recover',...spawn,n:0})
+  assert.equal(sync.validating(),false)
   assert.equal(sync.online(),false)
   assert.equal(player.x,spawn.x+400)
   sync.write('fridge',{open:true})
@@ -248,6 +287,40 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   assert.equal(sync.read('fridge').open,false)
   assert.equal(sync.online(),true)
   assert.equal(player.x,spawn.x)
+
+  // A valid path can rejoin silently, but only after the authority has
+  // acknowledged both the original batch and any tail sampled while waiting.
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  player.x+=1
+  sync.pose()
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  ws=sockets[2]
+  ws.join()
+  assert.equal(sync.online(),false)
+  assert.equal(sync.writable('cards'),false)
+  ws.receive({type:'ack',...spawn,n:0})
+  const first=ws.sent.at(-1).points.at(-1)
+  player.x+=2
+  sync.pose()
+  ws.receive({type:'ack',...first})
+  assert.equal(sync.validating(),true)
+  assert.equal(sync.online(),false)
+  const last=ws.sent.at(-1).points.at(-1)
+  assert.equal(last.x,player.x)
+  assert.ok(last.n>first.n)
+  ws.receive({type:'ack',...last})
+  assert.equal(sync.validating(),false)
+  assert.equal(sync.online(),true)
+  ws.receive({type:'pose',at:20000,player:{id:'other',x:0,y:0,trip:[18000,0,0,1088,0,0]}})
+  const passenger=sync.people()[0]
+  assert.ok(passenger.x>0&&passenger.x<1088)
+  assert.ok(passenger.ride.t>=2)
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  assert.equal(sync.people()[0].trip,undefined)
+  assert.equal(sync.people()[0].ride,undefined)
 })
 
 test('rally lease oracle • only the active player scores, a timeout releases the same side',()=>{

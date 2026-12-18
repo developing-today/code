@@ -1,5 +1,7 @@
 // Local motion and drawing never wait for the network. Only the server advances
 // shared revisions. A disputed or oversized trace stays local until confirmed.
+import {replayTrip} from './tube.mjs'
+
 export function connect(api) {
   const p=api.player
   const cache=api.local('room.v1',{})
@@ -11,10 +13,35 @@ export function connect(api) {
   let last=performance.now(),seen=last,previous='',dirty=false
   let anchor=cache.anchor??{x:p.x,y:p.y,n:0},pending=[],n=anchor.n,overflow=false
   if(cache.anchor) Object.assign(p,{x:anchor.x,y:anchor.y})
-  let frozen,attached
-  function people(){return [...(frozen?.members??members).values()]}
+  let frozen,attached,checking=null,submitted=0
+  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
+  // A late join uses the age reported by the authority. No local wall clock
+  // synchronization is required. The authoritative source anchor stays put.
+  function peer(q,at) {
+    if(!Array.isArray(q.trip)||!Number.isFinite(at))return q
+    return {...q,trip:[seen-Math.max(0,at-q.trip[0]),...q.trip.slice(1)]}
+  }
+  function people(){
+    const now=performance.now()
+    return [...(frozen?.members??members).values()].map(q=>q.trip?replayTrip(q,now,reduced?.matches):q)
+  }
+  function stills() {
+    return people().map(q=>{
+      if(!q.trip)return q
+      const {trip,ride,...still}=q
+      return {...still,moving:false}
+    })
+  }
+  function freeze() {
+    if(!frozen)frozen={state:{...state},members:new Map(stills().map(q=>[q.id,q]))}
+  }
+  function thaw() {
+    const old=frozen?.state??{}
+    frozen=null
+    for(const k of new Set([...Object.keys(old),...Object.keys(state)]))update(k)
+  }
   function persist() {
-    if(dirty) api.save('room.v1',{anchor,state,people:people()})
+    if(dirty) api.save('room.v1',{anchor,state,people:stills()})
     dirty=false
   }
   const flush=setInterval(persist,2500)
@@ -31,7 +58,8 @@ export function connect(api) {
     api.onClose(off)
     return off
   }
-  const online=()=>ready&&socket?.readyState===1&&!recovering
+  const validating=()=>checking!==null
+  const online=()=>ready&&socket?.readyState===1&&!recovering&&!validating()
   const writable=k=>online()&&!optimistic.has(k)
   function parkEdits() {
     // An unacknowledged change is a local draft until the next authoritative
@@ -108,10 +136,18 @@ export function connect(api) {
     n=Math.max(n,m.n)
     dirty=true
   }
+  function verifyPending() {
+    const packet={type:'pose',...profile(),points:pending}
+    if(overflow||new TextEncoder().encode(JSON.stringify(packet)).length>24576)return reset(anchor)
+    checking=pending.at(-1)
+    submitted=performance.now()
+    send(packet)
+  }
   function reset(m) {
     if(recovering) return
+    checking=null
     recovering=true
-    frozen={state:{...state},members:new Map(members)}
+    freeze()
     optimistic.clear()
     riding=false
     const owner=socket
@@ -122,9 +158,7 @@ export function connect(api) {
       n=m.n
       acknowledge(m)
       overflow=recovering=false
-      const old=frozen?.state??{}
-      frozen=null
-      for(const k of new Set([...Object.keys(old),...Object.keys(state)])) update(k)
+      thaw()
       last=performance.now()
       previous=''
     })
@@ -132,6 +166,7 @@ export function connect(api) {
   function receive(m) {
     seen=performance.now()
     if(m.type==='pong') return
+    if(m.type==='score-removed')return api.say('Your score is off the public board')
     if(m.type==='rally-error')return api.say('Rally input rejected · no score for this turn')
     dirty=true
     if(m.type==='welcome') {
@@ -145,12 +180,11 @@ export function connect(api) {
       attached=m.player.id
       wait=750
       recovering=false
-      frozen=null
-      const old=state
+      checking=null
+      freeze()
       state=m.state
       optimistic.clear()
-      for(const k of new Set([...Object.keys(old),...Object.keys(state)])) update(k)
-      members=new Map(m.people.map(q=>[q.id,q]))
+      members=new Map(m.people.map(q=>[q.id,peer(q,m.at)]))
       p.id=m.player.id
       const initial={x:m.player.x,y:m.player.y,n:m.n}
       const same=anchor.n===m.n&&anchor.x===initial.x&&anchor.y===initial.y
@@ -159,29 +193,41 @@ export function connect(api) {
       previous=''
       if(overflow||(!same&&!committed&&pending.length)) return reset(initial)
       acknowledge(initial)
-      if(!pending.length) Object.assign(p,{x:initial.x,y:initial.y})
-      else {
-        const packet={type:'pose',...profile(),points:pending}
-        if(new TextEncoder().encode(JSON.stringify(packet)).length>24576) return reset(initial)
-        send(packet)
-      }
+      if(pending.length)return verifyPending()
+      Object.assign(p,{x:initial.x,y:initial.y})
+      thaw()
       return
     }
     if(m.type==='recover') return reset(m)
-    if(m.type==='ack') return acknowledge(m)
-    if(m.type==='pose') members.set(m.player.id,m.player)
+    if(m.type==='ack') {
+      if(recovering)return
+      if(!checking)return acknowledge(m)
+      // The join itself emits an ack for the OLD anchor. It cannot grant
+      // admission. Wait for the final submitted sequence and exact endpoint.
+      if(m.n<checking.n)return
+      if(m.n!==checking.n||m.x!==checking.x||m.y!==checking.y)return reset(m)
+      acknowledge(m)
+      if(pending.length)return verifyPending()
+      checking=null
+      if(overflow)return reset(m)
+      thaw()
+      return
+    }
+    if(m.type==='pose') members.set(m.player.id,peer(m.player,m.at))
     if(m.type==='leave') members.delete(m.id)
-    if(m.type==='chat'&&!recovering) api.message(m.player,m.text)
+    if(m.type==='chat'&&online()) api.message(m.player,m.text)
     if(m.type==='edit') {
       optimistic.delete(m.key)
       state[m.key]={rev:m.rev,value:m.value}
-      if(recovering) return
+      if(recovering||checking) return
       if(m.error) api.say(m.error)
       update(m.key)
     }
   }
   function disconnected() {
     ready=false
+    checking=null
+    members=new Map(stills().map(q=>[q.id,q]))
     parkEdits()
     persist()
     clearInterval(heartbeat)
@@ -208,11 +254,12 @@ export function connect(api) {
     }
     clearInterval(heartbeat)
     heartbeat=setInterval(()=>{
-      if(performance.now()-seen>45000) {ready=false;ws.close()}
+      // Unrelated chat or pongs cannot keep an unacknowledged trace stuck.
+      if(performance.now()-seen>45000||(checking&&performance.now()-submitted>15000)) {ready=false;ws.close()}
       else if(ready) send({type:'ping'})
     },15000)
   }
-  function offline(){ready=false;socket?.close()}
+  function offline(){ready=false;checking=null;socket?.close()}
   function stop() {
     closed=true
     offline()
@@ -231,5 +278,6 @@ export function connect(api) {
   // Private input stream bound to this connection. Never queue or resend on reconnect.
   const rallyInput=batch=>online()&&send({...batch,type:'rally-input'})
   const rallyScores=()=>online()?state.rallyScores?.value??[]:[]
-  return {rallyInput,rallyScores,online,people,read,write,writable,watch,chat,pose,transit,stop}
+  const withdrawScore=()=>online()&&send({type:'withdraw-score'})
+  return {withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
 }
