@@ -49,7 +49,16 @@ function recover(fn){
   b.onclick=()=>{
     const root=panel('Reconnect')
     add(root,'p','The server could not verify your path. Your position may return to your last online stop. Local changes to shared objects will be replaced.')
-    button(root,'Return online',()=>{b.hidden=true;fn();close()})
+    const status=add(root,'p','')
+    status.setAttribute('role','status')
+    button(root,'Return online',()=>{
+      if(!fn()){
+        status.textContent='No connection yet. Try again when the hotel reconnects.'
+        return
+      }
+      b.hidden=true
+      close()
+    })
     button(root,'Stay offline',close)
   }
 }

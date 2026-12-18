@@ -6,8 +6,8 @@ import {runInNewContext} from 'node:vm'
 // Both service workers live on Launchpad. CacheStorage is shared by origin,
 // even when the controlling service workers have different path scopes.
 for(const [entry,retired,present] of [
-  ['store/sw.js',['id-launchpad-shell-v0','id-launchpad-assets-v0'],['id-super-shell-4','id-launchpad-shell-v1','id-launchpad-assets-v1']],
-  ['super/sw.mjs',['id-super-shell-1','id-super-shell-2','id-super-shell-3'],['id-super-shell-4','id-launchpad-shell-v1','id-launchpad-assets-v1']]
+  ['store/sw.js',['id-launchpad-shell-v0','id-launchpad-assets-v0'],['id-super-shell-5','id-launchpad-shell-v1','id-launchpad-assets-v1']],
+  ['super/sw.mjs',['id-super-shell-1','id-super-shell-2','id-super-shell-3','id-super-shell-4'],['id-super-shell-5','id-launchpad-shell-v1','id-launchpad-assets-v1']]
 ]){
   test('No cross-app eviction from '+entry,async()=>{
     let activate,claimed=0,done

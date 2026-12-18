@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {chart,windowTicks,strike,finished,lanternGame} from './lanterns.mjs'
+import {chart,windowTicks,strike,finished,lanternGame,lanternGameV1} from './lanterns.mjs'
 import {createRun,verifyRun,replay} from './sdk.mjs'
 import {personal,record} from './boards.mjs'
 
@@ -54,6 +54,21 @@ test('Judgment oracle • exact, early edge, late edge, wrong pad, duplicate, ex
     assert.equal(result.miss,chart(mode).length-1)
     assert.equal(result.score,100)
     assert.equal(strike(result),result)
+  }
+})
+
+test('One missed pad can coincide with a good tap on the next pad',()=>{
+  for(const mode of ['drift','rush']){
+    const notes=chart(mode),w=windowTicks(mode)
+    const j=notes.findIndex((n,i)=>i>0&&n.at-notes[i-1].at===2*w+1)
+    assert.ok(j>0)
+    const at=notes[j].at-w
+    const state={...init(mode),tick:at-1,next:j-1,chain:5}
+    const input={lane:notes[j].lane,count:1,at}
+    const result=strike(state,input)
+    assert.deepEqual([result.next,result.miss,result.good,result.chain,result.score],[j+1,1,1,1,55])
+    assert.equal(lanternGameV1.step(state,input).next,j)
+    assert.equal(verifyRun(lanternGameV1,play(createRun(lanternGameV1,options(mode)))).ok,true)
   }
 })
 
