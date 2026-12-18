@@ -478,7 +478,7 @@ mod tests {
         let b = load(&reformatted);
         assert!(a.skipped.is_empty());
         assert!(b.skipped.is_empty());
-        assert_eq!(a.log.len(), 1);
+        assert_eq!(a.log.records().collect::<Vec<_>>(), vec![&record]);
         assert_eq!(a.log, b.log);
     }
 
