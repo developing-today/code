@@ -1,5 +1,7 @@
 import json.JsonText
 
+Consumer := {}.{}
+
 expect JsonText.plain("\"x\\uD83D\\uDE00y\"") == "x😀y"
 
 expect JsonText.plain("\"\\uD800\\uDC00\\uDBFF\\uDFFF\"") == "𐀀􏿿"
