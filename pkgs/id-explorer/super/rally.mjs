@@ -160,8 +160,8 @@ function interpolate(prev,current,k) {
   return p
 }
 
-export function rally(api,watch=false) {
-  const panel=api.panel('Rally')
+export function rally(api,watch=false,deal) {
+  const panel=api.panel(deal?'Rally · Practice serve '+deal:'Rally')
   const root=document.createElement('div')
   root.className='rally'
   root.innerHTML=`<style>
@@ -382,12 +382,12 @@ export function rally(api,watch=false) {
     offline=!api.online()||(restarting&&offline)
     paused=false
     summary=''
-    const seed=shared ? 17+Math.floor(room.round/2) : Math.floor(Math.random()*1000)
+    const seed=shared ? 17+Math.floor(room.round/2) : (deal??Math.floor(Math.random()*1000))
     if (restarting) {
       write('restart')
       run.restart(seed)
     } else {
-      run=sdk.createRun(rallyGame,{seed,settings:{hz:60,duration,mode},online:api.online})
+      run=sdk.createRun(rallyGame,{seed,settings:{hz:60,duration,mode:!shared&&deal?'deal-'+deal:mode},online:api.online})
     }
     s=run.state
     keys.clear()

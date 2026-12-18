@@ -1,3 +1,4 @@
+import {postcardLink} from './postcards.mjs'
 // Local motion and drawing never wait for the network. Only the server advances
 // shared revisions. A disputed or oversized trace stays local until confirmed.
 import {replayTrip} from './tube.mjs'
@@ -77,6 +78,7 @@ export function connect(api) {
     socket.send(JSON.stringify(packet))
     return true
   }
+  const mail=postcardLink(online,send)
   function write(k,value) {
     api.log?.('fixture',{key:k,value,offline:!online()})
     if(online()) {
@@ -165,6 +167,7 @@ export function connect(api) {
   }
   function receive(m) {
     seen=performance.now()
+    if(m.type==='postcard')return mail.receive(m)
     if(m.type==='pong') return
     if(m.type==='score-removed')return api.say('Your score is off the public board')
     if(m.type==='rally-error')return api.say('Rally input rejected · no score for this turn')
@@ -225,6 +228,7 @@ export function connect(api) {
     }
   }
   function disconnected() {
+    mail.clear()
     ready=false
     checking=null
     members=new Map(stills().map(q=>[q.id,q]))
@@ -261,6 +265,7 @@ export function connect(api) {
   }
   function offline(){ready=false;checking=null;socket?.close()}
   function stop() {
+    mail.clear()
     closed=true
     offline()
     clearTimeout(retry)
@@ -279,5 +284,5 @@ export function connect(api) {
   const rallyInput=batch=>online()&&send({...batch,type:'rally-input'})
   const rallyScores=()=>online()?state.rallyScores?.value??[]:[]
   const withdrawScore=()=>online()&&send({type:'withdraw-score'})
-  return {withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
+  return {postcard:mail.postcard,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
 }
