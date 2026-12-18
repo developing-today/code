@@ -12,7 +12,7 @@
 //! must not name world types.)
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use iroh_base::EndpointId;
 use iroh_blobs::Hash;
@@ -215,21 +215,28 @@ pub fn build_reference_index(
 /// [`RefreshingWorlds::try_refresh`], so a failed rebuild keeps the last good fold.
 #[derive(Debug)]
 pub struct RefreshingWorlds {
-    inner: RwLock<FoldedWorlds>,
+    inner: RwLock<Arc<FoldedWorlds>>,
 }
 
 impl RefreshingWorlds {
     /// Starts from an initial fold.
-    pub const fn new(initial: FoldedWorlds) -> Self {
+    pub fn new(initial: FoldedWorlds) -> Self {
         Self {
-            inner: RwLock::new(initial),
+            inner: RwLock::new(Arc::new(initial)),
         }
+    }
+
+    /// A stable snapshot for a multi-step reader such as one GC pass. The
+    /// returned fold remains unchanged even if the live gate refreshes later.
+    #[must_use]
+    pub fn snapshot(&self) -> Option<Arc<FoldedWorlds>> {
+        self.inner.read().ok().map(|folded| Arc::clone(&folded))
     }
 
     /// Replaces the folded worlds every later decision reads.
     pub fn refresh(&self, next: FoldedWorlds) {
         if let Ok(mut current) = self.inner.write() {
-            *current = next;
+            *current = Arc::new(next);
         }
     }
 
@@ -271,13 +278,13 @@ impl WorldAccess for RefreshingWorlds {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
 
     use iroh_base::SecretKey;
 
     use super::*;
     use crate::groups::policy::Policy;
-    use crate::groups::{Body, Create, Event, MemberOp, Template};
+    use crate::groups::{Body, Create, Event, MemberOp, Template, worlds::Worlds};
     use id_groups::blob_gate::{BlobPolicy, Request, decide};
 
     fn id(n: u8) -> EndpointId {
@@ -286,6 +293,21 @@ mod tests {
 
     fn blob(n: u8) -> Hash {
         Hash::from_bytes([n; 32])
+    }
+
+    #[test]
+    fn test_blob_gate_snapshot_stays_stable_during_refresh() {
+        let hash = blob(9);
+        let gate = RefreshingWorlds::new(FoldedWorlds::new(
+            Worlds::empty(),
+            HashMap::from([(hash, BTreeSet::from(["world-a".to_owned()]))]),
+        ));
+        let before = gate.snapshot().unwrap();
+
+        gate.refresh(FoldedWorlds::new(Worlds::empty(), HashMap::new()));
+
+        assert_eq!(before.worlds_referencing(&hash), vec!["world-a".to_owned()]);
+        assert!(gate.worlds_referencing(&hash).is_empty());
     }
 
     /// The world `docs`, founded by `founder`, which adds `member` as a reader and, when
