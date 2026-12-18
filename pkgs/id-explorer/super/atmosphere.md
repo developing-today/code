@@ -1,0 +1,36 @@
+# Super • Sound, light and play
+
+## Acceptance plan
+
+- [ ] Walk from the desk to the garden keyboard, compose a short phrase and hear it on another client. Changes should require an explicit publish. Switch records at the bar, hear the signal soften across a wall, and verify local mute. Check both touch and keyboard, including a browser with no audio context.
+- [ ] Compare two clients at the same wall-clock time. Three pools of sunlight move with the sun. Clouds, storm glow, overhead shapes and birds bring the glass to life. The den changes from low-key daytime listening to night dancing. Check reduced motion and scene visibility in winter light, muted and offline.
+- [ ] Kick each ball straight and diagonally. Check goals, rails, shutters, open passageways, lofted kicks clearing low walls and ordinary furniture, and egress from the pitch. Verify a late arrival sees a settled ball in the same place and a second player can return a moving ball. Do not assign a score.
+- [ ] Operate individual pitch gates and the full enclosure, including a person in the closing path. Verify the arcade is never closed on an occupant. Check that the den's inner door remains locked.
+- [ ] Compare a nonalcoholic drink with a stronger one. Check temporary motion, remote tell, sober-up, persistent expiry across reload, and containment of effects to the local viewport.
+- [ ] Verify test oracles in Fleet, instrument real devices and track limitations separately. Implementation and automated coverage alone do not establish multiplayer or audiovisual quality.
+
+## Design
+
+The hotel shares environmental time. Clients derive light and room mood from the same instant. Audio starts on a gesture. Use synthesized voices and data-defined patterns so no recording download or external sound service is required. Store music selections and short phrases as shared world state. Store each ball's kick event and compute the intervening trajectory in fixed substeps independently of rendering. Persistent mutations are interactions, never per-frame uploads. Track any authority, precision or lifecycle limitations below.
+
+## What is wired in the module
+
+The field model uses 120 Hz substeps. A ground kick uses 620 world units per second and a lob uses 480 with 325 vertical units per second. Gravity, bounce and drag bring the ball to rest. A visible goal pulse and a room sound acknowledge a shot. No score is stored. Contacts use object footprints and effective height. The three-sided net is open on its front edge. A kick commits one event with a ten-bit snapshot of both shutters, both sets of rails and six gate states. Clients compute the path once, sample against the event time and reuse its final frame when the shot settles. A remote arrival with different current gate states uses the kick-time snapshot.
+
+Use `kick(true)` for a lofted shot. Position the avatar within 46 logical pixels, behind the ball relative to the desired direction. A ball above 60 units is out of reach. The floor supplies actual collision geometry. The caller is responsible for movement, jump, balance, pose broadcasting, and using `drunk()` as a bounded multiplier. A drink adds 28% or 65% to a two-minute meter. Seltzer clears the effect immediately. The local display uses a warm edge vignette.
+
+A hotel day uses fixed UTC−6. Forecasts change in nine-minute intervals. Sky, window and den effects use the clock. Motion reduction suppresses flashes and freezes projected motion. The garden keyboard stores sixteen steps, with nine scale tones and a rest. Play a draft locally before publishing. Birdsong clears the sequence. The jukebox selects one of five shared arrangements. A muted player remains muted across reloads. Mute is local to the client. The mix uses distance falloff and ray intersections with walls, shutters and gates. No microphone permission or remote recording service is involved.
+
+### Reskin contract
+
+Supply `api.skin` before construction. Optional `records` entries override slots 0 through 4. Slots 2 and 3 are den day and night, and slot 4 is the garden. Each entry uses a name, two sixteen-character strings called `notes` and `bass` (digits 1 through 9 or a dot), and a numeric `beat` from 50 through 180 BPM. Optional `cues` maps event names to sequences of up to eight frequencies in Hz. Optional `drinks` holds three names from clear to strong. Simulation parameters stay fixed.
+
+### Evidence and limits
+
+`atmosphere.test.mjs` includes eight named oracles. They compare calendar states, expiry, acoustic intersections, loft versus ground collisions, replay under changed geometry, directional drag, goals and misses, closure interlocks, and network writes. Fleet results and visual acceptance belong in the parent ledger. This module has no independent production measurements.
+
+Track unresolved play and environment checks in #27662 and reskin integration in #27668.
+
+- The current path limit is 720 substeps per ball and uses nearby solids within 1,050 units of the start. A gate changing after contact with the foot affects the next shot. Rebuilding the residual trajectory on timestamped fixture edits would support moving barriers. A sweep test with a spatial index can support higher speeds and denser furniture. A trajectory is client prediction. Validate possession, kick time, wall mask and the ball's previous position with a server replay before adding competitive scores.
+- Client clocks can disagree. Shared time offsets and drift correction need testing under latency and sleep. The Web Audio scheduler can skip notes under severe frame drops. Move to a lookahead queue and compare event timestamps to audio output under browser throttling. No browser or hardware latency was measured in this module. Measure the 95th and 99th percentiles of local cue scheduling, aiming for under 10 ms and then under 1 ms before hardware output. Check playback overlap, clipping, obstacle attenuation and storm comfort with listeners.
+- Weather is generated, not live. Solar position follows an approximate daily arc. The den changes by clock, and its shutter remains manually controlled and occupancy-checked. Seasonal illumination, dynamic partitions, richer stage arrangements, automatic event shutdown and sound occlusion around corners remain open for playtesting.

@@ -1,0 +1,195 @@
+// Local motion and drawing never wait for the network. Only the server advances
+// shared revisions. A disputed or oversized trace stays local until confirmed.
+export function connect(api) {
+  const p=api.player
+  const cache=api.local('room.v1',{})
+  let state=cache.state??{},members=new Map((cache.people??[]).map(q=>[q.id,q]))
+  const key=api.local('visitor.v1',null) || crypto.randomUUID()
+  api.save('visitor.v1',key)
+  const watchers=new Map(),optimistic=new Map()
+  let socket,closed=false,ready=false,riding=false,recovering=false,wait=750,retry,heartbeat
+  let last=performance.now(),seen=last,previous='',dirty=false
+  let anchor=cache.anchor??{x:p.x,y:p.y,n:0},pending=[],n=anchor.n,overflow=false
+  if(cache.anchor) Object.assign(p,{x:anchor.x,y:anchor.y})
+  function people(){return [...members.values()]}
+  function persist() {
+    if(dirty) api.save('room.v1',{anchor,state,people:people()})
+    dirty=false
+  }
+  const flush=setInterval(persist,2500)
+  function read(k,fallback) {return optimistic.get(k)??state[k]?.value??fallback}
+  function update(k) {
+    for(const fn of watchers.get(k)??[]) fn(read(k))
+    dirty=true
+  }
+  function watch(k,fn) {
+    if(!watchers.has(k)) watchers.set(k,new Set())
+    const list=watchers.get(k)
+    list.add(fn)
+    const off=()=>list.delete(fn)
+    api.onClose(off)
+    return off
+  }
+  const online=()=>ready&&socket?.readyState===1&&!recovering
+  function send(packet) {
+    if(socket?.readyState!==1) return false
+    if(socket.bufferedAmount>65536) {socket.close();return false}
+    socket.send(JSON.stringify(packet))
+    return true
+  }
+  function write(k,value) {
+    api.log?.('fixture',{key:k,value,offline:!online()})
+    if(online()) {
+      if(optimistic.has(k)) {api.say('Waiting for the last change');update(k);return false}
+      const rev=state[k]?.rev??0
+      if(!send({type:'edit',key:k,rev,value})) return false
+      optimistic.set(k,value)
+    } else {
+      state[k]={rev:state[k]?.rev??0,value}
+    }
+    update(k)
+    return true
+  }
+  function chat(text) {
+    if(!online()) {api.say('Offline · message not sent');return false}
+    return send({type:'chat',text})
+  }
+  const profile=()=>({
+    name:p.name,color:p.color,avatar:p.avatar,game:p.game?.id??p.game,
+    view:p.view,emote:p.emote,drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0)
+  })
+  function pose() {
+    if(riding||recovering||closed) return
+    const now=performance.now(),ms=now-last
+    last=now
+    const tail=pending.at(-1)??anchor
+    const moved=tail.x!==p.x||tail.y!==p.y
+    if(moved) {
+      if(pending.length>=256) overflow=true
+      else pending.push({x:p.x,y:p.y,ms,n:++n})
+    }
+    if(!online()) return
+    if(overflow) return reset(anchor)
+    const data=profile(),current=JSON.stringify(data)
+    if(!moved&&current===previous) return
+    previous=current
+    send({type:'pose',...data,points:moved?[pending.at(-1)]:[]})
+  }
+  function transit(event) {
+    api.log?.('trip',event)
+    if(event.phase==='start') {pose();riding=true}
+    else {
+      riding=false
+      if(event.phase==='finish') {
+        anchor={x:p.x,y:p.y,n}
+        pending=[]
+      }
+    }
+    if(online()) send({type:'trip',...event})
+  }
+  function acknowledge(m) {
+    anchor={x:m.x,y:m.y,n:m.n}
+    pending=pending.filter(q=>q.n>m.n)
+    n=Math.max(n,m.n)
+    dirty=true
+  }
+  function reset(m) {
+    if(recovering) return
+    recovering=true
+    riding=false
+    const owner=socket
+    api.recover(()=>{
+      if(owner!==socket) return
+      Object.assign(p,{x:m.x,y:m.y})
+      pending=[]
+      n=m.n
+      acknowledge(m)
+      overflow=recovering=false
+      last=performance.now()
+      previous=''
+    })
+  }
+  function receive(m) {
+    seen=performance.now()
+    if(m.type==='pong') return
+    dirty=true
+    if(m.type==='welcome') {
+      wait=750
+      recovering=false
+      const old=state
+      state=m.state
+      optimistic.clear()
+      for(const k of new Set([...Object.keys(old),...Object.keys(state)])) update(k)
+      members=new Map(m.people.map(q=>[q.id,q]))
+      p.id=m.player.id
+      const initial={x:m.player.x,y:m.player.y,n:m.n}
+      const same=anchor.n===m.n&&anchor.x===initial.x&&anchor.y===initial.y
+      const committed=pending.some(q=>q.n===m.n&&q.x===initial.x&&q.y===initial.y)
+      ready=true
+      previous=''
+      if(overflow||(!same&&!committed&&pending.length)) return reset(initial)
+      acknowledge(initial)
+      if(!pending.length) Object.assign(p,{x:initial.x,y:initial.y})
+      else send({type:'pose',...profile(),points:pending})
+      return
+    }
+    if(m.type==='recover') return reset(m)
+    if(m.type==='ack') return acknowledge(m)
+    if(m.type==='pose') members.set(m.player.id,m.player)
+    if(m.type==='leave') members.delete(m.id)
+    if(m.type==='chat') api.message(m.player,m.text)
+    if(m.type==='edit') {
+      optimistic.delete(m.key)
+      state[m.key]={rev:m.rev,value:m.value}
+      if(m.error) api.say(m.error)
+      update(m.key)
+    }
+  }
+  function disconnected() {
+    ready=false
+    persist()
+    clearInterval(heartbeat)
+    clearTimeout(retry)
+    if(closed||!navigator.onLine) return
+    retry=setTimeout(open,wait+Math.random()*350)
+    wait=Math.min(wait*2,30000)
+  }
+  function open() {
+    if(closed||!navigator.onLine||socket?.readyState<2) return
+    clearTimeout(retry)
+    const url=new URL('/api/super/world',location.href)
+    url.protocol=location.protocol==='https:'?'wss:':'ws:'
+    let ws
+    try { ws=socket=new WebSocket(url) } catch {disconnected();return}
+    seen=performance.now()
+    ws.onopen=()=>{if(ws===socket) send({type:'hi',key,...profile()})}
+    ws.onmessage=e=>{if(ws===socket) receive(JSON.parse(e.data))}
+    ws.onclose=e=>{
+      if(ws!==socket) return
+      if(e.code===4001) {closed=true;api.say('Active in another window')}
+      disconnected()
+    }
+    clearInterval(heartbeat)
+    heartbeat=setInterval(()=>{
+      if(performance.now()-seen>45000) {ready=false;ws.close()}
+      else if(ready) send({type:'ping'})
+    },15000)
+  }
+  function offline(){ready=false;socket?.close()}
+  function stop() {
+    closed=true
+    offline()
+    clearTimeout(retry)
+    clearInterval(heartbeat)
+    clearInterval(flush)
+    window.removeEventListener('online',open)
+    window.removeEventListener('offline',offline)
+    window.removeEventListener('pagehide',persist)
+    persist()
+  }
+  window.addEventListener('online',open)
+  window.addEventListener('offline',offline)
+  window.addEventListener('pagehide',persist)
+  open()
+  return {online,people,read,write,watch,chat,pose,transit,stop}
+}
