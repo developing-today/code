@@ -1,0 +1,66 @@
+//! Exercise the same offline preflight command a terminal user runs.
+
+use std::fs;
+use std::process::Command;
+
+use id_caps::cap_expr::{CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc};
+use id_caps::session_synth::{MAX_PREFLIGHT_MANIFEST_BYTES, WorldPreflightManifest};
+use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
+
+#[test]
+fn world_preflight_reads_a_manifest_without_joining_or_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("manifest.json");
+    let manifest = WorldPreflightManifest::build(
+        "example-world",
+        "example-release",
+        PurityLevel::UnscopedImpure,
+        vec!["roc-world".to_owned()],
+        &CapRequirementsDoc {
+            schema_version: CAP_EXPR_SCHEMA_VERSION,
+            required: CapExpr::atom("Ui"),
+            optional: vec![],
+        },
+        &CapOfferSet::from_names(["Ui"]),
+        None,
+        vec![],
+        None,
+        &PROVIDER_REGISTRY,
+    )
+    .unwrap();
+    let original = manifest.to_canonical_json().unwrap().into_bytes();
+    fs::write(&path, &original).unwrap();
+
+    let invoke = || {
+        Command::new(env!("CARGO_BIN_EXE_id"))
+            .args(["world", "preflight", "--manifest"])
+            .arg(&path)
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    let output = invoke();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Offline parity preview"));
+    assert!(stdout.contains("example-world"));
+    assert!(stdout.contains("no live host, release trust, or admission check"));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    let mut changed = serde_json::to_value(&manifest).unwrap();
+    changed["world_id"] = serde_json::json!("different-world");
+    fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+    let rejected = invoke();
+    assert!(!rejected.status.success());
+    assert!(rejected.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr)
+            .contains("verify local preflight manifest integrity")
+    );
+
+    fs::write(&path, vec![b' '; MAX_PREFLIGHT_MANIFEST_BYTES + 1]).unwrap();
+    let oversized = invoke();
+    assert!(!oversized.status.success());
+    assert!(oversized.stdout.is_empty());
+}

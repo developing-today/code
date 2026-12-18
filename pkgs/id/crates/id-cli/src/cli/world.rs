@@ -1339,6 +1339,12 @@ pub enum WorldCommand {
         #[arg(long, requires = "check_suite")]
         json: bool,
     },
+    /// Preview a saved preflight manifest for the CLI terminal, without joining.
+    Preflight {
+        /// Local JSON manifest to validate and display. No host is contacted.
+        #[arg(long, value_name = "FILE")]
+        manifest: PathBuf,
+    },
     /// Measure a compiled `.wasm` world program's fuel use, offline.
     ///
     /// Compiles the module with the default limits, runs `view`, then
