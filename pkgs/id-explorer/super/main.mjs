@@ -154,7 +154,11 @@ function interact(o=active){
       button(root,'Meet people',menu)
       button(root,'Postcards',()=>postcards(api))
       button(root,'Bar',()=>atmo.act({kind:'bar'}))
-      link(root,'Feedback ↗','https://github.com/developing-today/code/issues/27657')
+      const discuss=button(root,'Public feedback',()=>launch({id:'irc',title:'Public feedback · Super',
+        launch:'/try/player/?app=irc&room=links&target=id%3Aapp%2Fsuper'}))
+      discuss.disabled=!api.online()
+      add(root,'small',discuss.disabled?'Reconnect to open the public discussion.':'Messages in this discussion are public. Leave out personal details.')
+      link(root,'Track development ↗','https://github.com/developing-today/code/issues/27657')
       link(root,'Community ↗','/try/community/')
       break
     }
@@ -353,7 +357,7 @@ async function boot(){
   Object.assign(api,connect(api))
   session=journal(api)
   api.skin=skin(api);api.palette=api.skin.palette
-  sprites=art(api);api.cabinet=sprites.cabinet
+  sprites=art(api);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
   hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
   for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
   tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)

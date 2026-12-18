@@ -16,7 +16,7 @@ function approach(start,from,back) {
   // Route around the map pedestal before entering the tube.
   if(!back && start.x>=from.x+79 && start.y>from.y+41) {
     const side=start.y>=from.y+73?116:26
-    if(start.x>from.x+148)path.push({x:from.x+162,y:from.y+side})
+    if(start.x>from.x+135)path.push({x:from.x+162,y:from.y+side})
     path.push({x:from.x+64,y:from.y+side})
   }
   path.push(from)
@@ -377,14 +377,22 @@ export function warehouse(api) {
           hits.push({u,v,p,title:o.label,focus:o.game?.id})
         }
       }
-      for(const person of [...seen,{...player,name:'◆',color:'#faf7aa'}]){
+      for(const person of [...seen,{...player,name:player.name||'◆'}]){
         const [u,v]=point(person)
         if(u<0||u>620||v<0||v>508) continue
-        const ink=person.color||'#b8ffd6'
-        oval(c,u,v,10,7,ink)
-        oval(c,u,v-12,8,8,ink)
-        for(const dx of [-4,3]) box(c,u+dx,v-14,2,4,'#10291e')
-        lettering(c,person.name,u,v-24,18,'#cbffcd',120)
+        if(api.avatar){
+          c.save()
+          c.translate(u,v+5)
+          c.scale(.6,.6)
+          api.avatar(c,{...person,x:0,y:0,moving:false,jump:0})
+          c.restore()
+        } else {
+          const ink=person.color||'#b8ffd6'
+          oval(c,u,v,10,7,ink)
+          oval(c,u,v-12,8,8,ink)
+          for(const dx of [-4,3]) box(c,u+dx,v-14,2,4,'#10291e')
+        }
+        lettering(c,person.name,u,v-34,18,'#cbffcd',120)
         hits.push({u,v,p:cell(person.x,person.y),title:person.name})
       }
       for(let y=0;y<508;y+=6) box(c,0,y,620,2,'#0002')
@@ -479,12 +487,15 @@ export function warehouse(api) {
       if(Object.keys(prefs.entries).length) map(o,'return')
       return true
     }
-    const now=performance.now()
-    taps=now-last<650?taps+1:1
-    last=now
-    if(taps>=3){taps=0;map(o,'map')}
-    else if(Object.values(prefs.marks).some(p=>prefs.visited[key(p)])) map(o,'quick')
-    else if(prefs.entries[key(o.station)]) map(o,'map')
+    if(Object.keys(prefs.entries).length){
+      const quick=Object.values(prefs.marks).some(p=>prefs.visited[key(p)])
+      map(o,quick?'quick':'map')
+    } else {
+      const now=performance.now()
+      taps=now-last<650?taps+1:1
+      last=now
+      if(taps>=3){taps=0;map(o,'map')}
+    }
     return true
   }
   function cancel(reset=true) {
