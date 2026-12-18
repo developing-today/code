@@ -299,7 +299,7 @@ async function chess(desktop,phone) {
 }
 async function kitchen(desktop,phone) {
   await both(async u=>{
-    await route(u,[['y',1680],['x',702],['y',1540]])
+    await route(u,[['x',450],['y',1680],['x',702],['y',1540]])
     await enter(u,'Fridge','Fridge')
     assert.equal(await button(u,'Refrigerator').getAttribute('aria-expanded'),'false')
   })
