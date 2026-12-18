@@ -351,7 +351,11 @@ fn resolve_control(
     platform: &str,
     report: &mut NativeReport,
 ) -> String {
-    if let Some(control) = native_table::variant_control(&el.name, source.attr("kind"), platform) {
+    let variant = match el.name.as_str() {
+        "split" => source.attr("dir"),
+        _ => source.attr("kind"),
+    };
+    if let Some(control) = native_table::variant_control(&el.name, variant, platform) {
         return control.to_string();
     }
     if let Some(row) = native_table::control_row(&el.name) {

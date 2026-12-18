@@ -350,3 +350,49 @@ fn native_divider_and_status_line_preserve_distinct_semantics() {
         }
     }
 }
+
+#[test]
+fn native_split_preserves_direction_and_pane_order() {
+    let document = id_render::parse_and_validate(
+        r#"<document version="1"><page title="Layout">
+            <split><panel title="First"></panel><panel title="Second"></panel></split>
+            <split dir="h"><panel title="Left"></panel><panel title="Right"></panel></split>
+            <split dir="v"><panel title="Top"></panel><panel title="Bottom"></panel></split>
+        </page></document>"#,
+    )
+    .expect("split corpus validates");
+    for (platform, horizontal, vertical) in [
+        ("mac", "HStack", "VStack"),
+        ("windows", "horizontal StackPanel", "vertical StackPanel"),
+        ("gnome", "horizontal GtkBox", "vertical GtkBox"),
+    ] {
+        let target = TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: BTreeSet::new(),
+        };
+        let composed = compose_document(&document, &target, &ComposeData::default()).unwrap();
+        let (native, report) = lower_native(&document, &composed).unwrap();
+        let controls: Vec<_> = native
+            .control_sequence
+            .iter()
+            .filter(|entry| entry.kind == "split")
+            .map(|entry| entry.control.as_str())
+            .collect();
+        assert_eq!(controls, [horizontal, horizontal, vertical], "{platform}");
+        let groups = &native.a11y.children[0].children;
+        assert_eq!(groups.len(), 3);
+        for (group, expected) in groups.iter().zip([
+            ["First", "Second"],
+            ["Left", "Right"],
+            ["Top", "Bottom"],
+        ]) {
+            assert_eq!(group.role, "group");
+            assert_eq!(
+                group.children.iter().map(|pane| pane.name.as_str()).collect::<Vec<_>>(),
+                expected
+            );
+        }
+        assert!(!report.element_defaults.iter().any(|entry| entry.kind == "split"));
+    }
+}
