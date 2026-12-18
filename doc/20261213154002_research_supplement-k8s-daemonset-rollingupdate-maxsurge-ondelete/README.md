@@ -12,10 +12,12 @@ This supplement synthesizes `apps/v1` `DaemonSet` pod lifecycle and rolling roll
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Node-Scoped Pod Semantics
+
 - **One Pod per Matching Node**: A `DaemonSet` ensures every node matching `.spec.template` node selectors/affinity runs a copy of the Pod (e.g., CNI agents, log collectors, node-local storage or metrics daemons).
 - **Mandatory `restartPolicy`**: `.spec.template.spec.restartPolicy` MUST be `Always`.
 
 ### 2.2 `updateStrategy`: `RollingUpdate` vs. `OnDelete`
+
 - **`RollingUpdate` (Default in `apps/v1`)**: Automatically replaces old DaemonSet pods with updated pods in a controlled rollout governed by:
   - **`maxUnavailable`** (default `1`, absolute count or percentage): Maximum number of DaemonSet pods that can be unavailable during the update.
   - **`maxSurge`** (default `0`, absolute count or percentage, rounded up to at least `1`): Maximum number of nodes with an existing available DaemonSet pod that can simultaneously run a new updated pod before the old pod is terminated.
@@ -25,11 +27,11 @@ This supplement synthesizes `apps/v1` `DaemonSet` pod lifecycle and rolling roll
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
+| Hazard                                            | Root Cause                                                                     | Guardrail                                                                                                          |
+| ------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | Surge rollout deadlocks with `hostPort` collision | Setting `maxSurge > 0` on a DaemonSet whose containers bind static `hostPort`s | Keep `maxSurge: 0` (and `maxUnavailable >= 1`) for `hostPort` daemons; use `maxSurge > 0` only for surge-safe pods |
-| Rapid fleet-wide crashloop rollout | Leaving `minReadySeconds: 0` on a DaemonSet without readiness probes | Configure readiness probes and a non-zero `minReadySeconds` so bad DaemonSet revisions halt early |
-| API validation rejection on rollout config | Setting both `maxUnavailable: 0` and `maxSurge: 0` | Ensure at least one of `maxUnavailable` or `maxSurge` is non-zero |
+| Rapid fleet-wide crashloop rollout                | Leaving `minReadySeconds: 0` on a DaemonSet without readiness probes           | Configure readiness probes and a non-zero `minReadySeconds` so bad DaemonSet revisions halt early                  |
+| API validation rejection on rollout config        | Setting both `maxUnavailable: 0` and `maxSurge: 0`                             | Ensure at least one of `maxUnavailable` or `maxSurge` is non-zero                                                  |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

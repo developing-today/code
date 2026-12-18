@@ -20,12 +20,12 @@ Encrypting DNS over TLS (RFC 7858), HTTPS (RFC 8484), or QUIC (RFC 9250) conceal
 
 RFC 7830 intentionally omits padding-length selection. RFC 8467 (October 2018; Mayrhofer, Experimental) evaluates concrete padding strategies and recommends **Block-Length Padding**:
 
-| Strategy | Mechanism | RFC 8467 Assessment |
-| --- | --- | --- |
-| **Block-Length Padding** | Pad messages to the next multiple of a fixed block size (e.g., 128 octets for queries, 468 octets for responses). | **RECOMMENDED**: Strongly collapses message-size cardinality with modest bandwidth overhead; keep block size below path MTU to avoid fragmentation. |
-| **Maximal-Length Padding** | Pad every message to the maximum negotiated protocol message size. | **NOT RECOMMENDED**: Maximizes size confidentiality but incurs prohibitive bandwidth and buffer cost. |
-| **Random-Length / Random-Block Padding** | Add random padding bytes or randomize block multiples. | Higher implementation complexity; requires empirical analysis and may still leak length bounds over repeated queries. |
-| **No Padding / Fixed-Length Padding** | Omit padding or add a constant number of bytes to every packet. | **Not sensible** (Appendix A): Fixed-length padding shifts all sizes by a constant offset and leaks exact original lengths. |
+| Strategy                                 | Mechanism                                                                                                         | RFC 8467 Assessment                                                                                                                                 |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Block-Length Padding**                 | Pad messages to the next multiple of a fixed block size (e.g., 128 octets for queries, 468 octets for responses). | **RECOMMENDED**: Strongly collapses message-size cardinality with modest bandwidth overhead; keep block size below path MTU to avoid fragmentation. |
+| **Maximal-Length Padding**               | Pad every message to the maximum negotiated protocol message size.                                                | **NOT RECOMMENDED**: Maximizes size confidentiality but incurs prohibitive bandwidth and buffer cost.                                               |
+| **Random-Length / Random-Block Padding** | Add random padding bytes or randomize block multiples.                                                            | Higher implementation complexity; requires empirical analysis and may still leak length bounds over repeated queries.                               |
+| **No Padding / Fixed-Length Padding**    | Omit padding or add a constant number of bytes to every packet.                                                   | **Not sensible** (Appendix A): Fixed-length padding shifts all sizes by a constant offset and leaks exact original lengths.                         |
 
 ## 3. Operational and Security Considerations
 

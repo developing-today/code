@@ -12,10 +12,12 @@ This supplement synthesizes OpenTelemetry Collector `filterprocessor` behavior -
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Signal-Scoped OR-ed OTTL Drop Conditions
+
 - **Drop-on-Any-Match (`OR`)**: The `filterprocessor` drops spans, span events, metrics, datapoints, logs, or profiles whenever **any** configured OTTL condition evaluates to true (entries in `<trace|metric|log|profile>_conditions` are implicitly **OR-ed** together; compound logic uses OTTL `and`, `or`, and `()` within a condition string).
 - **Basic vs. Advanced Configuration**: Basic config takes a flat list of OTTL condition strings where the processor's context inferrer automatically selects the OTTL context from path prefixes (e.g., `resource` -> `scope` -> `log`). Advanced config accepts structured objects (`context`, per-group `error_mode`, `conditions`) when explicit context scoping or per-group error handling is needed.
 
 ### 2.2 `error_mode` Semantics & Processor Metrics
+
 - **Three `error_mode` Values** (top-level default `ignore` in upstream `filterprocessor`, overridable per advanced condition group):
   - **`ignore` (recommended default)**: Ignores errors returned by an OTTL condition, logs them, and continues evaluating subsequent conditions.
   - **`silent`**: Ignores errors without logging and continues to the next condition.
@@ -24,11 +26,11 @@ This supplement synthesizes OpenTelemetry Collector `filterprocessor` behavior -
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Entire telemetry batch dropped on one malformed attribute | Setting `error_mode: propagate` on a filter condition that parses optional or untrusted fields | Keep `error_mode: ignore` (or `silent` on noisy debug paths) and reserve `propagate` strictly for fail-closed compliance filters |
-| Accidentally dropping more telemetry than intended | Splitting two criteria across separate list entries in `*_conditions` (which are OR-ed) instead of combining them with `and` | Combine conjunctive drop predicates into a single OTTL expression using `and` and parentheses `()` |
-| Silent over-filtering hides production outages | Deploying new drop rules without monitoring drop ratio | Alert on anomalies in `otelcol_processor_incoming_items` vs. `otelcol_processor_outgoing_items` per `otel.signal` |
+| Hazard                                                    | Root Cause                                                                                                                   | Guardrail                                                                                                                        |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Entire telemetry batch dropped on one malformed attribute | Setting `error_mode: propagate` on a filter condition that parses optional or untrusted fields                               | Keep `error_mode: ignore` (or `silent` on noisy debug paths) and reserve `propagate` strictly for fail-closed compliance filters |
+| Accidentally dropping more telemetry than intended        | Splitting two criteria across separate list entries in `*_conditions` (which are OR-ed) instead of combining them with `and` | Combine conjunctive drop predicates into a single OTTL expression using `and` and parentheses `()`                               |
+| Silent over-filtering hides production outages            | Deploying new drop rules without monitoring drop ratio                                                                       | Alert on anomalies in `otelcol_processor_incoming_items` vs. `otelcol_processor_outgoing_items` per `otel.signal`                |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

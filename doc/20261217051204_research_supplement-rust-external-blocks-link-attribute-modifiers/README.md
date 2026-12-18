@@ -9,6 +9,7 @@
 In Rust, external blocks (`extern "ABI" { ... }`) declare foreign functions and statics implemented outside the current crate. The `#[link(...)]` attribute attaches native library linking metadata directly to an `extern` block so `rustc` passes the appropriate library arguments to the platform linker (or embeds WebAssembly import module metadata).
 
 Key recognized keys inside `#[link(...)]`:
+
 - `name = "..."`: Native library name to link.
 - `kind = "..."`: Library linkage kind (`dylib`, `static`, `framework`, `raw-dylib`, etc.) with optional comma-separated `+`/`-` modifiers.
 - `wasm_import_module = "..."`: Specifies the WebAssembly import module name for `wasm32`/`wasm64` targets.
@@ -18,10 +19,10 @@ Key recognized keys inside `#[link(...)]`:
 
 Modifiers refine how `rustc` and the system linker resolve and bundle native libraries when appended to `kind` (for example `kind = "static"` with `+whole-archive` or `+verbatim`):
 
-| Modifier | Effect |
-| --- | --- |
-| `+whole-archive` | Instructs the linker to include all object files from a static library archive rather than discarding unreferenced archive members. |
-| `+verbatim` | Instructs `rustc` not to add target-specific library prefixes or suffixes (such as `lib` or `.a`/`.so`/`.lib`) when passing the library name to the linker. |
+| Modifier         | Effect                                                                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `+whole-archive` | Instructs the linker to include all object files from a static library archive rather than discarding unreferenced archive members.                         |
+| `+verbatim`      | Instructs `rustc` not to add target-specific library prefixes or suffixes (such as `lib` or `.a`/`.so`/`.lib`) when passing the library name to the linker. |
 
 ## 3. Windows `import_name_type` Decoration Modes
 

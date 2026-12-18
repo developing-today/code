@@ -15,10 +15,10 @@ RFC 6585 defines `428 Precondition Required` to indicate that the origin server 
 
 ## 2. Distinction from `412 Precondition Failed` and Client Recovery (`E275`)
 
-| Status Code | Condition | Expected Client Action |
-| --- | --- | --- |
-| `428 Precondition Required` | Required precondition header (e.g., `If-Match`) is **missing** from the request. | Re-read resource (`GET`) to obtain current `ETag`, attach `If-Match`, and resubmit. |
-| `412 Precondition Failed` | Precondition header was **present**, but did not match current server state. | Re-fetch latest representation, reconcile concurrent edits, and retry with updated `ETag`. |
+| Status Code                 | Condition                                                                        | Expected Client Action                                                                     |
+| --------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `428 Precondition Required` | Required precondition header (e.g., `If-Match`) is **missing** from the request. | Re-read resource (`GET`) to obtain current `ETag`, attach `If-Match`, and resubmit.        |
+| `412 Precondition Failed`   | Precondition header was **present**, but did not match current server state.     | Re-fetch latest representation, reconcile concurrent edits, and retry with updated `ETag`. |
 
 - The `428` response body should explicitly name the expected precondition header (for example, `If-Match`) so API clients can diagnose why the write was rejected.
 - Servers enforcing `428` must emit stable `ETag` validators on `GET` responses; otherwise clients cannot satisfy the conditional requirement.

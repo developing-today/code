@@ -9,6 +9,7 @@
 RFC 9083 (Standards Track, June 2021; obsoleting RFC 7483) specifies the JSON data structures used in **Registration Data Access Protocol (RDAP)** responses from Regional Internet Registries (RIRs) and Domain Name Registries (DNRs), carried under media type `application/rdap+json`.
 
 The data model is organized into five layers:
+
 1. Simple data types mapped to JSON primitives (strings, numbers, booleans, null).
 2. Reusable JSON objects/arrays shared across responses (`rdapConformance`, `links`, `events`, `publicIds`, `notices`, `remarks`, `status`).
 3. Object classes representing single-object lookups (domains, IP networks, autnums, entities, nameservers).
@@ -19,13 +20,13 @@ The data model is organized into five layers:
 
 ## 2. Core Reusable Data Structures
 
-| Member | Required Fields | Semantics |
-| --- | --- | --- |
-| `rdapConformance` | Array of strings | Lists specification/extension identifiers used to build the response (e.g., `["rdap_level_0", "lunarNIC_level_0"]`); may vary by client authorization level |
-| `objectClassName` | String (REQUIRED on all object classes) | Identifies the RDAP object type so clients can dispatch parsing unambiguously |
-| `links` | `value`, `rel`, `href` (REQUIRED); `hreflang`, `title`, `media`, `type` (OPTIONAL) | Web Linking (`RFC 8288`) array; references to other RDAP entities use `rel: "related"` and `type: "application/rdap+json"` |
-| `events` | `eventAction`, `eventDate` (REQUIRED); `eventActor`, `links` (OPTIONAL) | Chronological lifecycle records (registration, expiration, last changed) |
-| `publicIds` | `type`, `identifier` (REQUIRED) | Maps external public identifiers to an RDAP object class |
+| Member            | Required Fields                                                                    | Semantics                                                                                                                                                   |
+| ----------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rdapConformance` | Array of strings                                                                   | Lists specification/extension identifiers used to build the response (e.g., `["rdap_level_0", "lunarNIC_level_0"]`); may vary by client authorization level |
+| `objectClassName` | String (REQUIRED on all object classes)                                            | Identifies the RDAP object type so clients can dispatch parsing unambiguously                                                                               |
+| `links`           | `value`, `rel`, `href` (REQUIRED); `hreflang`, `title`, `media`, `type` (OPTIONAL) | Web Linking (`RFC 8288`) array; references to other RDAP entities use `rel: "related"` and `type: "application/rdap+json"`                                  |
+| `events`          | `eventAction`, `eventDate` (REQUIRED); `eventActor`, `links` (OPTIONAL)            | Chronological lifecycle records (registration, expiration, last changed)                                                                                    |
+| `publicIds`       | `type`, `identifier` (REQUIRED)                                                    | Maps external public identifiers to an RDAP object class                                                                                                    |
 
 ## 3. Caching & `self` Link Handling
 

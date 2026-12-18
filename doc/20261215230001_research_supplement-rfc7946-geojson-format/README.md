@@ -2,11 +2,12 @@
 
 - **Batch**: `21513-b226` (`offset-producer-seat`, Track C `C298`-`C300`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: H. Butler, M. Daly, A. Doyle, S. Gillies, S. Hagen, and T. Schaub, IETF RFC 7946 (August 2016), *The GeoJSON Format* (`https://www.rfc-editor.org/rfc/rfc7946`)
+- **Primary Source**: H. Butler, M. Daly, A. Doyle, S. Gillies, S. Hagen, and T. Schaub, IETF RFC 7946 (August 2016), _The GeoJSON Format_ (`https://www.rfc-editor.org/rfc/rfc7946`)
 
 ## 1. Object Model and Media Type
 
 RFC 7946 standardizes GeoJSON under the `application/geo+json` media type (replacing the 2008 community spec) and recommends I-JSON (RFC 7493) interoperability constraints. Every GeoJSON object is a JSON object with a required `"type"` member representing one of:
+
 - **Geometry objects (7 types)**: `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon`, and `GeometryCollection` (which carries `"geometries"` instead of `"coordinates"`).
 - **Feature**: Pairs a `"geometry"` (a Geometry object or JSON `null` for unlocated features) with `"properties"` (a JSON object or `null`).
 - **FeatureCollection**: Wraps an ordered `"features"` array of `Feature` objects.
@@ -22,6 +23,7 @@ Objects may include an optional `"bbox"` array and foreign extension members, pr
 ## 3. Polygon Linear Rings and Right-Hand Rule (Section 3.1.6)
 
 A `Polygon`'s `"coordinates"` is an array of closed linear rings (first and last positions identical; at least 4 positions):
+
 - **Index `0` (exterior ring)**: MUST be wound **counterclockwise (CCW)** -- following the right-hand rule.
 - **Indices `1..n` (interior rings / holes)**: MUST be wound **clockwise (CW)**.
 

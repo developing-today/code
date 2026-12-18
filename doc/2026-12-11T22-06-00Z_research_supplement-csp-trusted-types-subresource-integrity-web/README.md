@@ -35,12 +35,12 @@ Even with strict CSP blocking external scripts, client-side code that passes uns
 
 ## 3. Design Implications for ID
 
-| Defense Layer | Recommended Default for ID | Guardrail |
-| :--- | :--- | :--- |
-| Baseline CSP | `default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'` | Roll out with `Content-Security-Policy-Report-Only` first to catch edge cases |
-| DOM XSS sinks | Centralize HTML sanitization in one Trusted Types policy (`id-html-sanitizer`) | Ban raw `innerHTML` in lint rules outside the sanitizer module |
-| External assets | Self-host all core JS/CSS/fonts; require SRI `sha384` if any CDN asset remains | Eliminates third-party availability and supply-chain coupling |
-| User HTML embeds | Isolate in sandboxed iframe without `allow-same-origin` + `allow-scripts` together | Prevents embedded previews from reading ID session cookies or DOM |
+| Defense Layer    | Recommended Default for ID                                                         | Guardrail                                                                     |
+| :--------------- | :--------------------------------------------------------------------------------- | :---------------------------------------------------------------------------- |
+| Baseline CSP     | `default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'`        | Roll out with `Content-Security-Policy-Report-Only` first to catch edge cases |
+| DOM XSS sinks    | Centralize HTML sanitization in one Trusted Types policy (`id-html-sanitizer`)     | Ban raw `innerHTML` in lint rules outside the sanitizer module                |
+| External assets  | Self-host all core JS/CSS/fonts; require SRI `sha384` if any CDN asset remains     | Eliminates third-party availability and supply-chain coupling                 |
+| User HTML embeds | Isolate in sandboxed iframe without `allow-same-origin` + `allow-scripts` together | Prevents embedded previews from reading ID session cookies or DOM             |
 
 ## 4. Open Questions and Follow-Up Hooks
 

@@ -16,14 +16,15 @@ standardizes the `Idempotency-Key` HTTP request header for fault-tolerant retrie
 
 ## 2. `Idempotency-Key` Contract & Safeguards (`A61`)
 
-| Mechanism | Specification Guidance (`draft-ietf-httpapi-idempotency-key-header-09`) | Operational Purpose |
-| --- | --- | --- |
-| **`Idempotency-Key` Header** | Opaque client-generated unique token (UUID per RFC 9562 or high-entropy random string recommended) sent on `POST`/`PATCH` | Lets the server recognize retries of the exact same logical mutation |
-| **Idempotency Fingerprint** | Server-computed checksum/digest of request payload (or selected fields) stored alongside the key | Detects accidental key reuse with a *different* payload and rejects with `422 Unprocessable Content` |
-| **Composite Cache Lookup Key** | Combine client-supplied `Idempotency-Key` with server-known client/tenant attributes | Prevents cross-tenant key collisions and stops predictable keys from being guessed across accounts |
-| **Expiration Policy** | Time-based TTL published in API documentation | Bounds idempotency store growth so expired keys can be purged cleanly |
+| Mechanism                      | Specification Guidance (`draft-ietf-httpapi-idempotency-key-header-09`)                                                   | Operational Purpose                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **`Idempotency-Key` Header**   | Opaque client-generated unique token (UUID per RFC 9562 or high-entropy random string recommended) sent on `POST`/`PATCH` | Lets the server recognize retries of the exact same logical mutation                                 |
+| **Idempotency Fingerprint**    | Server-computed checksum/digest of request payload (or selected fields) stored alongside the key                          | Detects accidental key reuse with a _different_ payload and rejects with `422 Unprocessable Content` |
+| **Composite Cache Lookup Key** | Combine client-supplied `Idempotency-Key` with server-known client/tenant attributes                                      | Prevents cross-tenant key collisions and stops predictable keys from being guessed across accounts   |
+| **Expiration Policy**          | Time-based TTL published in API documentation                                                                             | Bounds idempotency store growth so expired keys can be purged cleanly                                |
 
 Primary references:
+
 - IETF Datatracker `draft-ietf-httpapi-idempotency-key-header` (work in progress, rev 09): https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/
 - IETF HTML draft text (`draft-ietf-httpapi-idempotency-key-header-09`): https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header
 

@@ -1,3 +1,5 @@
+import {boothTone,design,hallFloor,setting} from './events.mjs'
+
 // Fixed north. Locations are centres of footprints, not of the elevated sprite.
 export const spawn = { x: -550, y: 2950 }
 export const pitches = [
@@ -75,11 +77,16 @@ export function floor(api) {
 
   const seat=(x,y,tone='wine',extra={})=>place('chair',x,y,46,38,'Sit',{tone,...extra})
   const couch=(x,y,tone)=>[-46,0,46].forEach(d=>seat(x+d,y,tone))
-  function lounge(x,y,tone='wine',kind='table') {
+  function lounge(x,y,tone='wine',kind='table',booth) {
+    const first=objects.length
     couch(x,y-84,tone)
     place(kind,x,y,116,54,kind==='cards'?'Cards':'')
     seat(x-84,y+72,tone)
     seat(x+84,y+72,tone)
+    if(booth)for(const o of objects.slice(first)){
+      o.booth=booth
+      if(o.kind==='table')o.label='Dress table'
+    }
   }
   const plant=(x,y,size=1)=>place('plant',x,y,44*size,34*size,'',{size})
   const lamp=(x,y)=>place('lamp',x,y,26,23)
@@ -103,9 +110,9 @@ export function floor(api) {
   for(let x=-310;x<=110;x+=84) seat(x,4084,'teal')
   place('shop',-1310,4580,184,108,'Shop')
   place('jukebox',-1140,3950,88,64,'Jukebox')
-  for(const x of [-865,-278,294]) {
-    lounge(x,4480,'wine','cards')
-    lounge(x,4980,'teal')
+  for(const [i,x] of [-865,-278,294].entries()) {
+    lounge(x,4480,'wine','cards','booth'+i)
+    lounge(x,4980,'teal','table','booth'+(i+3))
     lamp(x+162,4396)
   }
   for(const x of [-1230,-960,-710,-490,-278,36,276,638]) {
@@ -140,7 +147,10 @@ export function floor(api) {
   }
   couch(-1300,490,'plum')
   couch(-254,490,'plum')
-  for(const [x,y,tone] of [[1350,3060,'teal'],[2500,3170,'wine'],[2470,4700,'teal'],[2050,830,'plum'],[2860,802,'plum']]) lounge(x,y,tone)
+  lounge(1350,3060,'teal','table','booth6')
+  lounge(2500,3170,'wine','table','booth7')
+  lounge(2470,4700,'teal','table','booth8')
+  for(const [x,y] of [[2050,830],[2860,802]]) lounge(x,y,'plum')
   for(const y of [550,910,2480,3780,4250,5090]) {
     couch(y<1300?1120:2850,y,'teal')
     plant(y<1300?1240:2730,y)
@@ -229,9 +239,10 @@ export function floor(api) {
       for(const [s,col] of [[68,'#ffd99937'],[61,tone],[50,'#43122f38'],[16,'#ffd99965']])box(-s,-s,2*s,2*s,col)
       c.restore()
     }
+    hallFloor(c,p,design(api,'festival'),visible)
     rug(-550,2960,486,310,p.wine)
     rug(-100,4100,706,360,p.teal)
-    for(const o of objects) if(o.kind==='table'||o.kind==='cards')rug(o.x,o.y,312,246,p.plum)
+    for(const o of objects) if(o.kind==='table'||o.kind==='cards')rug(o.x,o.y,312,246,p[boothTone(api,o,3,'plum')])
     for(const {x:gx,y:gy,w:a,h:d} of pitches) {
       if(!visible(gx,gy,a+32,d+32))continue
       const u=gx-a/2,v=gy-d/2
@@ -244,8 +255,13 @@ export function floor(api) {
       for(const edge of [u,u+a-108])c.strokeRect(edge,gy-112,108,224)
     }
     if(visible(2480,770,448,400)){
-      const time=api.night()?Math.floor(Date.now()/440):0
-      for(let i=0;i<8;i++)for(let j=0;j<8;j++)box(2256+i*56,570+j*50,53,47,time?[p.violet,p.wine,p.teal,p.plum][(i*j+i+j+time)%4]:p.stone)
+      const stage=api.stage?.(),night=api.night()
+      const tones=[p.violet,p.wine,p.teal,p.plum]
+      for(let i=0;i<8;i++)for(let j=0;j<8;j++){
+        const u=2256+i*56,v=570+j*50
+        box(u,v,53,47,night?tones[(i*3+j)%4]:p.stone)
+        if(night && (i+j)%8===(stage?.tile??0))box(u+3,v+3,47,41,'#fff4cf32')
+      }
     }
     c.restore()
   }
@@ -322,7 +338,7 @@ export function floor(api) {
         rect(-24,-62,48,38,p.dark);rect(18,-15,9,5,p.gold)
         break
       case 'chair': {
-        const color=p[o.tone]
+        const color=p[boothTone(api,o,0,o.tone)]
         block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
         block(a,b-4,w,11,33,color,color,p[o.tone==='metal'?'ivory':o.tone==='teal'?'mint':'rose'])
         rect(a+5,b+3,w-10,4,'#0002')
@@ -384,11 +400,12 @@ export function floor(api) {
           }
         } else if(kind==='cards') {
           rect(a+6,b-19,w-12,h-12,p.teal)
+          setting(api,p,o,rect)
           for(let j=-1;j<=1;j++){
             rect(j*18-7,-36,14,22,p.ivory)
             rect(j*18-3,-28,6,6,j?p.wine:p.ink)
           }
-        }else{
+        }else if(!setting(api,p,o,rect)){
           block(-28,-28,39,26,4,p.plum,p.wine,p.gold)
           oval(26,-21,11,7,p.ivory);oval(26,-25,8,5,p.wood)
         }
@@ -470,7 +487,7 @@ export function floor(api) {
         counter(50,p.stone,p.dark,p.metal)
         rect(-46,-42,92,66,p.ink);glow(0,-15,158,p.peach)
         for(let i=0;i<10;i++){
-          const n=14+Math.round(10+10*Math.sin(i*7+Date.now()/150))
+          const n=14+Math.round(10+10*Math.sin(i*7+(api.stage?.()?.still?0:Date.now()/150)))
           rect(-39+i*8,18-n,9,n,p.peach)
           rect(-39+i*8,18-n/2,9,n/2,p.gold)
         }

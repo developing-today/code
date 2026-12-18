@@ -14,11 +14,11 @@ Because `proc_macro` types are coupled to the compiler's internal driver, proced
 
 ## 2. The Three Procedural Macro Kinds
 
-| Kind | Defining Attribute | Function Signature | Expansion Behavior |
-| :--- | :--- | :--- | :--- |
-| **Function-like** | `#[proc_macro]` | `fn(TokenStream) -> TokenStream` | Invoked as `foo!(...)`; replaces the invocation with the returned token stream in item, statement, expression, type, or pattern positions |
-| **Derive** | `#[proc_macro_derive(Name, attributes(helper1, ...))]` | `fn(TokenStream) -> TokenStream` | Invoked via `#[derive(Name)]` on `struct`, `enum`, or `union`; **appends** generated items without modifying or removing the original item |
-| **Attribute** | `#[proc_macro_attribute]` | `fn(attr: TokenStream, item: TokenStream) -> TokenStream` | Invoked as `#[my_attr(args)]` on an item; **replaces** the annotated item with the returned token stream |
+| Kind              | Defining Attribute                                     | Function Signature                                        | Expansion Behavior                                                                                                                         |
+| :---------------- | :----------------------------------------------------- | :-------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Function-like** | `#[proc_macro]`                                        | `fn(TokenStream) -> TokenStream`                          | Invoked as `foo!(...)`; replaces the invocation with the returned token stream in item, statement, expression, type, or pattern positions  |
+| **Derive**        | `#[proc_macro_derive(Name, attributes(helper1, ...))]` | `fn(TokenStream) -> TokenStream`                          | Invoked via `#[derive(Name)]` on `struct`, `enum`, or `union`; **appends** generated items without modifying or removing the original item |
+| **Attribute**     | `#[proc_macro_attribute]`                              | `fn(attr: TokenStream, item: TokenStream) -> TokenStream` | Invoked as `#[my_attr(args)]` on an item; **replaces** the annotated item with the returned token stream                                   |
 
 ### Derive Helper Attributes
 

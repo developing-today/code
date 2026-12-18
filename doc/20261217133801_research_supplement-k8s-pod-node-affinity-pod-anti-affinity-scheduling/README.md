@@ -11,12 +11,12 @@
 
 Kubernetes offers four primary mechanisms to steer Pod placement across cluster nodes:
 
-| Mechanism | Evaluation Stage | Semantics & Trade-Offs |
-| --- | --- | --- |
-| `nodeSelector` | Scheduler Filter | Simplest exact key=value AND match against node labels; recommended when hard label equality suffices. |
-| `nodeAffinity` | Scheduler Filter (hard) / Score (soft) | Expressive matchExpressions (`In`, `NotIn`, `Exists`, `DoesNotExist`, `Gt`, `Lt`) with weighted soft preferences. |
-| `podAffinity` / `podAntiAffinity` | Scheduler Filter (hard) / Score (soft) | Constrains placement relative to labels on *other* Pods within a `topologyKey` domain (e.g., `kubernetes.io/hostname`, `topology.kubernetes.io/zone`). |
-| `nodeName` | Bypasses Scheduler | Kubelet on the named node directly attempts placement, overruling `nodeSelector` and affinity rules; risks unscheduled or resource-starved failures. |
+| Mechanism                         | Evaluation Stage                       | Semantics & Trade-Offs                                                                                                                                 |
+| --------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `nodeSelector`                    | Scheduler Filter                       | Simplest exact key=value AND match against node labels; recommended when hard label equality suffices.                                                 |
+| `nodeAffinity`                    | Scheduler Filter (hard) / Score (soft) | Expressive matchExpressions (`In`, `NotIn`, `Exists`, `DoesNotExist`, `Gt`, `Lt`) with weighted soft preferences.                                      |
+| `podAffinity` / `podAntiAffinity` | Scheduler Filter (hard) / Score (soft) | Constrains placement relative to labels on _other_ Pods within a `topologyKey` domain (e.g., `kubernetes.io/hostname`, `topology.kubernetes.io/zone`). |
+| `nodeName`                        | Bypasses Scheduler                     | Kubelet on the named node directly attempts placement, overruling `nodeSelector` and affinity rules; risks unscheduled or resource-starved failures.   |
 
 ## 2. Hard Filtering vs. Soft Weighted Scoring
 
@@ -28,6 +28,7 @@ Both node affinity and inter-pod affinity/anti-affinity split into two enforceme
 ### Asymmetric Evaluation of Existing Pods' Soft Rules
 
 When scheduling a new Pod, `kube-scheduler` evaluates:
+
 1. The new Pod's hard and soft `podAffinity`/`podAntiAffinity` rules against existing Pods.
 2. Existing Pods' **hard** `podAntiAffinity` / `podAffinity` rules where applicable.
 3. Existing Pods' **soft** (`preferredDuringSchedulingIgnoredDuringExecution`) affinity and anti-affinity rules are **ignored** when placing the new Pod.

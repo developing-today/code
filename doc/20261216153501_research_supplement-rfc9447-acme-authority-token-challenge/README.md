@@ -8,15 +8,15 @@
 
 Standard ACME (RFC 8555) assumes the applicant can prove control of a domain directly via DNS (`dns-01`) or HTTP/TLS endpoints (`http-01`, `tls-alpn-01`). Many non-DNS namespaces -- such as telephone number blocks (`TNAuthList` in STIR/SHAKEN, RFC 9448) or registry-assigned identifiers -- are governed by an authoritative third party rather than a web server or DNS zone.
 
-**RFC 9447** (*Automated Certificate Management Environment (ACME) Challenges Using an Authority Token*, Proposed Standard, September 2023; J. Peterson, M. Barnes, D. Hancock, C. Wendt) defines a generic **Authority Token challenge** in which an external **Token Authority** attests that an ACME client is authorized to obtain a certificate for a specific identifier.
+**RFC 9447** (_Automated Certificate Management Environment (ACME) Challenges Using an Authority Token_, Proposed Standard, September 2023; J. Peterson, M. Barnes, D. Hancock, C. Wendt) defines a generic **Authority Token challenge** in which an external **Token Authority** attests that an ACME client is authorized to obtain a certificate for a specific identifier.
 
 ## 2. Challenge Structure and `tkauth-type` Registry
 
-| Element | Specification Role |
-| --- | --- |
-| **`tkauth-type`** | ACME challenge field identifying the Authority Token subtype. Managed in an IANA registry under a *Specification Required* policy (Section 6.3). |
-| **`token-authority`** | Optional ACME challenge field naming a location (URL/host) where the ACME client can acquire the required Authority Token. |
-| **`atc` subtype** | Registered by RFC 9447 itself: carries a standard JWT (RFC 7519) signed with JWS (RFC 7515), reusable across multiple ACME identifier types (for example, `TNAuthList` in RFC 9448 via `tktype: "TNAuthList"`). |
+| Element                 | Specification Role                                                                                                                                                                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`tkauth-type`**       | ACME challenge field identifying the Authority Token subtype. Managed in an IANA registry under a _Specification Required_ policy (Section 6.3).                                                                                     |
+| **`token-authority`**   | Optional ACME challenge field naming a location (URL/host) where the ACME client can acquire the required Authority Token.                                                                                                           |
+| **`atc` subtype**       | Registered by RFC 9447 itself: carries a standard JWT (RFC 7519) signed with JWS (RFC 7515), reusable across multiple ACME identifier types (for example, `TNAuthList` in RFC 9448 via `tktype: "TNAuthList"`).                      |
 | **Account Key Binding** | The token request conveys the ACME identifier type/value and an account-key binding (fingerprint) so the signed Authority Token is cryptographically bound to the requesting ACME account and cannot be replayed by another account. |
 
 ## 3. Token Acquisition and Freshness Requirements
@@ -33,5 +33,5 @@ Standard ACME (RFC 8555) assumes the applicant can prove control of a domain dir
 
 ## 5. Primary References
 
-- RFC 9447: *Automated Certificate Management Environment (ACME) Challenges Using an Authority Token* (September 2023): https://www.rfc-editor.org/info/rfc9447/
-- RFC 9448: *TNAuthList Profile of Automated Certificate Management Environment (ACME) Authority Token* (September 2023): https://www.rfc-editor.org/info/rfc9448/
+- RFC 9447: _Automated Certificate Management Environment (ACME) Challenges Using an Authority Token_ (September 2023): https://www.rfc-editor.org/info/rfc9447/
+- RFC 9448: _TNAuthList Profile of Automated Certificate Management Environment (ACME) Authority Token_ (September 2023): https://www.rfc-editor.org/info/rfc9448/

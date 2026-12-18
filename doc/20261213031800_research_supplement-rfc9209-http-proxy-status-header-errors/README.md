@@ -12,12 +12,14 @@ This supplement synthesizes [RFC 9209: The Proxy-Status HTTP Response Header Fie
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Structured Fields List & Hop Ordering
+
 `Proxy-Status` is defined as an HTTP Structured Fields **List**. Each member is a String or Token identifying an intermediary that handled the response:
 
 - **Origin-to-Client Ordering**: Members are ordered from the intermediary closest to the origin server (first) to the intermediary closest to the user agent (last). Each downstream proxy appends its own member as the response traverses back toward the client.
 - **Origin Prohibition**: Origin servers **MUST NOT** generate `Proxy-Status`. Its sole purpose is attributing intermediary handling and proxy-originated errors when status codes like `502 Bad Gateway` or `504 Gateway Timeout` are otherwise ambiguous across multi-tier CDN/gateway chains.
 
 ### 2.2 Standard Parameters (Section 2.1)
+
 Each list member may carry structured parameters describing what occurred at that hop:
 
 - **`error`**: Token identifying a registered proxy error type, such as `dns_timeout`, `dns_error`, `connection_refused`, `connection_timeout`, `tls_protocol_error`, `tls_cert_error`, or `http_response_incomplete`.
@@ -27,19 +29,21 @@ Each list member may carry structured parameters describing what occurred at tha
 - **`details`**: Quoted String containing human-readable diagnostic notes intended for operators rather than automated parsers.
 
 ### 2.3 Trailer Field Rules
+
 An intermediary may emit `Proxy-Status` as an HTTP **trailer field** (for example, to report `http_response_incomplete` after response headers were already flushed) **ONLY IF** the same intermediary also generated a `Proxy-Status` header field containing the same member identifier.
 
 ### 2.4 Security & Information Disclosure (Section 4)
+
 Verbose `next-hop` and `details` values can expose internal DNS names, private IP addresses, cluster topology, or TLS implementation details to external callers. Edge intermediaries facing untrusted clients should strip or redact internal `Proxy-Status` members and sensitive parameters before forwarding responses outside the trust boundary.
 
 ## 3. Operational Guardrails for Gateways & Proxies
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Ambiguous `502`/`504` triage across multi-hop proxies | Intermediaries omit structured error attribution | Emit `Proxy-Status` with standardized `error` tokens and `received-status` on proxy-generated failures |
-| Invalid or silently dropped `Proxy-Status` trailers | Streaming proxy sends trailer without a prior header member | Pre-declare the intermediary's member in the initial `Proxy-Status` header before sending trailer diagnostics |
-| Internal topology leakage to public clients | Edge reverse proxy forwards upstream `next-hop` / `details` verbatim | Strip or sanitize internal `Proxy-Status` entries at the external edge boundary while retaining them in internal telemetry |
-| Origin servers spoofing proxy diagnostics | Application layer emits `Proxy-Status` directly | Enforce RFC 9209 origin prohibition and strip untrusted upstream `Proxy-Status` headers at ingress |
+| Hazard                                                | Root Cause                                                           | Guardrail                                                                                                                  |
+| ----------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Ambiguous `502`/`504` triage across multi-hop proxies | Intermediaries omit structured error attribution                     | Emit `Proxy-Status` with standardized `error` tokens and `received-status` on proxy-generated failures                     |
+| Invalid or silently dropped `Proxy-Status` trailers   | Streaming proxy sends trailer without a prior header member          | Pre-declare the intermediary's member in the initial `Proxy-Status` header before sending trailer diagnostics              |
+| Internal topology leakage to public clients           | Edge reverse proxy forwards upstream `next-hop` / `details` verbatim | Strip or sanitize internal `Proxy-Status` entries at the external edge boundary while retaining them in internal telemetry |
+| Origin servers spoofing proxy diagnostics             | Application layer emits `Proxy-Status` directly                      | Enforce RFC 9209 origin prohibition and strip untrusted upstream `Proxy-Status` headers at ingress                         |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

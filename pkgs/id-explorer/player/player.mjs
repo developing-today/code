@@ -39,8 +39,9 @@ const $ = id => document.getElementById(id);
 // Only the offline build embeds this constant. Its modules are the same
 // repository-built files shipped in the player, with no user content.
 const edition = typeof MIDWAY_EDITION === "undefined" ? null : MIDWAY_EDITION;
-const selected = location.hash.slice(1);
 const queryId = new URL(location.href).searchParams.get("app");
+const cabinet = edition && location.pathname === "/try/player/" && /^https?:$/.test(location.protocol);
+const selected = location.hash.slice(1) || (cabinet ? queryId : "");
 const aliases = new Map([["chat","irc"],["forums","phpbb"],["vault","obsidian"]]);
 const id = edition ? (midway.has(selected) || classics.has(selected) ? selected : "switchback") :
   aliases.get(queryId) || queryId;
@@ -872,6 +873,68 @@ function paint(preserve = false, steering = false) {
   return kind;
 }
 
+// Opt in on the public player only. No worker registration, game bundle
+// download, or page writes happen simply by looking at a cabinet.
+async function offlineChoice() {
+  if (!document.body.hasAttribute("data-launchpad") || hasOverride(new URL(location.href).searchParams) ||
+      !navigator.serviceWorker || !globalThis.caches) return;
+  const cacheName = "id-player-midway-v1";
+  const choice = document.createElement("button");
+  choice.id="keep-games";
+  choice.type="button";
+  const label = async ()=>{
+    const saved = await caches.match("/try/midway.download",{cacheName});
+    choice.textContent=saved ? "Remove offline games" : "Keep games offline";
+    return !!saved;
+  };
+  await label();
+  $("offline").after(choice);
+  choice.onclick=async()=>{
+    choice.disabled=true;
+    try {
+      const removing=choice.textContent==="Remove offline games";
+      if (await label() !== removing) return;
+      if (removing) {
+        await caches.delete(cacheName);
+      } else {
+        choice.textContent="Downloading games…";
+        const reg=await navigator.serviceWorker.register("/try/player/cabinet-sw.js",{
+          scope:"/try/player/",updateViaCache:"none",
+        });
+        const worker=reg.installing || reg.waiting || reg.active;
+        await new Promise((resolve,reject)=>{
+          const channel=new MessageChannel();
+          const timer=setTimeout(()=>finish(false),90000);
+          function finish(ok) {
+            worker.removeEventListener("statechange",check);
+            channel.port1.close();
+            clearTimeout(timer);
+            if (ok) resolve(); else reject(Error("No offline copy"));
+          }
+          function check() {
+            if (worker.state==="redundant") return finish(false);
+            if (worker.state!=="activated") return;
+            worker.removeEventListener("statechange",check);
+            worker.postMessage("keep-midway",[channel.port2]);
+          }
+          channel.port1.onmessage=e=>finish(e.data===true);
+          worker.addEventListener("statechange",check);
+          check();
+        });
+      }
+      const saved=await label();
+      $("status").textContent=saved ? "Offline collection ready on this browser. Offline play is temporary." :
+        "Offline games removed. Your saves are unchanged.";
+    } catch {
+      choice.textContent="Keep games offline";
+      await label().catch(()=>{});
+      $("status").textContent="Could not update offline games. Check browser storage and reconnect to retry.";
+    } finally {
+      choice.disabled=false;
+    }
+  };
+}
+
 function gameShelf(instantiate) {
   $("graphics").onclick = ()=>{
     illustrated = !illustrated;
@@ -905,8 +968,9 @@ function gameShelf(instantiate) {
     }
   };
   $("offline").hidden = Boolean(edition);
+  if (!edition) offlineChoice().catch(()=>{});
   $("midway").hidden = false;
-  if(classic){
+  if(classic || cabinet){
     for (const name of ["slot","save","resume"]) $(name).hidden=true;
     return;
   }
@@ -1483,7 +1547,7 @@ async function start() {
       },
     });
   }
-  if (!game) {
+  if (!game && !cabinet) {
     if (!portable.has(id)) localProgress(instantiate);
     else installSaves(meta,{
       storage:manualStorage, saved:()=>progress?.checkpoint(),
@@ -1571,7 +1635,7 @@ async function start() {
   }
   // Shared starting links open a fresh isolated run. Never autosave over
   // the player’s normal ongoing game, or resume it instead of these inputs.
-  if (!replay) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
+  if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
   if(classic && id!=="asteroids" && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   if ($("graphics")) {
     $("graphics").onclick = ()=>{
@@ -1660,10 +1724,22 @@ async function start() {
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
        replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
+  if (cabinet) $("status").textContent="* Offline · Temporary game · "+$("status").textContent;
   document.body.dataset.state = "ready";
   if (playable) {
     trail=mountTrail({
-      id,after:$("hint"),illustrate:atlas,scope,
+      id,after:$("hint"),illustrate:atlas,
+      // Device profiles also have a real owner. Do not share the legacy
+      // "local" handoff with other IDs or place replays in private backups.
+      scope:recoveryOwner ? recoveryOwner+"/"+scope : scope,
+      device:recoveryOwner && !edition && !replay ? {
+        account:recoveryOwner,version:meta.version,bytes,
+        async verify(){
+          const current=await progressOwner(true);
+          if(current!==undefined && current!==recoveryOwner)lockSession();
+          return current;
+        },
+      }:null,
       source:()=>({app,seat:player,paused:paused || browsing || restoring || document.hidden,awaitingStart,
         available:!locked && !pair?.live && document.body.dataset.state==="ready"}),
       suspend(on) {

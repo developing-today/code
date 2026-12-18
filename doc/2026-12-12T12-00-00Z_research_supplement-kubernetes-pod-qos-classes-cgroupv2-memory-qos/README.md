@@ -16,13 +16,14 @@ removing cgroup v2 `memory.min` protection.
 
 ## 2. QoS Classification & cgroup v2 Tiered Protection (`F76`)
 
-| QoS Class | Assignment Criteria | Eviction Order & cgroup v2 `TieredReservation` |
-| --- | --- | --- |
-| **`Guaranteed`** | Every app AND init container has non-zero CPU + memory `requests == limits` (or Pod-level equal requests/limits) | Evicted **last**; with `TieredReservation`, sets `memory.min = requests` (kernel will not reclaim under pressure); eligible for static exclusive CPUs |
-| **`Burstable`** | Does not meet `Guaranteed`, and at least one container (or Pod) specifies a CPU or memory request or limit | Evicted after `BestEffort`; with `TieredReservation`, sets `memory.low = requests` (preferential retention, reclaimable under extreme pressure) and `memory.high` throttling when enabled |
-| **`BestEffort`** | No container specifies any CPU or memory request or limit | Evicted **first** under node pressure; receives no cgroup v2 memory protection (`memory.min`/`memory.low`) |
+| QoS Class        | Assignment Criteria                                                                                              | Eviction Order & cgroup v2 `TieredReservation`                                                                                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`Guaranteed`** | Every app AND init container has non-zero CPU + memory `requests == limits` (or Pod-level equal requests/limits) | Evicted **last**; with `TieredReservation`, sets `memory.min = requests` (kernel will not reclaim under pressure); eligible for static exclusive CPUs                                     |
+| **`Burstable`**  | Does not meet `Guaranteed`, and at least one container (or Pod) specifies a CPU or memory request or limit       | Evicted after `BestEffort`; with `TieredReservation`, sets `memory.low = requests` (preferential retention, reclaimable under extreme pressure) and `memory.high` throttling when enabled |
+| **`BestEffort`** | No container specifies any CPU or memory request or limit                                                        | Evicted **first** under node pressure; receives no cgroup v2 memory protection (`memory.min`/`memory.low`)                                                                                |
 
 Key lifecycle rule:
+
 - **Immutable QoS Class**: Kubernetes assigns QoS at Pod creation and never
   changes it; in-place Pod resize requests that would alter a Pod's QoS class
   are rejected by admission.
@@ -31,6 +32,7 @@ Key lifecycle rule:
   cgroup memory protection.
 
 Primary references:
+
 - Kubernetes Official Docs -- Pod Quality of Service Classes (`Guaranteed`, `Burstable`, `BestEffort`, cgroup v2 Memory QoS): https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/
 - Kubernetes Official Docs -- Configure Quality of Service for Pods: https://kubernetes.io/docs/tasks/configure-pod-container/quality-service-pod/
 

@@ -2,13 +2,14 @@
 
 - **Batch**: `21513-b223` (`code-producer-seat`, Track A `A295`-`A297`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: A. Gupta, F. Yang, J. Govig, A. Kirsch, K. Chan, K. Lai, S. Wu et al., *Mesa: Geo-Replicated, Near Real-Time, Scalable Data Warehousing*, PVLDB Vol. 7, No. 12, pp. 1259-1270, August 2014 (`http://www.vldb.org/pvldb/vol7/p1259-gupta.pdf`)
+- **Primary Source**: A. Gupta, F. Yang, J. Govig, A. Kirsch, K. Chan, K. Lai, S. Wu et al., _Mesa: Geo-Replicated, Near Real-Time, Scalable Data Warehousing_, PVLDB Vol. 7, No. 12, pp. 1259-1270, August 2014 (`http://www.vldb.org/pvldb/vol7/p1259-gupta.pdf`)
 
 ## 1. Design Requirements and Data Model
 
 Mesa was built at Google to store critical advertising analytics data with simultaneous requirements for petabyte scale, near real-time batched updates (millions of row updates per second), low-latency analytical point and scan queries, and multi-datacenter geo-replication with strong consistency across replicas.
 
 Each Mesa table is defined by a relational schema with:
+
 - **Key space (`K`)** and **Value space (`V`)**: Every row maps a composite key to a tuple of metric values.
 - **Associative aggregation function (`F`)**: Each value column declares a deterministic, associative merge function (such as `SUM`) so multiple updates to the same key can be pre-aggregated safely during ingestion, compaction, and query evaluation.
 - **Multiple materialized indexes**: A single table can maintain multiple sort orders (indexes) over `K` to accelerate distinct query access patterns while sharing atomic version transitions.

@@ -15,14 +15,15 @@ rapid detection of compromised build environments.
 
 ## 2. The `SOURCE_DATE_EPOCH` Specification (`H52`)
 
-| Property | Specification Requirement |
-| --- | --- |
-| **Canonical Format** | ASCII representation of a base-10 integer number of seconds since the Unix epoch (`1970-01-01T00:00:00Z`), excluding leap seconds |
-| **Propagation Rule** | Build processes **MUST NOT** unset `SOURCE_DATE_EPOCH` for child processes; downstream compilers, archivers, and doc generators inherit it |
+| Property               | Specification Requirement                                                                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Canonical Format**   | ASCII representation of a base-10 integer number of seconds since the Unix epoch (`1970-01-01T00:00:00Z`), excluding leap seconds                     |
+| **Propagation Rule**   | Build processes **MUST NOT** unset `SOURCE_DATE_EPOCH` for child processes; downstream compilers, archivers, and doc generators inherit it            |
 | **Timestamp Clamping** | Prefer clamping file mtimes newer than `SOURCE_DATE_EPOCH` (e.g., GNU `tar --clamp-mtime`) rather than blindly overwriting older preserved timestamps |
-| **Tool Adoption** | Consumed directly by build scripts (Python, shell), archive tools (`tar`, `zip`), and packaging ecosystems (Nix, Debian, Rust build scripts) |
+| **Tool Adoption**      | Consumed directly by build scripts (Python, shell), archive tools (`tar`, `zip`), and packaging ecosystems (Nix, Debian, Rust build scripts)          |
 
 Primary references:
+
 - Reproducible Builds `SOURCE_DATE_EPOCH` documentation: https://reproducible-builds.org/docs/source-date-epoch/
 - Reproducible Builds `SOURCE_DATE_EPOCH` formal specification: https://reproducible-builds.org/specs/source-date-epoch/
 
@@ -32,8 +33,8 @@ Primary references:
   `SystemTime::now()` break reproducibility; read `SOURCE_DATE_EPOCH` (set to the last
   git commit timestamp) whenever a timestamp must be embedded.
 - **Archive & Tarball Metadata**: Normalize file ownership (`--owner=0 --group=0
-  --numeric-owner`), sort order (`--sort=name`), and mtimes (`--mtime="@$SOURCE_DATE_EPOCH"
-  --clamp-mtime`) when packaging release tarballs.
+--numeric-owner`), sort order (`--sort=name`), and mtimes (`--mtime="@$SOURCE_DATE_EPOCH"
+--clamp-mtime`) when packaging release tarballs.
 - **Pinned Toolchains via Nix Flakes**: Lock exact compiler, linker, and C-library
   inputs in `flake.lock` and `Cargo.lock` so rebuilds execute against identical
   dependency graphs rather than floating host packages.

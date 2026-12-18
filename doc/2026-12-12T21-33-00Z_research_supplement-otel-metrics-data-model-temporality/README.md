@@ -17,12 +17,12 @@ inaccurate tail-latency quantiles.
 
 ## 2. Core OTLP Metric Types & Aggregation Temporality (`G103`)
 
-| Metric Data Type | Key Attributes | Temporality & Semantics |
-| --- | --- | --- |
-| **`Sum`** | `aggregation_temporality` (`Delta` or `Cumulative`), `is_monotonic` (`true`/`false`) | Monotonic `Sum` represents counters (only increasing between resets); non-monotonic `Sum` represents `UpDownCounter` quantities |
-| **`Gauge`** | Instantaneous sampled value (no aggregation temporality) | Represents point-in-time state (e.g., queue depth, temperature) |
-| **`Histogram`** | Explicit bucket boundaries, `sum`, `count`, optional `min`/`max`, optional buckets | A `Histogram` without bucket counts conveys `sum` and `count` only (equivalent to a single `(-Inf, +Inf)` bucket) |
-| **`ExponentialHistogram`** | Status: **Stable**; compressed exponential bucket boundaries + `sum`, `count`, `min`, `max` | Captures high dynamic range with small relative error and zero manual bucket tuning |
+| Metric Data Type           | Key Attributes                                                                              | Temporality & Semantics                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **`Sum`**                  | `aggregation_temporality` (`Delta` or `Cumulative`), `is_monotonic` (`true`/`false`)        | Monotonic `Sum` represents counters (only increasing between resets); non-monotonic `Sum` represents `UpDownCounter` quantities |
+| **`Gauge`**                | Instantaneous sampled value (no aggregation temporality)                                    | Represents point-in-time state (e.g., queue depth, temperature)                                                                 |
+| **`Histogram`**            | Explicit bucket boundaries, `sum`, `count`, optional `min`/`max`, optional buckets          | A `Histogram` without bucket counts conveys `sum` and `count` only (equivalent to a single `(-Inf, +Inf)` bucket)               |
+| **`ExponentialHistogram`** | Status: **Stable**; compressed exponential bucket boundaries + `sum`, `count`, `min`, `max` | Captures high dynamic range with small relative error and zero manual bucket tuning                                             |
 
 ## 3. `Delta` vs `Cumulative` Trade-Offs & Conversion Asymmetry (`G104`)
 

@@ -14,12 +14,12 @@ While projected ServiceAccount JWTs work well for bearer authentication, mutual 
 
 ## 2. Core Components and Issuance Lifecycle
 
-| Component / Field | Responsibility |
-| --- | --- |
-| **Kubelet** | Generates the private key locally on the node (never transmitting the private key off-node), creates a `PodCertificateRequest` targeting the requested `signerName` (with `podName` and `podUID`), and reads matching `ClusterTrustBundle` objects. |
-| **Signer Controller** | Evaluates the `PodCertificateRequest`, decides whether to issue, populates `status.certificateChain`, and sets `status.beginRefreshAt` to tell kubelet when to initiate rotation. |
-| **Projected Pod Filesystem** | Kubelet writes the private key and issued certificate chain to the container filesystem before workload startup and updates them automatically on refresh. |
-| **`ClusterTrustBundle` Projection** | Kubelet unifies certificates from all matching `ClusterTrustBundle` objects, stably reorders them (so workloads cannot accidentally depend on incidental ordering), and writes the resulting trust bundle to the configured file path. |
+| Component / Field                   | Responsibility                                                                                                                                                                                                                                      |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Kubelet**                         | Generates the private key locally on the node (never transmitting the private key off-node), creates a `PodCertificateRequest` targeting the requested `signerName` (with `podName` and `podUID`), and reads matching `ClusterTrustBundle` objects. |
+| **Signer Controller**               | Evaluates the `PodCertificateRequest`, decides whether to issue, populates `status.certificateChain`, and sets `status.beginRefreshAt` to tell kubelet when to initiate rotation.                                                                   |
+| **Projected Pod Filesystem**        | Kubelet writes the private key and issued certificate chain to the container filesystem before workload startup and updates them automatically on refresh.                                                                                          |
+| **`ClusterTrustBundle` Projection** | Kubelet unifies certificates from all matching `ClusterTrustBundle` objects, stably reorders them (so workloads cannot accidentally depend on incidental ordering), and writes the resulting trust bundle to the configured file path.              |
 
 ## 3. Rotation Lifetimes and Security Boundaries
 
@@ -30,5 +30,5 @@ While projected ServiceAccount JWTs work well for bearer authentication, mutual 
 
 ## 4. Primary References
 
-- Kubernetes Blog -- *Kubernetes v1.37: Pod Certificates and Cluster Trust Bundles* (August 28, 2026): https://kubernetes.io/blog/2026/08/28/kubernetes-v1-37-pod-certificates-and-cluster-trust-bundles/
-- Kubernetes v1.35 Reference -- *Certificates and Certificate Signing Requests*: https://v1-35.docs.kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/
+- Kubernetes Blog -- _Kubernetes v1.37: Pod Certificates and Cluster Trust Bundles_ (August 28, 2026): https://kubernetes.io/blog/2026/08/28/kubernetes-v1-37-pod-certificates-and-cluster-trust-bundles/
+- Kubernetes v1.35 Reference -- _Certificates and Certificate Signing Requests_: https://v1-35.docs.kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/

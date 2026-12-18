@@ -7,7 +7,7 @@
 
 ## Overview
 
-**RFC 9463** (*DHCP and Router Advertisement Options for the Discovery of Network-designated Resolvers (DNR)*, Proposed Standard, November 2023, M. Boucadair, T. Reddy.K, D. Wing, N. Cook, and T. Jensen) defines **DHCPv4** (RFC 2132), **DHCPv6** (RFC 8415), and **IPv6 Router Advertisement (RA)** (RFC 4861) Encrypted DNS options that allow local networks to advertise encrypted DNS resolvers -- DNS over HTTPS (DoH), DNS over TLS (DoT), and DNS over QUIC (DoQ) -- directly during host network provisioning.
+**RFC 9463** (_DHCP and Router Advertisement Options for the Discovery of Network-designated Resolvers (DNR)_, Proposed Standard, November 2023, M. Boucadair, T. Reddy.K, D. Wing, N. Cook, and T. Jensen) defines **DHCPv4** (RFC 2132), **DHCPv6** (RFC 8415), and **IPv6 Router Advertisement (RA)** (RFC 4861) Encrypted DNS options that allow local networks to advertise encrypted DNS resolvers -- DNS over HTTPS (DoH), DNS over TLS (DoT), and DNS over QUIC (DoQ) -- directly during host network provisioning.
 
 DNR complements RFC 9461 (DNS `SVCB` mapping) and RFC 9462 (Discovery of Designated Resolvers, DDR).
 

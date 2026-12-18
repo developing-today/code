@@ -31,10 +31,10 @@ and **bottom-up index deletion**.
 
 ## 3. Bottom-Up Index Deletion for Non-HOT Version Churn (`H110`)
 
-| Cleanup Mechanism | Trigger | Scope |
-| --- | --- | --- |
+| Cleanup Mechanism            | Trigger                                                                                                                 | Scope                                                                                              |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | **Bottom-Up Index Deletion** | Anticipated "version churn page split" on a leaf page during insertion into an index not logically modified by `UPDATE` | Single leaf page; inspects heap visibility of candidate obsolete tuple versions to avoid splitting |
-| **Top-Down `autovacuum`** | Table-level dead-tuple thresholds | Full table + all indexes |
+| **Top-Down `autovacuum`**    | Table-level dead-tuple thresholds                                                                                       | Full table + all indexes                                                                           |
 
 - **Unique-Index Synergy**: Even on **unique** indexes, PostgreSQL applies
   deduplication as a fallback when a long-running transaction holds a snapshot

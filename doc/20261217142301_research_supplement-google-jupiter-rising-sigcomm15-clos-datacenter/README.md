@@ -3,12 +3,12 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track A (`A400`-`A402`)
 - **Primary Sources**:
-  - Arjun Singh et al., *Jupiter Rising: A Decade of Clos Topologies and Centralized Control in Google's Datacenter Network*, ACM SIGCOMM 2015: https://conferences.sigcomm.org/sigcomm/2015/pdf/papers/p183.pdf
-  - Google Cloud Blog, *Speed, scale, and reliability: 25 years of data center networking*: https://cloud.google.com/blog/products/networking/speed-scale-reliability-25-years-of-data-center-networking
+  - Arjun Singh et al., _Jupiter Rising: A Decade of Clos Topologies and Centralized Control in Google's Datacenter Network_, ACM SIGCOMM 2015: https://conferences.sigcomm.org/sigcomm/2015/pdf/papers/p183.pdf
+  - Google Cloud Blog, _Speed, scale, and reliability: 25 years of data center networking_: https://cloud.google.com/blog/products/networking/speed-scale-reliability-25-years-of-data-center-networking
 
 ## 1. Architectural Motivation & Core Themes
 
-Google's *Jupiter Rising* (SIGCOMM '15) documents five generations of datacenter fabrics (culminating in Jupiter, first deployed in production in 2012 and scaling to 1.3 Pb/s of aggregate bisection bandwidth). Three themes unify the design:
+Google's _Jupiter Rising_ (SIGCOMM '15) documents five generations of datacenter fabrics (culminating in Jupiter, first deployed in production in 2012 and scaling to 1.3 Pb/s of aggregate bisection bandwidth). Three themes unify the design:
 
 1. **Merchant switching silicon**: Replacing monolithic high-radix chassis routers with parallel arrays of commodity merchant switch chips, analogous to scaling compute with commodity servers.
 2. **Multi-stage Clos topologies**: Achieving near-arbitrary horizontal scale and uniform bandwidth across clusters while isolating failures to small fractions of total fabric capacity.

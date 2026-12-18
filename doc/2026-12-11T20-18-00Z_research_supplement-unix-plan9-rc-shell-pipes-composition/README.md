@@ -39,12 +39,12 @@ The Command Line Interface Guidelines synthesize battle-tested conventions for d
 
 ## 3. Design Implications for ID
 
-| CLI Surface | Recommended Default for ID | Trade-Off / Guardrail |
-| :--- | :--- | :--- |
-| Machine output | Support `--json` (single object) and `--ndjson` (streaming lists) on every read/write command | Keep JSON field names additive and version-stable once published |
-| Stream hygiene | Data on `stdout`, diagnostics/logs/prompts on `stderr` | Never interleave human status lines into `--json` stdout |
+| CLI Surface                | Recommended Default for ID                                                                              | Trade-Off / Guardrail                                                 |
+| :------------------------- | :------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------- |
+| Machine output             | Support `--json` (single object) and `--ndjson` (streaming lists) on every read/write command           | Keep JSON field names additive and version-stable once published      |
+| Stream hygiene             | Data on `stdout`, diagnostics/logs/prompts on `stderr`                                                  | Never interleave human status lines into `--json` stdout              |
 | Quoting & argument passing | Prefer explicit argv flags or JSON-over-stdin for complex queries instead of shell-interpolated strings | Avoids POSIX word-splitting hazards across shells and agent harnesses |
-| Non-TTY behavior | Disable colors/spinners and refuse interactive prompts when `!isatty` | Prevents automated pipelines and background jobs from deadlocking |
+| Non-TTY behavior           | Disable colors/spinners and refuse interactive prompts when `!isatty`                                   | Prevents automated pipelines and background jobs from deadlocking     |
 
 ## 4. Open Questions and Follow-Up Hooks
 

@@ -16,12 +16,18 @@ function googleButton() {
   return link;
 }
 
+// A hint to other tabs to recheck their cookies. Never publish an account,
+// session identifier, credential or authentication result.
+function changed() {
+  try { localStorage.setItem("id.launchpad.auth-changed",crypto.randomUUID()); } catch {}
+}
 async function signedIn(id,ticket) {
   // Verify the session in the same cookie jar the player will use. A
   // successful credential exchange alone does not prove cookie acceptance.
   const who=await fetch("/try/player/profile",{cache:"no-store"});
   if (!who.ok || (await who.json()).id!==id)
     throw new Error("Launchpad couldn’t confirm the signed-in ID. Check that cookies are enabled and try again.");
+  changed();
   if (ticket) location.replace("/try/store/?android="+ticket);
   else if (android && location.pathname==="/try/store/") location.replace("/try/store/?connected=1");
   else location.reload();
@@ -32,6 +38,7 @@ async function auth(command) {
     headers:{"content-type":"application/json"},body:JSON.stringify(command)});
   const value = await res.json();
   if (!res.ok) throw new Error(value.error || "Could not sign in.");
+  if (["logout","switch","unlink"].includes(command.op)) changed();
   return value;
 }
 export function accountDialog({androidApproval="",browser=false,switchFrom}={}) {

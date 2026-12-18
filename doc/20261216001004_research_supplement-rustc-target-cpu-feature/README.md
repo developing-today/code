@@ -27,6 +27,7 @@
 ## 3. Runtime Dispatch vs. Compile-Time Flags
 
 When distributing portable binaries that still need SIMD acceleration on modern CPUs:
+
 1. Keep the crate's global `-C target-cpu` at the portable baseline.
 2. Annotate specialized hot kernels with `#[target_feature(enable = "avx2")]` (unsafe to call without verification).
 3. Dispatch at runtime using `std::arch::is_x86_feature_detected!("avx2")` (or `is_aarch64_feature_detected!`), falling back to a scalar/baseline implementation when unavailable.

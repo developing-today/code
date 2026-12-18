@@ -12,14 +12,14 @@
 
 The Rust Reference defines bounds as restrictions on generic type and lifetime parameters (`Bounds -> Bound ( + Bound )* +?`, where `Bound -> Lifetime | TraitBound | UseBound`). Bounds appear inline on generic parameters, as supertraits (`trait Circle: Shape` desugars to `where Self: Shape`), on associated types (`type B: Copy` desugars to `where Self::B: Copy`), and in `where` clauses.
 
-| Bound Form | Meaning | Key Compiler Rule |
-| --- | --- | --- |
-| `T: Trait` | `T` implements `Trait` | Enables method calls, associated constants, and associated types in generic bodies. |
-| `T: ?Sized` | Relaxes the implicit `Sized` bound | Permitted only for `Sized`; allows dynamically sized types (`[T]`, `str`, `dyn Trait`). |
-| `'a: 'b` | Lifetime `'a` outlives `'b` | A reference `&'a ()` is valid wherever `&'b ()` is valid. |
-| `T: 'a` | All lifetime parameters inside `T` outlive `'a` | `i32: 'static` and `&'static str: 'a` hold; `Vec<&'a ()>: 'static` does not. |
-| `for<'a> T: Trait<'a>` | Higher-Ranked Trait Bound (HRTB) | Universal quantification: `T` satisfies the bound for **every** lifetime `'a`. |
-| `use<...>` | Precise capturing bound | Controls which generic parameters are captured by `impl Trait` return types. |
+| Bound Form             | Meaning                                         | Key Compiler Rule                                                                       |
+| ---------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `T: Trait`             | `T` implements `Trait`                          | Enables method calls, associated constants, and associated types in generic bodies.     |
+| `T: ?Sized`            | Relaxes the implicit `Sized` bound              | Permitted only for `Sized`; allows dynamically sized types (`[T]`, `str`, `dyn Trait`). |
+| `'a: 'b`               | Lifetime `'a` outlives `'b`                     | A reference `&'a ()` is valid wherever `&'b ()` is valid.                               |
+| `T: 'a`                | All lifetime parameters inside `T` outlive `'a` | `i32: 'static` and `&'static str: 'a` hold; `Vec<&'a ()>: 'static` does not.            |
+| `for<'a> T: Trait<'a>` | Higher-Ranked Trait Bound (HRTB)                | Universal quantification: `T` satisfies the bound for **every** lifetime `'a`.          |
+| `use<...>`             | Precise capturing bound                         | Controls which generic parameters are captured by `impl Trait` return types.            |
 
 ### Trivial and Special Bounds
 
@@ -28,7 +28,7 @@ The Rust Reference defines bounds as restrictions on generic type and lifetime p
 
 ## 2. Higher-Ranked Trait Bounds (`for<'a>`)
 
-When a generic item needs to call a trait method with a lifetime that is created *inside* the function body -- and therefore cannot be named as an outer generic lifetime parameter by the caller -- Rust uses universal lifetime quantification via `for<'a>`:
+When a generic item needs to call a trait method with a lifetime that is created _inside_ the function body -- and therefore cannot be named as an outer generic lifetime parameter by the caller -- Rust uses universal lifetime quantification via `for<'a>`:
 
 ```rust
 fn apply_to_local<F>(f: F) -> usize

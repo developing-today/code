@@ -15,14 +15,15 @@ spans are assembled in the OpenTelemetry Collector.
 
 ## 2. Head-Based vs. Tail-Based Sampling Comparison (`G61`)
 
-| Dimension | Head Sampling (`ParentBased` + `TraceIdRatioBased`) | Tail Sampling (`tail_sampling` Processor) |
-| --- | --- | --- |
-| **Decision point** | At root span creation; propagated via W3C `traceparent` / `tracestate` | Downstream in Collector after waiting `decision_wait` for spans to arrive |
-| **Error & latency awareness** | Cannot guarantee keeping traces that fail or become slow later | Can sample 100% of error traces, high-latency traces, or specific attributes |
-| **Infrastructure cost** | Minimal memory; stateless across collectors | High Collector RAM (`num_traces`) and trace-ID-consistent routing required |
-| **Failure / fragmentation risk** | None for in-flight spans once root decides | Spans arriving after `decision_wait` cause fragmented traces |
+| Dimension                        | Head Sampling (`ParentBased` + `TraceIdRatioBased`)                    | Tail Sampling (`tail_sampling` Processor)                                    |
+| -------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| **Decision point**               | At root span creation; propagated via W3C `traceparent` / `tracestate` | Downstream in Collector after waiting `decision_wait` for spans to arrive    |
+| **Error & latency awareness**    | Cannot guarantee keeping traces that fail or become slow later         | Can sample 100% of error traces, high-latency traces, or specific attributes |
+| **Infrastructure cost**          | Minimal memory; stateless across collectors                            | High Collector RAM (`num_traces`) and trace-ID-consistent routing required   |
+| **Failure / fragmentation risk** | None for in-flight spans once root decides                             | Spans arriving after `decision_wait` cause fragmented traces                 |
 
 Primary references:
+
 - OpenTelemetry Concepts -- Sampling: https://opentelemetry.io/docs/concepts/sampling/
 - OpenTelemetry Blog -- Tail Sampling in the Collector: https://opentelemetry.io/blog/2022/tail-sampling/
 - OpenTelemetry Spec -- TraceState Probability Sampling: https://opentelemetry.io/docs/specs/otel/trace/tracestate-probability-sampling/
@@ -30,6 +31,7 @@ Primary references:
 ## 3. Collector `tail_sampling` Sizing & Routing Constraints (`G62`)
 
 In the OpenTelemetry Collector `tail_sampling` processor:
+
 - **`decision_wait`** (default `30s`): How long after the first span arrives
   before evaluating policies. Too short fragments long async workflows; too long
   multiplies Collector memory footprint.

@@ -36,11 +36,11 @@ FlatBuffers stores a small per-table vtable of field offsets so optional or depr
 
 ## 3. Comparative Summary
 
-| Format | Schema Evolution | Cross-Language Support | Validation Safety | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| Cap'n Proto | Strong (append-only sections) | High (Rust, TS, C++, Go) | Traversal + depth limits | Canonical RPC envelopes and durable records |
-| FlatBuffers | Strong (vtable offsets) | Very high (mobile + web) | Built-in verifier | Polyglot IPC and sparse structured records |
-| `rkyv` + `bytecheck` | Limited (Rust type layout) | Rust-only | Mandatory `bytecheck` pass | Versioned local mmap caches and index pages |
+| Format               | Schema Evolution              | Cross-Language Support   | Validation Safety          | Best Fit in ID                              |
+| -------------------- | ----------------------------- | ------------------------ | -------------------------- | ------------------------------------------- |
+| Cap'n Proto          | Strong (append-only sections) | High (Rust, TS, C++, Go) | Traversal + depth limits   | Canonical RPC envelopes and durable records |
+| FlatBuffers          | Strong (vtable offsets)       | Very high (mobile + web) | Built-in verifier          | Polyglot IPC and sparse structured records  |
+| `rkyv` + `bytecheck` | Limited (Rust type layout)    | Rust-only                | Mandatory `bytecheck` pass | Versioned local mmap caches and index pages |
 
 ## 4. Design Takeaways for ID
 

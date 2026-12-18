@@ -4,7 +4,7 @@
 - **Track / Tasks**: Track H (`H289`, `H290`, `H291`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - PostgreSQL Documentation, *F.19. intarray -- manipulate arrays of integers*: https://www.postgresql.org/docs/current/intarray.html
+  - PostgreSQL Documentation, _F.19. intarray -- manipulate arrays of integers_: https://www.postgresql.org/docs/current/intarray.html
 
 ## 1. Domain Constraints, Functions, and Set Operators (H289)
 
@@ -26,11 +26,11 @@
 
 `intarray` ships three specialized index operator classes with distinct size, precision, and update trade-offs:
 
-| Operator Class | Index Type | Internal Approximation & Tunable Parameter | Best Workload |
-| :--- | :--- | :--- | :--- |
-| `gist__int_ops` | GiST (RD-tree) | Approximates an integer set as an array of integer ranges. Parameter `numranges` (default `100`, valid `1..=253`): higher values increase search precision at the cost of larger index keys. | Frequently updated tables with modest or clustered integer sets. |
-| `gist__intbig_ops` | GiST (RD-tree) | Approximates an integer set as a lossy bitmap signature. Parameter `siglen` (default `16` bytes, valid `1..=2024` bytes). | Frequently updated tables with large or wide-spread integer sets. |
-| `gin__int_ops` | GIN (non-default) | Inverted posting lists supporting `&&`, `@>`, `@@`, and `<@`. | Read-heavy / static datasets where faster lookups outweigh slower index builds and updates. |
+| Operator Class     | Index Type        | Internal Approximation & Tunable Parameter                                                                                                                                                   | Best Workload                                                                               |
+| :----------------- | :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------ |
+| `gist__int_ops`    | GiST (RD-tree)    | Approximates an integer set as an array of integer ranges. Parameter `numranges` (default `100`, valid `1..=253`): higher values increase search precision at the cost of larger index keys. | Frequently updated tables with modest or clustered integer sets.                            |
+| `gist__intbig_ops` | GiST (RD-tree)    | Approximates an integer set as a lossy bitmap signature. Parameter `siglen` (default `16` bytes, valid `1..=2024` bytes).                                                                    | Frequently updated tables with large or wide-spread integer sets.                           |
+| `gin__int_ops`     | GIN (non-default) | Inverted posting lists supporting `&&`, `@>`, `@@`, and `<@`.                                                                                                                                | Read-heavy / static datasets where faster lookups outweigh slower index builds and updates. |
 
 ## 4. Implementation Checklist for Spec-Gen Tooling
 

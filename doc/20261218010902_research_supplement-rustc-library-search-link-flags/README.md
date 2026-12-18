@@ -9,12 +9,12 @@
 
 The `-L` flag adds a directory to the compiler's library search path. An optional `KIND` prefix narrows which categories of libraries `rustc` looks for inside `PATH`:
 
-| `KIND` | Scope |
-| :--- | :--- |
-| `dependency` | Search for transitive Rust crate dependencies only. |
-| `crate` | Search for direct Rust crate dependencies only. |
-| `native` | Search for native libraries (e.g., `.a`, `.so`, `.dylib`, `.lib`). |
-| `framework` | Search for macOS frameworks only. |
+| `KIND`          | Scope                                                                  |
+| :-------------- | :--------------------------------------------------------------------- |
+| `dependency`    | Search for transitive Rust crate dependencies only.                    |
+| `crate`         | Search for direct Rust crate dependencies only.                        |
+| `native`        | Search for native libraries (e.g., `.a`, `.so`, `.dylib`, `.lib`).     |
+| `framework`     | Search for macOS frameworks only.                                      |
 | `all` (default) | Search for **all library kinds in this directory, except frameworks**. |
 
 When `KIND` is omitted (e.g., `-L /path/to/libs`), `rustc` defaults to `all`, which notably **excludes macOS frameworks** unless `-L framework=...` is explicitly passed.

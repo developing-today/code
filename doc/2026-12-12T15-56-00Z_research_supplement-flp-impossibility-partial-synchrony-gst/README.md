@@ -19,13 +19,14 @@ tuning cannot eliminate split-brain risks on its own.
 
 ## 2. The FLP Theorem & Core Intuition (`A88`)
 
-| Consensus Property | Definition | Status Under Pure Asynchrony + 1 Crash |
-| --- | --- | --- |
-| **Agreement (Safety)** | No two correct processes decide different values | Preserved by Raft/Paxos/PBFT even during arbitrary network delays |
-| **Validity (Safety)** | Any decided value was proposed by some process | Preserved regardless of timing |
-| **Termination (Liveness)** | Every correct process eventually decides | Cannot be guaranteed deterministically alongside Agreement + Validity in pure asynchrony |
+| Consensus Property         | Definition                                       | Status Under Pure Asynchrony + 1 Crash                                                   |
+| -------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| **Agreement (Safety)**     | No two correct processes decide different values | Preserved by Raft/Paxos/PBFT even during arbitrary network delays                        |
+| **Validity (Safety)**      | Any decided value was proposed by some process   | Preserved regardless of timing                                                           |
+| **Termination (Liveness)** | Every correct process eventually decides         | Cannot be guaranteed deterministically alongside Agreement + Validity in pure asynchrony |
 
 Core intuition:
+
 - In an asynchronous system, a process `p` waiting for a message from `q`
   cannot distinguish between "`q` has crashed" and "`q` (or the network) is
   merely slow."
@@ -44,7 +45,7 @@ To build solvable consensus, protocols relax either the **timing model** or
      which a known upper bound `Delta` on message delivery delay (and relative
      process speed bound) holds.
    - **Indulgent / Safety-Always Protocols**: Paxos, Raft, PBFT, and HotStuff
-     preserve **Safety (Agreement + Validity)** at *all* times (even before GST
+     preserve **Safety (Agreement + Validity)** at _all_ times (even before GST
      under total asynchrony) and guarantee **Liveness (Termination)** once the
      network stabilizes past GST.
 2. **Randomized Asynchronous Protocols (Ben-Or 1983 & Common Coins)**:
@@ -62,7 +63,7 @@ To build solvable consensus, protocols relax either the **timing model** or
   writes.
 - **Expect Liveness Stalls During Asynchrony**: When packet loss, asymmetric
   partitions, or GC pauses exceed election timeouts, Raft/Paxos/PBFT are
-  *designed* to stall rather than violate safety. Design clients with bounded
+  _designed_ to stall rather than violate safety. Design clients with bounded
   retries, circuit breakers, and explicit degraded-read policies.
 - **Randomized Election Timeouts**: Raft's randomized election timeouts do not
   violate FLP; they break split-vote symmetry probabilistically once the

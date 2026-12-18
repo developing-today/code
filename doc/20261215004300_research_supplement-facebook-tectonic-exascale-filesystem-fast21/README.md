@@ -7,7 +7,7 @@
 
 ## 1. Purpose and Scope
 
-This supplement synthesizes Satadru Pan et al., [*"Facebook's Tectonic Filesystem: Efficiency from Exascale"* (USENIX FAST '21, pp. 217-231)](https://files.usenix.org/s3fs-public/cdn/fast21-pan.pdf), alongside [Tectonic Architecture Summary](https://sayedalesawy.hashnode.dev/facebooks-tectonic-filesystem-efficiency-from-exascale), examining how Tectonic consolidates diverse exabyte-scale tenants onto a single datacenter-local distributed filesystem.
+This supplement synthesizes Satadru Pan et al., [_"Facebook's Tectonic Filesystem: Efficiency from Exascale"_ (USENIX FAST '21, pp. 217-231)](https://files.usenix.org/s3fs-public/cdn/fast21-pan.pdf), alongside [Tectonic Architecture Summary](https://sayedalesawy.hashnode.dev/facebooks-tectonic-filesystem-efficiency-from-exascale), examining how Tectonic consolidates diverse exabyte-scale tenants onto a single datacenter-local distributed filesystem.
 
 ## 2. Unifying Multitenant Storage & Per-Block Durability (`A241`)
 

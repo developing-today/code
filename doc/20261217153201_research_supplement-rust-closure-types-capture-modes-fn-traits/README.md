@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track D (`D403`-`D405`)
 - **Primary Source**:
-  - The Rust Reference, *Closure types*: https://doc.rust-lang.org/reference/types/closure.html
+  - The Rust Reference, _Closure types_: https://doc.rust-lang.org/reference/types/closure.html
 
 ## 1. Anonymous Closure Structs & Trait Hierarchy
 
@@ -21,7 +21,7 @@ All closures implement `FnOnce`, and the compiler automatically derives the most
 By default, the compiler infers the **least restrictive capture mode** per captured place: immutable borrow (`&T`), then unique immutable borrow (for dereferencing behind `&mut` in match guards), then mutable borrow (`&mut T`), then by-value move (`T`).
 
 - **`move` keyword**: Forces all captured places to be captured **by value** (moved or copied into the closure struct), detaching the closure's lifetime from stack borrows in the enclosing function (essential for spawning threads or returning `'static` futures).
-- **`move` does NOT downgrade `Fn`/`FnMut`**: A `move` closure can still implement `Fn` or `FnMut` even though it owns its captured values -- the callable trait depends on how the closure *uses* its captured fields inside its body, not on how it captured them.
+- **`move` does NOT downgrade `Fn`/`FnMut`**: A `move` closure can still implement `Fn` or `FnMut` even though it owns its captured values -- the callable trait depends on how the closure _uses_ its captured fields inside its body, not on how it captured them.
 
 ## 3. Edition 2021 Disjoint Field Capturing
 

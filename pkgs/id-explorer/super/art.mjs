@@ -1,4 +1,5 @@
 import {lanternScreen} from './lanterns.mjs'
+import {poseClock} from './expressions.mjs'
 import {stitch} from './wardrobe.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
@@ -87,8 +88,9 @@ function fallback(c,n,primary,trim,t) {
 
 export function art(api) {
   const neon=api.skin?.neon?.length?api.skin.neon:defaultNeon
-  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
-  const portraits=new Map()
+  const media=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
+  const reduced=()=>!!(api.stage?.()?.still||media?.matches)
+  const portraits=new Map(),motion=poseClock()
   let profiles=api.profiles
   if(!profiles && typeof document!=='undefined') {
     import('../community/portraits.mjs').then(module=>{profiles=module}).catch(()=>{})
@@ -108,12 +110,16 @@ export function art(api) {
       portraits.set(key,sprite)
     }
     const {head,n,primary,trim}=sprite
-    const ms=reduced || (p.id!==api.player?.id && !api.online()) ? 1200 : Date.now()+n%1321
-    const dance=p.emote==='dance',wave=p.emote==='wave',seat=p.emote==='sit',fall=p.emote==='fall'
+    const still=reduced() || (p.id!==api.player?.id && !api.online())
+    const now=Date.now(),ms=still?1200:now+n%1321
+    const pose=motion(id,p.emote,now,still)
+    const dance=p.emote==='dance'||p.emote==='dance_rave'
+    const oneArm=p.emote==='tip_hat'||p.emote==='wave'
+    const seat=p.emote==='sit'||p.emote==='sleep',fall=p.emote==='fall'
     const jump=Math.max(0,p.jump||0),buzz=p.drunk||0
-    const beat=Math.sin(ms/(dance?92:124))
-    const swing=(dance||p.moving)&&!reduced?beat:0
-    const bounce=reduced?0:Math.round(dance?Math.abs(beat)*5:p.moving?Math.abs(beat)*2:Math.sin(ms/382)*.7)
+    const beat=pose?.waveSin??Math.sin(ms/124)
+    const swing=(dance||p.moving)&&!still?beat:0
+    const bounce=still?0:Math.round(pose?.bobPx??(p.moving?Math.abs(beat)*2:Math.sin(ms/382)*.7))
     c.save()
     c.translate(Math.round(p.x),Math.round(p.y))
     c.fillStyle='#100e205e'
@@ -123,7 +129,7 @@ export function art(api) {
     c.scale(p.face===-1?-1:1,1)
     c.translate(0,seat?-8:-Math.round(jump))
     if(fall) {c.translate(-19,-3);c.rotate(Math.PI*.46)}
-    else if(!reduced) c.rotate((dance ? .14*swing : 0)+buzz*.19*Math.sin(ms/250))
+    else if(!still)c.rotate((pose?.tiltRad??0)+buzz*.19*Math.sin(ms/250))
     for(const side of [-1,1]) {
       const x=side*5-4+Math.round(swing*side*3)
       const y=seat?0:jump?(side===1?-6:-3):Math.round(-4*Math.max(0,side*swing))
@@ -149,8 +155,8 @@ export function art(api) {
     for(const side of [-1,1]) {
       c.save()
       c.translate(side*9,-18)
-      const raised=dance || (wave&&side===1) || jump>9
-      const angle=raised?2.42+.48*beat*side:.14+swing*.46*side
+      const angle=jump>9?2.42+.48*beat*side:pose&&(!oneArm||side===1)
+        ?pose.armAngle+(dance?side*.34*pose.armSwing:0):.14+swing*.46*side
       c.rotate(-side*angle)
       box(c,-4,-1,8,12,ink)
       box(c,-2,0,4,6,primary)
@@ -168,7 +174,14 @@ export function art(api) {
       box(c,5,-25,5,2,'#ff6e78')
       if(buzz>.45) glint(c,14,-40+Math.round(beat*3),'#ffe883')
     }
-    if(dance || wave) glint(c,18,-34+Math.round(beat*4),trim)
+    if(dance||oneArm||p.emote==='cheer')glint(c,18,-34+Math.round(beat*4),pose?.badge?.color??trim)
+    if(p.emote==='dance_rave'||p.emote==='cheer')glint(c,-20,-38-Math.round(beat*4),trim)
+    if(p.emote==='sleep'){
+      for(const [x,y] of [[13,-36],[19,-43]]){
+        const h=y+Math.round(beat*2)
+        box(c,x,h,5,1,ivory);box(c,x+2,h+1,2,2,ivory);box(c,x,h+3,5,1,ivory)
+      }
+    }
     c.restore()
   }
 
@@ -181,7 +194,7 @@ export function art(api) {
       active=new Set([api.player,...(api.online()?api.people():[])].map(p=>p?.game?.id??p?.game).filter(Boolean))
     }
     const live=active.has(id)
-    const t=reduced?0:Math.floor(now/110)+n%36
+    const t=reduced()?0:Math.floor(now/110)+n%36
     const color=neon[n%neon.length], accent=neon[((n>>>12)+1)%neon.length]
     const back=o.facing==='north'
     c.save()

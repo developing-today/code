@@ -17,13 +17,14 @@ compatible patterns across crate boundaries.
 
 ## 2. Compiler Rules Across Targets & Crate Boundaries (`D82`)
 
-| Annotated Item | Effect Inside Defining Crate | Effect in Downstream (External) Crates |
-| --- | --- | --- |
-| **`#[non_exhaustive] pub enum`** | **No effect**; exhaustive `match` still works and catches missed variants internally | Matching on listed variants never satisfies exhaustiveness; downstream `match` MUST include a wildcard (`_`) arm; non-exhaustive enums are always considered inhabited |
-| **`#[non_exhaustive] pub struct`** | **No effect**; struct literals and exhaustive destructuring work normally | Cannot be constructed with struct literal syntax (constructor visibility is capped at `pub(crate)`); pattern matching MUST use `StructPattern` with `..` |
-| **`#[non_exhaustive]` enum variant** | **No effect** | Tuple variant constructor visibility is capped at `pub(crate)`; matching MUST include `..`; cannot cast an enum with a non-exhaustive variant via `as u8` outside the defining crate |
+| Annotated Item                       | Effect Inside Defining Crate                                                         | Effect in Downstream (External) Crates                                                                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`#[non_exhaustive] pub enum`**     | **No effect**; exhaustive `match` still works and catches missed variants internally | Matching on listed variants never satisfies exhaustiveness; downstream `match` MUST include a wildcard (`_`) arm; non-exhaustive enums are always considered inhabited               |
+| **`#[non_exhaustive] pub struct`**   | **No effect**; struct literals and exhaustive destructuring work normally            | Cannot be constructed with struct literal syntax (constructor visibility is capped at `pub(crate)`); pattern matching MUST use `StructPattern` with `..`                             |
+| **`#[non_exhaustive]` enum variant** | **No effect**                                                                        | Tuple variant constructor visibility is capped at `pub(crate)`; matching MUST include `..`; cannot cast an enum with a non-exhaustive variant via `as u8` outside the defining crate |
 
 Primary references:
+
 - The Rust Reference -- Type System Attributes (`#[non_exhaustive]`): https://doc.rust-lang.org/reference/attributes/type_system.html
 
 ## 3. Common API Design Pitfalls (`D83`)
@@ -33,7 +34,7 @@ Primary references:
   fallback paths and confuses downstream callers about which branch handles
   future additions.
 - **Overusing `#[non_exhaustive]` on Closed Domain Enums**: Marking an enum
-  `#[non_exhaustive]` when adding a new variant *should* force callers to update
+  `#[non_exhaustive]` when adding a new variant _should_ force callers to update
   their business logic (e.g., a payment state machine) silently routes new
   variants into `_ => ...` fallbacks, hiding bugs instead of surfacing compile
   errors.

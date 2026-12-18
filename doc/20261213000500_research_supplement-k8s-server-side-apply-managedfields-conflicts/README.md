@@ -17,12 +17,12 @@ via `metadata.managedFields`.
 
 ## 2. `metadata.managedFields` & Field Manager Identity (`F109`)
 
-| Concept | Behavior in Server-Side Apply |
-| --- | --- |
+| Concept             | Behavior in Server-Side Apply                                                                                                 |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | **`managedFields`** | Server-maintained `ManagedFieldsEntry` array mapping each `(manager, operation, apiVersion)` workflow to its owned field tree |
-| **`operation`** | Recorded as `Apply` for SSA `PATCH` requests and `Update` for non-SSA updates/patches |
-| **`fieldManager`** | Explicit query parameter identifying the controller or CLI actor; non-SSA updates infer a manager from `User-Agent` |
-| **Inspection** | Omitted by default in `kubectl get`; pass `kubectl get ... --show-managed-fields -o yaml` to audit ownership |
+| **`operation`**     | Recorded as `Apply` for SSA `PATCH` requests and `Update` for non-SSA updates/patches                                         |
+| **`fieldManager`**  | Explicit query parameter identifying the controller or CLI actor; non-SSA updates infer a manager from `User-Agent`           |
+| **Inspection**      | Omitted by default in `kubectl get`; pass `kubectl get ... --show-managed-fields -o yaml` to audit ownership                  |
 
 - **Server-Owned Metadata**: Operators and controllers should treat
   `metadata.managedFields` as server-managed bookkeeping and avoid editing it
@@ -61,5 +61,5 @@ principled resolutions:
 
 - Kubernetes API Reference -- `ObjectMeta` (`managedFields`):
   https://kubernetes.io/docs/reference/kubernetes-api/definitions/object-meta-v1-meta/
-- Kubernetes Blog -- *Live and let live with Kluctl and Server Side Apply*:
+- Kubernetes Blog -- _Live and let live with Kluctl and Server Side Apply_:
   https://kubernetes.io/blog/2022/11/04/live-and-let-live-with-kluctl-and-ssa/

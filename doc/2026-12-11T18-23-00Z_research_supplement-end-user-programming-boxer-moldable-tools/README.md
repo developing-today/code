@@ -24,7 +24,7 @@ VisiCalc introduced a 2D spatial addressing model where data values and formulas
 
 ### 2.2 Spatial Containment and Dynamic Documents: Boxer & Potluck (A38)
 
-Andrea diSessa's Boxer system unified programs, data, and UI into nested visual boxes governed by "naive realism" - what you see inside a box *is* the computational state, editable directly in place (see [Andrea diSessa / Boxer Lineage](https://en.wikipedia.org/wiki/Andrea_diSessa)). Ink & Switch's Potluck extended this lineage to plain-text notes by attaching lightweight live searches, computed annotations, and interactive widgets directly onto user-authored prose (see [Ink & Switch: Potluck](https://www.inkandswitch.com/potluck/)).
+Andrea diSessa's Boxer system unified programs, data, and UI into nested visual boxes governed by "naive realism" - what you see inside a box _is_ the computational state, editable directly in place (see [Andrea diSessa / Boxer Lineage](https://en.wikipedia.org/wiki/Andrea_diSessa)). Ink & Switch's Potluck extended this lineage to plain-text notes by attaching lightweight live searches, computed annotations, and interactive widgets directly onto user-authored prose (see [Ink & Switch: Potluck](https://www.inkandswitch.com/potluck/)).
 
 - **Gradual enrichment**: Documents remain useful and readable even when computation is disabled or unavailable, avoiding lock-in to fragile opaque application binaries.
 
@@ -36,11 +36,11 @@ Glamorous Toolkit (feenk) demonstrates that generic text dumps and raw JSON tree
 
 ## 3. Comparative Summary
 
-| Precedent | Primary Abstraction | Live Visibility | Gradual Adoption | Key Lesson for ID |
-| --- | --- | --- | --- | --- |
-| VisiCalc | Spatial reactive cell grid | Full intermediate values | Plain data to formulas | Make reactive queries inspectable in place |
-| Boxer / Potluck | Nested boxes / live text annotations | Direct spatial state | Prose to live widgets | Keep underlying data readable without custom UI |
-| Glamorous Toolkit | Per-object moldable inspector views | Multi-view projections | Default view to custom views | Let schemas and users attach lightweight views |
+| Precedent         | Primary Abstraction                  | Live Visibility          | Gradual Adoption             | Key Lesson for ID                               |
+| ----------------- | ------------------------------------ | ------------------------ | ---------------------------- | ----------------------------------------------- |
+| VisiCalc          | Spatial reactive cell grid           | Full intermediate values | Plain data to formulas       | Make reactive queries inspectable in place      |
+| Boxer / Potluck   | Nested boxes / live text annotations | Direct spatial state     | Prose to live widgets        | Keep underlying data readable without custom UI |
+| Glamorous Toolkit | Per-object moldable inspector views  | Multi-view projections   | Default view to custom views | Let schemas and users attach lightweight views  |
 
 ## 4. Design Takeaways for ID
 

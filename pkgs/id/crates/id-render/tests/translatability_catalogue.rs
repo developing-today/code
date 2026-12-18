@@ -87,38 +87,24 @@ fn three_way_39_element_vocabulary_bijection_and_table_coverage() {
     );
 
     for kind in &catalogue_set {
-        if !matches!(kind.as_str(), "preference" | "note" | "embed-slot") {
-            let web_mapped = web_table::element_row(kind).is_some()
-                || web_table::variant_tag(kind, Some("1")).is_some()
-                || web_table::variant_tag(kind, Some("unordered")).is_some()
-                || web_table::variant_tag(kind, Some("text")).is_some()
-                || web_table::variant_tag(kind, Some("info")).is_some()
-                || web_table::variant_tag(kind, Some("data")).is_some();
-            assert!(
-                web_mapped,
-                "portable kind {kind:?} is unmapped in web_table"
-            );
-        }
+        let web_mapped = web_table::element_row(kind).is_some()
+            || web_table::variant_tag(kind, Some("1")).is_some()
+            || web_table::variant_tag(kind, Some("unordered")).is_some()
+            || web_table::variant_tag(kind, Some("text")).is_some()
+            || web_table::variant_tag(kind, Some("info")).is_some()
+            || web_table::variant_tag(kind, Some("data")).is_some();
+        assert!(
+            web_mapped,
+            "portable kind {kind:?} is unmapped in web_table"
+        );
 
-        if !matches!(
-            kind.as_str(),
-            "preference"
-                | "note"
-                | "code"
-                | "pre"
-                | "divider"
-                | "panel"
-                | "split"
-                | "status-bar"
-                | "embed-slot"
-        ) {
-            let native_mapped = native_table::control_row(kind).is_some()
-                || native_table::variant_control(kind, Some("text"), "mac").is_some();
-            assert!(
-                native_mapped,
-                "portable kind {kind:?} is unmapped in native_table"
-            );
-        }
+        let native_mapped = native_table::control_row(kind).is_some()
+            || native_table::variant_control(kind, Some("text"), "mac").is_some()
+            || native_table::variant_control(kind, None, "mac").is_some();
+        assert!(
+            native_mapped,
+            "portable kind {kind:?} is unmapped in native_table"
+        );
     }
 
     for non_interactive in ["code", "pre", "divider", "panel", "split", "status-bar"] {

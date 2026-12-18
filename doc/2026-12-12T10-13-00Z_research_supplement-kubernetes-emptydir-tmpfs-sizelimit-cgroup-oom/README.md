@@ -16,14 +16,15 @@ omitted or mis-sized.
 
 ## 2. Accounting & Failure-Mode Semantics (`F73`)
 
-| Configuration | Accounting Target | Behavior When Exceeded |
-| --- | --- | --- |
-| **Default `emptyDir` (disk-backed)** | Container / Pod `ephemeral-storage` | Kubelet evicts the entire Pod (`Failed` / `Evicted`) when `limits.ephemeral-storage` is exceeded |
-| **`emptyDir` with `medium: Memory`, NO `sizeLimit`** | Container cgroup memory (`limits.memory`) | Volume can grow up to the Pod's memory limit; exceeding `limits.memory` triggers kernel OOM-killer (exit code `137` / `OOMKilled`) |
-| **`emptyDir` with `medium: Memory` + `sizeLimit < limits.memory`** | Capped at `sizeLimit` by `tmpfs` mount and counted toward memory | Writes past `sizeLimit` return `ENOSPC` (`No space left on device`) before the container hits its memory cgroup limit, avoiding an OOM-kill |
-| **In-Place Memory-Backed Resize (`InPlacePodVerticalScalingMemoryBackedVolumes`)** | Pod `/resize` subresource on `emptyDir.sizeLimit` | Supported in-place ONLY on **cgroup v2** nodes; rejected as infeasible on cgroup v1 nodes; disk-backed `emptyDir` and PVs cannot be resized via `/resize` |
+| Configuration                                                                      | Accounting Target                                                | Behavior When Exceeded                                                                                                                                    |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Default `emptyDir` (disk-backed)**                                               | Container / Pod `ephemeral-storage`                              | Kubelet evicts the entire Pod (`Failed` / `Evicted`) when `limits.ephemeral-storage` is exceeded                                                          |
+| **`emptyDir` with `medium: Memory`, NO `sizeLimit`**                               | Container cgroup memory (`limits.memory`)                        | Volume can grow up to the Pod's memory limit; exceeding `limits.memory` triggers kernel OOM-killer (exit code `137` / `OOMKilled`)                        |
+| **`emptyDir` with `medium: Memory` + `sizeLimit < limits.memory`**                 | Capped at `sizeLimit` by `tmpfs` mount and counted toward memory | Writes past `sizeLimit` return `ENOSPC` (`No space left on device`) before the container hits its memory cgroup limit, avoiding an OOM-kill               |
+| **In-Place Memory-Backed Resize (`InPlacePodVerticalScalingMemoryBackedVolumes`)** | Pod `/resize` subresource on `emptyDir.sizeLimit`                | Supported in-place ONLY on **cgroup v2** nodes; rejected as infeasible on cgroup v1 nodes; disk-backed `emptyDir` and PVs cannot be resized via `/resize` |
 
 Primary references:
+
 - Kubernetes Official Docs -- Resource Management for Pods and Containers (`emptyDir` `medium: Memory` accounting): https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
 - Kubernetes Official Docs -- Resize CPU and Memory Resources Assigned to Containers (Memory-Backed Volume Resizing): https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/
 

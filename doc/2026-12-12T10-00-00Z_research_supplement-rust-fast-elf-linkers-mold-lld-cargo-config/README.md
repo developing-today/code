@@ -15,14 +15,15 @@ rapid edit-compile-test cycles without altering Rust semantics.
 
 ## 2. Linker Comparison & Cargo Configuration (`I70`)
 
-| Linker / Method | Characteristics | Typical Invocation |
-| --- | --- | --- |
-| **GNU `ld` (default)** | Ubiquitous, single-threaded bottleneck on large debug ELF binaries | Implicit system default |
-| **LLVM `lld`** | Mature, widely packaged across Linux distros and Rust toolchains | `rustflags = ["-C", "link-arg=-fuse-ld=lld"]` |
-| **`mold`** | High-concurrency drop-in Unix ELF linker by the original author of LLVM `lld`; in August 2026 benchmarks, links 4.9x faster than `lld` and 1.9x faster than `wild` at the median across large C/C++/Rust binaries; supports x86-64, ARM 32/64, RISC-V 32/64 | `rustflags = ["-C", "link-arg=-fuse-ld=mold"]` |
-| **`mold -run`** | Intercepts linker invocation when gcc's `-fuse-ld=` does not accept a custom path or older gcc lacks `mold` support | `mold -run cargo build` / `mold -run cargo test` |
+| Linker / Method        | Characteristics                                                                                                                                                                                                                                             | Typical Invocation                               |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| **GNU `ld` (default)** | Ubiquitous, single-threaded bottleneck on large debug ELF binaries                                                                                                                                                                                          | Implicit system default                          |
+| **LLVM `lld`**         | Mature, widely packaged across Linux distros and Rust toolchains                                                                                                                                                                                            | `rustflags = ["-C", "link-arg=-fuse-ld=lld"]`    |
+| **`mold`**             | High-concurrency drop-in Unix ELF linker by the original author of LLVM `lld`; in August 2026 benchmarks, links 4.9x faster than `lld` and 1.9x faster than `wild` at the median across large C/C++/Rust binaries; supports x86-64, ARM 32/64, RISC-V 32/64 | `rustflags = ["-C", "link-arg=-fuse-ld=mold"]`   |
+| **`mold -run`**        | Intercepts linker invocation when gcc's `-fuse-ld=` does not accept a custom path or older gcc lacks `mold` support                                                                                                                                         | `mold -run cargo build` / `mold -run cargo test` |
 
 Example `.cargo/config.toml` target configuration:
+
 ```toml
 [target.x86_64-unknown-linux-gnu]
 linker = "clang"
@@ -30,6 +31,7 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 ```
 
 Primary references:
+
 - `mold` Official Repository & Benchmarks (`rui314/mold`): https://github.com/rui314/mold
 
 ## 3. Adoption Pitfalls & CI Hygiene (`I71`)

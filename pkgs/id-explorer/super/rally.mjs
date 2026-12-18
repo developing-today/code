@@ -259,7 +259,7 @@ export function rally(api,watch=false,deal) {
     catch(error){message.textContent=error.message||'Backup unavailable'}
     finally {busy=restore.disabled=remove.disabled=false}
   }
-  if (!watch && sdk.replayArchive) sdk.replayArchive().then(a=>{
+  if (!api.place && !watch && sdk.replayArchive) sdk.replayArchive().then(a=>{
     if (closed||!a) return
     const scope=typeof api.owner==='function' ? api.owner() : api.owner
     if (!scope || scope!==a.owner) {
@@ -314,7 +314,7 @@ export function rally(api,watch=false,deal) {
     let text
     if (playing()) text=mode==='practice' ? 'Practice'+(offline ? ' *' : '') : team+' · '+seconds+'s to pass'
     else if (!connected) text=summary||'Offline *'
-    else if (active()) text=(player?.name || team)+' · '+seconds+'s'
+    else if (active()) text=(api.contacts?.label(player) || player?.name || team)+' · '+seconds+'s'
     else if (room.round===6) text=room.a===room.b ? 'Draw' : (room.a>room.b ? 'Jade' : 'Rose')+' wins'
     else text=summary || (watch ? 'Waiting for players' : team+' · turn '+(room.round+1)+'/6')
     if (!viewer && status.textContent!==text) status.textContent=text

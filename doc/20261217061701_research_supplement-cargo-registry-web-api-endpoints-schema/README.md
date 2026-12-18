@@ -12,15 +12,15 @@ For requests requiring authentication, Cargo sends the configured API token in t
 
 ## 2. Endpoint Reference (`/api/v1/crates`)
 
-| Action | Method & Path | Auth | Content-Type / Query | Success Payload |
-| --- | --- | --- | --- | --- |
-| Publish | `PUT /api/v1/crates/new` | Required | `application/octet-stream` (binary framed body) | JSON object (optional warnings) |
-| Yank | `DELETE /api/v1/crates/{crate_name}/{version}/yank` | Required | No body | `{"ok": true}` |
-| Unyank | `PUT /api/v1/crates/{crate_name}/{version}/unyank` | Required | No body | `{"ok": true}` |
-| Owners: List | `GET /api/v1/crates/{crate_name}/owners` | Required | No body | `{"users": [{"id": u32, "login": "...", "name": ...}]}` |
-| Owners: Add | `PUT /api/v1/crates/{crate_name}/owners` | Required | `application/json` (`{"users": ["..."]}`) | JSON response |
-| Owners: Remove | `DELETE /api/v1/crates/{crate_name}/owners` | Required | `application/json` (`{"users": ["..."]}`) | JSON response |
-| Search | `GET /api/v1/crates` | Not included | `q` (query), `per_page` (default `10`, max `100`) | `{"crates": [{"name", "max_version", "description"}], "meta": {...}}` |
+| Action         | Method & Path                                       | Auth         | Content-Type / Query                              | Success Payload                                                       |
+| -------------- | --------------------------------------------------- | ------------ | ------------------------------------------------- | --------------------------------------------------------------------- |
+| Publish        | `PUT /api/v1/crates/new`                            | Required     | `application/octet-stream` (binary framed body)   | JSON object (optional warnings)                                       |
+| Yank           | `DELETE /api/v1/crates/{crate_name}/{version}/yank` | Required     | No body                                           | `{"ok": true}`                                                        |
+| Unyank         | `PUT /api/v1/crates/{crate_name}/{version}/unyank`  | Required     | No body                                           | `{"ok": true}`                                                        |
+| Owners: List   | `GET /api/v1/crates/{crate_name}/owners`            | Required     | No body                                           | `{"users": [{"id": u32, "login": "...", "name": ...}]}`               |
+| Owners: Add    | `PUT /api/v1/crates/{crate_name}/owners`            | Required     | `application/json` (`{"users": ["..."]}`)         | JSON response                                                         |
+| Owners: Remove | `DELETE /api/v1/crates/{crate_name}/owners`         | Required     | `application/json` (`{"users": ["..."]}`)         | JSON response                                                         |
+| Search         | `GET /api/v1/crates`                                | Not included | `q` (query), `per_page` (default `10`, max `100`) | `{"crates": [{"name", "max_version", "description"}], "meta": {...}}` |
 
 ## 3. Binary Request Body Framing for `PUT /api/v1/crates/new`
 

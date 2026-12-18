@@ -16,11 +16,11 @@ makes fleet-wide `absent()` alerts silently blind.
 
 ## 2. Explicit Staleness Markers vs `--query.lookback-delta` (`G112`)
 
-| Scenario | Prometheus Behavior | Query Impact |
-| --- | --- | --- |
-| **Series disappears or scrape fails (scrape-timestamped)** | Prometheus appends an explicit staleness marker (`StaleNaN`) | Instant queries immediately stop returning the old value, even within the 5m lookback window |
-| **Healthy slow scrape (`scrape_interval > 5m`)** | No staleness marker written, but newest sample ages past `--query.lookback-delta` (`5m`) | Plain instant selectors silently drop the healthy series until the next scrape arrives |
-| **Exporter-supplied explicit timestamps** | Staleness markers are NOT tracked by default unless `track_timestamps_staleness: true` is configured | Stopped series linger at their last value for the full 5m lookback window before disappearing |
+| Scenario                                                   | Prometheus Behavior                                                                                  | Query Impact                                                                                  |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| **Series disappears or scrape fails (scrape-timestamped)** | Prometheus appends an explicit staleness marker (`StaleNaN`)                                         | Instant queries immediately stop returning the old value, even within the 5m lookback window  |
+| **Healthy slow scrape (`scrape_interval > 5m`)**           | No staleness marker written, but newest sample ages past `--query.lookback-delta` (`5m`)             | Plain instant selectors silently drop the healthy series until the next scrape arrives        |
+| **Exporter-supplied explicit timestamps**                  | Staleness markers are NOT tracked by default unless `track_timestamps_staleness: true` is configured | Stopped series linger at their last value for the full 5m lookback window before disappearing |
 
 ## 3. Handling Slowly Scraped Jobs Without Global Lookback Inflation (`G113`)
 

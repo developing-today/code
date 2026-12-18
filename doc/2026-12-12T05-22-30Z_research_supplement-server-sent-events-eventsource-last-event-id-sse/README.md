@@ -15,14 +15,15 @@ automatic browser reconnection and cursor resumption via `EventSource`.
 
 ## 2. SSE Wire Format & `EventSource` Semantics (`C58`)
 
-| Protocol Element | Behavior | Operational Detail |
-| --- | --- | --- |
-| **Directionality** | Strictly one-way (server -> client over HTTP) | Pair with standard HTTP `POST`/`PATCH` for client-to-server commands |
-| **`id:` Field & `Last-Event-ID`** | Sets the `EventSource` object's last event ID value | Automatically sent by the browser on reconnect so the server can replay missed events |
-| **`retry:` Field** | Reconnection wait time in milliseconds (must be an integer; non-integers are ignored) | Allows the server to dynamically tune client reconnect backoff under load |
-| **Unknown Fields / Comments** | Unknown field names are ignored; `:` comment lines act as keep-alives | Periodic comment heartbeats prevent idle NAT/proxy connection drops |
+| Protocol Element                  | Behavior                                                                              | Operational Detail                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **Directionality**                | Strictly one-way (server -> client over HTTP)                                         | Pair with standard HTTP `POST`/`PATCH` for client-to-server commands                  |
+| **`id:` Field & `Last-Event-ID`** | Sets the `EventSource` object's last event ID value                                   | Automatically sent by the browser on reconnect so the server can replay missed events |
+| **`retry:` Field**                | Reconnection wait time in milliseconds (must be an integer; non-integers are ignored) | Allows the server to dynamically tune client reconnect backoff under load             |
+| **Unknown Fields / Comments**     | Unknown field names are ignored; `:` comment lines act as keep-alives                 | Periodic comment heartbeats prevent idle NAT/proxy connection drops                   |
 
 Primary references:
+
 - MDN Using server-sent events (`EventSource`, `id`, `retry` fields): https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events
 - MDN `ExtendableMessageEvent.lastEventId` (Service Worker SSE reference): https://developer.mozilla.org/en-US/docs/Web/API/ExtendableMessageEvent/lastEventId
 

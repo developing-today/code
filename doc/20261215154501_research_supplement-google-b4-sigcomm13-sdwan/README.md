@@ -2,7 +2,7 @@
 
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b212` / Track A (`A280`-`A282`)
-- **Primary Reference**: Jain et al., *B4: Experience with a Globally-Deployed Software Defined WAN*, ACM SIGCOMM 2013, pp. 3-14 (`https://conferences.sigcomm.org/sigcomm/2013/papers/sigcomm/p3.pdf`).
+- **Primary Reference**: Jain et al., _B4: Experience with a Globally-Deployed Software Defined WAN_, ACM SIGCOMM 2013, pp. 3-14 (`https://conferences.sigcomm.org/sigcomm/2013/papers/sigcomm/p3.pdf`).
 
 ## 1. Scope and System Context
 

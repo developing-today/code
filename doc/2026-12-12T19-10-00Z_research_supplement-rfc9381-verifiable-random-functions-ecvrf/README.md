@@ -16,11 +16,11 @@ DNSSEC NSEC5, leader election, and tamper-evident randomness beacons.
 
 ## 2. Formal Security Properties & ECVRF API (`B97`)
 
-| Property | Security Guarantee | Implementation Requirement |
-| --- | --- | --- |
-| **Uniqueness** | For any fixed `PK` and `alpha`, at most one valid `beta` exists -- the key holder cannot "reroll" outputs | Bind `Gamma` into the challenge hash `c = Hash(Y, H, Gamma, U, V)` and enable `validate_key = TRUE` in `ECVRF_verify` for *full uniqueness* under malicious keys |
-| **Collision Resistance** | Computationally infeasible to find distinct inputs `alpha_1 != alpha_2` mapping to the same `beta` | Full collision resistance requires `validate_key = TRUE` during verification |
-| **Pseudorandomness** | Without `pi` (and without `SK`), `beta` is indistinguishable from uniform random even given outputs on other inputs | Use high-entropy key generation and RFC 9380 hash-to-curve suites (`ECVRF-EDWARDS25519-SHA512-ELL2`, `ECVRF-P256-SHA256-SSWU`) for constant-time `encode_to_curve` |
+| Property                 | Security Guarantee                                                                                                  | Implementation Requirement                                                                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Uniqueness**           | For any fixed `PK` and `alpha`, at most one valid `beta` exists -- the key holder cannot "reroll" outputs           | Bind `Gamma` into the challenge hash `c = Hash(Y, H, Gamma, U, V)` and enable `validate_key = TRUE` in `ECVRF_verify` for _full uniqueness_ under malicious keys   |
+| **Collision Resistance** | Computationally infeasible to find distinct inputs `alpha_1 != alpha_2` mapping to the same `beta`                  | Full collision resistance requires `validate_key = TRUE` during verification                                                                                       |
+| **Pseudorandomness**     | Without `pi` (and without `SK`), `beta` is indistinguishable from uniform random even given outputs on other inputs | Use high-entropy key generation and RFC 9380 hash-to-curve suites (`ECVRF-EDWARDS25519-SHA512-ELL2`, `ECVRF-P256-SHA256-SSWU`) for constant-time `encode_to_curve` |
 
 - **Three Core Operations**:
   1. `ECVRF_prove(SK, alpha) -> pi`: hashes `alpha` to curve point `H`,
@@ -39,7 +39,7 @@ DNSSEC NSEC5, leader election, and tamper-evident randomness beacons.
   prover can forge multiple valid proofs for the same `alpha` or bias
   committee-selection lotteries.
 - **Proofs Provide No Secrecy for `alpha`**: Per RFC 9381 Section 7.6, the
-  proof `pi` is *not* designed to hide the input `alpha`. Anyone knowing `PK`
+  proof `pi` is _not_ designed to hide the input `alpha`. Anyone knowing `PK`
   and `pi` can run an offline dictionary attack to test candidate `alpha`
   values; never feed low-entropy PII directly as `alpha` without salting or
   blinding.

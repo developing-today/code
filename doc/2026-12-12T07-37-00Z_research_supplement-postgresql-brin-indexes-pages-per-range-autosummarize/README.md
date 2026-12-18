@@ -16,15 +16,16 @@ skip non-matching table ranges.
 
 ## 2. BRIN Architecture, Parameters & Operator Classes (`H64`)
 
-| Knob / Operator Class | Behavior | When to Use |
-| --- | --- | --- |
-| **`pages_per_range`** (default `128`, i.e., 1 MiB of 8 KiB pages) | Controls how many heap pages each BRIN summary entry covers; smaller values yield finer pruning at slightly larger index size | Tune down (e.g., `16`-`64`) on high-cardinality or moderately clustered tables; keep `64`-`128` on strictly append-only time-series |
-| **`autosummarize = on`** (default `off`) | Requests autovacuum to summarize a filled page range as soon as the first tuple lands in the next range | Enable on active append-only tables so recent tail ranges do not remain unsummarized until the next table `VACUUM` |
-| **`minmax_ops`** (default) | Stores a single `(min, max)` pair per block range | Best for strictly monotonic columns (`created_at`, `BIGSERIAL`, UUIDv7) |
-| **`minmax_multi_ops`** | Stores multiple smaller `(min, max)` intervals per block range | Tolerates occasional out-of-order inserts or outliers without blowing up a whole range's bounds |
-| **`bloom_ops`** | Builds a Bloom filter over 32-bit hashes of values in the range (equality `=` only) | Useful for poorly correlated or random equality-lookup columns (e.g., UUIDv4, tenant/device IDs) with bounded distinct values per range |
+| Knob / Operator Class                                             | Behavior                                                                                                                      | When to Use                                                                                                                             |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **`pages_per_range`** (default `128`, i.e., 1 MiB of 8 KiB pages) | Controls how many heap pages each BRIN summary entry covers; smaller values yield finer pruning at slightly larger index size | Tune down (e.g., `16`-`64`) on high-cardinality or moderately clustered tables; keep `64`-`128` on strictly append-only time-series     |
+| **`autosummarize = on`** (default `off`)                          | Requests autovacuum to summarize a filled page range as soon as the first tuple lands in the next range                       | Enable on active append-only tables so recent tail ranges do not remain unsummarized until the next table `VACUUM`                      |
+| **`minmax_ops`** (default)                                        | Stores a single `(min, max)` pair per block range                                                                             | Best for strictly monotonic columns (`created_at`, `BIGSERIAL`, UUIDv7)                                                                 |
+| **`minmax_multi_ops`**                                            | Stores multiple smaller `(min, max)` intervals per block range                                                                | Tolerates occasional out-of-order inserts or outliers without blowing up a whole range's bounds                                         |
+| **`bloom_ops`**                                                   | Builds a Bloom filter over 32-bit hashes of values in the range (equality `=` only)                                           | Useful for poorly correlated or random equality-lookup columns (e.g., UUIDv4, tenant/device IDs) with bounded distinct values per range |
 
 Primary references:
+
 - PostgreSQL Documentation -- BRIN Indexes (`pages_per_range`, `autosummarize`, maintenance functions): https://www.postgresql.org/docs/current/brin.html
 - PostgreSQL Documentation -- BRIN Built-in Operator Classes (`minmax`, `minmax-multi`, `bloom`): https://www.postgresql.org/docs/16/brin-builtin-opclasses.html
 

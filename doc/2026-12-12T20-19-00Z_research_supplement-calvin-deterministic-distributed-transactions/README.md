@@ -11,16 +11,16 @@ Traditional distributed ACID databases (such as Spanner) execute cross-shard
 transactions under two-phase locking (2PL) and finalize them with two-phase
 commit (2PC), holding locks across WAN coordinator round trips and inflating
 contention footprints. Calvin (Thomson et al., SIGMOD 2012) eliminates 2PC
-altogether by agreeing on a global transaction input order *before* execution
+altogether by agreeing on a global transaction input order _before_ execution
 and running a deterministic lock manager across replicas.
 
 ## 2. Three-Layer Architecture & Deterministic Locking (`A100`)
 
-| Layer | Responsibility | Key Mechanism |
-| --- | --- | --- |
-| **Sequencing Layer** | Globally orders transaction inputs before execution | Collects requests into short epochs (e.g., 10 ms), replicates transaction *inputs* (asynchronously or via Paxos) rather than physical write effects |
-| **Scheduling Layer** | Executes ordered transactions deterministically | Strict 2PL with one ordering invariant: if `T_A` precedes `T_B` in the global sequence and both access record `R`, `T_A` MUST request and acquire its lock on `R` before `T_B` |
-| **Storage Layer** | Pluggable CRUD key-value/record store | Replicas apply identical deterministic execution plans, reaching identical states without distributed commit coordination |
+| Layer                | Responsibility                                      | Key Mechanism                                                                                                                                                                  |
+| -------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Sequencing Layer** | Globally orders transaction inputs before execution | Collects requests into short epochs (e.g., 10 ms), replicates transaction _inputs_ (asynchronously or via Paxos) rather than physical write effects                            |
+| **Scheduling Layer** | Executes ordered transactions deterministically     | Strict 2PL with one ordering invariant: if `T_A` precedes `T_B` in the global sequence and both access record `R`, `T_A` MUST request and acquire its lock on `R` before `T_B` |
+| **Storage Layer**    | Pluggable CRUD key-value/record store               | Replicas apply identical deterministic execution plans, reaching identical states without distributed commit coordination                                                      |
 
 - **No Distributed Commit Protocol**: Because non-deterministic aborts (such as
   node crashes) are masked by active replication and deterministic logic runs
@@ -32,7 +32,7 @@ and running a deterministic lock manager across replicas.
 - **Optimistic Lock Location Prediction (OLLP)**: Deterministic locking
   requires knowing a transaction's full read/write set up front. For dependent
   transactions whose keys depend on an initial lookup (e.g., secondary index
-  reads), Calvin runs an unreplicated *reconnaissance query* first to discover
+  reads), Calvin runs an unreplicated _reconnaissance query_ first to discover
   keys, submits the transaction with those keys, and validates after lock
   acquisition that the read set did not change (retrying if stale).
 - **Disk Prefetching**: To avoid stalling lock holders on cold disk reads,

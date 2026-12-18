@@ -5,7 +5,7 @@
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
   - OpenTelemetry Collector Contrib, `exporter/loadbalancingexporter/README.md`: https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/loadbalancingexporter/README.md
-  - OpenTelemetry Collector Documentation, *Gateway deployment pattern*: https://opentelemetry.io/docs/collector/deploy/gateway/
+  - OpenTelemetry Collector Documentation, _Gateway deployment pattern_: https://opentelemetry.io/docs/collector/deploy/gateway/
 
 ## 1. Consistent-Hashing Architecture and Routing Keys (G286)
 
@@ -13,11 +13,11 @@ The `loadbalancingexporter` runs on a first-tier OpenTelemetry Collector layer t
 
 ### Supported `routing_key` Modes
 
-| `routing_key` Value | Hash Input | Primary Use Case |
-| :--- | :--- | :--- |
-| `traceID` | Trace ID of each span | Tail-based sampling (`tailsamplingprocessor`), where every span of a trace must reach the same second-tier Collector. |
-| `service` | `service.name` resource attribute | Service-scoped aggregations such as `spanmetricsconnector`, keeping all spans of a service on one Collector for accurate counters and single-writer discipline. |
-| `attributes` | Configured `routing_attributes` | Tenant, namespace, or custom resource-attribute affinity (for example, `k8s.namespace.name`). |
+| `routing_key` Value | Hash Input                        | Primary Use Case                                                                                                                                                |
+| :------------------ | :-------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `traceID`           | Trace ID of each span             | Tail-based sampling (`tailsamplingprocessor`), where every span of a trace must reach the same second-tier Collector.                                           |
+| `service`           | `service.name` resource attribute | Service-scoped aggregations such as `spanmetricsconnector`, keeping all spans of a service on one Collector for accurate counters and single-writer discipline. |
+| `attributes`        | Configured `routing_attributes`   | Tenant, namespace, or custom resource-attribute affinity (for example, `k8s.namespace.name`).                                                                   |
 
 The exporter's `protocol.otlp` subkey configures the OTLP exporter template used for every backend; its `endpoint` field must not be set manually because the load balancer overrides it per resolved backend.
 

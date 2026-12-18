@@ -19,13 +19,14 @@ large blob transfers share the same peer connection.
 `quinn_proto::congestion` exposes pluggable `Controller` implementations behind a
 `ControllerFactory` trait:
 
-| Controller | Primary Signal | Window Growth Model | Strengths | Trade-offs |
-| --- | --- | --- | --- | --- |
-| **NewReno** (RFC 9002 baseline) | Packet loss & ECN-CE | Additive increase / multiplicative decrease (AIMD) | Simple, conservative, predictable baseline | Slow recovery on high-BDP (fast, long-distance) links |
-| **CUBIC** (RFC 9438) | Packet loss & ECN-CE | Cubic function of time since last congestion event | Widely deployed standard default; scales cleanly on high-BDP WAN links | Loss-based: fills deep router buffers (bufferbloat) before backing off |
-| **BBR** (`BbrConfig`) | Delivery rate & min-RTT estimates | Bottleneck bandwidth and round-trip propagation pacing | Avoids standing queues on shallow/bufferbloated links; keeps interactive RTT low | Can be aggressive against loss-based flows if misconfigured; requires accurate pacing |
+| Controller                      | Primary Signal                    | Window Growth Model                                    | Strengths                                                                        | Trade-offs                                                                            |
+| ------------------------------- | --------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **NewReno** (RFC 9002 baseline) | Packet loss & ECN-CE              | Additive increase / multiplicative decrease (AIMD)     | Simple, conservative, predictable baseline                                       | Slow recovery on high-BDP (fast, long-distance) links                                 |
+| **CUBIC** (RFC 9438)            | Packet loss & ECN-CE              | Cubic function of time since last congestion event     | Widely deployed standard default; scales cleanly on high-BDP WAN links           | Loss-based: fills deep router buffers (bufferbloat) before backing off                |
+| **BBR** (`BbrConfig`)           | Delivery rate & min-RTT estimates | Bottleneck bandwidth and round-trip propagation pacing | Avoids standing queues on shallow/bufferbloated links; keeps interactive RTT low | Can be aggressive against loss-based flows if misconfigured; requires accurate pacing |
 
 Primary references:
+
 - RFC 9002 (QUIC Loss Detection and Congestion Control): https://www.rfc-editor.org/info/rfc9002
 - RFC 9438 (CUBIC for Fast and Long-Distance Networks): https://www.rfc-editor.org/info/rfc9438/
 - RFC 3168 (Explicit Congestion Notification in IP): https://www.rfc-editor.org/info/rfc3168/
@@ -36,7 +37,7 @@ Primary references:
 
 - **Explicit Congestion Notification (RFC 3168 / RFC 9002 Section 7.1)**: Once a QUIC
   path is validated as ECN-capable, an increase in peer-reported ECN-CE (Congestion
-  Experienced) counts triggers the same congestion response as packet loss -- *without*
+  Experienced) counts triggers the same congestion response as packet loss -- _without_
   dropping packets or incurring retransmission latency.
 - **Per-Path Isolation**: Under RFC 9002, congestion state is strictly per network
   path. When an `iroh` peer migrates from a relay path to a direct UDP hole-punched

@@ -37,12 +37,12 @@ Kernel-space WireGuard delivers line-rate throughput with minimal context switch
 
 ## 3. Design Implications for ID
 
-| Transport Need | Recommended Pattern for ID | Guardrail |
-| :--- | :--- | :--- |
-| Known-peer 1-RTT sync | `Noise_IK` (or QUIC + pinned Ed25519 peer IDs) | Enforce TAI64N timestamp or nonce replay protection on first-flight messages |
-| Open peer discovery | `Noise_XX` for mutual static-key exchange with passive identity hiding | Pin discovered static keys in local trust/petname store on first contact |
-| Exposed UDP listeners | Silent-drop unauthenticated packets; stateless cookie under load | Never emit verbose error packets to unauthenticated UDP senders |
-| Privilege model | Pure user-space networking by default; optional overlay-agnostic bind address | Never require `CAP_NET_ADMIN` or custom kernel modules for normal ID use |
+| Transport Need        | Recommended Pattern for ID                                                    | Guardrail                                                                    |
+| :-------------------- | :---------------------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| Known-peer 1-RTT sync | `Noise_IK` (or QUIC + pinned Ed25519 peer IDs)                                | Enforce TAI64N timestamp or nonce replay protection on first-flight messages |
+| Open peer discovery   | `Noise_XX` for mutual static-key exchange with passive identity hiding        | Pin discovered static keys in local trust/petname store on first contact     |
+| Exposed UDP listeners | Silent-drop unauthenticated packets; stateless cookie under load              | Never emit verbose error packets to unauthenticated UDP senders              |
+| Privilege model       | Pure user-space networking by default; optional overlay-agnostic bind address | Never require `CAP_NET_ADMIN` or custom kernel modules for normal ID use     |
 
 ## 4. Open Questions and Follow-Up Hooks
 

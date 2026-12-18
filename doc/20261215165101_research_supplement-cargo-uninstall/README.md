@@ -5,7 +5,7 @@
 - **Primary References**:
   - The Cargo Book: `cargo uninstall` (`https://doc.rust-lang.org/cargo/commands/cargo-uninstall.html`).
   - The Cargo Book: `cargo install` (`https://doc.rust-lang.org/cargo/commands/cargo-install.html`).
-  - The Cargo Book: *Configuration* (`https://doc.rust-lang.org/cargo/reference/config.html`).
+  - The Cargo Book: _Configuration_ (`https://doc.rust-lang.org/cargo/reference/config.html`).
 
 ## 1. Command Scope and Selection Options
 

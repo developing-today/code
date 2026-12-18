@@ -18,13 +18,13 @@
 
 Key CLI options documented for `cargo generate-lockfile`:
 
-| Flag | Role |
-| --- | --- |
-| `--manifest-path <PATH>` | Target a specific `Cargo.toml` outside the current working directory. |
-| `--ignore-rust-version` | Bypass `package.rust-version` (MSRV) checks during dependency resolution. |
+| Flag                                    | Role                                                                                                                                                 |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--manifest-path <PATH>`                | Target a specific `Cargo.toml` outside the current working directory.                                                                                |
+| `--ignore-rust-version`                 | Bypass `package.rust-version` (MSRV) checks during dependency resolution.                                                                            |
 | `--publish-time <yyyy-mm-ddThh:mm:ssZ>` | Restrict registry resolution to crate versions published on or before the given UTC timestamp (nightly/unstable resolution control where supported). |
-| `--config KEY=VALUE` | Override Cargo configuration values for a single invocation without editing `.cargo/config.toml`. |
-| `+toolchain` | Select an explicit rustup toolchain for resolver version parity. |
+| `--config KEY=VALUE`                    | Override Cargo configuration values for a single invocation without editing `.cargo/config.toml`.                                                    |
+| `+toolchain`                            | Select an explicit rustup toolchain for resolver version parity.                                                                                     |
 
 ## 3. Offline and Enforcement Guards (`I273`)
 

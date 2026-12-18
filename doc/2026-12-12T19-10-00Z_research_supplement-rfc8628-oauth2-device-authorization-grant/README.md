@@ -26,12 +26,12 @@ token endpoint.
    phone/laptop, authenticates, confirms `user_code`, and approves or denies.
 3. **Token Polling (`grant_type=urn:ietf:params:oauth:grant-type:device_code`)**:
 
-| Token Endpoint Error | Client Action Required by RFC 8628 |
-| --- | --- |
-| **`authorization_pending`** | Keep polling at the current `interval` |
-| **`slow_down`** | Keep polling, but **increase `interval` by 5 seconds** for this and all subsequent requests |
-| **`access_denied`** / **`expired_token`** / any other error | **Stop polling immediately** and surface error to user |
-| **Connection timeout** | Unilaterally reduce polling frequency (exponential backoff) before retrying |
+| Token Endpoint Error                                        | Client Action Required by RFC 8628                                                          |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| **`authorization_pending`**                                 | Keep polling at the current `interval`                                                      |
+| **`slow_down`**                                             | Keep polling, but **increase `interval` by 5 seconds** for this and all subsequent requests |
+| **`access_denied`** / **`expired_token`** / any other error | **Stop polling immediately** and surface error to user                                      |
+| **Connection timeout**                                      | Unilaterally reduce polling frequency (exponential backoff) before retrying                 |
 
 ## 3. Security Boundaries & Phishing Defenses (`E98`)
 

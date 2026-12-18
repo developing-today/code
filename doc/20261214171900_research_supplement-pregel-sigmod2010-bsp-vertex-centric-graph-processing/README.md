@@ -11,7 +11,7 @@ This supplement synthesizes [Pregel: A System for Large-Scale Graph Processing](
 
 ## 2. Vertex-Centric BSP Supersteps & Vote-to-Halt (`A220`)
 
-- **Directed graph & superstep execution**: Input is a directed graph whose vertices have unique string identifiers and user-defined modifiable values (edges carry values but have no associated computation). Inspired by Valiant's Bulk Synchronous Parallel (BSP) model, execution proceeds as a sequence of barrier-synchronized *supersteps*.
+- **Directed graph & superstep execution**: Input is a directed graph whose vertices have unique string identifiers and user-defined modifiable values (edges carry values but have no associated computation). Inspired by Valiant's Bulk Synchronous Parallel (BSP) model, execution proceeds as a sequence of barrier-synchronized _supersteps_.
 - **Asynchronous batched message passing**: In superstep `S`, each active vertex runs a user-defined `Compute()` method that reads messages sent in superstep `S-1`, updates its state or outgoing edges, and sends messages delivered in superstep `S+1`. Batching messages amortizes cluster network latency and avoids the deadlocks and data races common in asynchronous shared-memory systems.
 - **Vote-to-halt termination**: All vertices begin active in superstep `0`. A vertex deactivates itself by voting to halt, and is automatically reactivated if it later receives an external message. The job terminates when every vertex has voted to halt and no messages remain in transit.
 

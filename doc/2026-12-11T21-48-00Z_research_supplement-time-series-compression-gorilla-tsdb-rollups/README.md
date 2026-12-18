@@ -38,12 +38,12 @@ Local-first nodes and intermittently connected peers frequently deliver delayed 
 
 ## 3. Design Implications for ID
 
-| Telemetry Layer | Recommended Default for ID | Trade-Off / Guardrail |
-| :--- | :--- | :--- |
-| Metric labels | Strictly low-cardinality enums (<= 100 values per label) | Enforce route templates (never raw doc IDs or query strings) in HTTP metrics |
-| Local persistence | Store compact Gorilla/XOR chunks or bounded ring buffers on disk | Cap total local telemetry disk usage with automatic FIFO block eviction |
-| Long-term history | Downsample raw metrics to `(min, max, sum, count)` hourly rollups | Avoid storing unbounded high-resolution samples on self-hosted nodes |
-| High-cardinality debug | Emit structured OpenTelemetry spans/logs with sampling | Never abuse time-series labels as a substitute for event logs |
+| Telemetry Layer        | Recommended Default for ID                                        | Trade-Off / Guardrail                                                        |
+| :--------------------- | :---------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| Metric labels          | Strictly low-cardinality enums (<= 100 values per label)          | Enforce route templates (never raw doc IDs or query strings) in HTTP metrics |
+| Local persistence      | Store compact Gorilla/XOR chunks or bounded ring buffers on disk  | Cap total local telemetry disk usage with automatic FIFO block eviction      |
+| Long-term history      | Downsample raw metrics to `(min, max, sum, count)` hourly rollups | Avoid storing unbounded high-resolution samples on self-hosted nodes         |
+| High-cardinality debug | Emit structured OpenTelemetry spans/logs with sampling            | Never abuse time-series labels as a substitute for event logs                |
 
 ## 4. Open Questions and Follow-Up Hooks
 

@@ -18,16 +18,16 @@ Duration histograms are recorded from both client and server perspectives, and c
 
 ## 2. Key Configuration Parameters
 
-| Parameter | Default | Role |
-| --- | --- | --- |
-| `latency_histogram_buckets` | `[2ms, 4ms, ..., 15s]` | Explicit histogram bucket boundaries (mutually exclusive with `exponential_histogram_max_size`). |
-| `exponential_histogram_max_size` | unset | Switches latency output to OpenTelemetry exponential histograms with the given bucket cap. |
-| `store.ttl` / `store.max_items` | `2s` / `1000` | In-memory span-pairing store TTL and item cap; increase for long-lived RPCs or high-throughput gateways. |
-| `store_expiration_loop` / `cache_loop` | `2s` / `1m` | Background intervals for expiring unpaired spans and cleaning the internal cache. |
-| `virtual_node_peer_attributes` | `[peer.service.name, peer.service, db.name, db.namespace, db.system, db.system.name]` | Priority-ordered client-span attributes used to synthesize a virtual server node when the downstream peer is uninstrumented (set `[]` to disable). |
-| `virtual_node_extra_label` | `false` | When `true`, adds `virtual_node="client"` or `virtual_node="server"` to mark uninstrumented endpoints. |
-| `metrics_flush_interval` | `60s` | Cadence for flushing aggregated edge metrics downstream. |
-| `metrics_timestamp_offset` | `0` | Optional offset subtracted from emitted metric timestamps to align with delayed span arrival. |
+| Parameter                              | Default                                                                               | Role                                                                                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `latency_histogram_buckets`            | `[2ms, 4ms, ..., 15s]`                                                                | Explicit histogram bucket boundaries (mutually exclusive with `exponential_histogram_max_size`).                                                   |
+| `exponential_histogram_max_size`       | unset                                                                                 | Switches latency output to OpenTelemetry exponential histograms with the given bucket cap.                                                         |
+| `store.ttl` / `store.max_items`        | `2s` / `1000`                                                                         | In-memory span-pairing store TTL and item cap; increase for long-lived RPCs or high-throughput gateways.                                           |
+| `store_expiration_loop` / `cache_loop` | `2s` / `1m`                                                                           | Background intervals for expiring unpaired spans and cleaning the internal cache.                                                                  |
+| `virtual_node_peer_attributes`         | `[peer.service.name, peer.service, db.name, db.namespace, db.system, db.system.name]` | Priority-ordered client-span attributes used to synthesize a virtual server node when the downstream peer is uninstrumented (set `[]` to disable). |
+| `virtual_node_extra_label`             | `false`                                                                               | When `true`, adds `virtual_node="client"` or `virtual_node="server"` to mark uninstrumented endpoints.                                             |
+| `metrics_flush_interval`               | `60s`                                                                                 | Cadence for flushing aggregated edge metrics downstream.                                                                                           |
+| `metrics_timestamp_offset`             | `0`                                                                                   | Optional offset subtracted from emitted metric timestamps to align with delayed span arrival.                                                      |
 
 ## 3. Distributed Deployment Constraint
 

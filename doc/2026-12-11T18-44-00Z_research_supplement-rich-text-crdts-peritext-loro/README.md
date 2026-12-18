@@ -19,7 +19,7 @@ Plain-text sequence CRDTs handle character insertion and deletion, but collabora
 
 Peritext (Ink & Switch) models rich-text formatting as separate `addMark` / `removeMark` operations anchored to stable character IDs (`start`, `end`) rather than inserting HTML-like opening/closing tokens into the character stream (see [Ink & Switch: Peritext](https://www.inkandswitch.com/peritext/)).
 
-- **Boundary expansion semantics**: Different mark types behave differently when a user types at the boundary of a span - bold/italic marks expand to include newly typed characters after the end of a bold word (`expand: after`), whereas hyperlinks or inline comments do *not* expand (`expand: none`) so typing after a link stays plain text.
+- **Boundary expansion semantics**: Different mark types behave differently when a user types at the boundary of a span - bold/italic marks expand to include newly typed characters after the end of a bold word (`expand: after`), whereas hyperlinks or inline comments do _not_ expand (`expand: none`) so typing after a link stays plain text.
 - **Deterministic conflict resolution**: Overlapping concurrent marks of the same type (e.g., two peers setting font color) resolve deterministically via Lamport timestamps while preserving independent marks (e.g., bold plus comment) cleanly.
 
 ### 2.2 Non-Interleaving List CRDTs: Fugue (H35)
@@ -36,11 +36,11 @@ Three mature Rust-core engines cover collaborative rich text with WebAssembly an
 
 ## 3. Comparative Summary
 
-| Engine | Text Algorithm | Rich-Text Marks | Movable Tree | Ephemeral Presence |
-| --- | --- | --- | --- | --- |
-| Loro | Fugue + Eg-walker | Peritext-style marks | Built-in | Separate ephemeral store |
-| Automerge | RGA + columnar compression | Peritext marks | Manual / map-based | Separate ephemeral messages |
-| Yrs (Yjs) | YATA | Formatting attributes | Map/array composition | Awareness protocol |
+| Engine    | Text Algorithm             | Rich-Text Marks       | Movable Tree          | Ephemeral Presence          |
+| --------- | -------------------------- | --------------------- | --------------------- | --------------------------- |
+| Loro      | Fugue + Eg-walker          | Peritext-style marks  | Built-in              | Separate ephemeral store    |
+| Automerge | RGA + columnar compression | Peritext marks        | Manual / map-based    | Separate ephemeral messages |
+| Yrs (Yjs) | YATA                       | Formatting attributes | Map/array composition | Awareness protocol          |
 
 ## 4. Design Takeaways for ID
 

@@ -6,12 +6,12 @@
 
 ## 1. Attribute Matrix and Syntax
 
-| Attribute | Syntax Form | Allowed Positions | Rust 2024 `unsafe(...)` Required? |
-| :--- | :--- | :--- | :--- |
-| `#[used]` | `MetaWord` | `static` items only | No |
-| `#[unsafe(link_section = "...")]` | `MetaNameValueStr` | Functions and `static` items | Yes (allowed without `unsafe` before Edition 2024) |
-| `#[unsafe(export_name = "...")]` | `MetaNameValueStr` | Functions and `static` items | Yes (collision with another symbol is UB) |
-| `#[unsafe(no_mangle)]` | `MetaWord` | `static` items, free functions, inherent associated functions, trait `impl` functions | Yes (unmangled symbol collision is UB) |
+| Attribute                         | Syntax Form        | Allowed Positions                                                                     | Rust 2024 `unsafe(...)` Required?                  |
+| :-------------------------------- | :----------------- | :------------------------------------------------------------------------------------ | :------------------------------------------------- |
+| `#[used]`                         | `MetaWord`         | `static` items only                                                                   | No                                                 |
+| `#[unsafe(link_section = "...")]` | `MetaNameValueStr` | Functions and `static` items                                                          | Yes (allowed without `unsafe` before Edition 2024) |
+| `#[unsafe(export_name = "...")]`  | `MetaNameValueStr` | Functions and `static` items                                                          | Yes (collision with another symbol is UB)          |
+| `#[unsafe(no_mangle)]`            | `MetaWord`         | `static` items, free functions, inherent associated functions, trait `impl` functions | Yes (unmangled symbol collision is UB)             |
 
 ## 2. `#[used]` Object-File Retention vs. Linker GC
 

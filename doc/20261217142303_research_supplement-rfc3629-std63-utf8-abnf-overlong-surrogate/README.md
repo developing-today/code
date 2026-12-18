@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track C (`C400`-`C402`)
 - **Primary Source**:
-  - F. Yergeau, *UTF-8, a transformation format of ISO 10646*, IETF STD 63 / RFC 3629 (November 2003, obsoletes RFC 2279): https://www.rfc-editor.org/info/rfc3629
+  - F. Yergeau, _UTF-8, a transformation format of ISO 10646_, IETF STD 63 / RFC 3629 (November 2003, obsoletes RFC 2279): https://www.rfc-editor.org/info/rfc3629
 
 ## 1. Core Design Properties & Range Restriction
 
@@ -18,17 +18,17 @@ RFC 3629 (STD 63) standardizes UTF-8 as the Internet protocol encoding for Unico
 
 Every Unicode scalar value has exactly one valid UTF-8 encoding:
 
-| Length | Code Point Range | Byte 1 | Byte 2 | Byte 3 | Byte 4 |
-| --- | --- | --- | --- | --- | --- |
-| 1 | `U+0000`--`U+007F` | `00`--`7F` | -- | -- | -- |
-| 2 | `U+0080`--`U+07FF` | `C2`--`DF` | `80`--`BF` | -- | -- |
-| 3 | `U+0800`--`U+0FFF` | `E0` | `A0`--`BF` | `80`--`BF` | -- |
-| 3 | `U+1000`--`U+CFFF` | `E1`--`EC` | `80`--`BF` | `80`--`BF` | -- |
-| 3 | `U+D000`--`U+D7FF` | `ED` | `80`--`9F` | `80`--`BF` | -- |
-| 3 | `U+E000`--`U+FFFF` | `EE`--`EF` | `80`--`BF` | `80`--`BF` | -- |
-| 4 | `U+10000`--`U+3FFFF` | `F0` | `90`--`BF` | `80`--`BF` | `80`--`BF` |
-| 4 | `U+40000`--`U+FFFFF` | `F1`--`F3` | `80`--`BF` | `80`--`BF` | `80`--`BF` |
-| 4 | `U+100000`--`U+10FFFF` | `F4` | `80`--`8F` | `80`--`BF` | `80`--`BF` |
+| Length | Code Point Range       | Byte 1     | Byte 2     | Byte 3     | Byte 4     |
+| ------ | ---------------------- | ---------- | ---------- | ---------- | ---------- |
+| 1      | `U+0000`--`U+007F`     | `00`--`7F` | --         | --         | --         |
+| 2      | `U+0080`--`U+07FF`     | `C2`--`DF` | `80`--`BF` | --         | --         |
+| 3      | `U+0800`--`U+0FFF`     | `E0`       | `A0`--`BF` | `80`--`BF` | --         |
+| 3      | `U+1000`--`U+CFFF`     | `E1`--`EC` | `80`--`BF` | `80`--`BF` | --         |
+| 3      | `U+D000`--`U+D7FF`     | `ED`       | `80`--`9F` | `80`--`BF` | --         |
+| 3      | `U+E000`--`U+FFFF`     | `EE`--`EF` | `80`--`BF` | `80`--`BF` | --         |
+| 4      | `U+10000`--`U+3FFFF`   | `F0`       | `90`--`BF` | `80`--`BF` | `80`--`BF` |
+| 4      | `U+40000`--`U+FFFFF`   | `F1`--`F3` | `80`--`BF` | `80`--`BF` | `80`--`BF` |
+| 4      | `U+100000`--`U+10FFFF` | `F4`       | `80`--`8F` | `80`--`BF` | `80`--`BF` |
 
 ## 3. Mandatory Rejection Rules & Security Considerations (Sections 3 & 10)
 

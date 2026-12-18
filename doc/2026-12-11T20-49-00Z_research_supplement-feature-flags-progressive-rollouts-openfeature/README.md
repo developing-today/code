@@ -37,11 +37,11 @@ Martin Fowler's feature-toggle taxonomy distinguishes four categories with very 
 
 ## 3. Design Implications for ID
 
-| Toggle Category | Implementation Mechanism for ID | Guardrail |
-| :--- | :--- | :--- |
-| Optional crates / targets | Additive Cargo features (`Cargo.toml`) | Keep count small; validate key combinations in CI with `cargo-hack` |
-| Short-lived rollout flags | Runtime flag registry (local config / OpenFeature provider) | Mandatory expiry/removal issue; remove branch once rollout hits 100% |
-| Operational kill switches | Runtime config reloadable without recompile | Must fail safe offline using explicit compiled-in default |
+| Toggle Category           | Implementation Mechanism for ID                                | Guardrail                                                              |
+| :------------------------ | :------------------------------------------------------------- | :--------------------------------------------------------------------- |
+| Optional crates / targets | Additive Cargo features (`Cargo.toml`)                         | Keep count small; validate key combinations in CI with `cargo-hack`    |
+| Short-lived rollout flags | Runtime flag registry (local config / OpenFeature provider)    | Mandatory expiry/removal issue; remove branch once rollout hits 100%   |
+| Operational kill switches | Runtime config reloadable without recompile                    | Must fail safe offline using explicit compiled-in default              |
 | Capability / access rules | Capability tokens / policy engine (never ad-hoc feature flags) | Keeps security enforcement auditable and independent of rollout config |
 
 ## 4. Open Questions and Follow-Up Hooks

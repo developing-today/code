@@ -2,7 +2,7 @@
 
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b212` / Track B (`B280`-`B282`)
-- **Primary Reference**: Y. Sheffer, D. Lopez, O. Gonzalez de Dios, A. Pastor Perales, T. Fossati, *An ACME Profile for Generating Delegated Certificates*, IETF RFC 9115, Proposed Standard, September 2021 (`https://www.rfc-editor.org/info/rfc9115/`).
+- **Primary Reference**: Y. Sheffer, D. Lopez, O. Gonzalez de Dios, A. Pastor Perales, T. Fossati, _An ACME Profile for Generating Delegated Certificates_, IETF RFC 9115, Proposed Standard, September 2021 (`https://www.rfc-editor.org/info/rfc9115/`).
 
 ## 1. Purpose and Roles
 

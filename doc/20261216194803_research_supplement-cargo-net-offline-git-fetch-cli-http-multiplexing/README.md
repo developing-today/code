@@ -13,14 +13,14 @@ CI runners, enterprise build farms, and air-gapped packaging environments freque
 
 ## 2. Key `[net]` and `[http]` Settings
 
-| Config Key | Environment Variable | Default | Behavior and Operational Use Case |
-| --- | --- | --- | --- |
-| `net.offline` | `CARGO_NET_OFFLINE` | `false` | Equivalent to `--offline`. Prevents Cargo from accessing the network; builds succeed strictly from local cache or vendored sources and fail fast if a required crate or index entry is missing. |
-| `net.retry` | `CARGO_NET_RETRY` | `3` | Number of times to retry transient network/HTTP errors (such as 5xx responses or connection resets) before failing the build. |
-| `net.git-fetch-with-cli` | `CARGO_NET_GIT_FETCH_WITH_CLI` | `false` | Delegates git dependency fetches to the system `git` executable instead of Cargo's bundled `libgit2`. Essential when using SSH hardware keys, `ssh-agent` forwarding, `.gitconfig` `insteadOf` rewrites, or corporate proxy rules that `libgit2` does not honor. |
-| `http.multiplexing` | `CARGO_HTTP_MULTIPLEXING` | `true` | Enables HTTP/2 multiplexing via `libcurl` for concurrent sparse-registry index and crate downloads. Disabling (`false`) works around broken corporate middleboxes or legacy HTTP/2 proxies that stall multiplexed streams. |
-| `http.check-revoke` | `CARGO_HTTP_CHECK_REVOKE` | `true` (Windows) | Controls Schannel certificate revocation checking on Windows; disabling is occasionally required behind air-gapped or non-egress TLS proxies where CRL/OCSP endpoints are unreachable. |
-| `http.cainfo` | `CARGO_HTTP_CAINFO` | system default | Path to a custom PEM CA bundle for internal registries or TLS-intercepting proxies. |
+| Config Key               | Environment Variable           | Default          | Behavior and Operational Use Case                                                                                                                                                                                                                                |
+| ------------------------ | ------------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `net.offline`            | `CARGO_NET_OFFLINE`            | `false`          | Equivalent to `--offline`. Prevents Cargo from accessing the network; builds succeed strictly from local cache or vendored sources and fail fast if a required crate or index entry is missing.                                                                  |
+| `net.retry`              | `CARGO_NET_RETRY`              | `3`              | Number of times to retry transient network/HTTP errors (such as 5xx responses or connection resets) before failing the build.                                                                                                                                    |
+| `net.git-fetch-with-cli` | `CARGO_NET_GIT_FETCH_WITH_CLI` | `false`          | Delegates git dependency fetches to the system `git` executable instead of Cargo's bundled `libgit2`. Essential when using SSH hardware keys, `ssh-agent` forwarding, `.gitconfig` `insteadOf` rewrites, or corporate proxy rules that `libgit2` does not honor. |
+| `http.multiplexing`      | `CARGO_HTTP_MULTIPLEXING`      | `true`           | Enables HTTP/2 multiplexing via `libcurl` for concurrent sparse-registry index and crate downloads. Disabling (`false`) works around broken corporate middleboxes or legacy HTTP/2 proxies that stall multiplexed streams.                                       |
+| `http.check-revoke`      | `CARGO_HTTP_CHECK_REVOKE`      | `true` (Windows) | Controls Schannel certificate revocation checking on Windows; disabling is occasionally required behind air-gapped or non-egress TLS proxies where CRL/OCSP endpoints are unreachable.                                                                           |
+| `http.cainfo`            | `CARGO_HTTP_CAINFO`            | system default   | Path to a custom PEM CA bundle for internal registries or TLS-intercepting proxies.                                                                                                                                                                              |
 
 ## 3. Recommended Patterns for CI and Air-Gapped Builds
 

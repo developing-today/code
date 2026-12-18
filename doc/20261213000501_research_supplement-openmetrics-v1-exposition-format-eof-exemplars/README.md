@@ -32,12 +32,12 @@ Every `MetricFamily` carries unique `snake_case` naming plus `TYPE`, `HELP`,
 and optional `UNIT` metadata. Colons (`:`) are reserved for recording-rule
 aggregations, and leading underscores (`_`) are reserved by the specification.
 
-| MetricFamily Type | Reserved Sample Suffixes | Collision Constraint |
-| --- | --- | --- |
-| **Counter** | `_total`, `_created` | Cannot coexist with a Gauge named `<name>_created` or `<name>_total` in the same MetricSet |
-| **Summary** | `_count`, `_sum`, `_created`, `""` (empty) | Quantile samples use the base name with a `quantile` label |
-| **Histogram** | `_count`, `_sum`, `_bucket`, `_created` | Bucket samples carry an `le` label |
-| **GaugeHistogram** | `_gcount`, `_gsum`, `_bucket` | Uses `_gcount`/`_gsum` to distinguish non-monotonic gauge histograms |
+| MetricFamily Type  | Reserved Sample Suffixes                   | Collision Constraint                                                                       |
+| ------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| **Counter**        | `_total`, `_created`                       | Cannot coexist with a Gauge named `<name>_created` or `<name>_total` in the same MetricSet |
+| **Summary**        | `_count`, `_sum`, `_created`, `""` (empty) | Quantile samples use the base name with a `quantile` label                                 |
+| **Histogram**      | `_count`, `_sum`, `_bucket`, `_created`    | Bucket samples carry an `le` label                                                         |
+| **GaugeHistogram** | `_gcount`, `_gsum`, `_bucket`              | Uses `_gcount`/`_gsum` to distinguish non-monotonic gauge histograms                       |
 
 ## 4. Exemplars & Cardinality Bounds (`G111`)
 

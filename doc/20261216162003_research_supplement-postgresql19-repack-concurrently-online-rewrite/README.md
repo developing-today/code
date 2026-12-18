@@ -20,12 +20,12 @@ REPACK [ ( option [, ...] ) ]
 
 Where `option` is any combination of:
 
-| Option | Behavior and Constraints |
-| --- | --- |
-| `CONCURRENTLY [ boolean ]` | Allows other transactions to continue reading and writing the table during repacking instead of holding an `ACCESS EXCLUSIVE` lock for the full rewrite. Cannot be used with the database-wide (no table specified) form, and cannot run inside a transaction block. |
-| `VERBOSE [ boolean ]` | Emits progress reports at `INFO` level as each table is repacked. |
-| `ANALYZE [ boolean ]` | Runs `ANALYZE` on the table immediately after repacking to refresh planner statistics. Currently supported only when a single non-partitioned table is specified; cannot be executed inside a transaction block, function, procedure, or `DO` block. |
-| `USING INDEX [ index_name ]` | Physically reorders table rows according to the specified index (clustering order) during the repack pass. |
+| Option                       | Behavior and Constraints                                                                                                                                                                                                                                             |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CONCURRENTLY [ boolean ]`   | Allows other transactions to continue reading and writing the table during repacking instead of holding an `ACCESS EXCLUSIVE` lock for the full rewrite. Cannot be used with the database-wide (no table specified) form, and cannot run inside a transaction block. |
+| `VERBOSE [ boolean ]`        | Emits progress reports at `INFO` level as each table is repacked.                                                                                                                                                                                                    |
+| `ANALYZE [ boolean ]`        | Runs `ANALYZE` on the table immediately after repacking to refresh planner statistics. Currently supported only when a single non-partitioned table is specified; cannot be executed inside a transaction block, function, procedure, or `DO` block.                 |
+| `USING INDEX [ index_name ]` | Physically reorders table rows according to the specified index (clustering order) during the repack pass.                                                                                                                                                           |
 
 ## 3. Locking and Execution Constraints
 

@@ -17,22 +17,24 @@ Clients provisioned with a legacy unencrypted DNS resolver IP address (via DHCPv
 ## 2. Two Discovery Modes
 
 ### Mode A: Bootstrapping from an Unencrypted Resolver IP (Section 4)
+
 1. The client sends a DNS query for `_dns.resolver.arpa` of type `SVCB` (64) directly to the configured unencrypted resolver IP.
 2. If the resolver has no Designated Resolver, it SHOULD respond with `NODATA` (providing an explicit negative signal rather than `NXDOMAIN` or timeout).
 3. If supported, the resolver returns one or more `SVCB` records containing `alpn` (e.g., `h2`, `h3`, `dot`, `doq`), `port`, `ipv4hint`/`ipv6hint`, and `dohpath` (`key7`, e.g., `/dns-query{?dns}`), ordered by `SvcPriority`.
 
 ### Mode B: Discovery from a Known Resolver Name (Section 5)
+
 When the client already knows an Encrypted DNS Resolver's hostname (for example, via user configuration or DHCP/RA **Discovery of Network-designated Resolvers / DNR**, `RFC 9463`), it queries `_dns.<resolver-name>` for `SVCB` records via any available resolver to discover alternative encrypted transports (such as falling back from blocked DoT port 853 to DoH port 443).
 
 ## 3. Verified vs. Opportunistic Discovery (Anti-Hijacking Guarantees)
 
 Because the initial `_dns.resolver.arpa` query travels over unencrypted UDP/TCP, an on-path attacker could forge a fake `SVCB` response pointing to an attacker-controlled DoH server. `RFC 9462` prevents silent hijacking via strict TLS validation:
 
-| Mode | Condition | Mandatory Client Verification |
-| --- | --- | --- |
-| **Verified Discovery** (Section 4.2) | Publicly routable unencrypted resolver IP | The Designated Resolver's TLS certificate MUST chain to a trusted root AND MUST contain the **original unencrypted resolver's IP address** in its `subjectAltName` (iPAddress SAN) extension, proving the same operator controls the designating IP. |
-| **Opportunistic Discovery** (Section 4.3) | Private/local resolver IP (e.g., RFC 1918 home router) where public IP-SAN certs cannot be issued | Client may connect opportunistically without IP-SAN verification, but MUST isolate the discovered configuration to that specific network and never treat it as authenticated. |
-| **Known-Name Discovery** (Section 5) | Client knows resolver hostname `R` | The Designated Resolver's TLS certificate MUST contain the **original known hostname `R`** in `subjectAltName` (dNSName), even if the `SVCB` `TargetName` points to a different host (e.g., `doh.example.com`). |
+| Mode                                      | Condition                                                                                         | Mandatory Client Verification                                                                                                                                                                                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Verified Discovery** (Section 4.2)      | Publicly routable unencrypted resolver IP                                                         | The Designated Resolver's TLS certificate MUST chain to a trusted root AND MUST contain the **original unencrypted resolver's IP address** in its `subjectAltName` (iPAddress SAN) extension, proving the same operator controls the designating IP. |
+| **Opportunistic Discovery** (Section 4.3) | Private/local resolver IP (e.g., RFC 1918 home router) where public IP-SAN certs cannot be issued | Client may connect opportunistically without IP-SAN verification, but MUST isolate the discovered configuration to that specific network and never treat it as authenticated.                                                                        |
+| **Known-Name Discovery** (Section 5)      | Client knows resolver hostname `R`                                                                | The Designated Resolver's TLS certificate MUST contain the **original known hostname `R`** in `subjectAltName` (dNSName), even if the `SVCB` `TargetName` points to a different host (e.g., `doh.example.com`).                                      |
 
 ## 4. Operational Constraints and Empirical Deployment Notes
 

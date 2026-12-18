@@ -16,12 +16,12 @@ A complete enforcement configuration pairs two resources:
 
 ## 2. CEL Variables, Actions, and Failure Semantics
 
-| Feature | Supported Values / Behavior |
-| --- | --- |
-| CEL Context Variables | `object`, `oldObject`, `request`, `params`, and `namespaceObject` (available in both `validations` and `messageExpression`). |
-| `validationActions` | `Deny` (rejects API request), `Warn` (returns warning header to client), `Audit` (records violation in API audit event). Multiple actions may be combined per binding. |
-| `failurePolicy` | `Fail` (evaluation errors reject the request) vs `Ignore` (evaluation errors allow the request to proceed). |
-| Parameterization | One `ValidatingAdmissionPolicy` can be bound multiple times with different `paramRef` resources (for example, `maxReplicas: 3` in dev vs `maxReplicas: 100` in prod). |
+| Feature               | Supported Values / Behavior                                                                                                                                            |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CEL Context Variables | `object`, `oldObject`, `request`, `params`, and `namespaceObject` (available in both `validations` and `messageExpression`).                                           |
+| `validationActions`   | `Deny` (rejects API request), `Warn` (returns warning header to client), `Audit` (records violation in API audit event). Multiple actions may be combined per binding. |
+| `failurePolicy`       | `Fail` (evaluation errors reject the request) vs `Ignore` (evaluation errors allow the request to proceed).                                                            |
+| Parameterization      | One `ValidatingAdmissionPolicy` can be bound multiple times with different `paramRef` resources (for example, `maxReplicas: 3` in dev vs `maxReplicas: 100` in prod).  |
 
 ## 3. Security and Control-Plane Guardrails
 

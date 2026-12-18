@@ -15,15 +15,16 @@ direction is denied unless explicitly permitted by at least one policy.
 
 ## 2. Default-Deny Patterns & Selector Semantics (`F79`)
 
-| Pattern / Construct | YAML Structure | Enforcement Behavior |
-| --- | --- | --- |
-| **Default Deny All Ingress** | `podSelector: {}` + `policyTypes: [Ingress]` (no `ingress:` rules) | Isolates every Pod in the namespace for ingress; leaves egress unaffected |
-| **Default Deny All Egress** | `podSelector: {}` + `policyTypes: [Egress]` (no `egress:` rules) | Isolates every Pod in the namespace for egress -- **including DNS** unless explicitly allowed |
-| **Default Deny All (Both)** | `podSelector: {}` + `policyTypes: [Ingress, Egress]` | Baseline zero-trust posture per namespace; requires additive allow policies for app flows and DNS |
-| **Namespace Targeting** | `namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: <ns> } }` | Uses the immutable control-plane namespace label since NetworkPolicy has no raw namespace-name field |
-| **AND vs. OR Selectors** | Single list item (`- namespaceSelector: ...` + `podSelector: ...`) = **AND**; two `- ` list items = **OR** | A misplaced YAML dash widens an intended pod-in-namespace rule to allow all pods in that namespace OR matching pods in the local namespace |
+| Pattern / Construct          | YAML Structure                                                                                             | Enforcement Behavior                                                                                                                       |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Default Deny All Ingress** | `podSelector: {}` + `policyTypes: [Ingress]` (no `ingress:` rules)                                         | Isolates every Pod in the namespace for ingress; leaves egress unaffected                                                                  |
+| **Default Deny All Egress**  | `podSelector: {}` + `policyTypes: [Egress]` (no `egress:` rules)                                           | Isolates every Pod in the namespace for egress -- **including DNS** unless explicitly allowed                                              |
+| **Default Deny All (Both)**  | `podSelector: {}` + `policyTypes: [Ingress, Egress]`                                                       | Baseline zero-trust posture per namespace; requires additive allow policies for app flows and DNS                                          |
+| **Namespace Targeting**      | `namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: <ns> } }`                                | Uses the immutable control-plane namespace label since NetworkPolicy has no raw namespace-name field                                       |
+| **AND vs. OR Selectors**     | Single list item (`- namespaceSelector: ...` + `podSelector: ...`) = **AND**; two `- ` list items = **OR** | A misplaced YAML dash widens an intended pod-in-namespace rule to allow all pods in that namespace OR matching pods in the local namespace |
 
 Protocol & enforcement boundaries:
+
 - **CNI Enforcement Prerequisite**: Applying a `NetworkPolicy` to the API server
   has zero effect unless the cluster CNI plugin (e.g., Cilium, Calico) supports
   NetworkPolicy enforcement.
@@ -33,6 +34,7 @@ Protocol & enforcement boundaries:
   resident node.
 
 Primary references:
+
 - Kubernetes Official Docs -- Network Policies (`default-deny-ingress`, `default-deny-egress`, `default-deny-all`, DNS caution, `kubernetes.io/metadata.name`): https://kubernetes.io/docs/concepts/services-networking/network-policies/
 
 ## 3. Common Deployment Pitfalls (`F80`)

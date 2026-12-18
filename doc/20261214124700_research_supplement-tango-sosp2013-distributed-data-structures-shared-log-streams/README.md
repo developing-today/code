@@ -13,7 +13,7 @@ This supplement synthesizes Balakrishnan et al., [Tango: Distributed Data Struct
 
 In Tango, every distributed object (such as a map, tree, or register) exists in two distinct forms:
 
-- **Durable history**: An ordered sequence of update records stored persistently in the underlying CORFU shared log. The shared log *is* the authoritative object.
+- **Durable history**: An ordered sequence of update records stored persistently in the underlying CORFU shared log. The shared log _is_ the authoritative object.
 - **Soft-state client views**: Full or partial in-memory representations instantiated on application servers by replaying the shared log forward. A client mutates an object by appending an update record to the shared log and reads by synchronizing its local view with the log tail.
 - **Crash isolation**: Because views are purely soft state and the CORFU sequencer itself holds only a recoverable 64-bit tail integer, crashing a Tango client leaves no corrupted durability state or stuck locks behind.
 

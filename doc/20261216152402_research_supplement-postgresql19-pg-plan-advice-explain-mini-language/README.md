@@ -25,12 +25,12 @@ SELECT * FROM join_fact f JOIN join_dim d ON f.dim_id = d.id;
 
 Representative output includes a `Generated Plan Advice:` block containing advice tags such as:
 
-| Advice Tag | Meaning |
-| --- | --- |
-| `JOIN_ORDER(f d)` | `f` is the driving relation, and the first relation joined to it is `d`. |
-| `HASH_JOIN(d)` | `d` appears on the inner side of a Hash Join. |
-| `SEQ_SCAN(f d)` | Both `f` and `d` are accessed via Sequential Scans. |
-| `NO_GATHER(f d)` | Neither `f` nor `d` appears beneath a `Gather` or `Gather Merge` parallel worker node. |
+| Advice Tag        | Meaning                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| `JOIN_ORDER(f d)` | `f` is the driving relation, and the first relation joined to it is `d`.               |
+| `HASH_JOIN(d)`    | `d` appears on the inner side of a Hash Join.                                          |
+| `SEQ_SCAN(f d)`   | Both `f` and `d` are accessed via Sequential Scans.                                    |
+| `NO_GATHER(f d)`  | Neither `f` nor `d` appears beneath a `Gather` or `Gather Merge` parallel worker node. |
 
 ## 3. Applying Selective Advice and Reading Feedback
 

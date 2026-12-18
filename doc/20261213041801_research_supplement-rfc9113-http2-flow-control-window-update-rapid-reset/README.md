@@ -12,6 +12,7 @@ This supplement synthesizes HTTP/2 flow control and stream-reset DoS mechanics f
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 `WINDOW_UPDATE` & Connection-Level Flow Control
+
 HTTP/2 multiplexes concurrent streams over a single TCP connection with two independent flow-control windows (per-stream and connection-wide):
 
 - **Window Bounds (RFC 9113 Section 6.9 / 6.9.1)**: A `WINDOW_UPDATE` frame with an increment of `0`, or an increment that pushes a flow-control window above `2^31 - 1`, is a protocol/flow-control error.
@@ -19,7 +20,8 @@ HTTP/2 multiplexes concurrent streams over a single TCP connection with two inde
 - **Deprecated `PRIORITY` Frames**: RFC 9113 deprecates HTTP/2 `PRIORITY` frames in favor of RFC 9218 Extensible Prioritization, though legacy parsers still encounter malformed `PRIORITY` frames (length != 5).
 
 ### 2.2 Rapid Reset (`CVE-2023-44487`) vs MadeYouReset (`CVE-2025-55163`)
-`SETTINGS_MAX_CONCURRENT_STREAMS` (commonly ~100) only caps *simultaneously active* streams at the protocol layer -- it does not stop a peer from opening and resetting thousands of streams per second while backend work continues in flight:
+
+`SETTINGS_MAX_CONCURRENT_STREAMS` (commonly ~100) only caps _simultaneously active_ streams at the protocol layer -- it does not stop a peer from opening and resetting thousands of streams per second while backend work continues in flight:
 
 - **Rapid Reset (`CVE-2023-44487`)**: The client sends `HEADERS` immediately followed by client-originated `RST_STREAM`, freeing the stream slot immediately so the client stays under `SETTINGS_MAX_CONCURRENT_STREAMS` while saturating server CPU/backends. Mitigations rate-limit rapid client `RST_STREAM` frames arriving within a short threshold duration after `HEADERS`.
 - **MadeYouReset (`CVE-2025-55163`)**: Bypasses client-`RST_STREAM` rate limiters by sending malformed RFC 9113 control frames that force the **server** to emit `RST_STREAM` on the client's behalf, freeing the stream slot without the client ever sending `RST_STREAM`. Primary RFC 9113 trigger primitives include:
@@ -29,11 +31,11 @@ HTTP/2 multiplexes concurrent streams over a single TCP connection with two inde
 
 ## 3. Server & Proxy Hardening Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Upload stalls on long-lived HTTP/2 connections | Server drops `DATA` frames on errored streams without charging connection window | Charge **all** received `DATA` frames against the connection-level window before issuing `WINDOW_UPDATE` |
-| Backend saturation via Rapid Reset (`CVE-2023-44487`) | Unbounded client `HEADERS` + immediate `RST_STREAM` cycling | Rate-limit rapid `RST_STREAM` frames per connection and close abusive sessions with `GOAWAY(ENHANCE_YOUR_CALM)` |
-| Server-induced reset bypass (`CVE-2025-55163` MadeYouReset) | Counting only client-sent `RST_STREAM`, ignoring server-emitted `RST_STREAM` | Count **both** client-initiated and server-initiated stream resets/control-frame errors against per-connection abuse budgets |
+| Hazard                                                      | Root Cause                                                                       | Guardrail                                                                                                                    |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Upload stalls on long-lived HTTP/2 connections              | Server drops `DATA` frames on errored streams without charging connection window | Charge **all** received `DATA` frames against the connection-level window before issuing `WINDOW_UPDATE`                     |
+| Backend saturation via Rapid Reset (`CVE-2023-44487`)       | Unbounded client `HEADERS` + immediate `RST_STREAM` cycling                      | Rate-limit rapid `RST_STREAM` frames per connection and close abusive sessions with `GOAWAY(ENHANCE_YOUR_CALM)`              |
+| Server-induced reset bypass (`CVE-2025-55163` MadeYouReset) | Counting only client-sent `RST_STREAM`, ignoring server-emitted `RST_STREAM`     | Count **both** client-initiated and server-initiated stream resets/control-frame errors against per-connection abuse budgets |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

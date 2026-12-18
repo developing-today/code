@@ -24,14 +24,15 @@ comma-separated `Forwarded` header list:
 Forwarded: for=192.0.2.43;proto=https;host=example.com, for="[2001:db8:cafe::17]:4711";by=_edge1
 ```
 
-| Parameter | Meaning (RFC 7239 Section 5) | Quoting & Syntax Notes |
-| --- | --- | --- |
-| **`for`** | Node making the request to the proxy (client IP/port, `unknown`, or `_obfuscated` token) | IPv6 addresses and IP:port pairs MUST be quoted (`for="[2001:db8::1]"`, `for="192.0.2.1:8080"`) |
-| **`by`** | User-agent-facing interface of the proxy | Supports IP, `unknown`, or obfuscated identifiers (`_proxyA`) for topology privacy |
-| **`host`** | `Host` request header field as received by the proxy | Preserves external authority before internal reverse-proxy `Host` rewriting |
-| **`proto`** | Transport protocol used by the client (`http`, `https`) | Prevents infinite redirect loops and insecure absolute-URL generation behind TLS terminators |
+| Parameter   | Meaning (RFC 7239 Section 5)                                                             | Quoting & Syntax Notes                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| **`for`**   | Node making the request to the proxy (client IP/port, `unknown`, or `_obfuscated` token) | IPv6 addresses and IP:port pairs MUST be quoted (`for="[2001:db8::1]"`, `for="192.0.2.1:8080"`) |
+| **`by`**    | User-agent-facing interface of the proxy                                                 | Supports IP, `unknown`, or obfuscated identifiers (`_proxyA`) for topology privacy              |
+| **`host`**  | `Host` request header field as received by the proxy                                     | Preserves external authority before internal reverse-proxy `Host` rewriting                     |
+| **`proto`** | Transport protocol used by the client (`http`, `https`)                                  | Prevents infinite redirect loops and insecure absolute-URL generation behind TLS terminators    |
 
 Advantage over `X-Forwarded-*`:
+
 - Because all four parameters live inside each comma-separated hop element, a
   backend can unambiguously correlate which proxy saw which `for`, `host`, and
   `proto` value, rather than guessing across three separate headers of different
@@ -53,7 +54,7 @@ on **trust-boundary enforcement**:
    proxy CIDR list (or fixed trusted-hop count) and stop at the first untrusted
    address.
 3. **Header Precedence**: When migrating from `X-Forwarded-*` to RFC 7239
-   `Forwarded`, ensure perimeter proxies strip *both* header families so an
+   `Forwarded`, ensure perimeter proxies strip _both_ header families so an
    attacker cannot smuggle a spoofed legacy header past a proxy that only
    rewrites `Forwarded` (or vice versa).
 

@@ -16,13 +16,13 @@ Distinguishing infrastructure-driven disruptions from container failures lets co
 
 When Kubernetes sets `type: DisruptionTarget` with `status: "True"`, the `reason` field identifies the specific control-plane or node component initiating termination:
 
-| Reason | Triggering Component | Cause |
-| :--- | :--- | :--- |
-| `PreemptionByScheduler` | `kube-scheduler` | Pod is being preempted to make room for a higher-priority Pod |
-| `DeletionByTaintManager` | Node lifecycle / Taint manager (`kube-controller-manager`) | Pod is being deleted due to a `NoExecute` taint on its Node that the Pod does not tolerate |
-| `EvictionByEvictionAPI` | API server Eviction subresource (`kubectl drain` / disruption controllers) | Pod was marked for eviction via the Eviction API |
-| `DeletionByPodGC` | Pod Garbage Collector (`kube-controller-manager`) | Pod is bound to a Node object that no longer exists and is being cleaned up |
-| `TerminationByKubelet` | `kubelet` | Pod was terminated by `kubelet` due to node-pressure eviction or graceful node shutdown |
+| Reason                   | Triggering Component                                                       | Cause                                                                                      |
+| :----------------------- | :------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------- |
+| `PreemptionByScheduler`  | `kube-scheduler`                                                           | Pod is being preempted to make room for a higher-priority Pod                              |
+| `DeletionByTaintManager` | Node lifecycle / Taint manager (`kube-controller-manager`)                 | Pod is being deleted due to a `NoExecute` taint on its Node that the Pod does not tolerate |
+| `EvictionByEvictionAPI`  | API server Eviction subresource (`kubectl drain` / disruption controllers) | Pod was marked for eviction via the Eviction API                                           |
+| `DeletionByPodGC`        | Pod Garbage Collector (`kube-controller-manager`)                          | Pod is bound to a Node object that no longer exists and is being cleaned up                |
+| `TerminationByKubelet`   | `kubelet`                                                                  | Pod was terminated by `kubelet` due to node-pressure eviction or graceful node shutdown    |
 
 ## 3. Exclusions and Non-Disruption Failures
 

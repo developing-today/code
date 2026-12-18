@@ -9,10 +9,10 @@
 
 The OpenTelemetry Collector Contrib `metricsgenerationprocessor` (configured as `metricsgeneration`) derives new metrics in-pipeline from incoming Gauge or Sum metrics according to a list of declarative rules.
 
-| Rule `type` | Operands | Supported `operation` Values | Typical Use Case |
-| --- | --- | --- | --- |
-| `calculate` | `metric1` and `metric2` (both must be Gauge or Sum) | `add`, `subtract`, `multiply`, `divide`, `percent` | Derive utilization ratios (for example, `pod.cpu.utilized = pod.cpu.usage / node.cpu.limit`). |
-| `scale` | `metric1` + constant `scale_by` | `add`, `subtract`, `multiply`, `divide`, `percent` | Unit conversion (for example, `pod.memory.usage.megabytes * 1048576` -> `pod.memory.usage.bytes` with `unit: Bytes`). |
+| Rule `type` | Operands                                            | Supported `operation` Values                       | Typical Use Case                                                                                                      |
+| ----------- | --------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `calculate` | `metric1` and `metric2` (both must be Gauge or Sum) | `add`, `subtract`, `multiply`, `divide`, `percent` | Derive utilization ratios (for example, `pod.cpu.utilized = pod.cpu.usage / node.cpu.limit`).                         |
+| `scale`     | `metric1` + constant `scale_by`                     | `add`, `subtract`, `multiply`, `divide`, `percent` | Unit conversion (for example, `pod.memory.usage.megabytes * 1048576` -> `pod.memory.usage.bytes` with `unit: Bytes`). |
 
 ## 2. Behavioral Details and Feature Gate
 

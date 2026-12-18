@@ -12,22 +12,24 @@ This supplement synthesizes Rustdoc's intra-doc link resolution rules, re-export
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Intra-Doc Link Resolution & Silent-Ignore Rules
+
 - **Definition-Site Resolution**: Intra-doc links resolve item paths relative to the module where the doc comment is **defined**, even when the item is re-exported elsewhere in the crate.
 - **`macro_rules!` Exception**: Because `macro_rules!` macros follow macro scoping rules, intra-doc links inside a `macro_rules!` doc comment resolve relative to the **crate root**, not the module where the macro is declared.
 - **Silent Ignore for Non-Link Syntax**: Links that do not look sufficiently like an intra-doc link -- specifically any link containing `/` or `[]` characters -- are silently ignored without emitting a warning even if they fail to resolve.
 
 ### 2.2 Re-Export Attribute Inheritance & `rustdoc` Lints
+
 - **Re-Export Inlining**: When rustdoc inlines a re-exported item, most attributes are inherited so the rendered documentation matches the original definition, **except** `#[doc(alias = "...")]`, `#[doc(inline)]`, `#[doc(no_inline)]`, and `#[doc(hidden)]` (which apply to the re-export itself and are not inherited).
 - **`rustdoc::broken_intra_doc_links`**: Warns by default and can be promoted to a hard error via `#![deny(rustdoc::broken_intra_doc_links)]` (or `RUSTDOCFLAGS="-D warnings"`).
 - **`rustdoc`-Only Execution**: Except for `missing_docs`, rustdoc lints are evaluated **only** when running `rustdoc` (e.g., `cargo doc`), never during `rustc` invocations (`cargo check`, `cargo build`, or `cargo test` without doc builds).
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Broken doc links slip through CI green builds | CI runs `cargo check` / `cargo clippy` / `cargo test` without running `cargo doc`, so `rustdoc::broken_intra_doc_links` never fires | Add `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace` as a required CI gate |
-| Broken links inside `macro_rules!` doc comments | Using `super::` or relative submodule paths inside a `macro_rules!` doc comment instead of crate-root paths | Qualify intra-doc links inside `macro_rules!` from the crate root (`crate::...` or top-level path) |
-| Private re-export helpers unexpectedly exposed or mis-aliased | Assuming `#[doc(hidden)]` or `#[doc(alias = "...")]` on a `pub use` re-export transfers onto an inlined item | Place `#[doc(hidden)]` / `#[doc(alias = "...")]` directly on the target item or explicitly control visibility with `#[doc(no_inline)]` |
+| Hazard                                                        | Root Cause                                                                                                                          | Guardrail                                                                                                                              |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Broken doc links slip through CI green builds                 | CI runs `cargo check` / `cargo clippy` / `cargo test` without running `cargo doc`, so `rustdoc::broken_intra_doc_links` never fires | Add `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace` as a required CI gate                                                 |
+| Broken links inside `macro_rules!` doc comments               | Using `super::` or relative submodule paths inside a `macro_rules!` doc comment instead of crate-root paths                         | Qualify intra-doc links inside `macro_rules!` from the crate root (`crate::...` or top-level path)                                     |
+| Private re-export helpers unexpectedly exposed or mis-aliased | Assuming `#[doc(hidden)]` or `#[doc(alias = "...")]` on a `pub use` re-export transfers onto an inlined item                        | Place `#[doc(hidden)]` / `#[doc(alias = "...")]` directly on the target item or explicitly control visibility with `#[doc(no_inline)]` |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

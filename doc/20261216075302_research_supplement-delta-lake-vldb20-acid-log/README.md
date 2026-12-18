@@ -13,14 +13,14 @@ Armbrust et al. ("Delta Lake: High-Performance ACID Table Storage over Cloud Obj
 
 The `_delta_log/` subdirectory holds monotonically numbered, zero-padded JSON commit files (`000000.json`, `000001.json`, ...). Each commit file records an ordered array of atomic actions that transition the table from version `r` to version `r + 1`:
 
-| Action | Responsibility |
-| --- | --- |
-| `metaData` | Replaces current table metadata: schema, partition columns, storage format, and configuration flags (such as append-only). |
-| `add` | Adds an immutable data object path, size, modification timestamp, per-column statistics (record count, null counts, min/max values), and `dataChange` (`false` for pure compaction/rearrangement). |
-| `remove` | Logical tombstone marking a data file removed at a timestamp; physical deletion is deferred past a retention window to protect concurrent readers and time travel. |
-| `txn` | Persists application-specific `(appId, version)` tokens so streaming sinks achieve idempotent, exactly-once commits across retries. |
-| `protocol` | Upgrades minimum reader and writer protocol versions required to safely access the table. |
-| `commitInfo` | Stores provenance and audit metadata (operation type, user/engine identifiers). |
+| Action       | Responsibility                                                                                                                                                                                     |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `metaData`   | Replaces current table metadata: schema, partition columns, storage format, and configuration flags (such as append-only).                                                                         |
+| `add`        | Adds an immutable data object path, size, modification timestamp, per-column statistics (record count, null counts, min/max values), and `dataChange` (`false` for pure compaction/rearrangement). |
+| `remove`     | Logical tombstone marking a data file removed at a timestamp; physical deletion is deferred past a retention window to protect concurrent readers and time travel.                                 |
+| `txn`        | Persists application-specific `(appId, version)` tokens so streaming sinks achieve idempotent, exactly-once commits across retries.                                                                |
+| `protocol`   | Upgrades minimum reader and writer protocol versions required to safely access the table.                                                                                                          |
+| `commitInfo` | Stores provenance and audit metadata (operation type, user/engine identifiers).                                                                                                                    |
 
 ## 3. Checkpointing and the Read Protocol
 

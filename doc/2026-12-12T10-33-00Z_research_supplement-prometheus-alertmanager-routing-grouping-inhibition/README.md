@@ -16,15 +16,16 @@ storm.
 
 ## 2. Core Timers, Routing & Inhibition (`G73`)
 
-| Setting / Mechanism | Default / Semantics | Tuning Trade-Off |
-| --- | --- | --- |
-| **`group_by`** | Label list defining alert bundles (e.g., `[alertname, cluster, service]`) | Coarser grouping shrinks notification volume; finer grouping preserves per-component routing |
-| **`group_wait`** | Default `30s`; initial buffer before sending the first notification for a new group | Too short: misses sibling alerts or inhibiting alerts; too long: delays paging. Alerts resolving before `group_wait` elapses send zero notifications |
-| **`group_interval`** | Recurring timer after `group_wait` (commonly `5m`) | Sends an update when new alerts fire or existing alerts resolve in the group; also bounds notification context timeout |
-| **`repeat_interval`** | Resend cadence when nothing changed in the group (commonly `4h`) | Reminds responders of unacknowledged ongoing alerts without spamming every evaluation cycle |
-| **`inhibit_rules`** | Suppresses lower-severity target alerts when a matching higher-severity source alert is firing | Example: suppress `severity="warning"` latency/error alerts when `severity="critical"` `InstanceDown` fires for the same `cluster`/`service` |
+| Setting / Mechanism   | Default / Semantics                                                                            | Tuning Trade-Off                                                                                                                                     |
+| --------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`group_by`**        | Label list defining alert bundles (e.g., `[alertname, cluster, service]`)                      | Coarser grouping shrinks notification volume; finer grouping preserves per-component routing                                                         |
+| **`group_wait`**      | Default `30s`; initial buffer before sending the first notification for a new group            | Too short: misses sibling alerts or inhibiting alerts; too long: delays paging. Alerts resolving before `group_wait` elapses send zero notifications |
+| **`group_interval`**  | Recurring timer after `group_wait` (commonly `5m`)                                             | Sends an update when new alerts fire or existing alerts resolve in the group; also bounds notification context timeout                               |
+| **`repeat_interval`** | Resend cadence when nothing changed in the group (commonly `4h`)                               | Reminds responders of unacknowledged ongoing alerts without spamming every evaluation cycle                                                          |
+| **`inhibit_rules`**   | Suppresses lower-severity target alerts when a matching higher-severity source alert is firing | Example: suppress `severity="warning"` latency/error alerts when `severity="critical"` `InstanceDown` fires for the same `cluster`/`service`         |
 
 Primary references:
+
 - Prometheus Official Documentation -- Alertmanager Configuration (`route`, `group_wait`, `group_interval`, `repeat_interval`, `inhibit_rules`): https://prometheus.io/docs/alerting/latest/configuration/
 
 ## 3. Configuration Pitfalls (`G74`)

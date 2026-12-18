@@ -19,12 +19,12 @@ RFC 3668 stabilized native `async || { ... }` closure syntax alongside three pre
 
 ## 2. Semantics & Edition Independence
 
-| Property | Legacy `\|x\| async move { ... }` | Native `async \|x\| { ... }` (Rust 1.85+) |
-| --- | --- | --- |
-| Borrowed captures | Returned future cannot borrow from closure captures across `.await` under `Fn` / `FnMut` | Returned future can borrow directly from the closure's captured environment without cloning or boxing |
-| Trait bounds | `F: Fn(T) -> Fut, Fut: Future<Output = R>` | `impl AsyncFn(T) -> R` (or `AsyncFnMut` / `AsyncFnOnce`) |
-| Edition gate | Any edition | **Not edition-gated** -- works on `edition = "2021"` and `edition = "2024"` as long as `rustc >= 1.85` |
-| Heap allocation | Often required `Box<dyn Fn() -> BoxFuture<...>>` | Zero-allocation by default; fully additive and interoperable with existing boxed-future APIs |
+| Property          | Legacy `\|x\| async move { ... }`                                                        | Native `async \|x\| { ... }` (Rust 1.85+)                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Borrowed captures | Returned future cannot borrow from closure captures across `.await` under `Fn` / `FnMut` | Returned future can borrow directly from the closure's captured environment without cloning or boxing  |
+| Trait bounds      | `F: Fn(T) -> Fut, Fut: Future<Output = R>`                                               | `impl AsyncFn(T) -> R` (or `AsyncFnMut` / `AsyncFnOnce`)                                               |
+| Edition gate      | Any edition                                                                              | **Not edition-gated** -- works on `edition = "2021"` and `edition = "2024"` as long as `rustc >= 1.85` |
+| Heap allocation   | Often required `Box<dyn Fn() -> BoxFuture<...>>`                                         | Zero-allocation by default; fully additive and interoperable with existing boxed-future APIs           |
 
 ### Example Higher-Order Signature
 

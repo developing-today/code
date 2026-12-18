@@ -18,6 +18,7 @@ preserving high cache affinity and low churn.
 
 Given `n` active requests (or balls) distributed across `k` servers (or bins)
 and a balance parameter `epsilon > 0`:
+
 - **Per-server load cap**: `C = ceil((1 + epsilon) * (n / k))`.
 - **Assignment rule**: Hash the key to its position on the unit ring and walk
   clockwise to the first server whose current load is `< C`.
@@ -29,6 +30,7 @@ balancing), bounding loads eliminated hot-node saturation and cut Vimeo's origin
 cache bandwidth by nearly 8x compared to naive balancing.
 
 Primary references:
+
 - Google Research Blog -- Consistent Hashing with Bounded Loads: https://research.google/blog/consistent-hashing-with-bounded-loads/
 - Mirrokni, Thorup, Zadimoghaddam -- Consistent Hashing with Bounded Loads (arXiv:1608.01350): https://arxiv.org/pdf/1608.01350
 - AAAI -- Revisiting Consistent Hashing with Bounded Loads: https://ojs.aaai.org/index.php/AAAI/article/view/16517/16324

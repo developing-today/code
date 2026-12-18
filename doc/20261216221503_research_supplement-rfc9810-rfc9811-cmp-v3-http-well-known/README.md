@@ -28,7 +28,7 @@ Incorporating the updates first introduced in RFC 9480 Section 2 into the unifie
 
 RFC 9811 replaces RFC 6712 and Section 3 of RFC 9480 with clean HTTP transport rules:
 
-- **Well-Known URI Prefix**: Standardizes the HTTP path prefix **`/.well-known/cmp`**, with extensible URI path segments (such as `/p/<profile>`) backed by the IANA *CMP Well-Known URI Path Segments* registry.
+- **Well-Known URI Prefix**: Standardizes the HTTP path prefix **`/.well-known/cmp`**, with extensible URI path segments (such as `/p/<profile>`) backed by the IANA _CMP Well-Known URI Path Segments_ registry.
 - **HTTP/1.0 Removal**: Drops the legacy requirement to support HTTP/1.0 (RFC 1945) in alignment with BCP 56 (RFC 9205).
 
 ## Primary Sources

@@ -13,11 +13,11 @@ This supplement documents Kubernetes built-in [Pod Security Admission](https://k
 
 Pod Security Admission evaluates Pods at creation time (and namespace label mutations against existing pods during dry-run/warn) using three independent modes configured via namespace labels:
 
-| Mode | Namespace Level Label | Namespace Version Label | Effect on Violation |
-| --- | --- | --- | --- |
-| `enforce` | `pod-security.kubernetes.io/enforce` | `pod-security.kubernetes.io/enforce-version` | Rejects pod admission request. |
-| `audit` | `pod-security.kubernetes.io/audit` | `pod-security.kubernetes.io/audit-version` | Allows pod; adds audit annotation to the API audit event. |
-| `warn` | `pod-security.kubernetes.io/warn` | `pod-security.kubernetes.io/warn-version` | Allows pod; returns user-facing HTTP Warning header. |
+| Mode      | Namespace Level Label                | Namespace Version Label                      | Effect on Violation                                       |
+| --------- | ------------------------------------ | -------------------------------------------- | --------------------------------------------------------- |
+| `enforce` | `pod-security.kubernetes.io/enforce` | `pod-security.kubernetes.io/enforce-version` | Rejects pod admission request.                            |
+| `audit`   | `pod-security.kubernetes.io/audit`   | `pod-security.kubernetes.io/audit-version`   | Allows pod; adds audit annotation to the API audit event. |
+| `warn`    | `pod-security.kubernetes.io/warn`    | `pod-security.kubernetes.io/warn-version`    | Allows pod; returns user-facing HTTP Warning header.      |
 
 - **Independent composition**: A namespace can enforce `baseline` while auditing and warning on `restricted` (`enforce=baseline`, `audit=restricted`, `warn=restricted`), enabling phased hardening without breaking live workloads.
 - **Version pinning**: Omitting `*-version` defaults to `latest`. In production clusters, pinning `enforce-version: v1.xx` avoids sudden admission failures during control-plane minor upgrades when new controls are added to `baseline` or `restricted`, while keeping `warn-version: latest` to surface upcoming requirements early.

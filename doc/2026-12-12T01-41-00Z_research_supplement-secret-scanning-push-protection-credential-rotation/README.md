@@ -15,13 +15,14 @@ protection, and short-lived federated tokens that limit exposure windows.
 
 ## 2. Scanner & Guardrail Comparison (`E49`)
 
-| Tool / Control | Detection Engine | Live Validity Check | Enforcement Point | Strengths & Limitations |
-| --- | --- | --- | --- | --- |
-| **Gitleaks** | Regex patterns + Shannon entropy (`.gitleaks.toml`) | No (pattern/entropy only) | Local pre-commit hook & CI PR check (SARIF) | Fast standalone Go binary; configurable allowlists; flags synthetic test fixtures unless allowlisted |
-| **TruffleHog** | Regex + entropy + provider API probes | Yes (verified vs. unverified) | Scheduled CI scans & git-history audits | High signal-to-noise on active credentials; slower and subject to provider rate limits |
-| **GitHub Secret Scanning & Push Protection** | Partner patterns, custom patterns, generic detectors | Yes (validity checks + partner revocation) | Server-side on push, web UI edits, and REST API writes | Cannot be skipped by missing local hooks; records audited bypass reasons when overridden |
+| Tool / Control                               | Detection Engine                                     | Live Validity Check                        | Enforcement Point                                      | Strengths & Limitations                                                                              |
+| -------------------------------------------- | ---------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| **Gitleaks**                                 | Regex patterns + Shannon entropy (`.gitleaks.toml`)  | No (pattern/entropy only)                  | Local pre-commit hook & CI PR check (SARIF)            | Fast standalone Go binary; configurable allowlists; flags synthetic test fixtures unless allowlisted |
+| **TruffleHog**                               | Regex + entropy + provider API probes                | Yes (verified vs. unverified)              | Scheduled CI scans & git-history audits                | High signal-to-noise on active credentials; slower and subject to provider rate limits               |
+| **GitHub Secret Scanning & Push Protection** | Partner patterns, custom patterns, generic detectors | Yes (validity checks + partner revocation) | Server-side on push, web UI edits, and REST API writes | Cannot be skipped by missing local hooks; records audited bypass reasons when overridden             |
 
 Primary references:
+
 - GitHub REST API for Secret Scanning Push Protection: https://docs.github.com/en/rest/secret-scanning/push-protection
 - GitHub REST API for Secret Scanning: https://docs.github.com/en/rest/secret-scanning/secret-scanning
 - GitHub Secret Scanning API Overview: https://docs.github.com/rest/secret-scanning

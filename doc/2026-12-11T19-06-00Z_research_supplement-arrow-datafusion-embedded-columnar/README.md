@@ -35,11 +35,11 @@ DuckDB is an embeddable C++ analytical database featuring a vectorized execution
 
 ## 3. Comparative Summary
 
-| Engine | Implementation | Zero-Copy Arrow | Storage Model | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| SQLite (OLTP) | Small C library | Via conversion | Row-oriented B-tree + WAL | Point lookups, local metadata, transactional state |
-| Apache DataFusion | Pure Rust | Native (`RecordBatch`) | Pluggable (`TableProvider` + Parquet) | Embedded Rust analytical lenses and custom virtual tables |
-| DuckDB | C++ library | Native (C Data Interface) | Single-file columnar + Parquet | Heavy offline BI/data-science workspaces |
+| Engine            | Implementation  | Zero-Copy Arrow           | Storage Model                         | Best Fit in ID                                            |
+| ----------------- | --------------- | ------------------------- | ------------------------------------- | --------------------------------------------------------- |
+| SQLite (OLTP)     | Small C library | Via conversion            | Row-oriented B-tree + WAL             | Point lookups, local metadata, transactional state        |
+| Apache DataFusion | Pure Rust       | Native (`RecordBatch`)    | Pluggable (`TableProvider` + Parquet) | Embedded Rust analytical lenses and custom virtual tables |
+| DuckDB            | C++ library     | Native (C Data Interface) | Single-file columnar + Parquet        | Heavy offline BI/data-science workspaces                  |
 
 ## 4. Design Takeaways for ID
 

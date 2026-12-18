@@ -12,6 +12,7 @@ This supplement synthesizes PostgreSQL cumulative WAL statistics -- specifically
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 `pg_stat_wal` Cluster View & `track_wal_io_timing`
+
 - **Single-Row Cluster Telemetry**: `pg_stat_wal` always returns a single row summarizing cluster-wide WAL generation:
   - `wal_records` (`bigint`): total number of WAL records generated.
   - `wal_fpi` (`bigint`): total number of WAL full-page images (FPIs) generated.
@@ -21,17 +22,18 @@ This supplement synthesizes PostgreSQL cumulative WAL statistics -- specifically
 - **`track_wal_io_timing` GUC**: Enables timing of WAL read, write, and fsync operations. It is normally configured globally in `postgresql.conf`, and can be toggled per session via `SET` only by superusers (preventing ordinary roles from hiding activity).
 
 ### 2.2 PostgreSQL 18 Breaking Migration to `pg_stat_io`
+
 - **Columns Removed from `pg_stat_wal`**: PostgreSQL 18 removed `wal_write`, `wal_sync`, `wal_write_time`, and `wal_sync_time` from `pg_stat_wal`.
 - **Unified WAL I/O in `pg_stat_io`**: `track_wal_io_timing` now controls WAL read/write/fsync timing reported in `pg_stat_io` (including WAL receiver activity) instead of `pg_stat_wal`.
 - **Per-Backend Attribution**: PostgreSQL 18 introduced `pg_stat_get_backend_wal()` with the same WAL generation output fields as `pg_stat_wal` per backend PID (excluding single-instance system processes: checkpointer, background writer, startup process, and autovacuum launcher).
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
+| Hazard                                                    | Root Cause                                                                                           | Guardrail                                                                                                        |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Monitoring queries break after upgrading to PostgreSQL 18 | Exporters selecting `wal_write`, `wal_sync`, `wal_write_time`, or `wal_sync_time` from `pg_stat_wal` | Branch exporter SQL on `server_version_num >= 180000` and read WAL I/O counts/timings from `pg_stat_io` on PG18+ |
-| High `wal_buffers_full` stalls write-heavy transactions | Default `wal_buffers` sizing under bursty commit workloads forces synchronous flushes before commit | Track `wal_buffers_full` delta per minute and increase `wal_buffers` when buffer-full flushes spike |
-| Unexplained WAL volume amplification (`wal_bytes`) | Frequent checkpoints or low `max_wal_size` triggering excessive full-page writes | Correlate `wal_fpi` rate against `wal_bytes` and tune `checkpoint_timeout` / `max_wal_size` / `wal_compression` |
+| High `wal_buffers_full` stalls write-heavy transactions   | Default `wal_buffers` sizing under bursty commit workloads forces synchronous flushes before commit  | Track `wal_buffers_full` delta per minute and increase `wal_buffers` when buffer-full flushes spike              |
+| Unexplained WAL volume amplification (`wal_bytes`)        | Frequent checkpoints or low `max_wal_size` triggering excessive full-page writes                     | Correlate `wal_fpi` rate against `wal_bytes` and tune `checkpoint_timeout` / `max_wal_size` / `wal_compression`  |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

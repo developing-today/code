@@ -3,7 +3,7 @@
 - **Batch**: `21513-b223` (`code-producer-seat`, Track I `I292`-`I294`)
 - **Refs**: `#21513`, `#18437`, `#20785`
 - **Primary Sources**:
-  - The Cargo Book, *Build Timings & Unstable Features* (`https://doc.rust-lang.org/beta/cargo/CHANGELOG.html`, `https://dokk.org/documentation/rust-cargo/0.59.0/reference/unstable.html`)
+  - The Cargo Book, _Build Timings & Unstable Features_ (`https://doc.rust-lang.org/beta/cargo/CHANGELOG.html`, `https://dokk.org/documentation/rust-cargo/0.59.0/reference/unstable.html`)
 
 ## 1. Purpose and Output Modes
 
@@ -21,11 +21,11 @@ The primary timeline chart plots every Cargo compilation **unit** (a single `rus
 
 The secondary chart tracks Cargo's job scheduling against host CPU utilization across three lines:
 
-| Line | Color | Meaning |
-| --- | --- | --- |
-| **Active** | Green | Units currently executing under Cargo's jobserver |
-| **Waiting** | Red | Units ready to run but blocked on a free jobserver slot |
-| **Inactive** | Blue | Units still blocked waiting for upstream dependencies |
+| Line         | Color | Meaning                                                 |
+| ------------ | ----- | ------------------------------------------------------- |
+| **Active**   | Green | Units currently executing under Cargo's jobserver       |
+| **Waiting**  | Red   | Units ready to run but blocked on a free jobserver slot |
+| **Inactive** | Blue  | Units still blocked waiting for upstream dependencies   |
 
 Note that `rustc` coordinates internal parallel codegen units with Cargo through the POSIX/Windows **jobserver**, so total host CPU usage can remain high even when only a small number of Cargo units are active.
 

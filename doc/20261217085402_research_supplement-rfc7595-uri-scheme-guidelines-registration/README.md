@@ -16,11 +16,11 @@ RFC 7595 (Best Current Practice 35) defines the technical guidelines and IANA re
 
 ## 2. Registration Status Tiers and Policies
 
-| Status | IANA Policy | Intended Use | Specification Requirement |
-| :--- | :--- | :--- | :--- |
-| **Permanent** | Expert Review (IESG approval for IETF Standards Track) | Standards and long-lived, broadly interoperable Internet schemes | Full public specification REQUIRED; meets all Section 3 criteria |
-| **Provisional** | First Come First Served | Deployed, experimental, or community schemes needing collision avoidance | Full specification optional; lightweight template sufficient |
-| **Historical** | Expert Review (IESG approval to move Permanent -> Historical) | Deprecated, obsolete, or superseded schemes preserved for reference | Documented reason for retirement / non-use |
+| Status          | IANA Policy                                                   | Intended Use                                                             | Specification Requirement                                        |
+| :-------------- | :------------------------------------------------------------ | :----------------------------------------------------------------------- | :--------------------------------------------------------------- |
+| **Permanent**   | Expert Review (IESG approval for IETF Standards Track)        | Standards and long-lived, broadly interoperable Internet schemes         | Full public specification REQUIRED; meets all Section 3 criteria |
+| **Provisional** | First Come First Served                                       | Deployed, experimental, or community schemes needing collision avoidance | Full specification optional; lightweight template sufficient     |
+| **Historical**  | Expert Review (IESG approval to move Permanent -> Historical) | Deprecated, obsolete, or superseded schemes preserved for reference      | Documented reason for retirement / non-use                       |
 
 Private use inside closed environments (Section 6) still risks collisions when URIs leak across boundaries; RFC 7595 strongly encourages `Provisional` registration or constructing the scheme name from a reversed domain name or unique namespace (Section 3.8).
 

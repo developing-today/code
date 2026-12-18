@@ -8,16 +8,16 @@
 
 RFC 8927 (Experimental, November 2020) specifies JSON Type Definition (JTD) as a deliberately constrained schema language designed for deterministic cross-language code generation, compiled serializers/parsers, and simple validator implementations. Every valid JTD schema is a JSON object belonging to exactly one of eight mutually exclusive forms:
 
-| Form | Structural Role |
-| --- | --- |
-| `empty` | Matches any JSON value (may still carry `nullable` and `metadata`). |
-| `ref` | References a named schema in the root schema's `definitions` map. |
-| `type` | Primitive scalar (`boolean`, `string`, `timestamp`, `float32`, `float64`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`). |
-| `enum` | Closed set of string literals. |
-| `elements` | Homogeneous JSON array whose items match a single subschema. |
-| `properties` | Struct/record object with `properties`, `optionalProperties`, and optional `additionalProperties`. |
-| `values` | Homogeneous dictionary/map from string keys to values matching a single subschema. |
-| `discriminator` | Tagged union keyed by a string discriminator property with a `mapping` table of object schemas. |
+| Form            | Structural Role                                                                                                                   |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `empty`         | Matches any JSON value (may still carry `nullable` and `metadata`).                                                               |
+| `ref`           | References a named schema in the root schema's `definitions` map.                                                                 |
+| `type`          | Primitive scalar (`boolean`, `string`, `timestamp`, `float32`, `float64`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`). |
+| `enum`          | Closed set of string literals.                                                                                                    |
+| `elements`      | Homogeneous JSON array whose items match a single subschema.                                                                      |
+| `properties`    | Struct/record object with `properties`, `optionalProperties`, and optional `additionalProperties`.                                |
+| `values`        | Homogeneous dictionary/map from string keys to values matching a single subschema.                                                |
+| `discriminator` | Tagged union keyed by a string discriminator property with a `mapping` table of object schemas.                                   |
 
 - All eight forms share two optional common members: `nullable` (boolean) and `metadata` (JSON object for non-semantic annotations).
 - Because forms are mutually exclusive, a single schema object cannot mix keywords from two different forms (for example, combining `type` and `properties`).

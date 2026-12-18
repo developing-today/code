@@ -16,14 +16,15 @@ index files needed for the current dependency graph over HTTP/2.
 
 ## 2. Protocol Mechanics, Caching & Authentication (`I76`)
 
-| Mechanism | Specification Behavior | Operational Effect |
-| --- | --- | --- |
-| **Index URL (`sparse+`)** | Uses `sparse+https://...` prefix (e.g., `sparse+https://index.crates.io/`) or `[registries.crates-io] protocol = "sparse"` | Fetches per-crate index files on demand instead of cloning the full git index |
-| **Conditional HTTP Caching** | Captures `ETag` or `Last-Modified`; revalidates via `If-None-Match` or `If-Modified-Since` for `304 Not Modified` (`ETag` takes precedence if both exist) | Eliminates redundant payload downloads on warm caches; benefits strongly from HTTP/2 multiplexing |
-| **Private Registry Auth** | Fetches `config.json` first; on HTTP `401`, retries with credentials and checks `www-authenticate` `Cargo login_url="..."`; private registries set `"auth-required": true` in `config.json` | Supports authenticated private sparse registries without exposing crate metadata |
-| **Nonexistent Crates** | Registry returns HTTP `404 Not Found`, `410 Gone`, or `451 Unavailable For Legal Reasons` | Signals missing or removed crates cleanly without treating the response as a transport error |
+| Mechanism                    | Specification Behavior                                                                                                                                                                      | Operational Effect                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| **Index URL (`sparse+`)**    | Uses `sparse+https://...` prefix (e.g., `sparse+https://index.crates.io/`) or `[registries.crates-io] protocol = "sparse"`                                                                  | Fetches per-crate index files on demand instead of cloning the full git index                     |
+| **Conditional HTTP Caching** | Captures `ETag` or `Last-Modified`; revalidates via `If-None-Match` or `If-Modified-Since` for `304 Not Modified` (`ETag` takes precedence if both exist)                                   | Eliminates redundant payload downloads on warm caches; benefits strongly from HTTP/2 multiplexing |
+| **Private Registry Auth**    | Fetches `config.json` first; on HTTP `401`, retries with credentials and checks `www-authenticate` `Cargo login_url="..."`; private registries set `"auth-required": true` in `config.json` | Supports authenticated private sparse registries without exposing crate metadata                  |
+| **Nonexistent Crates**       | Registry returns HTTP `404 Not Found`, `410 Gone`, or `451 Unavailable For Legal Reasons`                                                                                                   | Signals missing or removed crates cleanly without treating the response as a transport error      |
 
 Primary references:
+
 - The Cargo Book -- Registry Index (Sparse Protocol, Caching, Authentication): https://doc.rust-lang.org/cargo/reference/registry-index.html
 - The Cargo Book -- Registries (Alternate & Sparse Registries): https://doc.rust-lang.org/cargo/reference/registries.html
 - Announcing Rust 1.68.0 (Sparse Protocol Stabilization): https://blog.rust-lang.org/2023/03/09/Rust-1.68.0/

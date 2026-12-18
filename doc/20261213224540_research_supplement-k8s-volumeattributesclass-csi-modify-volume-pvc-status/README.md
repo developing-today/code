@@ -12,10 +12,12 @@ This supplement synthesizes Kubernetes `VolumeAttributesClass` (`storage.k8s.io/
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Immutable Class Parameters & CSI `ModifyVolume`
+
 - **Stability & Scope**: Introduced in Kubernetes v1.29, `VolumeAttributesClass` reached GA in v1.34 and is locked stable as of v1.36. It applies exclusively to Container Storage Interface (`CSI`) volumes backed by a driver implementing the CSI `ModifyVolume` API.
 - **Immutability Contract**: Each `VolumeAttributesClass` specifies a `driverName` and opaque `parameters` map (for example, `iops` and `throughput`, capped at 512 keys and 256K cumulative size) passed directly to the CSI driver. While a `PersistentVolumeClaim`'s `spec.volumeAttributesClassName` is **mutable** after provisioning, the `parameters` inside an existing `VolumeAttributesClass` object are **immutable** -- administrators evolve QoS tiers by creating a new class object and updating the PVC to reference it.
 
 ### 2.2 PVC `modifyVolumeStatus` State Machine
+
 - **Observed vs Target Class**: `PVC.status.currentVolumeAttributesClassName` records the active class applied to the volume, while `PVC.status.modifyVolumeStatus.targetVolumeAttributesClassName` tracks the class currently being reconciled.
 - **Three Transition States**:
   - `Pending`: Unmet prerequisites prevent modification (for example, the referenced `VolumeAttributesClass` does not exist yet).
@@ -24,11 +26,11 @@ This supplement synthesizes Kubernetes `VolumeAttributesClass` (`storage.k8s.io/
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Attempting to edit QoS parameters in place on an existing class | `VolumeAttributesClass.parameters` is immutable after creation | Create versioned/tiered classes (e.g., `silver`, `gold`) and patch `PVC.spec.volumeAttributesClassName` instead |
-| Stuck `Pending` or `Infeasible` PVC modification | Referencing a missing class name or parameters unsupported by the target CSI driver/volume type | Monitor `PVC.status.modifyVolumeStatus.status` and reconcile `currentVolumeAttributesClassName == spec.volumeAttributesClassName` in automation |
-| Assuming in-tree or non-ModifyVolume drivers support dynamic IOPS tuning | `VolumeAttributesClass` requires a CSI driver implementing `ModifyVolume` | Verify CSI driver `ModifyVolume` capability before rolling out `VolumeAttributesClass` policies |
+| Hazard                                                                   | Root Cause                                                                                      | Guardrail                                                                                                                                       |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Attempting to edit QoS parameters in place on an existing class          | `VolumeAttributesClass.parameters` is immutable after creation                                  | Create versioned/tiered classes (e.g., `silver`, `gold`) and patch `PVC.spec.volumeAttributesClassName` instead                                 |
+| Stuck `Pending` or `Infeasible` PVC modification                         | Referencing a missing class name or parameters unsupported by the target CSI driver/volume type | Monitor `PVC.status.modifyVolumeStatus.status` and reconcile `currentVolumeAttributesClassName == spec.volumeAttributesClassName` in automation |
+| Assuming in-tree or non-ModifyVolume drivers support dynamic IOPS tuning | `VolumeAttributesClass` requires a CSI driver implementing `ModifyVolume`                       | Verify CSI driver `ModifyVolume` capability before rolling out `VolumeAttributesClass` policies                                                 |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

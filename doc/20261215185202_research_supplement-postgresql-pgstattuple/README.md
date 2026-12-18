@@ -4,7 +4,7 @@
 - **Track / Tasks**: Track H (`H286`, `H287`, `H288`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - PostgreSQL Documentation, *F.35. pgstattuple -- obtain tuple-level statistics*: https://www.postgresql.org/docs/current/pgstattuple.html
+  - PostgreSQL Documentation, _F.35. pgstattuple -- obtain tuple-level statistics_: https://www.postgresql.org/docs/current/pgstattuple.html
 
 ## 1. Access Control and Exact Table Scans (`pgstattuple`) (H286)
 
@@ -12,12 +12,12 @@ The `pgstattuple` extension exposes page- and tuple-level physical storage stati
 
 `pgstattuple(regclass)` performs a full sequential scan of the target relation (acquiring only a read lock, so concurrent writes can affect results rather than reflecting an instantaneous MVCC snapshot) and judges a tuple to be "dead" when `HeapTupleSatisfiesDirty` returns false. It returns:
 
-| Column | Type | Meaning |
-| :--- | :--- | :--- |
-| `table_len` | `bigint` | Physical relation length in bytes |
-| `tuple_count`, `tuple_len`, `tuple_percent` | `bigint` / `float8` | Count, total bytes, and percentage of live tuples |
+| Column                                                     | Type                | Meaning                                           |
+| :--------------------------------------------------------- | :------------------ | :------------------------------------------------ |
+| `table_len`                                                | `bigint`            | Physical relation length in bytes                 |
+| `tuple_count`, `tuple_len`, `tuple_percent`                | `bigint` / `float8` | Count, total bytes, and percentage of live tuples |
 | `dead_tuple_count`, `dead_tuple_len`, `dead_tuple_percent` | `bigint` / `float8` | Count, total bytes, and percentage of dead tuples |
-| `free_space`, `free_percent` | `bigint` / `float8` | Reusable free space in bytes and percentage |
+| `free_space`, `free_percent`                               | `bigint` / `float8` | Reusable free space in bytes and percentage       |
 
 Legacy `text`-argument overloads (`pgstattuple(text)`, `pgstatindex(text)`, `pg_relpages(text)`) exist only for backward compatibility and are slated for deprecation in favor of `regclass`.
 

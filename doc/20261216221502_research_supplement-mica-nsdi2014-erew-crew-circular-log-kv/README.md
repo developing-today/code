@@ -7,7 +7,7 @@
 
 ## Overview
 
-**MICA** (*A Holistic Approach to Fast In-Memory Key-Value Storage*, USENIX NSDI 2014; Hyeontaek Lim, Dongsu Han, David G. Andersen, and Michael Kaminsky) demonstrates that achieving tens of millions of operations per second on a single commodity multi-core server requires co-designing **parallel data access**, **network request direction**, and **memory/index data structures** holistically rather than optimizing each layer in isolation.
+**MICA** (_A Holistic Approach to Fast In-Memory Key-Value Storage_, USENIX NSDI 2014; Hyeontaek Lim, Dongsu Han, David G. Andersen, and Michael Kaminsky) demonstrates that achieving tens of millions of operations per second on a single commodity multi-core server requires co-designing **parallel data access**, **network request direction**, and **memory/index data structures** holistically rather than optimizing each layer in isolation.
 
 ## Parallel Data Access Modes: EREW, CREW, and CRCW
 

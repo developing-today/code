@@ -15,14 +15,15 @@ production code and re-runs the test suite to confirm that at least one test fai
 
 ## 2. Mutation Testing vs. Code Coverage (`I52`)
 
-| Dimension | Line / Branch Coverage | Mutation Testing (`cargo-mutants`) |
-| --- | --- | --- |
-| **What It Measures** | Whether a statement/branch executed during test runs | Whether tests actually fail when function behavior or return values are altered |
-| **Blind Spot Example** | A function writing a file and returning `Result<()>` gets 100% line coverage even if no test inspects the written file | Mutating the body to return `Ok(())` immediately exposes an **uncaught mutant** |
-| **Toolchain Setup** | Requires instrumentation flags (`-C instrument-coverage` / `llvm-cov`) | Runs standard `cargo` directly with no special compiler or toolchain setup |
-| **Runtime Cost** | Single test-suite run (very fast) | Re-compiles and runs tests per mutant; mitigated via parallel jobs and diff-scoping |
+| Dimension              | Line / Branch Coverage                                                                                                 | Mutation Testing (`cargo-mutants`)                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| **What It Measures**   | Whether a statement/branch executed during test runs                                                                   | Whether tests actually fail when function behavior or return values are altered     |
+| **Blind Spot Example** | A function writing a file and returning `Result<()>` gets 100% line coverage even if no test inspects the written file | Mutating the body to return `Ok(())` immediately exposes an **uncaught mutant**     |
+| **Toolchain Setup**    | Requires instrumentation flags (`-C instrument-coverage` / `llvm-cov`)                                                 | Runs standard `cargo` directly with no special compiler or toolchain setup          |
+| **Runtime Cost**       | Single test-suite run (very fast)                                                                                      | Re-compiles and runs tests per mutant; mitigated via parallel jobs and diff-scoping |
 
 Primary references:
+
 - `cargo-mutants` documentation: https://mutants.rs/
 - Mutation testing vs. code coverage (`cargo-mutants`): https://mutants.rs/vs-coverage.html
 

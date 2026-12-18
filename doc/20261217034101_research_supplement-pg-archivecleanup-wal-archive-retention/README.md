@@ -13,18 +13,19 @@ pg_archivecleanup [ option ... ] archivelocation oldestkeptwalfile
 ```
 
 It supports two operating modes:
+
 - **Standby `archive_cleanup_command` integration** (PostgreSQL 9.0+): Invoked automatically at each standby restartpoint with `%r` expanding to the last WAL segment required for recovery, e.g. `archive_cleanup_command = 'pg_archivecleanup -d /mnt/standby/archive "%r" 2>>cleanup.log'`.
 - **Standalone maintenance utility** (PostgreSQL 8.0+): Invoked manually or from backup-pruning scripts using a base-backup `.backup` filename or explicit WAL segment name as the retention floor.
 
 ## 2. Command-Line Flags and Diagnostic Environment
 
-| Flag | Long Form | Behavior |
-| :--- | :--- | :--- |
-| `-b` | `--clean-backup-history` | Also deletes `.backup` history files older than `oldestkeptwalfile`. |
-| `-d` | `--debug` | Emits detailed diagnostic logs to `stderr`. |
-| `-n` | `--dry-run` | Prints filenames that would be deleted to `stdout` without removing them. |
-| `-x ext` | `--strip-extension=ext` | Strips a compression suffix (e.g., `-x .gz`) from archive filenames before evaluating whether they precede `oldestkeptwalfile`. |
-| `-V` / `-?` | `--version` / `--help` | Prints version or CLI usage information and exits. |
+| Flag        | Long Form                | Behavior                                                                                                                        |
+| :---------- | :----------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
+| `-b`        | `--clean-backup-history` | Also deletes `.backup` history files older than `oldestkeptwalfile`.                                                            |
+| `-d`        | `--debug`                | Emits detailed diagnostic logs to `stderr`.                                                                                     |
+| `-n`        | `--dry-run`              | Prints filenames that would be deleted to `stdout` without removing them.                                                       |
+| `-x ext`    | `--strip-extension=ext`  | Strips a compression suffix (e.g., `-x .gz`) from archive filenames before evaluating whether they precede `oldestkeptwalfile`. |
+| `-V` / `-?` | `--version` / `--help`   | Prints version or CLI usage information and exits.                                                                              |
 
 Diagnostic colorization obeys `PG_COLOR` (`always`, `auto`, or `never`).
 

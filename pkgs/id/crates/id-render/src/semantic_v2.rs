@@ -279,7 +279,7 @@ fn meter_bar(min: f64, value: f64, max: f64, charset: Charset) -> String {
     bar
 }
 
-fn meter_number(value: f64) -> String {
+pub(crate) fn meter_number(value: f64) -> String {
     // Keep the normal compact display, but never show a nonzero reading
     // or range endpoint as zero solely because of decimal formatting.
     if value != 0.0 && value.abs() < 0.0005 {
@@ -517,14 +517,28 @@ pub fn music_score_tempo(attrs: &BTreeMap<String, String>) -> Option<f64> {
     parse_number(attrs.get("tempo")).filter(|bpm| (20.0..=320.0).contains(bpm))
 }
 
+fn first_readable_audio_label(
+    attrs: &BTreeMap<String, String>,
+    preferred: &str,
+    alternate: &str,
+    default: &str,
+) -> String {
+    attrs
+        .get(preferred)
+        .and_then(|value| one_line_text(value))
+        .or_else(|| attrs.get(alternate).and_then(|value| one_line_text(value)))
+        .unwrap_or_else(|| default.to_owned())
+}
+
+/// The readable name shared by the music region and its text caption.
+pub(crate) fn music_score_label(attrs: &BTreeMap<String, String>) -> String {
+    first_readable_audio_label(attrs, "title", "caption", "Music")
+}
+
 /// Deterministic readable fallback label for a `music-score` element.
 #[must_use]
 pub fn music_score_summary(attrs: &BTreeMap<String, String>) -> String {
-    let label = attrs
-        .get("title")
-        .or_else(|| attrs.get("caption"))
-        .and_then(|v| one_line_text(v))
-        .unwrap_or_else(|| "Music".to_owned());
+    let label = music_score_label(attrs);
     let mut parts = Vec::new();
     if let Some(fmt) = music_score_format(attrs) {
         parts.push(fmt.to_owned());
@@ -552,11 +566,7 @@ pub fn ambient_loop_gain(attrs: &BTreeMap<String, String>) -> Option<f64> {
 /// Deterministic readable fallback label for an `ambient-loop` element.
 #[must_use]
 pub fn ambient_loop_summary(attrs: &BTreeMap<String, String>) -> String {
-    let label = attrs
-        .get("caption")
-        .or_else(|| attrs.get("label"))
-        .and_then(|v| one_line_text(v))
-        .unwrap_or_else(|| "Ambient".to_owned());
+    let label = first_readable_audio_label(attrs, "caption", "label", "Ambient");
     match ambient_loop_gain(attrs) {
         Some(gain) => format!("[{label} (loop; {}%)]", format_number((gain * 100.0).round())),
         None => format!("[{label} (loop)]"),
@@ -585,11 +595,7 @@ pub fn spatial_source_coords(attrs: &BTreeMap<String, String>) -> Option<[f64; 3
 /// Deterministic readable fallback label for a `spatial-source` element.
 #[must_use]
 pub fn spatial_source_summary(attrs: &BTreeMap<String, String>) -> String {
-    let label = attrs
-        .get("caption")
-        .or_else(|| attrs.get("label"))
-        .and_then(|v| one_line_text(v))
-        .unwrap_or_else(|| "Sound source".to_owned());
+    let label = first_readable_audio_label(attrs, "caption", "label", "Sound source");
     match spatial_source_coords(attrs) {
         Some([x, y, z]) => format!(
             "[Spatial: {label} at {}, {}, {}]",
@@ -1282,6 +1288,27 @@ mod tests {
         let out = degrade_cow(&mixed, Charset::Ascii);
         assert!(matches!(out, Cow::Owned(_)));
         assert!(!contains_v2(&out));
+    }
+
+    #[test]
+    fn audio_fallbacks_use_readable_alternates_when_primary_labels_are_blank() {
+        let music = BTreeMap::from([
+            ("title".to_owned(), " \n ".to_owned()),
+            ("caption".to_owned(), "Harbor theme".to_owned()),
+        ]);
+        assert_eq!(music_score_summary(&music), "[Harbor theme]");
+        let mut sound = BTreeMap::from([
+            ("caption".to_owned(), " \t ".to_owned()),
+            ("label".to_owned(), "Rain outside".to_owned()),
+        ]);
+        assert_eq!(ambient_loop_summary(&sound), "[Rain outside (loop)]");
+        assert_eq!(spatial_source_summary(&sound), "[Spatial: Rain outside]");
+
+        sound.insert("caption".to_owned(), "Rain on the roof".to_owned());
+        assert_eq!(ambient_loop_summary(&sound), "[Rain on the roof (loop)]");
+        sound.remove("label");
+        sound.insert("caption".to_owned(), String::new());
+        assert_eq!(spatial_source_summary(&sound), "[Spatial: Sound source]");
     }
 
     #[test]

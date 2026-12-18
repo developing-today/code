@@ -39,12 +39,12 @@ Graceful shutdown is an **optimization for clean UX**, never a **correctness req
 
 ## 3. Design Implications for ID
 
-| Lifecycle Stage | Recommended Default for ID | Guardrail |
-| :--- | :--- | :--- |
-| Signal handling | Handle both `SIGINT` and `SIGTERM` via one shared `CancellationToken` | Flip `/readyz` to `503` immediately before draining |
-| WebSocket / SSE drain | Listen on shutdown token; send `Close(1001)` and flush pending frames | Enforce a hard 10-15s drain deadline so stuck clients cannot block exit |
-| Linux service deploy | Support `LISTEN_FDS` socket activation + `sd_notify` (`READY=1`, `STOPPING=1`) | Fall back seamlessly to normal `TcpListener::bind` when `LISTEN_FDS` is absent |
-| Durability | Treat `SIGKILL` at any millisecond as a normal test case | Checkpoint WAL on clean shutdown as an optimization only, never for safety |
+| Lifecycle Stage       | Recommended Default for ID                                                     | Guardrail                                                                      |
+| :-------------------- | :----------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
+| Signal handling       | Handle both `SIGINT` and `SIGTERM` via one shared `CancellationToken`          | Flip `/readyz` to `503` immediately before draining                            |
+| WebSocket / SSE drain | Listen on shutdown token; send `Close(1001)` and flush pending frames          | Enforce a hard 10-15s drain deadline so stuck clients cannot block exit        |
+| Linux service deploy  | Support `LISTEN_FDS` socket activation + `sd_notify` (`READY=1`, `STOPPING=1`) | Fall back seamlessly to normal `TcpListener::bind` when `LISTEN_FDS` is absent |
+| Durability            | Treat `SIGKILL` at any millisecond as a normal test case                       | Checkpoint WAL on clean shutdown as an optimization only, never for safety     |
 
 ## 4. Open Questions and Follow-Up Hooks
 

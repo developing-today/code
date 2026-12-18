@@ -3,7 +3,7 @@
 - **Story / Refs**: `developing-today/code#21513`, `Refs #18437`, `Refs #20785`
 - **Track / Cells**: Track G (`G403`-`G405`)
 - **Primary Source**:
-  - OpenTelemetry Collector, *OTLP gRPC Exporter (`otlpexporter`)*: https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/otlpexporter/README.md
+  - OpenTelemetry Collector, _OTLP gRPC Exporter (`otlpexporter`)_: https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/otlpexporter/README.md
 
 ## 1. Stability & Core Transport Semantics
 

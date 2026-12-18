@@ -9,13 +9,13 @@
 
 `rustc` classifies lint diagnostics into five enforcement levels, controllable via source attributes (`#[allow(...)]`, `#[warn(...)]`, `#[deny(...)]`, `#[forbid(...)]`) and compiler command-line flags:
 
-| Level | CLI Flag | Source Attribute | Behavior |
-| :--- | :--- | :--- | :--- |
-| `allow` | `-A <LINT>` | `#[allow(lint)]` | Suppresses the lint diagnostic completely. |
-| `warn` | `-W <LINT>` | `#[warn(lint)]` | Emits a warning diagnostic without failing compilation. |
-| `force-warn` | `--force-warn <LINT>` | *(CLI only -- no attribute)* | Forces a warning to be emitted even if overridden by `allow` attributes in source, without turning it into a hard error. |
-| `deny` | `-D <LINT>` | `#[deny(lint)]` | Causes a compilation error when triggered (can still be overridden in inner scopes unless forbidden). |
-| `forbid` | `-F <LINT>` | `#[forbid(lint)]` | Same hard error as `deny`, and prevents inner attributes from lowering the lint level back to `allow` or `warn`. |
+| Level        | CLI Flag              | Source Attribute             | Behavior                                                                                                                 |
+| :----------- | :-------------------- | :--------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| `allow`      | `-A <LINT>`           | `#[allow(lint)]`             | Suppresses the lint diagnostic completely.                                                                               |
+| `warn`       | `-W <LINT>`           | `#[warn(lint)]`              | Emits a warning diagnostic without failing compilation.                                                                  |
+| `force-warn` | `--force-warn <LINT>` | _(CLI only -- no attribute)_ | Forces a warning to be emitted even if overridden by `allow` attributes in source, without turning it into a hard error. |
+| `deny`       | `-D <LINT>`           | `#[deny(lint)]`              | Causes a compilation error when triggered (can still be overridden in inner scopes unless forbidden).                    |
+| `forbid`     | `-F <LINT>`           | `#[forbid(lint)]`            | Same hard error as `deny`, and prevents inner attributes from lowering the lint level back to `allow` or `warn`.         |
 
 ## 2. Key Semantic Distinctions
 

@@ -2092,7 +2092,9 @@ body:has(#game-dialog[open]) {
   background: rgba(110, 226, 198, 0.14);
 }
 
-[data-session-tab="play"] #controls :is(#manage-slots, #deal, #progress, #recovery, #copies, #pair-box, #controls > details:last-child) {
+[data-session-tab="play"]
+  #controls
+  :is(#manage-slots, #deal, #progress, #recovery, #copies, #pair-box, #controls > details:last-child) {
   display: none;
 }
 

@@ -7,6 +7,7 @@
 ## 1. Address-Sensitive State and the Drop Guarantee
 
 A value is **pinned** once placed in a state guaranteed to remain at the same memory address until its `drop` runs. Address-sensitive types (such as compiler-generated `async` `Future` state machines and intrusive data structures) follow a three-phase lifecycle:
+
 1. Constructed freely movable (before any self-referential pointer is established).
 2. Pinned upon the first address-sensitive operation (e.g., first `Future::poll`).
 3. Accessed subsequently through `Pin<&mut Self>` so internal `unsafe` code can rely on address stability.

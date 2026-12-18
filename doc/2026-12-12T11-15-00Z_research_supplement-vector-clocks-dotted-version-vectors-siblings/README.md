@@ -18,14 +18,15 @@ server nodes rather than unbounded client IDs.
 
 ## 2. Partial Order & Dotted Version Vector Mechanics (`A76`)
 
-| Mechanism | Structure & Comparison | Key Property / Limitation |
-| --- | --- | --- |
-| **Vector Clock** | Map of `(process_id -> counter)`; `A < B` iff `A[i] <= B[i]` for all `i` and strictly less for at least one `j` | Captures exact causality without synchronized wall clocks; incomparable vectors (`!(A <= B)` and `!(B <= A)`) prove concurrency |
-| **Version Vector** | Same partial-order lattice attached to data replicas rather than arbitrary computation events | Grows linearly with every writer ID; using client IDs causes unbounded metadata growth |
+| Mechanism                       | Structure & Comparison                                                                                                              | Key Property / Limitation                                                                                                               |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **Vector Clock**                | Map of `(process_id -> counter)`; `A < B` iff `A[i] <= B[i]` for all `i` and strictly less for at least one `j`                     | Captures exact causality without synchronized wall clocks; incomparable vectors (`!(A <= B)` and `!(B <= A)`) prove concurrency         |
+| **Version Vector**              | Same partial-order lattice attached to data replicas rather than arbitrary computation events                                       | Grows linearly with every writer ID; using client IDs causes unbounded metadata growth                                                  |
 | **Dotted Version Vector (DVV)** | Pairs a downward-closed causal history (version vector) with an isolated update event ("dot", `(server_id, seq)`) per sibling value | Bounds entries to the small set of server replicas and tags each value with the exact update that created it, preventing false siblings |
-| **Clock Pruning / Truncation** | Dropping oldest `(actor, counter)` pairs beyond a threshold (as in original Dynamo) | Breaks exact ancestry checks and can resurrect deleted/superseded values during reconciliation |
+| **Clock Pruning / Truncation**  | Dropping oldest `(actor, counter)` pairs beyond a threshold (as in original Dynamo)                                                 | Breaks exact ancestry checks and can resurrect deleted/superseded values during reconciliation                                          |
 
 Primary references:
+
 - University of Cambridge -- Distributed Systems Lecture Notes (Vector Clocks & Dotted Version Vectors): https://www.cl.cam.ac.uk/teaching/2122/ConcDisSys/dist-sys-notes.pdf
 - GSD / Universidade do Minho -- Logical Clocks in Cloud Databases (Dotted Version Vectors): https://gsd.di.uminho.pt/members/tome/papers/logical_clocks.pdf
 

@@ -14,13 +14,13 @@ The OpenTelemetry Collector Contrib `file_storage` (`filestorage`) extension per
 
 ## 2. Core Configuration Options
 
-| Setting | Default | Behavior |
-| --- | --- | --- |
-| `directory` | `/var/lib/otelcol/file_storage` (Unix) | Dedicated directory for bbolt files; must exist unless `create_directory: true`. |
-| `create_directory` | `false` | Creates data and compaction directories (`0750` minus process umask). |
-| `timeout` | `1s` | Maximum wait time to acquire the exclusive OS file lock on a bbolt file. |
-| `max_size` | `0` (unlimited) | Per-file on-disk byte cap; writes requiring file growth past `max_size` fail with storage-full (writes fitting in existing free pages still succeed). |
-| `fsync` | `false` | Forces `fsync` after every bbolt write for crash durability at the cost of write throughput (maps to `bbolt` `NoSync`). |
+| Setting            | Default                                | Behavior                                                                                                                                              |
+| ------------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `directory`        | `/var/lib/otelcol/file_storage` (Unix) | Dedicated directory for bbolt files; must exist unless `create_directory: true`.                                                                      |
+| `create_directory` | `false`                                | Creates data and compaction directories (`0750` minus process umask).                                                                                 |
+| `timeout`          | `1s`                                   | Maximum wait time to acquire the exclusive OS file lock on a bbolt file.                                                                              |
+| `max_size`         | `0` (unlimited)                        | Per-file on-disk byte cap; writes requiring file growth past `max_size` fail with storage-full (writes fitting in existing free pages still succeed). |
+| `fsync`            | `false`                                | Forces `fsync` after every bbolt write for crash durability at the cost of write throughput (maps to `bbolt` `NoSync`).                               |
 
 ## 3. Compaction Modes (`on_start` and `on_rebound`)
 

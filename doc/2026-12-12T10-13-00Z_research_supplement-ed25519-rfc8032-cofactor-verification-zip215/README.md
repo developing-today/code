@@ -18,15 +18,16 @@ pinned.
 
 ## 2. Verification Equations & Validation Semantics (`B73`)
 
-| Dimension | Cofactor-Less (`[S]B = R + [k]A`) | Cofactored (`[8][S]B = [8]R + [8][k]A`) |
-| --- | --- | --- |
-| **RFC 8032 Status** | Allowed as "sufficient, but not required" | Primary group equation (`2^c = 8` for Ed25519) |
-| **FIPS 186-5 & Batch Verification** | Incompatible with batch verification and modern lattice-reduction speedups | Explicitly required by FIPS 186-5 and required for sound batch verification |
-| **Mutual Compatibility** | Edge-case signatures exist that pass one equation and fail the other | Must be standardized uniformly across all verifiers in a protocol |
-| **Scalar Range Check (`0 <= S < L`)** | Mandatory -- prevents signature malleability (`S + L`) | Mandatory -- prevents signature malleability (`S + L`) |
-| **Canonical Point Encoding** | Required by RFC 8032 and FIPS 186-5 | Accepted under ZIP-215 (which aligns individual and batch verification); rejected under strict RFC 8032 / FIPS 186-5 |
+| Dimension                             | Cofactor-Less (`[S]B = R + [k]A`)                                          | Cofactored (`[8][S]B = [8]R + [8][k]A`)                                                                              |
+| ------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **RFC 8032 Status**                   | Allowed as "sufficient, but not required"                                  | Primary group equation (`2^c = 8` for Ed25519)                                                                       |
+| **FIPS 186-5 & Batch Verification**   | Incompatible with batch verification and modern lattice-reduction speedups | Explicitly required by FIPS 186-5 and required for sound batch verification                                          |
+| **Mutual Compatibility**              | Edge-case signatures exist that pass one equation and fail the other       | Must be standardized uniformly across all verifiers in a protocol                                                    |
+| **Scalar Range Check (`0 <= S < L`)** | Mandatory -- prevents signature malleability (`S + L`)                     | Mandatory -- prevents signature malleability (`S + L`)                                                               |
+| **Canonical Point Encoding**          | Required by RFC 8032 and FIPS 186-5                                        | Accepted under ZIP-215 (which aligns individual and batch verification); rejected under strict RFC 8032 / FIPS 186-5 |
 
 Primary references:
+
 - IETF RFC 8032 -- Edwards-Curve Digital Signature Algorithm (EdDSA): https://www.rfc-editor.org/info/rfc8032/
 - Oasis Protocol ADR 0009 -- Ed25519 Signature Verification Semantics (RFC 8032, FIPS 186-5, ZIP-215): https://docs.oasis.io/adrs/0009-ed25519-semantics
 

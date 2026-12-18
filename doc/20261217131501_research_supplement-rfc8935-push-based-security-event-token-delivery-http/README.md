@@ -11,13 +11,13 @@
 
 RFC 8935 (November 2020; Backman, Jones, Scurtescu, Ansari, and Nadalin) defines push-based delivery of RFC 8417 Security Event Tokens (SETs) from a **SET Transmitter** to a **SET Recipient** via HTTP `POST` over TLS (as the push counterpart to RFC 8936 poll-based delivery).
 
-| Protocol Aspect | RFC 8935 Requirement | Security & Interop Rationale |
-| --- | --- | --- |
-| HTTP Method & Transport | `POST` over TLS (`https`) to a recipient-provisioned endpoint | Protects event confidentiality and transmitter-to-recipient integrity in transit. |
-| `Content-Type` Header | MUST be `application/secevent+jwt` | Explicitly signals an RFC 8417 SET payload rather than generic JSON or OAuth tokens. |
-| `Accept` Header | MUST be `application/json` | Ensures structured JSON error responses when transmission or validation fails. |
-| Request Body | Raw compact-serialized JWT representing the SET | No wrapper JSON object; body is the SET itself (`Accept-Language` MAY be included for localized error descriptions). |
-| Success Response | HTTP `202 Accepted` with an **empty** response body | Decouples delivery acknowledgment from asynchronous downstream event processing. |
+| Protocol Aspect         | RFC 8935 Requirement                                          | Security & Interop Rationale                                                                                         |
+| ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| HTTP Method & Transport | `POST` over TLS (`https`) to a recipient-provisioned endpoint | Protects event confidentiality and transmitter-to-recipient integrity in transit.                                    |
+| `Content-Type` Header   | MUST be `application/secevent+jwt`                            | Explicitly signals an RFC 8417 SET payload rather than generic JSON or OAuth tokens.                                 |
+| `Accept` Header         | MUST be `application/json`                                    | Ensures structured JSON error responses when transmission or validation fails.                                       |
+| Request Body            | Raw compact-serialized JWT representing the SET               | No wrapper JSON object; body is the SET itself (`Accept-Language` MAY be included for localized error descriptions). |
+| Success Response        | HTTP `202 Accepted` with an **empty** response body           | Decouples delivery acknowledgment from asynchronous downstream event processing.                                     |
 
 ## 2. Authentication, TLS Validation, and Event Semantics
 

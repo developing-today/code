@@ -15,15 +15,16 @@ cause time-series cardinality explosions that destabilize monitoring backends.
 
 ## 2. Explicit vs. Native / Exponential Histograms (`G49`)
 
-| Dimension | Classic Explicit-Bucket Histogram | Prometheus Native / OTel Exponential Histogram |
-| --- | --- | --- |
-| Bucket boundaries | Manually configured upfront (`[0.005, 0.01, ..., 10.0]`) | Automatically scaled logarithmic buckets (`base = 2**(2**(-scale))`) |
-| Tail-latency accuracy | Blind outside configured range; coarse between wide boundaries | Preserves relative precision across orders of magnitude without manual tuning |
-| Downscaling / merging | Incompatible if two services choose different bucket arrays | Perfect subsetting: higher-scale buckets fold cleanly into lower scales |
-| Wire & storage cost | One time series per bucket (`le` label) | Single sparse native histogram sample (protobuf / OTLP) |
-| Ecosystem compatibility | Universal (Prometheus text & OpenMetrics) | Supported in Prometheus native protobuf & OTLP; scale valid in `[-4, 8]` for Prometheus |
+| Dimension               | Classic Explicit-Bucket Histogram                              | Prometheus Native / OTel Exponential Histogram                                          |
+| ----------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Bucket boundaries       | Manually configured upfront (`[0.005, 0.01, ..., 10.0]`)       | Automatically scaled logarithmic buckets (`base = 2**(2**(-scale))`)                    |
+| Tail-latency accuracy   | Blind outside configured range; coarse between wide boundaries | Preserves relative precision across orders of magnitude without manual tuning           |
+| Downscaling / merging   | Incompatible if two services choose different bucket arrays    | Perfect subsetting: higher-scale buckets fold cleanly into lower scales                 |
+| Wire & storage cost     | One time series per bucket (`le` label)                        | Single sparse native histogram sample (protobuf / OTLP)                                 |
+| Ecosystem compatibility | Universal (Prometheus text & OpenMetrics)                      | Supported in Prometheus native protobuf & OTLP; scale valid in `[-4, 8]` for Prometheus |
 
 Primary references:
+
 - Prometheus Native Histograms specification: https://prometheus.io/docs/specs/native_histograms/
 - OpenTelemetry Metrics Data Model (ExponentialHistogram): https://opentelemetry.io/docs/specs/otel/metrics/data-model/
 - OpenTelemetry Prometheus & OpenMetrics Compatibility: https://opentelemetry.io/docs/specs/otel/compatibility/prometheus_and_openmetrics/

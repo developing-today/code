@@ -16,14 +16,14 @@ the authoritative defense.
 
 ## 2. CSP `frame-ancestors` vs `X-Frame-Options` (RFC 7034) (`E91`)
 
-| Mechanism | Supported Policies | Precedence & Limitations |
-| --- | --- | --- |
-| **`Content-Security-Policy: frame-ancestors`** | `'none'`, `'self'`, or multiple `<host-source>` / `<scheme-source>` allowlist entries | **Obsoletes `X-Frame-Options`**: modern browsers ignore `X-Frame-Options` whenever `frame-ancestors` is present; validates **every** ancestor in a nested frame chain |
-| **`X-Frame-Options` (RFC 7034)** | `DENY`, `SAMEORIGIN` (legacy `ALLOW-FROM` is obsolete and non-interoperable across browsers) | Informational RFC; cannot express multi-origin allowlists; useful only as a legacy fallback (e.g., Internet Explorer) alongside `frame-ancestors` |
+| Mechanism                                      | Supported Policies                                                                           | Precedence & Limitations                                                                                                                                              |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`Content-Security-Policy: frame-ancestors`** | `'none'`, `'self'`, or multiple `<host-source>` / `<scheme-source>` allowlist entries        | **Obsoletes `X-Frame-Options`**: modern browsers ignore `X-Frame-Options` whenever `frame-ancestors` is present; validates **every** ancestor in a nested frame chain |
+| **`X-Frame-Options` (RFC 7034)**               | `DENY`, `SAMEORIGIN` (legacy `ALLOW-FROM` is obsolete and non-interoperable across browsers) | Informational RFC; cannot express multi-origin allowlists; useful only as a legacy fallback (e.g., Internet Explorer) alongside `frame-ancestors`                     |
 
-- **Inbound vs Outbound Confusion**: `frame-ancestors` controls *who may embed
-  this document*, whereas `frame-src` controls *which URLs this document may
-  embed in its own iframes*.
+- **Inbound vs Outbound Confusion**: `frame-ancestors` controls _who may embed
+  this document_, whereas `frame-src` controls _which URLs this document may
+  embed in its own iframes_.
 
 ## 3. Critical `frame-ancestors` Enforcement Pitfalls (`E92`)
 

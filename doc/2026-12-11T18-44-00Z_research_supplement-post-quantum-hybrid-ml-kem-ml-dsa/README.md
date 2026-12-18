@@ -24,7 +24,7 @@ NIST finalized ML-KEM (Module-Lattice-Based Key-Encapsulation Mechanism, derived
 
 ### 2.2 Hybrid `X25519MLKEM768` in TLS 1.3 and `rustls` (E35)
 
-Hybrid key exchange combines a classical ECDH shared secret (X25519) with a post-quantum KEM shared secret (ML-KEM-768) so the session remains secure as long as *either* primitive holds (see [IETF TLS ECDHE-MLKEM Draft](https://datatracker.ietf.org/doc/html/draft-ietf-tls-ecdhe-mlkem) and [rustls/rustls Repository](https://github.com/rustls/rustls)).
+Hybrid key exchange combines a classical ECDH shared secret (X25519) with a post-quantum KEM shared secret (ML-KEM-768) so the session remains secure as long as _either_ primitive holds (see [IETF TLS ECDHE-MLKEM Draft](https://datatracker.ietf.org/doc/html/draft-ietf-tls-ecdhe-mlkem) and [rustls/rustls Repository](https://github.com/rustls/rustls)).
 
 - **Urgency asymmetry**: Confidentiality (key exchange) is vulnerable retroactively to recorded traffic (HNDL), making hybrid `X25519MLKEM768` high priority right now. Authentication signatures (Ed25519) cannot be forged retroactively in the past, so signature migration requires crypto agility first rather than bloating every tiny journal entry immediately.
 
@@ -35,11 +35,11 @@ Hybrid key exchange combines a classical ECDH shared secret (X25519) with a post
 
 ## 3. Comparative Summary
 
-| Primitive | Public Key | Ciphertext / Sig | HNDL Urgency | Migration Strategy in ID |
-| --- | --- | --- | --- | --- |
-| X25519 / Ed25519 | 32 B | 32 B / 64 B | Vulnerable to future CRQC | Classical baseline |
-| `X25519MLKEM768` (Hybrid KEM) | 1,216 B | 1,120 B | High (adopt early) | Default transport & MLS KEM via `rustls` / PQ ciphersuite |
-| ML-DSA-65 (FIPS 204) | 1,952 B | 3,309 B | Lower (no retroactive forgery) | Crypto-agile algorithm IDs + Merkle-batched roots |
+| Primitive                     | Public Key | Ciphertext / Sig | HNDL Urgency                   | Migration Strategy in ID                                  |
+| ----------------------------- | ---------- | ---------------- | ------------------------------ | --------------------------------------------------------- |
+| X25519 / Ed25519              | 32 B       | 32 B / 64 B      | Vulnerable to future CRQC      | Classical baseline                                        |
+| `X25519MLKEM768` (Hybrid KEM) | 1,216 B    | 1,120 B          | High (adopt early)             | Default transport & MLS KEM via `rustls` / PQ ciphersuite |
+| ML-DSA-65 (FIPS 204)          | 1,952 B    | 3,309 B          | Lower (no retroactive forgery) | Crypto-agile algorithm IDs + Merkle-batched roots         |
 
 ## 4. Design Takeaways for ID
 

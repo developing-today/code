@@ -12,6 +12,7 @@ This supplement synthesizes Rust's `std::ops::ControlFlow<B, C = ()>` vocabulary
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Definition & `?` Short-Circuiting Semantics
+
 - **Type Signature** (stabilized in Rust 1.55.0):
   `pub enum ControlFlow<B, C = ()> { Continue(C), Break(B) }`
   Note that the **break type `B` comes first** and the **continue type `C` comes second** with a default of `()`, matching loop-like visitors that carry a payload only when breaking early.
@@ -19,6 +20,7 @@ This supplement synthesizes Rust's `std::ops::ControlFlow<B, C = ()>` vocabulary
 - **Semantic Clarity over `bool` or `Result`**: Using `ControlFlow` eliminates ambiguous `bool` return conventions ("does `false` mean stop or keep going?") and avoids abusing `Result::Err` to represent normal non-error termination (such as finding a target node or algorithm convergence).
 
 ### 2.2 Standard Helpers & Traversal Patterns
+
 - **Inspection & Extraction**:
   - `is_break(&self)` / `is_continue(&self)` (Rust 1.59.0; `const` in 1.95.0).
   - `break_value(self) -> Option<B>` / `continue_value(self) -> Option<C>` (Rust 1.83.0).
@@ -28,11 +30,11 @@ This supplement synthesizes Rust's `std::ops::ControlFlow<B, C = ()>` vocabulary
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Confusing generic parameter order (`B` vs. `C`) | Assuming `ControlFlow` puts the normal/continue type first like `Result<T, E>` | Remember `ControlFlow<B, C = ()>` puts `Break` first so single-parameter `ControlFlow<B>` defaults `Continue` to `()` |
-| Misleading error telemetry when using `Result` for search hits | Returning `Err(found_item)` from `try_for_each` / `try_fold` solely to trigger `?` short-circuiting | Return `ControlFlow::Break(found_item)` instead of `Err(...)` whenever early exit is a normal control-flow outcome |
-| Ambiguous visitor callbacks (`FnMut(&Node) -> bool`) | Callers guessing whether `true` means "continue" or "stop" | Expose `FnMut(&Node) -> ControlFlow<B>` in public traversal/visitor APIs |
+| Hazard                                                         | Root Cause                                                                                          | Guardrail                                                                                                             |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Confusing generic parameter order (`B` vs. `C`)                | Assuming `ControlFlow` puts the normal/continue type first like `Result<T, E>`                      | Remember `ControlFlow<B, C = ()>` puts `Break` first so single-parameter `ControlFlow<B>` defaults `Continue` to `()` |
+| Misleading error telemetry when using `Result` for search hits | Returning `Err(found_item)` from `try_for_each` / `try_fold` solely to trigger `?` short-circuiting | Return `ControlFlow::Break(found_item)` instead of `Err(...)` whenever early exit is a normal control-flow outcome    |
+| Ambiguous visitor callbacks (`FnMut(&Node) -> bool`)           | Callers guessing whether `true` means "continue" or "stop"                                          | Expose `FnMut(&Node) -> ControlFlow<B>` in public traversal/visitor APIs                                              |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 
