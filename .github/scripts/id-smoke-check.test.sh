@@ -13,4 +13,29 @@ if bash "$script" --print core anything >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print reach reach >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print >/dev/null 2>&1; then exit 1; fi
 if GITHUB_ACTIONS=false bash "$script" core >/dev/null 2>&1; then exit 1; fi
+# Fake cargo only to exercise the wrapper outcome and avoid accidental builds.
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir -p "$scratch/bin" "$scratch/copy/.github/scripts" "$scratch/copy/pkgs/id"
+cp -- "$script" "$scratch/copy/.github/scripts/"
+test_script="$scratch/copy/.github/scripts/id-smoke-check.sh"
+cat > "$scratch/bin/cargo" <<'CARGO'
+#!/usr/bin/env bash
+case "${SMOKE_TEST_RESULT:?}" in
+empty) printf 'test result: ok. 0 passed; 0 failed; 0 ignored; 30 filtered out\n' ;;
+passed) printf 'test result: ok. 1 passed; 0 failed; 0 ignored; 29 filtered out\n' ;;
+failed) printf 'test result: FAILED. 0 passed; 1 failed; 0 ignored; 29 filtered out\n'; exit 101 ;;
+esac
+CARGO
+chmod +x "$scratch/bin/cargo"
+smoke() {
+  PATH="$scratch/bin:$PATH" GITHUB_ACTIONS=true SMOKE_TEST_RESULT="$1" bash "$test_script" "$2"
+}
+for surface in core cli web; do
+  if smoke empty "$surface" >"$scratch/result" 2>&1; then exit 1; fi
+  grep -F 'did not pass any tests' "$scratch/result" >/dev/null
+  smoke passed "$surface" >"$scratch/result" 2>&1
+  if smoke failed "$surface" >"$scratch/result" 2>&1; then exit 1; fi
+  grep -F 'test result: FAILED' "$scratch/result" >/dev/null
+done
 echo "ID_SMOKE_PLAN_CONTRACT_OK"

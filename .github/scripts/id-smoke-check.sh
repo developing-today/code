@@ -41,11 +41,26 @@ run() {
   fi
 }
 
+run_test() (
+  local package="$1" filter="$2" log
+  if $print_only; then
+    run pkgs/id cargo test --locked -p "$package" --lib "$filter"
+    return
+  fi
+  log=$(mktemp)
+  trap 'rm -f -- "$log"' EXIT
+  CARGO_TERM_COLOR=never run pkgs/id cargo test --locked -p "$package" --lib "$filter" 2>&1 | tee "$log"
+  if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$log"; then
+    printf 'ID smoke check did not pass any tests for %s (%s).\n' "$package" "$filter" >&2
+    return 1
+  fi
+)
+
 for check in "$@"; do
   case "$check" in
-  core) run pkgs/id cargo test --locked -p id-core --lib residency:: ;;
-  cli) run pkgs/id cargo test --locked -p id-cli --lib app_manifest::tests ;;
-  web) run pkgs/id cargo test --locked -p id-web --lib templates::tests ;;
+  core) run_test id-core residency:: ;;
+  cli) run_test id-cli app_manifest::tests ;;
+  web) run_test id-web templates::tests ;;
   reach) run . bash .github/scripts/check-rust-module-reach.sh . pkgs/id ;;
   book) run . python3 -B scripts/docs-check/check_books.py --book id ;;
   roster) run . python3 -B pkgs/id/scripts/app_roster.py --check ;;
