@@ -35,6 +35,26 @@ Other named hash domains in `id-store`: `id.name-candidate/v1`, `id.name-curatio
 | Tables       | `graph_spo`, `graph_pos`, `graph_osp`, `graph_index_meta`. |
 | Sort profile | `address-asc/v1`.                                          |
 
+## The blob object and migration store (`id-store::blob_object_store`)
+
+| Item           | Value                                                                                                                                                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backing        | `redb` (`crates/id-store/src/blob_object_store.rs` and `crates/id-store/src/blob_migration/mod.rs`).                                                                                                                                    |
+| Schema marker  | `BLOB_STORE_SCHEMA_VERSION = 1`, stored under key `"schema_version"` in `blob_meta_v1`.                                                                                                                                                 |
+| Core tables (7) | `blob_meta_v1`, `blob_objects_v1`, `blob_by_content_v1` (content-digest refcount index across sibling `BlobObjectV1` envelopes), `blob_by_logical_v1`, `blob_lineage_v1`, `blob_payloads_v1`, `blob_pins_v1` (reserves `migration:` pins). |
+| Migration tables (3) | Additive Pass 4 `id-store::blob_migration` tables (v1-compatible, 10 tables total): `blob_migrations_v1` (`id.blob-migration-record/v1`), `blob_migration_staged_v1` (`id.blob-migration-staged/v1`), `blob_migration_pins_v1` (`id.blob-migration-pin/v1`). |
+| Sealed framing | `IDBM` v1 (`SEALED_BLOB_VERSION = 1`, `SEALED_CIPHER_XCHACHA20_POLY1305 = 1`, XChaCha20Poly1305 + HKDF-SHA256 in `id-core::graph::blob_migration`).                                                                                     |
+| Partition-safe GC | `id-store::graph_gc` (`BlobGcStorage` trait + `PartitionGcBarrier` with 6 `PinHoldReason` variants, wired into `BlobObjectStore::gc_delete_blobs` and atomic `delete_unpinned_blob`).                                                 |
+
+## The graph-native journal and maintenance store (`id-store::graph_journal_store`)
+
+| Item           | Value                                                                                                                                                                                                                                         |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backing        | `redb` (`crates/id-store/src/graph_journal_store.rs` and `crates/id-store/src/graph_journal_maintenance/mod.rs`).                                                                                                                             |
+| Schema marker  | `JOURNAL_STORE_SCHEMA_VERSION = 1`, stored under key `"schema_version"` in `gj_meta_v1`.                                                                                                                                                      |
+| Core tables (6) | `gj_meta_v1`, `gj_genesis_v1`, `gj_entries_v1`, `gj_by_writer_prev_v1`, `gj_checkpoints_v1`, `gj_high_water_v1`.                                                                                                                             |
+| Maintenance tables (6) | Additive Pass 4 `id-store::graph_journal_maintenance` tables (v1-compatible, 12 tables total): `gj_handovers_v1` (`id.gj-handover-record/v1`), `gj_prune_tombstones_v1` (`id.gj-prune-tombstone/v1`), `gj_retention_pins_v1` (`id.gj-retention-pin/v1`), `gj_writer_fences_v1` (`id.gj-writer-fence/v1`), `gj_fork_resolutions_v1` (`id.gj-fork-resolution/v1`), `gj_fork_archive_v1` (`id.gj-fork-archive/v1`). |
+
 ## Sidecar snapshots
 
 | Item           | Value                                       |
@@ -282,6 +302,11 @@ The table-level `UNIQUE (door, provider_sub)` spans **all** rows, active and his
 | Array address format (id-core)   | `FORMAT_VERSION 0x01`.                                                                                                                                        |
 | Typed value format (id-core)     | `FORMAT_VERSION 0x02`.                                                                                                                                        |
 | Config schema                    | `id-config` version `1`, plus the negotiation transcript domain `id-config/negotiation-transcript/v1`; see [Configuration and environment](configuration.md). |
+| Distributed lease & `QuotaCap` domains (`id-core::jini_lease`, `id-caps::quota_cap`) | NUL-terminated signing/digest domains `id.lease.v1`, `id.lease.cancel.v1`, `id.lease.delegate.v1` (plus digest domains) and `id.quota_cap.{v1,digest.v1}`. |
+| Blob migration framing & domains (`id-core::graph::blob_migration`) | Magic `IDBM` v1 (`SEALED_BLOB_VERSION = 1`, `SEALED_CIPHER_XCHACHA20_POLY1305 = 1`); NUL-terminated domains `id.blob-migration.{plan,waiver,receipt,plan-digest,waiver-digest,receipt-digest,aead-salt,aead-key-info,aead-nonce-info,aead-aad,coaf-locator}.v1`. |
+| Journal handover domains (`id-core::graph::journal_handover`) | NUL-terminated domains `id.journal-handover.{outgoing-auth,incoming-ack,prune-tombstone,handover-id,tombstone-id,policy-digest,anchor-digest}.v1`. |
+| Journal reconciliation domains (`id-core::graph::journal_reconcile`) | NUL-terminated domains `id.journal-reconcile.{fork-proof-digest,branch-digest,report-digest,scope-digest,archived-receipt-digest,reintegration-plan-digest,resolution,resolution-id}.v1`. |
+| Pre-flight synthesis media type & domains (`id-caps::session_synth`) | HTTP/Gemini JSON media type `application/vnd.id.preflight+json; version=1`, plus 5 NUL-terminated digest/signing domains. |
 
 ## Test vectors
 

@@ -538,3 +538,44 @@ async fn apply_update_transcript_conforms_to_the_shell_contract() {
     assert_eq!(frames[0]["message"], "admin denied");
     peer.assert_conforms();
 }
+
+#[tokio::test]
+async fn preflight_query_and_agreement_confirmed_join_conform() {
+    let svc = service();
+    let world = svc.world().clone();
+    let (_, guest) = world.issue("ada", WorldScopes::GUEST).await.unwrap();
+    let cap = guest.expose().to_owned();
+
+    let mut peer = CheckedPeer::connect(svc);
+    peer.say(json!({
+        "type": "preflight_query",
+        "capability": cap,
+        "surface": "cli_terminal",
+    }))
+    .await;
+    let frames = peer.drain().await;
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["type"], "preflight_manifest");
+    assert_eq!(peer.check.phase(), Phase::Query);
+    let digest = frames[0]["agreement_digest"]
+        .as_str()
+        .expect("preflight_manifest includes agreement_digest")
+        .to_owned();
+
+    peer.say(json!({
+        "type": "join",
+        "capability": cap,
+        "expected_agreement_digest": digest,
+        "preflight_surface": "cli_terminal",
+    }))
+    .await;
+    let join_frames = peer.drain().await;
+    assert_eq!(peer.check.phase(), Phase::Joined);
+    assert!(
+        join_frames
+            .iter()
+            .any(|f| f["type"] == "snapshot" && f["agreement_digest"] == digest),
+        "expected snapshot echoing agreement_digest: {join_frames:?}"
+    );
+    peer.assert_conforms();
+}

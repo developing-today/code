@@ -61,6 +61,7 @@ pub mod idbundle;
 pub mod intranet;
 pub mod ip_evidence;
 pub mod iroh_hash;
+pub mod jini_lease;
 pub mod json_unique;
 pub mod key_envelope;
 pub mod layout;
