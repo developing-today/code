@@ -39,7 +39,7 @@ export function bindServerOpener(root: Document = document): void {
     const link = form.querySelector<HTMLAnchorElement>("[data-server-open]");
     if (!field || !status || !link) return;
     const origin = serverOrigin(field.value);
-    if (!origin || origin === root.location.origin) {
+    if (!origin || origin === root.location?.origin) {
       status.textContent = origin
         ? "You are already on this server."
         : "Enter just an HTTPS server address, such as https://id.example.";
