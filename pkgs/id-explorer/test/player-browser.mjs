@@ -90,6 +90,7 @@ async function exercise() {
   if (narrow) {
     try {
       await page.setViewportSize({width:390,height:844});
+      const failures = [];
       for (const id of ["bricks","chess"]) {
         await open(id);
         const controls = await page.locator("button,input:not([type=hidden]),textarea,select,summary").evaluateAll(nodes =>
@@ -101,9 +102,10 @@ async function exercise() {
         );
         assert.ok(controls.length > 4, id + " needs actual visible touch controls");
         const small = controls.filter(({width,height}) => width < 44 || height < 44);
-        assert.deepEqual(small,[],id + " has visible touch controls smaller than 44×44 CSS px");
-        console.log("PLAYER_NARROW_TOUCH_OK",id,390,controls.length);
+        if (small.length) failures.push({id,small});
+        else console.log("PLAYER_NARROW_TOUCH_OK",id,390,controls.length);
       }
+      assert.deepEqual(failures,[],"visible touch controls smaller than 44×44 CSS px");
     } finally {
       await page.close();
     }

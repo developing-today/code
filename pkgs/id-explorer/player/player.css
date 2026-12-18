@@ -2077,4 +2077,9 @@ body:has(#game-dialog[open]) {
   summary {
     min-height: 44px;
   }
+
+  /* The text/graphics toggle can be one pixel narrower than its height. */
+  #graphics {
+    min-inline-size: 44px;
+  }
 }
