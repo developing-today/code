@@ -720,8 +720,8 @@ function initWorld(): void {
       .split(/[\n,]/)
       .map((id) => id.trim())
       .filter(Boolean);
-    const maxObjects = Number(workingSetMaxObjects.value);
-    const maxBytes = Number(workingSetMaxBytes.value);
+    const maxObjects = workingSetMaxObjects.valueAsNumber;
+    const maxBytes = workingSetMaxBytes.valueAsNumber;
     if (
       ids.length === 0 ||
       ids.length > 64 ||

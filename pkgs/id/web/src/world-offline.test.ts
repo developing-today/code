@@ -518,9 +518,19 @@ describe("world page offline read model (#10927)", () => {
     });
 
     q<HTMLInputElement>("[data-world-working-set-ids]").value = "small, private, missing";
-    q<HTMLInputElement>("[data-world-working-set-max-objects]").value = "1";
-    q<HTMLInputElement>("[data-world-working-set-max-bytes]").value = "6";
-    q<HTMLButtonElement>("[data-world-working-set-plan]").click();
+    const maxObjects = q<HTMLInputElement>("[data-world-working-set-max-objects]");
+    const maxBytes = q<HTMLInputElement>("[data-world-working-set-max-bytes]");
+    const planButton = q<HTMLButtonElement>("[data-world-working-set-plan]");
+    for (const [objects, bytes] of [["", "6"], ["1", ""]] as const) {
+      maxObjects.value = objects;
+      maxBytes.value = bytes;
+      planButton.click();
+      expect(socket.sent("selected_records")).toHaveLength(0);
+      expect(q("[data-world-working-set-status]").textContent).toContain("safe non-negative integer limits");
+    }
+    maxObjects.value = "1";
+    maxBytes.value = "6";
+    planButton.click();
     // Planning asks the world for the explicit IDs; the reply is the only
     // source of granted/denied/missing/over_budget outcomes.
     expect(socket.sent("selected_records")).toEqual([
