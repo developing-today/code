@@ -180,6 +180,11 @@ digest, CLI surface and the same card text. A report says
 `live_checks_performed: false`; it is not a join receipt or a trust decision.
 Invalid manifests produce no JSON on stdout.
 
+To compare the file with a digest obtained separately, add
+`--expect-manifest-digest HEX` (64 lowercase hex characters). A mismatch
+produces no report in either mode, even for an internally valid file.
+Matching this pin does not check who supplied the digest or authorize a join.
+
 ## `join`
 
 Joins a world and chats. Stdin lines are chat; `/input <hex>` sends opaque input. Server frames print as JSON lines on stdout.
