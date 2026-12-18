@@ -5745,6 +5745,9 @@ dependencies = [
 [[package]]
 name = "id-render"
 version = "0.1.0"
+dependencies = [
+ "accesskit",
+]
 
 [[package]]
 name = "id-store"

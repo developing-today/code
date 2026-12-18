@@ -21,6 +21,7 @@ Translating between native file-system paths and `file` URIs requires careful ha
 RFC 8089 Appendix E catalogs widely encountered legacy variations that are not part of the normative Section 2 grammar, including user information (`E.1`), DOS/Windows drive letters and the vertical-bar `|` convention (`E.2`), backslash separators (`E.4`), and UNC strings (`E.3`).
 
 For translating a UNC filespace selector string into a `file` URI with authority (`Appendix E.3.1`):
+
 1. Start with the `file:` scheme identifier.
 2. Append the `//` authority sigil followed by the UNC `host-name`.
 3. Transform the `share-name` into an RFC 3986 path segment and append `/` + segment.

@@ -12,11 +12,11 @@ RFC 2308 established that negative caching in DNS resolvers is no longer optiona
 
 ## 2. Negative Response Categories
 
-| Category | Wire Indicators | Meaning |
-| --- | --- | --- |
-| **NXDOMAIN** (Name Error) | `RCODE=3`, SOA record in Authority section | The queried domain name (or final CNAME chain target) does not exist for any record type |
-| **NODATA** (No Data) | `RCODE=0` (`NOERROR`), empty Answer section for requested type, SOA in Authority section (not a referral) | The domain name exists, but no resource records of the requested type exist at that name |
-| **Resolution Failures** | `SERVFAIL` (`RCODE=2`) or dead/unreachable authoritative servers | Optional in RFC 2308 (Type 3); updated to mandatory caching by RFC 9520 |
+| Category                  | Wire Indicators                                                                                           | Meaning                                                                                  |
+| ------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **NXDOMAIN** (Name Error) | `RCODE=3`, SOA record in Authority section                                                                | The queried domain name (or final CNAME chain target) does not exist for any record type |
+| **NODATA** (No Data)      | `RCODE=0` (`NOERROR`), empty Answer section for requested type, SOA in Authority section (not a referral) | The domain name exists, but no resource records of the requested type exist at that name |
+| **Resolution Failures**   | `SERVFAIL` (`RCODE=2`) or dead/unreachable authoritative servers                                          | Optional in RFC 2308 (Type 3); updated to mandatory caching by RFC 9520                  |
 
 Note that `NODATA` is not a distinct DNS `RCODE`: resolvers infer it from a `NOERROR` response lacking records of the requested type after ruling out a delegation referral.
 

@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track A (`A448`, `A449`, `A450`)
 - **Primary Sources**:
-  - J. J. Kistler and M. Satyanarayanan, "Disconnected Operation in the Coda File System," *Proceedings of the 13th ACM SOSP* (Nov. 1991) and *ACM Transactions on Computer Systems* 10(1), pp. 3-25 (Feb. 1992): https://web.eecs.umich.edu/~prabal/teaching/eecs582-w13/readings/coda.pdf
+  - J. J. Kistler and M. Satyanarayanan, "Disconnected Operation in the Coda File System," _Proceedings of the 13th ACM SOSP_ (Nov. 1991) and _ACM Transactions on Computer Systems_ 10(1), pp. 3-25 (Feb. 1992): https://web.eecs.umich.edu/~prabal/teaching/eecs582-w13/readings/coda.pdf
   - DBLP bibliographic record: https://dblp.org/pid/12/56
 
 ## Architectural Summary

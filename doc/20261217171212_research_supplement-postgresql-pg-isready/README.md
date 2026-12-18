@@ -11,12 +11,12 @@
 
 ## Shell Exit Status Codes
 
-| Exit Code | Meaning | Typical Cause |
-| --- | --- | --- |
-| `0` | Accepting connections normally | Server is up and ready for client sessions. |
-| `1` | Rejecting connections | Server is starting up, recovering, shutting down, or in single-user mode. |
-| `2` | No response to connection attempt | Host unreachable, port closed, firewall drop, or connection timeout exceeded. |
-| `3` | No attempt was made | Invalid CLI parameters, malformed connection string, or local resource error. |
+| Exit Code | Meaning                           | Typical Cause                                                                 |
+| --------- | --------------------------------- | ----------------------------------------------------------------------------- |
+| `0`       | Accepting connections normally    | Server is up and ready for client sessions.                                   |
+| `1`       | Rejecting connections             | Server is starting up, recovering, shutting down, or in single-user mode.     |
+| `2`       | No response to connection attempt | Host unreachable, port closed, firewall drop, or connection timeout exceeded. |
+| `3`       | No attempt was made               | Invalid CLI parameters, malformed connection string, or local resource error. |
 
 ## Key Options and Environment Integration
 

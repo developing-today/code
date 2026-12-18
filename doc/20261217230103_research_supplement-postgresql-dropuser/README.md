@@ -17,14 +17,14 @@ Internally, `dropuser` is a thin wrapper around the SQL `DROP ROLE` statement. T
 
 ## 2. Operational Options
 
-| Option | Behavior |
-| --- | --- |
-| `username` | Name of the PostgreSQL role to remove. If omitted on the command line, `dropuser` prompts interactively for it. |
-| `-e`, `--echo` | Echoes the generated SQL commands (`DROP ROLE ...`) sent to the server to standard output. |
+| Option                | Behavior                                                                                                                     |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `username`            | Name of the PostgreSQL role to remove. If omitted on the command line, `dropuser` prompts interactively for it.              |
+| `-e`, `--echo`        | Echoes the generated SQL commands (`DROP ROLE ...`) sent to the server to standard output.                                   |
 | `-i`, `--interactive` | Prompts for confirmation before executing the role deletion, and prompts for `username` if not supplied on the command line. |
-| `--if-exists` | Emits `DROP ROLE IF EXISTS`, producing a notice rather than an error if the target role does not exist. |
-| `-V`, `--version` | Prints the `dropuser` version and exits. |
-| `-?`, `--help` | Displays command-line usage help and exits. |
+| `--if-exists`         | Emits `DROP ROLE IF EXISTS`, producing a notice rather than an error if the target role does not exist.                      |
+| `-V`, `--version`     | Prints the `dropuser` version and exits.                                                                                     |
+| `-?`, `--help`        | Displays command-line usage help and exits.                                                                                  |
 
 ## 3. Connection Options
 

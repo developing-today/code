@@ -22,5 +22,6 @@ RFC 4592 clarifies the RFC 1034 Section 4.3.2/4.3.3 DNS wildcard algorithm to el
 ## 3. Problematic RR Types at Wildcards (Section 4)
 
 RFC 4592 analyzes subtle edge cases for `SOA`, `NS`, `CNAME`, `DNAME`, `SRV`, `DS`, `NSEC`, `RRSIG`, and empty non-terminal wildcards:
+
 - **Wildcard `NS`**: Conflicts between synthesis rules and zone authority boundaries, and complicates DNSSEC signature management.
 - **Wildcard `DNAME`**: Conflicts with the restriction that no domain may exist beneath a `DNAME` owner name and should be avoided.

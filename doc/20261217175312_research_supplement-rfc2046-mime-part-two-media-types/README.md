@@ -20,9 +20,7 @@ RFC 2046 partitions media types into **five discrete types** (opaque to MIME pro
   3. `audio`: Audio payloads (initial subtype `audio/basic`).
   4. `video`: Moving image streams.
   5. `application`: Structured or arbitrary binary payloads; `application/octet-stream` represents arbitrary binary data with optional informational `TYPE` parameter.
-- **Composite types**:
-  6. `message`: Encapsulated messages (e.g., `message/rfc822`).
-  7. `multipart`: Multiple independent or related body parts separated by boundary delimiters.
+- **Composite types**: 6. `message`: Encapsulated messages (e.g., `message/rfc822`). 7. `multipart`: Multiple independent or related body parts separated by boundary delimiters.
 
 ## Multipart Boundary Syntax and Subtypes (Section 5.1)
 
@@ -35,9 +33,9 @@ Every `multipart/*` `Content-Type` header **requires** a `boundary` parameter:
 
 ### Core RFC 2046 Multipart Subtypes
 
-| Subtype | Semantics | Typical Usage |
-| --- | --- | --- |
-| `multipart/mixed` | Independent parts presented sequentially | Email body plus file attachments |
+| Subtype                 | Semantics                                                                                       | Typical Usage                        |
+| ----------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `multipart/mixed`       | Independent parts presented sequentially                                                        | Email body plus file attachments     |
 | `multipart/alternative` | Equivalent representations ordered from simplest to richest; client displays best-supported one | `text/plain` paired with `text/html` |
-| `multipart/digest` | Bundle of messages (default part type changes to `message/rfc822`) | Mailing list digests |
-| `multipart/parallel` | Parts intended to be displayed simultaneously where hardware permits | Synchronized media |
+| `multipart/digest`      | Bundle of messages (default part type changes to `message/rfc822`)                              | Mailing list digests                 |
+| `multipart/parallel`    | Parts intended to be displayed simultaneously where hardware permits                            | Synchronized media                   |

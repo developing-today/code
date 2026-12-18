@@ -11,6 +11,14 @@ const maxGroups=24,top=10
 const compare=(a,b)=>b.score-a.score || b.ticks-a.ticks || a.started-b.started || a.id.localeCompare(b.id)
 const tuple=r=>JSON.stringify([r.game,r.build,r.version,r.mode,r.hz,r.offline,r.assisted,r.adjusted])
 const enabled=api=>api.local(enabledKey,false)===true
+// The host can catch a quota error and show a toast behind the open dialog.
+// Read back the scoped data before reporting a successful save or clear.
+function stored(api,key,data) {
+  try {
+    api.save(key,data)
+    return JSON.stringify(api.local(key,null))===JSON.stringify(data)
+  } catch { return false }
+}
 
 function localRow(r) {
   if (!gameId(r?.game)||!label(r.build)||!positive(r.version)||!label(r.mode)||!label(r.id)||
@@ -51,7 +59,7 @@ export function record(api,game,transcript) {
       return {ok:false,reason:'A completed, replayable round is required'}
     const {head,frames}=transcript
     const last=frames.at(-1)
-    const mode=game.boardMode?.(last.settings) ?? last.settings.mode ?? 'standard'
+    const mode=(game.boardMode?.(last.settings) ?? last.settings.mode ?? 'standard')+(game.id==='lanterns' && last.state?.seed===1?' mirror':'')
     const hz=game.tickHz ?? (game.id==='rally'?60:last.settings.hz)
     const row=localRow({game:game.id,build:game.build,version:game.version,
       id:head.id,started:head.started,ticks:last.tick,hz,mode,score:result.score,
@@ -62,7 +70,8 @@ export function record(api,game,transcript) {
     if (same.some(r=>r.id===row.id)) return {ok:true,duplicate:true}
     const updated=best([row,...same])
     const remaining=groups.filter(g=>g!==same).slice(0,maxGroups-1)
-    api.save(dataKey,[...updated,...remaining.flat()])
+    if (!stored(api,dataKey,[...updated,...remaining.flat()]))
+      return {ok:false,reason:'Could not save this result. Check device storage.'}
     return {ok:true,retained:updated.includes(row),trust:'personal'}
   } catch {
     return {ok:false,reason:'Could not store this result'}
@@ -113,9 +122,37 @@ export function boards(api,game,transcript) {
     el.onclick=fn
     return el
   }
-  const info=add(panel,'p','Scores stay on this device. Only finished games count. Times use the simulation clock.')
+  add(panel,'style',`
+    .br-records{display:flex;gap:8px;flex-wrap:wrap}
+    .br-records button{margin:0;min-height:44px}
+    .br-records .br-back{color:var(--mint,#7bf6d1)}
+    .br-records .br-enable{background:#8be8cb;color:#151b27}
+    .br-records .br-confirm{border-color:#f29277;color:#ffc3a4}
+    .br-results summary{min-height:44px;cursor:pointer;padding:8px 0}
+    .br-results table{border-collapse:collapse;table-layout:fixed}
+    .br-results th,.br-results td{padding:8px 3px;border-bottom:1px solid #382f50}
+    .br-results th:last-child,.br-results td:last-child{text-align:right}
+    .br-results th:first-child,.br-results td:first-child{width:17%}
+    .br-results tbody tr:first-child{color:#ffcc7e}
+    @media(max-width:480px){
+      .br-records button{flex:1 1 auto;font-size:14px;padding:8px 10px}
+      .br-results table{font-size:13px}
+    }
+  `)
+  const controls=add(panel,'div')
+  controls.className='br-records'
+  const info=add(panel,'p','Only completed rounds count. Times use the game clock.')
+  info.setAttribute('role','status')
+  if (['rally','lanterns'].includes(game?.id) && api.launch) {
+    const back=add(controls,'button',game.id==='rally'?'← Rally':'← Lanterns')
+    back.className='br-back'
+    back.onclick=()=>api.launch(game)
+  }
   const toggle=button('',()=>{
-    api.save(enabledKey,!enabled(api))
+    const wanted=!enabled(api)
+    info.textContent=stored(api,enabledKey,wanted) ?
+      (wanted ? 'Future results will be saved on this device.' : 'Saving paused. Existing records are unchanged.') :
+      'Could not change recording preferences. Check device storage.'
     render()
   })
   const save=button('Add last round',()=>{
@@ -125,26 +162,40 @@ export function boards(api,game,transcript) {
     render()
   })
   const clear=button('Clear records',()=>{
-    if(clear.textContent==='Clear records'){clear.textContent='Confirm clear';return}
-    api.save(dataKey,[])
-    clear.textContent='Clear records'
-    info.textContent='Personal scores cleared. Replays are unchanged.'
+    if(clear.textContent==='Clear records'){
+      clear.textContent='Confirm clear'
+      clear.className='br-confirm'
+      cancel.hidden=false
+      info.textContent='Clear all personal scores on this device? Replays will remain.'
+      return
+    }
+    info.textContent=stored(api,dataKey,[]) ? 'Personal scores cleared. Replays are unchanged.' : 'Could not clear personal scores.'
     render()
   })
+  const cancel=button('Cancel',()=>{
+    info.textContent='Personal records kept.'
+    render()
+  })
+  controls.append(toggle,save,clear,cancel)
   const list=add(panel,'div')
+  list.className='br-results'
   function render(){
     const groups=personal(api)
+    cancel.hidden=true
+    clear.className=''
+    clear.textContent='Clear records'
     toggle.textContent=enabled(api)?'Pause recording':'Save future results'
+    toggle.className=enabled(api)?'':'br-enable'
     save.hidden=!game||!transcript||!enabled(api)
     clear.hidden=!groups.length
     list.replaceChildren()
-    if(!groups.length)add(list,'p','Finish a Rally round to set your first personal best.')
+    if(!groups.length)add(list,'p',enabled(api)?'Finish a round to set your first personal best.':'Turn on saving to keep your best scores on this device.')
     for(const group of groups){
       const r=group[0]
       const box=add(list,'details')
       box.open=list.children.length===1
       box.style.cssText='padding:12px;margin:12px 0;background:#16112a;border-radius:14px'
-      const summary=add(box,'summary',title(r.game)+' · '+title(r.mode)+' · '+r.score+' pts')
+      const summary=add(box,'summary',title(r.game)+' · '+title(r.mode)+' · '+r.score+' pts'+(r.offline?' *':'')+(r.assisted?' · Single-step':''))
       summary.style.cssText='color:#7bf6d1;font-weight:bold;cursor:pointer'
       const badges=['Personal',r.offline?'Offline *':'Online',r.assisted?'Single-step':'Continuous']
       if(r.adjusted)badges.push('Changed settings or restarted')
@@ -153,10 +204,14 @@ export function boards(api,game,transcript) {
       add(box,'p','Longest run '+duration(longest)+' · '+longest.score+' pts')
       const table=add(box,'table')
       table.style.cssText='width:100%;font-variant-numeric:tabular-nums;text-align:left'
-      const head=add(table,'tr')
-      for(const name of ['Points','Played','Date'])add(head,'th',name).style.textAlign='left'
-      for(const row of group.slice(0,top)){
-        const tr=add(table,'tr')
+      const head=add(add(table,'thead'),'tr')
+      for(const name of ['Rank','Points','Played','Date'])add(head,'th',name).scope='col'
+      const body=add(table,'tbody')
+      let place=0
+      for(const [idx,row] of group.slice(0,top).entries()){
+        const tr=add(body,'tr')
+        if (group[idx-1]?.score!==row.score) place=idx+1
+        add(tr,'td',String(place))
         add(tr,'td',String(row.score))
         add(tr,'td',duration(row))
         add(tr,'td',new Date(row.started).toLocaleDateString())

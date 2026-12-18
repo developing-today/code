@@ -8,13 +8,47 @@
     />
     <title>Super · ID</title>
     <link rel="stylesheet" href="./hotel.css" />
+    <link
+      rel="preload"
+      href="/try/store/api"
+      as="fetch"
+      crossorigin="anonymous"
+      fetchpriority="high"
+    />
+    <link rel="modulepreload" href="./main.mjs" fetchpriority="high" />
+    <link rel="modulepreload" href="./expressions.mjs" />
+    <link rel="modulepreload" href="./avatars/actions.mjs" />
+    <link rel="modulepreload" href="./labels.mjs" />
+    <link rel="modulepreload" href="./contacts.mjs" />
+    <link rel="modulepreload" href="./places.mjs" />
+    <link rel="modulepreload" href="./room-text.mjs" />
+    <link rel="modulepreload" href="./postcards.mjs" />
+    <link rel="modulepreload" href="./curation.mjs" />
+    <link rel="modulepreload" href="./events.mjs" />
+    <link rel="modulepreload" href="../community/portraits.mjs" />
+    <link rel="modulepreload" href="./floor.mjs" />
+    <link rel="modulepreload" href="./play.mjs" />
+    <link rel="modulepreload" href="./art.mjs" />
+    <link rel="modulepreload" href="./tube.mjs" />
+    <link rel="modulepreload" href="./atmosphere.mjs" />
+    <link rel="modulepreload" href="./backroom.mjs" />
+    <link rel="modulepreload" href="./safety.mjs" />
+    <link rel="modulepreload" href="./sync.mjs" />
+    <link rel="modulepreload" href="./history.mjs" />
+    <link rel="modulepreload" href="./wardrobe.mjs" />
+    <link rel="modulepreload" href="./boards.mjs" />
+    <link rel="modulepreload" href="./lanterns.mjs" />
+    <link rel="modulepreload" href="./rally.mjs" />
+    <link rel="modulepreload" href="../player/club/identity.mjs" />
+    <link rel="modulepreload" href="./sdk.mjs" />
+    <link rel="modulepreload" href="./scores.mjs" />
     <script type="module" src="./main.mjs"></script>
   </head>
   <body>
     <canvas
       id="world"
       tabindex="0"
-      aria-label="Super hotel. Walk with arrows or WASD. X interacts, Space jumps, Shift runs, Enter chats."
+      aria-label="Super hotel. Walk with arrows or WASD. X interacts, Space jumps, Shift runs, Enter chats, R reads the room."
     ></canvas>
     <header id="hud">
       <div class="sign">
@@ -29,6 +63,7 @@
       ><button id="menu" aria-label="Hotel menu">☰</button>
     </header>
     <div id="hint" role="status"></div>
+    <div id="spoken" role="log" aria-live="polite" aria-atomic="true"></div>
     <footer>
       <div id="stick" role="group" aria-label="Drag to move"><i></i></div>
       <div id="commands">

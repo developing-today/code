@@ -7,6 +7,11 @@
 pub mod clock;
 pub mod journal;
 
+#[cfg(test)]
+mod ticket_compaction;
+#[cfg(test)]
+mod placement_trial;
+
 const MAX_EVENTS: usize = 4096;
 const MAX_PARTITIONS: usize = 128;
 const MAX_LINK_TIMINGS: usize = 128;
@@ -792,5 +797,54 @@ mod tests {
         ];
         assert_eq!(replay(), expected);
         assert_eq!(replay(), expected);
+    }
+
+    #[test]
+    fn batch_retry_at_healing_exposes_both_records_together() {
+        use super::journal::{JournalError, VirtualJournal};
+
+        let mut plan = Plan::new(7, 2, 0).unwrap();
+        plan.partition(A_TO_B, 4, 8).unwrap();
+        plan.send(1, A_TO_B, 42).unwrap();
+        plan.send(2, A_TO_B, 42).unwrap();
+        plan.send(6, A_TO_B, 42).unwrap();
+
+        let mut receiver = VirtualJournal::default();
+        receiver.stage(b"baseline").unwrap();
+        assert_eq!(receiver.commit(), Ok(0));
+        let batch: &[&[u8]] = &[b"left", b"right"];
+        let baseline = vec![b"baseline".to_vec()];
+        let final_records = vec![b"baseline".to_vec(), b"left".to_vec(), b"right".to_vec()];
+        let mut observed = Vec::new();
+
+        for event in plan.trace() {
+            assert_eq!(event.message_id, 42);
+            match (event.arrival, event.outcome) {
+                (3, Outcome::Delivered) => {
+                    receiver.stage_batch(batch).unwrap();
+                    assert_eq!(receiver.committed().unwrap(), baseline.as_slice());
+                    receiver.crash();
+                    assert_eq!(receiver.committed(), Err(JournalError::Offline));
+                    receiver.reopen();
+                    assert_eq!(receiver.commit_batch(), Err(JournalError::NothingStaged));
+                }
+                (4, Outcome::Partitioned) => {}
+                (8, Outcome::Delivered) => {
+                    receiver.stage_batch(batch).unwrap();
+                    assert_eq!(receiver.committed().unwrap(), baseline.as_slice());
+                    assert_eq!(receiver.commit_batch(), Ok(1..3));
+                }
+                other => panic!("unexpected retry event: {other:?}"),
+            }
+            observed.push(receiver.committed().unwrap().to_vec());
+        }
+
+        assert_eq!(
+            observed,
+            vec![baseline.clone(), baseline, final_records.clone()]
+        );
+        receiver.crash();
+        receiver.reopen();
+        assert_eq!(receiver.committed().unwrap(), final_records.as_slice());
     }
 }

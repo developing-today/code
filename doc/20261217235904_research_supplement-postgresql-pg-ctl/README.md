@@ -20,11 +20,11 @@
 
 ## 2. Shutdown Modes (`-m` / `--mode`)
 
-| Mode | Short | Behavior |
-| --- | --- | --- |
-| `smart` | `s` | Disallows new connections and waits for all existing client sessions to disconnect cleanly (in hot standby, ends recovery and streaming replication after clients disconnect) |
-| `fast` | `f` (default) | Does not wait for clients; rolls back all active transactions, forcibly disconnects clients, and shuts down cleanly |
-| `immediate` | `i` | Aborts all server processes immediately without a clean shutdown, triggering crash recovery on the next startup |
+| Mode        | Short         | Behavior                                                                                                                                                                      |
+| ----------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `smart`     | `s`           | Disallows new connections and waits for all existing client sessions to disconnect cleanly (in hot standby, ends recovery and streaming replication after clients disconnect) |
+| `fast`      | `f` (default) | Does not wait for clients; rolls back all active transactions, forcibly disconnects clients, and shuts down cleanly                                                           |
+| `immediate` | `i`           | Aborts all server processes immediately without a clean shutdown, triggering crash recovery on the next startup                                                               |
 
 ## 3. Waiting, Timeouts, Core Files, and Environment Variables
 
