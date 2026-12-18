@@ -1,0 +1,39 @@
+// Release checks follow the same import graph the browser receives.
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {bundled} from '../src/bundled.mjs'
+import {catalog} from '../super/play.mjs'
+
+const source=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8')
+test('Super catalog oracle • a single discoverable world, 24 different curated apps and no recursive launch',()=>{
+  const rows=bundled.filter(row=>row.id==='super')
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].launch,'/try/super/')
+  assert.equal(rows[0].topology,'global')
+  const apps=catalog(bundled)
+  assert.equal(new Set(apps.slice(0,24).map(row=>row.id)).size,24)
+  assert.ok(!apps.some(row=>row.id==='super'))
+  assert.equal(apps[0].id,'rally')
+})
+test('Super release oracle • every local import is staged and cached, server and test code stay private',()=>{
+  const shell=source('build-starter.sh')
+  const staged=new Set(shell.match(/cp super\/\{([^}]+)\}/)[1].split(','))
+  const sw=source('super/sw.mjs')
+  const visited=new Set()
+  function visit(name) {
+    if(visited.has(name))return
+    visited.add(name)
+    assert.ok(staged.has(name),'Unstaged '+name)
+    assert.ok(sw.includes("'"+name+"'"),'Missing offline dependency '+name)
+    const mod=source('super/'+name)
+    for(const [,path] of mod.matchAll(/(?:from\s*|import\s*\(\s*)['"]\.\/([^'"]+\.mjs)['"]/g))visit(path)
+  }
+  visit('main.mjs')
+  assert.deepEqual([...staged].filter(name=>!visited.has(name)).sort(),['hotel.css','index.html','sw.mjs'])
+  assert.doesNotMatch(sw,/store\/(?:api|saves|save-session)|world\.mjs/)
+  const config=JSON.parse(source('wrangler.launchpad.jsonc'))
+  assert.ok(config.durable_objects.bindings.some(b=>b.name==='SUPER_WORLD'&&b.class_name==='SuperWorld'))
+  assert.ok(config.migrations.some(m=>m.new_sqlite_classes.includes('SuperWorld')))
+  assert.match(source('src/realms-release.ts'),/export \{ SuperWorld \}/)
+})
