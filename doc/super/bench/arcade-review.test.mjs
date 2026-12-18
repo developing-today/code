@@ -43,7 +43,7 @@ function walker(api,start=spawn){
   const route={p,walk,x:v=>to('x',v),y:v=>to('y',v),target:()=>near(p,api.objects)}
   return route
 }
-const entry=api=>walker(api).x(-700).y(1710).x(-785)
+const entry=api=>walker(api).x(-790).y(1710).x(-785)
 function approach(api,o){
   const lane=o.y>1500?1710:o.y<1050?850:1310
   return entry(api).y(lane).x(o.x).y(o.y+(o.facing==='north'?-60:60))
