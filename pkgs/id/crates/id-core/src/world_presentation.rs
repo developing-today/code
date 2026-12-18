@@ -585,6 +585,33 @@ pub struct AudioSurface {
     pub cues: Vec<AudioCue>,
 }
 
+/// Logical mixer bus routing for an [`AudioCue`].
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioBus {
+    /// Foreground interactive sound effects.
+    Sfx,
+    /// Background music score or adaptive stems.
+    Music,
+    /// Continuous atmospheric ambient loops.
+    Ambient,
+    /// Spoken narration or dialog lines.
+    Voice,
+}
+
+impl AudioBus {
+    /// The canonical document spelling of the mixer bus.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Sfx => "sfx",
+            Self::Music => "music",
+            Self::Ambient => "ambient",
+            Self::Voice => "voice",
+        }
+    }
+}
+
 /// One named sound in an [`AudioSurface`].
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -601,6 +628,18 @@ pub struct AudioCue {
     pub duration_ms: u32,
     /// Whether the sound repeats until the view changes.
     pub repeat: bool,
+    /// Optional mixer bus classification (`sfx`, `music`, `ambient`, `voice`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bus: Option<AudioBus>,
+    /// Optional cue gain level as an integer percentage (`0..=100`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_percent: Option<u8>,
+    /// Optional 3D source coordinates `[x, y, z]` bounded within `-10_000..=10_000`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spatial: Option<[i32; 3]>,
+    /// Optional musical tempo in beats per minute (`20..=320`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo_bpm: Option<u16>,
 }
 
 /// The closed set of sound encodings an `audio/1` cue may name. Guest
@@ -614,6 +653,10 @@ pub enum AudioFormat {
     Ogg,
     /// MP3 audio.
     Mp3,
+    /// Standard MIDI sequence.
+    Midi,
+    /// Text-based Music Macro Language sequence.
+    Mml,
 }
 
 impl AudioFormat {
@@ -624,6 +667,8 @@ impl AudioFormat {
             Self::Wav => "wav",
             Self::Ogg => "ogg",
             Self::Mp3 => "mp3",
+            Self::Midi => "midi",
+            Self::Mml => "mml",
         }
     }
 }
@@ -637,7 +682,7 @@ impl AudioSurface {
     ///
     /// Rejects unsupported versions, unsafe titles, empty or oversized
     /// cue sets, duplicate ids, unsafe labels, out-of-bound durations,
-    /// and oversize documents.
+    /// out-of-bound gain/tempo/spatial metadata, and oversize documents.
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.version == 1,
@@ -663,6 +708,19 @@ impl AudioSurface {
                 (1..=MAX_AUDIO_DURATION_MS).contains(&cue.duration_ms),
                 "audio cue duration out of bounds"
             );
+            ensure!(
+                cue.gain_percent.is_none_or(|gain| gain <= 100),
+                "audio cue gain out of bounds"
+            );
+            ensure!(
+                cue.tempo_bpm.is_none_or(|bpm| (20..=320).contains(&bpm)),
+                "audio cue tempo out of bounds"
+            );
+            ensure!(
+                cue.spatial
+                    .is_none_or(|coords| coords.iter().all(|c| (-10_000..=10_000).contains(c))),
+                "audio cue spatial coordinates out of bounds"
+            );
         }
         ensure!(
             serde_json::to_vec(self)?.len() <= MAX_AUDIO_BYTES,
@@ -680,15 +738,23 @@ impl AudioSurface {
     pub fn text_projection(&self) -> String {
         let mut lines = vec![self.title.clone().unwrap_or_else(|| "Audio".to_owned())];
         for (index, cue) in self.cues.iter().enumerate() {
-            let repeat = if cue.repeat { "; repeats" } else { "" };
-            lines.push(format!(
-                "{}. {} ({}; {} ms{})",
-                index + 1,
-                cue.label,
-                cue.format.as_str(),
-                cue.duration_ms,
-                repeat,
-            ));
+            let mut details = format!("{}; {} ms", cue.format.as_str(), cue.duration_ms);
+            if let Some(bus) = cue.bus {
+                details.push_str(&format!("; bus {}", bus.as_str()));
+            }
+            if let Some(gain) = cue.gain_percent {
+                details.push_str(&format!("; {gain}%"));
+            }
+            if let Some(bpm) = cue.tempo_bpm {
+                details.push_str(&format!("; {bpm} BPM"));
+            }
+            if let Some([x, y, z]) = cue.spatial {
+                details.push_str(&format!("; at {x}, {y}, {z}"));
+            }
+            if cue.repeat {
+                details.push_str("; repeats");
+            }
+            lines.push(format!("{}. {} ({details})", index + 1, cue.label));
         }
         lines.join("\n")
     }
