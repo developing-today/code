@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `c9caa195e0b609122be2943278b79d17dc87eba22634ef9d52085de736261eaf` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `2b8d1865a8071847482a2898868b694bc1cbdff400716aaeb31bb305f2b3f3a0` (sorted paths and manifest contents).
 
-Tracked app manifests: **262**.
+Tracked app manifests: **263**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -268,5 +268,6 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `wallpaper-rolls` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `whiteboard` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `wildfire-spread` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `window-tax` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `word-search` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `yacht` | `program/` | roc-world, roc-web-wasm |
