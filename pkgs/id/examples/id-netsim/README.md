@@ -48,5 +48,12 @@ moves and five reversals; fixed and two-window placement each serve 60
 requests locally and propose no moves. The fixture also checks that budget,
 residency eligibility, and available space constrain proposals independently.
 
-These are deterministic request counts for one toy trace, not observed
+A return-to-origin trace exposes a budget tradeoff. Five windows in each
+region yield 100 local requests with fixed placement. A budget one byte short
+of two moves allows the outward move but not the return, dropping locality to
+60. With both moves allowed, 120 requests are local at a proposed cost of
+8 KiB. This policy can lose to the fixed baseline even though its first
+decision passes the sustained-demand rule.
+
+These are deterministic request counts for toy traces, not observed
 latency, production cost, a shipped planner, or authorization to move data.

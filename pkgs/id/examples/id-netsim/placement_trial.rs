@@ -102,3 +102,34 @@ fn impossible_destinations_remain_ineligible_despite_higher_demand() {
     let eligible = [[0, 20, 40, 80]; 5];
     assert_eq!(replay(&eligible, Some(2), OBJECT_BYTES).location, 1);
 }
+
+#[test]
+fn one_move_budget_can_lose_to_fixed_placement_when_demand_returns() {
+    let mut windows = [[0, 20, 0, 0]; 10];
+    windows[5..].fill([20, 0, 0, 0]);
+
+    let fixed = replay(&windows, None, OBJECT_BYTES);
+    let one_move = replay(&windows, Some(2), 2 * OBJECT_BYTES - 1);
+    let two_moves = replay(&windows, Some(2), 2 * OBJECT_BYTES);
+    assert_eq!((fixed.local_requests, fixed.moves), (100, 0));
+    assert_eq!(
+        one_move,
+        ResultCounts {
+            local_requests: 60,
+            moves: 1,
+            reversals: 0,
+            proposed_bytes: OBJECT_BYTES,
+            location: 1,
+        },
+    );
+    assert_eq!(
+        two_moves,
+        ResultCounts {
+            local_requests: 120,
+            moves: 2,
+            reversals: 1,
+            proposed_bytes: 2 * OBJECT_BYTES,
+            location: 0,
+        },
+    );
+}
