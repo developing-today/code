@@ -79,6 +79,18 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
         gnome: "card style class composition",
     },
     ControlRow {
+        kind: "divider",
+        mac: "separator rule",
+        windows: "separator line",
+        gnome: "GtkSeparator",
+    },
+    ControlRow {
+        kind: "status-bar",
+        mac: "status text region",
+        windows: "TextBlock status region",
+        gnome: "GtkLabel status region",
+    },
+    ControlRow {
         kind: "panel",
         mac: "grouped box composition",
         windows: "card container composition",
