@@ -10,6 +10,8 @@ CARGO_INCREMENTAL=0 [cwd=.] python3 -B pkgs/id/scripts/app_roster.py --check'
 [[ $plan == "$expected" ]]
 [[ "$(bash "$script" --print core)" == *'cargo test --locked -p id-core --lib residency::' ]]
 [[ "$(bash "$script" --print render)" == *'cargo test --locked -p id-render --test pipeline' ]]
+[[ "$(bash "$script" --print netsim)" == 'CARGO_INCREMENTAL=0 [cwd=.] bash pkgs/id/examples/id-netsim/verify.sh tests::adjacent_trace_windows_reconstruct_seeded_replay' ]]
+if GITHUB_ACTIONS=false bash "$script" netsim >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print core anything >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print reach reach >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print >/dev/null 2>&1; then exit 1; fi
