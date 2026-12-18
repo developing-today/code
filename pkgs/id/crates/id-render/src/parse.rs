@@ -383,7 +383,13 @@ impl Parser {
                         self.bump();
                     }
                     if preserve_space {
-                        children.push(Node::Text(text));
+                        // Comments are stripped without breaking a run of text.
+                        // Actual child elements retain their boundaries.
+                        if let Some(Node::Text(previous)) = children.last_mut() {
+                            previous.push_str(&text);
+                        } else {
+                            children.push(Node::Text(text));
+                        }
                         continue;
                     }
                     // Whitespace inside ordinary text collapses to single
