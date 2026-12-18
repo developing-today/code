@@ -1,12 +1,11 @@
 // Offline shell and stale-while-revalidate asset cache for ID Launchpad.
 // Never intercept APIs, authentication, downloads, WebSockets, or override targets.
-const SHELL_CACHE = "id-launchpad-shell-v1";
+const SHELL_CACHE = "id-launchpad-shell-v2";
 const ASSET_CACHE = "id-launchpad-assets-v1";
 
 const PRECACHE_URLS = [
   "/try/store/",
   "/try/graph/",
-  "/try/player/",
   "/try/",
   "/try/community/appearance.css",
   "/try/community/appearance.mjs",
@@ -90,6 +89,9 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (isBypassed(request, url)) return;
+  // The hosted player injects account-specific save namespaces. Never serve
+  // an earlier ID's shell. Offline games have their own opt-in worker.
+  if (url.pathname === "/try/player" || url.pathname.startsWith("/try/player/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(
@@ -104,11 +106,7 @@ self.addEventListener("fetch", (event) => {
         .catch(async () => {
           const cached = await caches.match(request);
           if (cached) return cached;
-          const fallbackPath = url.pathname.startsWith("/try/player/")
-            ? "/try/player/"
-            : url.pathname.startsWith("/try/graph/")
-              ? "/try/graph/"
-              : "/try/store/";
+          const fallbackPath = url.pathname.startsWith("/try/graph/") ? "/try/graph/" : "/try/store/";
           return (await caches.match(fallbackPath)) || (await caches.match("/try/")) || Response.error();
         }),
     );

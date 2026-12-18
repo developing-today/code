@@ -1,3 +1,5 @@
+import {boothTone,design,hallFloor,setting} from './events.mjs'
+
 // Fixed north. Locations are centres of footprints, not of the elevated sprite.
 export const spawn = { x: -550, y: 2950 }
 export const pitches = [
@@ -75,11 +77,16 @@ export function floor(api) {
 
   const seat=(x,y,tone='wine',extra={})=>place('chair',x,y,46,38,'Sit',{tone,...extra})
   const couch=(x,y,tone)=>[-46,0,46].forEach(d=>seat(x+d,y,tone))
-  function lounge(x,y,tone='wine',kind='table') {
+  function lounge(x,y,tone='wine',kind='table',booth) {
+    const first=objects.length
     couch(x,y-84,tone)
     place(kind,x,y,116,54,kind==='cards'?'Cards':'')
     seat(x-84,y+72,tone)
     seat(x+84,y+72,tone)
+    if(booth)for(const o of objects.slice(first)){
+      o.booth=booth
+      if(o.kind==='table')o.label='Dress table'
+    }
   }
   const plant=(x,y,size=1)=>place('plant',x,y,44*size,34*size,'',{size})
   const lamp=(x,y)=>place('lamp',x,y,26,23)
@@ -103,9 +110,9 @@ export function floor(api) {
   for(let x=-310;x<=110;x+=84) seat(x,4084,'teal')
   place('shop',-1310,4580,184,108,'Shop')
   place('jukebox',-1140,3950,88,64,'Jukebox')
-  for(const x of [-865,-278,294]) {
-    lounge(x,4480,'wine','cards')
-    lounge(x,4980,'teal')
+  for(const [i,x] of [-865,-278,294].entries()) {
+    lounge(x,4480,'wine','cards','booth'+i)
+    lounge(x,4980,'teal','table','booth'+(i+3))
     lamp(x+162,4396)
   }
   for(const x of [-1230,-960,-710,-490,-278,36,276,638]) {
@@ -140,7 +147,10 @@ export function floor(api) {
   }
   couch(-1300,490,'plum')
   couch(-254,490,'plum')
-  for(const [x,y,tone] of [[1350,3060,'teal'],[2500,3170,'wine'],[2470,4700,'teal'],[2050,830,'plum'],[2860,802,'plum']]) lounge(x,y,tone)
+  lounge(1350,3060,'teal','table','booth6')
+  lounge(2500,3170,'wine','table','booth7')
+  lounge(2470,4700,'teal','table','booth8')
+  for(const [x,y] of [[2050,830],[2860,802]]) lounge(x,y,'plum')
   for(const y of [550,910,2480,3780,4250,5090]) {
     couch(y<1300?1120:2850,y,'teal')
     plant(y<1300?1240:2730,y)
@@ -229,9 +239,10 @@ export function floor(api) {
       for(const [s,col] of [[68,'#ffd99937'],[61,tone],[50,'#43122f38'],[16,'#ffd99965']])box(-s,-s,2*s,2*s,col)
       c.restore()
     }
+    hallFloor(c,p,design(api,'festival'),visible)
     rug(-550,2960,486,310,p.wine)
     rug(-100,4100,706,360,p.teal)
-    for(const o of objects) if(o.kind==='table'||o.kind==='cards')rug(o.x,o.y,312,246,p.plum)
+    for(const o of objects) if(o.kind==='table'||o.kind==='cards')rug(o.x,o.y,312,246,p[boothTone(api,o,3,'plum')])
     for(const {x:gx,y:gy,w:a,h:d} of pitches) {
       if(!visible(gx,gy,a+32,d+32))continue
       const u=gx-a/2,v=gy-d/2
@@ -322,7 +333,7 @@ export function floor(api) {
         rect(-24,-62,48,38,p.dark);rect(18,-15,9,5,p.gold)
         break
       case 'chair': {
-        const color=p[o.tone]
+        const color=p[boothTone(api,o,0,o.tone)]
         block(a+2,b+2,w-4,h-4,14,color,p.dark,color)
         block(a,b-4,w,11,33,color,color,p[o.tone==='metal'?'ivory':o.tone==='teal'?'mint':'rose'])
         rect(a+5,b+3,w-10,4,'#0002')
@@ -384,11 +395,12 @@ export function floor(api) {
           }
         } else if(kind==='cards') {
           rect(a+6,b-19,w-12,h-12,p.teal)
+          setting(api,p,o,rect)
           for(let j=-1;j<=1;j++){
             rect(j*18-7,-36,14,22,p.ivory)
             rect(j*18-3,-28,6,6,j?p.wine:p.ink)
           }
-        }else{
+        }else if(!setting(api,p,o,rect)){
           block(-28,-28,39,26,4,p.plum,p.wine,p.gold)
           oval(26,-21,11,7,p.ivory);oval(26,-25,8,5,p.wood)
         }

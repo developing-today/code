@@ -13,17 +13,22 @@ export function movement(p,api){
   let air=0,fall=0,seated=null,perch=null,jumpingFast=false
   function jump(fast){
     if(air||fall||seated)return
-    air=.54;jumpingFast=fast;api.sound('jump')
+    air=.54;perch=null;jumpingFast=fast;api.sound('jump')
   }
   function sit(o){
     if(seated){stand();return}
     if(air||fall)return
-    seated=o;p.emote='sit'
+    seated=o;perch=null;p.moving=false;p.emote='sit'
   }
   function stand(){if(seated)p.emote='';seated=null}
-  function trip(){fall=.72;p.emote='fall';api.sound('click')}
+  function trip(){
+    // An impact ends the jump. Never resume a half-finished arc on recovery.
+    air=0;fall=.72;perch=null
+    p.jump=0;p.moving=false;p.emote='fall'
+    api.sound('click')
+  }
   function step(dt,input,objects){
-    if(fall>0){fall-=dt;if(fall<=0)p.emote='';return}
+    if(fall>0){fall=Math.max(0,fall-dt);if(!fall)p.emote='';return}
     const buzz=p.drunk||0
     let x=input.x+Math.sin(performance.now()/250)*buzz*.28,y=input.y+Math.cos(performance.now()/360)*buzz*.17
     if(seated){
@@ -31,10 +36,10 @@ export function movement(p,api){
       stand()
     }
     const length=Math.max(1,Math.hypot(x,y)), speed=(input.fast?278:155)*dt/length
+    const airborne=air>0
     air=Math.max(0,air-dt)
     p.jump=air?Math.sin(air/.54*Math.PI)*58:0
     const oldX=p.x,oldY=p.y
-    let landing
     for(const [axis,delta] of [['x',x*speed],['y',y*speed]]){
       const q={x:p.x,y:p.y};q[axis]+=delta
       if(q.y<220&&(q.x< -524||q.x>1088*2147483647||q.y< -896*2147483647||q.y>195&&Math.abs(q.x)>49))continue
@@ -44,10 +49,10 @@ export function movement(p,api){
       for(const o of objects){
         if(!o.solid||gap(q,o)>=10)continue
         const inside=gap(p,o)<10
-        if(o.kind==='chair'&&(inside||p.jump>18)){landing=o;continue}
+        if(o.kind==='chair'&&(inside||p.jump>18))continue
         if(['rail','gate'].includes(o.kind)){
-          if(inside||jumpingFast&&p.jump>32)continue
-          if(air&&input.fast&&Math.abs(delta)>0)trip()
+          if(inside||jumpingFast&&input.fast&&p.jump>32)continue
+          if(air&&input.fast&&Math.abs(delta)>0)return trip()
         }
         if(!inside || gap(q,o)<=gap(p,o)){blocked=true;break}
       }
@@ -55,8 +60,13 @@ export function movement(p,api){
     }
     p.moving=Math.hypot(p.x-oldX,p.y-oldY)>.05
     if(p.moving&&Math.abs(x)>.15)p.face=Math.sign(x)
-    if(perch&&p.moving&&!air){if(Math.random()<.8+buzz*.2)trip();perch=null}
-    if(!air&&landing&&!p.moving)perch=landing
+    // Resolve balance once per landing, on the first actual movement.
+    // A held direction or drink-induced sway can be moving on touchdown.
+    if(airborne&&!air)perch=objects.find(o=>o.solid&&o.kind==='chair'&&gap(p,o)<10)
+    if(perch&&p.moving){
+      perch=null
+      if(Math.random()<.8+buzz*.2)trip()
+    }
   }
   return {step,jump,sit,stand,seat:()=>seated}
 }
