@@ -113,3 +113,52 @@ fn exact_profile_does_not_fold_names() {
         [] as [NameCandidate; 0]
     );
 }
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(24))]
+
+    #[test]
+    fn incremental_name_folding_matches_an_independent_spelling_model(
+        edits in proptest::collection::vec((0usize..6, proptest::bool::ANY), 1..9),
+    ) {
+        // Independent fixture classes: case and width fold; accents do not.
+        let names = ["Docs", "DOCS", "Ｄｏｃｓ", "notes", "NÓTES", "nótes"];
+        let classes = [0, 0, 0, 1, 2, 2];
+        let signer = key(4);
+        let authorized = BTreeSet::from([signer.verifying_key().to_bytes()]);
+        let mut store = NameCandidateStore::default();
+        let mut model = Vec::new();
+        let profile = |folded| if folded { ComparisonProfile::NfkcCaseFold } else { ComparisonProfile::Exact };
+        for (i, (spelling, folded)) in edits.into_iter().enumerate() {
+            let target = u8::try_from(i).unwrap();
+            let candidate = NameCandidate::sign(
+                NamePath::new([names[spelling]], profile(folded)).unwrap(),
+                vec![target], "fixture", "test-scope", u64::from(target), &signer,
+            ).unwrap();
+            store.insert(candidate).unwrap();
+            model.push((spelling, folded, target));
+
+            for query in 0..names.len() {
+                for query_folded in [false, true] {
+                    let name = NamePath::new([names[query]], profile(query_folded)).unwrap();
+                    let results = store.query(&name, &authorized).unwrap();
+                    let mut actual: Vec<_> = results.iter()
+                        .map(|item| (item.target()[0], item.name().components()[0].as_str()))
+                        .collect();
+                    actual.sort_unstable();
+                    let expected: Vec<_> = model.iter()
+                        .filter(|&&(source, regime, _)| {
+                            regime == query_folded && if query_folded {
+                                classes[source] == classes[query]
+                            } else {
+                                source == query
+                            }
+                        })
+                        .map(|&(source, _, id)| (id, names[source]))
+                        .collect();
+                    proptest::prop_assert_eq!(actual, expected, "query {}, folded {}", query, query_folded);
+                }
+            }
+        }
+    }
+}
