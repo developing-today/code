@@ -50,6 +50,13 @@ function touchPointer(type: string, pointerId: number, clientX: number, clientY:
 describe("shell contract validator", () => {
   const cap = "cap";
 
+  it("recognizes the declared blob class without accepting unknown classes", () => {
+    expect(contract.client_frames.blob_put?.class).toBe("blob");
+    const malformed = structuredClone(contract);
+    (malformed.client_frames.blob_put as { class: string }).class = "unknown-blob-class";
+    expect(() => parseShellContract(malformed)).toThrow("blob_put: unknown frame class `unknown-blob-class`");
+  });
+
   it("validates every client and server field spec when loading a contract", () => {
     expect(parseShellContract(contractDocument)).toEqual(contract);
 
