@@ -16,9 +16,10 @@ const owners = 256;
 const actor = id => "u-" + id.toString(16).padStart(64, "0");
 
 if (isMainThread) {
-  if (process.argv.length !== 2) throw new Error("usage: node benches/loomdeep-threaded-neighbors.mjs");
+  const boundariesOnly = process.argv.length === 3 && process.argv[2] === "--boundaries-only";
+  if (process.argv.length !== 2 && !boundariesOnly) throw new Error("usage: node benches/loomdeep-threaded-neighbors.mjs [--boundaries-only]");
   for (const days of [63, 64, 65]) await runBoundary(days);
-  for (const due of [129, 35 * 24 * 12]) await runProgressComparison(due);
+  if (!boundariesOnly) for (const due of [129, 35 * 24 * 12]) await runProgressComparison(due);
 } else {
   runWorker();
 }
@@ -127,6 +128,22 @@ async function runBoundary(days) {
     assert.equal(current.frame.me, owners);
     assert.equal(current.frame.version, lastAccepted.version + current.frame.capacity);
     assert.equal(current.frame.day, days);
+    const quietRead = (tag) => quiet[0].call({ op: "play", seat: owners, tag, transport: "fetch" });
+    const foreign = await quietRead(current.tag);
+    assert.equal(foreign.status, 200);
+    assert.equal(foreign.frame.world, 18);
+    assert.equal(foreign.frame.me, owners);
+    assert.equal(foreign.frame.day, 0);
+    assert.equal(foreign.tag, quietBaseline[0].tag);
+    assert.notEqual(foreign.tag, current.tag);
+    const own = await quietRead(foreign.tag);
+    assert.equal(own.status, 304);
+    assert.equal(own.bytes, 0);
+    assert.equal(foreign.writes, quietBaseline[0].writes);
+    assert.equal(own.writes, quietBaseline[0].writes);
+    console.log("THREADED_CROSS_WORLD_VALIDATOR_OK", JSON.stringify({
+      days, foreignStatus: foreign.status, ownStatus: own.status, quietWorld: foreign.frame.world, extraWrites: 0,
+    }));
     const snapshots = await Promise.all(rooms.map(room => room.call({ op: "snapshot" })));
     assert.equal(snapshots[0].digest, savedOrder.digest);
     assert.equal(snapshots[0].writes, 0);
