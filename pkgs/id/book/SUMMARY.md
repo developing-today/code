@@ -76,6 +76,9 @@
 - [Design: signed platform performance evidence](design/platform-performance-class.md)
 - [Roadmap, issue map and the design-record index](design/roadmap-and-issue-map.md)
 - [High-level roadmap](design/high-level-roadmap.md)
+- [Project plans and execution status](plans/index.md)
+  - [Launchpad web, Android and audio architecture](plans/launchpad-platform.md)
+  - [Flagship apps, game engines and roster quality](plans/flagship-apps-and-games.md)
 
 - [Repository layout](development/layout.md)
 - [Building and testing](development/building.md)
