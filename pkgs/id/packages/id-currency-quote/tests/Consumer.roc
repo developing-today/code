@@ -47,3 +47,30 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    a = { ..synthetic, numerator: 2, denominator: 3, source_id: "lower" }
+    b = { ..synthetic, numerator: 3, denominator: 4, source_id: "earliest" }
+    c = { ..synthetic, numerator: 6, denominator: 8, source_id: "later equivalent" }
+    one = { ..request, source_minor: 1 }
+    match Quote.highest_capture([a, b, c], one, 3) {
+        Ok(choice) => choice.index == 1 and choice.estimate.captured.source_id == "earliest"
+            and choice.estimate.target_whole_minor == 0 and choice.estimate.remainder == 3 and choice.estimate.divisor == 4
+        _ => Bool.False
+    }
+}
+
+expect {
+    expired = { ..synthetic, expires: 15 }
+    match (Quote.highest_capture([synthetic, expired], request, 2),
+        Quote.highest_capture([synthetic, expired], request, 1),
+        Quote.highest_capture([], request, 10),
+        Quote.highest_capture(List.repeat(synthetic, 129), request, 129)) {
+        (Err(RefusedAt(problem)), Err(TooManyCaptures), Err(NoCaptures), Err(TooManyCaptures)) =>
+            match problem.reason {
+                Quote.Failure.Expired => problem.index == 1
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}

@@ -919,6 +919,33 @@ pub fn render_settings(node_id: &str) -> String {
     html.push_str("            <button class=\"theme-btn theme-choice theme-choice-mech\" data-theme=\"mech\" aria-label=\"Mech theme\" title=\"Mech theme\"><span class=\"theme-dot\" aria-hidden=\"true\"></span><span class=\"theme-label\">Mech</span></button>\n");
     html.push_str("        </div>\n");
     html.push_str("        \n");
+    // Editor Preferences section (#26267): theme/wrap/cursor controls
+    // wired by initEditorPreferences in main.ts, backed by the
+    // settings-identity.ts storage record. The theme select mirrors the
+    // Theme buttons above (setTheme keeps both in sync).
+    html.push_str("        <h3 class=\"mt-8\">Editor Preferences</h3>\n");
+    html.push_str("        <p class=\"text-muted mb-4\">Editor defaults for this browser. Changes apply immediately and are saved automatically.</p>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center mb-2\">\n");
+    html.push_str("            <label for=\"editor-pref-theme\">Theme</label>\n");
+    html.push_str("            <select id=\"editor-pref-theme\" class=\"select select-sm select-bordered w-48\">\n");
+    html.push_str("                <option value=\"sneak\">Sneak</option>\n");
+    html.push_str("                <option value=\"arch\">Arch</option>\n");
+    html.push_str("                <option value=\"mech\">Mech</option>\n");
+    html.push_str("            </select>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center mb-2\">\n");
+    html.push_str("            <input type=\"checkbox\" id=\"editor-pref-wrap\" class=\"checkbox checkbox-sm\" />\n");
+    html.push_str("            <label for=\"editor-pref-wrap\">Word wrap in the editor</label>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center\">\n");
+    html.push_str("            <label for=\"editor-pref-cursor\">Cursor</label>\n");
+    html.push_str("            <select id=\"editor-pref-cursor\" class=\"select select-sm select-bordered w-48\">\n");
+    html.push_str("                <option value=\"custom\">App cursor</option>\n");
+    html.push_str("                <option value=\"native\">Native caret</option>\n");
+    html.push_str("            </select>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        \n");
+
     html.push_str("        <h3 class=\"mt-8\">Keyboard Shortcuts</h3>\n");
     html.push_str("        <table class=\"table table-xs\">\n");
     html.push_str("            <tr><td><kbd>Alt+T</kbd></td><td>Cycle themes</td></tr>\n");
@@ -1583,6 +1610,26 @@ mod tests {
         assert!(html.contains("class=\"theme-dot\""));
         assert!(html.contains("class=\"theme-label\">Sneak</span>"));
         assert!(!html.contains("btn-outline btn-primary\" data-theme"));
+    }
+
+    #[test]
+    fn test_render_settings_has_editor_preferences_controls() {
+        // #26267: the settings page carries the editor-preferences panel
+        // (theme select, wrap checkbox, cursor select) that
+        // initEditorPreferences wires to settings-identity.ts storage.
+        let html = render_settings("node-123");
+        let prefs_pos = html.find("Editor Preferences").unwrap();
+        let theme_pos = html.find("Theme").unwrap();
+        let shortcuts_pos = html.find("Keyboard Shortcuts").unwrap();
+        assert!(theme_pos < prefs_pos && prefs_pos < shortcuts_pos);
+        assert!(html.contains("id=\"editor-pref-theme\""));
+        assert!(html.contains("id=\"editor-pref-wrap\""));
+        assert!(html.contains("id=\"editor-pref-cursor\""));
+        for theme in ["sneak", "arch", "mech"] {
+            assert!(html.contains(&format!("value=\"{theme}\"")));
+        }
+        assert!(html.contains("value=\"custom\""));
+        assert!(html.contains("value=\"native\""));
     }
 
     #[test]

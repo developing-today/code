@@ -8,8 +8,10 @@ Conversion := {}.{
     VolumeUnit := [Milliliter, Liter, UsLiquidGallon, UsCustomaryCup, UsFluidOunce].{}
     DurationUnit := [Microsecond, Millisecond, Second, Minute, Hour, Day, Week].{}
     EnergyUnit := [Joule, Kilojoule, Megajoule, WattHour, KilowattHour].{}
+    PowerUnit := [Microwatt, Milliwatt, Watt, Kilowatt, Megawatt].{}
     PressureUnit := [Pascal, Hectopascal, Kilopascal, Bar, StandardAtmosphere].{}
     CapacityUnit := [Byte, Kilobyte, Megabyte, Gigabyte, Kibibyte, Mebibyte, Gibibyte].{}
+    DataRateUnit := [BitPerSecond, KilobitPerSecond, MegabitPerSecond, GigabitPerSecond, BytePerSecond, KilobytePerSecond, MegabytePerSecond, KibibytePerSecond, MebibytePerSecond].{}
     TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
     TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
     Rational := { numerator : I64, denominator : I64 }.{}
@@ -39,6 +41,17 @@ Conversion := {}.{
                 numerator = if thousandths < 0 { 0 - reduced } else { reduced }
                 Ok({ numerator, denominator: raw_denominator / divisor })
             }
+        }
+    }
+
+    ## Convert signed thousandths of a data rate to an exact ratio in
+    ## destination units. Decimal prefixes and binary prefixes do not mix.
+    convert_data_rate : I64, DataRateUnit, DataRateUnit -> Try(Rational, Failure)
+    convert_data_rate = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * data_rate_factor(source), 1000 * data_rate_factor(destination)))
         }
     }
 
@@ -94,6 +107,17 @@ Conversion := {}.{
             Err(Failure.OutOfRange)
         } else {
             Ok(reduce_ratio(thousandths * energy_factor(source), 1000 * energy_factor(destination)))
+        }
+    }
+
+    ## Exact signed power quantities or differences, not energy. Factors
+    ## are microwatts; the largest scaled numerator is 10^18.
+    convert_power : I64, PowerUnit, PowerUnit -> Try(Rational, Failure)
+    convert_power = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            Ok(reduce_ratio(thousandths * power_factor(source), 1000 * power_factor(destination)))
         }
     }
 
@@ -187,6 +211,15 @@ energy_factor = |unit| match unit {
     Conversion.EnergyUnit.KilowattHour => 3600000
 }
 
+power_factor : Conversion.PowerUnit -> I64
+power_factor = |unit| match unit {
+    Conversion.PowerUnit.Microwatt => 1
+    Conversion.PowerUnit.Milliwatt => 1000
+    Conversion.PowerUnit.Watt => 1000000
+    Conversion.PowerUnit.Kilowatt => 1000000000
+    Conversion.PowerUnit.Megawatt => 1000000000000
+}
+
 pressure_factor : Conversion.PressureUnit -> I64
 pressure_factor = |unit| match unit {
     Conversion.PressureUnit.Pascal => 1
@@ -194,6 +227,20 @@ pressure_factor = |unit| match unit {
     Conversion.PressureUnit.Kilopascal => 1000
     Conversion.PressureUnit.Bar => 100000
     Conversion.PressureUnit.StandardAtmosphere => 101325
+}
+
+# Factors are bits per second; the largest scaled input is 10^15.
+data_rate_factor : Conversion.DataRateUnit -> I64
+data_rate_factor = |unit| match unit {
+    Conversion.DataRateUnit.BitPerSecond => 1
+    Conversion.DataRateUnit.KilobitPerSecond => 1000
+    Conversion.DataRateUnit.MegabitPerSecond => 1000000
+    Conversion.DataRateUnit.GigabitPerSecond => 1000000000
+    Conversion.DataRateUnit.BytePerSecond => 8
+    Conversion.DataRateUnit.KilobytePerSecond => 8 * 1000
+    Conversion.DataRateUnit.MegabytePerSecond => 8 * 1000000
+    Conversion.DataRateUnit.KibibytePerSecond => 8 * 1024
+    Conversion.DataRateUnit.MebibytePerSecond => 8 * 1048576
 }
 
 capacity_factor : Conversion.CapacityUnit -> I64

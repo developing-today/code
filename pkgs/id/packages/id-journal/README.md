@@ -48,3 +48,8 @@ budget on the encoded descriptor. An oversized result returns
 `EntryTooLarge(size)` without changing the handle. The caller's encoder
 still runs first, so this does not bound encoder memory/work, validate
 CBOR, or replace host limits and receipt verification.
+
+Use `reopen_to_expected_head_with_limits` when a recovery caller must bound
+receipt count and UTF-8 identifier bytes and also match an independently
+expected head. An incomplete prefix returns no replay handle. The caller
+still authenticates the receipts and expected head.

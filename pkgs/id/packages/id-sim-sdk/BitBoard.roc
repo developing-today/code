@@ -72,6 +72,15 @@ BitBoard := { mask : U64 }.{
         union(step(board, Direction.South), step(board, Direction.West)),
     )
 
+    ## The four cardinal and four diagonal neighbor cells. Uses the
+    ## same no-wrap boundaries as step. Does not enforce obstacle or
+    ## corner-cutting rules; the existing searches remain cardinal.
+    neighbors_eight : BitBoard -> BitBoard
+    neighbors_eight = |board| {
+        horizontal = union(step(board, Direction.East), step(board, Direction.West))
+        union(neighbors(board), union(step(horizontal, Direction.North), step(horizontal, Direction.South)))
+    }
+
     ## Every passable cell within the supplied number of cardinal moves
     ## from a passable seed (including the seeds at distance zero).
     ## The search stops when no new cell is found, so even U64.max cannot

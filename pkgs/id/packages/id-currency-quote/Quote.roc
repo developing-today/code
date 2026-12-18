@@ -67,6 +67,44 @@ Quote := {}.{
         }
     }
 
+    ## Pick the highest exact estimate from a bounded set of captured inputs.
+    ## Equal estimates keep the first input. One invalid input refuses the
+    ## whole comparison rather than silently hiding it. Offline only.
+    highest_capture : List(Rate), Request, U64 ->
+        Try({ index : U64, estimate : Estimate }, [NoCaptures, TooManyCaptures, RefusedAt({ index : U64, reason : Failure })])
+    highest_capture = |rates, request, limit| {
+        count = List.len(rates)
+        if count == 0 { Err(NoCaptures) }
+        else if count > limit or count > 128 { Err(TooManyCaptures) }
+        else match List.first(rates) {
+            Err(_) => Err(NoCaptures)
+            Ok(first) => match estimate(first, request) {
+                Err(reason) => Err(RefusedAt({ index: 0, reason }))
+                Ok(initial) => match pick_capture(rates, request, 1, { index: 0, estimate: initial }) {
+                    Ok(best) => Ok(best)
+                    Err(RefusedAt(refusal)) => Err(RefusedAt(refusal))
+                }
+            }
+        }
+    }
+
+
+}
+
+pick_capture : List(Quote.Rate), Quote.Request, U64, { index : U64, estimate : Quote.Estimate } ->
+    Try({ index : U64, estimate : Quote.Estimate }, [RefusedAt({ index : U64, reason : Quote.Failure })])
+pick_capture = |rates, request, index, best| match List.get(rates, index) {
+    Err(_) => Ok(best)
+    Ok(rate) => match Quote.estimate(rate, request) {
+        Err(reason) => Err(RefusedAt({ index, reason }))
+        Ok(candidate) => {
+            prior = best.estimate.captured
+            # Both terms are validated and the nonzero request amount is common.
+            wins = rate.numerator * prior.denominator > prior.numerator * rate.denominator
+            next = if wins { { index, estimate: candidate } } else { best }
+            pick_capture(rates, request, index + 1, next)
+        }
+    }
 }
 
 code : Str -> Bool

@@ -7,7 +7,9 @@
 //! is not reachable from its crate root. A module that does not exist
 //! yet is never declared.
 
+pub mod accelerator;
 pub mod append_list;
+pub mod app_kinds;
 pub mod attribute;
 pub mod blob_object;
 pub mod board_intake;
@@ -16,11 +18,13 @@ pub mod checkpoint_split_view;
 pub mod comment_projection;
 pub mod cross_signing;
 pub mod cursor;
+pub mod datalog;
 pub mod delegation;
 pub mod delete_policy;
 pub mod deletion;
 pub mod federated_delete;
 pub mod feed_cursor;
+pub mod graphql_guard;
 pub mod journal;
 pub mod journal_batch;
 pub mod link_display;

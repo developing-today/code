@@ -114,6 +114,7 @@ pub mod host_drill_schedule;
 pub mod host_opener;
 pub mod host_snapshots;
 pub mod input_framing;
+pub mod kitty_fastpath;
 pub mod kitty_graphics;
 pub mod kitty_still;
 pub mod multi_transport;

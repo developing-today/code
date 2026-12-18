@@ -118,6 +118,63 @@ describe("batch lifecycle", () => {
     expect(document.querySelector("#bulk-status")?.textContent).toContain("1 not attempted");
   });
 
+  // Oracle: a finished batch lists one receipt row per file with its outcome
+  // and reason, and only unconfirmed names stay selected for a retry.
+  const rows = () => [...document.querySelectorAll<HTMLElement>("#bulk-receipts li")];
+  const fail = (status: number) => ({ ok: false, status, json: async () => null });
+
+  it("reports every file confirmed when the whole batch succeeds", async () => {
+    const batch = bindFileBatch(vi.fn())!;
+    checkAll();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok({ ok: true })));
+    await batch.run("tag");
+    expect(rows().map((row) => [row.textContent, row.dataset.outcome])).toEqual([
+      ["a — Tag added", "confirmed"],
+      ["b — Tag added", "confirmed"],
+    ]);
+    expect(document.querySelector("#bulk-status")?.textContent).toBe("Tagged 2 of 2.");
+    expect(document.querySelectorAll(".file-select:checked")).toHaveLength(0);
+    expect(document.querySelector<HTMLDetailsElement>("#bulk-receipts")!.open).toBe(false);
+  });
+
+  it("shows each file's outcome and reason in a mixed batch and retries only the failed file", async () => {
+    const batch = bindFileBatch(vi.fn())!;
+    checkAll();
+    const fetch = vi.fn().mockImplementation(async (_url: string, init: { body: string }) =>
+      JSON.parse(init.body).subject === "a" ? ok({ ok: true }) : fail(404));
+    vi.stubGlobal("fetch", fetch);
+    await batch.run("tag");
+    expect(rows().map((row) => [row.textContent, row.dataset.outcome])).toEqual([
+      ["a — Tag added", "confirmed"],
+      ["b — File no longer available.", "unconfirmed"],
+    ]);
+    expect(document.querySelector("#bulk-status")?.textContent).toBe(
+      "Tagged 1 of 2. 1 unconfirmed. Review the remaining selection before retrying.");
+    expect(document.querySelector(".file-select:checked")?.getAttribute("data-name")).toBe("b");
+    expect(document.querySelector<HTMLDetailsElement>("#bulk-receipts")!.open).toBe(true);
+
+    fetch.mockReset().mockResolvedValue(ok({ ok: true }));
+    await batch.run("tag");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetch.mock.calls[0][1].body).subject).toBe("b");
+    expect(document.querySelector("#bulk-status")?.textContent).toBe("Tagged 1 of 1.");
+  });
+
+  it("reports no file confirmed when the whole batch fails", async () => {
+    const batch = bindFileBatch(vi.fn())!;
+    checkAll();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(fail(503)));
+    await batch.run("tag");
+    expect(rows().map((row) => [row.textContent, row.dataset.outcome])).toEqual([
+      ["a — Service unavailable.", "unconfirmed"],
+      ["b — Service unavailable.", "unconfirmed"],
+    ]);
+    expect(document.querySelector("#bulk-status")?.textContent).toBe(
+      "Tagged 0 of 2. 2 unconfirmed. Review the remaining selection before retrying.");
+    expect(document.querySelectorAll(".file-select:checked")).toHaveLength(2);
+    expect(document.querySelector<HTMLDetailsElement>("#bulk-receipts")!.open).toBe(true);
+  });
+
   it("does not begin another send when navigating away mid-transfer", async () => {
     const batch = bindFileBatch(vi.fn())!;
     checkAll();

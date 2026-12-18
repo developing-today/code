@@ -58,6 +58,36 @@ Kinematics := {}.{
         }
     }
 
+    ## Inclusive L1 radius for orthogonal movement. Widen before
+    ## subtracting so the two maximum raw distances still fit in I64.
+    within_manhattan_radius : Vec2, Vec2, Fixed -> Try(Bool, [NegativeRadius])
+    within_manhattan_radius = |left, right, radius| {
+        limit = I32.to_i64(Fixed.to_raw(radius))
+        if limit < 0 {
+            Err(NegativeRadius)
+        } else {
+            dx = I32.to_i64(Fixed.to_raw(left.x)) - I32.to_i64(Fixed.to_raw(right.x))
+            dy = I32.to_i64(Fixed.to_raw(left.y)) - I32.to_i64(Fixed.to_raw(right.y))
+            x_distance = if dx < 0 { 0 - dx } else { dx }
+            y_distance = if dy < 0 { 0 - dy } else { dy }
+            Ok(x_distance + y_distance <= limit)
+        }
+    }
+
+    ## Inclusive L-infinity radius: diagonals cost one step on an
+    ## eight-direction grid with equal move costs. This ignores obstacles.
+    within_chebyshev_radius : Vec2, Vec2, Fixed -> Try(Bool, [NegativeRadius])
+    within_chebyshev_radius = |left, right, radius| {
+        limit = I32.to_i64(Fixed.to_raw(radius))
+        if limit < 0 {
+            Err(NegativeRadius)
+        } else {
+            dx = I32.to_i64(Fixed.to_raw(left.x)) - I32.to_i64(Fixed.to_raw(right.x))
+            dy = I32.to_i64(Fixed.to_raw(left.y)) - I32.to_i64(Fixed.to_raw(right.y))
+            Ok(dx >= 0 - limit and dx <= limit and dy >= 0 - limit and dy <= limit)
+        }
+    }
+
     ## Inclusive intersection of two axis-aligned closed boxes.
     ## Degenerate boxes are valid; inverted bounds are not normalized.
     ## Compare Q16.16 endpoints directly, without subtracting extremes.
@@ -76,6 +106,25 @@ Kinematics := {}.{
         } else {
             Ok(ax0 <= bx1 and bx0 <= ax1 and ay0 <= by1 and by0 <= ay1)
         }
+    }
+
+    ## Return the exact overlap rectangle. Closed boxes may touch on an
+    ## edge or at a single point. Select endpoints without arithmetic.
+    box_intersection : Vec2, Vec2, Vec2, Vec2 -> Try([Disjoint, Intersection({ lower : Vec2, upper : Vec2 })], [InvalidBounds])
+    box_intersection = |a_lower, a_upper, b_lower, b_upper| match boxes_overlap(a_lower, a_upper, b_lower, b_upper) {
+        Err(InvalidBounds) => Err(InvalidBounds)
+        Ok(Bool.False) => Ok(Disjoint)
+        Ok(Bool.True) =>
+            Ok(Intersection({
+                lower: {
+                    x: if Fixed.to_raw(a_lower.x) >= Fixed.to_raw(b_lower.x) { a_lower.x } else { b_lower.x },
+                    y: if Fixed.to_raw(a_lower.y) >= Fixed.to_raw(b_lower.y) { a_lower.y } else { b_lower.y },
+                },
+                upper: {
+                    x: if Fixed.to_raw(a_upper.x) <= Fixed.to_raw(b_upper.x) { a_upper.x } else { b_upper.x },
+                    y: if Fixed.to_raw(a_upper.y) <= Fixed.to_raw(b_upper.y) { a_upper.y } else { b_upper.y },
+                },
+            }))
     }
 
     ## Nearest point in a closed box, keeping interior points unchanged.

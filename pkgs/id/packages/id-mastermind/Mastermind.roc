@@ -53,14 +53,24 @@ Mastermind := {}.{
     ## The search examines at most 6^4 codes and nine previous guesses.
     ## This is a deterministic hint, not optimal search or a secret reveal.
     suggest : View -> Try(List(U64), [Finished, InvalidHistory, NoConsistentGuess])
-    suggest = |view| match view.status {
+    suggest = |view| match suggest_bounded(view, 1296) {
+        Ok(guess_pegs) => Ok(guess_pegs)
+        Err(Finished) => Err(Finished)
+        Err(InvalidHistory) => Err(InvalidHistory)
+        Err(_) => Err(NoConsistentGuess)
+    }
+
+    ## Check only a bounded prefix of the public search space. Exhausting
+    ## that prefix is not proof that public feedback is inconsistent.
+    suggest_bounded : View, U64 -> Try(List(U64), [Finished, InvalidHistory, NoConsistentGuess, SearchBudgetExceeded])
+    suggest_bounded = |view, maximum| match view.status {
         Status.Playing => {
             count = List.len(view.history)
             if count >= 10 or view.remaining != 10 - count or !List.all(view.history, |entry|
                 valid(entry.pegs) and entry.feedback.exact < 4 and entry.feedback.misplaced <= 4 - entry.feedback.exact) {
                 Err(InvalidHistory)
             } else {
-                candidate_at(view.history, 0)
+                candidate_at(view.history, 0, maximum)
             }
         }
         _ => Err(Finished)
@@ -111,10 +121,12 @@ compare = |answer, guess| {
     { exact, misplaced: overlap - exact }
 }
 
-candidate_at : List(Mastermind.Guess), U64 -> Try(List(U64), [NoConsistentGuess])
-candidate_at = |history, index| {
+candidate_at : List(Mastermind.Guess), U64, U64 -> Try(List(U64), [NoConsistentGuess, SearchBudgetExceeded])
+candidate_at = |history, index, maximum| {
     if index >= 1296 {
         Err(NoConsistentGuess)
+    } else if index >= maximum {
+        Err(SearchBudgetExceeded)
     } else {
         pegs = [index / 216 + 1, (index / 36) % 6 + 1, (index / 6) % 6 + 1, index % 6 + 1]
         if List.all(history, |entry| {
@@ -123,7 +135,7 @@ candidate_at = |history, index| {
         }) {
             Ok(pegs)
         } else {
-            candidate_at(history, index + 1)
+            candidate_at(history, index + 1, maximum)
         }
     }
 }
