@@ -1,4 +1,5 @@
-import {floor,spawn as home} from "./floor.mjs"
+import {floor,pitches,spawn as home} from "./floor.mjs"
+import {trajectory} from './atmosphere.mjs'
 // One official hotel. Route only /api/super/world to superRequest after session lookup.
 // Requires a SQLite-backed Durable Object binding named SUPER_WORLD.
 const LIMIT = 96, WINDOW = 65536, SPEED = 400
@@ -149,12 +150,58 @@ export function obstacleMap(read,objects=fixtures(read)) {
     obstacles.some(o=>Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid))
 }
 const gap=(p,o)=>Math.hypot(Math.max(0,Math.abs(p.x-o.x)-o.w/2),Math.max(0,Math.abs(p.y-o.y)-o.h/2))
+const ballMask=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e']
+const props={fridge:'fridge',chess:'chess',pool:'pool',cards:'cards',music:'jukebox',tune:'music'}
 export function controls(read) {
   const objects=fixtures(read)
   const switches=objects.filter(o=>['button','gate','shutter'].includes(o.kind))
   const barriers=objects.filter(o=>['gate','rail','shutter'].includes(o.kind))
+  const blocked=obstacleMap(read,objects)
+  const paths=new WeakMap()
+  function reachable(actor,target) {
+    // Reject reaching through walls, including from the hall behind the fridge.
+    const steps=Math.ceil(distance(actor,target)/8)
+    for(let i=1;i<steps;i++) {
+      if(blocked({x:actor.x+(target.x-actor.x)*i/steps,y:actor.y+(target.y-actor.y)*i/steps})) return false
+    }
+    return true
+  }
+  function kick(key,actor,ball,previous,now) {
+    const speed=ball.vz===54?620:ball.vz===325?480:0
+    if(!speed||Math.abs(Math.hypot(ball.vx,ball.vy)-speed)>.01||distance(actor,ball)>96) return null
+    let frames,latest
+    if(previous) {
+      // One deterministic flight per committed impulse. Bounded rewind allows
+      // a player who saw the ball shortly before receipt to return it.
+      if(!paths.has(previous)) paths.set(previous,trajectory(previous,objects).frames)
+      frames=paths.get(previous)
+      latest=Math.min(frames.length-1,Math.max(0,Math.floor((now-previous.t)*.12)))
+    } else {
+      const {x,y}=pitches[Number(key.at(-1))]
+      frames=[{x,y,z:0}]
+      latest=0
+    }
+    const earliest=previous?Math.max(0,Math.floor((now-previous.t-300)*.12)):0
+    for(let i=latest;i>=Math.min(earliest,latest);i--) {
+      const hit=frames[i]
+      if(hit.z>60||Math.abs(ball.z-hit.z)>2||distance(hit,ball)>2||distance(actor,hit)>96||!reachable(actor,hit)) continue
+      const mask=ballMask.reduce((bits,k,j)=>read(k,j>=2)?bits|(1<<j):bits,0)
+      return {...ball,x:hit.x,y:hit.y,z:hit.z,t:now,mask}
+    }
+    return null
+  }
   return {
-    blocked:obstacleMap(read,objects),
+    blocked,
+    interaction(key,actor,value,previous,now) {
+      if(/^ball[0-2]$/.test(key)) {
+        const next=kick(key,actor,value,previous,now)
+        return next?{value:next}:{error:'Move closer to the ball'}
+      }
+      const target=props[key]
+      if(target&&!objects.some(o=>(o.kind===target||o.activity===target)&&gap(actor,o)<=150&&reachable(actor,o)))
+        return {error:'Move closer to the fixture'}
+      return {value}
+    },
     // Allow one pose interval of travel in addition to the interaction radius.
     check(key,closing,actor,people) {
       if(!switches.some(o=>o.key===key&&gap(actor,o)<=150)) return 'Move closer to the control'
@@ -270,7 +317,10 @@ export class SuperWorld {
       if(!error&&k==='rally'&&!rallyTurn(before.value,m.value,p.id,now))
         return send(ws,{type:'edit',key:k,...before,error:'Turn unavailable'})
       if(error) return send(ws,{type:'edit',key:k,...before,error})
-      const next={rev:before.rev+1,value:m.value}
+      if(a.trip) return send(ws,{type:'edit',key:k,...before,error:'In transit'})
+      const checked=this.controls.interaction(k,p,m.value,before.value,now)
+      if(checked.error) return send(ws,{type:'edit',key:k,...before,error:checked.error})
+      const next={rev:before.rev+1,value:checked.value}
       this.ctx.storage.transactionSync(()=>{
         this.record(p.id,'edit',{key:k,...next})
         this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',k,next.rev,JSON.stringify(next.value))
