@@ -21,7 +21,7 @@ import { classics } from "./club/classics.mjs";
 import { mountGarden } from "./club/garden.mjs";
 import { installPair } from "./club/pair.mjs";
 import { hasOverride } from "../community/target.mjs";
-import { installHold, installArcade } from "./hold.mjs";
+import { installHold, installArcade, installThrust } from "./hold.mjs";
 import { installFlight } from "./club/flight.mjs";
 import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
@@ -92,7 +92,7 @@ function cyclePilot() {
 let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
-let cancelHold = () => {};
+let cancelHold = () => {}, caveThrust;
 let pilot, pilotScreen, arcadeControls, arena, gamepadControls;
 let restoring = false;
 let intervals = [];
@@ -211,6 +211,7 @@ function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
   arcadeControls?.destroy();
+  caveThrust?.destroy();
   gamepadControls?.destroy();
   gamepadControls = undefined;
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
@@ -229,6 +230,11 @@ function controls(kind) {
     };
     return b;
   }));
+  if (id==="cave-copter") {
+    caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
+      !paused && !restoring && !browsing && document.body.dataset.state==="ready");
+    cancelHold=caveThrust?.cancel ?? (()=>{});
+  }
   if (id==="obsidian" || notebook) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
@@ -453,7 +459,7 @@ function input(text,repeating=false) {
       const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
-            ? text : gameKey(text);
+            ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
       // The practice shortcut for replay tests never drives a ranked human seat.
       if (key && !(game.playhouse && key==="b")) app.update(player,key);
     } else if (pad) {
@@ -1540,7 +1546,7 @@ async function start() {
       },
     });
     cancelHold=pilot.cancel;
-  } else if (game) {
+  } else if (game && id!=="cave-copter") {
     cancelHold = installHold($("keys"),id,input,()=>
       !paused && !restoring && !browsing && document.body.dataset.state === "ready");
   }
