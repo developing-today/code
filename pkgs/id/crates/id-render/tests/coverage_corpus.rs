@@ -532,3 +532,52 @@ fn web_embed_slot_preserves_inert_fallback_without_a_guest_source() {
         assert!(!report.element_defaults.iter().any(|entry| entry.kind == "embed-slot"));
     }
 }
+
+#[test]
+fn native_embed_slot_uses_a_labelled_passive_fallback() {
+    use id_render::lower_native::{NativeElement, NativeNode, emit_native_json};
+
+    fn children(element: &NativeElement) -> impl Iterator<Item = &NativeElement> {
+        element.children.iter().filter_map(|child| match child {
+            NativeNode::Element(element) => Some(element),
+            _ => None,
+        })
+    }
+
+    let doc = id_render::parse_and_validate(
+        r#"<document version="1"><page title="Example">
+            <embed-slot kind="wasm" app="chess" slot="main" src="https://example.invalid/chess.wasm" fallback="Chess preview"></embed-slot>
+            <embed-slot app="go" slot="main"></embed-slot>
+        </page></document>"#,
+    )
+    .unwrap();
+    for (platform, control) in [
+        ("mac", "grouped box fallback"),
+        ("windows", "card container fallback"),
+        ("gnome", "card style class fallback"),
+    ] {
+        let target = TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: BTreeSet::new(),
+        };
+        let composed = compose_document(&doc, &target, &ComposeData::default()).unwrap();
+        let (native, report) = lower_native(&doc, &composed).unwrap();
+        let page = children(&native.root).next().unwrap();
+        let slots: Vec<_> = children(page).collect();
+        let names = &native.a11y.children[0].children;
+        assert_eq!(slots.len(), 2);
+        assert_eq!(names.len(), 2);
+        for ((slot, a11y), (name, fallback)) in slots.into_iter().zip(names).zip([
+            ("chess", "Chess preview"),
+            ("go", "Interactive content unavailable"),
+        ]) {
+            assert_eq!(slot.control, control, "{platform}");
+            assert_eq!(a11y.name, name, "{platform}");
+            assert_eq!(a11y.role, "region with label");
+            assert_eq!(slot.children, [NativeNode::Text(fallback.to_string())]);
+        }
+        assert!(!report.element_defaults.iter().any(|entry| entry.kind == "embed-slot"));
+        assert!(!emit_native_json(&native, &report).contains("example.invalid"));
+    }
+}

@@ -98,15 +98,13 @@ fn three_way_39_element_vocabulary_bijection_and_table_coverage() {
             "portable kind {kind:?} is unmapped in web_table"
         );
 
-        if kind != "embed-slot" {
-            let native_mapped = native_table::control_row(kind).is_some()
-                || native_table::variant_control(kind, Some("text"), "mac").is_some()
-                || native_table::variant_control(kind, None, "mac").is_some();
-            assert!(
-                native_mapped,
-                "portable kind {kind:?} is unmapped in native_table"
-            );
-        }
+        let native_mapped = native_table::control_row(kind).is_some()
+            || native_table::variant_control(kind, Some("text"), "mac").is_some()
+            || native_table::variant_control(kind, None, "mac").is_some();
+        assert!(
+            native_mapped,
+            "portable kind {kind:?} is unmapped in native_table"
+        );
     }
 
     for non_interactive in ["code", "pre", "divider", "panel", "split", "status-bar"] {
