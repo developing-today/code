@@ -28,6 +28,41 @@ def decode(data):
     return json.loads(data, object_pairs_hook=unique_object)
 
 
+def validate_contract(contract):
+    """Check metadata that the transcript checker does not compare."""
+    if contract.get("contract") != "id-shell" or type(contract.get("version")) is not int:
+        raise ValueError("expected an id-shell contract with an integer version")
+    if type(contract.get("revision")) is not int or contract["revision"] < 0:
+        raise ValueError("expected a nonnegative shell contract revision")
+    for field in ("classes", "phases", "client_frames", "server_frames"):
+        if not isinstance(contract.get(field), dict) or not contract[field]:
+            raise ValueError(f"shell contract needs a nonempty {field} map")
+    for name, frame in contract["client_frames"].items():
+        if not isinstance(frame, dict) or not isinstance(frame.get("fields"), dict):
+            raise ValueError(f"client frame {name}: expected a fields map")
+        classification = frame.get("class")
+        if not isinstance(classification, str) or classification not in contract["classes"]:
+            raise ValueError(f"client frame {name}: unknown class {classification!r}")
+        phases = frame.get("phases")
+        if not isinstance(phases, list) or not phases:
+            raise ValueError(f"client frame {name}: expected nonempty phases")
+        if any(not isinstance(p, str) or p not in contract["phases"] for p in phases):
+            raise ValueError(f"client frame {name}: unknown phase in {phases!r}")
+        if len(phases) != len(set(phases)):
+            raise ValueError(f"client frame {name}: duplicate phase")
+        if "opens" in frame:
+            opens = frame["opens"]
+            # A terminal reply may close the session; "closed" is not a
+            # phase in which another client frame can be received.
+            if not isinstance(opens, str) or (
+                opens != "closed" and opens not in contract["phases"]
+            ):
+                raise ValueError(f"client frame {name}: unknown destination phase {opens!r}")
+    for name, frame in contract["server_frames"].items():
+        if not isinstance(frame, dict) or not isinstance(frame.get("fields"), dict):
+            raise ValueError(f"server frame {name}: expected a fields map")
+
+
 def encode(value):
     return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode()
 
@@ -55,6 +90,7 @@ def encode_changed(original, value):
 def generate(binary):
     contract_bytes = CONTRACT.read_bytes()
     contract = decode(contract_bytes)
+    validate_contract(contract)
     pin = {key: contract[key] for key in ("version", "revision")}
     pin["digest"] = f"blake3:{digest(contract_bytes)}"
 
