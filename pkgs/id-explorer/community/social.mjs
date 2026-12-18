@@ -1,6 +1,7 @@
 // A signed-in profile has a separate directory and a private, account-bound
 // composer. Its drafts and messages never enter public rooms or share links.
 import {personID,shortID} from "../player/club/identity.mjs";
+import {getSharedAudio} from "./audio.mjs";
 
 function node(tag,text,cls){
   const el=document.createElement(tag);
@@ -181,13 +182,16 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
         const data=await request(action,{ticket,...params});
         if(!isCurrent() || seq!==sequence)return;
         if(data.ticket!==ticket)throw Error("Reopen the conversation.");
-        if(sending){input.value="";pending=null;}
+        const sharedAudio=getSharedAudio();
+        if(sending){input.value="";pending=null;sharedAudio.play("send");}
         feedback.textContent="";
-        if(poll && latest===data.messages.at(-1)?.id)return;
+        const newest=data.messages.at(-1);
+        if(poll && latest===newest?.id)return;
+        if(poll && latest!=null && newest && newest.sender!==viewer)sharedAudio.play("message");
         const end=history.scrollTop+history.clientHeight>=history.scrollHeight-12;
         if(poll && !end){feedback.textContent="New messages · tap Latest";return;}
         history.replaceChildren();
-        latest=data.messages.at(-1)?.id;
+        latest=newest?.id;
         readingOld=Boolean(params.before);
         before=data.before;
         earlier.hidden=!before;

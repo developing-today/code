@@ -9,7 +9,8 @@ final class OfflineAssets {
     static final String ROOT = "https://appassets.androidplatform.net/try/player/";
     static final String PATH = "try/player/";
     private static final String[] COMMUNITY = {"try/community/target.mjs",
-            "try/community/appearance.mjs", "try/community/appearance.css", "try/community/portraits.mjs"};
+            "try/community/appearance.mjs", "try/community/appearance.css",
+            "try/community/portraits.mjs", "try/community/audio.mjs"};
     private static final String ID = "[a-z0-9][a-z0-9-]{0,79}";
     private static final Pattern PAGE = Pattern.compile("\\?app=(" + ID + ")(?:&offline=1)?(?:&seed=[0-9]{1,16})?");
     private static final Pattern MODULE = Pattern.compile("apps/(" + ID + ")-web\\.wasm");
