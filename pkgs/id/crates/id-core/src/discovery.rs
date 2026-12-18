@@ -579,16 +579,23 @@ impl PeerDiscovery {
             .collect()
     }
 
-    /// Returns all peers including stale ones.
+    /// Returns all peers, including stale ones, in endpoint-ID byte order.
     ///
     /// Unlike [`peers`](Self::peers), this returns every peer in the table
     /// regardless of when it was last seen. Useful for displaying full
     /// peer history.
     pub fn all_peers(&self) -> Vec<PeerInfo> {
-        let Ok(peers) = self.peers.read() else {
-            return Vec::new();
+        let mut snapshot: Vec<_> = match self.peers.read() {
+            Ok(peers) => peers.values().cloned().collect(),
+            Err(_) => return Vec::new(),
         };
-        peers.values().cloned().collect()
+        snapshot.sort_unstable_by(|left, right| {
+            left.announcement
+                .node_id
+                .as_bytes()
+                .cmp(right.announcement.node_id.as_bytes())
+        });
+        snapshot
     }
 
     /// Removes peers that haven't been seen for longer than `max_age`.
@@ -991,6 +998,22 @@ mod tests {
 
         let all = discovery.all_peers();
         assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn diagnostic_peer_history_has_stable_endpoint_order() {
+        let mut expected = [11, 12, 13, 14].map(make_node_id);
+        expected.sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+        for seeds in [[11, 12, 13, 14], [14, 13, 12, 11]] {
+            let discovery = PeerDiscovery::new();
+            for seed in seeds {
+                discovery.update(make_announcement(seed, Some("same label"), u64::from(seed)));
+            }
+            let snapshot = discovery.all_peers();
+            let ids: Vec<_> = snapshot.iter().map(|peer| peer.announcement.node_id).collect();
+            assert_eq!(ids, expected);
+            assert!(snapshot.iter().all(|peer| peer.announcement.name.as_deref() == Some("same label")));
+        }
     }
 
     #[test]
