@@ -426,3 +426,32 @@ expect match Graph.decode_batch_with_limits(query, [RowAdded([1, 2])], { frames:
     Err(PayloadBudgetExceeded) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    ## Eight visible additions and removals collected across sixteen cursor
+    ## intervals. Alternating filtered intervals consume a page but no bytes.
+    pages = List.map_with_index(List.repeat(0.U64, 16), |_, i| {
+        prior = 10 + i * 3
+        frames = if i % 2 == 0 { [Graph.GraphFrame.RowAdded([7]), Graph.GraphFrame.RowRemoved("é")] } else { [] }
+        { prior, through: prior + 3, frames }
+    })
+    accepted = match Graph.decode_to_expected_cursor(query, 10, 58, pages,
+            { pages: 16, frames: 16, payload_bytes: 24 }) {
+        Ok(PageDeltas(result)) => {
+            visible = List.map(result.deltas, |delta| match delta {
+                Added(row) => row.score.to_str()
+                Removed(id) => id
+                ResetRequired => "unexpected reset"
+            })
+            expected = List.fold(List.repeat(["7", "é"], 8), [], |all, pair| List.concat(all, pair))
+            result.next == 58 and visible == expected
+        }
+        _ => Bool.False
+    }
+    narrow = match Graph.decode_pages_with_page_limit(never_decode, 10, pages,
+            { pages: 16, frames: 16, payload_bytes: 23 }) {
+        Err(PayloadBudgetExceeded) => Bool.True
+        _ => Bool.False
+    }
+    accepted and narrow
+}
