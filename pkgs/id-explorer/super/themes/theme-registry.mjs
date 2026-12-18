@@ -189,33 +189,120 @@ function validateTileOverrides(raw, warnings) {
   return out;
 }
 
+function validateColorMap(rawMap, warnings, label) {
+  const out = {};
+  for (const [k, v] of cleanEntries(rawMap, warnings, label)) {
+    const c = sanitizeColor(v);
+    if (c) out[k] = c;
+    else warnings.push(`${label}.${k}: invalid color`);
+  }
+  return out;
+}
+
+const TOP_LEVEL_SPRITE_COLORS = new Set(["tintColor", "outlineColor", "accentColor", "glow", "outline"]);
+const TOP_LEVEL_SPRITE_TEXTS = new Set(["hatBadge", "effectOverlay", "badgeIcon"]);
+const PER_SPRITE_COLORS = ["primary", "secondary", "trim", "glow", "outline", "outlineColor", "accentColor", "tintColor"];
+const PER_SPRITE_TEXTS = ["badgeIcon", "hatBadge", "effectOverlay"];
+
 function validateSpriteOverrides(raw, warnings) {
   const out = {};
   for (const [key, val] of cleanEntries(raw, warnings, "spriteOverrides")) {
+    if (val === undefined) continue;
+
+    if (TOP_LEVEL_SPRITE_COLORS.has(key)) {
+      const c = sanitizeColor(val);
+      if (c) out[key] = c;
+      else warnings.push(`spriteOverrides.${key}: invalid color`);
+      continue;
+    }
+    if (key === "tintAlpha") {
+      if (typeof val === "number" && Number.isFinite(val) && val >= 0 && val <= 1) {
+        out.tintAlpha = val;
+      } else {
+        warnings.push("spriteOverrides.tintAlpha: invalid alpha");
+      }
+      continue;
+    }
+    if (TOP_LEVEL_SPRITE_TEXTS.has(key)) {
+      const t = sanitizeThemeText(val, 32);
+      if (t) out[key] = t;
+      else warnings.push(`spriteOverrides.${key}: invalid text`);
+      continue;
+    }
+    if (key === "festiveHat") {
+      if (typeof val === "boolean") {
+        out.festiveHat = val;
+      } else {
+        const t = sanitizeThemeText(val, 32);
+        if (t) out.festiveHat = t;
+        else warnings.push("spriteOverrides.festiveHat: invalid value");
+      }
+      continue;
+    }
+    if (key === "speciesColors" || key === "outfitColors") {
+      const colorMap = validateColorMap(val, warnings, `spriteOverrides.${key}`);
+      if (Object.keys(colorMap).length > 0) out[key] = colorMap;
+      continue;
+    }
+
     if (!isPlainObject(val)) {
       warnings.push(`spriteOverrides.${key}: expected object`);
       continue;
     }
-    const primary = sanitizeColor(val.primary);
-    if (!primary) {
-      warnings.push(`spriteOverrides.${key}: invalid primary color`);
-      continue;
-    }
-    const sprite = { primary };
-    for (const cKey of ["secondary", "trim", "glow", "outline", "accentColor", "tintColor"]) {
+
+    const sprite = {};
+    for (const cKey of PER_SPRITE_COLORS) {
+      if (!Object.hasOwn(val, cKey) || val[cKey] === undefined) continue;
       const c = sanitizeColor(val[cKey]);
       if (c) sprite[cKey] = c;
+      else if (cKey === "primary") warnings.push(`spriteOverrides.${key}: invalid primary color`);
+      else warnings.push(`spriteOverrides.${key}.${cKey}: invalid color`);
     }
-    if (Number.isFinite(val.tintAlpha) && val.tintAlpha >= 0 && val.tintAlpha <= 1) {
-      sprite.tintAlpha = val.tintAlpha;
+
+    if (key !== "avatarTrim" && !sprite.primary) {
+      if (!Object.hasOwn(val, "primary") || val.primary === undefined) {
+        warnings.push(`spriteOverrides.${key}: invalid primary color`);
+      }
+      continue;
     }
-    const badge = sanitizeThemeText(val.badgeIcon, 32);
-    if (badge) sprite.badgeIcon = badge;
+
+    if (Object.hasOwn(val, "tintAlpha") && val.tintAlpha !== undefined) {
+      if (typeof val.tintAlpha === "number" && Number.isFinite(val.tintAlpha) && val.tintAlpha >= 0 && val.tintAlpha <= 1) {
+        sprite.tintAlpha = val.tintAlpha;
+      } else {
+        warnings.push(`spriteOverrides.${key}.tintAlpha: invalid alpha`);
+      }
+    }
+    for (const tKey of PER_SPRITE_TEXTS) {
+      if (!Object.hasOwn(val, tKey) || val[tKey] === undefined) continue;
+      const t = sanitizeThemeText(val[tKey], 32);
+      if (t) sprite[tKey] = t;
+      else warnings.push(`spriteOverrides.${key}.${tKey}: invalid text`);
+    }
+    if (Object.hasOwn(val, "festiveHat") && val.festiveHat !== undefined) {
+      if (typeof val.festiveHat === "boolean") {
+        sprite.festiveHat = val.festiveHat;
+      } else {
+        const t = sanitizeThemeText(val.festiveHat, 32);
+        if (t) sprite.festiveHat = t;
+        else warnings.push(`spriteOverrides.${key}.festiveHat: invalid value`);
+      }
+    }
     if (Array.isArray(val.neonPalette)) {
       const palette = val.neonPalette.slice(0, 12).map(sanitizeColor).filter(Boolean);
       if (palette.length) sprite.neonPalette = palette;
     }
-    out[key] = sprite;
+    if (Object.hasOwn(val, "speciesColors") && val.speciesColors !== undefined) {
+      const colorMap = validateColorMap(val.speciesColors, warnings, `spriteOverrides.${key}.speciesColors`);
+      if (Object.keys(colorMap).length > 0) sprite.speciesColors = colorMap;
+    }
+    if (Object.hasOwn(val, "outfitColors") && val.outfitColors !== undefined) {
+      const colorMap = validateColorMap(val.outfitColors, warnings, `spriteOverrides.${key}.outfitColors`);
+      if (Object.keys(colorMap).length > 0) sprite.outfitColors = colorMap;
+    }
+    if (Object.keys(sprite).length > 0) {
+      out[key] = sprite;
+    }
   }
   return out;
 }
@@ -429,11 +516,30 @@ export function createThemeRegistry({ presets = THEME_PRESETS, initialThemeId = 
         ? { ...base.sfxOverrides[cueKey], ...override }
         : { ...override };
     }
+    const mergedSprites = { ...base.spriteOverrides, ...active.spriteOverrides };
+    if (base.spriteOverrides.avatarTrim && active.spriteOverrides.avatarTrim) {
+      mergedSprites.avatarTrim = {
+        ...base.spriteOverrides.avatarTrim,
+        ...active.spriteOverrides.avatarTrim,
+      };
+    }
+    if (base.spriteOverrides.speciesColors && active.spriteOverrides.speciesColors) {
+      mergedSprites.speciesColors = {
+        ...base.spriteOverrides.speciesColors,
+        ...active.spriteOverrides.speciesColors,
+      };
+    }
+    if (base.spriteOverrides.outfitColors && active.spriteOverrides.outfitColors) {
+      mergedSprites.outfitColors = {
+        ...base.spriteOverrides.outfitColors,
+        ...active.spriteOverrides.outfitColors,
+      };
+    }
     return deepFreeze({
       themeId: active.themeId,
       label: active.label,
       tilesheetOverrides: { ...base.tilesheetOverrides, ...active.tilesheetOverrides },
-      spriteOverrides: { ...base.spriteOverrides, ...active.spriteOverrides },
+      spriteOverrides: mergedSprites,
       audioStems: { ...base.audioStems, ...active.audioStems },
       sfxOverrides: mergedSfx,
       itemNames: { ...base.itemNames, ...active.itemNames },
@@ -443,9 +549,9 @@ export function createThemeRegistry({ presets = THEME_PRESETS, initialThemeId = 
   }
 
   for (const [id, manifest] of Object.entries(safePresets)) {
-    if (id === "default") continue;
+    if (id === "default" || manifest?.themeId === "default") continue;
     const v = validateThemeManifest(manifest);
-    if (v.ok) {
+    if (v.ok && v.theme.themeId !== "default") {
       store.set(v.theme.themeId, v.theme);
       resolvedCache.set(v.theme.themeId, buildResolvedTheme(v.theme.themeId));
       presetIds.add(v.theme.themeId);

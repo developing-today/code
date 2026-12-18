@@ -20,6 +20,7 @@ export const SCALE_FACTORS = Object.freeze({
 });
 
 export const FACINGS = Object.freeze(["N", "NE", "E", "SE", "S", "SW", "W", "NW"]);
+const FACING_SET = new Set(FACINGS);
 
 export const POSTURES = Object.freeze([
   "stand",
@@ -34,6 +35,7 @@ export const POSTURES = Object.freeze([
   "tube_flat",
   "tube_rise",
 ]);
+const POSTURE_SET = new Set(POSTURES);
 
 const INK = "#17243b";
 const WHITE = "#fff9e9";
@@ -307,10 +309,106 @@ function toGrayscaleColor(color) {
   return "#8a8a8a";
 }
 
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const UNSAFE_CSS_RE = /url\(|expression\(|javascript:|<|>|;|\\|\{|\}/i;
+const FORBIDDEN_TEXT_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Bidi_Control}\p{Cs}]/u;
+const NUM_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+const SIGNED_NUM_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+function hasLoneSurrogate(str) {
+  if (typeof str.isWellFormed === "function") return !str.isWellFormed();
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+      else return true;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseCssAlphaToken(tok) {
+  if (tok.endsWith("%")) {
+    const raw = tok.slice(0, -1);
+    if (!NUM_RE.test(raw)) return false;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 && v <= 100;
+  }
+  if (!NUM_RE.test(tok)) return false;
+  const v = Number(tok);
+  return Number.isFinite(v) && v >= 0 && v <= 1;
+}
+
+function parseCssRgbChannel(tok) {
+  if (tok.endsWith("%")) {
+    const raw = tok.slice(0, -1);
+    if (!NUM_RE.test(raw)) return false;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 && v <= 100;
+  }
+  if (!NUM_RE.test(tok)) return false;
+  const v = Number(tok);
+  return Number.isFinite(v) && v >= 0 && v <= 255;
+}
+
+function parseCssPercent(tok) {
+  if (!tok.endsWith("%")) return false;
+  const raw = tok.slice(0, -1);
+  if (!NUM_RE.test(raw)) return false;
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= 0 && v <= 100;
+}
+
+function parseCssHue(tok) {
+  const raw = tok.toLowerCase().endsWith("deg") ? tok.slice(0, -3) : tok;
+  if (!SIGNED_NUM_RE.test(raw)) return false;
+  const v = Number(raw);
+  return Number.isFinite(v) && Math.abs(v) <= 3600;
+}
+
+function isSafeColor(value, allowTransparent = true) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 64) return false;
+  if (FORBIDDEN_TEXT_RE.test(trimmed) || hasLoneSurrogate(trimmed) || UNSAFE_CSS_RE.test(trimmed)) return false;
+  if (trimmed.toLowerCase() === "transparent") return allowTransparent;
+  if (HEX_COLOR_RE.test(trimmed)) return true;
+  const m = /^(rgb|rgba|hsl|hsla)\(\s*([^()]+?)\s*\)$/i.exec(trimmed);
+  if (!m) return false;
+  const fn = m[1].toLowerCase();
+  const inner = m[2].trim();
+  let args;
+  let alpha = null;
+  if (inner.includes(",")) {
+    if (inner.includes("/")) return false;
+    args = inner.split(",").map(s => s.trim());
+    if (args.length !== 3 && args.length !== 4) return false;
+    if (args.length === 4) alpha = args[3];
+  } else {
+    const slashParts = inner.split("/");
+    if (slashParts.length > 2) return false;
+    args = slashParts[0].trim().split(/\s+/).filter(Boolean);
+    if (args.length !== 3) return false;
+    if (slashParts.length === 2) {
+      alpha = slashParts[1].trim();
+      if (!alpha) return false;
+    }
+  }
+  if (alpha !== null && !parseCssAlphaToken(alpha)) return false;
+  if (fn === "rgb" || fn === "rgba") {
+    return parseCssRgbChannel(args[0]) && parseCssRgbChannel(args[1]) && parseCssRgbChannel(args[2]);
+  }
+  return parseCssHue(args[0]) && parseCssPercent(args[1]) && parseCssPercent(args[2]);
+}
+
 function normalizeFacing(rawFacing, legacyFace) {
   if (typeof rawFacing === "string") {
+    if (FACING_SET.has(rawFacing)) return rawFacing;
     const upper = rawFacing.trim().toUpperCase();
-    if (FACINGS.includes(upper)) return upper;
+    if (FACING_SET.has(upper)) return upper;
     if (upper === "UP") return "N";
     if (upper === "RIGHT") return "E";
     if (upper === "DOWN") return "S";
@@ -321,34 +419,95 @@ function normalizeFacing(rawFacing, legacyFace) {
   return "S";
 }
 
-function resolveThemeSpriteOverride(theme) {
+const THEME_SPRITE_CACHE_ONLINE = new WeakMap();
+const THEME_SPRITE_CACHE_OFFLINE = new WeakMap();
+
+function pickThemeColor(val, offline) {
+  if (!isSafeColor(val)) return null;
+  const trimmed = val.trim();
+  return offline ? toGrayscaleColor(trimmed) : trimmed;
+}
+
+function resolveThemeSpriteOverride(theme, offline = false) {
   if (!theme || typeof theme !== "object") return null;
   const overrides = theme.spriteOverrides;
   if (!overrides || typeof overrides !== "object") return null;
-  const avatarTrim = overrides.avatarTrim && typeof overrides.avatarTrim === "object" ? overrides.avatarTrim : null;
-  if (avatarTrim) {
-    return {
-      ...avatarTrim,
-      tintColor: overrides.tintColor ?? avatarTrim.glow ?? avatarTrim.accentColor ?? null,
-      tintAlpha: finite(overrides.tintAlpha, avatarTrim.glow ? 0.14 : 0),
-      outlineColor: overrides.outlineColor ?? avatarTrim.outline ?? null,
-      festiveHat: overrides.festiveHat ?? overrides.hatBadge ?? avatarTrim.badgeIcon ?? null,
-      effectOverlay: overrides.effectOverlay ?? null,
-      drawOverlay: typeof overrides.drawOverlay === "function" ? overrides.drawOverlay : null,
-      speciesColors: overrides.speciesColors ?? null,
-      outfitColors: overrides.outfitColors ?? null,
-    };
+  const trim = overrides.avatarTrim && typeof overrides.avatarTrim === "object" ? overrides.avatarTrim : null;
+  const canCache =
+    Object.isFrozen(theme) &&
+    Object.isFrozen(overrides) &&
+    (!trim || Object.isFrozen(trim)) &&
+    (!overrides.speciesColors || Object.isFrozen(overrides.speciesColors)) &&
+    (!overrides.outfitColors || Object.isFrozen(overrides.outfitColors));
+  if (canCache) {
+    const cache = offline ? THEME_SPRITE_CACHE_OFFLINE : THEME_SPRITE_CACHE_ONLINE;
+    const cached = cache.get(theme);
+    if (cached !== undefined) return cached;
   }
-  return {
-    ...overrides,
-    tintAlpha: finite(overrides.tintAlpha, overrides.tintColor ? 0.14 : 0),
-    drawOverlay: typeof overrides.drawOverlay === "function" ? overrides.drawOverlay : null,
+
+  const explicitTint =
+    pickThemeColor(trim?.tintColor, offline) ??
+    pickThemeColor(overrides.tintColor, offline) ??
+    pickThemeColor(trim?.glow, offline) ??
+    pickThemeColor(overrides.glow, offline);
+  const accentColor =
+    pickThemeColor(overrides.accentColor, offline) ??
+    pickThemeColor(trim?.accentColor, offline);
+  const tintColor = explicitTint ?? accentColor ?? null;
+  const defaultAlpha = explicitTint ? 0.14 : 0;
+  const rawAlpha = trim?.tintAlpha !== undefined ? trim.tintAlpha : overrides.tintAlpha;
+  const tintAlpha = Number.isFinite(rawAlpha) ? Math.max(0, Math.min(1, rawAlpha)) : defaultAlpha;
+  const outlineColor =
+    pickThemeColor(trim?.outlineColor, offline) ??
+    pickThemeColor(overrides.outlineColor, offline) ??
+    pickThemeColor(overrides.outline, offline) ??
+    pickThemeColor(trim?.outline, offline);
+  const hatBadge = trim?.hatBadge ?? overrides.hatBadge ?? null;
+  const festiveHat = trim?.festiveHat ?? overrides.festiveHat ?? hatBadge ?? trim?.badgeIcon ?? overrides.badgeIcon ?? null;
+  const effectOverlay = trim?.effectOverlay ?? overrides.effectOverlay ?? null;
+  const drawOverlay =
+    typeof overrides.drawOverlay === "function"
+      ? overrides.drawOverlay
+      : typeof trim?.drawOverlay === "function"
+        ? trim.drawOverlay
+        : null;
+  const speciesColors =
+    (overrides.speciesColors && typeof overrides.speciesColors === "object" ? overrides.speciesColors : null) ??
+    (trim?.speciesColors && typeof trim.speciesColors === "object" ? trim.speciesColors : null);
+  const outfitColors =
+    (overrides.outfitColors && typeof overrides.outfitColors === "object" ? overrides.outfitColors : null) ??
+    (trim?.outfitColors && typeof trim.outfitColors === "object" ? trim.outfitColors : null);
+
+  const resolved = {
+    primary: pickThemeColor(trim?.primary ?? overrides.primary, offline),
+    secondary: pickThemeColor(trim?.secondary ?? overrides.secondary, offline),
+    trim: pickThemeColor(trim?.trim ?? overrides.trim, offline),
+    glow: pickThemeColor(trim?.glow ?? overrides.glow, offline),
+    outline: pickThemeColor(trim?.outline ?? overrides.outline, offline),
+    badgeIcon: trim?.badgeIcon ?? overrides.badgeIcon ?? null,
+    hatBadge,
+    accentColor,
+    tintColor,
+    tintAlpha,
+    outlineColor,
+    festiveHat,
+    effectOverlay,
+    drawOverlay,
+    speciesColors,
+    outfitColors,
   };
+
+  if (canCache) {
+    const cache = offline ? THEME_SPRITE_CACHE_OFFLINE : THEME_SPRITE_CACHE_ONLINE;
+    cache.set(theme, Object.freeze(resolved));
+  }
+  return resolved;
 }
 
 export function resolveReducedMotion(opts = {}) {
-  if (typeof opts.reducedMotion === "boolean") return opts.reducedMotion;
-  if (typeof opts.prefersReducedMotion === "boolean") return opts.prefersReducedMotion;
+  const safeOpts = opts && typeof opts === "object" ? opts : {};
+  if (typeof safeOpts.reducedMotion === "boolean") return safeOpts.reducedMotion;
+  if (typeof safeOpts.prefersReducedMotion === "boolean") return safeOpts.prefersReducedMotion;
   try {
     return typeof globalThis.matchMedia === "function" &&
       Boolean(globalThis.matchMedia("(prefers-reduced-motion: reduce)")?.matches);
@@ -360,11 +519,19 @@ export function resolveReducedMotion(opts = {}) {
 const APPEARANCE_CACHE = new Map();
 const MAX_APPEARANCE_CACHE = 256;
 const VALID_ROLES = new Set(["receptionist", "bartender", "shopkeeper", "referee", "curator", "guest"]);
+const IDENTITY_COLORIZE = c => c;
+const SOBER_DRUNK_TELL = Object.freeze({
+  active: false,
+  degree: 0,
+  rosyAlpha: 0,
+  swayRad: 0,
+  swayX: 0,
+  hiccup: false,
+});
 
 function sanitizeAchText(str, maxLen = 64) {
   if (typeof str !== "string") return "";
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Bidi_Control}\p{Cs}]/u.test(str)) return "";
-  if (typeof str.isWellFormed === "function" && !str.isWellFormed()) return "";
+  if (FORBIDDEN_TEXT_RE.test(str) || hasLoneSurrogate(str)) return "";
   return str.trim().slice(0, maxLen);
 }
 
@@ -375,7 +542,15 @@ function resolveBaseAppearance(rawId, rawDisplayName, rawAlias, rawPortrait, raw
       ? rawHue
       : "";
   const colorMode = rawColorMode === "soft" || rawColorMode === "bold" ? rawColorMode : "standard";
-  const cacheKey = `${rawId}\0${rawDisplayName}\0${rawAlias}\0${rawPortrait}\0${validInputHue}\0${colorMode}\0${offline ? 1 : 0}`;
+  const cacheKey = JSON.stringify([
+    rawId,
+    rawDisplayName,
+    rawAlias,
+    rawPortrait,
+    validInputHue,
+    colorMode,
+    offline ? 1 : 0,
+  ]);
 
   let core = APPEARANCE_CACHE.get(cacheKey);
   if (!core) {
@@ -408,8 +583,8 @@ function resolveBaseAppearance(rawId, rawDisplayName, rawAlias, rawPortrait, raw
     else if ([...rawPortrait].length === 1) avatarFormat = "symbol";
 
     const baseColors = portraitColors(rawId, traits, safeHue, colorMode);
-    const colorize = c => (offline ? toGrayscaleColor(c) : c);
-    const colors = Object.freeze(baseColors.map(colorize));
+    const colorize = offline ? toGrayscaleColor : IDENTITY_COLORIZE;
+    const colors = Object.freeze(offline ? baseColors.map(colorize) : baseColors);
 
     const speciesLook = Object.hasOwn(SPECIES_LOOKS, traits.base) ? SPECIES_LOOKS[traits.base] : SPECIES_LOOKS.Otter;
     const baseCoatColor = speciesLook.coat === "primary"
@@ -419,6 +594,8 @@ function resolveBaseAppearance(rawId, rawDisplayName, rawAlias, rawPortrait, raw
         : speciesLook.coat === "dark"
           ? colors[4]
           : colorize(speciesLook.coat);
+    const baseOutlineColor = colorize(INK);
+    const hashPhase = (fnv32(rawId) % 360) * (Math.PI / 180);
 
     core = Object.freeze({
       id: rawId,
@@ -432,9 +609,15 @@ function resolveBaseAppearance(rawId, rawDisplayName, rawAlias, rawPortrait, raw
       colors,
       baseCoatColor,
       baseOutfitPrimary: colors[1],
+      baseOutlineColor,
+      coatColor: baseCoatColor,
+      outfitPrimary: colors[1],
+      outlineColor: baseOutlineColor,
       speciesLook,
       offline,
+      themeSprite: null,
       colorize,
+      hashPhase,
     });
 
     if (APPEARANCE_CACHE.size >= MAX_APPEARANCE_CACHE) {
@@ -444,19 +627,23 @@ function resolveBaseAppearance(rawId, rawDisplayName, rawAlias, rawPortrait, raw
   }
 
   // Resolve themeSprite dynamically outside APPEARANCE_CACHE so re-registered themes / drawOverlay always take effect.
-  const themeSprite = resolveThemeSpriteOverride(theme);
+  const themeSprite = resolveThemeSpriteOverride(theme, offline);
+  if (!themeSprite) return core;
+
   const { colorize, traits } = core;
   let coatColor = core.baseCoatColor;
-  if (themeSprite?.speciesColors && Object.hasOwn(themeSprite.speciesColors, traits.base)) {
-    coatColor = colorize(themeSprite.speciesColors[traits.base]);
+  if (themeSprite.speciesColors && Object.hasOwn(themeSprite.speciesColors, traits.base)) {
+    const c = themeSprite.speciesColors[traits.base];
+    if (isSafeColor(c)) coatColor = colorize(c.trim());
   }
   let outfitPrimary = core.baseOutfitPrimary;
-  if (themeSprite?.outfitColors && Object.hasOwn(themeSprite.outfitColors, traits.outfit)) {
-    outfitPrimary = colorize(themeSprite.outfitColors[traits.outfit]);
+  if (themeSprite.outfitColors && Object.hasOwn(themeSprite.outfitColors, traits.outfit)) {
+    const c = themeSprite.outfitColors[traits.outfit];
+    if (isSafeColor(c)) outfitPrimary = colorize(c.trim());
   }
-  const outlineColor = colorize(themeSprite?.outlineColor || INK);
+  const outlineColor = themeSprite.outlineColor || core.baseOutlineColor;
 
-  return Object.freeze({
+  return {
     id: core.id,
     isOfficialUser: core.isOfficialUser,
     displayName: core.displayName,
@@ -473,10 +660,25 @@ function resolveBaseAppearance(rawId, rawDisplayName, rawAlias, rawPortrait, raw
     offline: core.offline,
     themeSprite,
     colorize,
-  });
+    hashPhase: core.hashPhase,
+  };
+}
+
+function isPoolAchievementTainted(rawAch) {
+  return (
+    (typeof rawAch.id === "string" && /pool/i.test(rawAch.id)) ||
+    (typeof rawAch.achievementId === "string" && /pool/i.test(rawAch.achievementId)) ||
+    (typeof rawAch.proofId === "string" && /pool/i.test(rawAch.proofId)) ||
+    (typeof rawAch.runId === "string" && /pool/i.test(rawAch.runId)) ||
+    (typeof rawAch.worldProof === "string" && /pool/i.test(rawAch.worldProof)) ||
+    (typeof rawAch.appId === "string" && /pool/i.test(rawAch.appId)) ||
+    (typeof rawAch.sourceApp === "string" && /pool/i.test(rawAch.sourceApp)) ||
+    (typeof rawAch.title === "string" && /pool/i.test(rawAch.title))
+  );
 }
 
 export function resolveAvatarAppearance(avatarState, opts = {}) {
+  const safeOpts = opts && typeof opts === "object" ? opts : {};
   const src = avatarState && typeof avatarState === "object" ? avatarState : {};
   const rawId = typeof src.id === "string" && src.id.trim().length > 0 ? src.id.trim() : "guest";
   const rawDisplayName = typeof src.displayName === "string" ? src.displayName : "";
@@ -486,7 +688,7 @@ export function resolveAvatarAppearance(avatarState, opts = {}) {
     : typeof src.avatar === "string"
       ? src.avatar
       : "";
-  const offline = Boolean(opts.offline ?? src.offline);
+  const offline = Boolean(safeOpts.offline ?? src.offline);
 
   const base = resolveBaseAppearance(
     rawId,
@@ -496,13 +698,13 @@ export function resolveAvatarAppearance(avatarState, opts = {}) {
     src.hue,
     src.colorMode,
     offline,
-    opts.theme
+    safeOpts.theme
   );
 
   const scaleClass = Object.hasOwn(SCALE_FACTORS, src.scaleClass) ? src.scaleClass : "medium";
   const scaleFactor = SCALE_FACTORS[scaleClass];
 
-  const posture = POSTURES.includes(src.posture) ? src.posture : "stand";
+  const posture = POSTURE_SET.has(src.posture) ? src.posture : "stand";
   const facing = normalizeFacing(src.facing, src.face);
   const rawDrunk = src.drunkDegree ?? src.drunk;
   const drunkDegree = clamp01(
@@ -513,26 +715,56 @@ export function resolveAvatarAppearance(avatarState, opts = {}) {
   const role = typeof src.role === "string" && VALID_ROLES.has(src.role) ? src.role : "guest";
   const rawAch = src.activeAchievement;
   let activeAchievement = null;
-  if (rawAch && typeof rawAch === "object" && typeof rawAch.id === "string" && !/pool/i.test(rawAch.id)) {
-    const cleanId = sanitizeAchText(rawAch.id, 64);
-    const cleanProof = typeof rawAch.proofId === "string" && !/pool/i.test(rawAch.proofId) ? sanitizeAchText(rawAch.proofId, 128) : "";
-    if (cleanId) {
+  if (rawAch && typeof rawAch === "object" && !Array.isArray(rawAch) && !isPoolAchievementTainted(rawAch)) {
+    const rawIdCandidate = typeof rawAch.id === "string"
+      ? rawAch.id
+      : typeof rawAch.achievementId === "string"
+        ? rawAch.achievementId
+        : null;
+    const cleanId = rawIdCandidate !== null ? sanitizeAchText(rawIdCandidate, 64) : "";
+    const badProof =
+      typeof rawAch.proofId === "string" &&
+      rawAch.proofId.length > 0 &&
+      !sanitizeAchText(rawAch.proofId, 128);
+    const badTitle =
+      typeof rawAch.title === "string" &&
+      rawAch.title.trim().length > 0 &&
+      !sanitizeAchText(rawAch.title, 64);
+    if (cleanId && !badProof && !badTitle) {
+      const cleanProof = typeof rawAch.proofId === "string" ? sanitizeAchText(rawAch.proofId, 128) : "";
       const cleanTitle = sanitizeAchText(rawAch.title, 64) || cleanId;
       const cleanGlyph = sanitizeAchText(rawAch.badgeGlyph, 8);
       const cleanTier = sanitizeAchText(rawAch.tier, 24);
+      const badgeColor = isSafeColor(rawAch.badgeColor, false) ? rawAch.badgeColor.trim() : "#ffcc58";
       activeAchievement = {
         id: cleanId,
         title: cleanTitle,
         proofId: cleanProof,
-        ...(cleanGlyph ? { badgeGlyph: cleanGlyph } : {}),
-        ...(typeof rawAch.badgeColor === "string" ? { badgeColor: rawAch.badgeColor } : {}),
-        ...(cleanTier ? { tier: cleanTier } : {}),
+        badgeColor,
       };
+      if (cleanGlyph) activeAchievement.badgeGlyph = cleanGlyph;
+      if (cleanTier) activeAchievement.tier = cleanTier;
     }
   }
 
   return {
-    ...base,
+    id: base.id,
+    isOfficialUser: base.isOfficialUser,
+    displayName: base.displayName,
+    portraitCode: base.portraitCode,
+    avatarFormat: base.avatarFormat,
+    traits: base.traits,
+    hue: base.hue,
+    colorMode: base.colorMode,
+    colors: base.colors,
+    coatColor: base.coatColor,
+    outfitPrimary: base.outfitPrimary,
+    outlineColor: base.outlineColor,
+    speciesLook: base.speciesLook,
+    offline: base.offline,
+    themeSprite: base.themeSprite,
+    colorize: base.colorize,
+    hashPhase: base.hashPhase,
     scaleClass,
     scaleFactor,
     posture,
@@ -544,8 +776,9 @@ export function resolveAvatarAppearance(avatarState, opts = {}) {
 }
 
 export function formatAvatarSnapshot(avatarState, opts = {}) {
+  const safeOpts = opts && typeof opts === "object" ? opts : {};
   const src = avatarState && typeof avatarState === "object" ? avatarState : {};
-  const appearance = resolveAvatarAppearance(src, opts);
+  const appearance = resolveAvatarAppearance(src, safeOpts);
   return {
     id: appearance.id,
     displayName: appearance.displayName,
@@ -571,14 +804,15 @@ export function formatAvatarSnapshot(avatarState, opts = {}) {
 }
 
 export function computeAvatarGeometry(avatarState, sx, sy, opts = {}) {
-  const appearance = resolveAvatarAppearance(avatarState, opts);
+  const safeOpts = opts && typeof opts === "object" ? opts : {};
+  const appearance = resolveAvatarAppearance(avatarState, safeOpts);
   const anchorX = finite(sx, 0);
   const anchorY = finite(sy, 0);
-  const tilePx = Number.isFinite(opts.tilePx) && opts.tilePx > 0 ? opts.tilePx : 32;
+  const tilePx = Number.isFinite(safeOpts.tilePx) && safeOpts.tilePx > 0 ? safeOpts.tilePx : 32;
   const z = Math.max(0, finite(avatarState?.z, 0));
-  const reducedMotion = resolveReducedMotion(opts);
-  const t = reducedMotion || appearance.offline ? 0 : finite(opts.timeMs, 0) / 1000;
-  const hashPhase = (fnv32(appearance.id) % 360) * (Math.PI / 180);
+  const reducedMotion = resolveReducedMotion(safeOpts);
+  const t = reducedMotion || appearance.offline ? 0 : finite(safeOpts.timeMs, 0) / 1000;
+  const hashPhase = appearance.hashPhase;
 
   const { facing, posture, scaleFactor, drunkDegree, offline } = appearance;
   const view = facing === "N" || facing === "NE" || facing === "NW"
@@ -593,7 +827,7 @@ export function computeAvatarGeometry(avatarState, sx, sy, opts = {}) {
       ? 3
       : 2.2;
 
-  const actionFrame = opts.actionFrame && typeof opts.actionFrame === "object" ? opts.actionFrame : null;
+  const actionFrame = safeOpts.actionFrame && typeof safeOpts.actionFrame === "object" ? safeOpts.actionFrame : null;
 
   let spriteScaleX = scaleFactor;
   let spriteScaleY = scaleFactor;
@@ -602,7 +836,7 @@ export function computeAvatarGeometry(avatarState, sx, sy, opts = {}) {
   let leanRad = 0;
   let armRaiseRad = 0;
   let crouchPx = 0;
-  let showShadow = opts.showShadow !== false && posture !== "tube_flat";
+  const showShadow = safeOpts.showShadow !== false && posture !== "tube_flat";
   let riseProgress = 1;
   let riseOffsetPx = 0;
 
@@ -641,14 +875,14 @@ export function computeAvatarGeometry(avatarState, sx, sy, opts = {}) {
   } else if (posture === "drunk") {
     crouchPx = 1.5;
   } else if (posture === "tube_smoosh") {
-    const smooshStrength = clamp01(opts.smooshFactor ?? avatarState?.smooshFactor ?? 1, 1);
+    const smooshStrength = clamp01(safeOpts.smooshFactor ?? avatarState?.smooshFactor ?? 1, 1);
     const targetScaleX = scaleFactor > 1 ? 0.68 : 0.78;
     spriteScaleX = scaleFactor + (targetScaleX - scaleFactor) * smooshStrength;
     spriteScaleY = scaleFactor * (1 + 0.18 * smooshStrength);
   } else if (posture === "tube_flat") {
     leanRad = Math.PI / 2;
   } else if (posture === "tube_rise") {
-    riseProgress = clamp01(opts.riseProgress ?? avatarState?.riseProgress ?? 0.45, 0.45);
+    riseProgress = clamp01(safeOpts.riseProgress ?? avatarState?.riseProgress ?? 0.45, 0.45);
     riseOffsetPx = (1 - riseProgress) * 44 * spriteScaleY;
   }
 
@@ -660,15 +894,26 @@ export function computeAvatarGeometry(avatarState, sx, sy, opts = {}) {
   }
 
   const drunkActive = drunkDegree > 0.02;
-  const drunkSwayRad = drunkActive && !reducedMotion && !offline
-    ? Math.sin(t * 3.1 + hashPhase) * 0.22 * drunkDegree
-    : drunkActive
-      ? 0.06 * drunkDegree
+  let drunkTell = SOBER_DRUNK_TELL;
+  let drunkSwayRad = 0;
+  let drunkSwayX = 0;
+  if (drunkActive) {
+    drunkSwayRad = !reducedMotion && !offline
+      ? Math.sin(t * 3.1 + hashPhase) * 0.22 * drunkDegree
+      : 0.06 * drunkDegree;
+    drunkSwayX = !reducedMotion && !offline
+      ? Math.sin(t * 2.3 + hashPhase) * 2.5 * drunkDegree
       : 0;
-  const drunkSwayX = drunkActive && !reducedMotion && !offline
-    ? Math.sin(t * 2.3 + hashPhase) * 2.5 * drunkDegree
-    : 0;
-  const hiccup = drunkActive && drunkDegree >= 0.2 && (reducedMotion || Math.floor(t * 1.4 + hashPhase) % 4 === 0);
+    const hiccup = drunkDegree >= 0.2 && (reducedMotion || Math.floor(t * 1.4 + hashPhase) % 4 === 0);
+    drunkTell = {
+      active: true,
+      degree: drunkDegree,
+      rosyAlpha: Math.round((0.18 + drunkDegree * 0.42) * 1000) / 1000,
+      swayRad: drunkSwayRad,
+      swayX: drunkSwayX,
+      hiccup,
+    };
+  }
 
   const shadowScale = Math.max(0.42, 1 - z * 0.14);
   const shadowAlpha = Math.max(0.14, 0.36 - z * 0.05);
@@ -709,19 +954,12 @@ export function computeAvatarGeometry(avatarState, sx, sy, opts = {}) {
     shadowAlpha,
     riseProgress,
     riseOffsetPx,
-    drunkTell: {
-      active: drunkActive,
-      degree: drunkDegree,
-      rosyAlpha: drunkActive ? Number((0.18 + drunkDegree * 0.42).toFixed(3)) : 0,
-      swayRad: drunkSwayRad,
-      swayX: drunkSwayX,
-      hiccup,
-    },
+    drunkTell,
   };
 }
 
 function drawOval(ctx, cx, cy, rx, ry, fill, stroke = null, lineWidth = 1.5) {
-  if (![cx, cy, rx, ry].every(Number.isFinite) || rx <= 0 || ry <= 0) return;
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(rx) || !Number.isFinite(ry) || rx <= 0 || ry <= 0) return;
   ctx.beginPath();
   if (typeof ctx.ellipse === "function") {
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
@@ -745,7 +983,7 @@ function drawOval(ctx, cx, cy, rx, ry, fill, stroke = null, lineWidth = 1.5) {
 }
 
 function drawBox(ctx, x, y, w, h, r, fill, stroke = null, lineWidth = 1.5) {
-  if (![x, y, w, h].every(Number.isFinite)) return;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
   ctx.beginPath();
   if (typeof ctx.roundRect === "function") {
     ctx.roundRect(x, y, w, h, finite(r, 2));
@@ -756,6 +994,56 @@ function drawBox(ctx, x, y, w, h, r, fill, stroke = null, lineWidth = 1.5) {
     ctx.lineTo(x, y + h);
     ctx.closePath();
   }
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = finite(lineWidth, 1.5);
+    ctx.stroke();
+  }
+}
+
+function drawLine2(ctx, x0, y0, x1, y1, fill, stroke = null, lineWidth = 1.5) {
+  ctx.beginPath();
+  ctx.moveTo(finite(x0, 0), finite(y0, 0));
+  ctx.lineTo(finite(x1, 0), finite(y1, 0));
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = finite(lineWidth, 1.5);
+    ctx.stroke();
+  }
+}
+
+function drawTri(ctx, x0, y0, x1, y1, x2, y2, fill, stroke = null, lineWidth = 1.5) {
+  ctx.beginPath();
+  ctx.moveTo(finite(x0, 0), finite(y0, 0));
+  ctx.lineTo(finite(x1, 0), finite(y1, 0));
+  ctx.lineTo(finite(x2, 0), finite(y2, 0));
+  ctx.closePath();
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = finite(lineWidth, 1.5);
+    ctx.stroke();
+  }
+}
+
+function drawQuad(ctx, x0, y0, x1, y1, x2, y2, x3, y3, fill, stroke = null, lineWidth = 1.5) {
+  ctx.beginPath();
+  ctx.moveTo(finite(x0, 0), finite(y0, 0));
+  ctx.lineTo(finite(x1, 0), finite(y1, 0));
+  ctx.lineTo(finite(x2, 0), finite(y2, 0));
+  ctx.lineTo(finite(x3, 0), finite(y3, 0));
+  ctx.closePath();
   if (fill) {
     ctx.fillStyle = fill;
     ctx.fill();
@@ -802,27 +1090,27 @@ function drawTail(ctx, speciesLook, colors, outline, stride, colorize) {
     drawOval(ctx, -9 - sway * 0.4, -7, 6.5, 4, colorize("#ec7643"), outline, 1.4);
     drawOval(ctx, -13 - sway * 0.4, -8, 2.5, 2, colorize(WHITE), null);
   } else if (tail === "otter") {
-    drawPoly(ctx, [[-4, -5], [-13, -3 + sway * 0.3], [-12, -8]], colorize("#a46142"), outline, 1.4);
+    drawTri(ctx, -4, -5, -13, -3 + sway * 0.3, -12, -8, colorize("#a46142"), outline, 1.4);
   } else if (tail === "cat") {
-    drawPoly(ctx, [[-5, -6], [-11, -13 + sway * 0.3], [-9, -15 + sway * 0.3], [-4, -8]], colors[0], outline, 1.3);
+    drawQuad(ctx, -5, -6, -11, -13 + sway * 0.3, -9, -15 + sway * 0.3, -4, -8, colors[0], outline, 1.3);
   } else if (tail === "bob") {
     drawOval(ctx, -7, -6, 3.2, 3.2, colorize(WHITE), outline, 1.2);
   } else if (tail === "dolphin") {
-    drawPoly(ctx, [[-5, -6], [-12, -10], [-11, -4]], colors[0], outline, 1.3);
+    drawTri(ctx, -5, -6, -12, -10, -11, -4, colors[0], outline, 1.3);
   } else if (tail === "dragon") {
-    drawPoly(ctx, [[-4, -6], [-14, -9], [-11, -3]], colors[1], outline, 1.4);
+    drawTri(ctx, -4, -6, -14, -9, -11, -3, colors[1], outline, 1.4);
   } else if (tail === "bat") {
-    drawPoly(ctx, [[-4, -7], [-12, -12], [-9, -5]], colorize(DARK), outline, 1.2);
+    drawTri(ctx, -4, -7, -12, -12, -9, -5, colorize(DARK), outline, 1.2);
   } else if (tail === "bee") {
-    drawPoly(ctx, [[-5, -7], [-11, -6], [-5, -4]], colorize(INK), outline, 1.1);
+    drawTri(ctx, -5, -7, -11, -6, -5, -4, colorize(INK), outline, 1.1);
   } else if (tail === "bird") {
-    drawPoly(ctx, [[-5, -6], [-11, -8], [-10, -4]], colors[0], outline, 1.2);
+    drawTri(ctx, -5, -6, -11, -8, -10, -4, colors[0], outline, 1.2);
   } else if (tail === "pig") {
     drawOval(ctx, -8, -7, 2.5, 2.5, null, colorize("#fa8692"), 1.6);
   } else if (tail === "mouse") {
-    drawPoly(ctx, [[-5, -5], [-11, -4], [-14, -7]], null, colorize(PINK), 1.5);
+    drawTri(ctx, -5, -5, -11, -4, -14, -7, null, colorize(PINK), 1.5);
   } else if (tail === "dog") {
-    drawPoly(ctx, [[-5, -8], [-10, -13 + sway * 0.4], [-7, -7]], colorize(HONEY), outline, 1.3);
+    drawTri(ctx, -5, -8, -10, -13 + sway * 0.4, -7, -7, colorize(HONEY), outline, 1.3);
   } else if (tail === "tentacles") {
     drawOval(ctx, -8, -5, 4, 2.5, colorize("#ff9486"), outline, 1.2);
   } else if (tail === "antenna") {
@@ -835,7 +1123,7 @@ function drawOutfit(ctx, outfit, appearance, view, stride) {
   const darkBase = colors[4];
   // Back cape / poncho drape visible in back and side views
   if ((outfit === "Cape" || outfit === "Poncho") && (view === "back" || view === "side")) {
-    drawPoly(ctx, [[-9, -19], [9, -19], [11, -3 + stride * 0.15], [-11, -3 - stride * 0.15]], outfitPrimary, outlineColor, 1.5);
+    drawQuad(ctx, -9, -19, 9, -19, 11, -3 + stride * 0.15, -11, -3 - stride * 0.15, outfitPrimary, outlineColor, 1.5);
   }
   drawBox(ctx, -8, -19, 16, 13, 4, darkBase, outlineColor, 1.5);
   switch (outfit) {
@@ -849,8 +1137,8 @@ function drawOutfit(ctx, outfit, appearance, view, stride) {
       drawOval(ctx, 3, -15, 1.3, 1.3, colorize(GOLD));
       break;
     case "Sailor":
-      drawPoly(ctx, [[-7, -18], [7, -18], [0, -10]], colorize(WHITE), outlineColor, 1.1);
-      drawPoly(ctx, [[-2, -12], [2, -12], [0, -8]], colorize(PINK));
+      drawTri(ctx, -7, -18, 7, -18, 0, -10, colorize(WHITE), outlineColor, 1.1);
+      drawTri(ctx, -2, -12, 2, -12, 0, -8, colorize(PINK));
       break;
     case "Jacket":
       drawBox(ctx, -7, -18, 5, 11, 2, outfitPrimary, outlineColor, 1.1);
@@ -858,12 +1146,12 @@ function drawOutfit(ctx, outfit, appearance, view, stride) {
       drawBox(ctx, -2, -18, 4, 11, 1, colorize(WHITE));
       break;
     case "Bow tie":
-      drawPoly(ctx, [[-5, -17], [0, -15], [-5, -13]], outfitPrimary, outlineColor, 1);
-      drawPoly(ctx, [[5, -17], [0, -15], [5, -13]], outfitPrimary, outlineColor, 1);
+      drawTri(ctx, -5, -17, 0, -15, -5, -13, outfitPrimary, outlineColor, 1);
+      drawTri(ctx, 5, -17, 0, -15, 5, -13, outfitPrimary, outlineColor, 1);
       drawOval(ctx, 0, -15, 1.8, 1.8, colors[3]);
       break;
     case "Poncho":
-      drawPoly(ctx, [[-10, -11], [-4, -19], [4, -19], [10, -11]], outfitPrimary, outlineColor, 1.2);
+      drawQuad(ctx, -10, -11, -4, -19, 4, -19, 10, -11, outfitPrimary, outlineColor, 1.2);
       drawBox(ctx, -6, -13, 12, 2, 1, colors[2]);
       break;
     case "Turtleneck":
@@ -873,8 +1161,8 @@ function drawOutfit(ctx, outfit, appearance, view, stride) {
       drawPoly(ctx, [[-7, -13], [-3, -10], [0, -13], [3, -10], [7, -13]], null, colors[3], 1.8);
       break;
     case "Kimono":
-      drawPoly(ctx, [[-7, -18], [5, -7], [-7, -7]], colors[0], outlineColor, 1);
-      drawPoly(ctx, [[7, -18], [-5, -7], [7, -7]], colors[3], outlineColor, 1);
+      drawTri(ctx, -7, -18, 5, -7, -7, -7, colors[0], outlineColor, 1);
+      drawTri(ctx, 7, -18, -5, -7, 7, -7, colors[3], outlineColor, 1);
       break;
     case "Tunic":
       drawPoly(ctx, [[-7, -18], [0, -12], [7, -18], [6, -7], [-6, -7]], outfitPrimary, outlineColor, 1.1);
@@ -898,7 +1186,8 @@ function drawEarsAndBack(ctx, speciesLook, appearance, shiftX) {
   const { coatColor, colors, outlineColor, colorize } = appearance;
   const s = colors[1];
   const a = colors[2];
-  for (const side of [-1, 1]) {
+  for (let si = 0; si < 2; si++) {
+    const side = si === 0 ? -1 : 1;
     const ex = side * 8 + shiftX * 0.4;
     if (ears === "round") {
       drawOval(ctx, ex, -34, 4.2, 4.2, coatColor, outlineColor, 1.3);
@@ -910,37 +1199,37 @@ function drawEarsAndBack(ctx, speciesLook, appearance, shiftX) {
       drawOval(ctx, ex, -34, 5.5, 5.5, coatColor, outlineColor, 1.3);
       drawOval(ctx, ex, -34, 3.2, 3.2, colorize(PINK));
     } else if (ears === "pointed") {
-      drawPoly(ctx, [[ex - side * 2, -31], [ex + side * 2, -39], [ex + side * 4, -30]], coatColor, outlineColor, 1.3);
-      drawPoly(ctx, [[ex - side, -31], [ex + side * 1.6, -36], [ex + side * 2.5, -31]], colorize(PINK));
+      drawTri(ctx, ex - side * 2, -31, ex + side * 2, -39, ex + side * 4, -30, coatColor, outlineColor, 1.3);
+      drawTri(ctx, ex - side, -31, ex + side * 1.6, -36, ex + side * 2.5, -31, colorize(PINK));
     } else if (ears === "long") {
       drawOval(ctx, side * 5.5 + shiftX * 0.4, -38, 3, 7, coatColor, outlineColor, 1.3);
       drawOval(ctx, side * 5.5 + shiftX * 0.4, -38, 1.4, 4.5, colorize(PINK));
     } else if (ears === "floppy") {
       drawOval(ctx, side * 10.5 + shiftX * 0.3, -27, 3, 6.2, colorize(COCOA), outlineColor, 1.3);
     } else if (ears === "antlers") {
-      drawPoly(ctx, [[ex, -32], [ex + side * 4, -40], [ex + side * 6, -37]], null, colorize(COCOA), 2);
+      drawTri(ctx, ex, -32, ex + side * 4, -40, ex + side * 6, -37, null, colorize(COCOA), 2);
       drawOval(ctx, ex + side * 2, -31, 3, 2, coatColor, outlineColor, 1.1);
     } else if (ears === "horns") {
-      drawPoly(ctx, [[ex, -32], [ex + side * 4, -40], [ex + side * 3, -31]], colorize(MILK), outlineColor, 1.3);
+      drawTri(ctx, ex, -32, ex + side * 4, -40, ex + side * 3, -31, colorize(MILK), outlineColor, 1.3);
     } else if (ears === "batWings") {
-      drawPoly(ctx, [[ex, -27], [ex + side * 9, -31], [ex + side * 6, -21]], colorize(DARK), outlineColor, 1.2);
-      drawPoly(ctx, [[ex, -32], [ex + side * 3, -40], [ex + side * 4, -30]], colorize(DARK), outlineColor, 1.2);
+      drawTri(ctx, ex, -27, ex + side * 9, -31, ex + side * 6, -21, colorize(DARK), outlineColor, 1.2);
+      drawTri(ctx, ex, -32, ex + side * 3, -40, ex + side * 4, -30, colorize(DARK), outlineColor, 1.2);
     } else if (ears === "gills") {
-      drawPoly(ctx, [[ex, -31], [ex + side * 7, -34], [ex + side * 6, -27]], colorize("#fb7899"), outlineColor, 1.1);
+      drawTri(ctx, ex, -31, ex + side * 7, -34, ex + side * 6, -27, colorize("#fb7899"), outlineColor, 1.1);
     } else if (ears === "crest") {
-      drawPoly(ctx, [[ex - side * 2, -32], [ex + side, -38], [ex + side * 3, -32]], coatColor, outlineColor, 1.2);
+      drawTri(ctx, ex - side * 2, -32, ex + side, -38, ex + side * 3, -32, coatColor, outlineColor, 1.2);
     } else if (ears === "fin") {
-      drawPoly(ctx, [[side * 10, -24], [side * 13, -19], [side * 8, -19]], coatColor, outlineColor, 1.1);
+      drawTri(ctx, side * 10, -24, side * 13, -19, side * 8, -19, coatColor, outlineColor, 1.1);
     } else if (ears === "antennae") {
-      drawPoly(ctx, [[side * 3, -34], [side * 6, -40]], null, outlineColor, 1.4);
+      drawLine2(ctx, side * 3, -34, side * 6, -40, null, outlineColor, 1.4);
       drawOval(ctx, side * 6, -40, 1.8, 1.8, outlineColor);
     } else if (ears === "moth") {
       drawOval(ctx, side * 11, -24, 5, 7, s, outlineColor, 1.2);
-      drawPoly(ctx, [[side * 4, -34], [side * 7, -40]], null, outlineColor, 1.4);
+      drawLine2(ctx, side * 4, -34, side * 7, -40, null, outlineColor, 1.4);
     } else if (ears === "robotEars") {
       drawBox(ctx, side > 0 ? 9 : -13, -30, 4, 7, 1, s, outlineColor, 1.2);
     } else if (ears === "tusk" && side === 1) {
-      drawPoly(ctx, [[3, -33], [11, -41], [6, -31]], colorize(MILK), outlineColor, 1.2);
+      drawTri(ctx, 3, -33, 11, -41, 6, -31, colorize(MILK), outlineColor, 1.2);
     }
   }
   if (speciesLook.markings === "lion" || speciesLook.markings === "mane") {
@@ -948,28 +1237,17 @@ function drawEarsAndBack(ctx, speciesLook, appearance, shiftX) {
   } else if (speciesLook.markings === "shell") {
     drawOval(ctx, -2, -13, 11, 10, colors[4], outlineColor, 1.4);
   } else if (speciesLook.ears === "fin" && (speciesLook.coat === "#76cfef" || speciesLook.muzzle === "shark")) {
-    drawPoly(ctx, [[-2, -35], [2, -41], [4, -34]], coatColor, outlineColor, 1.2);
+    drawTri(ctx, -2, -35, 2, -41, 4, -34, coatColor, outlineColor, 1.2);
   } else if (a && speciesLook.markings === "wool") {
     drawOval(ctx, 0, -29, 12, 11, colorize(WHITE), outlineColor, 1.2);
   } else if (speciesLook.markings === "beeStripes") {
     drawOval(ctx, -11, -17, 4, 5.5, colorize(WHITE), outlineColor, 1.1);
     drawOval(ctx, 11, -17, 4, 5.5, colorize(WHITE), outlineColor, 1.1);
   } else if (speciesLook.markings === "tentacles") {
-    for (const side of [-1, 1]) {
-      drawPoly(
-        ctx,
-        [[side * 5, -18], [side * 12, -11], [side * 14, -4], [side * 8, -3]],
-        coatColor,
-        outlineColor,
-        1.2
-      );
-      drawPoly(
-        ctx,
-        [[side * 3, -16], [side * 8, -7], [side * 11, -1], [side * 5, -1]],
-        coatColor,
-        outlineColor,
-        1.1
-      );
+    for (let si = 0; si < 2; si++) {
+      const side = si === 0 ? -1 : 1;
+      drawQuad(ctx, side * 5, -18, side * 12, -11, side * 14, -4, side * 8, -3, coatColor, outlineColor, 1.2);
+      drawQuad(ctx, side * 3, -16, side * 8, -7, side * 11, -1, side * 5, -1, coatColor, outlineColor, 1.1);
       drawOval(ctx, side * 11.5, -8, 1.2, 1.2, colorize(WHITE));
       drawOval(ctx, side * 9, -4, 1.1, 1.1, colorize(WHITE));
     }
@@ -977,11 +1255,8 @@ function drawEarsAndBack(ctx, speciesLook, appearance, shiftX) {
 }
 
 function drawHeadAndFace(ctx, appearance, geom) {
-  const { traits, speciesLook, coatColor, colors, outlineColor, drunkTell, colorize } = {
-    ...appearance,
-    drunkTell: geom.drunkTell,
-  };
-  const { view, profileShiftX } = geom;
+  const { traits, speciesLook, coatColor, colors, outlineColor, colorize } = appearance;
+  const { view, profileShiftX, drunkTell } = geom;
   const pose = Object.hasOwn(POSE_STYLES, traits.pose) ? POSE_STYLES[traits.pose] : POSE_STYLES.Smile;
 
   ctx.save();
@@ -1011,9 +1286,9 @@ function drawHeadAndFace(ctx, appearance, geom) {
         drawBox(ctx, fx - 8, -31, 16, 7, 3, colorize(INK));
         drawBox(ctx, fx - 6.5, -30, 13, 1.2, 0.5, colors[0]);
       } else if (speciesLook.markings === "stripes") {
-        drawPoly(ctx, [[fx - 2, -35], [fx, -31], [fx + 2, -35]], colorize(INK));
-        drawPoly(ctx, [[fx - 9, -28], [fx - 6.5, -27], [fx - 9, -26]], colorize(INK));
-        drawPoly(ctx, [[fx + 9, -28], [fx + 6.5, -27], [fx + 9, -26]], colorize(INK));
+        drawTri(ctx, fx - 2, -35, fx, -31, fx + 2, -35, colorize(INK));
+        drawTri(ctx, fx - 9, -28, fx - 6.5, -27, fx - 9, -26, colorize(INK));
+        drawTri(ctx, fx + 9, -28, fx + 6.5, -27, fx + 9, -26, colorize(INK));
       } else if (speciesLook.markings === "spots" || speciesLook.markings === "cowSpots") {
         drawOval(ctx, fx - 4.5, -29, 3.2, 3.8, colorize(DARK));
         if (speciesLook.markings === "cowSpots") {
@@ -1035,14 +1310,14 @@ function drawHeadAndFace(ctx, appearance, geom) {
       } else if (speciesLook.markings === "puffin") {
         drawOval(ctx, fx - 3.6, -27, 3.8, 4.4, colorize(WHITE));
         drawOval(ctx, fx + 3.6, -27, 3.8, 4.4, colorize(WHITE));
-        drawPoly(ctx, [[fx - 5, -29], [fx - 3.6, -32], [fx - 2.2, -29]], colorize(PINK));
-        drawPoly(ctx, [[fx + 2.2, -29], [fx + 3.6, -32], [fx + 5, -29]], colorize(PINK));
+        drawTri(ctx, fx - 5, -29, fx - 3.6, -32, fx - 2.2, -29, colorize(PINK));
+        drawTri(ctx, fx + 2.2, -29, fx + 3.6, -32, fx + 5, -29, colorize(PINK));
       } else if (speciesLook.markings === "tufts") {
         drawOval(ctx, fx, -23.5, 7, 3.6, colorize(WHITE));
-        drawPoly(ctx, [[fx - 9.5, -26], [fx - 6.5, -24], [fx - 9, -22]], colorize(WHITE));
-        drawPoly(ctx, [[fx + 9.5, -26], [fx + 6.5, -24], [fx + 9, -22]], colorize(WHITE));
+        drawTri(ctx, fx - 9.5, -26, fx - 6.5, -24, fx - 9, -22, colorize(WHITE));
+        drawTri(ctx, fx + 9.5, -26, fx + 6.5, -24, fx + 9, -22, colorize(WHITE));
       } else if (speciesLook.markings === "wolf") {
-        drawPoly(ctx, [[fx - 7.5, -33], [fx, -26], [fx + 7.5, -33], [fx, -36]], colorize(DARK));
+        drawQuad(ctx, fx - 7.5, -33, fx, -26, fx + 7.5, -33, fx, -36, colorize(DARK));
         drawOval(ctx, fx, -23.5, 6.8, 3.4, colorize(MILK));
       } else if (speciesLook.markings === "otter") {
         drawOval(ctx, fx, -23.5, 7.2, 3.8, colorize(MILK));
@@ -1062,8 +1337,8 @@ function drawHeadAndFace(ctx, appearance, geom) {
         drawOval(ctx, fx + 3.8, -27.2, 2.8, 3.0, colorize(MILK));
         drawOval(ctx, fx, -23.6, 5.6, 3.8, colorize(MILK));
       } else if (speciesLook.markings === "redPanda") {
-        drawPoly(ctx, [[fx - 8.5, -26], [fx - 4.2, -24], [fx - 6.5, -21]], colorize(WHITE));
-        drawPoly(ctx, [[fx + 8.5, -26], [fx + 4.2, -24], [fx + 6.5, -21]], colorize(WHITE));
+        drawTri(ctx, fx - 8.5, -26, fx - 4.2, -24, fx - 6.5, -21, colorize(WHITE));
+        drawTri(ctx, fx + 8.5, -26, fx + 4.2, -24, fx + 6.5, -21, colorize(WHITE));
         drawOval(ctx, fx - 3.6, -30.6, 2.0, 1.1, colorize(WHITE));
         drawOval(ctx, fx + 3.6, -30.6, 2.0, 1.1, colorize(WHITE));
         drawOval(ctx, fx - 3.8, -26.8, 2.6, 2.5, colorize(COCOA));
@@ -1071,18 +1346,18 @@ function drawHeadAndFace(ctx, appearance, geom) {
       } else if (speciesLook.markings === "dragon") {
         drawOval(ctx, fx - 6.2, -24.5, 1.6, 1.2, colorize(WHITE));
         drawOval(ctx, fx + 6.2, -24.5, 1.6, 1.2, colorize(WHITE));
-        drawPoly(ctx, [[fx - 2.5, -34], [fx, -31], [fx + 2.5, -34]], colors[2]);
+        drawTri(ctx, fx - 2.5, -34, fx, -31, fx + 2.5, -34, colors[2]);
       } else if (speciesLook.markings === "gills") {
         drawOval(ctx, fx, -22.2, 6.8, 3.4, colorize(WHITE));
-        drawPoly(ctx, [[fx - 7.5, -28.5], [fx - 7.0, -25.0]], null, outlineColor, 1.2);
-        drawPoly(ctx, [[fx - 5.8, -28.2], [fx - 5.3, -24.8]], null, outlineColor, 1.2);
-        drawPoly(ctx, [[fx + 7.5, -28.5], [fx + 7.0, -25.0]], null, outlineColor, 1.2);
-        drawPoly(ctx, [[fx + 5.8, -28.2], [fx + 5.3, -24.8]], null, outlineColor, 1.2);
+        drawLine2(ctx, fx - 7.5, -28.5, fx - 7.0, -25.0, null, outlineColor, 1.2);
+        drawLine2(ctx, fx - 5.8, -28.2, fx - 5.3, -24.8, null, outlineColor, 1.2);
+        drawLine2(ctx, fx + 7.5, -28.5, fx + 7.0, -25.0, null, outlineColor, 1.2);
+        drawLine2(ctx, fx + 5.8, -28.2, fx + 5.3, -24.8, null, outlineColor, 1.2);
       } else if (speciesLook.markings === "beeStripes") {
         drawBox(ctx, -7.2, -16.5, 14.4, 2.2, 0.8, colorize(INK));
         drawBox(ctx, -7.2, -12.0, 14.4, 2.2, 0.8, colorize(INK));
-        drawPoly(ctx, [[fx - 9.0, -28], [fx - 6.5, -28], [fx - 6.5, -23], [fx - 9.0, -23]], colorize(DARK));
-        drawPoly(ctx, [[fx + 6.5, -28], [fx + 9.0, -28], [fx + 9.0, -23], [fx + 6.5, -23]], colorize(DARK));
+        drawQuad(ctx, fx - 9.0, -28, fx - 6.5, -28, fx - 6.5, -23, fx - 9.0, -23, colorize(DARK));
+        drawQuad(ctx, fx + 6.5, -28, fx + 9.0, -28, fx + 9.0, -23, fx + 6.5, -23, colorize(DARK));
       } else if (speciesLook.markings === "tentacles") {
         drawOval(ctx, fx - 5.6, -24.6, 1.6, 1.2, colorize(WHITE));
         drawOval(ctx, fx + 5.6, -24.6, 1.6, 1.2, colorize(WHITE));
@@ -1091,13 +1366,13 @@ function drawHeadAndFace(ctx, appearance, geom) {
       }
 
       // Eyes
-      const eyePositions = view === "side" ? [fx + 2.5] : [fx - 4.0, fx + 4.0];
+      const eyeCount = view === "side" ? 1 : 2;
       const eyeColor = speciesLook.brightEyes ? colorize(WHITE) : outlineColor;
-      for (let i = 0; i < eyePositions.length; i++) {
-        const ex = eyePositions[i];
+      for (let i = 0; i < eyeCount; i++) {
+        const ex = eyeCount === 1 ? fx + 2.5 : i === 0 ? fx - 4.0 : fx + 4.0;
         const closed = pose.eyesClosed || (i === 1 && pose.winkRight);
         if (closed) {
-          drawPoly(ctx, [[ex - 2, -27], [ex, -28], [ex + 2, -27]], null, eyeColor, 1.6);
+          drawTri(ctx, ex - 2, -27, ex, -28, ex + 2, -27, null, eyeColor, 1.6);
         } else if (speciesLook.muzzle === "visor") {
           drawOval(ctx, ex, -27.5, 2.2, 2.4, colors[0]);
           drawOval(ctx, ex, -27.5, 1.0, 1.1, colorize(WHITE));
@@ -1115,13 +1390,13 @@ function drawHeadAndFace(ctx, appearance, geom) {
         drawOval(ctx, fx + 5.5, -24.5, 2, 1.2, colorize("#fc9c8d"));
       }
       if (speciesLook.muzzle === "puffinBeak") {
-        drawPoly(ctx, [[fx - 3.5, -25], [fx + 3.5, -25], [fx, -20]], colorize("#ff8159"), outlineColor, 1.2);
+        drawTri(ctx, fx - 3.5, -25, fx + 3.5, -25, fx, -20, colorize("#ff8159"), outlineColor, 1.2);
         drawBox(ctx, fx - 1.5, -25, 3, 3, 0.5, colorize(GOLD));
       } else if (speciesLook.muzzle === "beak") {
-        drawPoly(ctx, [[fx - 3, -24.5], [fx + 3, -24.5], [fx, -21]], colorize(GOLD), outlineColor, 1.2);
+        drawTri(ctx, fx - 3, -24.5, fx + 3, -24.5, fx, -21, colorize(GOLD), outlineColor, 1.2);
       } else if (speciesLook.muzzle === "bill") {
         drawOval(ctx, fx, -23.2, 4.8, 2.2, colorize("#f68b43"), outlineColor, 1.2);
-        drawPoly(ctx, [[fx - 3.5, -23.2], [fx + 3.5, -23.2]], null, outlineColor, 1);
+        drawLine2(ctx, fx - 3.5, -23.2, fx + 3.5, -23.2, null, outlineColor, 1);
       } else if (speciesLook.muzzle === "pig") {
         drawOval(ctx, fx, -24.2, 3.8, 2.6, colorize("#fa8692"), outlineColor, 1.2);
         drawOval(ctx, fx - 1.3, -24.2, 0.7, 1.0, colorize(COCOA));
@@ -1131,23 +1406,23 @@ function drawHeadAndFace(ctx, appearance, geom) {
       } else if (speciesLook.muzzle === "dolphin") {
         const rx = view === "side" ? fx + 3.5 : fx;
         drawOval(ctx, rx, -23.4, 5.2, 2.2, colorize(WHITE), outlineColor, 1.1);
-        drawPoly(ctx, [[rx - 3.2, -23.0], [rx, -22.2], [rx + 3.2, -23.0]], null, outlineColor, 1.1);
+        drawTri(ctx, rx - 3.2, -23.0, rx, -22.2, rx + 3.2, -23.0, null, outlineColor, 1.1);
       } else if (speciesLook.muzzle === "koala") {
         drawOval(ctx, fx, -24.4, 2.4, 3.4, colorize(INK));
         drawOval(ctx, fx - 0.6, -25.4, 0.7, 1.0, colorize(DARK));
       } else if (speciesLook.muzzle === "mouse") {
         drawOval(ctx, fx, -24.6, 1.7, 1.7, colorize(PINK), outlineColor, 1);
         drawBox(ctx, fx - 1.3, -22.6, 2.6, 2.0, 0.4, colorize(WHITE), outlineColor, 0.9);
-        drawPoly(ctx, [[fx - 4.5, -24.2], [fx - 9.0, -24.8]], null, outlineColor, 0.9);
-        drawPoly(ctx, [[fx + 4.5, -24.2], [fx + 9.0, -24.8]], null, outlineColor, 0.9);
+        drawLine2(ctx, fx - 4.5, -24.2, fx - 9.0, -24.8, null, outlineColor, 0.9);
+        drawLine2(ctx, fx + 4.5, -24.2, fx + 9.0, -24.8, null, outlineColor, 0.9);
       } else if (speciesLook.muzzle === "cow") {
         drawOval(ctx, fx, -23.2, 5.4, 2.8, colorize("#ffa7a6"), outlineColor, 1.1);
         drawOval(ctx, fx - 2.0, -23.4, 0.9, 0.9, colorize(COCOA));
         drawOval(ctx, fx + 2.0, -23.4, 0.9, 0.9, colorize(COCOA));
       } else if (speciesLook.muzzle === "smile") {
-        drawPoly(ctx, [[fx - 3.2, -23.5], [fx, -21.6], [fx + 3.2, -23.5]], null, outlineColor, 1.4);
+        drawTri(ctx, fx - 3.2, -23.5, fx, -21.6, fx + 3.2, -23.5, null, outlineColor, 1.4);
       } else if (speciesLook.muzzle === "shark") {
-        drawPoly(ctx, [[fx - 4.8, -24.2], [fx + 4.8, -24.2], [fx, -20.0]], colorize(WHITE), outlineColor, 1.2);
+        drawTri(ctx, fx - 4.8, -24.2, fx + 4.8, -24.2, fx, -20.0, colorize(WHITE), outlineColor, 1.2);
         drawPoly(ctx, [[fx - 3.2, -24.0], [fx - 1.5, -22.2], [fx, -24.0], [fx + 1.5, -22.2], [fx + 3.2, -24.0]], null, outlineColor, 1.0);
       } else if (speciesLook.muzzle === "octopus") {
         drawOval(ctx, fx, -22.8, 2.5, 2.5, colorize(PINK), outlineColor, 1.1);
@@ -1155,9 +1430,9 @@ function drawHeadAndFace(ctx, appearance, geom) {
       } else if (speciesLook.muzzle === "visor") {
         // Robot speaker grille + LED bar inside lower face (NEVER mammal snout)
         drawBox(ctx, fx - 4.2, -22.6, 8.4, 2.4, 0.8, colorize(DARK), outlineColor, 1);
-        drawPoly(ctx, [[fx - 2.0, -22.6], [fx - 2.0, -20.2]], null, outlineColor, 0.9);
-        drawPoly(ctx, [[fx, -22.6], [fx, -20.2]], null, outlineColor, 0.9);
-        drawPoly(ctx, [[fx + 2.0, -22.6], [fx + 2.0, -20.2]], null, outlineColor, 0.9);
+        drawLine2(ctx, fx - 2.0, -22.6, fx - 2.0, -20.2, null, outlineColor, 0.9);
+        drawLine2(ctx, fx, -22.6, fx, -20.2, null, outlineColor, 0.9);
+        drawLine2(ctx, fx + 2.0, -22.6, fx + 2.0, -20.2, null, outlineColor, 0.9);
       } else {
         drawOval(ctx, fx, -23.6, 4.2, 2.8, colorize(WHITE));
         drawOval(ctx, fx, -24.8, 1.6, 1.1, outlineColor);
@@ -1185,7 +1460,7 @@ function drawHat(ctx, hat, appearance, shiftX, view) {
   switch (hat) {
     case "Wizard":
       drawOval(ctx, hx, -35, 13, 2.5, colors[4], outlineColor, 1.3);
-      drawPoly(ctx, [[hx - 8, -35], [hx + 1, -50], [hx + 8, -35]], colors[4], outlineColor, 1.3);
+      drawTri(ctx, hx - 8, -35, hx + 1, -50, hx + 8, -35, colors[4], outlineColor, 1.3);
       drawOval(ctx, hx + 1, -43, 1.8, 1.8, colorize(GOLD));
       break;
     case "Miner":
@@ -1236,8 +1511,8 @@ function drawHat(ctx, hat, appearance, shiftX, view) {
       drawOval(ctx, hx + 4, -36, 3.6, 3.6, colors[1], colorize(GOLD), 1.4);
       break;
     case "Bow":
-      drawPoly(ctx, [[hx, -36], [hx + 6, -40], [hx + 6, -33]], colors[1], outlineColor, 1.1);
-      drawPoly(ctx, [[hx, -36], [hx + 11, -39], [hx + 11, -32]], colors[1], outlineColor, 1.1);
+      drawTri(ctx, hx, -36, hx + 6, -40, hx + 6, -33, colors[1], outlineColor, 1.1);
+      drawTri(ctx, hx, -36, hx + 11, -39, hx + 11, -32, colors[1], outlineColor, 1.1);
       drawOval(ctx, hx + 5.5, -36, 2, 2, colors[2]);
       break;
     case "Pilot":
@@ -1270,7 +1545,7 @@ function drawGear(ctx, gear, appearance, stride) {
     case "Star wand":
       drawOval(ctx, gx + 1, gy - 7, 5, 5, colorize("rgba(255, 204, 88, 0.28)"));
       drawBox(ctx, gx, gy - 6, 1.8, 11, 0.8, colorize(COCOA));
-      drawPoly(ctx, [[gx + 1, gy - 10], [gx + 4, gy - 5], [gx - 2, gy - 5]], colorize(GOLD), outlineColor, 1.1);
+      drawTri(ctx, gx + 1, gy - 10, gx + 4, gy - 5, gx - 2, gy - 5, colorize(GOLD), outlineColor, 1.1);
       break;
     case "Tea":
       drawBox(ctx, gx - 2, gy - 4, 6, 5, 1.5, colors[1], outlineColor, 1.1);
@@ -1302,14 +1577,14 @@ function drawGear(ctx, gear, appearance, stride) {
     case "Compass":
       drawOval(ctx, gx + 1, gy - 2, 4, 4, colorize(GOLD), outlineColor, 1.2);
       drawOval(ctx, gx + 1, gy - 2, 2.6, 2.6, colorize(WHITE));
-      drawPoly(ctx, [[gx + 1, gy - 4], [gx + 2, gy - 1], [gx, gy - 1]], colorize(PINK));
+      drawTri(ctx, gx + 1, gy - 4, gx + 2, gy - 1, gx, gy - 1, colorize(PINK));
       break;
     case "Telescope":
       drawBox(ctx, gx - 1, gy - 9, 3.5, 11, 1, colorize(GOLD), outlineColor, 1.2);
       break;
     case "Crystal":
       drawOval(ctx, gx + 1, gy - 4, 5.5, 6.5, colorize("rgba(118, 207, 239, 0.3)"));
-      drawPoly(ctx, [[gx + 1, gy - 10], [gx + 4.5, gy - 4], [gx + 1, gy + 2], [gx - 2.5, gy - 4]], colors[1], outlineColor, 1.2);
+      drawQuad(ctx, gx + 1, gy - 10, gx + 4.5, gy - 4, gx + 1, gy + 2, gx - 2.5, gy - 4, colors[1], outlineColor, 1.2);
       break;
     default:
       break;
@@ -1318,24 +1593,22 @@ function drawGear(ctx, gear, appearance, stride) {
 
 function drawEffect(ctx, effectName, geom, appearance) {
   if (!effectName || effectName === "None") return;
-  const { t, reducedMotion, anchorX, bodyY, appearance: { scaleFactor, colors, colorize } } = {
-    ...geom,
-    appearance,
-  };
-  const orbit = (i, r = 16) => {
-    const a = (reducedMotion ? 0 : t * 1.8) + i * ((Math.PI * 2) / 3);
-    return [anchorX + Math.cos(a) * r * scaleFactor, bodyY - 22 * scaleFactor + Math.sin(a) * 6 * scaleFactor];
-  };
-  for (let i = 0; i < (EFFECT_STYLES[effectName]?.count ?? 2); i++) {
-    const [px, py] = orbit(i);
+  const { t, reducedMotion, anchorX, bodyY } = geom;
+  const { scaleFactor, colors, colorize } = appearance;
+  const count = EFFECT_STYLES[effectName]?.count ?? 2;
+  const baseAngle = reducedMotion ? 0 : t * 1.8;
+  for (let i = 0; i < count; i++) {
+    const a = baseAngle + i * ((Math.PI * 2) / 3);
+    const px = anchorX + Math.cos(a) * 16 * scaleFactor;
+    const py = bodyY - 22 * scaleFactor + Math.sin(a) * 6 * scaleFactor;
     if (effectName === "Sparkles" || effectName === "Confetti") {
-      drawPoly(ctx, [[px, py - 3], [px + 2.5, py], [px, py + 3], [px - 2.5, py]], i % 2 ? colors[1] : colorize(WHITE));
+      drawQuad(ctx, px, py - 3, px + 2.5, py, px, py + 3, px - 2.5, py, i % 2 ? colors[1] : colorize(WHITE));
     } else if (effectName === "Bubbles") {
       drawOval(ctx, px, py, 2.6, 2.6, colors[2], colorize(WHITE), 1);
     } else if (effectName === "Hearts") {
       drawOval(ctx, px - 1.2, py, 1.8, 1.8, colorize(PINK));
       drawOval(ctx, px + 1.2, py, 1.8, 1.8, colorize(PINK));
-      drawPoly(ctx, [[px - 2.8, py + 0.5], [px + 2.8, py + 0.5], [px, py + 3.8]], colorize(PINK));
+      drawTri(ctx, px - 2.8, py + 0.5, px + 2.8, py + 0.5, px, py + 3.8, colorize(PINK));
     } else if (effectName === "Snow") {
       drawOval(ctx, px, py, 2, 2, colorize(WHITE));
     } else if (effectName === "Fireflies") {
@@ -1348,7 +1621,8 @@ function drawEffect(ctx, effectName, geom, appearance) {
 }
 
 export function drawAvatar25D(ctx, avatarState, sx, sy, opts = {}) {
-  const geom = computeAvatarGeometry(avatarState, sx, sy, opts);
+  const safeOpts = opts && typeof opts === "object" ? opts : {};
+  const geom = computeAvatarGeometry(avatarState, sx, sy, safeOpts);
   const { appearance, anchorX, bodyX, bodyY, spriteScaleX, spriteScaleY, leanRad, flipped, view, stridePx, armRaiseRad, riseOffsetPx, drunkTell, showShadow, shadowScale, shadowAlpha, reducedMotion } = geom;
   const { traits, speciesLook, colors, outlineColor, themeSprite, colorize } = appearance;
 
@@ -1415,7 +1689,8 @@ export function drawAvatar25D(ctx, avatarState, sx, sy, opts = {}) {
 
     // Feet & legs
     const legDrop = appearance.posture === "jump" ? -4 : appearance.posture === "sit" ? -2 : 0;
-    for (const side of [-1, 1]) {
+    for (let si = 0; si < 2; si++) {
+      const side = si === 0 ? -1 : 1;
       const lx = side * 4.5 + (view === "side" ? side * stridePx : 0);
       const ly = -7 + legDrop - (side === 1 ? Math.max(0, stridePx * 0.5) : Math.max(0, -stridePx * 0.5));
       drawBox(ctx, lx - 2.5, ly, 5, 7, 2, colorize(DARK), outlineColor, 1.3);
@@ -1426,7 +1701,8 @@ export function drawAvatar25D(ctx, avatarState, sx, sy, opts = {}) {
     drawOutfit(ctx, traits.outfit, appearance, view, stridePx);
 
     // Arms
-    for (const side of [-1, 1]) {
+    for (let si = 0; si < 2; si++) {
+      const side = si === 0 ? -1 : 1;
       ctx.save();
       try {
         ctx.translate(side * 8.5, -17);
@@ -1467,7 +1743,7 @@ export function drawAvatar25D(ctx, avatarState, sx, sy, opts = {}) {
   }
 
   // 3. Particle Effects (unmirrored world space)
-  if (opts.showEffects !== false) {
+  if (safeOpts.showEffects !== false) {
     ctx.save();
     try {
       drawEffect(ctx, traits.effect, geom, appearance);
@@ -1495,7 +1771,7 @@ export function drawAvatar25D(ctx, avatarState, sx, sy, opts = {}) {
       ctx.textAlign = "center";
       ctx.fillText("hic", bodyX + 10, bodyY - 40 * spriteScaleY);
     }
-    if (opts.showLabel) {
+    if (safeOpts.showLabel) {
       ctx.fillStyle = appearance.offline ? "#d0d0d0" : colorize(WHITE);
       ctx.font = "bold 11px sans-serif";
       ctx.textAlign = "center";
@@ -1522,15 +1798,15 @@ function drawMedallionBackground(ctx, bgName, r, colors, colorize) {
       drawOval(ctx, r * 0.35, -r * 0.35, 1.8, 1.8, colors[2]);
       break;
     case "Dunes":
-      drawPoly(ctx, [[-r, r], [-r * 0.2, 0], [r, r]], colors[1]);
+      drawTri(ctx, -r, r, -r * 0.2, 0, r, r, colors[1]);
       break;
     case "Dusk":
       drawOval(ctx, 0, 0, r, r, colors[4]);
       drawOval(ctx, r * 0.3, -r * 0.3, r * 0.28, r * 0.28, colors[2]);
       break;
     case "Forest":
-      drawPoly(ctx, [[-r * 0.7, r * 0.8], [-r * 0.35, -r * 0.3], [0, r * 0.8]], colors[4]);
-      drawPoly(ctx, [[0, r * 0.8], [r * 0.4, -r * 0.2], [r * 0.8, r * 0.8]], colors[1]);
+      drawTri(ctx, -r * 0.7, r * 0.8, -r * 0.35, -r * 0.3, 0, r * 0.8, colors[4]);
+      drawTri(ctx, 0, r * 0.8, r * 0.4, -r * 0.2, r * 0.8, r * 0.8, colors[1]);
       break;
     case "Clouds":
       drawOval(ctx, -r * 0.35, -r * 0.25, r * 0.35, r * 0.2, colorize(WHITE));
@@ -1544,13 +1820,14 @@ function drawMedallionBackground(ctx, bgName, r, colors, colorize) {
       drawOval(ctx, 0, r * 0.25, r * 0.65, r * 0.7, colors[1]);
       break;
     default: // Sunburst
-      drawPoly(ctx, [[0, 0], [-r * 0.45, -r], [r * 0.45, -r]], colors[2]);
+      drawTri(ctx, 0, 0, -r * 0.45, -r, r * 0.45, -r, colors[2]);
       break;
   }
 }
 
 export function drawAvatarMapIcon(ctx, avatarState, x, y, size = 16, opts = {}) {
-  const appearance = resolveAvatarAppearance(avatarState, opts);
+  const safeOpts = opts && typeof opts === "object" ? opts : {};
+  const appearance = resolveAvatarAppearance(avatarState, safeOpts);
   const cx = finite(x, 0);
   const cy = finite(y, 0);
   const s = Math.max(8, finite(size, 16));
@@ -1560,7 +1837,7 @@ export function drawAvatarMapIcon(ctx, avatarState, x, y, size = 16, opts = {}) 
   ctx.save();
   try {
     ctx.translate(cx, cy);
-    if (opts.includeBackground !== false) {
+    if (safeOpts.includeBackground !== false) {
       drawMedallionBackground(ctx, traits.background, r, colors, colorize);
     }
     drawOval(ctx, 0, 0, r, r, null, outlineColor, Math.max(1, s * 0.09));
@@ -1580,12 +1857,12 @@ export function drawAvatarMapIcon(ctx, avatarState, x, y, size = 16, opts = {}) 
     if (appearance.avatarFormat === "p1" || appearance.avatarFormat === "symbol") {
       drawOval(ctx, r * 0.72, r * 0.72, Math.max(2, s * 0.2), Math.max(2, s * 0.2), colors[3], outlineColor, 1);
     }
-    if (opts.showFacing) {
+    if (safeOpts.showFacing) {
       const idx = FACINGS.indexOf(appearance.facing);
       const rad = ((idx - 2) * Math.PI) / 4;
       drawOval(ctx, Math.cos(rad) * (r + 2.5), Math.sin(rad) * (r + 2.5), 2, 2, colorize(GOLD), outlineColor, 1);
     }
-    if (opts.showName) {
+    if (safeOpts.showName) {
       ctx.fillStyle = appearance.offline ? "#d0d0d0" : colorize(WHITE);
       ctx.font = "bold 9px sans-serif";
       ctx.textAlign = "center";

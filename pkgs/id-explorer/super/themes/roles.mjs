@@ -71,10 +71,16 @@ function isNpcId(userId) {
   return typeof userId === "string" && (NPC_PREFIX_RE.test(userId) || AI_PREFIX_RE.test(userId));
 }
 
+function isNpcKind(kind) {
+  if (typeof kind !== "string") return false;
+  const normalized = kind.trim().toLowerCase();
+  return normalized === "npc" || normalized === "bot" || normalized === "ai";
+}
+
 function isNpcTarget(userId, context) {
-  if (context?.isNpc === true || context?.kind === "npc" || context?.npc === true) return true;
+  if (context?.isNpc === true || context?.npc === true || isNpcKind(context?.kind)) return true;
   if (isNpcId(userId)) return true;
-  if (context && typeof context === "object" && isNpcId(context.targetId)) return true;
+  if (context && typeof context === "object" && (isNpcId(context.targetId) || isNpcId(context.userId))) return true;
   return false;
 }
 
@@ -92,8 +98,10 @@ export function hasCapability(subjectOrRole, capability) {
     if (
       subjectOrRole.isNpc === true ||
       subjectOrRole.npc === true ||
-      subjectOrRole.kind === "npc" ||
-      (typeof subjectOrRole.id === "string" && isNpcId(subjectOrRole.id))
+      isNpcKind(subjectOrRole.kind) ||
+      isNpcId(subjectOrRole.id) ||
+      isNpcId(subjectOrRole.userId) ||
+      isNpcId(subjectOrRole.actorId)
     ) {
       return false;
     }

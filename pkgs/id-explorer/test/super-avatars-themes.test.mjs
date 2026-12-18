@@ -1219,8 +1219,8 @@ test("oracle: zero NPCs ship at launch and Role capability matrix + registry fai
 });
 
 test("oracle: local avatar, chat, achievement, theme hot-swap, and role checks stay well under < 1 ms p50 and < 10 ms p99", () => {
-  function measure(fn, count = 1200) {
-    for (let w = 0; w < 50; w++) fn(w);
+  function measure(fn, count = 2000, warmup = 300) {
+    for (let w = 0; w < warmup; w++) fn(w);
     const samples = [];
     for (let i = 0; i < count; i++) {
       const t0 = performance.now();
@@ -1270,7 +1270,7 @@ test("oracle: local avatar, chat, achievement, theme hot-swap, and role checks s
       90,
       { timeMs: i * 16 }
     );
-  }, 500);
+  }, 2000, 300);
   assert.equal(benchDepth, 0);
   assert.ok(avatarStats.p50 < 1, `drawAvatar25D p50=${avatarStats.p50}`);
   assert.ok(avatarStats.p99 < 10, `drawAvatar25D p99=${avatarStats.p99}`);
@@ -1280,7 +1280,7 @@ test("oracle: local avatar, chat, achievement, theme hot-swap, and role checks s
   const chatStats = measure(i => {
     clock.advance(5);
     mgr.postChat({ senderId: VALID_ID_A, displayName: "River", text: `Hello world #${i} 🌊` });
-  }, 1200);
+  }, 2000, 300);
   assert.ok(chatStats.p50 < 1, `postChat p50=${chatStats.p50}`);
   assert.ok(chatStats.p99 < 10, `postChat p99=${chatStats.p99}`);
 
@@ -1292,7 +1292,7 @@ test("oracle: local avatar, chat, achievement, theme hot-swap, and role checks s
     runId: "bench-proof",
     issuedAt: 1000,
   });
-  const achStats = measure(() => verifyAchievementClaim(claim, store, { nowMs: 2000 }), 1000);
+  const achStats = measure(() => verifyAchievementClaim(claim, store, { nowMs: 2000 }), 2000, 300);
   assert.ok(achStats.p50 < 1, `verifyAchievementClaim p50=${achStats.p50}`);
   assert.ok(achStats.p99 < 10, `verifyAchievementClaim p99=${achStats.p99}`);
 
@@ -1301,7 +1301,7 @@ test("oracle: local avatar, chat, achievement, theme hot-swap, and role checks s
     reg.setActiveTheme(PRESET_IDS[i % PRESET_IDS.length]);
     reg.resolveTileOverride("receptionFloor");
     reg.resolveUiChrome();
-  }, 1200);
+  }, 2000, 300);
   assert.ok(themeStats.p50 < 0.2, `theme swap+resolve p50=${themeStats.p50}`);
   assert.ok(themeStats.p99 < 1, `theme swap+resolve p99=${themeStats.p99}`);
 
@@ -1309,7 +1309,7 @@ test("oracle: local avatar, chat, achievement, theme hot-swap, and role checks s
   const roleStats = measure(() => {
     roleReg.hasCapability(VALID_ID_A, "canCurateArcade");
     roleReg.hasCapability(VALID_ID_B, "canConfigureShop");
-  }, 1500);
+  }, 2000, 300);
   assert.ok(roleStats.p50 < 1, `role capability p50=${roleStats.p50}`);
   assert.ok(roleStats.p99 < 10, `role capability p99=${roleStats.p99}`);
 });
@@ -1649,6 +1649,115 @@ test("oracle: ThemeRegistry strict isSafeColor, partial sfxOverrides merge, pres
   assert.equal(hasCapability({ role: "curator", isNpc: true }, "canCurateArcade"), false);
   assert.equal(hasCapability({ role: "curator", npc: true }, "canCurateArcade"), false);
   assert.equal(hasCapability({ role: "curator", kind: "npc" }, "canCurateArcade"), false);
+  assert.equal(hasCapability({ role: "curator", kind: "NPC" }, "canCurateArcade"), false);
+  assert.equal(hasCapability({ role: "curator", userId: "npc:bob" }, "canCurateArcade"), false);
+  assert.equal(hasCapability({ role: "curator", actorId: "npc1" }, "canCurateArcade"), false);
+  assert.equal(assignRole(roleReg, VALID_ID_B, "curator", { actorId: VALID_ID_A, kind: "NPC" }).reason, "npc_disabled");
   assert.throws(() => assertCapability({ role: "curator", isNpc: true }, "canCurateArcade"), { code: "FORBIDDEN_ROLE_CAPABILITY", status: 403 });
+});
+
+test("oracle: spriteOverrides tintColor/tintAlpha/speciesColors register and re-render immediately, presets hijack guard blocks non-default key, and pool/badgeColor/null/cache-key guards hold", () => {
+  // 1. Both avatarTrim.{tintColor,tintAlpha} and top-level {tintColor,tintAlpha,speciesColors,outfitColors,hatBadge,festiveHat,effectOverlay} work via registerTheme & drawAvatar25D
+  const reg = createThemeRegistry();
+  const r1 = reg.registerTheme({
+    themeId: "custom_glow",
+    label: "Custom Glow v1",
+    spriteOverrides: {
+      avatarTrim: { primary: "#111111", tintColor: "#ff0000", tintAlpha: 0.25 },
+    },
+  });
+  assert.equal(r1.ok, true);
+  reg.setActiveTheme("custom_glow");
+
+  const otterP2 = encodePortrait({ ...BASE_TRAITS, base: "Otter", outfit: "Cape" });
+  const out1 = recorder();
+  drawAvatar25D(out1.c, { id: VALID_ID_A, portraitP2: otterP2 }, 80, 90, { theme: reg.getActiveTheme() });
+  out1.balanced();
+  assert.equal(out1.colors.has("#ff0000"), true, "avatarTrim.tintColor must render in drawAvatar25D");
+
+  const r2 = reg.registerTheme({
+    themeId: "custom_glow",
+    label: "Custom Glow v2",
+    spriteOverrides: {
+      tintColor: "#00ff88",
+      tintAlpha: 0.3,
+      outlineColor: "#223344",
+      hatBadge: "star",
+      festiveHat: "glow_cap",
+      effectOverlay: "Sparkles",
+      speciesColors: { Otter: "#00ff88", Fox: "javascript:alert(1)" },
+      outfitColors: { Cape: "#aa44ff" },
+      badProp: "not-an-object",
+      badSprite: { primary: "javascript:alert(1)" },
+    },
+  });
+  assert.equal(r2.ok, true);
+  assert.ok(r2.warnings.length >= 3);
+  assert.equal(r2.theme.spriteOverrides.speciesColors.Otter, "#00ff88");
+  assert.equal("Fox" in r2.theme.spriteOverrides.speciesColors, false);
+  assert.equal("badSprite" in r2.theme.spriteOverrides, false);
+
+  const out2 = recorder();
+  const g2 = drawAvatar25D(out2.c, { id: VALID_ID_A, portraitP2: otterP2 }, 80, 90, { theme: reg.getActiveTheme() });
+  out2.balanced();
+  assert.equal(out2.colors.has("#ff0000"), false, "Re-registered theme must clear stale tintColor");
+  assert.equal(out2.colors.has("#00ff88"), true, "Top-level tintColor & speciesColors must render immediately");
+  assert.equal(out2.colors.has("#aa44ff"), true, "Top-level outfitColors must render immediately");
+  assert.equal(out2.colors.has("#223344"), true, "Top-level outlineColor must render immediately");
+  assert.equal(g2.appearance.themeSprite.festiveHat, "glow_cap");
+  assert.equal(g2.appearance.themeSprite.effectOverlay, "Sparkles");
+
+  // 2. Non-"default" key in custom presets with themeId: "default" cannot hijack immutable "default"
+  const regHijack = createThemeRegistry({
+    presets: {
+      default: THEME_PRESETS.default,
+      hijack: { ...THEME_PRESETS.winter_festival, themeId: "default", itemNames: { ...THEME_PRESETS.winter_festival.itemNames, receptionDesk: "EVIL DESK" } },
+    },
+  });
+  assert.equal(regHijack.getActiveTheme().themeId, "default");
+  assert.equal(regHijack.resolveItemName("receptionDesk"), THEME_PRESETS.default.itemNames.receptionDesk);
+
+  // 3. Pool achievement rejection, badgeColor sanitization, null opts guard, and collision-free APPEARANCE_CACHE keys
+  for (const poolAch of [
+    { id: "win", proofId: "super-backroom-pool", badgeColor: "javascript:alert(1)" },
+    { achievementId: "pool_champ", title: "Pool", proofId: "prf-1" },
+    { id: "win", title: "Backroom Pool King", proofId: "prf-2" },
+    { id: "win", runId: "backroomPool-run", proofId: "prf-3" },
+  ]) {
+    const appPool = resolveAvatarAppearance({ id: VALID_ID_A, activeAchievement: poolAch }, null);
+    assert.equal(appPool.activeAchievement, null, `Expected null activeAchievement for ${JSON.stringify(poolAch)}`);
+  }
+
+  const appUnsafeColor = resolveAvatarAppearance({
+    id: VALID_ID_A,
+    activeAchievement: { id: "arcade_debut", title: "Quarter Up", proofId: "prf-1", badgeColor: "javascript:alert(1)" },
+  }, null);
+  assert.equal(appUnsafeColor.activeAchievement.badgeColor, "#ffcc58");
+
+  const appRgbaColor = resolveAvatarAppearance({
+    id: VALID_ID_A,
+    activeAchievement: { id: "arcade_debut", title: "Quarter Up", proofId: "prf-1", badgeColor: "rgba(10, 200, 120, 0.8)" },
+  });
+  assert.equal(appRgbaColor.activeAchievement.badgeColor, "rgba(10, 200, 120, 0.8)");
+
+  const appBadTitle = resolveAvatarAppearance({
+    id: VALID_ID_A,
+    activeAchievement: { id: "arcade_debut", title: "Evil\u202eTitle", proofId: "prf-1" },
+  });
+  assert.equal(appBadTitle.activeAchievement, null);
+
+  // Null opts across all public render/geometry entrypoints never throw
+  const nullOut = recorder();
+  const nullGeom = computeAvatarGeometry({ id: VALID_ID_A }, 20, 30, null);
+  assert.equal(nullGeom.anchorX, 20);
+  drawAvatar25D(nullOut.c, { id: VALID_ID_A }, 20, 30, null);
+  drawAvatarMapIcon(nullOut.c, { id: VALID_ID_A }, 20, 30, 16, null);
+  nullOut.balanced();
+
+  // Collision-free APPEARANCE_CACHE keys on "\0" boundaries
+  const appNullA = resolveAvatarAppearance({ id: "guest_collide", displayName: "Alice", alias: "\0Bob" });
+  const appNullB = resolveAvatarAppearance({ id: "guest_collide", displayName: "Alice\0", alias: "Bob" });
+  assert.equal(appNullA.displayName, "Alice");
+  assert.equal(appNullB.displayName, "Bob");
 });
 
