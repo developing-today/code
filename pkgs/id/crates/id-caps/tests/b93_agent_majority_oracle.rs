@@ -9,7 +9,7 @@ use id_caps::work_surfaces::SurfaceId;
 
 fn registry_with_visitor() -> RoleRegistry {
     let mut reg = RoleRegistry::new("world-1");
-    let _ = reg.upsert("owner-a", starter_visitor_role(), 10);
+    let _ = reg.upsert(starter_visitor_role(), "owner-a", 10);
     reg
 }
 

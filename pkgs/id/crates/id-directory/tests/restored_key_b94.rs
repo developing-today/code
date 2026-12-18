@@ -39,7 +39,7 @@ fn settle_reports_rotation_pending_while_key_is_active_admin() {
     let pk = hex_key(&admin);
     mark_restored(&marker, &pk).unwrap();
 
-    let gen = KeysetRecord::sign(
+    let generation = KeysetRecord::sign(
         &admin,
         1,
         "",
@@ -51,10 +51,10 @@ fn settle_reports_rotation_pending_while_key_is_active_admin() {
         None,
     )
     .unwrap();
-    let gen_hash = gen.hash.clone();
+    let generation_hash = generation.hash.clone();
     let mut log = Log::default();
-    log.insert(gen).unwrap();
-    let state = fold(&log, &gen_hash).unwrap();
+    log.insert(generation).unwrap();
+    let state = fold(&log, &generation_hash).unwrap();
 
     assert!(rotation_pending(Some(&state), &pk));
     assert_eq!(
@@ -73,7 +73,7 @@ fn settle_retires_marker_once_admin_key_has_rotated() {
     let old_pk = hex_key(&old_admin);
     mark_restored(&marker, &old_pk).unwrap();
 
-    let gen = KeysetRecord::sign(
+    let generation = KeysetRecord::sign(
         &old_admin,
         1,
         "",
@@ -85,21 +85,21 @@ fn settle_retires_marker_once_admin_key_has_rotated() {
         None,
     )
     .unwrap();
-    let gen_hash = gen.hash.clone();
+    let generation_hash = generation.hash.clone();
     let rot = KeysetRecord::sign(
         &old_admin,
         2,
-        gen_hash.clone(),
+        generation_hash.clone(),
         KeysetEntry::AdminKeyRotated {
             new_admin_key: hex_key(&new_admin),
         },
-        None,
+        Some(&new_admin),
     )
     .unwrap();
     let mut log = Log::default();
-    log.insert(gen).unwrap();
+    log.insert(generation).unwrap();
     log.insert(rot).unwrap();
-    let state = fold(&log, &gen_hash).unwrap();
+    let state = fold(&log, &generation_hash).unwrap();
 
     assert!(!rotation_pending(Some(&state), &old_pk));
     assert_eq!(

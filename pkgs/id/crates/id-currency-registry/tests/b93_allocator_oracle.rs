@@ -2,6 +2,7 @@
 
 use id_currency_registry::{
     AllocError, Allocator, CURRENCY_RANGE_START, InMemoryStore, LedgerKind, SYSTEM_RANGE_END,
+    Store,
 };
 
 #[test]

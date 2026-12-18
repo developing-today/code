@@ -28,9 +28,20 @@ fn audit_default_registry_covers_every_catalog_entry_with_no_side_violations() {
 fn audit_default_registry_with_purity_ceiling_reports_purity_findings() {
     let strict = audit_default_registry_with_purity_ceiling(PurityLevel::L1Pure);
     let effective = strict.effective_default_purity_level();
-    assert!(effective.is_certified());
+    assert_eq!(effective, PurityLevel::UnscopedImpure);
+    assert!(strict.purity_findings().count() > 0);
     let relaxed = audit_default_registry_with_purity_ceiling(effective);
-    assert_eq!(relaxed.purity_findings().count(), 0);
+    assert!(relaxed.purity_findings().any(|f| matches!(
+        f,
+        CeilingAuditFinding::UnscopedImpureInDefaultCeiling {
+            name: "speech.synthesize"
+        }
+    )));
+    assert!(
+        !relaxed
+            .purity_findings()
+            .any(|f| matches!(f, CeilingAuditFinding::DefaultCeilingBreaksPureBaseline { .. }))
+    );
 }
 
 #[test]

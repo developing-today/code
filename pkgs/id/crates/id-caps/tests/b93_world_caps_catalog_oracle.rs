@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use id_caps::world_caps::{
-    CATALOG, CATALOG_ENTRIES, PROVIDER_REGISTRY, PRODUCTION_CATALOG_ENTRIES, TEST_PROVIDER_NAME,
+    CATALOG, CATALOG_ENTRIES, PROVIDER_REGISTRY, PRODUCTION_CATALOG_ENTRIES,
     default_ceiling_names,
 };
 
@@ -38,5 +38,5 @@ fn default_ceiling_is_subset_of_catalog_and_excludes_test_probe() {
     let defaults = default_ceiling_names();
     assert!(!defaults.is_empty());
     assert!(defaults.is_subset(&catalog_names));
-    assert!(!defaults.contains(TEST_PROVIDER_NAME));
+    assert!(!defaults.contains("RegistryProbe"));
 }

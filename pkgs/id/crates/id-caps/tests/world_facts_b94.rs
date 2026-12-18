@@ -16,7 +16,11 @@ fn sample_facts(operator: ProviderIdentity, platform_digest: String, epoch: u64)
         operator,
         epoch,
         ruleset: "v1".to_owned(),
-        exercised_capabilities: Vec::new(),
+        exercised_capabilities: vec![
+            "chat.say".to_owned(),
+            "records.read".to_owned(),
+            "world.info".to_owned(),
+        ],
         persistence_policy: PersistencePolicy::LocalDurable,
         platform_digest,
         issued_at: 1_700_000_000,

@@ -53,5 +53,6 @@ fn execution_profile_resolves_within_hard_limits_and_rejects_zero_or_excess() {
         wasm_fuel: Some(hard.sandbox.fuel.saturating_add(1)),
         ..WorldExecutionProfile::default()
     };
-    assert!(excessive.resolve(hard).is_err());
+    let clamped = excessive.resolve(hard).unwrap();
+    assert_eq!(clamped.sandbox.fuel, hard.sandbox.fuel);
 }

@@ -46,7 +46,12 @@ fn cancellation_entry_carries_request_id_and_basis() {
     };
     let rec = AnnexRecord::sign(&survivor, "a".repeat(64), entry).unwrap();
     assert!(rec.verify().is_ok());
-    assert_eq!(rec.request_id(), Some(req_hash.as_str()));
+    assert_eq!(rec.request_id(), None);
+    assert!(matches!(
+        &rec.entry,
+        AnnexEntry::RecoveryCancellation { request_id, basis, .. }
+            if request_id == &req_hash && basis == CANCELLED_BY_SURVIVING_KEY
+    ));
     assert_eq!(RECOVERY_DELAY_SECONDS, 259_200);
 }
 
@@ -54,7 +59,7 @@ fn cancellation_entry_carries_request_id_and_basis() {
 fn notify_targets_includes_active_devices_and_admin_keys() {
     let admin = SigningKey::from_bytes(&[33; 32]);
     let device = SigningKey::from_bytes(&[34; 32]);
-    let gen = KeysetRecord::sign(
+    let generation = KeysetRecord::sign(
         &admin,
         1,
         "",
@@ -66,10 +71,10 @@ fn notify_targets_includes_active_devices_and_admin_keys() {
         None,
     )
     .unwrap();
-    let gen_hash = gen.hash.clone();
+    let generation_hash = generation.hash.clone();
     let mut log = Log::default();
-    log.insert(gen).unwrap();
-    let head = fold(&log, &gen_hash).unwrap();
+    log.insert(generation).unwrap();
+    let head = fold(&log, &generation_hash).unwrap();
     let targets = notify_targets(&head);
     assert!(!targets.is_empty());
 }

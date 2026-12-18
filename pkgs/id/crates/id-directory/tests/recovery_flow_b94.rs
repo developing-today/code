@@ -20,7 +20,7 @@ fn head_with_guardian(
     device: &SigningKey,
     guardian_id: &str,
 ) -> id_directory::keyset::KeysetState {
-    let gen = KeysetRecord::sign(
+    let generation = KeysetRecord::sign(
         admin,
         1,
         "",
@@ -32,11 +32,11 @@ fn head_with_guardian(
         None,
     )
     .unwrap();
-    let gen_hash = gen.hash.clone();
+    let generation_hash = generation.hash.clone();
     let guard_rec = KeysetRecord::sign(
         admin,
         2,
-        gen_hash.clone(),
+        generation_hash.clone(),
         KeysetEntry::GuardianSetUpdated {
             guardians: vec![guardian_id.to_owned()],
             threshold: 1,
@@ -45,9 +45,9 @@ fn head_with_guardian(
     )
     .unwrap();
     let mut log = Log::default();
-    log.insert(gen).unwrap();
+    log.insert(generation).unwrap();
     log.insert(guard_rec).unwrap();
-    fold(&log, &gen_hash).unwrap()
+    fold(&log, &generation_hash).unwrap()
 }
 
 #[test]
@@ -61,10 +61,16 @@ fn request_and_approve_produce_verifiable_annex_records() {
     let head = head_with_guardian(&admin, &device, &hex_key(&guardian));
     let req = request(&succ_admin, &hex_key(&succ_dev), &head, 1_000, "lost").unwrap();
     assert!(req.verify().is_ok());
+    assert_eq!(req.request_id(), Some(req.hash.as_str()));
 
     let app = approve(&guardian, &hex_key(&guardian), &req, 1_010).unwrap();
     assert!(app.verify().is_ok());
-    assert_eq!(app.request_id(), Some(req.hash.as_str()));
+    assert_eq!(app.request_id(), None);
+    assert!(matches!(
+        &app.entry,
+        id_directory::recovery::AnnexEntry::RecoveryApproval { request_id, .. }
+            if request_id == &req.hash
+    ));
 }
 
 #[test]

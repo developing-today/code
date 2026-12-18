@@ -58,7 +58,8 @@ fn create_assigns_task_for_installed_starter_role_and_records_event() {
             read: true,
             create: true,
             claim: true,
-            transition: true,
+            move_items: true,
+            close: true,
         },
     );
     surfaces.define_board(&owner, board, 100).unwrap();

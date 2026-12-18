@@ -29,7 +29,8 @@ fn upsert_bumps_version_and_rejects_bad_lifetime_bounds() {
     let mut def = RoleDefinition {
         name: "curator".to_owned(),
         ceiling: WorldScopes::GUEST,
-        lifetime_min_secs: 60,
+        powers: Default::default(),
+        lifetime_min_secs: 900,
         lifetime_max_secs: 3_600,
         quota_class: QuotaClass::default(),
         review: ReviewPolicy::default(),

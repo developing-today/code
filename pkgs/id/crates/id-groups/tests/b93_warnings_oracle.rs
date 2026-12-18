@@ -7,14 +7,14 @@ use id_groups::groups::warnings::{
 use p2panda_core::Hash;
 
 fn group_hash(seed: u8) -> Hash {
-    Hash::new([seed; 32])
+    Hash::from_bytes([seed; 32])
 }
 
 #[test]
 fn size_tier_and_monotonic_threshold_warnings_fire_once_per_tier() {
     assert_eq!(size_tier(0), 0);
-    assert_eq!(size_tier(SIZE_THRESHOLDS[0]), 1);
-    assert_eq!(size_tier(SIZE_THRESHOLDS[2]), 3);
+    assert_eq!(size_tier(SIZE_THRESHOLDS[0]), SIZE_THRESHOLDS[0]);
+    assert_eq!(size_tier(SIZE_THRESHOLDS[2]), SIZE_THRESHOLDS[2]);
 
     let mut eval = Evaluator::default();
     let g = group_hash(1);

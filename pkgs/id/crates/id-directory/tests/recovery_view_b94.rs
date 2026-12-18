@@ -21,7 +21,7 @@ fn relay_view_folds_head_and_computes_next_lamport() {
     let mut relay = RecoveryRelay::open(dir.path().join("rv.jsonl")).unwrap();
     let admin = SigningKey::from_bytes(&[70; 32]);
     let dev = SigningKey::from_bytes(&[71; 32]);
-    let gen = KeysetRecord::sign(
+    let generation = KeysetRecord::sign(
         &admin,
         1,
         "",
@@ -33,12 +33,13 @@ fn relay_view_folds_head_and_computes_next_lamport() {
         None,
     )
     .unwrap();
-    let gen_hash = gen.hash.clone();
-    relay.relay(RelayedRecord::Keyset(gen), 100).unwrap();
+    let generation_hash = generation.hash.clone();
+    relay.relay(RelayedRecord::Keyset(generation), 100).unwrap();
 
-    let view = RelayView::new(&relay, &gen_hash).unwrap();
+    let identity = hex_key(&admin);
+    let view = RelayView::new(&relay, &identity).unwrap();
     let head = view.head().unwrap();
-    assert_eq!(head.head_hash, gen_hash);
+    assert_eq!(head.head_hash, generation_hash);
     assert_eq!(view.next_lamport().unwrap(), 2);
 }
 
@@ -50,7 +51,7 @@ fn relay_view_finds_relayed_recovery_request() {
     let dev = SigningKey::from_bytes(&[73; 32]);
     let succ_admin = SigningKey::from_bytes(&[74; 32]);
     let succ_dev = SigningKey::from_bytes(&[75; 32]);
-    let gen = KeysetRecord::sign(
+    let generation = KeysetRecord::sign(
         &admin,
         1,
         "",
@@ -62,15 +63,15 @@ fn relay_view_finds_relayed_recovery_request() {
         None,
     )
     .unwrap();
-    let gen_hash = gen.hash.clone();
-    relay.relay(RelayedRecord::Keyset(gen), 100).unwrap();
+    relay.relay(RelayedRecord::Keyset(generation), 100).unwrap();
 
-    let head = RelayView::new(&relay, &gen_hash).unwrap().head().unwrap();
+    let identity = hex_key(&admin);
+    let head = RelayView::new(&relay, &identity).unwrap().head().unwrap();
     let req = request(&succ_admin, &hex_key(&succ_dev), &head, 200, "lost").unwrap();
     let req_hash = req.hash.clone();
     relay.relay(RelayedRecord::Annex(req), 205).unwrap();
 
-    let view = RelayView::new(&relay, &gen_hash).unwrap();
+    let view = RelayView::new(&relay, &identity).unwrap();
     assert!(view.request(&req_hash).is_some());
     assert!(view.request(&"0".repeat(64)).is_none());
 }

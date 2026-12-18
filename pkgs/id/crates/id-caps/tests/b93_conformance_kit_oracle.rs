@@ -1,18 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::conformance_kit::{ConformanceSuite, run_core_conformance_kit};
-use id_caps::platform_declaration::{ProviderIdentity, gemini_platform_declaration};
+use id_caps::declaration::ProviderIdentity;
+use id_caps::platform_declaration::gemini_platform_declaration;
 use id_caps::world_caps::PROVIDER_REGISTRY;
 
 fn sample_gemini_declaration() -> id_caps::platform_declaration::PlatformDeclaration {
-    gemini_platform_declaration(
-        ProviderIdentity {
-            key_hex: "aa".repeat(32),
-            label: "gemini-test".to_owned(),
-        },
-        1,
-        1_700_000_000,
-    )
+    gemini_platform_declaration(ProviderIdentity([0xaa; 32]), 1, 1_700_000_000)
 }
 
 #[test]
