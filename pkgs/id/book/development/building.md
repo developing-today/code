@@ -97,6 +97,13 @@ From `pkgs/id`, run `cargo run -p id-bevy-presenter -- focus-tour` for the publi
 
 ## Testing
 
+Run builds and test suites on Fleet against a pushed branch or SHA. Inspect the
+targeted plan locally with `bash .github/scripts/id-smoke-check.sh --print render`;
+this does not run Cargo. For a renderer parser or validation change, send the
+`render` selector to Fleet as described in the
+[Fleet build and test runbook](../../../fleet/doc/agents/remote-build-and-test.md).
+The renderer smoke does not exercise a live browser or desktop widget.
+
 Tests run under cargo-nextest where the justfile uses it. The recipes:
 
 | Recipe                        | What it runs                                                                                                                                                                                                                                                                                |

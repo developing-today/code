@@ -42,8 +42,8 @@ The `--repo` value is the repository to build or test. Fleet chooses the runner 
 
 ### Targeted ID smoke checks
 
-For a small ID change that needs a synchronous result before merge, select
-only the affected surfaces and dispatch them against the pushed ref:
+For a small ID change, dispatch only the affected surfaces against the pushed ref.
+Save the returned handle and follow it asynchronously before merging:
 
 ```sh
 fleet queue dispatch --repo developing-today/code --ref <branch-or-sha> \
@@ -52,7 +52,8 @@ fleet queue dispatch --repo developing-today/code --ref <branch-or-sha> \
 ```
 
 The choices are `core` (residency tests), `cli` (app manifest tests),
-`web` (HTML template tests), `reach` (ID Rust module coverage), `book`
+`web` (HTML template tests), `render` (portable renderer parser and validation
+integration tests), `reach` (ID Rust module coverage), `book`
 (ID documentation checks), and `roster` (app roster checks). They run
 sequentially as selected, with Rust incrementality disabled for this
 short-lived runner. Run `bash .github/scripts/id-smoke-check.sh --print web reach`
