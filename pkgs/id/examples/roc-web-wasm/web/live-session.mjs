@@ -249,3 +249,1562 @@ export class Timeline {
       items:state.items.map(item=>blend(prior.get(item.id),item))};
   }
 }
+
+// ============================================================================
+// Canonical id.run/v1 Universal Run Logger, Verifier, Adapters & Export Codecs
+// ============================================================================
+
+export const RUN_FORMAT = "id.run/v1";
+export const RUN_EXPORT_FORMAT = "id.run.export/v1";
+export const RUN_PACK_FORMAT = "id.run-pack/v1";
+export const RUN_MAX_FRAMES = 32768;
+export const RUN_MAX_BYTES = 16 * 1024 * 1024;
+export const RUN_MAX_FRAME_BYTES = 1024 * 1024;
+export const RUN_CHECKPOINT_STRIDE = 64;
+export const RUN_FRAME_KINDS = Object.freeze([
+  "start",
+  "pause",
+  "resume",
+  "restart",
+  "input",
+  "tick",
+  "setting",
+  "host_event",
+  "checkpoint",
+  "end",
+]);
+
+const RUN_MODES = new Set(["play", "next_tick"]);
+const U64_MAX = (1n << 64n) - 1n;
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+const SHA256_H0 = new Uint32Array([
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+]);
+
+function toByteView(data) {
+  if (typeof data === "string") return utf8.encode(data);
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  }
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  throw new TypeError("Expected string or BufferSource for SHA-256");
+}
+
+/**
+ * Synchronous standard FIPS 180-4 SHA-256 matching `crypto.subtle.digest("SHA-256", ...)`.
+ * Zero external dependencies and safe in browsers, Node, and Cloudflare Workers.
+ * @param {string | BufferSource} data
+ * @returns {string}
+ */
+export function sha256HexSync(data) {
+  const bytes = toByteView(data);
+  const len = bytes.length;
+  const totalLen = Math.ceil((len + 9) / 64) * 64;
+  const padded = new Uint8Array(totalLen);
+  padded.set(bytes, 0);
+  padded[len] = 0x80;
+  const bitLenHi = Math.floor(len / 0x20000000) >>> 0;
+  const bitLenLo = (len << 3) >>> 0;
+  const view = new DataView(padded.buffer);
+  view.setUint32(totalLen - 8, bitLenHi, false);
+  view.setUint32(totalLen - 4, bitLenLo, false);
+
+  const H = new Uint32Array(SHA256_H0);
+  const W = new Uint32Array(64);
+
+  for (let offset = 0; offset < totalLen; offset += 64) {
+    for (let t = 0; t < 16; t++) {
+      W[t] = view.getUint32(offset + t * 4, false);
+    }
+    for (let t = 16; t < 64; t++) {
+      const s0 = ((W[t - 15] >>> 7) | (W[t - 15] << 25)) ^ ((W[t - 15] >>> 18) | (W[t - 15] << 14)) ^ (W[t - 15] >>> 3);
+      const s1 = ((W[t - 2] >>> 17) | (W[t - 2] << 15)) ^ ((W[t - 2] >>> 19) | (W[t - 2] << 13)) ^ (W[t - 2] >>> 10);
+      W[t] = (W[t - 16] + s0 + W[t - 7] + s1) | 0;
+    }
+    let a = H[0], b = H[1], c = H[2], d = H[3];
+    let e = H[4], f = H[5], g = H[6], h = H[7];
+    for (let t = 0; t < 64; t++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + SHA256_K[t] + W[t]) | 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) | 0;
+      h = g; g = f; f = e; e = (d + temp1) | 0;
+      d = c; c = b; b = a; a = (temp1 + temp2) | 0;
+    }
+    H[0] = (H[0] + a) | 0;
+    H[1] = (H[1] + b) | 0;
+    H[2] = (H[2] + c) | 0;
+    H[3] = (H[3] + d) | 0;
+    H[4] = (H[4] + e) | 0;
+    H[5] = (H[5] + f) | 0;
+    H[6] = (H[6] + g) | 0;
+    H[7] = (H[7] + h) | 0;
+  }
+  let hex = "";
+  for (let i = 0; i < 8; i++) {
+    hex += (H[i] >>> 0).toString(16).padStart(8, "0");
+  }
+  return hex;
+}
+
+const isPlainObj = (v) =>
+  v !== null && typeof v === "object" && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+
+function checkRun(ok, reason) {
+  if (!ok) throw new Error(reason);
+}
+
+/**
+ * Canonical deterministic JSON serializer matching `super/sdk.mjs`:
+ * sorted keys, depth < 32, plain objects only, finite numbers only, bounded node budget.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function canonicalRunJson(value) {
+  let budget = 500000;
+  function visit(v, depth) {
+    checkRun(depth < 32 && --budget > 0, "JSON value too complex");
+    if (v === null || typeof v === "boolean") return v;
+    if (typeof v === "number") {
+      checkRun(Number.isFinite(v), "Expected finite JSON number");
+      return v;
+    }
+    if (typeof v === "string") {
+      checkRun(v.length <= 1048576, "String too large");
+      return v;
+    }
+    if (Array.isArray(v)) {
+      checkRun(v.length <= budget, "Array too large");
+      const arr = new Array(v.length);
+      for (let i = 0; i < v.length; i++) {
+        checkRun(Object.hasOwn(v, i) && v[i] !== undefined, "Expected dense JSON array");
+        arr[i] = visit(v[i], depth + 1);
+      }
+      return arr;
+    }
+    checkRun(isPlainObj(v), "Expected plain JSON data");
+    const out = Object.create(null);
+    for (const k of Object.keys(v).sort()) {
+      const prop = v[k];
+      checkRun(prop !== undefined, `Expected defined JSON value for "${k}"`);
+      out[k] = visit(prop, depth + 1);
+    }
+    return out;
+  }
+  return JSON.stringify(visit(value, 0));
+}
+
+const canonicalClone = (v) => JSON.parse(canonicalRunJson(v));
+
+/**
+ * Normalize a `u64` seed (bigint, safe non-negative integer, or decimal string) into canonical decimal string.
+ * @param {number | bigint | string} seed
+ * @returns {string}
+ */
+export function canonicalSeed(seed = 0n) {
+  if (typeof seed === "bigint") {
+    checkRun(seed >= 0n && seed <= U64_MAX, "Seed out of u64 range");
+    return seed.toString(10);
+  }
+  if (typeof seed === "number") {
+    checkRun(Number.isSafeInteger(seed) && seed >= 0, "Numeric seed must be a non-negative safe integer");
+    return String(seed);
+  }
+  if (typeof seed === "string") {
+    const trimmed = seed.trim();
+    checkRun(/^\d{1,20}$/.test(trimmed), "String seed must be canonical u64 decimal digits");
+    const n = BigInt(trimmed);
+    checkRun(n <= U64_MAX, "Seed out of u64 range");
+    return n.toString(10);
+  }
+  throw new Error("Invalid u64 seed");
+}
+
+export function hashSettingsSync(settings = {}) {
+  checkRun(isPlainObj(settings), "Settings must be a plain object");
+  return sha256HexSync(canonicalRunJson(settings));
+}
+
+const validIdToken = (v, max = 128) => typeof v === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$/.test(v) && v.length <= max;
+
+function normalizeParticipants(list) {
+  if (list === undefined) return [{ seat: 1, playerId: "local" }];
+  checkRun(Array.isArray(list) && list.length >= 1 && list.length <= 16, "Participants must be 1..16 entries");
+  const seen = new Set();
+  return list.map((p) => {
+    checkRun(isPlainObj(p) && Number.isInteger(p.seat) && p.seat >= 1 && p.seat <= 16, "Invalid participant seat");
+    checkRun(!seen.has(p.seat), "Duplicate participant seat");
+    seen.add(p.seat);
+    const out = { seat: p.seat };
+    if (p.playerId !== undefined && p.playerId !== null) {
+      checkRun(typeof p.playerId === "string" && p.playerId.length > 0 && p.playerId.length <= 128, "Invalid playerId");
+      out.playerId = p.playerId;
+    }
+    if (p.name !== undefined && p.name !== null) out.name = String(p.name).slice(0, 64);
+    if (p.actorType !== undefined) out.actorType = String(p.actorType);
+    if (p.aiMode !== undefined) out.aiMode = String(p.aiMode);
+    return out;
+  });
+}
+
+function normalizeHeader(opts) {
+  checkRun(isPlainObj(opts), "Run header must be an object");
+  const runId = opts.runId ?? (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : "run-" + Math.random().toString(36).slice(2, 14));
+  checkRun(validIdToken(runId, 128), "Invalid runId");
+  checkRun(typeof opts.appId === "string" && /^[a-z0-9][a-z0-9_-]{0,79}$/.test(opts.appId), "Invalid appId");
+  const buildSha256 = opts.buildSha256 ?? "unpinned";
+  checkRun(typeof buildSha256 === "string" && buildSha256.length >= 1 && buildSha256.length <= 128, "Invalid buildSha256");
+  const modeRoot = opts.modeRoot ?? "player";
+  checkRun(typeof modeRoot === "string" && /^[a-z0-9_-]{1,32}$/.test(modeRoot), "Invalid modeRoot");
+  const settings = canonicalClone(opts.settings ?? {});
+  checkRun(isPlainObj(settings), "Settings must be a plain object");
+  const settingsHash = hashSettingsSync(settings);
+  if (opts.settingsHash !== undefined) {
+    checkRun(opts.settingsHash === settingsHash, "settingsHash mismatch");
+  }
+  const startedAt = opts.startedAt ?? Date.now();
+  checkRun(Number.isSafeInteger(startedAt) && startedAt >= 0, "Invalid startedAt timestamp");
+  const header = {
+    format: RUN_FORMAT,
+    runId,
+    appId: opts.appId,
+    appVersion: String(opts.appVersion ?? "1"),
+    buildSha256,
+    modeRoot,
+    ...(opts.worldId != null ? { worldId: String(opts.worldId) } : {}),
+    ...(opts.cabinetId != null ? { cabinetId: String(opts.cabinetId) } : {}),
+    ...(opts.instanceId != null ? { instanceId: String(opts.instanceId) } : {}),
+    seed: canonicalSeed(opts.seed ?? 0n),
+    settings,
+    settingsHash,
+    startedAt,
+    participants: normalizeParticipants(opts.participants),
+    offline: Boolean(opts.offline),
+    consent: {
+      privateArchive: Boolean(opts.consent?.privateArchive),
+      publicGraph: Boolean(opts.consent?.publicGraph),
+    },
+  };
+  return canonicalClone(header);
+}
+
+/**
+ * Adapt either a `WebWasmApp`-shaped guest or a `super/sdk.mjs` pure JS reducer
+ * into a uniform synchronous guest interface for `RunSession` & `verifyRunTranscript`.
+ */
+export function adaptRunGuest(target, seed = 0n, settings = {}) {
+  if (!target) return null;
+  if (typeof target.update === "function" && typeof target.snapshot === "function") {
+    return target;
+  }
+  if (typeof target.init === "function" && typeof target.step === "function") {
+    let curSeed = Number(BigInt.asUintN(53, BigInt(seed)));
+    let curSettings = canonicalClone(settings ?? {});
+    let curInput = {};
+    let state = target.init(curSeed, canonicalClone(curSettings));
+    return {
+      update(_seat, text) {
+        let parsed = text;
+        if (typeof text === "string") {
+          try { parsed = JSON.parse(text); } catch { /* keep string */ }
+        }
+        if (isPlainObj(parsed)) {
+          if (target.validInput) checkRun(target.validInput(canonicalClone(parsed)) === true, "Invalid control");
+          curInput = parsed;
+        }
+      },
+      sendHostEvent(ev) {
+        if (ev?.cap === "time.tick") {
+          if (target.finished?.(canonicalClone(state))) return;
+          state = target.step(canonicalClone(state), canonicalClone(curInput), canonicalClone(curSettings));
+        }
+      },
+      configure(nextSettings) {
+        curSettings = canonicalClone(nextSettings);
+        if (target.validSettings) checkRun(target.validSettings(canonicalClone(curSettings)) === true, "Invalid settings");
+        if (target.configure) state = target.configure(canonicalClone(state), canonicalClone(curSettings));
+      },
+      reset(nextSeed) {
+        curSeed = Number(BigInt.asUintN(53, BigInt(nextSeed)));
+        curInput = {};
+        state = target.init(curSeed, canonicalClone(curSettings));
+      },
+      snapshot() {
+        return canonicalRunJson(state);
+      },
+      records() {
+        return canonicalClone(state);
+      },
+    };
+  }
+  throw new TypeError("Unsupported guest shape for id.run/v1");
+}
+
+/**
+ * Stateful deterministic full-lifecycle recorder for `id.run/v1`.
+ */
+export class RunSession {
+  constructor(options = {}) {
+    this._clock = typeof options.clock === "function" ? options.clock : () => Date.now();
+    this._isOffline = typeof options.isOffline === "function"
+      ? () => Boolean(options.isOffline())
+      : () => Boolean(options.offline) || (typeof navigator !== "undefined" && navigator.onLine === false);
+    this._maxFrames = Number.isInteger(options.maxFrames) && options.maxFrames > 0 ? options.maxFrames : RUN_MAX_FRAMES;
+    this._maxBytes = Number.isInteger(options.maxBytes) && options.maxBytes > 0 ? options.maxBytes : RUN_MAX_BYTES;
+    this._maxFrameBytes = Number.isInteger(options.maxFrameBytes) && options.maxFrameBytes > 0 ? options.maxFrameBytes : RUN_MAX_FRAME_BYTES;
+    this._checkpointStride = Number.isInteger(options.checkpointStride) && options.checkpointStride > 0 ? options.checkpointStride : RUN_CHECKPOINT_STRIDE;
+    this._overflow = options.overflow === "ring" ? "ring" : "seal";
+    this._getSnapshot = typeof options.getSnapshot === "function" ? options.getSnapshot : null;
+    this._getRecords = typeof options.getRecords === "function" ? options.getRecords : null;
+    this._guest = options.guest ? adaptRunGuest(options.guest, options.seed ?? 0n, options.settings ?? {}) : null;
+
+    const initialHeader = normalizeHeader({
+      ...options,
+      buildSha256: options.buildSha256 ?? this._guest?.buildSha256 ?? "unpinned",
+      seed: options.seed ?? this._guest?.seed ?? 0n,
+      startedAt: options.startedAt ?? this._clock(),
+      offline: this._isOffline(),
+    });
+    this._header = initialHeader;
+    this._frames = [];
+    this._frameByteSizes = [];
+    this._headerBytes = utf8.encode(canonicalRunJson(this._header)).length;
+    this._totalBytes = this._headerBytes;
+    this._lastAtMs = initialHeader.startedAt;
+    this._lifecycle = "awaiting_start";
+    this._nextSeq = 1;
+    this._updates = 0;
+    this._ticks = 0;
+    this._rounds = 1;
+    this._currentSeed = initialHeader.seed;
+    this._currentSettings = canonicalClone(initialHeader.settings);
+    this._currentSettingsHash = initialHeader.settingsHash;
+    this._nextTickAssisted = false;
+    this._settingsChanged = false;
+    this._restarted = false;
+    this._offline = Boolean(initialHeader.offline);
+    this._truncated = false;
+    this._truncationReason = null;
+    this._firstRetainedSeq = 1;
+    this._droppedCount = 0;
+    this._endedAt = null;
+    this._finalStateHash = null;
+    this._finalRecords = null;
+    this._listeners = new Set();
+  }
+
+  get lifecycle() { return this._lifecycle; }
+  get runId() { return this._header.runId; }
+  get nextTickAssisted() { return this._nextTickAssisted; }
+  get settingsChanged() { return this._settingsChanged; }
+  get restarted() { return this._restarted; }
+  get offline() { return this._offline; }
+  get truncated() { return this._truncated; }
+  get header() {
+    return canonicalClone({ ...this._header, offline: this._offline });
+  }
+  get frames() {
+    return canonicalClone(this._frames);
+  }
+  get summary() {
+    return {
+      format: RUN_FORMAT,
+      runId: this._header.runId,
+      appId: this._header.appId,
+      buildSha256: this._header.buildSha256,
+      seed: this._currentSeed,
+      initialSeed: this._header.seed,
+      settingsHash: this._currentSettingsHash,
+      startedAt: this._header.startedAt,
+      endedAt: this._endedAt,
+      lifecycle: this._lifecycle,
+      frameCount: this._frames.length,
+      totalBytes: this._totalBytes,
+      updates: this._updates,
+      ticks: this._ticks,
+      rounds: this._rounds,
+      nextTickAssisted: this._nextTickAssisted,
+      settingsChanged: this._settingsChanged,
+      restarted: this._restarted,
+      offline: this._offline,
+      truncated: this._truncated,
+      firstRetainedSeq: this._firstRetainedSeq,
+      droppedCount: this._droppedCount,
+      truncationReason: this._truncationReason ?? null,
+      truncationBlockedOfficial: this._truncated,
+      finalStateHash: this._finalStateHash ?? null,
+      records: this._finalRecords ? canonicalClone(this._finalRecords) : this._readRecords(),
+    };
+  }
+
+  watch(fn) {
+    this._listeners.add(fn);
+    return () => this._listeners.delete(fn);
+  }
+
+  _readStateHash() {
+    let snap = null;
+    if (this._getSnapshot) {
+      snap = this._getSnapshot();
+    } else if (this._guest && typeof this._guest.snapshot === "function") {
+      snap = this._guest.snapshot();
+    }
+    if (snap === null || snap === undefined) return undefined;
+    const text = typeof snap === "string" ? snap : canonicalRunJson(snap);
+    return sha256HexSync(text);
+  }
+
+  _readRecords() {
+    try {
+      if (this._getRecords) return canonicalClone(this._getRecords());
+      if (this._guest && typeof this._guest.records === "function") {
+        const rec = this._guest.records();
+        return rec === null || rec === undefined ? null : canonicalClone(rec);
+      }
+    } catch { /* ignore readback errors */ }
+    return null;
+  }
+
+  _appendFrame(kind, { mode, dtMs, nowMs, seat = 0, playerId, payload = {}, stateHash } = {}) {
+    const seq = this._nextSeq++;
+    const offline = this._isOffline();
+    if (offline) this._offline = true;
+    const frame = {
+      seq,
+      kind,
+      ...(mode !== undefined ? { mode } : {}),
+      dtMs,
+      ...(nowMs !== undefined ? { nowMs } : {}),
+      seat,
+      ...(playerId !== undefined && playerId !== null ? { playerId: String(playerId) } : {}),
+      offline,
+      payload: canonicalClone(payload ?? {}),
+      ...(stateHash !== undefined ? { stateHash } : {}),
+    };
+    const encoded = canonicalRunJson(frame);
+    const size = utf8.encode(encoded).length;
+    if (size > this._maxFrameBytes) {
+      this._truncated = true;
+      this._truncationReason = "frame_byte_limit";
+      throw new Error("Run frame exceeds 1 MiB byte cap");
+    }
+    if (this._overflow === "seal") {
+      if (this._frames.length >= this._maxFrames || this._totalBytes + size > this._maxBytes) {
+        this._truncated = true;
+        this._truncationReason = this._frames.length >= this._maxFrames ? "frame_limit" : "byte_limit";
+        return { accepted: false, truncated: true, reason: this._truncationReason, firstRetainedSeq: this._firstRetainedSeq };
+      }
+    } else {
+      while (
+        this._frames.length > 0 &&
+        (this._frames.length >= this._maxFrames || this._totalBytes + size > this._maxBytes)
+      ) {
+        this._frames.shift();
+        const evictedSize = this._frameByteSizes.shift();
+        this._totalBytes -= evictedSize;
+        this._droppedCount++;
+        this._truncated = true;
+        this._truncationReason = this._frames.length >= this._maxFrames ? "frame_limit" : "byte_limit";
+      }
+      if (this._frames.length) this._firstRetainedSeq = this._frames[0].seq;
+      else this._firstRetainedSeq = seq;
+    }
+    this._frames.push(frame);
+    this._frameByteSizes.push(size);
+    this._totalBytes += size;
+    for (const fn of [...this._listeners]) {
+      try { fn(canonicalClone(frame), this.summary); } catch { /* isolate watcher */ }
+    }
+    return { accepted: true, truncated: this._truncated, frame: canonicalClone(frame) };
+  }
+
+  _advanceClock(nowMs) {
+    const rawNow = nowMs ?? this._clock();
+    checkRun(Number.isSafeInteger(rawNow) && rawNow >= 0, "Invalid clock timestamp");
+    const clampedNow = Math.max(this._lastAtMs, rawNow);
+    const dtMs = clampedNow - this._lastAtMs;
+    this._lastAtMs = clampedNow;
+    return { dtMs, nowMs: clampedNow };
+  }
+
+  start({ paused = false, bootstrap = undefined, seat = 0, playerId = undefined, nowMs = undefined, payload = undefined } = {}) {
+    checkRun(this._lifecycle === "awaiting_start", "Run already started");
+    const ts = nowMs ?? this._header.startedAt;
+    this._lastAtMs = Math.max(this._lastAtMs, ts);
+    this._lifecycle = paused ? "paused" : "playing";
+    const stateHash = this._readStateHash();
+    const res = this._appendFrame("start", {
+      dtMs: 0,
+      nowMs: ts,
+      seat,
+      playerId,
+      payload: {
+        ...(isPlainObj(payload) ? payload : {}),
+        paused: Boolean(paused),
+        ...(Array.isArray(bootstrap) && bootstrap.length ? { bootstrap } : {}),
+        seed: this._currentSeed,
+        settings: this._currentSettings,
+        settingsHash: this._currentSettingsHash,
+      },
+      stateHash,
+    });
+    return res.frame ?? null;
+  }
+
+  pause({ seat = 1, playerId = undefined, reason = undefined, nowMs = undefined } = {}) {
+    checkRun(this._lifecycle === "playing", "Cannot pause unless playing");
+    const { dtMs, nowMs: ts } = this._advanceClock(nowMs);
+    this._lifecycle = "paused";
+    const stateHash = this._readStateHash();
+    return this._appendFrame("pause", {
+      dtMs,
+      nowMs: ts,
+      seat,
+      playerId,
+      payload: reason ? { reason: String(reason) } : {},
+      stateHash,
+    }).frame ?? null;
+  }
+
+  resume({ seat = 1, playerId = undefined, reason = undefined, nowMs = undefined } = {}) {
+    checkRun(this._lifecycle === "paused", "Cannot resume unless paused");
+    const { dtMs, nowMs: ts } = this._advanceClock(nowMs);
+    this._lifecycle = "playing";
+    const stateHash = this._readStateHash();
+    return this._appendFrame("resume", {
+      dtMs,
+      nowMs: ts,
+      seat,
+      playerId,
+      payload: reason ? { reason: String(reason) } : {},
+      stateHash,
+    }).frame ?? null;
+  }
+
+  input(data, { seat = 1, playerId = undefined, actorType = undefined, aiMode = undefined, apply = true, nowMs = undefined } = {}) {
+    checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Run has not started or has ended");
+    checkRun(Number.isInteger(seat) && seat >= 1 && seat <= 16, "Invalid input seat");
+    if (apply && this._guest) {
+      if (typeof data === "string") this._guest.update(seat, data);
+      else if (isPlainObj(data) && typeof data.text === "string") this._guest.update(seat, data.text);
+      else this._guest.update(seat, data);
+    }
+    this._updates++;
+    const { dtMs, nowMs: ts } = this._advanceClock(nowMs);
+    const basePayload = typeof data === "string" ? { text: data } : isPlainObj(data) ? { ...data } : { value: data };
+    if (actorType) basePayload.actorType = String(actorType);
+    if (aiMode) basePayload.aiMode = String(aiMode);
+    const stateHash = this._updates % this._checkpointStride === 0 ? this._readStateHash() : undefined;
+    return this._appendFrame("input", {
+      dtMs,
+      nowMs: ts,
+      seat,
+      playerId,
+      payload: basePayload,
+      stateHash,
+    }).frame ?? null;
+  }
+
+  tick({ interval = 16, mode = "play", now = undefined, preInputs = undefined, apply = true, seat = 0, playerId = undefined } = {}) {
+    checkRun(RUN_MODES.has(mode), "Invalid tick mode: " + mode);
+    if (mode === "play") {
+      checkRun(this._lifecycle === "playing", "Cannot emit play tick while paused; use next_tick");
+    } else {
+      checkRun(this._lifecycle === "paused", "next_tick requires paused state");
+      this._nextTickAssisted = true;
+    }
+    checkRun(Number.isSafeInteger(interval) && interval > 0 && interval <= 3600000, "Invalid tick interval");
+    const hostNow = now ?? this._clock();
+    checkRun(Number.isSafeInteger(hostNow) && hostNow >= 0, "Invalid host tick timestamp");
+    if (apply && this._guest) {
+      if (Array.isArray(preInputs)) {
+        for (const p of preInputs) {
+          this._guest.update(p.seat ?? 1, p.text);
+        }
+      }
+      this._guest.sendHostEvent({ cap: "time.tick", interval, now: hostNow });
+    }
+    this._updates++;
+    this._ticks++;
+    const { dtMs, nowMs: ts } = this._advanceClock(hostNow);
+    const shouldHash = mode === "next_tick" || this._updates % this._checkpointStride === 0;
+    const stateHash = shouldHash ? this._readStateHash() : undefined;
+    return this._appendFrame("tick", {
+      mode,
+      dtMs,
+      nowMs: ts,
+      seat,
+      playerId,
+      payload: {
+        interval,
+        now: hostNow,
+        ...(Array.isArray(preInputs) && preInputs.length ? { preInputs } : {}),
+      },
+      stateHash,
+    }).frame ?? null;
+  }
+
+  nextTick(options = {}) {
+    return this.tick({ ...options, mode: "next_tick" });
+  }
+
+  hostEvent(eventObj, { apply = true, seat = 0, playerId = undefined, nowMs = undefined } = {}) {
+    checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Run has not started or has ended");
+    checkRun(isPlainObj(eventObj), "Host event must be a plain object");
+    if (apply && this._guest) {
+      this._guest.sendHostEvent(eventObj);
+    }
+    this._updates++;
+    const { dtMs, nowMs: ts } = this._advanceClock(nowMs);
+    const stateHash = this._updates % this._checkpointStride === 0 ? this._readStateHash() : undefined;
+    return this._appendFrame("host_event", {
+      dtMs,
+      nowMs: ts,
+      seat,
+      playerId,
+      payload: { event: canonicalClone(eventObj) },
+      stateHash,
+    }).frame ?? null;
+  }
+
+  setting(nextOrDelta, { delta = undefined, merge = false, seat = 1, playerId = undefined, apply = true, nowMs = undefined } = {}) {
+    checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Run has not started or has ended");
+    checkRun(isPlainObj(nextOrDelta), "Settings change must be a plain object");
+    const nextSettings = merge
+      ? canonicalClone({ ...this._currentSettings, ...nextOrDelta })
+      : canonicalClone(nextOrDelta);
+    const deltaObj = delta !== undefined ? canonicalClone(delta) : canonicalClone(nextOrDelta);
+    if (apply && this._guest && typeof this._guest.configure === "function") {
+      this._guest.configure(nextSettings);
+    }
+    this._currentSettings = nextSettings;
+    this._currentSettingsHash = hashSettingsSync(nextSettings);
+    this._settingsChanged = true;
+    const { dtMs, nowMs: ts } = this._advanceClock(nowMs);
+    const stateHash = this._readStateHash();
+    return this._appendFrame("setting", {
+      dtMs,
+      nowMs: ts,
+      seat,
+      playerId,
+      payload: {
+        delta: deltaObj,
+        settings: this._currentSettings,
+        settingsHash: this._currentSettingsHash,
+      },
+      stateHash,
+    }).frame ?? null;
+  }
+
+  restart({
+    seed = undefined,
+    settings = undefined,
+    paused = false,
+    mode = "reinit",
+    text = undefined,
+    bootstrap = undefined,
+    trigger = "restart",
+    seat = 1,
+    playerId = undefined,
+    apply = true,
+    nowMs = undefined,
+  } = {}) {
+    checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Cannot restart before start or after end");
+    const nextSeed = seed !== undefined ? canonicalSeed(seed) : this._currentSeed;
+    if (settings !== undefined) {
+      checkRun(isPlainObj(settings), "Restart settings must be a plain object");
+      this._currentSettings = canonicalClone(settings);
+      this._currentSettingsHash = hashSettingsSync(this._currentSettings);
+      this._settingsChanged = true;
+    }
+    if (apply && this._guest) {
+      if (mode === "event" && typeof text === "string") {
+        this._guest.update(seat, text);
+      } else if (typeof this._guest.reset === "function") {
+        this._guest.reset(BigInt(nextSeed));
+        if (Array.isArray(bootstrap)) {
+          for (const b of bootstrap) {
+            if (b?.hostEvent) this._guest.sendHostEvent(b.hostEvent);
+            else if (b?.text !== undefined) this._guest.update(b.seat ?? 1, b.text);
+          }
+        }
+      }
+    }
+    this._currentSeed = nextSeed;
+    this._rounds++;
+    this._restarted = true;
+    this._lifecycle = paused ? "paused" : "playing";
+    const { dtMs, nowMs: ts } = this._advanceClock(nowMs);
+    const stateHash = this._readStateHash();
+    return this._appendFrame("restart", {
+      dtMs,
+      nowMs: ts,
+      seat,
+      playerId,
+      payload: {
+        seed: this._currentSeed,
+        mode,
+        paused: Boolean(paused),
+        trigger: String(trigger),
+        ...(text !== undefined ? { text } : {}),
+        ...(Array.isArray(bootstrap) && bootstrap.length ? { bootstrap } : {}),
+        settings: this._currentSettings,
+        settingsHash: this._currentSettingsHash,
+      },
+      stateHash,
+    }).frame ?? null;
+  }
+
+  checkpoint({ seat = 0, playerId = undefined, label = undefined, nowMs = undefined } = {}) {
+    checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Cannot checkpoint before start or after end");
+    const { dtMs, nowMs: ts } = this._advanceClock(nowMs);
+    const stateHash = this._readStateHash();
+    return this._appendFrame("checkpoint", {
+      dtMs,
+      nowMs: ts,
+      seat,
+      playerId,
+      payload: label ? { label: String(label) } : {},
+      stateHash,
+    }).frame ?? null;
+  }
+
+  end({ reason = "finished", seat = 0, playerId = undefined, nowMs = undefined } = {}) {
+    checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Cannot end before start or after end");
+    const { dtMs, nowMs: ts } = this._advanceClock(nowMs);
+    this._lifecycle = "ended";
+    this._endedAt = ts;
+    this._finalRecords = this._readRecords();
+    this._finalStateHash = this._readStateHash() ?? null;
+    return this._appendFrame("end", {
+      dtMs,
+      nowMs: ts,
+      seat,
+      playerId,
+      payload: {
+        reason: String(reason),
+        ...(this._finalRecords?.app_result ? { app_result: this._finalRecords.app_result } : {}),
+      },
+      stateHash: this._finalStateHash ?? undefined,
+    }).frame ?? null;
+  }
+
+  exportBundle() {
+    return {
+      format: RUN_FORMAT,
+      header: this.header,
+      frames: this.frames,
+      summary: this.summary,
+    };
+  }
+}
+
+/**
+ * Validate and deterministically re-simulate an `id.run/v1` transcript from scratch.
+ * Never calls `restore()` on untrusted transcript snapshot payloads!
+ */
+export async function verifyRunTranscript(bundle, options = {}) {
+  const maxSteps = Number.isInteger(options.maxSteps) && options.maxSteps > 0 ? options.maxSteps : RUN_MAX_FRAMES;
+  const maxCpuMs = typeof options.maxCpuMs === "number" && options.maxCpuMs > 0 ? options.maxCpuMs : Infinity;
+  const yieldStride = Number.isInteger(options.yieldStride) && options.yieldStride > 0 ? options.yieldStride : RUN_CHECKPOINT_STRIDE;
+  const fail = (status, error, extra = {}) => {
+    const out = { ok: false, verified: false, status, error, ...extra };
+    if (options.throwOnError) throw new Error(error);
+    return out;
+  };
+  const diverge = (updateIdx, seq, expectedHash, actualHash) => {
+    const msg = "State diverged at update " + updateIdx;
+    const out = {
+      ok: false,
+      verified: false,
+      status: "diverged",
+      divergedAtUpdate: updateIdx,
+      divergedAtSeq: seq,
+      expectedHash,
+      actualHash,
+      error: msg,
+    };
+    if (options.throwOnDiverge || options.throwOnError) throw new Error(msg);
+    return out;
+  };
+
+  let header, frames;
+  try {
+    checkRun(isPlainObj(bundle), "Run bundle must be an object");
+    if (bundle.truncated === true || bundle.summary?.truncated === true) {
+      return fail("truncated", "Run transcript is truncated and cannot verify as complete");
+    }
+    checkRun(bundle.header?.format === RUN_FORMAT, "Expected id.run/v1 header");
+    header = normalizeHeader(bundle.header);
+    checkRun(Array.isArray(bundle.frames) && bundle.frames.length >= 1 && bundle.frames.length <= RUN_MAX_FRAMES, "Invalid frame count");
+    frames = bundle.frames;
+  } catch (err) {
+    return fail("invalid_schema", err.message);
+  }
+
+  if (options.expectedBuildSha256 && header.buildSha256 !== options.expectedBuildSha256) {
+    return fail("build_mismatch", "Build SHA-256 mismatch", {
+      expectedBuildSha256: options.expectedBuildSha256,
+      actualBuildSha256: header.buildSha256,
+    });
+  }
+
+  let totalBytes = utf8.encode(canonicalRunJson(header)).length;
+  let lifecycle = "awaiting_start";
+  let nextTickAssisted = false;
+  let settingsChanged = false;
+  let restarted = false;
+  let offline = Boolean(header.offline);
+  let lastNowMs = null;
+
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    if (!isPlainObj(f)) return fail("invalid_frame", "Frame must be an object", { seq: i + 1 });
+    if (f.seq !== i + 1) return fail("seq_mismatch", "Non-contiguous frame seq", { expectedSeq: i + 1, actualSeq: f.seq });
+    if (!RUN_FRAME_KINDS.includes(f.kind)) return fail("invalid_kind", "Unknown frame kind", { seq: f.seq });
+    if (!Number.isSafeInteger(f.dtMs) || f.dtMs < 0) return fail("invalid_time", "Invalid frame dtMs", { seq: f.seq });
+    if (f.nowMs !== undefined) {
+      if (!Number.isSafeInteger(f.nowMs) || f.nowMs < 0 || (lastNowMs !== null && f.nowMs < lastNowMs)) {
+        return fail("invalid_time", "Non-monotonic frame nowMs", { seq: f.seq });
+      }
+      lastNowMs = f.nowMs;
+    }
+    if (!Number.isInteger(f.seat) || f.seat < 0 || f.seat > 16) return fail("invalid_seat", "Invalid frame seat", { seq: f.seq });
+    if (typeof f.offline !== "boolean") return fail("invalid_frame", "Frame offline must be boolean", { seq: f.seq });
+    if (f.offline) offline = true;
+    if (f.stateHash !== undefined && !hashPattern.test(f.stateHash)) {
+      return fail("invalid_hash", "Invalid frame stateHash", { seq: f.seq });
+    }
+    let frameSize;
+    try {
+      frameSize = utf8.encode(canonicalRunJson(f)).length;
+    } catch (err) {
+      return fail("invalid_frame", err.message, { seq: f.seq });
+    }
+    if (frameSize > RUN_MAX_FRAME_BYTES || totalBytes + frameSize > RUN_MAX_BYTES) {
+      return fail("byte_limit", "Run transcript exceeds byte cap", { seq: f.seq });
+    }
+    totalBytes += frameSize;
+
+    // Lifecycle MBT state transitions
+    if (i === 0) {
+      if (f.kind !== "start") return fail("invalid_lifecycle", "First frame must be start", { seq: f.seq });
+      lifecycle = f.payload?.paused ? "paused" : "playing";
+    } else {
+      if (lifecycle === "ended") return fail("invalid_lifecycle", "Frame present after end", { seq: f.seq });
+      if (f.kind === "start") return fail("invalid_lifecycle", "Duplicate start frame", { seq: f.seq });
+      if (f.kind === "pause") {
+        if (lifecycle !== "playing") return fail("invalid_lifecycle", "pause requires playing state", { seq: f.seq });
+        lifecycle = "paused";
+      } else if (f.kind === "resume") {
+        if (lifecycle !== "paused") return fail("invalid_lifecycle", "resume requires paused state", { seq: f.seq });
+        lifecycle = "playing";
+      } else if (f.kind === "tick") {
+        if (!RUN_MODES.has(f.mode)) return fail("invalid_mode", "tick frame requires mode play or next_tick", { seq: f.seq });
+        if (f.mode === "play") {
+          if (lifecycle !== "playing") {
+            return fail("invalid_mode", "Cannot disguise next_tick as play while paused", { seq: f.seq });
+          }
+        } else {
+          if (lifecycle !== "paused") {
+            return fail("invalid_mode", "next_tick requires paused state", { seq: f.seq });
+          }
+          nextTickAssisted = true;
+        }
+      } else if (f.kind === "setting") {
+        settingsChanged = true;
+        if (f.payload?.settings !== undefined && f.payload?.settingsHash !== undefined) {
+          if (hashSettingsSync(f.payload.settings) !== f.payload.settingsHash) {
+            return fail("settings_hash_mismatch", "Settings hash mismatch at frame " + f.seq, { seq: f.seq });
+          }
+        }
+      } else if (f.kind === "restart") {
+        restarted = true;
+        lifecycle = f.payload?.paused ? "paused" : "playing";
+      } else if (f.kind === "end") {
+        lifecycle = "ended";
+      }
+    }
+  }
+
+  if (typeof options.createGuest !== "function") {
+    return {
+      ok: true,
+      verified: false,
+      replayed: false,
+      status: "structure_ok",
+      updates: 0,
+      ticks: frames.filter((f) => f.kind === "tick").length,
+      rounds: 1 + frames.filter((f) => f.kind === "restart").length,
+      ended: lifecycle === "ended",
+      nextTickAssisted,
+      settingsChanged,
+      restarted,
+      offline,
+    };
+  }
+
+  let currentSettings = canonicalClone(header.settings);
+  let guest = adaptRunGuest(await options.createGuest(BigInt(header.seed), header, bundle), BigInt(header.seed), currentSettings);
+  let updates = 0;
+  let ticks = 0;
+  let rounds = 1;
+  const startedCpu = Date.now();
+  let lastSnap = null;
+  let lastHash = null;
+
+  const verifyCheckpoint = (f, updateIdx) => {
+    if (f.stateHash === undefined && f.snapshot === undefined) return null;
+    const rawSnap = guest.snapshot();
+    lastSnap = rawSnap;
+    const actualHash = sha256HexSync(typeof rawSnap === "string" ? rawSnap : canonicalRunJson(rawSnap));
+    lastHash = actualHash;
+    if (f.stateHash !== undefined && actualHash !== f.stateHash) {
+      return diverge(updateIdx, f.seq, f.stateHash, actualHash);
+    }
+    if (f.snapshot !== undefined && rawSnap !== f.snapshot) {
+      return diverge(updateIdx, f.seq, sha256HexSync(f.snapshot), actualHash);
+    }
+    return null;
+  };
+
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    if (updates >= maxSteps || (i > 0 && i % 16 === 0 && Date.now() - startedCpu > maxCpuMs)) {
+      return {
+        ok: true,
+        verified: false,
+        replayed: false,
+        status: "partial_budget",
+        verifiedUpToSeq: i,
+        updates,
+        ticks,
+        rounds,
+        nextTickAssisted,
+        settingsChanged,
+        restarted,
+        offline,
+        reason: "step_or_cpu_budget_exceeded",
+      };
+    }
+
+    if (f.kind === "start") {
+      if (Array.isArray(f.payload?.bootstrap)) {
+        for (const b of f.payload.bootstrap) {
+          if (b?.hostEvent) guest.sendHostEvent(b.hostEvent);
+          else if (b?.text !== undefined) guest.update(b.seat ?? 1, b.text);
+        }
+      }
+    } else if (f.kind === "input") {
+      const p = f.payload;
+      if (isPlainObj(p) && typeof p.text === "string" && Object.keys(p).every((k) => ["text", "actorType", "aiMode"].includes(k))) {
+        guest.update(f.seat || 1, p.text);
+      } else {
+        guest.update(f.seat || 1, p);
+      }
+      updates++;
+    } else if (f.kind === "host_event") {
+      guest.sendHostEvent(f.payload?.event ?? f.payload);
+      updates++;
+    } else if (f.kind === "tick") {
+      if (Array.isArray(f.payload?.preInputs)) {
+        for (const p of f.payload.preInputs) {
+          guest.update(p.seat ?? 1, p.text);
+        }
+      }
+      const interval = f.payload?.interval ?? 16;
+      const now = f.payload?.now ?? f.nowMs ?? 0;
+      guest.sendHostEvent({ cap: "time.tick", interval, now });
+      updates++;
+      ticks++;
+    } else if (f.kind === "setting") {
+      currentSettings = canonicalClone(f.payload?.settings ?? currentSettings);
+      if (typeof guest.configure === "function") guest.configure(currentSettings);
+    } else if (f.kind === "restart") {
+      rounds++;
+      const nextSeed = canonicalSeed(f.payload?.seed ?? header.seed);
+      if (f.payload?.settings) currentSettings = canonicalClone(f.payload.settings);
+      if (f.payload?.mode === "event" && typeof f.payload?.text === "string") {
+        guest.update(f.seat || 1, f.payload.text);
+      } else if (typeof options.createGuest === "function" && f.payload?.mode !== "event") {
+        guest = adaptRunGuest(
+          await options.createGuest(BigInt(nextSeed), { ...header, seed: nextSeed, settings: currentSettings }, bundle),
+          BigInt(nextSeed),
+          currentSettings,
+        );
+        if (Array.isArray(f.payload?.bootstrap)) {
+          for (const b of f.payload.bootstrap) {
+            if (b?.hostEvent) guest.sendHostEvent(b.hostEvent);
+            else if (b?.text !== undefined) guest.update(b.seat ?? 1, b.text);
+          }
+        }
+      } else if (typeof guest.reset === "function") {
+        guest.reset(BigInt(nextSeed));
+      }
+    }
+
+    const bad = verifyCheckpoint(f, updates);
+    if (bad) return bad;
+
+    if (typeof options.onFrameVerified === "function") {
+      options.onFrameVerified({ frame: f, update: updates, guest });
+    }
+    if ((i + 1) % yieldStride === 0 && options.yieldAsync !== false) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  if (lastHash === null) {
+    const rawSnap = guest.snapshot();
+    lastSnap = rawSnap;
+    lastHash = sha256HexSync(typeof rawSnap === "string" ? rawSnap : canonicalRunJson(rawSnap));
+  }
+  const records = typeof guest.records === "function" ? guest.records() : null;
+  return {
+    ok: true,
+    verified: true,
+    replayed: true,
+    status: "verified",
+    updates,
+    ticks,
+    rounds,
+    ended: lifecycle === "ended",
+    nextTickAssisted,
+    settingsChanged,
+    restarted,
+    offline,
+    finalStateHash: lastHash,
+    finalSnapshot: lastSnap,
+    records,
+  };
+}
+
+// ============================================================================
+// Adapters: id.live.v1 <-> id.run/v1 and super/sdk.mjs v1 <-> id.run/v1
+// ============================================================================
+
+export function fromLiveV1(liveInput, meta = {}) {
+  const file = typeof liveInput === "string" ? JSON.parse(liveInput) : liveInput;
+  const run = file?.run ?? file;
+  checkRun(run?.format === "id.live.v1", "Expected id.live.v1 replay");
+  const dtMs = Math.max(1, Math.round(1000 / run.hz));
+  const startedAt = meta.startedAt ?? 0;
+  const header = normalizeHeader({
+    runId: meta.runId ?? "live-" + run.build.slice(0, 12),
+    appId: meta.appId ?? "driftline",
+    buildSha256: run.build,
+    modeRoot: meta.modeRoot ?? "live",
+    seed: meta.seed ?? 0n,
+    settings: { hz: run.hz },
+    startedAt,
+    participants: meta.participants ?? [{ seat: 1, playerId: "p1" }],
+    offline: Boolean(meta.offline),
+    consent: meta.consent,
+  });
+  const frames = [];
+  let c = 0;
+  let seq = 1;
+  frames.push({
+    seq: seq++,
+    kind: "start",
+    dtMs: 0,
+    nowMs: startedAt,
+    seat: 0,
+    offline: header.offline,
+    payload: { paused: false, seed: header.seed, settings: header.settings, settingsHash: header.settingsHash },
+    stateHash: sha256HexSync(run.checks[c++]),
+  });
+  for (let i = 0; i < run.actions.length; i++) {
+    const cmd = run.actions[i];
+    const nowMs = startedAt + (i + 1) * dtMs;
+    if (cmd === "restart") {
+      const preHash = sha256HexSync(run.checks[c++]);
+      frames.push({
+        seq: seq++,
+        kind: "checkpoint",
+        dtMs: 0,
+        nowMs,
+        seat: 0,
+        offline: header.offline,
+        payload: { reason: "pre_restart" },
+        stateHash: preHash,
+      });
+      const postHash = sha256HexSync(run.checks[c++]);
+      frames.push({
+        seq: seq++,
+        kind: "restart",
+        dtMs,
+        nowMs,
+        seat: 0,
+        offline: header.offline,
+        payload: { seed: header.seed, mode: "event", text: "restart", paused: false },
+        stateHash: postHash,
+      });
+    } else {
+      const hasCheck = (i + 1) % stride === 0;
+      frames.push({
+        seq: seq++,
+        kind: "input",
+        dtMs,
+        nowMs,
+        seat: 1,
+        offline: header.offline,
+        payload: { text: cmd, liveActionIndex: i },
+        ...(hasCheck ? { stateHash: sha256HexSync(run.checks[c++]) } : {}),
+      });
+    }
+  }
+  frames.push({
+    seq: seq++,
+    kind: "end",
+    dtMs: 0,
+    nowMs: startedAt + run.actions.length * dtMs,
+    seat: 0,
+    offline: header.offline,
+    payload: { reason: "live_export" },
+    stateHash: sha256HexSync(run.end),
+  });
+  return { format: RUN_FORMAT, header, frames };
+}
+
+export function toLiveV1(bundle, snapshotResolver) {
+  checkRun(bundle?.header?.format === RUN_FORMAT, "Expected id.run/v1 bundle");
+  const hz = bundle.header.settings?.hz;
+  checkRun(Number.isInteger(hz) && hz > 0 && hz <= 1000, "id.live.v1 requires integer hz in settings");
+  const actions = [];
+  const checks = [];
+  let end = null;
+  for (const f of bundle.frames) {
+    checkRun(!(f.kind === "tick" && f.mode === "next_tick"), "Cannot convert next_tick-assisted run to id.live.v1");
+    checkRun(f.kind !== "setting", "Cannot convert mid-run setting change to id.live.v1");
+    const snap = typeof snapshotResolver === "function" ? snapshotResolver(f) : f.snapshot;
+    if (f.kind === "start") {
+      if (snap !== undefined) checks.push(snap);
+    } else if (f.kind === "input") {
+      const cmd = f.payload?.text;
+      checkRun(typeof cmd === "string", "Live input frame missing command text");
+      actions.push(cmd);
+      if (actions.length % stride === 0 && snap !== undefined) checks.push(snap);
+    } else if (f.kind === "checkpoint" && snap !== undefined) {
+      checks.push(snap);
+    } else if (f.kind === "restart") {
+      actions.push("restart");
+      if (snap !== undefined) checks.push(snap);
+    } else if (f.kind === "end") {
+      end = snap ?? checks.at(-1) ?? "";
+    }
+  }
+  return {
+    format: "id.live.v1",
+    build: bundle.header.buildSha256,
+    hz,
+    actions,
+    checks,
+    end,
+  };
+}
+
+export function fromSuperSdkV1(sdkRecord, extra = {}) {
+  checkRun(isPlainObj(sdkRecord) && isPlainObj(sdkRecord.head) && Array.isArray(sdkRecord.frames), "Invalid super/sdk record");
+  const { head, frames: rawFrames } = sdkRecord;
+  checkRun(head.protocol === 1 && rawFrames.length >= 1, "Unsupported super/sdk protocol");
+  const header = normalizeHeader({
+    runId: head.id,
+    appId: head.game,
+    appVersion: String(head.version ?? 1),
+    buildSha256: head.build,
+    modeRoot: extra.modeRoot ?? "super",
+    worldId: extra.worldId,
+    cabinetId: extra.cabinetId,
+    instanceId: extra.instanceId,
+    seed: head.seed,
+    settings: head.settings ?? {},
+    startedAt: head.started,
+    participants: extra.participants ?? [{ seat: 1, playerId: "local" }],
+    offline: rawFrames.some((f) => f.offline === true),
+    consent: extra.consent,
+  });
+  let prevAt = 0;
+  const frames = rawFrames.map((f, idx) => {
+    checkRun(f.seq === idx, "Non-contiguous super/sdk seq");
+    const dtMs = Math.max(0, (f.at ?? 0) - prevAt);
+    prevAt = f.at ?? 0;
+    const nowMs = head.started + prevAt;
+    const stateHash = sha256HexSync(canonicalRunJson(f.state));
+    let kind = f.type;
+    let mode;
+    let payload = {};
+    if (f.type === "nextTick") {
+      kind = "tick";
+      mode = "next_tick";
+      payload = { interval: extra.tickMs ?? 16, now: nowMs };
+    } else if (f.type === "tick") {
+      kind = "tick";
+      mode = "play";
+      payload = { interval: extra.tickMs ?? 16, now: nowMs };
+    } else if (f.type === "settings") {
+      kind = "setting";
+      payload = {
+        delta: f.data ?? {},
+        settings: f.settings ?? {},
+        settingsHash: hashSettingsSync(f.settings ?? {}),
+      };
+    } else if (f.type === "restart") {
+      kind = "restart";
+      payload = {
+        seed: canonicalSeed(f.data ?? f.seed ?? head.seed),
+        mode: "reinit",
+        paused: false,
+        settings: f.settings ?? {},
+        settingsHash: hashSettingsSync(f.settings ?? {}),
+      };
+    } else if (f.type === "input") {
+      kind = "input";
+      payload = isPlainObj(f.data) ? f.data : { value: f.data };
+    } else if (f.type === "start") {
+      kind = "start";
+      payload = { paused: false, seed: header.seed, settings: header.settings, settingsHash: header.settingsHash };
+    } else {
+      payload = {};
+    }
+    return {
+      seq: idx + 1,
+      kind,
+      ...(mode ? { mode } : {}),
+      dtMs,
+      nowMs,
+      seat: kind === "input" || kind === "setting" || kind === "pause" || kind === "resume" ? 1 : 0,
+      offline: Boolean(f.offline),
+      payload,
+      stateHash,
+    };
+  });
+  return { format: RUN_FORMAT, header, frames };
+}
+
+export function toSuperSdkV1(bundle, stateResolver) {
+  checkRun(bundle?.header?.format === RUN_FORMAT && Array.isArray(bundle.frames), "Expected id.run/v1 bundle");
+  const { header } = bundle;
+  const seedNum = Number(header.seed);
+  checkRun(Number.isSafeInteger(seedNum), "Seed exceeds JS safe integer for super/sdk v1");
+  const head = {
+    protocol: 1,
+    game: header.appId,
+    build: header.buildSha256,
+    version: Number(header.appVersion) || 1,
+    id: header.runId,
+    seed: seedNum,
+    settings: canonicalClone(header.settings),
+    started: header.startedAt,
+  };
+  let at = 0, round = 0, tick = 0, rev = 0, mode = "playing", seed = seedNum;
+  let settings = canonicalClone(header.settings), input = {};
+  const frames = [];
+  for (let i = 0; i < bundle.frames.length; i++) {
+    const f = bundle.frames[i];
+    if (i > 0) at += f.dtMs;
+    let type = f.kind, data = null;
+    if (f.kind === "start") {
+      data = null;
+      mode = f.payload?.paused ? "paused" : "playing";
+    } else if (f.kind === "tick") {
+      type = f.mode === "next_tick" ? "nextTick" : "tick";
+      tick++;
+    } else if (f.kind === "setting") {
+      type = "settings";
+      rev++;
+      settings = canonicalClone(f.payload?.settings ?? settings);
+      data = settings;
+    } else if (f.kind === "input") {
+      input = canonicalClone(f.payload ?? {});
+      data = input;
+    } else if (f.kind === "pause") {
+      mode = "paused";
+    } else if (f.kind === "resume") {
+      mode = "playing";
+    } else if (f.kind === "restart") {
+      round++;
+      tick = 0;
+      seed = Number(f.payload?.seed ?? seed);
+      mode = "playing";
+      input = {};
+      data = seed;
+    } else if (f.kind === "end") {
+      mode = "ended";
+    }
+    frames.push({
+      seq: f.seq - 1,
+      type,
+      at,
+      offline: Boolean(f.offline),
+      data,
+      round,
+      tick,
+      rev,
+      seed,
+      mode,
+      settings: canonicalClone(settings),
+      input: canonicalClone(input),
+      state: typeof stateResolver === "function" ? stateResolver(f) : { stateHash: f.stateHash ?? null },
+    });
+  }
+  return { head, frames };
+}
+
+// ============================================================================
+// Offline Single-File Export & Re-Import Codecs (.idrun.json, .idpack, bundle.html)
+// ============================================================================
+
+export function exportRunJson(bundle) {
+  checkRun(bundle?.header?.format === RUN_FORMAT && Array.isArray(bundle.frames), "Expected id.run/v1 bundle");
+  const core = {
+    header: normalizeHeader(bundle.header),
+    frames: canonicalClone(bundle.frames),
+  };
+  const sha256 = sha256HexSync(canonicalRunJson(core));
+  return JSON.stringify({
+    envelope: RUN_EXPORT_FORMAT,
+    format: RUN_FORMAT,
+    sha256,
+    header: core.header,
+    frames: core.frames,
+    ...(bundle.summary ? { summary: canonicalClone(bundle.summary) } : {}),
+  });
+}
+
+export function exportRunPack(bundle, { chunkSize = 65536 } = {}) {
+  checkRun(bundle?.header?.format === RUN_FORMAT && Array.isArray(bundle.frames), "Expected id.run/v1 bundle");
+  checkRun(Number.isInteger(chunkSize) && chunkSize >= 256 && chunkSize <= 1048576, "Invalid pack chunkSize");
+  const core = {
+    header: normalizeHeader(bundle.header),
+    frames: canonicalClone(bundle.frames),
+  };
+  const payloadText = canonicalRunJson(core);
+  const payloadBytes = utf8.encode(payloadText);
+  const totalSha256 = sha256HexSync(payloadBytes);
+  const chunks = [];
+  for (let off = 0; off < payloadBytes.length; off += chunkSize) {
+    const slice = payloadBytes.subarray(off, Math.min(off + chunkSize, payloadBytes.length));
+    chunks.push({
+      index: chunks.length,
+      byteLength: slice.length,
+      sha256: sha256HexSync(slice),
+      data: slice,
+    });
+  }
+  const manifest = {
+    envelope: RUN_PACK_FORMAT,
+    format: RUN_FORMAT,
+    runId: core.header.runId,
+    appId: core.header.appId,
+    totalBytes: payloadBytes.length,
+    totalSha256,
+    chunks: chunks.map((c) => ({ index: c.index, byteLength: c.byteLength, sha256: c.sha256 })),
+  };
+  const manifestBytes = utf8.encode("IDRUNPK1\n" + canonicalRunJson(manifest) + "\n");
+  const totalLen = manifestBytes.length + payloadBytes.length;
+  const out = new Uint8Array(totalLen);
+  out.set(manifestBytes, 0);
+  out.set(payloadBytes, manifestBytes.length);
+  return out;
+}
+
+function escapeHtmlText(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function escapeInlineJsonScript(jsonText) {
+  return jsonText
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e")
+    .replaceAll("&", "\\u0026")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
+export function exportStandaloneReplayHtml(bundle, options = {}) {
+  const envelopeText = exportRunJson(bundle);
+  const parsed = JSON.parse(envelopeText);
+  const { header, frames, sha256 } = parsed;
+  const title = escapeHtmlText(options.title ?? `${header.appId} · Replay ${header.runId}`);
+  const safeJson = escapeInlineJsonScript(envelopeText);
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'none'; base-uri 'none'" />
+<title>${title}</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;--bg:#0b111c;--s:#151e2c;--t:#edf4ff;--m:#abbbd2;--a:#80f1c6;--b:#314054}
+body{margin:0;background:var(--bg);color:var(--t);padding:16px}
+main{max-width:900px;margin:auto;display:grid;gap:12px}
+.card{background:var(--s);border:1px solid var(--b);border-radius:10px;padding:12px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,select,input{min-height:44px;font:inherit;color:var(--t);background:#1b293c;border:1px solid var(--b);border-radius:8px;padding:8px 12px}
+input[type="range"]{width:100%;padding:0}
+pre{overflow:auto;max-height:240px;font-size:12px;margin:0}
+.muted{color:var(--m);font-size:0.9rem}
+</style>
+</head>
+<body>
+<main data-standalone-replay="1">
+  <h1>${title}</h1>
+  <div class="card">
+    <div class="row">
+      <button id="play" type="button">Play</button>
+      <button id="step" type="button">Next Tick</button>
+      <label>Speed <select id="speed"><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
+      <span id="meta" class="muted">SHA-256 ${escapeHtmlText(sha256.slice(0, 12))}… · ${frames.length} frames</span>
+    </div>
+    <input id="scrub" type="range" min="0" max="${Math.max(0, frames.length - 1)}" value="0" aria-label="Frame scrubber" />
+    <p id="status" class="muted"></p>
+  </div>
+  <div class="card"><pre id="frame"></pre></div>
+  <script type="application/json" id="id-run-bundle">${safeJson}</script>
+  <script>
+  (() => {
+    const raw = JSON.parse(document.getElementById("id-run-bundle").textContent);
+    const frames = raw.frames || [];
+    const scrub = document.getElementById("scrub");
+    const status = document.getElementById("status");
+    const frameOut = document.getElementById("frame");
+    const playBtn = document.getElementById("play");
+    const stepBtn = document.getElementById("step");
+    const speedSel = document.getElementById("speed");
+    let idx = 0, playing = false, timer = null;
+    function render() {
+      const f = frames[idx];
+      scrub.value = String(idx);
+      status.textContent = f ? ("#" + f.seq + " · " + f.kind + (f.mode ? " (" + f.mode + ")" : "") + (f.offline ? " · Offline *" : "") + " · seat " + f.seat) : "Empty";
+      frameOut.textContent = JSON.stringify(f, null, 2);
+    }
+    function pause() { clearTimeout(timer); timer = null; playing = false; playBtn.textContent = "Play"; }
+    function schedule() {
+      if (!playing || idx >= frames.length - 1) return pause();
+      const sp = Number(speedSel.value) || 1;
+      const dt = Math.max(16, Math.min(2000, Math.round((frames[idx + 1].dtMs || 16) / sp)));
+      timer = setTimeout(() => { idx++; render(); schedule(); }, dt);
+    }
+    playBtn.onclick = () => {
+      if (playing) return pause();
+      if (idx >= frames.length - 1) idx = 0;
+      playing = true; playBtn.textContent = "Pause"; schedule();
+    };
+    stepBtn.onclick = () => { pause(); if (idx < frames.length - 1) idx++; render(); };
+    scrub.oninput = () => { pause(); idx = Number(scrub.value) || 0; render(); };
+    render();
+  })();
+  </script>
+</main>
+</body>
+</html>`;
+}
+
+export function reimportRunBundle(input) {
+  let bytes = null;
+  let text = null;
+  if (typeof input === "string") {
+    text = input;
+  } else if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) {
+    bytes = ArrayBuffer.isView(input)
+      ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+      : new Uint8Array(input);
+  } else if (isPlainObj(input)) {
+    text = JSON.stringify(input);
+  } else {
+    throw new Error("Unsupported replay bundle input");
+  }
+
+  // Binary id.run-pack/v1 envelope check
+  if (bytes) {
+    const magic = "IDRUNPK1\n";
+    const headStr = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, magic.length));
+    if (headStr === magic) {
+      const nl2 = bytes.indexOf(10, magic.length);
+      checkRun(nl2 > magic.length, "Malformed .idpack manifest");
+      const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(magic.length, nl2)));
+      checkRun(manifest?.envelope === RUN_PACK_FORMAT && manifest.format === RUN_FORMAT, "Unsupported .idpack format");
+      const payload = bytes.subarray(nl2 + 1);
+      checkRun(payload.length === manifest.totalBytes, "Truncated or oversized .idpack payload");
+      checkRun(sha256HexSync(payload) === manifest.totalSha256, "Replay pack SHA-256 mismatch");
+      let off = 0;
+      for (const ch of manifest.chunks) {
+        const slice = payload.subarray(off, off + ch.byteLength);
+        checkRun(slice.length === ch.byteLength && sha256HexSync(slice) === ch.sha256, `Corrupt .idpack chunk ${ch.index}`);
+        off += ch.byteLength;
+      }
+      checkRun(off === payload.length, "Chunk coverage mismatch in .idpack");
+      const core = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload));
+      const header = normalizeHeader(core.header);
+      const bundle = { format: RUN_FORMAT, header, frames: canonicalClone(core.frames) };
+      const sha256 = sha256HexSync(canonicalRunJson({ header, frames: bundle.frames }));
+      return { format: RUN_PACK_FORMAT, bundle, sha256 };
+    }
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  }
+
+  const trimmed = text.trim();
+  if (trimmed.startsWith("<")) {
+    const match = trimmed.match(/<script\s+type="application\/json"\s+id="id-run-bundle">([\s\S]*?)<\/script>/i);
+    checkRun(Boolean(match), "Standalone HTML does not contain id-run-bundle");
+    text = match[1];
+  }
+
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { throw new Error("Invalid JSON in replay bundle"); }
+  if (parsed?.envelope === RUN_EXPORT_FORMAT) {
+    checkRun(parsed.format === RUN_FORMAT && hashPattern.test(parsed.sha256), "Malformed .idrun.json envelope");
+    const core = {
+      header: normalizeHeader(parsed.header),
+      frames: canonicalClone(parsed.frames),
+    };
+    const actualSha = sha256HexSync(canonicalRunJson(core));
+    checkRun(actualSha === parsed.sha256, "Replay SHA-256 integrity check failed");
+    return {
+      format: RUN_EXPORT_FORMAT,
+      bundle: {
+        format: RUN_FORMAT,
+        header: core.header,
+        frames: core.frames,
+        ...(parsed.summary ? { summary: canonicalClone(parsed.summary) } : {}),
+      },
+      sha256: actualSha,
+    };
+  }
+  if (parsed?.format === RUN_FORMAT || parsed?.header?.format === RUN_FORMAT) {
+    const header = normalizeHeader(parsed.header);
+    const frames = canonicalClone(parsed.frames);
+    const sha256 = sha256HexSync(canonicalRunJson({ header, frames }));
+    return { format: RUN_FORMAT, bundle: { format: RUN_FORMAT, header, frames }, sha256 };
+  }
+  if (parsed?.run?.format === "id.live.v1") {
+    const bundle = fromLiveV1(parsed);
+    const sha256 = sha256HexSync(canonicalRunJson({ header: bundle.header, frames: bundle.frames }));
+    return { format: "id.live.v1", bundle, sha256 };
+  }
+  if (parsed?.head?.protocol === 1 && Array.isArray(parsed.frames)) {
+    const bundle = fromSuperSdkV1(parsed);
+    const sha256 = sha256HexSync(canonicalRunJson({ header: bundle.header, frames: bundle.frames }));
+    return { format: "super.sdk.v1", bundle, sha256 };
+  }
+  throw new Error("Unrecognized replay bundle format");
+}

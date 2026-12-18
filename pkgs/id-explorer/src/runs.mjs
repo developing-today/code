@@ -1,0 +1,1546 @@
+// Universal id.run/v1 backend: per-owner Durable Object SQLite storage with
+// R2 GRAPH_BLOBS offload (> 4096 B), staging-lease alarm GC, consent-gated
+// D1 runs_public & public graph app.run.v1 publication, and fail-closed verification.
+import apps from "./packaged.json" with { type: "json" };
+import { WebWasmApp, computeWasmSha256 } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import {
+  RUN_FORMAT,
+  RUN_FRAME_KINDS,
+  RUN_MAX_BYTES,
+  RUN_MAX_FRAMES,
+  RUN_MAX_FRAME_BYTES,
+  canonicalRunJson,
+  canonicalSeed,
+  hashSettingsSync,
+  sha256HexSync,
+  verifyRunTranscript,
+} from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { rallyGame } from "../super/rally.mjs";
+import { graphResponse } from "./graph.mjs";
+
+export const runsPath = "/try/runs";
+export const runsInternal = "/internal/player-runs";
+
+const INLINE_BATCH_LIMIT = 4096;
+const MAX_OWNER_RUNS = 200;
+const MAX_OWNER_BYTES = 128 * 1024 * 1024;
+const MAX_HEADER_REQUEST_BYTES = 64 * 1024;
+const MAX_BATCH_REQUEST_BYTES = 1024 * 1024;
+const MAX_FRAMES_PER_BATCH = 1024;
+
+const utf8 = new TextEncoder();
+const hashPattern = /^[0-9a-f]{64}$/;
+const validOwner = (id) => typeof id === "string" && /^u-[a-f0-9]{64}$/.test(id) && id !== "u-" + "0".repeat(64);
+const validRunId = (id) => typeof id === "string" && /^[a-zA-Z0-9_-]{8,128}$/.test(id);
+const validAppId = (id) => typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,79}$/.test(id);
+const isPoolApp = (appId) => appId === "pool" || appId === "super-backroom-pool";
+const poolGuard = (appId) => (isPoolApp(appId) ? { disabled: true, reason: "pool_has_no_score" } : null);
+
+const tenantId = (store, owner) => store.idFromName("player-runs-v1-" + owner);
+const r2BatchKey = (state, runId, startSeq, sha) =>
+  `runs/v1/${state.id.toString()}/${runId}/b-${startSeq}-${sha.slice(0, 16)}.json`;
+
+const privateHeaders = {
+  "cache-control": "private, no-store",
+  "x-content-type-options": "nosniff",
+};
+const publicHeaders = {
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "access-control-allow-origin": "*",
+};
+
+const jsonReply = (data, status = 200, isPublic = false) =>
+  Response.json(data, { status, headers: isPublic ? publicHeaders : privateHeaders });
+const fail = (status, error, extra = undefined, isPublic = false) =>
+  jsonReply({ error, ...(extra ?? {}) }, status, isPublic);
+
+const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+
+const knownApps = new Map(apps.map((a) => [a.id, a]));
+const JS_REDUCERS = new Map([["rally", rallyGame]]);
+
+const d1Ready = new WeakSet();
+export const runsPublicSchemaSql = [
+  `CREATE TABLE IF NOT EXISTS runs_public (
+    run_id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    app_id TEXT NOT NULL,
+    app_version TEXT NOT NULL,
+    build_sha256 TEXT NOT NULL,
+    mode_root TEXT NOT NULL,
+    world_id TEXT,
+    cabinet_id TEXT,
+    instance_id TEXT,
+    seed TEXT NOT NULL,
+    settings_hash TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    status TEXT NOT NULL,
+    frame_count INTEGER NOT NULL,
+    total_bytes INTEGER NOT NULL,
+    ticks INTEGER NOT NULL,
+    rounds INTEGER NOT NULL,
+    offline INTEGER NOT NULL,
+    next_tick_assisted INTEGER NOT NULL,
+    settings_changed INTEGER NOT NULL,
+    restarted INTEGER NOT NULL,
+    trust TEXT NOT NULL,
+    replayed INTEGER NOT NULL,
+    score REAL,
+    metric TEXT,
+    final_state_hash TEXT,
+    graph_action_id TEXT,
+    header_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS runs_public_recent ON runs_public(started_at DESC, run_id DESC)",
+  "CREATE INDEX IF NOT EXISTS runs_public_app ON runs_public(app_id, started_at DESC, run_id DESC)",
+  "CREATE INDEX IF NOT EXISTS runs_public_owner ON runs_public(owner, started_at DESC, run_id DESC)",
+  "CREATE INDEX IF NOT EXISTS runs_public_world ON runs_public(world_id, started_at DESC, run_id DESC) WHERE world_id IS NOT NULL",
+];
+
+async function initD1(db) {
+  if (!db || d1Ready.has(db)) return;
+  await db.batch(runsPublicSchemaSql.map((sql) => db.prepare(sql)));
+  d1Ready.add(db);
+}
+
+function createDoTables(sql) {
+  sql.exec(`CREATE TABLE IF NOT EXISTS run_heads (
+    run_id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    app_version TEXT NOT NULL,
+    build_sha256 TEXT NOT NULL,
+    mode_root TEXT NOT NULL,
+    world_id TEXT,
+    cabinet_id TEXT,
+    instance_id TEXT,
+    seed TEXT NOT NULL,
+    settings_hash TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    status TEXT NOT NULL,
+    last_mode TEXT NOT NULL,
+    next_seq INTEGER NOT NULL,
+    last_now_ms INTEGER,
+    frame_count INTEGER NOT NULL,
+    total_bytes INTEGER NOT NULL,
+    updates INTEGER NOT NULL,
+    ticks INTEGER NOT NULL,
+    rounds INTEGER NOT NULL,
+    offline INTEGER NOT NULL,
+    next_tick_assisted INTEGER NOT NULL,
+    settings_changed INTEGER NOT NULL,
+    restarted INTEGER NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    public_graph INTEGER NOT NULL DEFAULT 0,
+    private_archive INTEGER NOT NULL DEFAULT 1,
+    trust TEXT NOT NULL DEFAULT 'self_reported',
+    replayed INTEGER NOT NULL DEFAULT 0,
+    score REAL,
+    metric TEXT,
+    final_state_hash TEXT,
+    graph_action_id TEXT,
+    header_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`);
+  sql.exec("CREATE INDEX IF NOT EXISTS run_heads_recent ON run_heads(started_at DESC, run_id DESC)");
+  sql.exec("CREATE INDEX IF NOT EXISTS run_heads_evict ON run_heads(status, pinned, updated_at ASC)");
+  sql.exec(`CREATE TABLE IF NOT EXISTS run_batches (
+    run_id TEXT NOT NULL,
+    start_seq INTEGER NOT NULL,
+    end_seq INTEGER NOT NULL,
+    byte_length INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    r2_key TEXT,
+    inline_data BLOB,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (run_id, start_seq)
+  )`);
+  sql.exec("CREATE TABLE IF NOT EXISTS run_usage (slot INTEGER PRIMARY KEY, runs INTEGER NOT NULL, bytes INTEGER NOT NULL)");
+  sql.exec("INSERT OR IGNORE INTO run_usage VALUES(1, 0, 0)");
+  sql.exec("CREATE TABLE IF NOT EXISTS run_rates (minute INTEGER PRIMARY KEY, n INTEGER NOT NULL, bytes INTEGER NOT NULL)");
+  sql.exec("CREATE TABLE IF NOT EXISTS run_retired (r2_key TEXT PRIMARY KEY, size INTEGER NOT NULL, expires INTEGER NOT NULL)");
+}
+
+function admitDoRate(sql, size, maxReq = 240, maxBytes = 64 * 1024 * 1024) {
+  const minute = Math.floor(Date.now() / 60000);
+  sql.exec("DELETE FROM run_rates WHERE minute <> ?", minute);
+  return (
+    sql
+      .exec(
+        "INSERT INTO run_rates VALUES(?,1,?) ON CONFLICT(minute) DO UPDATE SET n=n+1, bytes=bytes+excluded.bytes WHERE n<? AND bytes+excluded.bytes<=? RETURNING n",
+        minute,
+        size,
+        maxReq,
+        maxBytes,
+      )
+      .toArray().length === 1
+  );
+}
+
+async function scheduleRunsAlarm(storage) {
+  if (storage.put) await storage.put("player-runs-tenant", true);
+  if (storage.setAlarm && !(await storage.getAlarm())) {
+    await storage.setAlarm(Date.now() + 60000);
+  }
+}
+
+export async function sweepRuns(state, bucket, now = Date.now()) {
+  const storage = state.storage;
+  if (!(await storage.get("player-runs-tenant"))) return false;
+  const sql = storage.sql;
+  await storage.setAlarm(now + 60000);
+  for (const { r2_key: key } of sql.exec("SELECT r2_key FROM run_retired WHERE expires <= ? LIMIT 64", now).toArray()) {
+    try {
+      await bucket.delete(key);
+      sql.exec("DELETE FROM run_retired WHERE r2_key = ?", key);
+    } catch {
+      break;
+    }
+  }
+  if (!sql.exec("SELECT 1 FROM run_retired LIMIT 1").toArray().length) {
+    await storage.deleteAlarm();
+  }
+  return true;
+}
+
+const isPlain = (v) =>
+  v !== null && typeof v === "object" && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+
+function validateStartHeader(body) {
+  if (!isPlain(body)) throw new Error("Expected JSON run header.");
+  const raw = isPlain(body.header) ? body.header : body;
+  if (raw.format !== RUN_FORMAT) throw new Error("Expected format id.run/v1.");
+  if (!validRunId(raw.runId)) throw new Error("Invalid runId.");
+  if (!validAppId(raw.appId)) throw new Error("Invalid appId.");
+  const buildSha256 = raw.buildSha256 ?? "unpinned";
+  if (typeof buildSha256 !== "string" || !buildSha256 || buildSha256.length > 128) {
+    throw new Error("Invalid buildSha256.");
+  }
+  const modeRoot = raw.modeRoot ?? "player";
+  if (typeof modeRoot !== "string" || !/^[a-z0-9_-]{1,32}$/.test(modeRoot)) {
+    throw new Error("Invalid modeRoot.");
+  }
+  const seed = canonicalSeed(raw.seed ?? 0n);
+  const settings = JSON.parse(canonicalRunJson(raw.settings ?? {}));
+  if (!isPlain(settings)) throw new Error("Settings must be a plain object.");
+  const settingsJson = canonicalRunJson(settings);
+  if (utf8.encode(settingsJson).length > 16384) throw new Error("Settings exceed 16 KiB limit.");
+  const settingsHash = hashSettingsSync(settings);
+  if (raw.settingsHash !== undefined && raw.settingsHash !== settingsHash) {
+    throw new Error("settingsHash does not match settings.");
+  }
+  const startedAt = raw.startedAt ?? Date.now();
+  if (!Number.isSafeInteger(startedAt) || startedAt < 0) throw new Error("Invalid startedAt.");
+  const participants = Array.isArray(raw.participants) ? raw.participants : [{ seat: 1, playerId: "local" }];
+  if (participants.length < 1 || participants.length > 16) throw new Error("Invalid participants count.");
+  const consent = {
+    privateArchive: raw.consent?.privateArchive !== false,
+    publicGraph: raw.consent?.publicGraph === true,
+  };
+  const header = {
+    format: RUN_FORMAT,
+    runId: raw.runId,
+    appId: raw.appId,
+    appVersion: String(raw.appVersion ?? knownApps.get(raw.appId)?.version ?? "1").slice(0, 32),
+    buildSha256,
+    modeRoot,
+    ...(raw.worldId != null ? { worldId: String(raw.worldId).slice(0, 128) } : {}),
+    ...(raw.cabinetId != null ? { cabinetId: String(raw.cabinetId).slice(0, 128) } : {}),
+    ...(raw.instanceId != null ? { instanceId: String(raw.instanceId).slice(0, 128) } : {}),
+    seed,
+    settings,
+    settingsHash,
+    startedAt,
+    participants: participants.map((p) => {
+      if (!isPlain(p) || !Number.isInteger(p.seat) || p.seat < 1 || p.seat > 16) throw new Error("Invalid seat.");
+      return {
+        seat: p.seat,
+        ...(p.playerId != null ? { playerId: String(p.playerId).slice(0, 128) } : {}),
+        ...(p.name != null ? { name: String(p.name).slice(0, 64) } : {}),
+        ...(p.actorType != null ? { actorType: String(p.actorType).slice(0, 32) } : {}),
+        ...(p.aiMode != null ? { aiMode: String(p.aiMode).slice(0, 32) } : {}),
+      };
+    }),
+    offline: Boolean(raw.offline),
+    consent,
+  };
+  const headerJson = canonicalRunJson(header);
+  return {
+    header,
+    headerJson,
+    headerBytes: utf8.encode(headerJson).length,
+    pinned: Boolean(body.pinned),
+  };
+}
+
+function normalizeBatchFrames(rawBody) {
+  if (!isPlain(rawBody)) throw new Error("Expected JSON batch body.");
+  const list = Array.isArray(rawBody.frames) ? rawBody.frames : isPlain(rawBody.frame) ? [rawBody.frame] : null;
+  if (!list || list.length === 0 || list.length > MAX_FRAMES_PER_BATCH) {
+    throw new Error("Batch must contain 1..1024 frames.");
+  }
+  const normalized = [];
+  for (let i = 0; i < list.length; i++) {
+    const raw = list[i];
+    if (!isPlain(raw)) throw new Error("Invalid frame object.");
+    if (!Number.isSafeInteger(raw.seq) || raw.seq < 1 || raw.seq > RUN_MAX_FRAMES) {
+      throw new Error("Invalid frame seq.");
+    }
+    if (i > 0 && raw.seq !== normalized[i - 1].seq + 1) {
+      throw new Error("Frames inside batch must have contiguous seq.");
+    }
+    let kind = raw.kind ?? raw.type;
+    let mode = raw.mode;
+    if (kind === "nextTick") {
+      kind = "tick";
+      mode = "next_tick";
+    } else if (kind === "settings") {
+      kind = "setting";
+    }
+    if (!RUN_FRAME_KINDS.includes(kind)) throw new Error("Unknown frame kind.");
+    if (kind === "tick") {
+      if (mode !== "play" && mode !== "next_tick") throw new Error("tick requires mode play or next_tick.");
+    } else if (mode !== undefined) {
+      throw new Error("Unexpected mode on non-tick frame.");
+    }
+    const dtMs = raw.dtMs ?? 0;
+    if (!Number.isSafeInteger(dtMs) || dtMs < 0) throw new Error("Invalid frame dtMs.");
+    const nowMs = raw.nowMs;
+    if (nowMs !== undefined && (!Number.isSafeInteger(nowMs) || nowMs < 0)) throw new Error("Invalid frame nowMs.");
+    const seat = raw.seat ?? 0;
+    if (!Number.isInteger(seat) || seat < 0 || seat > 16) throw new Error("Invalid seat.");
+    const offline = Boolean(raw.offline);
+    const payload = isPlain(raw.payload) ? raw.payload : {};
+    const stateHash = raw.stateHash;
+    if (stateHash !== undefined && (typeof stateHash !== "string" || !hashPattern.test(stateHash))) {
+      throw new Error("Invalid frame stateHash.");
+    }
+    const frame = {
+      seq: raw.seq,
+      kind,
+      ...(mode !== undefined ? { mode } : {}),
+      dtMs,
+      ...(nowMs !== undefined ? { nowMs } : {}),
+      seat,
+      ...(raw.playerId != null ? { playerId: String(raw.playerId).slice(0, 128) } : {}),
+      offline,
+      payload: JSON.parse(canonicalRunJson(payload)),
+      ...(stateHash !== undefined ? { stateHash } : {}),
+    };
+    const fBytes = utf8.encode(canonicalRunJson(frame)).length;
+    if (fBytes > RUN_MAX_FRAME_BYTES) throw new Error("Frame exceeds 1 MiB byte cap.");
+    normalized.push(frame);
+  }
+  const encoded = canonicalRunJson(normalized);
+  const bytes = utf8.encode(encoded);
+  if (bytes.length > MAX_BATCH_REQUEST_BYTES) throw new Error("Batch exceeds 1 MiB limit.");
+  return {
+    frames: normalized,
+    bytes,
+    sha256: sha256HexSync(bytes),
+  };
+}
+
+function advanceHeadState(head, frames) {
+  let lifecycle = head.last_mode;
+  let status = head.status;
+  let lastNowMs = head.last_now_ms;
+  let updates = head.updates;
+  let ticks = head.ticks;
+  let rounds = head.rounds;
+  let offline = Boolean(head.offline);
+  let nextTickAssisted = Boolean(head.next_tick_assisted);
+  let settingsChanged = Boolean(head.settings_changed);
+  let restarted = Boolean(head.restarted);
+  let finalStateHash = head.final_state_hash;
+  let endedAt = head.ended_at;
+  let score = head.score;
+  let metric = head.metric;
+
+  for (const f of frames) {
+    if (f.nowMs !== undefined) {
+      if (lastNowMs !== null && f.nowMs < lastNowMs) {
+        return { error: "Non-monotonic frame nowMs.", status: 409 };
+      }
+      lastNowMs = f.nowMs;
+    }
+    if (f.offline) offline = true;
+    if (f.stateHash) finalStateHash = f.stateHash;
+
+    if (f.seq === 1) {
+      if (f.kind !== "start") return { error: "First frame must be start.", status: 400 };
+      lifecycle = f.payload?.paused ? "paused" : "playing";
+      status = "active";
+    } else {
+      if (lifecycle === "ended") return { error: "Run has already ended.", status: 409 };
+      if (f.kind === "start") return { error: "Duplicate start frame.", status: 409 };
+      if (f.kind === "pause") {
+        if (lifecycle !== "playing") return { error: "pause requires playing state.", status: 409 };
+        lifecycle = "paused";
+      } else if (f.kind === "resume") {
+        if (lifecycle !== "paused") return { error: "resume requires paused state.", status: 409 };
+        lifecycle = "playing";
+      } else if (f.kind === "tick") {
+        if (f.mode === "play") {
+          if (lifecycle !== "playing") {
+            return { error: "Cannot accept play tick while paused; use next_tick.", status: 409 };
+          }
+        } else {
+          if (lifecycle !== "paused") return { error: "next_tick requires paused state.", status: 409 };
+          nextTickAssisted = true;
+        }
+        updates++;
+        ticks++;
+      } else if (f.kind === "input" || f.kind === "host_event") {
+        updates++;
+      } else if (f.kind === "setting") {
+        settingsChanged = true;
+        if (f.payload?.settings !== undefined && f.payload?.settingsHash !== undefined) {
+          if (hashSettingsSync(f.payload.settings) !== f.payload.settingsHash) {
+            return { error: "Settings hash mismatch.", status: 400 };
+          }
+        }
+      } else if (f.kind === "restart") {
+        restarted = true;
+        rounds++;
+        lifecycle = f.payload?.paused ? "paused" : "playing";
+      } else if (f.kind === "end") {
+        lifecycle = "ended";
+        status = "ended";
+        endedAt = f.nowMs ?? Date.now();
+        if (!isPoolApp(head.app_id) && f.payload?.app_result) {
+          if (typeof f.payload.app_result.score === "number" && Number.isFinite(f.payload.app_result.score)) {
+            score = f.payload.app_result.score;
+          }
+          if (typeof f.payload.app_result.metric === "string") {
+            metric = f.payload.app_result.metric.slice(0, 64);
+          }
+        }
+      }
+    }
+  }
+  const trust = offline ? "offline" : "self_reported";
+  return {
+    lifecycle,
+    status,
+    lastNowMs,
+    updates,
+    ticks,
+    rounds,
+    offline,
+    nextTickAssisted,
+    settingsChanged,
+    restarted,
+    finalStateHash,
+    endedAt,
+    score: isPoolApp(head.app_id) ? null : score,
+    metric: isPoolApp(head.app_id) ? null : metric,
+    trust,
+  };
+}
+
+function summarizeRow(row) {
+  const appId = row.app_id;
+  const guard = poolGuard(appId);
+  return {
+    format: RUN_FORMAT,
+    runId: row.run_id,
+    owner: row.owner ?? undefined,
+    appId,
+    appVersion: row.app_version,
+    buildSha256: row.build_sha256,
+    modeRoot: row.mode_root,
+    ...(row.world_id ? { worldId: row.world_id } : {}),
+    ...(row.cabinet_id ? { cabinetId: row.cabinet_id } : {}),
+    ...(row.instance_id ? { instanceId: row.instance_id } : {}),
+    seed: row.seed,
+    settingsHash: row.settings_hash,
+    startedAt: row.started_at,
+    endedAt: row.ended_at ?? null,
+    status: row.status,
+    frameCount: row.frame_count,
+    totalBytes: row.total_bytes,
+    ticks: row.ticks,
+    rounds: row.rounds,
+    offline: Boolean(row.offline),
+    nextTickAssisted: Boolean(row.next_tick_assisted),
+    settingsChanged: Boolean(row.settings_changed),
+    restarted: Boolean(row.restarted),
+    trust: row.trust,
+    replayed: Boolean(row.replayed),
+    score: isPoolApp(appId) ? null : row.score ?? null,
+    metric: isPoolApp(appId) ? null : row.metric ?? null,
+    finalStateHash: row.final_state_hash ?? null,
+    graphActionId: row.graph_action_id ?? null,
+    ...(guard ? { leaderboard: guard } : {}),
+  };
+}
+
+function evictOldestRunsIfNeeded(sql, neededRuns, neededBytes) {
+  let usage = sql.exec("SELECT runs, bytes FROM run_usage WHERE slot = 1").toArray()[0];
+  while (usage.runs + neededRuns > MAX_OWNER_RUNS || usage.bytes + neededBytes > MAX_OWNER_BYTES) {
+    const victim = sql
+      .exec("SELECT run_id, total_bytes FROM run_heads WHERE status = 'ended' AND pinned = 0 ORDER BY updated_at ASC, run_id ASC LIMIT 1")
+      .toArray()[0];
+    if (!victim) return false;
+    const r2Rows = sql.exec("SELECT r2_key, byte_length FROM run_batches WHERE run_id = ? AND r2_key IS NOT NULL", victim.run_id).toArray();
+    for (const r of r2Rows) {
+      sql.exec("INSERT OR REPLACE INTO run_retired VALUES(?,?,0)", r.r2_key, r.byte_length);
+    }
+    sql.exec("DELETE FROM run_batches WHERE run_id = ?", victim.run_id);
+    sql.exec("DELETE FROM run_heads WHERE run_id = ?", victim.run_id);
+    sql.exec("UPDATE run_usage SET runs = max(0, runs - 1), bytes = max(0, bytes - ?) WHERE slot = 1", victim.total_bytes);
+    usage = sql.exec("SELECT runs, bytes FROM run_usage WHERE slot = 1").toArray()[0];
+  }
+  return true;
+}
+
+function parseCursor(cursorStr) {
+  if (!cursorStr) return null;
+  const sep = cursorStr.indexOf("_");
+  if (sep <= 0) return undefined;
+  const ts = Number(cursorStr.slice(0, sep));
+  const id = cursorStr.slice(sep + 1);
+  if (!Number.isSafeInteger(ts) || ts < 0 || !validRunId(id)) return undefined;
+  return { ts, id };
+}
+
+async function syncPublicD1(env, owner, row, graphActionId = null) {
+  if (!env.GRAPH || !row.public_graph) return;
+  await initD1(env.GRAPH);
+  const effectiveActionId = graphActionId ?? row.graph_action_id ?? null;
+  await env.GRAPH.prepare(`
+    INSERT INTO runs_public(
+      run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+      seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
+      offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
+      final_state_hash, graph_action_id, header_json, updated_at
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(run_id) DO UPDATE SET
+      ended_at=excluded.ended_at,
+      status=excluded.status,
+      frame_count=excluded.frame_count,
+      total_bytes=excluded.total_bytes,
+      ticks=excluded.ticks,
+      rounds=excluded.rounds,
+      offline=excluded.offline,
+      next_tick_assisted=excluded.next_tick_assisted,
+      settings_changed=excluded.settings_changed,
+      restarted=excluded.restarted,
+      trust=excluded.trust,
+      replayed=excluded.replayed,
+      score=excluded.score,
+      metric=excluded.metric,
+      final_state_hash=excluded.final_state_hash,
+      graph_action_id=coalesce(excluded.graph_action_id, runs_public.graph_action_id),
+      updated_at=excluded.updated_at
+  `)
+    .bind(
+      row.run_id,
+      owner,
+      row.app_id,
+      row.app_version,
+      row.build_sha256,
+      row.mode_root,
+      row.world_id ?? null,
+      row.cabinet_id ?? null,
+      row.instance_id ?? null,
+      row.seed,
+      row.settings_hash,
+      row.started_at,
+      row.ended_at ?? null,
+      row.status,
+      row.frame_count,
+      row.total_bytes,
+      row.ticks,
+      row.rounds,
+      row.offline,
+      row.next_tick_assisted,
+      row.settings_changed,
+      row.restarted,
+      row.trust,
+      row.replayed,
+      isPoolApp(row.app_id) ? null : row.score ?? null,
+      isPoolApp(row.app_id) ? null : row.metric ?? null,
+      row.final_state_hash ?? null,
+      effectiveActionId,
+      row.header_json,
+      row.updated_at,
+    )
+    .run();
+}
+
+async function publishGraphRunAction(requestOrigin, env, actor, row, suffix = "") {
+  if (!env.GRAPH || !env.GRAPH_BLOBS || !actor || actor.guest) return null;
+  const nonceBase = /^[a-zA-Z0-9_-]{12,68}$/.test(row.run_id)
+    ? row.run_id
+    : "run-" + sha256HexSync(row.run_id).slice(0, 24);
+  const nonce = (nonceBase + suffix).slice(0, 80);
+  const summaryPayload = {
+    format: "id.run.graph/v1",
+    runId: row.run_id,
+    appId: row.app_id,
+    appVersion: row.app_version,
+    buildSha256: row.build_sha256,
+    modeRoot: row.mode_root,
+    ...(row.world_id ? { worldId: row.world_id } : {}),
+    ...(row.cabinet_id ? { cabinetId: row.cabinet_id } : {}),
+    ...(row.instance_id ? { instanceId: row.instance_id } : {}),
+    seed: row.seed,
+    settingsHash: row.settings_hash,
+    startedAt: row.started_at,
+    endedAt: row.ended_at ?? null,
+    frameCount: row.frame_count,
+    ticks: row.ticks,
+    rounds: row.rounds,
+    offline: Boolean(row.offline),
+    nextTickAssisted: Boolean(row.next_tick_assisted),
+    settingsChanged: Boolean(row.settings_changed),
+    restarted: Boolean(row.restarted),
+    trust: row.trust,
+    replayed: Boolean(row.replayed),
+    score: isPoolApp(row.app_id) ? null : row.score ?? null,
+    metric: isPoolApp(row.app_id) ? null : row.metric ?? null,
+    finalStateHash: row.final_state_hash ?? null,
+    runUrl: `${runsPath}/${row.run_id}`,
+    ...(isPoolApp(row.app_id) ? { leaderboard: { disabled: true, reason: "pool_has_no_score" } } : {}),
+  };
+  const bodyText = JSON.stringify({
+    room: "runs",
+    target: "id:app/" + row.app_id,
+    verb: "app.run.v1",
+    nonce,
+    text: canonicalRunJson(summaryPayload),
+  });
+  const req = new Request(requestOrigin + "/try/graph/api?details=1", {
+    method: "POST",
+    headers: {
+      origin: requestOrigin,
+      "content-type": "application/json",
+      "content-length": String(utf8.encode(bodyText).length),
+      "x-id-viewer": actor.id,
+    },
+    body: bodyText,
+  });
+  const res = await graphResponse(req, env, actor, () => true);
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  return data?.action ?? data?.id ?? null;
+}
+
+async function readRunBundleFromSqlAndBucket(state, bucket, runId) {
+  const { sql } = state.storage;
+  const row = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
+  if (!row) return null;
+  const batches = sql.exec("SELECT * FROM run_batches WHERE run_id = ? ORDER BY start_seq ASC", runId).toArray();
+  const frames = [];
+  for (const b of batches) {
+    let rawBytes;
+    if (b.r2_key) {
+      const obj = await bucket.get(b.r2_key);
+      if (!obj?.body || obj.size !== b.byte_length || hex(obj.checksums?.sha256) !== b.sha256) {
+        throw new Error("Run batch storage verification failed.");
+      }
+      rawBytes = new Uint8Array(await obj.arrayBuffer());
+    } else {
+      const raw = b.inline_data;
+      rawBytes = raw instanceof ArrayBuffer
+        ? new Uint8Array(raw)
+        : ArrayBuffer.isView(raw)
+          ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+          : new Uint8Array(raw);
+      if (rawBytes.byteLength !== b.byte_length || sha256HexSync(rawBytes) !== b.sha256) {
+        throw new Error("Run batch inline verification failed.");
+      }
+    }
+    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(rawBytes));
+    frames.push(...parsed);
+  }
+  const header = JSON.parse(row.header_json);
+  header.offline = Boolean(row.offline);
+  return {
+    row,
+    bundle: {
+      format: RUN_FORMAT,
+      header,
+      frames,
+      summary: summarizeRow(row),
+    },
+  };
+}
+
+export async function verifyServerRun(bundle, env, verifyContext = {}) {
+  const header = bundle.header;
+  const appId = header.appId;
+  const guard = poolGuard(appId);
+  const offlineOrAdjustedTrust = (res) => {
+    if (res.offline || header.offline) return "offline";
+    if (res.nextTickAssisted || res.settingsChanged || res.restarted) return "self_reported";
+    return "verified";
+  };
+
+  let expectedBuildSha256 = null;
+  let wasmBytes = null;
+  let wasmModule = null;
+
+  if (appId === "driftline" && verifyContext.liveModule) wasmModule = verifyContext.liveModule;
+  else if (appId === "loomdeep" && verifyContext.realmModule) wasmModule = verifyContext.realmModule;
+  else if (appId === "garden" && verifyContext.gardenModule) wasmModule = verifyContext.gardenModule;
+
+  if (env?.STARTER && !verifyContext.verifyEngine && !JS_REDUCERS.has(appId) && !wasmModule) {
+    try {
+      const catRes = await env.STARTER.fetch(new Request("https://starter.internal/try/player/catalog.json"));
+      if (catRes.ok) {
+        const list = await catRes.json().catch(() => null);
+        const entry = Array.isArray(list) ? list.find((e) => e.id === appId) : null;
+        if (entry?.wasmSha256 && hashPattern.test(entry.wasmSha256)) expectedBuildSha256 = entry.wasmSha256;
+      }
+    } catch { /* fallback to direct wasm fetch */ }
+
+    try {
+      const wasmRes = await env.STARTER.fetch(new Request(`https://starter.internal/try/player/apps/${appId}-web.wasm`));
+      if (wasmRes.ok) {
+        wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
+        expectedBuildSha256 = await computeWasmSha256(wasmBytes);
+      }
+    } catch { /* optional starter wasm */ }
+  }
+
+  if (expectedBuildSha256 && hashPattern.test(header.buildSha256) && header.buildSha256 !== expectedBuildSha256) {
+    return {
+      statusCode: 422,
+      result: {
+        ok: false,
+        verified: false,
+        replayed: false,
+        status: "build_mismatch",
+        error: "Build SHA-256 mismatch",
+        expectedBuildSha256,
+        actualBuildSha256: header.buildSha256,
+        ...(guard ? { leaderboard: guard } : {}),
+      },
+    };
+  }
+
+  let createGuest = null;
+  let maxSteps = 4096;
+
+  if (typeof verifyContext.verifyEngine === "function") {
+    const engine = await verifyContext.verifyEngine(header, bundle);
+    if (engine) {
+      createGuest = engine.createGuest;
+      maxSteps = engine.maxSteps ?? 4096;
+    }
+  } else if (JS_REDUCERS.has(appId)) {
+    const reducer = JS_REDUCERS.get(appId);
+    createGuest = () => reducer;
+    maxSteps = 32768;
+  } else if (wasmModule) {
+    createGuest = (seed) => WebWasmApp.fromModule(wasmModule, seed, { buildSha256: header.buildSha256 });
+  } else if (wasmBytes) {
+    try {
+      const compiled = await WebAssembly.compile(wasmBytes);
+      createGuest = (seed) => WebWasmApp.fromModule(compiled, seed, { buildSha256: expectedBuildSha256, byteLength: wasmBytes.byteLength });
+    } catch (err) {
+      const structural = await verifyRunTranscript(bundle, {
+        expectedBuildSha256: expectedBuildSha256 ?? undefined,
+        yieldAsync: false,
+      });
+      if (!structural.ok) {
+        return {
+          statusCode: 422,
+          result: { ...structural, ...(guard ? { leaderboard: guard } : {}) },
+        };
+      }
+      const trust = structural.offline ? "offline" : "self_reported";
+      return {
+        statusCode: 200,
+        result: {
+          ok: true,
+          verified: false,
+          replayed: false,
+          structureOk: true,
+          buildMatched: true,
+          status: "unverified_wasm_worker_limit",
+          reason: err?.name === "CompileError" ? "wasm_not_precompiled_in_worker" : "wasm_compile_unavailable",
+          trust,
+          nextTickAssisted: structural.nextTickAssisted,
+          adjusted: structural.settingsChanged || structural.restarted,
+          offline: structural.offline,
+          ...(guard ? { leaderboard: guard } : {}),
+        },
+      };
+    }
+  }
+
+  if (!createGuest) {
+    const structural = await verifyRunTranscript(bundle, {
+      expectedBuildSha256: expectedBuildSha256 ?? undefined,
+      yieldAsync: false,
+    });
+    if (!structural.ok) {
+      return { statusCode: 422, result: { ...structural, ...(guard ? { leaderboard: guard } : {}) } };
+    }
+    return {
+      statusCode: 200,
+      result: {
+        ok: true,
+        verified: false,
+        replayed: false,
+        structureOk: true,
+        status: "unverified_no_server_engine",
+        trust: structural.offline ? "offline" : "self_reported",
+        nextTickAssisted: structural.nextTickAssisted,
+        adjusted: structural.settingsChanged || structural.restarted,
+        offline: structural.offline,
+        ...(guard ? { leaderboard: guard } : {}),
+      },
+    };
+  }
+
+  const res = await verifyRunTranscript(bundle, {
+    expectedBuildSha256: expectedBuildSha256 ?? undefined,
+    createGuest,
+    maxSteps,
+    maxCpuMs: 35,
+    yieldAsync: false,
+  });
+
+  if (!res.ok) {
+    return {
+      statusCode: 422,
+      result: {
+        ...res,
+        ...(guard ? { leaderboard: guard } : {}),
+      },
+    };
+  }
+  if (res.status === "partial_budget") {
+    return {
+      statusCode: 200,
+      result: {
+        ok: true,
+        verified: false,
+        replayed: false,
+        status: "partial_budget",
+        verifiedUpToSeq: res.verifiedUpToSeq,
+        trust: res.offline ? "offline" : "self_reported",
+        reason: res.reason,
+        ...(guard ? { leaderboard: guard } : {}),
+      },
+    };
+  }
+
+  const trust = offlineOrAdjustedTrust(res);
+  let score = null;
+  let metric = null;
+  if (!isPoolApp(appId) && res.records) {
+    if (typeof res.records.app_result?.score === "number" && Number.isFinite(res.records.app_result.score)) {
+      score = res.records.app_result.score;
+    } else if (typeof res.records.score === "number" && Number.isFinite(res.records.score)) {
+      score = res.records.score;
+    }
+    if (typeof res.records.app_result?.metric === "string") {
+      metric = res.records.app_result.metric.slice(0, 64);
+    }
+  }
+  return {
+    statusCode: 200,
+    result: {
+      ok: true,
+      verified: trust === "verified",
+      replayed: true,
+      status: "verified",
+      trust,
+      updates: res.updates,
+      ticks: res.ticks,
+      rounds: res.rounds,
+      nextTickAssisted: res.nextTickAssisted,
+      adjusted: res.settingsChanged || res.restarted,
+      offline: res.offline,
+      finalStateHash: res.finalStateHash,
+      score,
+      metric,
+      ...(guard ? { leaderboard: guard } : {}),
+    },
+  };
+}
+
+export async function serveRuns(state, env, request) {
+  const owner = request.headers.get("x-runs-owner");
+  if (!validOwner(owner) || !env.STORE || state.id.toString() !== tenantId(env.STORE, owner).toString()) {
+    return fail(404, "Unknown run owner.");
+  }
+  const bucket = env.GRAPH_BLOBS;
+  const { storage } = state;
+  const { sql } = storage;
+  createDoTables(sql);
+
+  const payload = await request.json().catch(() => null);
+  if (!isPlain(payload)) return fail(400, "Invalid internal run command.");
+  const op = payload.op;
+
+  if (op === "start") {
+    if (!admitDoRate(sql, payload.headerBytes ?? 0)) return fail(429, "Rate limit exceeded.");
+    let parsed;
+    try { parsed = validateStartHeader(payload.body); } catch (e) { return fail(400, e.message); }
+    const { header, headerJson, headerBytes, pinned } = parsed;
+    return storage.transactionSync(() => {
+      const existing = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", header.runId).toArray()[0];
+      if (existing) {
+        if (
+          existing.app_id === header.appId &&
+          existing.build_sha256 === header.buildSha256 &&
+          existing.seed === header.seed &&
+          existing.settings_hash === header.settingsHash &&
+          existing.started_at === header.startedAt
+        ) {
+          return jsonReply({ ok: true, duplicate: true, run: summarizeRow(existing) });
+        }
+        return fail(409, "Run ID already exists with a different header.");
+      }
+      if (!evictOldestRunsIfNeeded(sql, 1, headerBytes)) {
+        return fail(413, "Run storage quota reached.");
+      }
+      const now = Date.now();
+      sql.exec(
+        `INSERT INTO run_heads(
+          run_id, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+          seed, settings_hash, started_at, ended_at, status, last_mode, next_seq, last_now_ms,
+          frame_count, total_bytes, updates, ticks, rounds, offline, next_tick_assisted,
+          settings_changed, restarted, pinned, public_graph, private_archive, trust, replayed,
+          score, metric, final_state_hash, graph_action_id, header_json, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        header.runId,
+        header.appId,
+        header.appVersion,
+        header.buildSha256,
+        header.modeRoot,
+        header.worldId ?? null,
+        header.cabinetId ?? null,
+        header.instanceId ?? null,
+        header.seed,
+        header.settingsHash,
+        header.startedAt,
+        null,
+        "active",
+        "awaiting_start",
+        1,
+        null,
+        0,
+        headerBytes,
+        0,
+        0,
+        1,
+        Number(header.offline),
+        0,
+        0,
+        0,
+        Number(pinned),
+        Number(header.consent.publicGraph),
+        Number(header.consent.privateArchive),
+        header.offline ? "offline" : "self_reported",
+        0,
+        null,
+        null,
+        null,
+        null,
+        headerJson,
+        now,
+      );
+      sql.exec("UPDATE run_usage SET runs = runs + 1, bytes = bytes + ? WHERE slot = 1", headerBytes);
+      const inserted = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", header.runId).toArray()[0];
+      return jsonReply({ ok: true, run: summarizeRow(inserted), row: inserted });
+    });
+  }
+
+  if (op === "frames") {
+    const runId = payload.runId;
+    if (!validRunId(runId)) return fail(400, "Invalid runId.");
+    let batch;
+    try { batch = normalizeBatchFrames(payload.body); } catch (e) { return fail(400, e.message); }
+    if (!admitDoRate(sql, batch.bytes.length)) return fail(429, "Rate limit exceeded.");
+
+    const existingHead = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
+    if (!existingHead) return fail(404, "Run not found.");
+    const startSeq = batch.frames[0].seq;
+    const endSeq = batch.frames.at(-1).seq;
+
+    if (startSeq < existingHead.next_seq) {
+      const prior = sql
+        .exec("SELECT end_seq, sha256 FROM run_batches WHERE run_id = ? AND start_seq = ?", runId, startSeq)
+        .toArray()[0];
+      if (prior && prior.end_seq === endSeq && prior.sha256 === batch.sha256) {
+        return jsonReply({ ok: true, duplicate: true, nextSeq: existingHead.next_seq, run: summarizeRow(existingHead), row: existingHead });
+      }
+      return fail(409, "Conflicting frames for already-committed sequence.", { expectedSeq: existingHead.next_seq });
+    }
+    if (startSeq > existingHead.next_seq) {
+      return fail(409, "Sequence gap in run frames.", { expectedSeq: existingHead.next_seq, receivedSeq: startSeq });
+    }
+    if (existingHead.status === "ended") return fail(409, "Run has already ended.");
+    if (existingHead.frame_count + batch.frames.length > RUN_MAX_FRAMES || existingHead.total_bytes + batch.bytes.length > RUN_MAX_BYTES) {
+      return fail(413, "Run exceeds 32,768 frames or 16 MiB limit.");
+    }
+
+    const useR2 = batch.bytes.length > INLINE_BATCH_LIMIT;
+    let r2Key = null;
+    if (useR2) {
+      if (!bucket) return fail(503, "Blob storage unavailable.");
+      await scheduleRunsAlarm(storage);
+      const { n, bytes: stagedBytes } = sql
+        .exec("SELECT count(*) n, coalesce(sum(size),0) bytes FROM run_retired")
+        .toArray()[0];
+      if (n >= 256 || stagedBytes + batch.bytes.length > 128 * 1024 * 1024) {
+        return fail(429, "Finishing previous batch uploads. Retry shortly.");
+      }
+      r2Key = r2BatchKey(state, runId, startSeq, batch.sha256);
+      sql.exec("INSERT OR REPLACE INTO run_retired VALUES(?,?,?)", r2Key, batch.bytes.length, Date.now() + 1800000);
+      const shaBuf = Uint8Array.from(batch.sha256.match(/../g), (h) => parseInt(h, 16)).buffer;
+      try {
+        const obj = await bucket.put(r2Key, batch.bytes, { sha256: shaBuf });
+        if (!obj || obj.size !== batch.bytes.length || hex(obj.checksums?.sha256) !== batch.sha256) {
+          return fail(503, "Failed to verify staged batch upload.");
+        }
+      } catch {
+        sql.exec("UPDATE run_retired SET expires = 0 WHERE r2_key = ?", r2Key);
+        return fail(503, "Blob storage write failed.");
+      }
+    }
+
+    try {
+      return storage.transactionSync(() => {
+        const head = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
+        if (!head) return fail(404, "Run not found.");
+        if (startSeq < head.next_seq) {
+          const prior = sql
+            .exec("SELECT end_seq, sha256 FROM run_batches WHERE run_id = ? AND start_seq = ?", runId, startSeq)
+            .toArray()[0];
+          if (prior && prior.end_seq === endSeq && prior.sha256 === batch.sha256) {
+            return jsonReply({ ok: true, duplicate: true, nextSeq: head.next_seq, run: summarizeRow(head), row: head });
+          }
+          return fail(409, "Concurrent frames conflict.", { expectedSeq: head.next_seq });
+        }
+        if (startSeq !== head.next_seq) return fail(409, "Sequence mismatch.", { expectedSeq: head.next_seq });
+        if (head.status === "ended") return fail(409, "Run has already ended.");
+        if (head.frame_count + batch.frames.length > RUN_MAX_FRAMES || head.total_bytes + batch.bytes.length > RUN_MAX_BYTES) {
+          return fail(413, "Run exceeds frame or byte limit.");
+        }
+        if (!evictOldestRunsIfNeeded(sql, 0, batch.bytes.length)) {
+          return fail(413, "Run storage quota reached.");
+        }
+
+        const nextState = advanceHeadState(head, batch.frames);
+        if (nextState.error) return fail(nextState.status, nextState.error);
+
+        if (useR2) {
+          const lease = sql
+            .exec("DELETE FROM run_retired WHERE r2_key = ? AND expires > ? RETURNING r2_key", r2Key, Date.now())
+            .toArray();
+          if (!lease.length) return fail(503, "Batch lease expired.");
+        }
+
+        const now = Date.now();
+        sql.exec(
+          "INSERT INTO run_batches VALUES(?,?,?,?,?,?,?,?)",
+          runId,
+          startSeq,
+          endSeq,
+          batch.bytes.length,
+          batch.sha256,
+          useR2 ? r2Key : null,
+          useR2 ? null : batch.bytes.slice().buffer,
+          now,
+        );
+        sql.exec(
+          `UPDATE run_heads SET
+            ended_at=?, status=?, last_mode=?, next_seq=?, last_now_ms=?,
+            frame_count=frame_count+?, total_bytes=total_bytes+?, updates=?, ticks=?, rounds=?,
+            offline=?, next_tick_assisted=?, settings_changed=?, restarted=?, trust=?,
+            score=?, metric=?, final_state_hash=?, updated_at=?
+          WHERE run_id=?`,
+          nextState.endedAt ?? null,
+          nextState.status,
+          nextState.lifecycle,
+          endSeq + 1,
+          nextState.lastNowMs ?? null,
+          batch.frames.length,
+          batch.bytes.length,
+          nextState.updates,
+          nextState.ticks,
+          nextState.rounds,
+          Number(nextState.offline),
+          Number(nextState.nextTickAssisted),
+          Number(nextState.settingsChanged),
+          Number(nextState.restarted),
+          nextState.trust,
+          nextState.score ?? null,
+          nextState.metric ?? null,
+          nextState.finalStateHash ?? null,
+          now,
+          runId,
+        );
+        sql.exec("UPDATE run_usage SET bytes = bytes + ? WHERE slot = 1", batch.bytes.length);
+        const updated = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
+        return jsonReply({
+          ok: true,
+          nextSeq: updated.next_seq,
+          run: summarizeRow(updated),
+          row: updated,
+          justEnded: head.status !== "ended" && updated.status === "ended",
+        });
+      });
+    } finally {
+      if (r2Key) {
+        sql.exec("UPDATE run_retired SET expires = 0 WHERE r2_key = ?", r2Key);
+      }
+    }
+  }
+
+  if (op === "list_mine") {
+    const limit = Math.min(Math.max(1, Number(payload.limit) || 25), 50);
+    const cursor = parseCursor(payload.before);
+    if (cursor === undefined) return fail(400, "Invalid pagination cursor.");
+    const args = [];
+    let where = "1=1";
+    if (payload.appId) {
+      where += " AND app_id = ?";
+      args.push(payload.appId);
+    }
+    if (payload.worldId) {
+      where += " AND world_id = ?";
+      args.push(payload.worldId);
+    }
+    if (cursor) {
+      where += " AND (started_at < ? OR (started_at = ? AND run_id < ?))";
+      args.push(cursor.ts, cursor.ts, cursor.id);
+    }
+    const rows = sql
+      .exec(`SELECT * FROM run_heads WHERE ${where} ORDER BY started_at DESC, run_id DESC LIMIT ?`, ...args, limit + 1)
+      .toArray();
+    const hasMore = rows.length > limit;
+    const pageRows = rows.slice(0, limit);
+    const last = pageRows.at(-1);
+    return jsonReply({
+      items: pageRows.map((r) => summarizeRow({ ...r, owner })),
+      nextCursor: hasMore && last ? `${last.started_at}_${last.run_id}` : null,
+      ...(payload.appId && poolGuard(payload.appId) ? { leaderboard: poolGuard(payload.appId) } : {}),
+    });
+  }
+
+  if (op === "read_bundle") {
+    if (!validRunId(payload.runId)) return fail(400, "Invalid runId.");
+    let data;
+    try {
+      data = await readRunBundleFromSqlAndBucket(state, bucket, payload.runId);
+    } catch (e) {
+      return fail(503, e.message);
+    }
+    if (!data) return fail(404, "Run not found.");
+    if (payload.publicOnly && !data.row.public_graph) return fail(404, "Run not found.");
+    return jsonReply({
+      ...data.bundle,
+      row: data.row,
+    });
+  }
+
+  if (op === "mark_verified") {
+    if (!validRunId(payload.runId)) return fail(400, "Invalid runId.");
+    const row = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", payload.runId).toArray()[0];
+    if (!row) return fail(404, "Run not found.");
+    const now = Date.now();
+    sql.exec(
+      "UPDATE run_heads SET trust = ?, replayed = ?, score = ?, metric = ?, final_state_hash = coalesce(?, final_state_hash), graph_action_id = coalesce(?, graph_action_id), updated_at = ? WHERE run_id = ?",
+      payload.trust,
+      Number(Boolean(payload.replayed)),
+      isPoolApp(row.app_id) ? null : payload.score ?? row.score ?? null,
+      isPoolApp(row.app_id) ? null : payload.metric ?? row.metric ?? null,
+      payload.finalStateHash ?? null,
+      payload.graphActionId ?? null,
+      now,
+      payload.runId,
+    );
+    const updated = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", payload.runId).toArray()[0];
+    return jsonReply({ ok: true, run: summarizeRow(updated), row: updated });
+  }
+
+  if (op === "set_graph_action") {
+    if (!validRunId(payload.runId) || typeof payload.graphActionId !== "string") return fail(400, "Invalid action update.");
+    sql.exec("UPDATE run_heads SET graph_action_id = ? WHERE run_id = ?", payload.graphActionId, payload.runId);
+    return jsonReply({ ok: true });
+  }
+
+  if (op === "delete") {
+    if (!validRunId(payload.runId)) return fail(400, "Invalid runId.");
+    const row = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", payload.runId).toArray()[0];
+    if (!row) return fail(404, "Run not found.");
+    const r2Rows = sql.exec("SELECT r2_key, byte_length FROM run_batches WHERE run_id = ? AND r2_key IS NOT NULL", payload.runId).toArray();
+    if (r2Rows.length) await scheduleRunsAlarm(storage);
+    storage.transactionSync(() => {
+      for (const r of r2Rows) {
+        sql.exec("INSERT OR REPLACE INTO run_retired VALUES(?,?,0)", r.r2_key, r.byte_length);
+      }
+      sql.exec("DELETE FROM run_batches WHERE run_id = ?", payload.runId);
+      sql.exec("DELETE FROM run_heads WHERE run_id = ?", payload.runId);
+      sql.exec("UPDATE run_usage SET runs = max(0, runs - 1), bytes = max(0, bytes - ?) WHERE slot = 1", row.total_bytes);
+    });
+    if (bucket && r2Rows.length) await sweepRuns(state, bucket);
+    return jsonReply({ ok: true, deleted: true, runId: payload.runId });
+  }
+
+  return fail(400, "Unknown run operation.");
+}
+
+function prefersHtml(request, url) {
+  const fmt = url.searchParams.get("format");
+  if (fmt === "html") return true;
+  if (fmt === "json") return false;
+  const accept = request.headers.get("accept") || "";
+  const htmlIdx = accept.indexOf("text/html");
+  if (htmlIdx === -1) return false;
+  const jsonIdx = accept.indexOf("application/json");
+  return jsonIdx === -1 || htmlIdx < jsonIdx;
+}
+
+function viewerHtmlPage(runId) {
+  const escaped = runId.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+  return new Response(
+    `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Run Replay · ${escaped}</title>
+    <link rel="stylesheet" href="/try/player/styles.css" />
+    <link rel="stylesheet" href="/try/player/player.css" />
+    <link rel="stylesheet" href="/try/player/replay.css" />
+    <script type="module" src="/try/player/replay-viewer.mjs"></script>
+  </head>
+  <body>
+    <main data-run-viewer data-run-id="${escaped}"></main>
+  </body>
+</html>`,
+    {
+      status: 200,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "private, no-store",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+        "content-security-policy":
+          "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'; frame-src 'none'",
+      },
+    },
+  );
+}
+
+export async function routeRuns(request, env, actor = null, admit = null, verifyContext = {}) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const viewer = actor && !actor.guest && validOwner(actor.id) ? actor.id : null;
+
+  if (request.method === "POST") {
+    if (!viewer) return fail(401, "Sign in at Launchpad to record runs.");
+    if (request.headers.get("origin") !== url.origin) return fail(403, "Same-origin requests required.");
+    const ctype = request.headers.get("content-type")?.split(";")[0]?.trim();
+    if (ctype !== "application/json") return fail(403, "Expected application/json.");
+    const expectedViewer = request.headers.get("x-id-viewer");
+    if (expectedViewer !== null && expectedViewer !== viewer) {
+      return fail(409, "Launchpad ID changed. Refresh before recording.");
+    }
+    if (admit && !admit("runs:" + viewer, 180)) {
+      return fail(429, "Too many run requests. Retry in a minute.");
+    }
+
+    if (path === `${runsPath}/start`) {
+      const clen = Number(request.headers.get("content-length") ?? 0);
+      if (clen > MAX_HEADER_REQUEST_BYTES) return fail(413, "Run header exceeds 64 KiB limit.");
+      const rawText = await request.text();
+      if (utf8.encode(rawText).length > MAX_HEADER_REQUEST_BYTES) return fail(413, "Run header exceeds 64 KiB limit.");
+      let body;
+      try { body = JSON.parse(rawText); } catch { return fail(400, "Invalid JSON."); }
+
+      const res = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+        method: "POST",
+        headers: { "x-runs-owner": viewer },
+        body: JSON.stringify({ op: "start", headerBytes: utf8.encode(rawText).length, body }),
+      });
+      const data = await res.json();
+      if (!res.ok) return jsonReply(data, res.status);
+      if (data.row?.public_graph) {
+        await syncPublicD1(env, viewer, data.row);
+      }
+      return jsonReply({
+        ok: true,
+        ...(data.duplicate ? { duplicate: true } : {}),
+        run: data.run,
+        ...(poolGuard(data.run.appId) ? { leaderboard: poolGuard(data.run.appId) } : {}),
+      });
+    }
+
+    const framesMatch = path.match(/^\/try\/runs\/([a-zA-Z0-9_-]{8,128})\/frames$/);
+    if (framesMatch) {
+      const runId = framesMatch[1];
+      const clen = Number(request.headers.get("content-length") ?? 0);
+      if (clen > MAX_BATCH_REQUEST_BYTES) return fail(413, "Batch exceeds 1 MiB limit.");
+      const rawText = await request.text();
+      if (utf8.encode(rawText).length > MAX_BATCH_REQUEST_BYTES) return fail(413, "Batch exceeds 1 MiB limit.");
+      let body;
+      try { body = JSON.parse(rawText); } catch { return fail(400, "Invalid JSON."); }
+
+      const res = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+        method: "POST",
+        headers: { "x-runs-owner": viewer },
+        body: JSON.stringify({ op: "frames", runId, body }),
+      });
+      const data = await res.json();
+      if (!res.ok) return jsonReply(data, res.status);
+      let actionId = data.row?.graph_action_id ?? null;
+      if (data.row?.public_graph) {
+        if (data.justEnded && !actionId) {
+          actionId = await publishGraphRunAction(url.origin, env, { id: viewer, guest: false }, data.row);
+          if (actionId) {
+            await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+              method: "POST",
+              headers: { "x-runs-owner": viewer },
+              body: JSON.stringify({ op: "set_graph_action", runId, graphActionId: actionId }),
+            });
+          }
+        }
+        await syncPublicD1(env, viewer, data.row, actionId);
+      }
+      return jsonReply({
+        ok: true,
+        ...(data.duplicate ? { duplicate: true } : {}),
+        nextSeq: data.nextSeq,
+        run: { ...data.run, graphActionId: actionId ?? data.run.graphActionId },
+        ...(poolGuard(data.run.appId) ? { leaderboard: poolGuard(data.run.appId) } : {}),
+      });
+    }
+
+    const verifyMatch = path.match(/^\/try\/runs\/([a-zA-Z0-9_-]{8,128})\/verify$/);
+    if (verifyMatch) {
+      if (admit && !admit("runs-verify:" + viewer, 30)) {
+        return fail(429, "Too many verification requests. Retry in a minute.");
+      }
+      const runId = verifyMatch[1];
+      const readRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+        method: "POST",
+        headers: { "x-runs-owner": viewer },
+        body: JSON.stringify({ op: "read_bundle", runId }),
+      });
+      if (!readRes.ok) {
+        const err = await readRes.json().catch(() => ({ error: "Run not found." }));
+        return jsonReply(err, readRes.status);
+      }
+      const stored = await readRes.json();
+      if (stored.row.status !== "ended") return fail(409, "Only ended runs can be verified.");
+
+      const outcome = await verifyServerRun(stored, env, verifyContext);
+      if (outcome.statusCode === 200) {
+        let actionId = stored.row.graph_action_id ?? null;
+        const nextRowPreview = {
+          ...stored.row,
+          trust: outcome.result.trust,
+          replayed: Number(Boolean(outcome.result.replayed)),
+          score: outcome.result.score ?? stored.row.score,
+          metric: outcome.result.metric ?? stored.row.metric,
+          final_state_hash: outcome.result.finalStateHash ?? stored.row.final_state_hash,
+        };
+        if (stored.row.public_graph && outcome.result.replayed) {
+          actionId = await publishGraphRunAction(url.origin, env, { id: viewer, guest: false }, nextRowPreview, "-v");
+        }
+        const updRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+          method: "POST",
+          headers: { "x-runs-owner": viewer },
+          body: JSON.stringify({
+            op: "mark_verified",
+            runId,
+            trust: outcome.result.trust,
+            replayed: outcome.result.replayed,
+            score: outcome.result.score,
+            metric: outcome.result.metric,
+            finalStateHash: outcome.result.finalStateHash,
+            graphActionId: actionId,
+          }),
+        });
+        const updData = await updRes.json().catch(() => null);
+        if (stored.row.public_graph && updData?.row) {
+          await syncPublicD1(env, viewer, updData.row, actionId);
+        }
+        return jsonReply({
+          ...outcome.result,
+          run: updData?.run ?? summarizeRow(nextRowPreview),
+          ...(actionId ? { graphActionId: actionId } : {}),
+        });
+      }
+      return jsonReply(outcome.result, outcome.statusCode);
+    }
+
+    return fail(404, "Unknown runs endpoint.");
+  }
+
+  if (request.method === "DELETE") {
+    if (!viewer) return fail(401, "Sign in at Launchpad to delete runs.");
+    if (request.headers.get("origin") !== url.origin) return fail(403, "Same-origin requests required.");
+    const expectedViewer = request.headers.get("x-id-viewer");
+    if (expectedViewer !== null && expectedViewer !== viewer) {
+      return fail(409, "Launchpad ID changed. Refresh before deleting.");
+    }
+    const delMatch = path.match(/^\/try\/runs\/([a-zA-Z0-9_-]{8,128})$/);
+    if (!delMatch) return fail(404, "Run not found.");
+    const runId = delMatch[1];
+    const delRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+      method: "POST",
+      headers: { "x-runs-owner": viewer },
+      body: JSON.stringify({ op: "delete", runId }),
+    });
+    const delData = await delRes.json();
+    if (!delRes.ok) return jsonReply(delData, delRes.status);
+    if (env.GRAPH) {
+      await initD1(env.GRAPH);
+      await env.GRAPH.prepare("DELETE FROM runs_public WHERE run_id = ? AND owner = ?").bind(runId, viewer).run();
+    }
+    return jsonReply(delData);
+  }
+
+  if (request.method !== "GET") return fail(405, "Use GET, POST, or DELETE.");
+
+  if (path === runsPath) {
+    const allowedKeys = new Set(["appId", "actor", "mine", "worldId", "limit", "before"]);
+    for (const k of url.searchParams.keys()) {
+      if (!allowedKeys.has(k) || url.searchParams.getAll(k).length > 1) {
+        return fail(400, "Invalid or duplicate query parameter.", undefined, !viewer);
+      }
+    }
+    const mine = url.searchParams.get("mine");
+    if (mine !== null && mine !== "1") return fail(400, "Invalid mine filter.", undefined, !viewer);
+    const appId = url.searchParams.get("appId");
+    if (appId !== null && !validAppId(appId)) return fail(400, "Invalid appId filter.", undefined, !viewer);
+    const actorFilter = url.searchParams.get("actor");
+    if (actorFilter !== null && !validOwner(actorFilter)) return fail(400, "Invalid actor filter.", undefined, !viewer);
+    const worldId = url.searchParams.get("worldId");
+    const limitRaw = url.searchParams.get("limit");
+    const limit = limitRaw === null ? 25 : Number(limitRaw);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50 || (limitRaw !== null && !/^[1-9]\d*$/.test(limitRaw))) {
+      return fail(400, "Invalid limit.", undefined, !viewer);
+    }
+    const before = url.searchParams.get("before");
+    const cursor = parseCursor(before);
+    if (cursor === undefined) return fail(400, "Invalid cursor.", undefined, !viewer);
+
+    if (mine === "1") {
+      if (!viewer) return fail(401, "Sign in to view your private runs.");
+      const res = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+        method: "POST",
+        headers: { "x-runs-owner": viewer },
+        body: JSON.stringify({ op: "list_mine", appId, worldId, limit, before }),
+      });
+      return jsonReply(await res.json(), res.status);
+    }
+
+    if (!env.GRAPH) return fail(503, "Public graph unavailable.", undefined, !viewer);
+    await initD1(env.GRAPH);
+    const clauses = [];
+    const args = [];
+    if (appId) { clauses.push("app_id = ?"); args.push(appId); }
+    if (actorFilter) { clauses.push("owner = ?"); args.push(actorFilter); }
+    if (worldId) { clauses.push("world_id = ?"); args.push(worldId); }
+    if (cursor) {
+      clauses.push("(started_at < ? OR (started_at = ? AND run_id < ?))");
+      args.push(cursor.ts, cursor.ts, cursor.id);
+    }
+    const whereSql = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
+    const { results } = await env.GRAPH.prepare(
+      `SELECT * FROM runs_public ${whereSql} ORDER BY started_at DESC, run_id DESC LIMIT ?`,
+    )
+      .bind(...args, limit + 1)
+      .all();
+    const hasMore = results.length > limit;
+    const pageRows = results.slice(0, limit);
+    const last = pageRows.at(-1);
+    return jsonReply(
+      {
+        items: pageRows.map(summarizeRow),
+        nextCursor: hasMore && last ? `${last.started_at}_${last.run_id}` : null,
+        ...(appId && poolGuard(appId) ? { leaderboard: poolGuard(appId) } : {}),
+      },
+      200,
+      !viewer,
+    );
+  }
+
+  const getMatch = path.match(/^\/try\/runs\/([a-zA-Z0-9_-]{8,128})$/);
+  if (getMatch) {
+    const allowedGet = new Set(["format"]);
+    for (const k of url.searchParams.keys()) {
+      if (!allowedGet.has(k) || url.searchParams.getAll(k).length > 1) {
+        return fail(400, "Invalid query parameter.", undefined, !viewer);
+      }
+    }
+    const fmt = url.searchParams.get("format");
+    if (fmt !== null && fmt !== "json" && fmt !== "html") {
+      return fail(400, "Unsupported format parameter.", undefined, !viewer);
+    }
+    const runId = getMatch[1];
+
+    let storedBundle = null;
+    let ownerFound = null;
+
+    if (viewer) {
+      const ownRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+        method: "POST",
+        headers: { "x-runs-owner": viewer },
+        body: JSON.stringify({ op: "read_bundle", runId }),
+      });
+      if (ownRes.ok) {
+        storedBundle = await ownRes.json();
+        ownerFound = viewer;
+      } else if (ownRes.status === 503) {
+        return fail(503, (await ownRes.json()).error);
+      }
+    }
+
+    if (!storedBundle && env.GRAPH) {
+      await initD1(env.GRAPH);
+      const pubRow = await env.GRAPH.prepare("SELECT owner FROM runs_public WHERE run_id = ?").bind(runId).first();
+      if (pubRow && validOwner(pubRow.owner)) {
+        const pubRes = await env.STORE.get(tenantId(env.STORE, pubRow.owner)).fetch("https://runs.internal" + runsInternal, {
+          method: "POST",
+          headers: { "x-runs-owner": pubRow.owner },
+          body: JSON.stringify({ op: "read_bundle", runId, publicOnly: true }),
+        });
+        if (pubRes.ok) {
+          storedBundle = await pubRes.json();
+          ownerFound = pubRow.owner;
+        } else if (pubRes.status === 503) {
+          return fail(503, (await pubRes.json()).error, undefined, !viewer);
+        }
+      }
+    }
+
+    if (!storedBundle) return fail(404, "Run not found.", undefined, !viewer);
+    if (prefersHtml(request, url)) return viewerHtmlPage(runId);
+
+    const guard = poolGuard(storedBundle.header.appId);
+    const isAnonPublic = !viewer && Boolean(storedBundle.row?.public_graph);
+    return jsonReply(
+      {
+        format: RUN_FORMAT,
+        owner: ownerFound,
+        header: storedBundle.header,
+        frames: storedBundle.frames,
+        summary: storedBundle.summary,
+        ...(guard ? { leaderboard: guard } : {}),
+      },
+      200,
+      isAnonPublic,
+    );
+  }
+
+  return fail(404, "Run not found.", undefined, !viewer);
+}

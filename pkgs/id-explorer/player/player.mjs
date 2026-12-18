@@ -1,6 +1,5 @@
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
-import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
@@ -29,6 +28,17 @@ import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
 import { installSaves, portable, stageCopy } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner } from "./progress.mjs";
+import * as runtimeApi from "./runtime.mjs";
+import * as rendererApi from "./renderer.mjs";
+import * as liveSessionApi from "./live-session.mjs";
+import { WebWasmApp, computeWasmSha256, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
+import { RunSession } from "./live-session.mjs";
+import {
+  createLocalRunStore,
+  createRunSyncClient,
+  mountReplayPanel,
+  readRunConsent,
+} from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
@@ -98,11 +108,223 @@ const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {};
 let pilot, pilotScreen, arcadeControls, arena, gamepadControls;
 let restoring = false;
+let replayActive = false;
 let intervals = [];
 const seated = new Set();
 const clocks = new Map();
 const alarms = new Map(), deadlines = new Map();
 const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
+
+let runSession = null, runStore = null, runSync = null, replayPanel = null;
+let runAckedSeq = 0, runStartedRemote = false, runSyncPromise = Promise.resolve();
+let suppressAppHook = false, lastOpponentMode, currentWasmBytes = null, currentSeed = 0n;
+let currentBuildSha256 = "unpinned", runBootstrap = [], lastRunOutcome = null;
+
+function isRunHosted() {
+  return !edition && document.body.hasAttribute("data-launchpad") && !hasOverride(new URL(location.href).searchParams);
+}
+
+function collectRunSettings() {
+  const s = { appVersion: meta?.version ?? "1" };
+  if (table) s.opponent = table.mode();
+  if (id === "pacifism" && arena) {
+    const rec = (() => { try { return app?.records(); } catch { return null; } })();
+    s.walls = rec?.initial?.walls ?? "classic";
+    if (rec?.initial?.curve) s.curve = rec.initial.curve;
+    s.feel = arena.response?.() ?? "linear";
+    s.backdrop = arena.backdrop?.() ?? "grid";
+  }
+  return s;
+}
+
+function activeRunConsent() {
+  if (!isRunHosted()) return { privateArchive: false, publicGraph: false };
+  return replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix });
+}
+
+async function persistLocalRun(finalized = false) {
+  if (!runStore || !runSession || pair?.live) return;
+  const bundle = runSession.exportBundle();
+  await runStore.putRun({
+    runId: bundle.header.runId,
+    appId: bundle.header.appId,
+    startedAt: bundle.header.startedAt,
+    updatedAt: Date.now(),
+    offline: bundle.summary.offline,
+    synced: false,
+    verified: false,
+    consent: bundle.header.consent,
+    header: bundle.header,
+    frames: bundle.frames,
+    summary: bundle.summary,
+  }).catch(() => null);
+  if (finalized) void replayPanel?.refreshRunList?.();
+  void replayPanel?.refreshCacheMeter?.();
+}
+
+function flushRunToServer({ keepalive = false } = {}) {
+  if (!runSync || !runSession || pair?.live || !isRunHosted()) return Promise.resolve();
+  const consent = activeRunConsent();
+  if (!consent.privateArchive && !consent.publicGraph) return Promise.resolve();
+  runSyncPromise = runSyncPromise.then(async () => {
+    if (!runSession) return;
+    const bundle = runSession.exportBundle();
+    if (!bundle.frames.length) return;
+    if (!runStartedRemote) {
+      const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
+      if (!startRes.ok && startRes.status !== 409) return;
+      runStartedRemote = true;
+    }
+    const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
+    if (!pending.length) return;
+    const res = await runSync.flushFrames(bundle.header.runId, pending, { keepalive });
+    if (res.ok) {
+      runAckedSeq = pending.at(-1).seq;
+      if (runSession.lifecycle === "ended" && runStore) {
+        const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
+        if (stored) {
+          stored.synced = true;
+          await runStore.putRun(stored).catch(() => null);
+          void replayPanel?.refreshRunList?.();
+          void replayPanel?.refreshCacheMeter?.();
+        }
+      }
+    }
+  }).catch(() => null);
+  return runSyncPromise;
+}
+
+function startFreshRunSession({ seed = currentSeed, paused: initPaused = false, bootstrap = runBootstrap, payload = undefined } = {}) {
+  if (!meta) return;
+  runAckedSeq = 0;
+  runStartedRemote = false;
+  lastRunOutcome = null;
+  lastOpponentMode = table?.mode();
+  const consent = activeRunConsent();
+  const owner = recoveryOwner && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : "local";
+  runSession = new RunSession({
+    appId: id,
+    appVersion: meta.version,
+    buildSha256: currentBuildSha256,
+    modeRoot: "player",
+    seed,
+    settings: collectRunSettings(),
+    participants: [{ seat: player, playerId: owner }],
+    consent,
+    guest: app,
+  });
+  runSession.start({ paused: initPaused, bootstrap: bootstrap?.length ? bootstrap : undefined, payload });
+  void persistLocalRun(true);
+}
+
+async function finishAndArchiveRun(reason = "finished", { keepalive = false } = {}) {
+  if (!runSession || pair?.live) return;
+  if (runSession.lifecycle !== "ended") {
+    try { runSession.end({ reason, seat: player }); } catch {}
+  }
+  await persistLocalRun(true);
+  await flushRunToServer({ keepalive });
+}
+
+function instrumentApp(rawApp) {
+  if (!rawApp || rawApp.__idRunInstrumented) return rawApp;
+  const origUpdate = rawApp.update.bind(rawApp);
+  const origUpdateBytes = rawApp.updateBytes.bind(rawApp);
+  const origSendHostEvent = rawApp.sendHostEvent.bind(rawApp);
+  const origReset = rawApp.reset.bind(rawApp);
+
+  rawApp.update = (participant, text) => {
+    origUpdate(participant, text);
+    if (suppressAppHook || pair?.live) return;
+    if (!runSession) {
+      runBootstrap.push({ seat: participant, text });
+      return;
+    }
+    const isRestartToken =
+      (id === "pacifism" && ["r", "R", "restart", "reset"].includes(text)) ||
+      (id === "asteroids" && text === "restart") ||
+      (id === "shogi" && text === "restart") ||
+      (id === "cloud-cobbler" && text === "reset");
+    if (runSession.lifecycle === "ended") {
+      startFreshRunSession({
+        seed: currentSeed,
+        paused: id === "pacifism",
+        bootstrap: isRestartToken ? [{ seat: participant, text }] : undefined,
+        payload: { continuedAfterEnd: true },
+      });
+      if (!isRestartToken) {
+        runSession.input(text, {
+          seat: participant,
+          actorType: table && participant === 2 && table.mode() !== "shared" ? "ai" : "human",
+          aiMode: table?.mode(),
+          apply: false,
+        });
+      }
+      return;
+    }
+    if (isRestartToken) {
+      runSession.restart({
+        mode: "event",
+        text,
+        paused: awaitingStart,
+        seat: participant,
+        apply: false,
+      });
+    } else {
+      runSession.input(text, {
+        seat: participant,
+        actorType: table && participant === 2 && table.mode() !== "shared" ? "ai" : "human",
+        aiMode: table?.mode(),
+        apply: false,
+      });
+    }
+  };
+
+  rawApp.updateBytes = (participant, bytes) => {
+    origUpdateBytes(participant, bytes);
+    if (suppressAppHook || pair?.live) return;
+    const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    if (!runSession) {
+      runBootstrap.push({ seat: participant, text });
+      return;
+    }
+    if (runSession.lifecycle !== "ended") {
+      runSession.input(text, { seat: participant, apply: false });
+    }
+  };
+
+  rawApp.sendHostEvent = (eventObj) => {
+    origSendHostEvent(eventObj);
+    if (suppressAppHook || pair?.live) return;
+    if (!runSession) {
+      runBootstrap.push({ hostEvent: eventObj });
+      return;
+    }
+    if (runSession.lifecycle === "ended") return;
+    if (eventObj?.cap === "time.tick") {
+      runSession.tick({
+        interval: eventObj.interval ?? 16,
+        mode: paused ? "next_tick" : "play",
+        now: eventObj.now ?? Date.now(),
+        apply: false,
+      });
+    } else {
+      runSession.hostEvent(eventObj, { apply: false });
+    }
+  };
+
+  rawApp.reset = (nextSeed = 0n) => {
+    origReset(nextSeed);
+    currentSeed = BigInt.asUintN(64, BigInt(nextSeed));
+    if (suppressAppHook || pair?.live || !runSession) return;
+    if (runSession.lifecycle !== "ended") {
+      runSession.restart({ seed: currentSeed, mode: "reinit", paused, apply: false });
+    }
+  };
+
+  rawApp.__idRunInstrumented = true;
+  return rawApp;
+}
 // Plain-language names for capabilities a local session cannot provide, so
 // the status line never exposes a raw capability name (e.g. "graph.read")
 // or implies the app's local data is unavailable (#25677).
@@ -365,6 +587,9 @@ function controls(kind) {
         // pause remains a pause and preserves the single-step controls.
         if (awaitingStart) {
           paused=awaitingStart=false;
+          if (runSession && runSession.lifecycle === "paused" && !pair?.live) {
+            runSession.resume({ seat: player, reason: "begin_input" });
+          }
           syncClocks();
         }
         return !paused;
@@ -430,6 +655,24 @@ function update(fn,timer=false,steering=false) {
     }
     activity?.save(timer);
     if (!pair?.live) progress?.changed(timer);
+    if (runSession && !pair?.live) {
+      if (table && table.mode() !== lastOpponentMode && runSession.lifecycle !== "ended") {
+        lastOpponentMode = table.mode();
+        runSession.setting({ opponent: lastOpponentMode }, { delta: { opponent: lastOpponentMode }, merge: true, seat: player, apply: false });
+      }
+      const rec = (() => { try { return app.records(); } catch { return null; } })();
+      const outcome = rec?.app_result?.outcome && rec.app_result.outcome !== "in_progress"
+        ? rec.app_result.outcome
+        : (rec?.phase === "lost" || rec?.phase === "won" || rec?.phase === "complete") ? rec.phase : null;
+      if (outcome && outcome !== lastRunOutcome) {
+        lastRunOutcome = outcome;
+        if (runSession.lifecycle !== "ended") {
+          void finishAndArchiveRun(String(outcome));
+        }
+      } else if (!timer) {
+        void persistLocalRun(false);
+      }
+    }
   } catch (error) { fail(error); }
 }
 async function newPacifismRun(event) {
@@ -438,6 +681,7 @@ async function newPacifismRun(event) {
   restoring=true;
   syncClocks();
   try {
+    await finishAndArchiveRun("new_run");
     if (progress && !await progress.preserveBeforeNewRun(!awaitingStart)) {
       if (!locked) $("status").textContent="Could not keep the current run. Your game is unchanged.";
       return;
@@ -448,7 +692,16 @@ async function newPacifismRun(event) {
   }
   if (locked || pair?.live) return;
   paused=awaitingStart=true;
-  update(()=>app.update(1,event));
+  suppressAppHook = true;
+  try {
+    app.update(1, event);
+    startFreshRunSession({ seed: currentSeed, paused: true, bootstrap: [{ seat: 1, text: event }] });
+  } finally {
+    suppressAppHook = false;
+  }
+  paint();
+  syncClocks();
+  void persistLocalRun(false);
   surface.focus({preventScroll:true});
 }
 function input(text,repeating=false) {
@@ -505,20 +758,48 @@ function join() {
     seated.add(player);
   }
 }
-function tick(ms) {
+function tick(ms, tickMode = "play") {
   if (pair?.tick(ms)) return;
   update(()=>{
-    if (pilot) for (const key of pilot.sample()) app.update(player,key);
-    app.sendHostEvent({cap:"time.tick",interval:ms,now:Date.now()});
-  },true);
+    const preInputs = [];
+    suppressAppHook = true;
+    try {
+      if (pilot) {
+        for (const key of pilot.sample()) {
+          app.update(player, key);
+          preInputs.push({ seat: player, text: key });
+        }
+      }
+      const now = Date.now();
+      app.sendHostEvent({ cap: "time.tick", interval: ms, now });
+      if (runSession && runSession.lifecycle !== "ended") {
+        if (tickMode === "next_tick") {
+          awaitingStart = false;
+          paused = true;
+          if (runSession.lifecycle === "playing") runSession.pause({ seat: player, reason: "step_sync" });
+        } else if (runSession.lifecycle === "paused") {
+          runSession.resume({ seat: player, reason: "clock_sync" });
+        }
+        runSession.tick({
+          interval: ms,
+          mode: tickMode,
+          now,
+          preInputs: preInputs.length ? preInputs : undefined,
+          apply: false,
+        });
+      }
+    } finally {
+      suppressAppHook = false;
+    }
+  }, true);
 }
 // One visible turn per timer lets players watch each opponent. Resume
 // from guest records after a load, tab switch, or return from the shelf.
 function syncComputer() {
   clearTimeout(cpuTimer);
-  if (!game?.playhouse || pair?.live || restoring || browsing || document.hidden || !app.records().cpu) return;
+  if (!game?.playhouse || pair?.live || restoring || replayActive || browsing || document.hidden || !app.records().cpu) return;
   cpuTimer=setTimeout(()=>{
-    if (document.hidden || browsing || !app.records().cpu) return;
+    if (document.hidden || browsing || replayActive || !app.records().cpu) return;
     const before=app.snapshot();
     input("c");
     if (app.snapshot()===before) {
@@ -534,10 +815,10 @@ function syncClocks() {
   if (id === "loomdeep" && !intervals.length) paused = false;
   $("pause").hidden = $("step").hidden = intervals.length === 0;
   $("pause").textContent = paused ? (awaitingStart?"Start":"Resume") : "Pause";
-  motion?.pause(paused || browsing || restoring || document.hidden);
-  playerAudio?.syncPaused(paused || browsing || restoring || document.hidden || Boolean(pair?.guest));
-  rhythmView?.syncPaused(paused || browsing || restoring || document.hidden || Boolean(pair?.guest));
-  const wanted = paused || browsing || restoring || document.hidden || pair?.guest ? [] : intervals;
+  motion?.pause(paused || browsing || restoring || replayActive || document.hidden);
+  playerAudio?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest));
+  rhythmView?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest));
+  const wanted = paused || browsing || restoring || replayActive || document.hidden || pair?.guest ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
       clearInterval(handle);
@@ -545,7 +826,7 @@ function syncClocks() {
     }
   }
   for (const ms of wanted) {
-    if (!clocks.has(ms)) clocks.set(ms,setInterval(()=>tick(ms),Math.max(16,Math.min(ms,2147483647))));
+    if (!clocks.has(ms)) clocks.set(ms,setInterval(()=>tick(ms, "play"),Math.max(16,Math.min(ms,2147483647))));
   }
 }
 function schedule(id,at) {
@@ -692,6 +973,7 @@ function socialControls() {
 }
 function paint(preserve = false, steering = false) {
   settle();
+  if (replayActive) return surface.dataset.kind || "text";
   if (notebook) {
     if (!preserve) {
       notebook.refresh();
@@ -949,9 +1231,11 @@ function gameShelf(instantiate) {
         const previous = app, wasPaused = paused, order=scorebook.seats();
         try {
           motion?.reset();
-          app = restored.app;
+          app = instrumentApp(restored.app);
           scorebook.restoreSeats(restored.order);
           paused = parseTickIntervals(app.wants()).length > 0;
+          await finishAndArchiveRun("checkpoint_load");
+          startFreshRunSession({ seed: currentSeed, paused, bootstrap: [], payload: { restoredSlot: name } });
           paint();
         } catch (error) {
           app = previous;
@@ -1079,11 +1363,13 @@ function localProgress(instantiate) {
         try {
           table?.restoreMode(value.opponent);
           awaitingStart=false;
-          app = candidate;
+          app = instrumentApp(candidate);
           seated.clear();
           for (player of value.seats) join();
           player = value.player;
           paused = parseTickIntervals(app.wants()).length > 0;
+          await finishAndArchiveRun("progress_restore");
+          startFreshRunSession({ seed: currentSeed, paused, bootstrap: [], payload: { restoredLocalProgress: true } });
           controls(paint());
           $("seat").value = String(player);
           activity?.save();
@@ -1252,7 +1538,8 @@ async function enableRecovery(instantiate,challenge) {
       motion?.reset();
       table?.restoreMode(saved.opponent);
       scorebook?.restoreSeats(saved.order);
-      app=model;
+      app=instrumentApp(model);
+      if (initial) runBootstrap = [];
       seated.clear();
       for (const n of saved.seats) seated.add(n);
       player=saved.player;
@@ -1328,6 +1615,7 @@ function progressHost(instantiate) {
           table?.restoreMode(next.opponent);
           scorebook?.restoreSeats(next.order);
           ({app,player,paused,awaitingStart} = next);
+          app = instrumentApp(app);
           seated.clear();
           for (const seat of next.seats) seated.add(seat);
           if (game) paint();
@@ -1367,7 +1655,7 @@ function checklistHost() {
     instantiate:checklistFactory,meta,player,
     commit(candidate) {
       if (restoring || original !== app) throw Error("The list changed. Review the import again.");
-      app = candidate;
+      app = instrumentApp(candidate);
       try { paint(); }
       catch (error) { app = original; paint(); throw error; }
       activity?.save();
@@ -1421,8 +1709,17 @@ async function start() {
     if (!response.ok) throw new Error("Could not load the app.");
     bytes = await response.arrayBuffer();
   }
-  const instantiate = () => WebWasmApp.instantiate(bytes,seed);
-  app = await instantiate();
+  if (!edition && !document.querySelector('link[href="./replay.css"]')) {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "./replay.css";
+    document.head.append(link);
+  }
+  const instantiate = (customSeed = seed) => WebWasmApp.instantiate(bytes, customSeed);
+  currentWasmBytes = bytes;
+  currentSeed = BigInt.asUintN(64, seed);
+  currentBuildSha256 = (await computeWasmSha256(bytes)) ?? "unpinned";
+  app = instrumentApp(await instantiate(seed));
   await chooseStorage();
   if (id==="pacifism") {
     arena=installPacifism({
@@ -1481,7 +1778,7 @@ async function start() {
       current:()=>app, instantiate,
       replace(candidate) {
         const previous = app;
-        app = candidate;
+        app = instrumentApp(candidate);
         try { paint(); }
         catch (error) { app = previous; paint(true); throw error; }
         $("command").value = "";
@@ -1500,8 +1797,51 @@ async function start() {
   $("restart").textContent = playable ? "Restart" : "Start over";
   $("restart").disabled = false;
   $("restart").onclick = async ()=>{
-    if (pair?.restart() || notebook?.busy()) return;
+    if (pair?.restart() || notebook?.busy() || restoring) return;
+    if (playable && !arena) {
+      cancelHold();
+      restoring = true;
+      syncClocks();
+      try {
+        const prevRunId = runSession?.runId;
+        await finishAndArchiveRun("restart");
+        if (progress && !await progress.preserveBeforeNewRun(!awaitingStart)) {
+          if (!locked) $("status").textContent = "Could not keep the current run. Your game is unchanged.";
+          return;
+        }
+        await activity?.forget();
+        const nextSeed = challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now());
+        currentSeed = BigInt.asUintN(64, nextSeed);
+        const fresh = instrumentApp(await instantiate(nextSeed));
+        motion?.reset();
+        table?.restoreMode("shared");
+        app = fresh;
+        seated.clear();
+        join();
+        paused = parseTickIntervals(app.wants()).length > 0;
+        awaitingStart = Boolean(classic && id !== "asteroids" && paused);
+        startFreshRunSession({
+          seed: currentSeed,
+          paused,
+          bootstrap: [],
+          payload: prevRunId ? { restartedFromRunId: prevRunId } : undefined,
+        });
+        if (!challenge && !$("deal").hidden && $("deal-url").value) {
+          const link = new URL($("deal-url").value);
+          link.searchParams.set("seed", String(currentSeed));
+          $("deal-url").value = link.href;
+          $("deal-copy").textContent = "Copy link";
+        }
+        controls(paint());
+        surface.focus({ preventScroll: true });
+      } finally {
+        restoring = false;
+        syncClocks();
+      }
+      return;
+    }
     if (!activity || activity.reset()) {
+      await finishAndArchiveRun("reset", { keepalive: true });
       await progress?.forget();
       notebook?.discard();
       location.reload();
@@ -1649,6 +1989,54 @@ async function start() {
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
        replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
+  startFreshRunSession({ seed: currentSeed, paused, bootstrap: runBootstrap });
+  runStore = createLocalRunStore();
+  runSync = createRunSyncClient({
+    enabled: () => isRunHosted(),
+    ownerId: () => (recoveryOwner && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null),
+  });
+  replayPanel = mountReplayPanel({
+    doc: document,
+    controlsRoot: $("controls"),
+    surface,
+    bannerParent: surface.parentElement,
+    appId: id,
+    title: meta.title,
+    deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+    runStore,
+    syncClient: runSync,
+    consentPrefix: manualPrefix,
+    hosted: isRunHosted(),
+    canSync: () => isRunHosted() && Boolean(recoveryOwner && /^u-[a-f0-9]{64}$/.test(recoveryOwner)),
+    getActiveBundle: () => runSession?.exportBundle() ?? null,
+    getCreateGuest: (header) => (currentWasmBytes && header?.appId === id ? (s) => WebWasmApp.instantiate(currentWasmBytes, s) : null),
+    getExpectedBuildSha256: (header) => (header?.appId === id ? currentBuildSha256 : null),
+    onReplayModeChange(active) {
+      replayActive = active;
+      cancelHold();
+      syncClocks();
+      if (!active && app && document.body.dataset.state === "ready") {
+        paint(true);
+      }
+    },
+    onRenderReplayView(state) {
+      if (!replayActive || !state.view) return;
+      renderSurface(surface, parseView(state.view), { preserveFormState: false });
+    },
+  });
+  const replayParam = !edition ? new URL(location.href).searchParams.get("replay") : null;
+  if (replayParam && /^[a-zA-Z0-9_-]{8,128}$/.test(replayParam)) {
+    void (async () => {
+      try {
+        const local = await runStore.getRun(replayParam);
+        if (local) return await replayPanel.openBundle({ format: local.format || "id.run/v1", header: local.header, frames: local.frames, summary: local.summary });
+        if (isRunHosted()) {
+          const remote = await runSync.fetchRun(replayParam);
+          await replayPanel.openBundle(remote);
+        }
+      } catch {}
+    })();
+  }
   document.body.dataset.state = "ready";
   if (playable && !edition) {
     pair=installPair({id,game,version:meta.version,name:()=>profile.name(),instantiate,paint,
@@ -1694,11 +2082,20 @@ $("pause").onclick = () => {
   cancelHold();
   awaitingStart=false;
   paused = !paused;
+  if (runSession && runSession.lifecycle !== "ended" && !pair?.live) {
+    if (paused && runSession.lifecycle === "playing") runSession.pause({ seat: player });
+    else if (!paused && runSession.lifecycle === "paused") runSession.resume({ seat: player });
+    void persistLocalRun(false);
+  }
   syncClocks();
   activity?.flush();
   if (pilot || classic) surface.focus({preventScroll:true});
 };
-$("step").onclick = () => intervals.forEach(tick);
+$("step").onclick = () => {
+  paused = true;
+  awaitingStart = false;
+  intervals.forEach((ms) => tick(ms, "next_tick"));
+};
 surface.onkeydown = e=>{
   if (pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
@@ -1719,10 +2116,19 @@ window.addEventListener("resize",()=>{
   });
 });
 document.addEventListener("visibilitychange",()=>{
-  if (document.hidden) activity?.flush();
+  if (document.hidden) {
+    activity?.flush();
+    void persistLocalRun(false);
+    void flushRunToServer({ keepalive: true });
+  }
   if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
-window.addEventListener("pagehide",e=>{ activity?.flush(); if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); } });
+window.addEventListener("pagehide",e=>{
+  activity?.flush();
+  void persistLocalRun(false);
+  void flushRunToServer({ keepalive: true });
+  if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); }
+});
 for (const tabBtn of document.querySelectorAll("#session-tabs button[data-session-tab]")) {
   tabBtn.onclick = () => {
     const mode = tabBtn.dataset.sessionTab;

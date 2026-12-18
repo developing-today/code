@@ -59,17 +59,20 @@ mkdir -p "$dest/player/club"
 cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,console,playhouse,scores,atlas,parlor,retro,flight,expedition,checker,garden,grid-canvas,classics,motion,profile,identity,pacifism,pair,peers,rhythm}.mjs "$dest/player/club/"
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
-cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity,audio-bridge}.mjs "$dest/player/"
-cp player/{boards,checklist,vault}.css "$dest/player/"
+cp "$web/web/"{renderer.mjs,runtime.mjs,live-session.mjs,midway.mjs,styles.css} "$dest/player/"
+cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity,audio-bridge,replay-viewer}.mjs "$dest/player/"
+cp player/{boards,checklist,vault,replay}.css "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
+import { createHash } from "node:crypto";
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
 import { everyday } from "./src/everyday.mjs";
 const target = process.argv[2];
 const entries = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>!x.service);
-for (const {id} of entries) {
-  const wasm = id+"-web.wasm";
-  copyFileSync("../id/examples/roc-web-wasm/web/apps/"+wasm, target+"/apps/"+wasm);
+for (const entry of entries) {
+  const wasm = entry.id+"-web.wasm";
+  const src = "../id/examples/roc-web-wasm/web/apps/"+wasm;
+  copyFileSync(src, target+"/apps/"+wasm);
+  entry.wasmSha256 = createHash("sha256").update(readFileSync(src)).digest("hex");
 }
 writeFileSync(target+"/catalog.json", JSON.stringify(entries));
 for (const id of everyday) copyFileSync(target+"/apps/"+id+"-web.wasm",target+"/../"+id+".wasm");
