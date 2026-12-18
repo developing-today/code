@@ -429,6 +429,23 @@ describe("createShellWorker", () => {
     expect((await worker.respond(new Request(`${ORIGIN}/blob/abc123?filename=a.txt`)))?.status).toBe(503);
   });
 
+  it.each([
+    ["shell asset", "/assets/main.ab12cd34.js", shellCacheName(MANIFEST)],
+    ["immutable blob", "/blob/abc123", BLOBS_CACHE_NAME],
+  ])("returns the live %s when its optional cache write fails", async (_kind, path, cacheName) => {
+    const { caches, worker, fetch } = setup(async () => blob("live bytes"));
+    const cache = await caches.open(cacheName);
+    const put = vi.spyOn(cache, "put").mockRejectedValueOnce(new DOMException("storage full", "QuotaExceededError"));
+    const request = new Request(`${ORIGIN}${path}`);
+
+    const live = await worker.respond(request);
+    expect(put).toHaveBeenCalledOnce();
+    expect(live?.status).toBe(200);
+    expect(await live?.text()).toBe("live bytes");
+    expect(cache.entries.size).toBe(0);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("never keeps a blob the server does not mark immutable", async () => {
     const { worker, caches } = setup(async () => blob("x", { headers: { "cache-control": "no-cache" } }));
     expect((await worker.respond(new Request(`${ORIGIN}/blob/abc123`)))?.status).toBe(200);
