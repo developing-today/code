@@ -1,0 +1,36 @@
+import encoding.Base16
+import encoding.Base32
+import encoding.Base58
+import encoding.Base64
+
+Consumer := {}.{}
+
+# Exact binary vectors from independent bit grouping and base-58 conversion.
+bytes : List(U8)
+bytes = [0, 0, 255, 16, 128]
+
+expect Base16.encode(bytes) == "0000ff1080"
+expect Base16.decode("0000FF1080") == Ok(bytes)
+expect Base32.encode(bytes) == "AAAP6EEA"
+expect Base32.decode("aaap6eea") == Ok(bytes)
+expect Base58.encode(bytes) == "112Ug4F"
+expect Base58.decode("112Ug4F") == Ok(bytes)
+expect Base64.encode(bytes) == "AAD/EIA="
+expect Base64.decode("AAD/EIA") == Ok(bytes)
+
+# The alphabets are intentionally not interchangeable.
+high_bytes : List(U8)
+high_bytes = [251, 255, 0, 16]
+
+expect Base64.encode(high_bytes) == "+/8AEA=="
+expect Base64.encode_url(high_bytes) == "-_8AEA"
+expect Base64.decode_url("-_8AEA==") == Ok(high_bytes)
+expect Base64.decode("-_8AEA") == Err(InvalidChar(0))
+expect Base64.decode_url("+/8AEA==") == Err(InvalidChar(0))
+
+# Invalid representations remain distinguishable at the public boundary.
+expect Base16.decode("00g0") == Err(InvalidChar(2))
+expect Base32.decode("MZ======") == Err(TrailingBits)
+expect Base58.decode("11O") == Err(InvalidChar(2))
+expect Base64.decode("+/9=") == Err(TrailingBits)
+expect Base64.decode("+/8==") == Err(BadPadding)
