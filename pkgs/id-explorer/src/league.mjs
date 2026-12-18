@@ -122,8 +122,10 @@ export async function leagueResponse(request, storage, actor, admit) {
     const game = params.get("game"), level = params.get("difficulty"), filter = params.get("following");
     check([...params.keys()].every(k => ["game", "difficulty", "following"].includes(k) && params.getAll(k).length === 1),
       "Unexpected league parameters.");
-    check(midway.has(game), "Select a Midway game.");
-    check(level === "2" || (midway.get(game).playhouse && ["1", "3"].includes(level)), "Select a difficulty.");
+    check(game === "pacifism" || midway.has(game), "Select a Midway game.");
+    const validBoard = game === "pacifism" ? /^2[1-8]$/.test(level ?? "") :
+      level === "2" || (midway.get(game).playhouse && ["1", "3"].includes(level));
+    check(validBoard, "Select a league board.");
     check(filter == null || filter === "1" || filter === "0", "Invalid following filter.");
     const difficulty = Number(level);
     if (filter === "1") check(viewer, "Sign in to see followed players.", 401);
