@@ -82,7 +82,7 @@ function moveGuest(seat,key) {
   trail?.accept(key);
 }
 function sendKeys(keys) {
-  if (!keys || pair?.input([...keys])) return;
+  if (replayActive || !keys || pair?.input([...keys])) return;
   update(()=>{
     join();
     for (const key of keys) moveGuest(player,key);
@@ -118,13 +118,13 @@ let replayActive = false;
 let intervals = [];
 const seated = new Set();
 const clocks = new Map();
-const alarms = new Map(), deadlines = new Map();
+const alarms = new Map(), deadlines = new Map(), deferredAlarms = new Set();
 const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
 
 let runSession = null, runStore = null, runSync = null, replayPanel = null;
 let runAckedSeq = 0, runStartedRemote = false, runSyncPromise = Promise.resolve();
 let suppressAppHook = false, lastOpponentMode, currentWasmBytes = null, currentSeed = 0n;
-let currentBuildSha256 = "unpinned", runBootstrap = [], lastRunOutcome = null;
+let currentBuildSha256 = "unpinned", runBootstrap = [], lastRunOutcome = null, bootedFromSnapshot = false;
 
 function isRunHosted() {
   return !edition && document.body.hasAttribute("data-launchpad") && !hasOverride(new URL(location.href).searchParams);
@@ -178,7 +178,7 @@ function flushRunToServer({ keepalive = false } = {}) {
     if (!bundle.frames.length) return;
     if (!runStartedRemote) {
       const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
-      if (!startRes.ok && startRes.status !== 409) return;
+      if (!startRes.ok) return;
       runStartedRemote = true;
     }
     const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
@@ -256,7 +256,7 @@ function archiveDetachedSession(prevSession, reason) {
         let started = prevStarted;
         if (!started) {
           const sr = await runSync.startRun({ ...bundle.header, consent });
-          if (!sr.ok && sr.status !== 409) return;
+          if (!sr.ok) return;
           started = true;
         }
         const pending = bundle.frames.filter((f) => f.seq > prevAcked);
@@ -495,6 +495,7 @@ function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
   arcadeControls?.destroy();
+  arcadeControls = undefined;
   gamepadControls?.destroy();
   gamepadControls = undefined;
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
@@ -518,7 +519,7 @@ function controls(kind) {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
       const b=document.createElement("button");
       b.textContent=title;
-      b.onclick=()=>update(()=>{if(key==="c")cyclePilot();moveGuest(player,key);},false,false,"settings");
+      b.onclick=()=>{ if (replayActive) return; update(()=>{if(key==="c")cyclePilot();moveGuest(player,key);},false,false,"settings"); };
       $("keys").append(b);
     }
     const file=document.createElement("input");
@@ -531,12 +532,12 @@ function controls(kind) {
     file.onchange=async()=>{
       const selected=file.files[0];
       file.value="";
-      if (!selected) return;
+      if (!selected || replayActive) return;
       const generation=++pilotChoice;
       try {
         if (selected.size>24576) throw Error();
         const raw=await selected.text();
-        if (generation!==pilotChoice || !file.isConnected || restoring) return;
+        if (replayActive || generation!==pilotChoice || !file.isConnected || restoring) return;
         const patch=JSON.parse(raw);
         if (patch.v!=="IDSP1" || Object.hasOwn(patch,"cap")) throw Error();
         update(()=>app.update(player,raw),false,false,"settings");
@@ -573,7 +574,7 @@ function controls(kind) {
       let pausedBefore=false;
       const notify=text=>{ $("hint").textContent=text; };
       const apply=(raw,choice)=>{
-        if (restoring || !choose.isConnected || document.body.dataset.state!=="ready") return false;
+        if (replayActive || restoring || !choose.isConnected || document.body.dataset.state!=="ready") return false;
         update(()=>app.update(player,raw),false,false,"settings");
         const accepted=JSON.parse(app.snapshot()).skin_patch===raw;
         if (accepted && choice) clearSharedPilot();
@@ -630,6 +631,7 @@ function controls(kind) {
     $("command").title = "Enter exactly 12 instructions from F M B G S P C J H ? N O V D";
     $("command").spellcheck = false;
     $("command").setAttribute("aria-label","12 instruction program");
+    document.querySelector(".ld-manual")?.remove();
     $("line").after(loomGuide());
   }
   if (game?.playhouse) {
@@ -637,7 +639,7 @@ function controls(kind) {
       (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats. B auto is for practice in the terminal.");
   }
   if (classic) {
-    const active=()=>!restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
+    const active=()=>!replayActive && !restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
     arcadeControls=installArcade({
       id,pad:$("keys"),surface,encode,response:arena?.response,
       begin(){
@@ -655,6 +657,7 @@ function controls(kind) {
       },
       active:()=>active() && !paused,
       send(key,repeating) {
+        if (replayActive) return;
         if (id==="pacifism") update(()=>moveGuest(1,key),repeating,true);
         else input(key,repeating);
       },
@@ -676,7 +679,7 @@ function controls(kind) {
       held = edges.held;
       // Remember held buttons while a dialog has focus so closing it cannot
       // replay the action in the underlying game.
-      if (!edges.pressed.length || browsing || restoring || document.hidden ||
+      if (!edges.pressed.length || replayActive || browsing || restoring || document.hidden ||
           !document.hasFocus() || document.body.dataset.state !== "ready" ||
           document.querySelector("dialog[open]") ||
           document.activeElement?.closest("input,textarea,select,[contenteditable=true]")) return;
@@ -695,6 +698,7 @@ function clearTimers() {
   clocks.clear();
   alarms.clear();
   deadlines.clear();
+  deferredAlarms.clear();
 }
 function fail(error) {
   clearTimers();
@@ -703,7 +707,7 @@ function fail(error) {
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
 function update(fn,timer=false,steering=false,kind="input",interval=0) {
-  if (restoring || document.body.dataset.state !== "ready") return;
+  if (replayActive || restoring || document.body.dataset.state !== "ready") return;
   try {
     fn();
     paint(false,steering);
@@ -827,22 +831,24 @@ function tick(ms, modeOrManual = "play") {
     const preInputs = [];
     suppressAppHook = true;
     try {
+      const now = runSession ? Math.max(runSession.lastAtMs, Date.now()) : Date.now();
+      if (runSession && runSession.lifecycle !== "ended") {
+        if (tickMode === "next_tick") {
+          awaitingStart = false;
+          paused = true;
+          if (runSession.lifecycle === "playing") runSession.pause({ seat: player, reason: "step_sync", nowMs: now });
+        } else if (runSession.lifecycle === "paused") {
+          runSession.resume({ seat: player, reason: "clock_sync", nowMs: now });
+        }
+      }
       if (pilot) {
         for (const key of pilot.sample()) {
           moveGuest(player, key);
           preInputs.push({ seat: player, text: key });
         }
       }
-      const now = Date.now();
       app.sendHostEvent({ cap: "time.tick", interval: ms, now });
       if (runSession && runSession.lifecycle !== "ended") {
-        if (tickMode === "next_tick") {
-          awaitingStart = false;
-          paused = true;
-          if (runSession.lifecycle === "playing") runSession.pause({ seat: player, reason: "step_sync" });
-        } else if (runSession.lifecycle === "paused") {
-          runSession.resume({ seat: player, reason: "clock_sync" });
-        }
         runSession.tick({
           interval: ms,
           mode: tickMode,
@@ -894,11 +900,16 @@ function syncClocks() {
   }
 }
 function schedule(id,at) {
+  deferredAlarms.delete(id);
   deadlines.set(id,at);
   clearTimeout(alarms.get(id));
   alarms.set(id,setTimeout(()=>{
     if (Date.now() < at) return schedule(id,at);
     alarms.delete(id);
+    if (replayActive) {
+      deferredAlarms.add(id);
+      return;
+    }
     deadlines.delete(id);
     playerAudio?.onAlarm(id);
     update(()=>app.sendHostEvent({cap:"schedule",event:"fired",id}),false,false,"alarm");
@@ -1036,9 +1047,9 @@ function socialControls() {
   }
 }
 function paint(preserve = false, steering = false) {
+  if (replayActive) return surface.dataset.kind || "text";
   trail?.sourceChanged(app);
   settle();
-  if (replayActive) return surface.dataset.kind || "text";
   if (notebook) {
     if (!preserve) {
       notebook.refresh();
@@ -1340,7 +1351,7 @@ function gameShelf(instantiate) {
   window.addEventListener("id-saves-restored",e=>{ if (e.detail?.kind==="app" && !slot.disabled) refresh(); });
   refresh();
   async function checkpoint(writing) {
-    if (pair?.live) return;
+    if (replayActive || pair?.live) return;
     cancelHold();
     slot.disabled = save.disabled = load.disabled = forget.disabled = true;
     const name = slot.value;
@@ -1445,6 +1456,7 @@ function localProgress(instantiate) {
 
   const validSeat = n=>Number.isInteger(n) && n >= 1 && n <= seatLimit;
   async function checkpoint(writing) {
+    if (replayActive || pair?.live) return;
     busy(true);
     try {
       if (notebook && (notebook.busy() || (writing ? !await notebook.prepare() : !notebook.canReplace()))) {
@@ -1502,7 +1514,8 @@ function localProgress(instantiate) {
           for (player of value.seats) join();
           player = value.player;
           paused = parseTickIntervals(app.wants()).length > 0;
-          controls(paint());
+          if (game) paint();
+          else controls(paint());
           archiveDetachedSession(prevSession, "progress_restore");
           startFreshRunSession({
             seed: currentSeed,
@@ -1523,7 +1536,8 @@ function localProgress(instantiate) {
           ({app,player,paused,awaitingStart} = previous);
           seated.clear();
           for (const seat of previous.seats) seated.add(seat);
-          controls(paint());
+          if (game) paint();
+          else controls(paint());
           throw error;
         }
       }
@@ -1538,6 +1552,7 @@ function localProgress(instantiate) {
   save.onclick = ()=>checkpoint(true);
   load.onclick = ()=>checkpoint(false);
   forget.onclick = async ()=>{
+    if (replayActive) return;
     busy(true);
     try {
       await exclusive(()=>{
@@ -1676,6 +1691,7 @@ async function enableRecovery(instantiate,challenge) {
     const old={app,player,seats:[...seated],order:scorebook?.seats(),opponent:table?.mode(),
       alarms:[...deadlines],paused,awaitingStart,lastCalculation};
     const prevSession = runSession;
+    const prevBooted = bootedFromSnapshot;
     const apply=(model,saved)=>{
       cancelHold();
       clearTimers();
@@ -1696,6 +1712,9 @@ async function enableRecovery(instantiate,challenge) {
       notebookSource=recovered;
       awaitingStart=false;
       paused=parseTickIntervals(app.wants()).length>0;
+      if (initial && (!calculators.has(id) || Boolean(command))) {
+        bootedFromSnapshot = true;
+      }
       if (!initial) {
         archiveDetachedSession(prevSession, "activity_restore");
         startFreshRunSession({
@@ -1704,7 +1723,8 @@ async function enableRecovery(instantiate,challenge) {
           bootstrap: [],
           payload: { restoredActivity: true, restoredFromSnapshot: true },
         });
-        controls(paint());
+        if (game) paint();
+        else controls(paint());
         $("command").value="";
         progress?.manual();
       }
@@ -1714,10 +1734,14 @@ async function enableRecovery(instantiate,challenge) {
         $("deal-url").value=link.href;
       }
     } catch (error) {
+      bootedFromSnapshot = prevBooted;
       notebookSource=undefined;
       apply(old.app,old);
       ({paused,awaitingStart,lastCalculation}=old);
-      if (!initial) controls(paint());
+      if (!initial) {
+        if (game) paint();
+        else controls(paint());
+      }
       throw error;
     }
   }
@@ -1750,7 +1774,7 @@ function progressHost(instantiate) {
       };
     },
     async replace(value,unchanged) {
-      if (restoring || pair?.live || notebook?.busy() || (notebook && !notebook.canReplace())) throw Error();
+      if (replayActive || restoring || pair?.live || notebook?.busy() || (notebook && !notebook.canReplace())) throw Error();
       if (session) return activity.replace(value.state,unchanged);
       const revision = notebook?.revision();
       cancelHold();
@@ -1938,6 +1962,7 @@ async function start() {
       storage:manualStorage, saved:()=>progress?.checkpoint(),
       current:()=>app, instantiate,
       replace(candidate) {
+        if (replayActive) throw Error("Exit replay before loading a save.");
         const previous = app;
         const prevSession = runSession;
         app = instrumentApp(candidate);
@@ -2009,7 +2034,7 @@ async function start() {
           $("deal-url").value = link.href;
           $("deal-copy").textContent = "Copy link";
         }
-        controls(paint());
+        paint();
         surface.focus({ preventScroll: true });
       } finally {
         restoring = false;
@@ -2068,6 +2093,7 @@ async function start() {
         }
       };
       $("redeal").onclick=async()=>{
+        if (replayActive) return;
         if (!challenge && activity && !activity.reset()) return;
         if (!challenge) await progress?.forget();
         trail?.restart();
@@ -2169,7 +2195,12 @@ async function start() {
        replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
   if (cabinet) $("status").textContent="* Offline · Temporary game · "+$("status").textContent;
-  startFreshRunSession({ seed: currentSeed, paused, bootstrap: runBootstrap });
+  startFreshRunSession({
+    seed: currentSeed,
+    paused,
+    bootstrap: runBootstrap,
+    payload: bootedFromSnapshot ? { restoredActivity: true, restoredFromSnapshot: true } : undefined,
+  });
   runBootstrap = [];
   runStore = createLocalRunStore();
   runSync = createRunSyncClient({
@@ -2198,8 +2229,13 @@ async function start() {
       replayActive = active;
       cancelHold();
       syncClocks();
-      if (!active && app && document.body.dataset.state === "ready") {
+      if (!active && app && !locked && document.body.dataset.state === "ready") {
         paint(true);
+        const pendingAlarms = [...deferredAlarms];
+        deferredAlarms.clear();
+        for (const alarmId of pendingAlarms) {
+          if (deadlines.has(alarmId)) schedule(alarmId, deadlines.get(alarmId));
+        }
       }
     },
     onRenderReplayView(state) {

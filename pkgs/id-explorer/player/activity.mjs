@@ -158,7 +158,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
   }
   function flush() { if (dirty) save(); }
   function reset() {
-    if (!active() || stopped) return false;
+    if (!active() || stopped || clearing) return false;
     if (!confirm("Start over on this device? This removes the automatic save and local app drafts. Separate checkpoints, account backups and public posts stay available.")) return false;
     try {
       if (slot.available()) slot.remove();
@@ -173,7 +173,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
   }
   async function replace(data,stillCurrent=()=>true) {
     if (writing) await writing;
-    const canReplace=()=>active() && !stopped && slot.current() && stillCurrent();
+    const canReplace=()=>active() && !stopped && !clearing && slot.current() && stillCurrent();
     if (!canReplace()) throw conflict();
     await install(data,canReplace,false);
     await save();
@@ -226,7 +226,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
     }
   }
   async function forget() {
-    if (!active() || stopped) return false;
+    if (!active() || stopped || clearing) return false;
     try {
       pending=null;
       dirty=false;

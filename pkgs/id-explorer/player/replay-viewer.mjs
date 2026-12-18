@@ -575,7 +575,7 @@ export function createRunSyncClient({
     async uploadBundle(bundle, opts = {}) {
       const startRes = await postJson("/try/runs/start", bundle.header, opts);
       if (startRes.skipped) return startRes;
-      if (!startRes.ok && startRes.status !== 409) return startRes;
+      if (!startRes.ok) return startRes;
       const framesRes = await this.flushFrames(bundle.header.runId, bundle.frames, opts);
       return framesRes;
     },
@@ -1207,6 +1207,12 @@ export function mountReplayPanel({
           } else if (v.status === "structure_ok") {
             statusEl.dataset.verifyState = "ok";
             statusEl.textContent = "Structure and lifecycle valid (open inside player to re-simulate guest).";
+          } else if (v.status === "incomplete") {
+            statusEl.dataset.verifyState = "ok";
+            statusEl.textContent = `Replayed live transcript (${v.updates} updates) — end run to finalize verification.`;
+          } else if (v.status === "restored_snapshot_continuation") {
+            statusEl.dataset.verifyState = "ok";
+            statusEl.textContent = "Resumed from device snapshot (continuation — unverified from seed).";
           } else {
             statusEl.dataset.verifyState = v.ok ? "ok" : "error";
             statusEl.textContent = v.error || v.status;
@@ -1350,7 +1356,9 @@ export function mountReplayPanel({
       const up = await syncClient.uploadBundle(bundle);
       if (!up.ok) {
         statusEl.dataset.verifyState = "error";
-        statusEl.textContent = up.data?.error || `Server rejected upload (${up.status})`;
+        statusEl.textContent = up.skipped
+          ? "Server verification unavailable (sign in or enable sync)."
+          : up.data?.error || `Server rejected upload (${up.status})`;
         return;
       }
       const res = await syncClient.verifyRun(bundle.header.runId);
@@ -1364,7 +1372,9 @@ export function mountReplayPanel({
             ? "diverged"
             : "error";
       statusEl.textContent = res.ok
-        ? `Server verification: ${res.data?.status} (${res.data?.trust})`
+        ? res.data?.status === res.data?.trust
+          ? `Server verification: ${res.data?.status}`
+          : `Server verification: ${res.data?.status} (${res.data?.trust})`
         : res.data?.error || `Server rejected run (${res.status})`;
     } catch (err) {
       statusEl.dataset.verifyState = "error";

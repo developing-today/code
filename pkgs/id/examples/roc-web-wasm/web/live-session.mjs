@@ -592,6 +592,7 @@ export function adaptRunGuest(target, seed = 0n, settings = {}) {
     let curInput = {};
     let state = target.init(curSeed, canonicalClone(curSettings));
     return {
+      _sdkObjectInput: true,
       update(_seat, text) {
         let parsed = text;
         if (typeof text === "string") {
@@ -649,6 +650,7 @@ export class RunSession {
     this._getRecords = typeof options.getRecords === "function" ? options.getRecords : null;
     this._guest = options.guest ? adaptRunGuest(options.guest, options.seed ?? 0n, options.settings ?? {}) : null;
 
+    this._explicitStartedAt = options.startedAt !== undefined;
     const initialHeader = normalizeHeader({
       ...options,
       buildSha256: options.buildSha256 ?? this._guest?.buildSha256 ?? "unpinned",
@@ -822,7 +824,17 @@ export class RunSession {
   start({ paused = false, bootstrap = undefined, seat = 0, playerId = undefined, nowMs = undefined, payload = undefined } = {}) {
     checkRun(this._lifecycle === "awaiting_start", "Run already started");
     const ts = nowMs ?? this._header.startedAt;
-    this._lastAtMs = Math.max(this._lastAtMs, ts);
+    checkRun(Number.isSafeInteger(ts) && ts >= 0, "Invalid start timestamp");
+    if (nowMs !== undefined && !this._explicitStartedAt) {
+      this._header.startedAt = ts;
+      const nextHeaderBytes = utf8.encode(canonicalRunJson(this._header)).length;
+      this._totalBytes += nextHeaderBytes - this._headerBytes;
+      this._headerBytes = nextHeaderBytes;
+      this._lastAtMs = ts;
+    } else {
+      checkRun(ts >= this._header.startedAt, "Start nowMs cannot precede header.startedAt");
+      this._lastAtMs = Math.max(this._lastAtMs, ts);
+    }
     this._lifecycle = paused ? "paused" : "playing";
     const stateHash = this._readStateHash();
     const res = this._appendFrame("start", {
@@ -877,7 +889,8 @@ export class RunSession {
     checkRun(this._lifecycle === "playing" || this._lifecycle === "paused", "Run has not started or has ended");
     checkRun(Number.isInteger(seat) && seat >= 1 && seat <= 16, "Invalid input seat");
     if (apply && this._guest) {
-      if (typeof data === "string") this._guest.update(seat, data);
+      if (this._guest._sdkObjectInput) this._guest.update(seat, data);
+      else if (typeof data === "string") this._guest.update(seat, data);
       else if (isPlainObj(data) && typeof data.text === "string") this._guest.update(seat, data.text);
       else this._guest.update(seat, data);
     }
@@ -1015,7 +1028,8 @@ export class RunSession {
     if (apply && this._guest) {
       if (mode === "event" && typeof text === "string") {
         this._guest.update(seat, text);
-      } else if (typeof this._guest.reset === "function") {
+      } else {
+        checkRun(typeof this._guest.reset === "function", "Guest does not support reset() for reinit restart");
         this._guest.reset(BigInt(nextSeed));
         if (Array.isArray(bootstrap)) {
           for (const b of bootstrap) {
@@ -1156,6 +1170,7 @@ export async function verifyRunTranscript(bundle, options = {}) {
   let restarted = false;
   let offline = Boolean(header.offline);
   let lastNowMs = null;
+  let sawMissingNowMs = false;
 
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i];
@@ -1164,7 +1179,18 @@ export async function verifyRunTranscript(bundle, options = {}) {
     if (!RUN_FRAME_KINDS.includes(f.kind)) return fail("invalid_kind", "Unknown frame kind", { seq: f.seq });
     if (!Number.isSafeInteger(f.dtMs) || f.dtMs < 0) return fail("invalid_time", "Invalid frame dtMs", { seq: f.seq });
     if (i === 0 && f.dtMs !== 0) return fail("clock_mismatch", "Start frame must have dtMs === 0", { seq: f.seq });
-    if (f.nowMs !== undefined) {
+    if (i === 0 && f.nowMs !== undefined && f.nowMs !== header.startedAt) {
+      return fail("clock_mismatch", "Start frame nowMs must match header.startedAt", { seq: f.seq });
+    }
+    if (f.nowMs === undefined) {
+      if (requireCheckpoints || lastNowMs !== null || (hasCreateGuest && f.dtMs > 0)) {
+        return fail("clock_mismatch", "Frame missing nowMs timestamp", { seq: f.seq });
+      }
+      sawMissingNowMs = true;
+    } else {
+      if (sawMissingNowMs) {
+        return fail("clock_mismatch", "Mixed frame nowMs presence", { seq: f.seq });
+      }
       if (!Number.isSafeInteger(f.nowMs) || f.nowMs < 0 || (lastNowMs !== null && f.nowMs < lastNowMs)) {
         return fail("invalid_time", "Non-monotonic frame nowMs", { seq: f.seq });
       }
@@ -1218,12 +1244,26 @@ export async function verifyRunTranscript(bundle, options = {}) {
         if (f.payload?.interval !== undefined && (!Number.isSafeInteger(f.payload.interval) || f.payload.interval <= 0 || f.payload.interval > 3600000)) {
           return fail("clock_mismatch", "Invalid tick payload.interval", { seq: f.seq });
         }
-        if (f.nowMs !== undefined && typeof f.payload?.now === "number" && f.nowMs !== f.payload.now) {
-          return fail("clock_mismatch", "Frame nowMs does not match tick payload.now", { seq: f.seq });
+        if (f.payload?.now === undefined) {
+          if (requireCheckpoints) {
+            return fail("clock_mismatch", "Tick frame missing numeric payload.now", { seq: f.seq });
+          }
+        } else {
+          if (typeof f.payload.now !== "number" || !Number.isFinite(f.payload.now) || !Number.isSafeInteger(f.payload.now) || f.payload.now < 0) {
+            return fail("clock_mismatch", "Invalid tick payload.now", { seq: f.seq });
+          }
+          if (f.nowMs !== undefined && f.nowMs !== f.payload.now) {
+            return fail("clock_mismatch", "Frame nowMs does not match tick payload.now", { seq: f.seq });
+          }
         }
       } else if (f.kind === "host_event") {
-        if (f.nowMs !== undefined && typeof f.payload?.event?.now === "number" && f.nowMs !== f.payload.event.now) {
-          return fail("clock_mismatch", "Frame nowMs does not match host_event now", { seq: f.seq });
+        if (f.payload?.event?.now !== undefined) {
+          if (typeof f.payload.event.now !== "number" || !Number.isFinite(f.payload.event.now) || !Number.isSafeInteger(f.payload.event.now) || f.payload.event.now < 0) {
+            return fail("clock_mismatch", "Invalid host_event now", { seq: f.seq });
+          }
+          if (f.nowMs !== undefined && f.nowMs !== f.payload.event.now) {
+            return fail("clock_mismatch", "Frame nowMs does not match host_event now", { seq: f.seq });
+          }
         }
       } else if (f.kind === "setting") {
         settingsChanged = true;
@@ -1293,6 +1333,7 @@ export async function verifyRunTranscript(bundle, options = {}) {
   let ticks = 0;
   let rounds = 1;
   let checkedCount = 0;
+  let lastUpdateVerified = true;
   const startedCpu = Date.now();
   let lastSnap = null;
   let lastHash = null;
@@ -1310,6 +1351,7 @@ export async function verifyRunTranscript(bundle, options = {}) {
       return diverge(updateIdx, f.seq, sha256HexSync(f.snapshot), actualHash);
     }
     checkedCount++;
+    lastUpdateVerified = true;
     return null;
   };
 
@@ -1346,15 +1388,29 @@ export async function verifyRunTranscript(bundle, options = {}) {
         }
       } else if (f.kind === "input") {
         const p = f.payload;
-        if (isPlainObj(p) && typeof p.text === "string") {
+        if (guest._sdkObjectInput) {
+          const keys = isPlainObj(p) ? Object.keys(p).filter((k) => k !== "actorType" && k !== "aiMode") : [];
+          if (isPlainObj(p) && typeof p.text === "string" && keys.length === 1 && keys[0] === "text") {
+            let parsedText = null;
+            try { parsedText = JSON.parse(p.text); } catch { /* leave object intact */ }
+            guest.update(f.seat || 1, isPlainObj(parsedText) ? p.text : p);
+          } else {
+            guest.update(f.seat || 1, p);
+          }
+        } else if (isPlainObj(p) && typeof p.text === "string") {
           guest.update(f.seat || 1, p.text);
+        } else if (isPlainObj(p) && Object.hasOwn(p, "value")) {
+          const keys = Object.keys(p).filter((k) => k !== "actorType" && k !== "aiMode");
+          guest.update(f.seat || 1, keys.length === 1 ? p.value : p);
         } else {
           guest.update(f.seat || 1, p);
         }
         updates++;
+        lastUpdateVerified = false;
       } else if (f.kind === "host_event") {
         if (typeof guest.sendHostEvent === "function") guest.sendHostEvent(f.payload?.event ?? f.payload);
         updates++;
+        lastUpdateVerified = false;
       } else if (f.kind === "tick") {
         if (Array.isArray(f.payload?.preInputs)) {
           for (const p of f.payload.preInputs) {
@@ -1366,11 +1422,14 @@ export async function verifyRunTranscript(bundle, options = {}) {
         if (typeof guest.sendHostEvent === "function") guest.sendHostEvent({ cap: "time.tick", interval, now });
         updates++;
         ticks++;
+        lastUpdateVerified = false;
       } else if (f.kind === "setting") {
         currentSettings = canonicalClone(f.payload?.settings ?? currentSettings);
         if (typeof guest.configure === "function") guest.configure(currentSettings);
+        lastUpdateVerified = false;
       } else if (f.kind === "restart") {
         rounds++;
+        lastUpdateVerified = false;
         const nextSeed = canonicalSeed(f.payload?.seed ?? header.seed);
         if (f.payload?.settings) currentSettings = canonicalClone(f.payload.settings);
         if (f.payload?.mode === "event" && typeof f.payload?.text === "string") {
@@ -1417,6 +1476,9 @@ export async function verifyRunTranscript(bundle, options = {}) {
   if (requireCheckpoints && updates > 0 && checkedCount === 0) {
     return fail("missing_checkpoint", "Run transcript has updates without any verified stateHash checkpoint");
   }
+  if (requireCheckpoints && lifecycle !== "ended" && updates > 0 && !lastUpdateVerified) {
+    return fail("missing_checkpoint", "Unended transcript has uncheckpointed updates");
+  }
 
   let records = null;
   try {
@@ -1428,6 +1490,25 @@ export async function verifyRunTranscript(bundle, options = {}) {
     records = typeof guest.records === "function" ? guest.records() : null;
   } catch (err) {
     return fail("guest_error", err?.message || "Guest readback error");
+  }
+  if (requireCheckpoints && lifecycle !== "ended") {
+    return {
+      ok: true,
+      verified: false,
+      replayed: false,
+      status: "incomplete",
+      updates,
+      ticks,
+      rounds,
+      ended: false,
+      nextTickAssisted,
+      settingsChanged,
+      restarted,
+      offline,
+      finalStateHash: lastHash,
+      finalSnapshot: lastSnap,
+      records,
+    };
   }
   return {
     ok: true,
@@ -1695,7 +1776,11 @@ export function toSuperSdkV1(bundle, stateResolver) {
     } else if (f.kind === "restart") {
       round++;
       tick = 0;
-      seed = Number(f.payload?.seed ?? seed);
+      if (f.payload?.seed !== undefined) {
+        const nextSeedNum = Number(canonicalSeed(f.payload.seed));
+        checkRun(Number.isSafeInteger(nextSeedNum), "Restart seed exceeds JS safe integer for super/sdk v1");
+        seed = nextSeedNum;
+      }
       mode = f.payload?.paused ? "paused" : "playing";
       input = {};
       data = seed;
@@ -1739,7 +1824,9 @@ const FRAME_ALLOWED_KEYS = new Set([
   "snapshot",
 ]);
 const EXPORT_ROOT_KEYS = new Set(["envelope", "format", "sha256", "header", "frames", "summary"]);
-const RAW_ROOT_KEYS = new Set(["format", "owner", "header", "frames", "summary", "leaderboard"]);
+const RAW_ROOT_KEYS = new Set(["format", "owner", "header", "frames", "summary"]);
+const isExactPoolGuard = (v) =>
+  isPlainObj(v) && Object.keys(v).length === 2 && v.disabled === true && v.reason === "pool_has_no_score";
 const PACK_MANIFEST_KEYS = new Set(["envelope", "format", "runId", "appId", "totalBytes", "totalSha256", "chunks"]);
 const PACK_CHUNK_KEYS = new Set(["index", "byteLength", "sha256"]);
 const PACK_CORE_KEYS = new Set(["header", "frames", "summary"]);
@@ -1785,9 +1872,10 @@ const SUMMARY_ALLOWED_KEYS = new Set([
   "records",
 ]);
 
-function validateImportedFrames(frames) {
+function validateImportedFrames(frames, header = null) {
   checkRun(Array.isArray(frames) && frames.length >= 1 && frames.length <= RUN_MAX_FRAMES, "Frames must be a non-empty array");
   let lastNowMs = null;
+  let sawMissingNow = false;
   let lifecycle = "awaiting_start";
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i];
@@ -1801,8 +1889,17 @@ function validateImportedFrames(frames) {
       checkRun(f.mode === undefined, "Unexpected mode on non-tick frame");
     }
     checkRun(Number.isSafeInteger(f.dtMs) && f.dtMs >= 0, "Invalid frame dtMs");
-    if (i === 0) checkRun(f.dtMs === 0, "Start frame must have dtMs === 0");
-    if (f.nowMs !== undefined) {
+    if (i === 0) {
+      checkRun(f.dtMs === 0, "Start frame must have dtMs === 0");
+      if (header && f.nowMs !== undefined) {
+        checkRun(f.nowMs === header.startedAt, "Start frame nowMs must match header.startedAt");
+      }
+    }
+    if (f.nowMs === undefined) {
+      checkRun(lastNowMs === null, "Frame missing nowMs timestamp");
+      sawMissingNow = true;
+    } else {
+      checkRun(!sawMissingNow, "Mixed frame nowMs presence");
       checkRun(Number.isSafeInteger(f.nowMs) && f.nowMs >= 0, "Invalid frame nowMs");
       if (lastNowMs !== null) {
         checkRun(f.nowMs >= lastNowMs, "Non-monotonic frame nowMs");
@@ -1829,12 +1926,14 @@ function validateImportedFrames(frames) {
         if (f.payload?.interval !== undefined) {
           checkRun(Number.isSafeInteger(f.payload.interval) && f.payload.interval > 0 && f.payload.interval <= 3600000, "Invalid tick interval");
         }
-        if (f.nowMs !== undefined && typeof f.payload?.now === "number") {
-          checkRun(f.nowMs === f.payload.now, "Frame nowMs does not match tick payload.now");
+        if (f.payload?.now !== undefined) {
+          checkRun(typeof f.payload.now === "number" && Number.isSafeInteger(f.payload.now) && f.payload.now >= 0, "Invalid tick payload.now");
+          if (f.nowMs !== undefined) checkRun(f.nowMs === f.payload.now, "Frame nowMs does not match tick payload.now");
         }
       } else if (f.kind === "host_event") {
-        if (f.nowMs !== undefined && typeof f.payload?.event?.now === "number") {
-          checkRun(f.nowMs === f.payload.event.now, "Frame nowMs does not match host_event now");
+        if (f.payload?.event?.now !== undefined) {
+          checkRun(typeof f.payload.event.now === "number" && Number.isSafeInteger(f.payload.event.now) && f.payload.event.now >= 0, "Invalid host_event now");
+          if (f.nowMs !== undefined) checkRun(f.nowMs === f.payload.event.now, "Frame nowMs does not match host_event now");
         }
       } else if (f.kind === "setting") {
         checkRun(isPlainObj(f.payload?.settings) && typeof f.payload?.settingsHash === "string" && hashPattern.test(f.payload.settingsHash), "Invalid setting frame");
@@ -1848,7 +1947,7 @@ function validateImportedFrames(frames) {
   }
 }
 
-function validateBundleSummary(header, frames, summary) {
+function validateBundleSummary(header, frames, summary, { allowServerClaims = false } = {}) {
   checkRun(isPlainObj(summary), "Summary must be a plain object");
   checkRun(Object.getOwnPropertyNames(summary).every((k) => SUMMARY_ALLOWED_KEYS.has(k)), "Unexpected summary field");
   if (summary.format !== undefined) checkRun(summary.format === RUN_FORMAT, "Summary format mismatch");
@@ -1870,11 +1969,21 @@ function validateBundleSummary(header, frames, summary) {
   let curSettingsHash = header.settingsHash;
   let finalStateHash = null;
   let endedAt = null;
+  let lastLifecycle = "awaiting_start";
+  let frameBytes = 0;
   for (const f of frames) {
+    frameBytes += utf8.encode(canonicalRunJson(f)).length;
     if (f.offline) offline = true;
     if (f.stateHash) finalStateHash = f.stateHash;
-    if (f.kind === "input" || f.kind === "host_event") updates++;
-    else if (f.kind === "tick") {
+    if (f.kind === "start") {
+      lastLifecycle = f.payload?.paused ? "paused" : "playing";
+    } else if (f.kind === "pause") {
+      lastLifecycle = "paused";
+    } else if (f.kind === "resume") {
+      lastLifecycle = "playing";
+    } else if (f.kind === "input" || f.kind === "host_event") {
+      updates++;
+    } else if (f.kind === "tick") {
       updates++;
       ticks++;
       if (f.mode === "next_tick") nextTickAssisted = true;
@@ -1885,17 +1994,32 @@ function validateBundleSummary(header, frames, summary) {
     } else if (f.kind === "restart") {
       hasRestart = true;
       rounds++;
+      lastLifecycle = f.payload?.paused ? "paused" : "playing";
       if (f.payload?.seed !== undefined) curSeed = canonicalSeed(f.payload.seed);
       if (typeof f.payload?.settingsHash === "string" && f.payload.settingsHash !== curSettingsHash) {
         anySettingsDelta = true;
         curSettingsHash = f.payload.settingsHash;
       }
     } else if (f.kind === "end") {
+      lastLifecycle = "ended";
       endedAt = f.nowMs ?? null;
     }
   }
-  const ended = frames.at(-1)?.kind === "end";
+  const ended = lastLifecycle === "ended";
+  const expectedTotalBytes = utf8.encode(canonicalRunJson(header)).length + frameBytes;
   if (summary.frameCount !== undefined) checkRun(summary.frameCount === frames.length, "Summary frameCount mismatch");
+  if (summary.totalBytes !== undefined) {
+    checkRun(
+      Number.isSafeInteger(summary.totalBytes) &&
+        summary.totalBytes >= expectedTotalBytes &&
+        summary.totalBytes <= expectedTotalBytes + 2 * frames.length,
+      "Summary totalBytes mismatch",
+    );
+  }
+  if (summary.lifecycle !== undefined) checkRun(summary.lifecycle === lastLifecycle, "Summary lifecycle mismatch");
+  if (summary.status !== undefined) {
+    checkRun(summary.status === (ended ? "ended" : "active"), "Summary status mismatch");
+  }
   if (summary.updates !== undefined) checkRun(summary.updates === updates, "Summary updates mismatch");
   if (summary.ticks !== undefined) checkRun(summary.ticks === ticks, "Summary ticks mismatch");
   if (summary.rounds !== undefined) checkRun(summary.rounds === rounds, "Summary rounds mismatch");
@@ -1908,24 +2032,60 @@ function validateBundleSummary(header, frames, summary) {
     if (hasSetting || anySettingsDelta) checkRun(summary.settingsChanged === true, "Summary settingsChanged mismatch");
     else if (!hasRestart) checkRun(summary.settingsChanged === false, "Summary settingsChanged mismatch");
   }
-  if (summary.finalStateHash !== undefined && finalStateHash !== null) {
-    checkRun(summary.finalStateHash === finalStateHash, "Summary finalStateHash mismatch");
+  if (summary.finalStateHash !== undefined) {
+    if (ended) checkRun(summary.finalStateHash === finalStateHash, "Summary finalStateHash mismatch");
+    else checkRun(summary.finalStateHash === null || summary.finalStateHash === finalStateHash, "Summary finalStateHash mismatch");
   }
-  if (summary.endedAt !== undefined && !ended) {
-    checkRun(summary.endedAt === null, "Summary endedAt must be null when run has not ended");
+  if (summary.endedAt !== undefined) {
+    if (!ended) checkRun(summary.endedAt === null, "Summary endedAt must be null when run has not ended");
+    else if (endedAt !== null) checkRun(summary.endedAt === endedAt, "Summary endedAt mismatch");
+    else checkRun(summary.endedAt === null || (Number.isSafeInteger(summary.endedAt) && summary.endedAt >= header.startedAt), "Invalid summary endedAt");
+  }
+  if (!allowServerClaims) {
+    checkRun(summary.replayed !== true, "Imported bundle cannot self-assert replayed: true");
+    checkRun(summary.trust !== "verified", "Imported bundle cannot self-assert trust: verified");
+  } else if (summary.replayed === true) {
+    checkRun(ended, "Summary replayed cannot be true before end");
   }
   const isPool = header.appId === "pool" || header.appId === "super-backroom-pool";
+  if (summary.leaderboard !== undefined) {
+    checkRun(isPool && isExactPoolGuard(summary.leaderboard), "Unexpected summary leaderboard field");
+  }
+  const endScore = ended ? frames.at(-1)?.payload?.app_result?.score : undefined;
+  const endMetric = ended ? frames.at(-1)?.payload?.app_result?.metric : undefined;
   if (isPool && summary.score !== undefined) checkRun(summary.score === null, "Pool cannot carry summary score");
-  if (summary.score !== undefined && summary.score !== null) {
-    checkRun(typeof summary.score === "number" && Number.isFinite(summary.score), "Invalid summary score");
-    const endScore = frames.at(-1)?.kind === "end" ? frames.at(-1)?.payload?.app_result?.score : undefined;
-    if (summary.records !== undefined) {
-      const recScore = summary.records?.app_result?.score ?? summary.records?.score;
-      checkRun(recScore !== undefined && summary.score === recScore, "Summary score mismatch");
-    } else if (!(summary.replayed === true && summary.trust === "verified" && ended)) {
-      checkRun(endScore !== undefined && summary.score === endScore, "Summary score mismatch");
+  if (isPool && summary.metric !== undefined) checkRun(summary.metric === null, "Pool cannot carry summary metric");
+  if (summary.records !== undefined && summary.records !== null) {
+    checkRun(isPlainObj(summary.records), "Summary records must be a plain object");
+    const recAppScore = summary.records?.app_result?.score;
+    if (recAppScore !== undefined) {
+      checkRun(endScore !== undefined && recAppScore === endScore, "Summary records score mismatch");
     }
   }
+  if (summary.score !== undefined && summary.score !== null) {
+    checkRun(typeof summary.score === "number" && Number.isFinite(summary.score), "Invalid summary score");
+    checkRun(endScore !== undefined && summary.score === endScore, "Summary score mismatch");
+    if (summary.records?.score !== undefined) {
+      checkRun(summary.score === summary.records.score, "Summary score mismatch");
+    }
+  }
+  if (summary.metric !== undefined && summary.metric !== null) {
+    checkRun(typeof summary.metric === "string", "Invalid summary metric");
+    if (endMetric !== undefined) checkRun(summary.metric === endMetric, "Summary metric mismatch");
+  }
+}
+
+function sanitizeExportSummary(summary, frames) {
+  const clean = canonicalClone(summary);
+  const wasServerClaim = clean.replayed === true || clean.trust === "verified";
+  if (clean.replayed === true) clean.replayed = false;
+  if (clean.trust === "verified") clean.trust = clean.offline ? "offline" : "self_reported";
+  const endRes = frames.at(-1)?.kind === "end" ? frames.at(-1)?.payload?.app_result : undefined;
+  if (wasServerClaim && clean.score !== undefined && clean.score !== null && endRes?.score === undefined) {
+    delete clean.score;
+    if (clean.metric !== undefined && endRes?.metric === undefined) delete clean.metric;
+  }
+  return clean;
 }
 
 export function exportRunJson(bundle) {
@@ -1933,13 +2093,13 @@ export function exportRunJson(bundle) {
   assertNoUnsafeKeys(bundle);
   const header = normalizeHeader(bundle.header, { strict: true });
   const frames = canonicalClone(bundle.frames);
-  validateImportedFrames(frames);
+  validateImportedFrames(frames, header);
   const core = {
     header,
     frames,
-    ...(bundle.summary !== undefined ? { summary: canonicalClone(bundle.summary) } : {}),
+    ...(bundle.summary !== undefined ? { summary: sanitizeExportSummary(bundle.summary, frames) } : {}),
   };
-  if (core.summary !== undefined) validateBundleSummary(header, frames, core.summary);
+  if (core.summary !== undefined) validateBundleSummary(header, frames, core.summary, { allowServerClaims: false });
   const sha256 = sha256HexSync(canonicalRunJson(core));
   return JSON.stringify({
     envelope: RUN_EXPORT_FORMAT,
@@ -1957,13 +2117,13 @@ export function exportRunPack(bundle, { chunkSize = 65536 } = {}) {
   checkRun(Number.isInteger(chunkSize) && chunkSize >= 256 && chunkSize <= 1048576, "Invalid pack chunkSize");
   const header = normalizeHeader(bundle.header, { strict: true });
   const frames = canonicalClone(bundle.frames);
-  validateImportedFrames(frames);
+  validateImportedFrames(frames, header);
   const core = {
     header,
     frames,
-    ...(bundle.summary !== undefined ? { summary: canonicalClone(bundle.summary) } : {}),
+    ...(bundle.summary !== undefined ? { summary: sanitizeExportSummary(bundle.summary, frames) } : {}),
   };
-  if (core.summary !== undefined) validateBundleSummary(header, frames, core.summary);
+  if (core.summary !== undefined) validateBundleSummary(header, frames, core.summary, { allowServerClaims: false });
   const payloadText = canonicalRunJson(core);
   const payloadBytes = utf8.encode(payloadText);
   const totalSha256 = sha256HexSync(payloadBytes);
@@ -2121,8 +2281,12 @@ export function reimportRunBundle(input) {
       checkRun(payload.length === manifest.totalBytes, "Truncated or oversized .idpack payload");
       checkRun(sha256HexSync(payload) === manifest.totalSha256, "Replay pack SHA-256 mismatch");
       let off = 0;
-      for (const ch of manifest.chunks) {
+      for (let ci = 0; ci < manifest.chunks.length; ci++) {
+        const ch = manifest.chunks[ci];
         checkRun(isPlainObj(ch) && Object.getOwnPropertyNames(ch).every((k) => PACK_CHUNK_KEYS.has(k)), "Invalid .idpack chunk header");
+        checkRun(ch.index === ci, `Invalid .idpack chunk index ${ch.index}`);
+        checkRun(Number.isSafeInteger(ch.byteLength) && ch.byteLength >= 0 && off + ch.byteLength <= payload.length, `Corrupt .idpack chunk ${ch.index}`);
+        checkRun(typeof ch.sha256 === "string" && hashPattern.test(ch.sha256), `Corrupt .idpack chunk ${ch.index}`);
         const slice = payload.subarray(off, off + ch.byteLength);
         checkRun(slice.length === ch.byteLength && sha256HexSync(slice) === ch.sha256, `Corrupt .idpack chunk ${ch.index}`);
         off += ch.byteLength;
@@ -2132,10 +2296,12 @@ export function reimportRunBundle(input) {
       assertNoUnsafeKeys(core);
       checkRun(isPlainObj(core) && Object.getOwnPropertyNames(core).every((k) => PACK_CORE_KEYS.has(k)), "Unexpected .idpack core field");
       const header = normalizeHeader(core.header, { strict: true });
+      checkRun(manifest.runId === header.runId, ".idpack manifest runId mismatch");
+      checkRun(manifest.appId === header.appId, ".idpack manifest appId mismatch");
       const frames = canonicalClone(core.frames);
-      validateImportedFrames(frames);
+      validateImportedFrames(frames, header);
       const summary = core.summary !== undefined ? canonicalClone(core.summary) : undefined;
-      if (summary !== undefined) validateBundleSummary(header, frames, summary);
+      if (summary !== undefined) validateBundleSummary(header, frames, summary, { allowServerClaims: false });
       const bundle = { format: RUN_FORMAT, header, frames, ...(summary !== undefined ? { summary } : {}) };
       const sha256 = sha256HexSync(canonicalRunJson({ header, frames, ...(summary !== undefined ? { summary } : {}) }));
       return { format: RUN_PACK_FORMAT, bundle, sha256 };
@@ -2158,9 +2324,9 @@ export function reimportRunBundle(input) {
     checkRun(parsed.format === RUN_FORMAT && typeof parsed.sha256 === "string" && hashPattern.test(parsed.sha256), "Malformed .idrun.json envelope");
     const header = normalizeHeader(parsed.header, { strict: true });
     const frames = canonicalClone(parsed.frames);
-    validateImportedFrames(frames);
+    validateImportedFrames(frames, header);
     const summary = parsed.summary !== undefined ? canonicalClone(parsed.summary) : undefined;
-    if (summary !== undefined) validateBundleSummary(header, frames, summary);
+    if (summary !== undefined) validateBundleSummary(header, frames, summary, { allowServerClaims: false });
     const core = {
       header,
       frames,
@@ -2180,24 +2346,36 @@ export function reimportRunBundle(input) {
     };
   }
   if (parsed?.format === RUN_FORMAT || parsed?.header?.format === RUN_FORMAT) {
-    checkRun(Object.getOwnPropertyNames(parsed).every((k) => RAW_ROOT_KEYS.has(k)), "Unexpected id.run/v1 root field");
     const header = normalizeHeader(parsed.header, { strict: true });
+    const isPool = header.appId === "pool" || header.appId === "super-backroom-pool";
+    for (const k of Object.getOwnPropertyNames(parsed)) {
+      if (k === "leaderboard" && isPool && isExactPoolGuard(parsed.leaderboard)) continue;
+      checkRun(RAW_ROOT_KEYS.has(k), "Unexpected id.run/v1 root field");
+    }
     const frames = canonicalClone(parsed.frames);
-    validateImportedFrames(frames);
+    validateImportedFrames(frames, header);
     const summary = parsed.summary !== undefined ? canonicalClone(parsed.summary) : undefined;
-    if (summary !== undefined) validateBundleSummary(header, frames, summary);
+    if (summary !== undefined) validateBundleSummary(header, frames, summary, { allowServerClaims: false });
     const sha256 = sha256HexSync(canonicalRunJson({ header, frames, ...(summary !== undefined ? { summary } : {}) }));
     return { format: RUN_FORMAT, bundle: { format: RUN_FORMAT, header, frames, ...(summary !== undefined ? { summary } : {}) }, sha256 };
   }
   if (parsed?.run?.format === "id.live.v1") {
+    if (parsed.sha256 !== undefined) {
+      checkRun(typeof parsed.sha256 === "string" && hashPattern.test(parsed.sha256), "Invalid id.live.v1 sha256");
+      const r = parsed.run;
+      const expectedKeys = new Set(["format", "build", "hz", "actions", "checks", "end"]);
+      checkRun(isPlainObj(r) && Object.getOwnPropertyNames(r).every((k) => expectedKeys.has(k)), "Unexpected id.live.v1 run field");
+      const data = { format: r.format, build: r.build, hz: r.hz, actions: r.actions, checks: r.checks, end: r.end };
+      checkRun(sha256HexSync(JSON.stringify(data)) === parsed.sha256, "id.live.v1 SHA-256 mismatch");
+    }
     const bundle = fromLiveV1(parsed);
-    validateImportedFrames(bundle.frames);
+    validateImportedFrames(bundle.frames, bundle.header);
     const sha256 = sha256HexSync(canonicalRunJson({ header: bundle.header, frames: bundle.frames }));
     return { format: "id.live.v1", bundle, sha256 };
   }
   if (parsed?.head?.protocol === 1 && Array.isArray(parsed.frames)) {
     const bundle = fromSuperSdkV1(parsed);
-    validateImportedFrames(bundle.frames);
+    validateImportedFrames(bundle.frames, bundle.header);
     const sha256 = sha256HexSync(canonicalRunJson({ header: bundle.header, frames: bundle.frames }));
     return { format: "super.sdk.v1", bundle, sha256 };
   }

@@ -848,3 +848,159 @@ test("Oracle: Sec #4 / F-03 FIFO eviction at 200 runs removes evicted row from D
   assert.equal(r2.size, 0, "retired R2 object must be deleted on alarm sweep");
   assert.equal(alarmAt, null);
 });
+
+test("Oracle: Iteration 3 server hardening (R2-HIGH-1 STARTER 404/500 & rally buildSha256, R2-HIGH-2 clocks, R2-LOW-1 seats/consent, non-plain payload, qvalue, status)", async (t) => {
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const sha = await computeWasmSha256(wasmBytes);
+  const mf = await launchWorker(t, wasmBytes);
+  const alice = await signIn(mf);
+
+  // R2-HIGH-1 (rally): forged 64-hex and "unpinned" MUST fail 422 build_mismatch
+  for (const badSha of ["f".repeat(64), "unpinned"]) {
+    const rid = `rally-badsha-${badSha === "unpinned" ? "unp" : "hex"}`;
+    const sr = new RunSession({ runId: rid, appId: "rally", buildSha256: badSha, seed: 3n, guest: rallyGame });
+    sr.start();
+    sr.input({ direction: 1 });
+    sr.tick({ interval: 16, mode: "play", now: sr.header.startedAt + 16 });
+    sr.end();
+    await ok(api(mf, "/try/runs/start", {
+      method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+      body: JSON.stringify(sr.header),
+    }));
+    await ok(api(mf, `/try/runs/${rid}/frames`, {
+      method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+      body: JSON.stringify({ frames: sr.frames }),
+    }));
+    const vRes = await api(mf, `/try/runs/${rid}/verify`, {
+      method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" }, body: "{}",
+    });
+    assert.equal(vRes.status, 422);
+    assert.equal((await vRes.json()).status, "build_mismatch");
+  }
+
+  // R2-HIGH-1 (gardenModule when STARTER returns 404/500): NEVER return verified:true / trust:"verified"
+  const compiledGarden = await WebAssembly.compile(wasmBytes);
+  for (const errCode of [404, 500]) {
+    const gBad = await WebWasmApp.instantiate(wasmBytes, 11n);
+    const sg = new RunSession({ runId: `garden-unconf-${errCode}`, appId: "garden", buildSha256: "a".repeat(64), seed: 11n, checkpointStride: 1, guest: gBad });
+    sg.start();
+    sg.input("plant");
+    sg.end();
+    const forgedEnd = sg.exportBundle();
+    forgedEnd.frames.at(-1).payload.app_result = { outcome: "won", score: 999999, metric: "pts" };
+    const out = await verifyServerRun(
+      forgedEnd,
+      { STARTER: { fetch: async () => new Response("nope", { status: errCode }) } },
+      { gardenModule: compiledGarden },
+    );
+    assert.equal(out.statusCode, 200);
+    assert.equal(out.result.verified, false, `STARTER=${errCode} must fail closed`);
+    assert.equal(out.result.trust, "self_reported");
+    assert.equal(out.result.status, "unverified_build_hash");
+    assert.equal(out.result.buildMatched, false);
+    assert.equal(out.result.score, null);
+    assert.equal(out.result.metric, null);
+
+    const sgUnp = new RunSession({ runId: `garden-unp-${errCode}`, appId: "garden", buildSha256: "unpinned", seed: 11n, checkpointStride: 1, guest: await WebWasmApp.instantiate(wasmBytes, 11n) });
+    sgUnp.start();
+    sgUnp.end();
+    const outUnp = await verifyServerRun(
+      sgUnp.exportBundle(),
+      { STARTER: { fetch: async () => new Response("nope", { status: errCode }) } },
+      { gardenModule: compiledGarden },
+    );
+    assert.equal(outUnp.statusCode, 422);
+    assert.equal(outUnp.result.status, "build_mismatch");
+  }
+
+  // R2-LOW-1 & consent.__proto__: duplicate seat, non-plain consent, consent.__proto__ -> 400
+  const baseHdr = {
+    format: "id.run/v1", runId: "r2-low-header-001", appId: "rally", appVersion: "1", buildSha256: "rally-1",
+    modeRoot: "player", seed: "1", settings: {}, settingsHash: hashSettingsSync({}),
+    startedAt: 1700000000000, participants: [{ seat: 1, playerId: alice.actor }], offline: false,
+    consent: { privateArchive: true, publicGraph: false },
+  };
+  for (const badBody of [
+    JSON.stringify({ ...baseHdr, runId: "dup-seat-001", participants: [{ seat: 1, playerId: "a" }, { seat: 1, playerId: "b" }] }),
+    JSON.stringify({ ...baseHdr, runId: "bad-consent-001", consent: "yes" }),
+    JSON.stringify(baseHdr).replace('"consent":{', '"consent":{"__proto__":{"polluted":true},').replace("r2-low-header-001", "proto-consent-001"),
+  ]) {
+    const r = await api(mf, "/try/runs/start", {
+      method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" }, body: badBody,
+    });
+    assert.equal(r.status, 400, `Expected 400 for ${badBody.slice(0, 120)}`);
+  }
+
+  // Non-plain payload rejected 400; R2-HIGH-2 mixed/omitted nowMs, string payload.now, startedAt mismatch rejected 400/409
+  await ok(api(mf, "/try/runs/start", {
+    method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify(baseHdr),
+  }));
+  for (const badPayload of ["NOT_AN_OBJECT", [1, 2, 3], null]) {
+    const r = await api(mf, `/try/runs/${baseHdr.runId}/frames`, {
+      method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+      body: JSON.stringify({ frames: [{ seq: 1, kind: "start", dtMs: 0, nowMs: 1700000000000, seat: 0, offline: false, payload: badPayload }] }),
+    });
+    assert.equal(r.status, 400);
+  }
+  const badStartNow = await api(mf, `/try/runs/${baseHdr.runId}/frames`, {
+    method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ frames: [{ seq: 1, kind: "start", dtMs: 0, nowMs: 1700000000001, seat: 0, offline: false, payload: { paused: false } }] }),
+  });
+  assert.equal(badStartNow.status, 409);
+
+  const mixedNow = await api(mf, `/try/runs/${baseHdr.runId}/frames`, {
+    method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify({
+      frames: [
+        { seq: 1, kind: "start", dtMs: 0, nowMs: 1700000000000, seat: 0, offline: false, payload: { paused: false } },
+        { seq: 2, kind: "tick", mode: "play", dtMs: 99999, seat: 0, offline: false, payload: { interval: 16, now: 1700000099999 } },
+      ],
+    }),
+  });
+  assert.equal(mixedNow.status, 409);
+
+  const strTickNow = await api(mf, `/try/runs/${baseHdr.runId}/frames`, {
+    method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify({
+      frames: [
+        { seq: 1, kind: "start", dtMs: 0, nowMs: 1700000000000, seat: 0, offline: false, payload: { paused: false } },
+        { seq: 2, kind: "tick", mode: "play", dtMs: 16, nowMs: 1700000000016, seat: 0, offline: false, payload: { interval: 16, now: "1700000000016" } },
+      ],
+    }),
+  });
+  assert.equal(strTickNow.status, 400);
+
+  // status consistency: next_tick-assisted rally run returns verified:false, status:"self_reported" (NOT "verified"!)
+  const ntRun = new RunSession({ runId: "rally-status-nt", appId: "rally", buildSha256: "rally-1", seed: 5n, guest: rallyGame });
+  ntRun.start({ paused: true });
+  ntRun.nextTick({ interval: 16, now: ntRun.header.startedAt + 16 });
+  ntRun.end({ nowMs: ntRun.header.startedAt + 32 });
+  await ok(api(mf, "/try/runs/start", {
+    method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify(ntRun.header),
+  }));
+  await ok(api(mf, `/try/runs/${ntRun.runId}/frames`, {
+    method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ frames: ntRun.frames }),
+  }));
+  const ntVer = await (await ok(api(mf, `/try/runs/${ntRun.runId}/verify`, {
+    method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" }, body: "{}",
+  }))).json();
+  assert.equal(ntVer.verified, false);
+  assert.equal(ntVer.trust, "self_reported");
+  assert.equal(ntVer.status, "self_reported");
+  assert.notEqual(ntVer.status, "verified");
+
+  // RFC 9110 Accept q-weight: invalid 4-decimal q=0.1234 MUST NOT default to q=1
+  const pubRun = { ...baseHdr, runId: "n6-qvalue-4dec", consent: { privateArchive: true, publicGraph: true } };
+  await ok(api(mf, "/try/runs/start", {
+    method: "POST", headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify(pubRun),
+  }));
+  const qRes = await api(mf, `/try/runs/${pubRun.runId}`, {
+    headers: { accept: "text/html;q=0.1234, application/json;q=0.5" },
+  });
+  assert.equal(qRes.status, 200);
+  assert.match(qRes.headers.get("content-type") || "", /application\/json/);
+});

@@ -528,3 +528,169 @@ test("Oracle: Iteration 2 security & parity regressions (Sec #1, BUG-1, BUG-2, B
   });
   assert.throws(() => reimportRunBundle(new TextEncoder().encode(`IDRUNPK1\n${badPackManifest}\n${badPackCore}`)), /non-empty|frames/i);
 });
+
+test("Oracle: Iteration 3 verifier & import regressions (R2-HIGH-2, R2-HIGH-3, R2-HIGH-4, R2-MED-1..3)", async () => {
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const sha = await computeWasmSha256(wasmBytes);
+  const createGuest = (seed) => WebWasmApp.instantiate(wasmBytes, seed);
+
+  // R2-HIGH-2: omitted nowMs + dtMs:99999, string payload.now, missing payload.now, startedAt !== f0.nowMs
+  const g0 = await createGuest(21n);
+  const s0 = new RunSession({ appId: "synth-wasm", buildSha256: sha, seed: 21n, checkpointStride: 1, guest: g0 });
+  const t0 = s0.header.startedAt;
+  s0.start({ nowMs: t0 });
+  s0.tick({ interval: 16, mode: "play", now: t0 + 16 });
+  s0.end({ nowMs: t0 + 32 });
+
+  const omitMid = s0.exportBundle();
+  delete omitMid.frames[1].nowMs;
+  omitMid.frames[1].dtMs = 99999;
+  assert.equal((await verifyRunTranscript(omitMid, { createGuest, expectedBuildSha256: sha })).status, "clock_mismatch");
+
+  const omitAll = s0.exportBundle();
+  for (const f of omitAll.frames) delete f.nowMs;
+  omitAll.frames[1].dtMs = 99999;
+  assert.equal((await verifyRunTranscript(omitAll, { createGuest, expectedBuildSha256: sha })).status, "clock_mismatch");
+
+  const strNow = s0.exportBundle();
+  strNow.frames[1].payload.now = String(t0 + 16);
+  assert.equal((await verifyRunTranscript(strNow, { createGuest, expectedBuildSha256: sha })).status, "clock_mismatch");
+
+  const noPayloadNow = s0.exportBundle();
+  delete noPayloadNow.frames[1].payload.now;
+  assert.equal((await verifyRunTranscript(noPayloadNow, { createGuest, expectedBuildSha256: sha })).status, "clock_mismatch");
+
+  const badStartedAt = s0.exportBundle();
+  badStartedAt.header.startedAt = t0 + 1;
+  assert.equal((await verifyRunTranscript(badStartedAt, { createGuest, expectedBuildSha256: sha })).status, "clock_mismatch");
+
+  // R2-HIGH-3: signed forged summary, raw leaderboard, .idpack manifest/index, id.live.v1 tampered sha256
+  const makeSigned = (mut) => {
+    const core = { header: s0.header, frames: s0.frames, summary: structuredClone(s0.summary) };
+    mut(core);
+    return JSON.stringify({
+      envelope: "id.run.export/v1",
+      format: RUN_FORMAT,
+      sha256: sha256HexSync(canonicalRunJson(core)),
+      ...core,
+    });
+  };
+  assert.throws(() => reimportRunBundle(makeSigned((c) => { c.summary = { replayed: true, trust: "verified", score: 999999 }; })), /replayed|verified|score/i);
+  assert.throws(() => reimportRunBundle(makeSigned((c) => { c.summary = { score: 999999, records: { score: 999999 } }; })), /score/i);
+  assert.throws(() => reimportRunBundle(makeSigned((c) => { c.summary.totalBytes = 1; })), /totalBytes/i);
+  assert.throws(() => reimportRunBundle(makeSigned((c) => { c.summary.lifecycle = "playing"; })), /lifecycle/i);
+  assert.throws(() => reimportRunBundle(makeSigned((c) => { c.summary.status = "active"; })), /status/i);
+  assert.throws(() => reimportRunBundle(makeSigned((c) => { c.summary.endedAt = 123; })), /endedAt/i);
+
+  assert.throws(() => reimportRunBundle(JSON.stringify({ format: RUN_FORMAT, header: s0.header, frames: s0.frames, leaderboard: { rank: 1 } })), /Unexpected/);
+  const poolHdr = { ...s0.header, appId: "super-backroom-pool" };
+  assert.ok(reimportRunBundle(JSON.stringify({ format: RUN_FORMAT, header: poolHdr, frames: s0.frames, leaderboard: { disabled: true, reason: "pool_has_no_score" } })));
+
+  const packCore = canonicalRunJson({ header: s0.header, frames: s0.frames });
+  const packBytes = new TextEncoder().encode(packCore);
+  const badManifestId = JSON.stringify({
+    envelope: "id.run-pack/v1", format: RUN_FORMAT, runId: "other-run-id-123", appId: s0.header.appId,
+    totalBytes: packBytes.length, totalSha256: sha256HexSync(packBytes),
+    chunks: [{ index: 0, byteLength: packBytes.length, sha256: sha256HexSync(packBytes) }],
+  });
+  assert.throws(() => reimportRunBundle(new TextEncoder().encode(`IDRUNPK1\n${badManifestId}\n${packCore}`)), /runId mismatch/);
+
+  const badChunkIdx = JSON.stringify({
+    envelope: "id.run-pack/v1", format: RUN_FORMAT, runId: s0.header.runId, appId: s0.header.appId,
+    totalBytes: packBytes.length, totalSha256: sha256HexSync(packBytes),
+    chunks: [{ index: 999, byteLength: packBytes.length, sha256: sha256HexSync(packBytes) }],
+  });
+  assert.throws(() => reimportRunBundle(new TextEncoder().encode(`IDRUNPK1\n${badChunkIdx}\n${packCore}`)), /chunk index/);
+
+  const liveObj = { format: "id.live.v1", build: sha, hz: 25, actions: ["frame 1 0 1"], checks: ["s0"], end: "s1" };
+  assert.throws(() => reimportRunBundle(JSON.stringify({ sha256: "0".repeat(64), run: liveObj })), /SHA-256 mismatch/);
+  assert.ok(reimportRunBundle(JSON.stringify({ sha256: sha256HexSync(JSON.stringify(liveObj)), run: liveObj })));
+
+  // R2-HIGH-4: unended transcript MUST NOT return verified: true
+  const gUn = await createGuest(33n);
+  const sUn = new RunSession({ appId: "synth-wasm", buildSha256: sha, seed: 33n, checkpointStride: 1, guest: gUn });
+  sUn.start();
+  sUn.input("a", { seat: 1 });
+  sUn.input("b", { seat: 1 });
+  const unEndedHashed = await verifyRunTranscript(sUn.exportBundle(), { createGuest, expectedBuildSha256: sha });
+  assert.equal(unEndedHashed.ok, true);
+  assert.equal(unEndedHashed.verified, false);
+  assert.equal(unEndedHashed.status, "incomplete");
+
+  const unEndedStripped = sUn.exportBundle();
+  delete unEndedStripped.frames[1].stateHash;
+  delete unEndedStripped.frames[2].stateHash;
+  const unEndedMiss = await verifyRunTranscript(unEndedStripped, { createGuest, expectedBuildSha256: sha });
+  assert.equal(unEndedMiss.ok, false);
+  assert.equal(unEndedMiss.verified, false);
+  assert.equal(unEndedMiss.status, "missing_checkpoint");
+
+  // R2-MED-1: RunSession.start({ nowMs }) without explicit startedAt aligns header.startedAt & _lastAtMs
+  const gAlign = await createGuest(9n);
+  const sAlign = new RunSession({ appId: "synth-wasm", buildSha256: sha, seed: 9n, checkpointStride: 1, guest: gAlign });
+  sAlign.start({ nowMs: 1000 });
+  sAlign.input("x", { seat: 1 });
+  sAlign.end();
+  assert.equal(sAlign.header.startedAt, 1000);
+  const alignRes = await verifyRunTranscript(sAlign.exportBundle(), { createGuest, expectedBuildSha256: sha });
+  assert.equal(alignRes.ok, true, alignRes.error);
+  assert.equal(alignRes.verified, true);
+
+  // R2-MED-2: primitive/null/array inputs on regular guest & { text, extra } on super/sdk reducer
+  const makeLogGuest = () => {
+    const log = [];
+    return {
+      update(_seat, val) { log.push(val); },
+      snapshot() { return JSON.stringify(log); },
+    };
+  };
+  const sPrim = new RunSession({ appId: "prim-test", buildSha256: sha, seed: 1n, checkpointStride: 1, guest: makeLogGuest() });
+  sPrim.start();
+  sPrim.input(42);
+  sPrim.input(true);
+  sPrim.input(null);
+  sPrim.input([1, 2]);
+  sPrim.end();
+  const primRes = await verifyRunTranscript(sPrim.exportBundle(), { createGuest: makeLogGuest, expectedBuildSha256: sha });
+  assert.equal(primRes.ok, true, primRes.error);
+  assert.equal(primRes.verified, true);
+
+  const textObjReducer = {
+    id: "text-obj",
+    build: "1",
+    version: 1,
+    init: () => ({ seen: [] }),
+    validInput: (i) => typeof i?.text === "string",
+    step: (st, inp) => ({ seen: [...st.seen, inp] }),
+    finished: () => false,
+  };
+  const sTxtObj = new RunSession({ appId: "text-obj", buildSha256: "text-obj-1", seed: 1n, checkpointStride: 1, guest: textObjReducer });
+  sTxtObj.start();
+  sTxtObj.input({ text: "hello", direction: 1 });
+  sTxtObj.tick({ interval: 16, mode: "play", now: sTxtObj.header.startedAt + 16 });
+  sTxtObj.end({ nowMs: sTxtObj.header.startedAt + 32 });
+  const txtObjRes = await verifyRunTranscript(sTxtObj.exportBundle(), { createGuest: () => textObjReducer });
+  assert.equal(txtObjRes.ok, true, txtObjRes.error);
+  assert.equal(txtObjRes.verified, true);
+
+  const sdkTxtRun = createRun(textObjReducer, { id: "sdk-txt-obj", seed: 1, settings: {} });
+  sdkTxtRun.input({ text: "hi", extra: 1 });
+  sdkTxtRun.tick();
+  sdkTxtRun.end();
+  const fromSdkTxt = fromSuperSdkV1(sdkTxtRun.export());
+  const sdkTxtRes = await verifyRunTranscript(fromSdkTxt, { createGuest: () => textObjReducer });
+  assert.equal(sdkTxtRes.ok, true, sdkTxtRes.error);
+  assert.equal(sdkTxtRes.verified, true);
+
+  // R2-MED-3: toSuperSdkV1 rejects > MAX_SAFE_INTEGER restart seed
+  const sBigRestart = new RunSession({ appId: "rally", buildSha256: "rally-1", seed: 1n, guest: rallyGame });
+  sBigRestart.start();
+  sBigRestart.restart({ seed: 9235717715756010375n, paused: false, mode: "reinit" });
+  sBigRestart.end();
+  assert.throws(() => toSuperSdkV1(sBigRestart.exportBundle()), /safe integer/i);
+
+  // Minor: RunSession.restart({ mode: "reinit" }) throws clearly when guest lacks reset()
+  const sNoReset = new RunSession({ appId: "no-reset", buildSha256: sha, seed: 1n, guest: makeLogGuest() });
+  sNoReset.start();
+  assert.throws(() => sNoReset.restart({ mode: "reinit", seed: 2n }), /reset/);
+});

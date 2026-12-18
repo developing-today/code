@@ -244,10 +244,29 @@ function validateStartHeader(body) {
   if (!Number.isSafeInteger(startedAt) || startedAt < 0) throw new Error("Invalid startedAt.");
   const participants = Array.isArray(raw.participants) ? raw.participants : [{ seat: 1, playerId: "local" }];
   if (participants.length < 1 || participants.length > 16) throw new Error("Invalid participants count.");
+  if (raw.consent !== undefined) {
+    if (!isPlain(raw.consent)) throw new Error("consent must be a plain object.");
+    checkSafeKeys(raw.consent);
+  }
   const consent = {
     privateArchive: raw.consent?.privateArchive !== false,
     publicGraph: raw.consent?.publicGraph === true,
   };
+  const seenSeats = new Set();
+  const normParticipants = participants.map((p) => {
+    if (!isPlain(p)) throw new Error("Invalid participant.");
+    checkSafeKeys(p);
+    if (!Number.isInteger(p.seat) || p.seat < 1 || p.seat > 16) throw new Error("Invalid seat.");
+    if (seenSeats.has(p.seat)) throw new Error("Duplicate participant seat.");
+    seenSeats.add(p.seat);
+    return {
+      seat: p.seat,
+      ...(p.playerId != null ? { playerId: String(p.playerId).slice(0, 128) } : {}),
+      ...(p.name != null ? { name: String(p.name).slice(0, 64) } : {}),
+      ...(p.actorType != null ? { actorType: String(p.actorType).slice(0, 32) } : {}),
+      ...(p.aiMode != null ? { aiMode: String(p.aiMode).slice(0, 32) } : {}),
+    };
+  });
   const header = {
     format: RUN_FORMAT,
     runId: raw.runId,
@@ -262,16 +281,7 @@ function validateStartHeader(body) {
     settings,
     settingsHash,
     startedAt,
-    participants: participants.map((p) => {
-      if (!isPlain(p) || !Number.isInteger(p.seat) || p.seat < 1 || p.seat > 16) throw new Error("Invalid seat.");
-      return {
-        seat: p.seat,
-        ...(p.playerId != null ? { playerId: String(p.playerId).slice(0, 128) } : {}),
-        ...(p.name != null ? { name: String(p.name).slice(0, 64) } : {}),
-        ...(p.actorType != null ? { actorType: String(p.actorType).slice(0, 32) } : {}),
-        ...(p.aiMode != null ? { aiMode: String(p.aiMode).slice(0, 32) } : {}),
-      };
-    }),
+    participants: normParticipants,
     offline: Boolean(raw.offline),
     consent,
   };
@@ -323,7 +333,10 @@ function normalizeBatchFrames(rawBody) {
     const seat = raw.seat ?? 0;
     if (!Number.isInteger(seat) || seat < 0 || seat > 16) throw new Error("Invalid seat.");
     const offline = Boolean(raw.offline);
-    const payload = isPlain(raw.payload) ? raw.payload : {};
+    if (raw.payload !== undefined && !isPlain(raw.payload)) {
+      throw new Error("Frame payload must be a plain object.");
+    }
+    const payload = raw.payload ?? {};
     const stateHash = raw.stateHash;
     if (stateHash !== undefined && (typeof stateHash !== "string" || !hashPattern.test(stateHash))) {
       throw new Error("Invalid frame stateHash.");
@@ -378,11 +391,24 @@ function advanceHeadState(head, frames) {
   let score = head.score;
   let metric = head.metric;
 
+  let sawMissingNowMs = head.frame_count > 0 && head.last_now_ms === null;
+
   for (const f of frames) {
     if (f.seq === 1 && f.dtMs !== 0) {
       return { error: "Start frame must have dtMs === 0.", status: 409 };
     }
-    if (f.nowMs !== undefined) {
+    if (f.seq === 1 && f.nowMs !== undefined && f.nowMs !== head.started_at) {
+      return { error: "Start frame nowMs must match header startedAt.", status: 409 };
+    }
+    if (f.nowMs === undefined) {
+      if (lastNowMs !== null) {
+        return { error: "Frame missing nowMs timestamp.", status: 409 };
+      }
+      sawMissingNowMs = true;
+    } else {
+      if (sawMissingNowMs) {
+        return { error: "Mixed frame nowMs presence.", status: 409 };
+      }
       if (lastNowMs !== null) {
         if (f.nowMs < lastNowMs) {
           return { error: "Non-monotonic frame nowMs.", status: 409 };
@@ -421,14 +447,24 @@ function advanceHeadState(head, frames) {
         if (f.payload?.interval !== undefined && (!Number.isSafeInteger(f.payload.interval) || f.payload.interval <= 0 || f.payload.interval > 3600000)) {
           return { error: "Invalid tick interval.", status: 400 };
         }
-        if (f.nowMs !== undefined && typeof f.payload?.now === "number" && f.nowMs !== f.payload.now) {
-          return { error: "Frame nowMs does not match tick payload.now.", status: 409 };
+        if (f.payload?.now !== undefined) {
+          if (typeof f.payload.now !== "number" || !Number.isSafeInteger(f.payload.now) || f.payload.now < 0) {
+            return { error: "Invalid tick payload.now.", status: 400 };
+          }
+          if (f.nowMs !== undefined && f.nowMs !== f.payload.now) {
+            return { error: "Frame nowMs does not match tick payload.now.", status: 409 };
+          }
         }
         updates++;
         ticks++;
       } else if (f.kind === "host_event") {
-        if (f.nowMs !== undefined && typeof f.payload?.event?.now === "number" && f.nowMs !== f.payload.event.now) {
-          return { error: "Frame nowMs does not match host_event now.", status: 409 };
+        if (f.payload?.event?.now !== undefined) {
+          if (typeof f.payload.event.now !== "number" || !Number.isSafeInteger(f.payload.event.now) || f.payload.event.now < 0) {
+            return { error: "Invalid host_event now.", status: 400 };
+          }
+          if (f.nowMs !== undefined && f.nowMs !== f.payload.event.now) {
+            return { error: "Frame nowMs does not match host_event now.", status: 409 };
+          }
         }
         updates++;
       } else if (f.kind === "input") {
@@ -786,8 +822,15 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
     }
   }
 
+  const jsReducer = JS_REDUCERS.get(appId);
+  const expectedJsBuild = !verifyContext.verifyEngine && jsReducer?.build !== undefined
+    ? `${appId}-${jsReducer.build}`
+    : null;
+  const effectiveExpectedBuild = expectedBuildSha256 ?? expectedJsBuild;
+  const buildConfirmed = Boolean(effectiveExpectedBuild || typeof verifyContext.verifyEngine === "function");
+
   if (
-    (expectedBuildSha256 && header.buildSha256 !== expectedBuildSha256) ||
+    (effectiveExpectedBuild && header.buildSha256 !== effectiveExpectedBuild) ||
     ((wasmModule || wasmBytes) && !hashPattern.test(header.buildSha256))
   ) {
     return {
@@ -798,7 +841,7 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
         replayed: false,
         status: "build_mismatch",
         error: "Build SHA-256 mismatch",
-        ...(expectedBuildSha256 ? { expectedBuildSha256 } : {}),
+        ...(effectiveExpectedBuild ? { expectedBuildSha256: effectiveExpectedBuild } : {}),
         actualBuildSha256: header.buildSha256,
         ...(guard ? { leaderboard: guard } : {}),
       },
@@ -915,9 +958,18 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
   }
 
   const trust = offlineOrAdjustedTrust(res);
+  const isVerified = buildConfirmed && trust === "verified";
+  const effectiveTrust = isVerified ? "verified" : (res.offline || header.offline ? "offline" : "self_reported");
+  const status = isVerified
+    ? "verified"
+    : !buildConfirmed
+      ? "unverified_build_hash"
+      : effectiveTrust === "offline"
+        ? "offline_replayed"
+        : "self_reported";
   let score = null;
   let metric = null;
-  if (!isPoolApp(appId) && res.records) {
+  if (buildConfirmed && !isPoolApp(appId) && res.records) {
     if (typeof res.records.app_result?.score === "number" && Number.isFinite(res.records.app_result.score)) {
       score = res.records.app_result.score;
     } else if (typeof res.records.score === "number" && Number.isFinite(res.records.score)) {
@@ -931,10 +983,11 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
     statusCode: 200,
     result: {
       ok: true,
-      verified: trust === "verified",
+      verified: isVerified,
       replayed: true,
-      status: "verified",
-      trust,
+      buildMatched: buildConfirmed,
+      status,
+      trust: effectiveTrust,
       updates: res.updates,
       ticks: res.ticks,
       rounds: res.rounds,
@@ -1332,10 +1385,9 @@ function parseAcceptQuality(acceptHeader, targetType) {
     if (spec === -1) continue;
     let q = 1;
     for (let j = 1; j < parts.length; j++) {
-      const m = /^q\s*=\s*(\d(?:\.\d{0,3})?)$/i.exec(parts[j]);
-      if (m) {
-        const val = Number(m[1]);
-        if (Number.isFinite(val) && val >= 0 && val <= 1) q = val;
+      if (/^q\s*=/i.test(parts[j])) {
+        const m = /^q\s*=\s*((?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?))$/i.exec(parts[j]);
+        q = m ? Number(m[1]) : 0;
       }
     }
     if (spec > bestSpec || (spec === bestSpec && q > bestQ)) {

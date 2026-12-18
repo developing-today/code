@@ -246,9 +246,13 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
 
     // 2. Drive pause -> #step (next_tick) -> resume -> restart (without page reload!)
     const navCountBefore = await evalJs('performance.getEntriesByType("navigation").length');
-    await evalJs('document.getElementById("pause").click()'); // Pause
+    const holdCountBefore = await evalJs('document.querySelectorAll("#keys button[data-hold]").length');
+    assert.ok(holdCountBefore > 0, "BLOCKING-B: switchback must mount installHold data-hold buttons on boot");
+    // R2-BUG-1: wait for at least one auto-play tick, then click #step while playing
+    await waitFor('JSON.parse(document.getElementById("records").textContent || "{}").steps >= 1');
+    await evalJs('document.getElementById("step").click()');
     assert.equal(await evalJs('document.getElementById("pause").textContent'), "Resume");
-    await evalJs('document.getElementById("step").click()'); // next_tick
+    await evalJs('document.getElementById("step").click()'); // additional next_tick while paused
     assert.equal(await evalJs('document.getElementById("pause").textContent'), "Resume");
 
     await evalJs('document.getElementById("restart").click()');
@@ -256,8 +260,10 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     const navCountAfter = await evalJs('performance.getEntriesByType("navigation").length');
     assert.equal(navCountAfter, navCountBefore, "Solo playable #restart must NOT reload the page");
     assert.equal(await evalJs('document.getElementById("pause").textContent'), "Pause", "BLOCKING-4: timed midway #restart must stay unpaused");
+    const holdCountAfter = await evalJs('document.querySelectorAll("#keys button[data-hold]").length');
+    assert.equal(holdCountAfter, holdCountBefore, "BLOCKING-B: #restart must preserve installHold data-hold buttons");
 
-    // 3. Load the archived run in Replay Viewer and verify deterministically in real Chrome
+    // 3. Load the archived run (captured with #step-while-playing!) in Replay Viewer and verify deterministically in real Chrome
     await evalJs(`(() => {
       const sel = document.getElementById("replay-source");
       sel.selectedIndex = 1;
@@ -275,7 +281,12 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     assert.equal(await evalJs('document.getElementById("replay-play").textContent'), "Play");
 
     // F-05: Active Replay Mode blocks #step, #pause, #restart, #line submit, and surface keydown
-    const beforeReplayRecords = await evalJs('document.getElementById("records").textContent');
+    const beforeReplayState = await evalJs(`(async () => {
+      const db = await new Promise((res, rej) => { const r = indexedDB.open("id-runs-v1", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const runs = await new Promise((res) => { const tx = db.transaction("runs", "readonly"); const g = tx.objectStore("runs").getAll(); tx.oncomplete = () => { db.close(); res(g.result); }; });
+      const live = runs.filter(r => r.frames?.at(-1)?.kind !== "end").sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      return { records: document.getElementById("records").textContent, liveFrames: live?.frames?.length ?? 0, liveOpt: document.getElementById("replay-source").options[0]?.textContent || "" };
+    })()`);
     await evalJs(`(() => {
       document.getElementById("step").click();
       document.getElementById("pause").click();
@@ -285,9 +296,17 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
       document.getElementById("surface").dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true, cancelable: true }));
     })()`);
     await new Promise((r) => setTimeout(r, 120));
+    const duringReplayState = await evalJs(`(async () => {
+      const db = await new Promise((res, rej) => { const r = indexedDB.open("id-runs-v1", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const runs = await new Promise((res) => { const tx = db.transaction("runs", "readonly"); const g = tx.objectStore("runs").getAll(); tx.oncomplete = () => { db.close(); res(g.result); }; });
+      const live = runs.filter(r => r.frames?.at(-1)?.kind !== "end").sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      return { records: document.getElementById("records").textContent, liveFrames: live?.frames?.length ?? 0, liveOpt: document.getElementById("replay-source").options[0]?.textContent || "" };
+    })()`);
+    assert.equal(duringReplayState.records, beforeReplayState.records, "F-05: background live game must not mutate during Replay Mode");
+    assert.equal(duringReplayState.liveFrames, beforeReplayState.liveFrames, "F-05: active live run frame count must not grow during Replay Mode");
+    assert.equal(duringReplayState.liveOpt, beforeReplayState.liveOpt, "F-05: live run selector text must not change during Replay Mode");
     await evalJs('document.getElementById("replay-exit").click()');
     assert.equal(await evalJs('document.getElementById("replay-banner").hidden'), true);
-    assert.equal(await evalJs('document.getElementById("records").textContent'), beforeReplayRecords, "F-05: background live game must not mutate during Replay Mode");
 
     // 4. Sign in via Ed25519 in browser, upload the archived run to /try/runs/*, then open /try/runs/:id?format=html in Chrome!
     const uploadedRunId = await evalJs(`(async () => {
@@ -330,6 +349,23 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     const actAfter = await evalJs('({ text: document.getElementById("activity")?.textContent || "", unsaved: document.getElementById("activity")?.classList?.contains("unsaved") || false })');
     assert.equal(actAfter.unsaved, false, `F-06: activity autosave must not fail after Clear Cache (got ${JSON.stringify(actAfter)})`);
     assert.doesNotMatch(actAfter.text, /Another tab changed this save/);
+
+    // R2-BUG-2 / BLOCKING-C: Reloading with an active id-activity/v1 autosave marks restoredFromSnapshot:true (no "State diverged at update 0")
+    await page.call("Page.navigate", { url: `${base}/try/player/?app=switchback` });
+    await waitFor('document.body?.dataset?.state === "ready"');
+    const reloadCheck = await evalJs(`(async () => {
+      document.getElementById("replay-panel").open = true;
+      document.getElementById("replay-source").selectedIndex = 0;
+      document.getElementById("replay-load").click();
+      return true;
+    })()`);
+    assert.equal(reloadCheck, true);
+    await waitFor('Boolean(document.getElementById("replay-verify-status")?.dataset?.verifyState)');
+    const reloadVerify = await evalJs('({ state: document.getElementById("replay-verify-status").dataset.verifyState, text: document.getElementById("replay-verify-status").textContent, frame0: JSON.parse(document.getElementById("replay-frame-detail").textContent || "{}") })');
+    assert.notEqual(reloadVerify.state, "diverged", `R2-BUG-2: reloaded autosave must not diverge (${JSON.stringify(reloadVerify)})`);
+    assert.equal(reloadVerify.state, "ok");
+    assert.match(reloadVerify.text, /continuation/i, `R2-BUG-2: expected continuation status text, got ${JSON.stringify(reloadVerify)}`);
+    assert.equal(reloadVerify.frame0?.payload?.restoredFromSnapshot, true, "R2-BUG-2: start frame after autosave reload must set restoredFromSnapshot: true");
 
     // 6. Navigate to /try/runs/:id?format=html in real Chrome
     await page.call("Page.navigate", { url: `${base}/try/runs/${uploadedRunId}?format=html` });

@@ -9,6 +9,7 @@ import {
   clearLocalCache,
   createLocalRunStore,
   createReplayController,
+  createRunSyncClient,
   formatBytes,
   measureLocalCache,
   mountReplayPanel,
@@ -584,4 +585,87 @@ test("Oracle: Iteration 2 replay viewer & cache regressions (VC1, VC4, VC5B, F-0
     const src = readFileSync(new URL(rel, import.meta.url), "utf8");
     assert.match(src, /const shared = \[[^\]]*"live-session\.mjs"/, `${rel} must include live-session.mjs`);
   }
+});
+
+test("Oracle: Iteration 3 regressions (R2-BUG-3 uploadBundle 409, skipped message, BLOCKING-A/B guards, activity clearing)", async () => {
+  // R2-BUG-3: createRunSyncClient.uploadBundle MUST fail closed on 409 without calling /frames
+  const calledPaths = [];
+  const sync409 = createRunSyncClient({
+    origin: "https://id.test",
+    enabled: () => true,
+    fetchFn: async (url) => {
+      calledPaths.push(new URL(url).pathname);
+      return new Response(JSON.stringify({ error: "Run ID already exists with a different header." }), {
+        status: 409,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  const s = new liveSessionApi.RunSession({ appId: "rally", buildSha256: "rally-1", seed: 1n });
+  s.start();
+  s.end();
+  const up409 = await sync409.uploadBundle(s.exportBundle());
+  assert.equal(up409.ok, false);
+  assert.equal(up409.status, 409);
+  assert.deepEqual(calledPaths, ["/try/runs/start"], "409 conflict on /start must NOT proceed to flushFrames");
+
+  // Skipped upload message never prints "(undefined)"
+  const byId = new Map();
+  const makeNode = (tag) => {
+    const node = {
+      tagName: tag.toUpperCase(), id: "", className: "", textContent: "", hidden: false, disabled: false,
+      value: "", type: "", accept: "", min: "", max: "", checked: false, selected: false, open: false,
+      children: [], dataset: {}, attributes: new Map(), parentElement: null,
+      append(...kids) { for (const k of kids) if (k && typeof k === "object") { k.parentElement = this; this.children.push(k); } },
+      prepend(...kids) { for (const k of kids.reverse()) if (k && typeof k === "object") { k.parentElement = this; this.children.unshift(k); } },
+      insertBefore(n, ref) { n.parentElement = this; const idx = this.children.indexOf(ref); if (idx < 0) this.children.push(n); else this.children.splice(idx, 0, n); },
+      replaceChildren(...kids) { this.children = []; this.append(...kids); },
+      setAttribute(k, v) { this.attributes.set(k, String(v)); },
+      getAttribute(k) { return this.attributes.get(k) ?? null; },
+      removeAttribute(k) { this.attributes.delete(k); },
+      querySelector() { return null; },
+      click() { return this.onclick?.(); },
+    };
+    Object.defineProperty(node, "id", {
+      get() { return this._id || ""; },
+      set(v) { if (this._id) byId.delete(this._id); this._id = v; if (v) byId.set(v, node); },
+    });
+    return node;
+  };
+  const doc = { createElement: makeNode, getElementById: (id) => byId.get(id) ?? null, body: makeNode("body") };
+  const controlsRoot = makeNode("div");
+  const surface = makeNode("div");
+  doc.body.append(surface, controlsRoot);
+  mountReplayPanel({
+    doc, controlsRoot, surface, bannerParent: doc.body, appId: "rally",
+    deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+    runStore: createLocalRunStore({ idb: null }),
+    syncClient: {
+      async listRuns() { return { items: [] }; },
+      async uploadBundle() { return { skipped: true }; },
+      async verifyRun() { assert.fail("verifyRun must not be called when upload is skipped"); },
+    },
+    hosted: true,
+    getActiveBundle: () => s.exportBundle(),
+  });
+  await doc.getElementById("replay-server-verify").onclick();
+  assert.equal(doc.getElementById("replay-verify-status").dataset.verifyState, "error");
+  assert.doesNotMatch(doc.getElementById("replay-verify-status").textContent, /undefined/);
+
+  // BLOCKING-A/B & R2-BUG-1/2/3 source contract assertions on player.mjs & activity.mjs
+  const playerSrc = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(playerSrc, /status\s*!==\s*409/, "player.mjs must not swallow /start 409 conflicts");
+  assert.match(playerSrc, /function sendKeys\(keys\)\s*\{\s*if \(replayActive \|\| !keys/, "sendKeys must guard replayActive");
+  assert.match(playerSrc, /const active=\(\)=>!replayActive && !restoring/, "arcadeControls.active must guard replayActive");
+  assert.match(playerSrc, /if \(replayActive \|\| restoring \|\| document\.body\.dataset\.state !== "ready"\) return;/, "update() must guard replayActive");
+  assert.match(playerSrc, /function paint\(preserve = false, steering = false\)\s*\{\s*if \(replayActive\) return/, "paint() must return early before trail/settle when replayActive");
+  assert.match(playerSrc, /if \(replayActive\) \{\s*deferredAlarms\.add\(id\);/, "schedule() must defer alarms during replayActive");
+  assert.match(playerSrc, /bootedFromSnapshot = true/, "enableRecovery initial restore must set bootedFromSnapshot");
+  assert.match(playerSrc, /payload: bootedFromSnapshot \? \{ restoredActivity: true, restoredFromSnapshot: true \} : undefined/, "boot startFreshRunSession must propagate restoredFromSnapshot");
+  assert.match(playerSrc, /document\.querySelector\("\.ld-manual"\)\?\.remove\(\);/, "controls() must deduplicate loomGuide");
+  assert.match(playerSrc, /runSession\.pause\(\{ seat: player, reason: "step_sync", nowMs: now \}\);[\s\S]{0,400}app\.sendHostEvent/, "tick() must pause before sendHostEvent");
+  const activitySrc = readFileSync(new URL("../player/activity.mjs", import.meta.url), "utf8");
+  assert.match(activitySrc, /function reset\(\)\s*\{\s*if \(!active\(\) \|\| stopped \|\| clearing\) return false;/);
+  assert.match(activitySrc, /async function forget\(\)\s*\{\s*if \(!active\(\) \|\| stopped \|\| clearing\) return false;/);
+  assert.match(activitySrc, /const canReplace=\(\)=>active\(\) && !stopped && !clearing/);
 });
