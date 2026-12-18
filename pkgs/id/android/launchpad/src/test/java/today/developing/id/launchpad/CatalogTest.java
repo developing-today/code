@@ -190,4 +190,27 @@ public class CatalogTest {
             assertEquals(Catalog.ORIGIN + "/try/player/?app=" + id + "&room=books", room.primaryUrl);
         }
     }
+
+    @Test public void flagshipDestinationRoutesAndGamesFilterMatchWebLaunchpad() throws JSONException {
+        for (String[] pair : new String[][]{
+                {"aurora-reach", "/try/reach/"},
+                {"hollow", "/try/realms/hollow.html"},
+                {"haven", "/try/haven/"},
+                {"table-workshop", "/try/tables/"},
+                {"signal-loom", "/try/signal/"},
+                {"crew-calls", "/try/crew/"}
+        }) {
+            JSONObject item = listing(pair[0]).put("launch", pair[1]);
+            assertEquals(Catalog.ORIGIN + pair[1], Catalog.destination(item, null));
+        }
+
+        JSONObject chess = listing("chess");
+        JSONObject burrowFixture = listing("burrow");
+        JSONObject hiddenChess = listing("chess").put("hidden", true);
+        JSONObject thirdParty = listing("chess").put("namespace", "g-studio");
+        assertTrue(Catalog.matches(chess, "", "Games"));
+        assertFalse(Catalog.matches(burrowFixture, "", "Games"));
+        assertFalse(Catalog.matches(hiddenChess, "", "Games"));
+        assertFalse(Catalog.matches(thirdParty, "", "Games"));
+    }
 }

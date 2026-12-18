@@ -52,6 +52,8 @@ public final class PlayerActivity extends Activity {
     private PlayerHistory history;
     private Button options;
     private ViewerControls viewer;
+    private LaunchpadAudio audio;
+    private AudioBridge audioBridge;
     private WebView player;
 
     // Match the generated player manifest against files actually included in the APK.
@@ -139,6 +141,8 @@ public final class PlayerActivity extends Activity {
         Edges.apply(root);
 
         viewer = new ViewerControls(this, root, bar, player);
+        audio = new LaunchpadAudio(this);
+        audioBridge = new AudioBridge(this, audio);
         WebSettings settings = player.getSettings();
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
@@ -146,6 +150,7 @@ public final class PlayerActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
         player.setWebChromeClient(new WebChromeClient() {
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
                 viewer.showCustom(view, callback);
@@ -254,10 +259,12 @@ public final class PlayerActivity extends Activity {
         String path = history.browserPath(player.getUrl());
         if (path == null) return;
         new AlertDialog.Builder(this).setTitle("Offline · Local saves")
-                .setItems(new String[]{"Open live in Launchpad", "Open in browser", "View settings", "Appearance"},
+                .setItems(new String[]{"Open live in Launchpad", "Open in browser", "Sound & music",
+                                "View settings", "Appearance"},
                         (d, which) -> {
-                            if (which == 2) viewer.settings();
-                            else if (which == 3) HostedActivity.open(this, HostedLinks.APPEARANCE);
+                            if (which == 2) viewer.audioSettings(audioBridge, audio);
+                            else if (which == 3) viewer.settings();
+                            else if (which == 4) HostedActivity.open(this, HostedLinks.APPEARANCE);
                             else handoff(path, which == 0);
                         })
                 .setNegativeButton("Cancel", null).show();
@@ -299,6 +306,7 @@ public final class PlayerActivity extends Activity {
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
             cancelExit();
             files.detach();
+            if (audioBridge != null) audioBridge.detach();
             options.setEnabled(false);
         }
 
@@ -308,6 +316,7 @@ public final class PlayerActivity extends Activity {
             view.clearHistory();
             options.setEnabled(true);
             files.attach(view, url);
+            if (audioBridge != null) audioBridge.attach(view, url);
             NativeAppearance.offline(player);
         }
 
@@ -375,12 +384,14 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (audio != null) audio.pause();
         if (player != null) player.onPause();
         super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (audio != null) audio.resume();
         NativeAppearance.apply(this);
         if (player != null) {
             player.onResume();
@@ -392,6 +403,7 @@ public final class PlayerActivity extends Activity {
     private void destroyPlayer() {
         cancelExit();
         files.destroy();
+        if (audioBridge != null) audioBridge.detach();
         if (player == null) return;
         viewer.exit();
         if (player.getParent() instanceof ViewGroup) ((ViewGroup) player.getParent()).removeView(player);
@@ -401,6 +413,7 @@ public final class PlayerActivity extends Activity {
 
     @Override protected void onDestroy() {
         destroyPlayer();
+        if (audio != null) audio.release();
         super.onDestroy();
     }
 }
