@@ -91,7 +91,9 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
           if(!group.open || group.childElementCount>1)return;
           for(const {id,accepted} of rows){
             const row=node("div",null,"id-social-tools");
-            row.append(personBadge(id,viewer));
+            const badge=personBadge(id,viewer);
+            badge.onclick=()=>openProfile(id);
+            row.append(badge);
             if(accepted)row.append(button("Message",()=>openProfile(id,true)));
             group.append(row);
           }
