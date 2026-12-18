@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import { bindServerOpener, serverOrigin } from "./server-opener";
 
@@ -18,7 +20,7 @@ it("normalizes a server origin and allows only explicit loopback over HTTP", () 
 });
 
 it("previews without navigation and keeps a new-tab action only for that destination", () => {
-  const source = readFileSync(new URL("../../crates/id-web/src/templates.rs", import.meta.url), "utf8");
+  const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../crates/id-web/src/templates.rs"), "utf8");
   const markup = source.match(/<form data-server-opener[\s\S]*?<\/form>/)?.[0];
   expect(markup).toBeDefined();
   bindServerOpener();
