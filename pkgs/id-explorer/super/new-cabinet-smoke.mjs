@@ -40,6 +40,7 @@ try {
   const before=await mail.evaluate(el=>el.style.top)
   await tap('Next tick')
   assert.notEqual(await mail.evaluate(el=>el.style.top),before)
+  assert.equal(await page.locator('section button').first().getAttribute('aria-pressed'),'true')
   await tap('Resume')
   await tap('Restart')
   await page.keyboard.press('2')

@@ -99,10 +99,10 @@ const api={
 }
 let run,viewer,last
 const active=()=>run&&run.mode!=='ended'
-function paint({state:s,settings,mode}){
+function paint({state:s,settings,mode,input}){
   el('score').textContent=s.points+' pts · '+s.streak+' streak · '+s.delivered+'/12'
   for(const [i,lane] of lanes.entries()){
-    lane.setAttribute('aria-pressed',String(i===s.lane))
+    lane.setAttribute('aria-pressed',String(i===(input?.lane??s.lane)))
     lane.setAttribute('aria-label','Lane '+(i+1)+(i===s.parcel&&mode!=='ended'?', letter':''))
     lane.disabled=mode==='ended'||!!viewer
   }
