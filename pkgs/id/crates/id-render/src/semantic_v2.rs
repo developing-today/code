@@ -530,10 +530,15 @@ fn first_readable_audio_label(
         .unwrap_or_else(|| default.to_owned())
 }
 
+/// The readable name shared by the music region and its text caption.
+pub(crate) fn music_score_label(attrs: &BTreeMap<String, String>) -> String {
+    first_readable_audio_label(attrs, "title", "caption", "Music")
+}
+
 /// Deterministic readable fallback label for a `music-score` element.
 #[must_use]
 pub fn music_score_summary(attrs: &BTreeMap<String, String>) -> String {
-    let label = first_readable_audio_label(attrs, "title", "caption", "Music");
+    let label = music_score_label(attrs);
     let mut parts = Vec::new();
     if let Some(fmt) = music_score_format(attrs) {
         parts.push(fmt.to_owned());

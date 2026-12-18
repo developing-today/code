@@ -859,11 +859,7 @@ fn lower_html_v2(
             let _ = write!(out, "{}</p>", escape_html(&words));
         }
         "music-score" => {
-            let label = attrs
-                .get("title")
-                .or_else(|| attrs.get("caption"))
-                .and_then(|value| v2::one_line_text(value))
-                .unwrap_or_else(|| "Music".to_owned());
+            let label = v2::music_score_label(attrs);
             let summary = v2::music_score_summary(attrs);
             let _ = write!(
                 out,
@@ -1914,6 +1910,28 @@ mod tests {
         assert!(gemini.contains("[error] Sync failed"), "{gemini}");
         assert!(gemini.contains("Load: ▁▄▂█"), "{gemini}");
         assert!(gemini.contains("main.rs"), "{gemini}");
+    }
+
+    #[test]
+    fn html_music_region_uses_the_same_readable_name_as_its_caption() {
+        let doc = SemanticDoc {
+            title: "Scores".into(),
+            root: v2_el(
+                "page",
+                &[],
+                None,
+                vec![
+                    v2_el("music-score", &[("title", " "), ("caption", "Wind & Water")], None, vec![]),
+                    v2_el("music-score", &[("title", "Evening"), ("caption", "Alternate")], None, vec![]),
+                    v2_el("music-score", &[("title", " "), ("caption", " ")], None, vec![]),
+                ],
+            ),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        for name in ["Wind &amp; Water", "Evening", "Music"] {
+            let expected = format!(r#"aria-label="{name}" data-music-score="1">[{name}]</div>"#);
+            assert!(html.contains(&expected), "{html}");
+        }
     }
 
     #[test]
