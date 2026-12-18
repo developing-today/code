@@ -31,6 +31,8 @@ import { installSaves, portable, stageCopy } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner } from "./progress.mjs";
 import { renderSurface } from "./renderer.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
+import { createRhythmStudio } from "./club/rhythm.mjs";
+import { createGridCanvas } from "./club/grid-canvas.mjs";
 
 const $ = id => document.getElementById(id);
 // Only the offline build embeds this constant. Its modules are the same
@@ -76,7 +78,7 @@ const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
-let app, catalog, meta, scorebook, cpuTimer, table, playerAudio;
+let app, catalog, meta, scorebook, cpuTimer, table, playerAudio, rhythmView, gridCanvas;
 let player = 1;
 let pilotChoice = 0, skinPicker;
 function clearSharedPilot() {
@@ -534,6 +536,7 @@ function syncClocks() {
   $("pause").textContent = paused ? (awaitingStart?"Start":"Resume") : "Pause";
   motion?.pause(paused || browsing || restoring || document.hidden);
   playerAudio?.syncPaused(paused || browsing || restoring || document.hidden || Boolean(pair?.guest));
+  rhythmView?.syncPaused(paused || browsing || restoring || document.hidden || Boolean(pair?.guest));
   const wanted = paused || browsing || restoring || document.hidden || pair?.guest ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
@@ -808,9 +811,9 @@ function paint(preserve = false, steering = false) {
     // Keep a single live input surface. Paired games use the shared canvas
     // and send all moves through the peer session, never a local opponent.
     const toggle=$("board-style");
-    toggle.hidden=!!pair?.live || !illustrated;
+    toggle.hidden=!!pair?.live || !illustrated || !classic;
     toggle.textContent=guided ? "Arcade view" : "Guided board";
-    $("hint").textContent=guided && illustrated && !pair?.live ? boardHints[id] : classic.hint;
+    $("hint").textContent=guided && illustrated && !pair?.live ? boardHints[id] : (classic?.hint ?? boardHints[id] ?? "");
     if (!pair?.live && (!guided || !illustrated)) table.sync();
   }
   if (illustrated && table && guided && !pair?.live) {
@@ -836,6 +839,23 @@ function paint(preserve = false, steering = false) {
       }
     }
     $("graphics").hidden=illustrated && !art;
+  }
+  if (!surface.querySelector(".illustrated, canvas.board-art, canvas.cloud-art, canvas.midway-scene")) {
+    const rec = app.records();
+    const rawText = parsed.text || surface.textContent || view;
+    if (rhythmView) {
+      const rhythmCanvas = rhythmView.render(rawText, rec, {
+        illustrated,
+        paused: paused || browsing || restoring || document.hidden,
+      });
+      if (rhythmCanvas) surface.prepend(rhythmCanvas);
+      $("graphics").hidden = false;
+    } else if (gridCanvas) {
+      const preEl = surface.querySelector("pre.plain-pre, pre.screen-grid");
+      if (preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated)) {
+        $("graphics").hidden = false;
+      }
+    }
   }
   $("records").textContent = app.recordsRaw();
   syncClocks();
@@ -1168,6 +1188,7 @@ function lockSession() {
   cancelHold();
   clearTimers();
   table?.cancel();
+  rhythmView?.dispose();
   progress?.lock();
   // The public reader can still refresh and check its own viewer. Conceal
   // local work and prevent edits in this tab until a new owner is loaded.
@@ -1541,6 +1562,20 @@ async function start() {
   // the player’s normal ongoing game, or resume it instead of these inputs.
   if (!replay) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
   if(classic && id!=="asteroids" && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
+  if ($("graphics")) {
+    $("graphics").onclick = ()=>{
+      illustrated = !illustrated;
+      $("graphics").textContent = illustrated ? "Text" : "Art";
+      $("graphics").title = illustrated ? "Show text board" : "Show illustrated board";
+      paint();
+      surface.focus({preventScroll:true});
+    };
+  }
+  const studio = createRhythmStudio(id, { send: input, audioPrefs: () => playerAudio?.getPrefs() });
+  rhythmView = studio.supported ? studio : null;
+  gridCanvas = (!game?.family && !classic && !table && !rhythmView && id !== "loomdeep" && id !== "cloud-cobbler")
+    ? createGridCanvas(id, input)
+    : null;
   const kind = paint();
   controls(kind);
   if (id === "basalt-borough") {
