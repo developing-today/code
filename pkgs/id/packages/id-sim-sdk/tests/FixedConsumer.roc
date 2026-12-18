@@ -46,3 +46,24 @@ expect match Fixed.div(Fixed.from_raw(65536), Fixed.from_raw(0)) {
 expect has_overflow(Fixed.div(Fixed.from_raw(-2147483648), Fixed.from_raw(-65536))) and
     has_overflow(Fixed.div(Fixed.from_raw(2147483647), Fixed.from_raw(1))) and
     equals_raw(Fixed.div(Fixed.from_raw(-2147483648), Fixed.from_raw(65536)), -2147483648)
+
+expect Fixed.floor_int(Fixed.from_raw(-1)) == -1 and Fixed.ceil_int(Fixed.from_raw(-1)) == 0 and
+    Fixed.floor_int(Fixed.from_raw(1)) == 0 and Fixed.ceil_int(Fixed.from_raw(1)) == 1
+
+expect Fixed.floor_int(Fixed.from_raw(-2147483648)) == -32768 and
+    Fixed.ceil_int(Fixed.from_raw(-2147483648)) == -32768 and
+    Fixed.floor_int(Fixed.from_raw(2147483647)) == 32767 and
+    Fixed.ceil_int(Fixed.from_raw(2147483647)) == 32768 and
+    Fixed.round_int_even(Fixed.from_raw(2147483647)) == 32768
+
+expect Fixed.round_int_even(Fixed.from_raw(32767)) == 0 and
+    Fixed.round_int_even(Fixed.from_raw(32768)) == 0 and
+    Fixed.round_int_even(Fixed.from_raw(32769)) == 1 and
+    Fixed.round_int_even(Fixed.from_raw(98304)) == 2 and
+    Fixed.round_int_even(Fixed.from_raw(163840)) == 2
+
+expect Fixed.round_int_even(Fixed.from_raw(-32767)) == 0 and
+    Fixed.round_int_even(Fixed.from_raw(-32768)) == 0 and
+    Fixed.round_int_even(Fixed.from_raw(-32769)) == -1 and
+    Fixed.round_int_even(Fixed.from_raw(-98304)) == -2 and
+    Fixed.round_int_even(Fixed.from_raw(-163840)) == -2

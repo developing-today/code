@@ -116,6 +116,23 @@ class VerifyReleaseArtifactsTest(unittest.TestCase):
                 data = stream.read()
         self.assertEqual(data, b"checked")
 
+    def test_readback_enforces_the_combined_artifact_byte_budget(self):
+        import importlib.util
+        import unittest.mock
+
+        spec = importlib.util.spec_from_file_location("verify_release_artifacts", SCRIPT)
+        verifier = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verifier)
+        args = [f"guest={self.module}", f"helper={self.dependency}"]
+
+        # The two mapped files individually fit both budgets (5 and 6 bytes).
+        with unittest.mock.patch.object(verifier, "MAX_BYTES", 11):
+            self.assertEqual(verifier.readback(self.manifest, "test-wasm", args),
+                             (2, hashlib.sha256(self.raw).hexdigest(), 11))
+        with unittest.mock.patch.object(verifier, "MAX_BYTES", 10):
+            with self.assertRaisesRegex(ValueError, "combined artifact bytes exceed"):
+                verifier.readback(self.manifest, "test-wasm", args)
+
     def test_refused_artifact_has_no_receipt(self):
         self.dependency.write_bytes(b"changed")
         result = self.call("--receipt")

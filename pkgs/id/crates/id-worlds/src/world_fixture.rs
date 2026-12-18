@@ -238,7 +238,10 @@ pub fn first_divergence(first: &[RecordSnapshot], second: &[RecordSnapshot]) -> 
     for index in 0..steps {
         let (Some(a), Some(b)) = (first.get(index), second.get(index)) else {
             // One sequence ended: the extra step is the divergence.
-            return Some(missing_step_divergence(first.get(index), second.get(index))?);
+            return Some(missing_step_divergence(
+                first.get(index),
+                second.get(index),
+            )?);
         };
         if let Some(divergence) = step_divergence(a, b) {
             return Some(divergence);
@@ -475,8 +478,7 @@ pub fn verify(
             _ => {
                 steps += 1;
                 if divergence.is_none() {
-                    divergence =
-                        missing_step_divergence(first_step.as_ref(), second_step.as_ref());
+                    divergence = missing_step_divergence(first_step.as_ref(), second_step.as_ref());
                 }
             }
         }
@@ -630,7 +632,6 @@ impl<'f> CollectingReplay<'f> {
         self.tail = Some((replayed.clone(), final_records.clone()));
         Ok((replayed, final_records))
     }
-
 }
 
 /// The records of a replay in progress; a program that keeps none reads as

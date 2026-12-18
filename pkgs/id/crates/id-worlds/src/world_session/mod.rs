@@ -53,6 +53,9 @@ pub(crate) use id_core::json_unique::parse_json_without_duplicate_keys;
 
 /// Bound the extra presentation latency while coalescing view-only redraws.
 const VIEW_COALESCE_WINDOW: Duration = Duration::from_millis(5);
+/// Identifies an error response to a paginated records request so clients
+/// can release only that fetch's pending state without disrupting unrelated work.
+const RECORDS_FETCH_FAILED_CODE: &str = "records_fetch_failed";
 
 /// Re-exported so `crate::world_session::MAX_FRAME_BYTES` keeps working: the
 /// limit now lives in [`crate::frames`] so the crate builds without the
@@ -100,6 +103,7 @@ mod signing;
 mod tilt;
 /// View state and view sending (split from this module, #8594).
 mod view;
+pub use admission::{AdmissionHttpError, admission_http};
 pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
 pub use hex::{decode_hex, encode_hex};
 pub(crate) use install::{
@@ -1435,6 +1439,7 @@ fn semantic_event_change(
 fn guest_work_scope(frame: &ClientFrame) -> Option<WorldScopes> {
     match frame {
         ClientFrame::Chat { .. } => Some(WorldScopes::CHAT),
+        ClientFrame::BlobPut { .. } => Some(WorldScopes::JOIN),
         ClientFrame::Input { .. } | ClientFrame::Paste { .. } | ClientFrame::Pointer { .. } => {
             Some(WorldScopes::INPUT)
         }
@@ -1682,6 +1687,35 @@ async fn handle_client_frame<I: SessionIo>(
                 .delegate_to_friend(token.clone(), friend, scopes, bounds, name)
                 .await;
             return send_delegation(service.frame_meter(), io, result).await;
+        }
+        ClientFrame::BlobPut { hash, data_base64 } => {
+            if data_base64.len() > 5464 {
+                return send_error(service.frame_meter(), io, "blob payload exceeds 4096 bytes")
+                    .await;
+            }
+            match world
+                .blob_put_from_session(
+                    token.clone(),
+                    hash,
+                    data_base64,
+                    session_id,
+                    caller_account.map(str::to_owned),
+                )
+                .await
+            {
+                Ok((hash, size)) => {
+                    return send_json(
+                        service.frame_meter(),
+                        io,
+                        &ServerFrame::BlobStored { hash, size },
+                    )
+                    .await;
+                }
+                Err(error) => {
+                    let message = format!("{error:#}");
+                    return send_error(service.frame_meter(), io, &message).await;
+                }
+            }
         }
         ClientFrame::FormResult {
             form_id,
@@ -1986,7 +2020,13 @@ async fn handle_client_frame<I: SessionIo>(
             )
             .await
             {
-                return send_error(service.frame_meter(), io, message).await;
+                return send_error_with_code(
+                    service.frame_meter(),
+                    io,
+                    Some(RECORDS_FETCH_FAILED_CODE),
+                    message,
+                )
+                .await;
             }
             return true;
         }

@@ -24,3 +24,35 @@ works = |stamp, incoming| match Icalendar.export(stamp, [incoming]) {
 expect works({ date: { year: 2026, month: 12, day: 4 }, hour: 1, minute: 2, second: 3 }, {
     uid: "demo@example", title: "Team coffee", start: { year: 2026, month: 12, day: 5 }, end: Icalendar.End.NoEnd,
 })
+
+expect {
+    stamp = { date: { year: 2026, month: 12, day: 4 }, hour: 1, minute: 2, second: 3 }
+    date = { year: 2026, month: 12, day: 5 }
+    wire = Icalendar.export(stamp, [
+        { uid: "fresh@example", title: "Keep selected", start: date, end: Icalendar.End.NoEnd },
+        { uid: "stale@example", title: "Earlier preview", start: date, end: Icalendar.End.NoEnd },
+    ]) ?? crash "portable calendar fixture"
+    preview = ImportPreview.preview(Journal.empty, wire) ?? crash "accepted preview"
+    match preview.proposed_additions {
+        [Journal.Edit.Add(fresh), Journal.Edit.Add(stale)] => {
+            concurrent = { ..stale, title: "Independent local edit" }
+            latest = Journal.apply(Journal.empty, Journal.Edit.Add(concurrent)) ?? crash "independent local edit"
+            stale_batch_refused = match ImportAccept.accept(latest, wire, [fresh, stale]) {
+                Err(ImportAccept.Failure.NotAnAddition(id)) => id == "stale@example"
+                _ => Bool.False
+            }
+            fresh_only = ImportAccept.accept(latest, wire, [fresh]) ?? crash "explicit fresh retry"
+            duplicate_refused = match ImportAccept.accept(fresh_only.state, wire, [fresh]) {
+                Err(ImportAccept.Failure.NotAnAddition(id)) => id == "fresh@example"
+                _ => Bool.False
+            }
+            stale_batch_refused and duplicate_refused
+                and fresh_only.added_ids == ["fresh@example"]
+                and fresh_only.state.sequence == 2
+                and latest.sequence == 1
+                and List.map(latest.events, |item| item.title) == ["Independent local edit"]
+                and List.map(fresh_only.state.events, |item| item.title) == ["Independent local edit", "Keep selected"]
+        }
+        _ => Bool.False
+    }
+}

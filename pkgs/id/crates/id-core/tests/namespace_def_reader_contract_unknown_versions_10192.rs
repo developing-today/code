@@ -29,7 +29,10 @@ fn future_schema_version_is_unresolved_until_ceiling_rises() {
         panic!("expected unresolved schema version");
     };
     assert_eq!(held.namespace().map(NamespaceId::as_str), Some("future-ns"));
-    assert_eq!(held.reason(), UnresolvedReason::SchemaVersion { version: 3 });
+    assert_eq!(
+        held.reason(),
+        UnresolvedReason::SchemaVersion { version: 3 }
+    );
     assert_eq!(held.raw_bytes(), bytes.as_slice());
 
     let read_v3 = NamespaceDefinition::read_with_schema_ceiling(&bytes, 3).unwrap();
@@ -54,6 +57,9 @@ fn unknown_record_version_binds_first_and_preserves_bytes() {
         panic!("expected unresolved record version");
     };
     assert_eq!(held.namespace().map(NamespaceId::as_str), Some("legacy-ns"));
-    assert_eq!(held.reason(), UnresolvedReason::RecordVersion { version: 1 });
+    assert_eq!(
+        held.reason(),
+        UnresolvedReason::RecordVersion { version: 1 }
+    );
     assert_eq!(held.raw_bytes(), bytes.as_slice());
 }

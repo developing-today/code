@@ -544,3 +544,38 @@ fn cli_follow_progress_survives_restart_and_rejects_stale_replay() {
     assert_eq!(current(&FileRecordStore::open(&dir).unwrap()), expected);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Oracle (#22341): `--key` verifies firehose commits, and Jetstream
+/// events carry no signature to verify, so the CLI refuses `--key`
+/// with `--format jetstream` before touching the store or the frames.
+#[test]
+fn cli_follow_refuses_a_key_for_jetstream() {
+    let dir = std::env::temp_dir().join(format!("atproto-follow-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let sk = p256::ecdsa::SigningKey::from_slice(&[31u8; 32]).unwrap();
+    let compressed = sk.verifying_key().to_sec1_point(true);
+    let mut key_bytes = [0u8; 33];
+    key_bytes.copy_from_slice(compressed.as_bytes());
+    let did_key = AtprotoKey::P256(key_bytes).did_key();
+    let output = Command::new(importer_bin())
+        .args([
+            "follow",
+            "--store",
+            dir.to_str().unwrap(),
+            "--did",
+            DID,
+            "--format",
+            "jetstream",
+            "--frames",
+            dir.join("absent.jsonl").to_str().unwrap(),
+            "--key",
+            &did_key,
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Jetstream"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

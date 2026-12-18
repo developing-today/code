@@ -48,7 +48,10 @@ function appLink(appId) {
   if (appId!==id) url.searchParams.delete("sprite");
   if (url.hash.startsWith("#peer=")) url.hash="";
   if (appId!==id && (midway.has(id) || id==="pacifism")) url.searchParams.delete("seed");
-  if (appId!==id && id==="pacifism") url.searchParams.delete("walls");
+  if (appId!==id && id==="pacifism") {
+    url.searchParams.delete("walls");
+    url.searchParams.delete("curve");
+  }
   return url.href;
 }
 const surface = $("surface");
@@ -97,6 +100,18 @@ const seated = new Set();
 const clocks = new Map();
 const alarms = new Map(), deadlines = new Map();
 const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
+// Plain-language names for capabilities a local session cannot provide, so
+// the status line never exposes a raw capability name (e.g. "graph.read")
+// or implies the app's local data is unavailable (#25677).
+const capNames = {
+  "boards":"shared boards", "chat.history":"earlier chat history", "chat.say":"posting chat messages",
+  "client.file.read":"files on this device", "document.put":"the shared document workspace",
+  "exec.python":"a Python runtime", "feed":"the shared feed", "graph":"the shared graph workspace",
+  "graph.read":"the shared graph workspace", "http.fetch":"web access", "issues":"the shared issue tracker",
+  "media.put":"the shared media library", "net.connect":"network connections", "notes":"the shared notes workspace",
+  "stream.post":"posting to the shared stream",
+};
+const capName = cap => capNames[cap] || cap.replace(/[._]+/g," ");
 
 const examples = {
   "calc-basic":"0.1 + 0.2", "calc-graph":"plot x^2 - 2", "calc-prog":"set 0xff",
@@ -379,6 +394,25 @@ function update(fn,timer=false,steering=false) {
   if (restoring || document.body.dataset.state !== "ready") return;
   try { fn(); paint(false,steering); activity?.save(timer); if (!pair?.live) progress?.changed(timer); } catch (error) { fail(error); }
 }
+async function newPacifismRun(event) {
+  if (locked || restoring || pair?.live || document.body.dataset.state!=="ready") return;
+  cancelHold();
+  restoring=true;
+  syncClocks();
+  try {
+    if (progress && !await progress.preserveBeforeNewRun(!awaitingStart)) {
+      if (!locked) $("status").textContent="Could not keep the current run. Your game is unchanged.";
+      return;
+    }
+  } finally {
+    restoring=false;
+    syncClocks();
+  }
+  if (locked || pair?.live) return;
+  paused=awaitingStart=true;
+  update(()=>app.update(1,event));
+  surface.focus({preventScroll:true});
+}
 function input(text,repeating=false) {
   if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
   update(()=>{
@@ -658,7 +692,10 @@ function paint(preserve = false, steering = false) {
       $("graphics").hidden=false;
       $("records").textContent=raw;
       if (!steering) syncClocks();
-      if (!steering || state.phase==="lost") profile?.finished(state.app_result);
+      if (!steering || state.phase==="lost") {
+        profile?.finished(state.app_result);
+        if (id==="pacifism" && !pair?.live) scorebook?.sync(state);
+      }
       return "screen";
     }
   }
@@ -1306,7 +1343,8 @@ async function start() {
   if (!meta) throw new Error("Unknown app.");
   document.title = $("title").textContent = meta.title;
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
-  const notes = unsupported.length ? "Local session cannot access "+unsupported.join(", ") : "";
+  const notes = unsupported.length ? "This local session can't reach "+unsupported.map(capName).join(", ")+
+    " — the app still works with what's saved in this browser" : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
   const challenge = (game || id==="asteroids") && !edition ? new URL(location.href).searchParams.get("seed") : null;
   const replay=id==="pacifism" && !edition ? pacifismReplay(new URL(location.href)) : undefined;
@@ -1335,10 +1373,7 @@ async function start() {
         syncClocks();
         if (!on) surface.focus({preventScroll:true});
       },
-      play(event) {
-        paused=awaitingStart=true;
-        update(()=>app.update(1,event));
-      },
+      play:newPacifismRun,
       redraw() {
         if (!locked && !restoring && document.body.dataset.state==="ready") paint(true);
       },
@@ -1417,11 +1452,12 @@ async function start() {
   if(playable) {
     profile=identity($("player-card"),id);
     document.body.dataset.midway = id;
-    if (game) {
-      watchControllers(surface,id,input);
+    if (game) watchControllers(surface,id,input);
+    if (game || id==="pacifism" && !replay) {
       scorebook=mountScorebook({
-        id, game, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
+        id, game:game ?? {name:"Pacifism"}, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
         online:!edition && document.body.dataset.league==="1" && !hasOverride(new URL(location.href).searchParams),
+        ...(id==="pacifism" ? {storage:()=>globalThis.idSaveStorage ?? manualStorage()} : {}),
       });
     }
     gameShelf(instantiate);
@@ -1483,7 +1519,10 @@ async function start() {
     cancelHold = installHold($("keys"),id,input,()=>
       !paused && !restoring && !browsing && document.body.dataset.state === "ready");
   }
-  if (arena) $("restart").onclick=()=>input("restart");
+  if (arena) {
+    $("restart").textContent="New run";
+    $("restart").onclick=()=>newPacifismRun(arena.newEvent());
+  }
   if (playable && !arena) {
     const focus = $("focus-game");
     focus.hidden = false;
