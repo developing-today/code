@@ -89,6 +89,7 @@ roc test packages/id-encoding/package.roc
 roc test packages/id-encoding/tests/package.roc
 echo "=== Hashes: MD5, SHA-1, SHA-256, BLAKE3 and CRC-32 vectors (#26050) ==="
 roc test packages/id-hash/package.roc
+roc test packages/id-hash/tests/package.roc
 echo "=== JSON text: format, members and string escapes (#26061) ==="
 roc test packages/id-json/package.roc
 roc test packages/id-json/tests/package.roc
