@@ -101,15 +101,26 @@ fn web_route_refuses_wrong_principal_without_running_handler() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/items"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/items"),
+    );
     let runs = Arc::new(AtomicUsize::new(0));
     let runs_c = runs.clone();
 
     let err = admission
-        .admit_route(op("web-wrong-principal-1"), &env, &ctx("mallory", TENANT_A), move |_| {
-            runs_c.fetch_add(1, Ordering::SeqCst);
-            Ok(1u32)
-        })
+        .admit_route(
+            op("web-wrong-principal-1"),
+            &env,
+            &ctx("mallory", TENANT_A),
+            move |_| {
+                runs_c.fetch_add(1, Ordering::SeqCst);
+                Ok(1u32)
+            },
+        )
         .unwrap_err();
 
     assert!(format!("{err:?}").contains("Unauthorized") || format!("{err:?}").contains("Gate"));

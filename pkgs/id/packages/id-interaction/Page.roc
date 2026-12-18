@@ -23,4 +23,15 @@ Page := {}.{
     reveal = |total, size, row| {
         if size == 0 { Err(ZeroSize) } else { Page.window(total, size, row / size) }
     }
+    ## Resize a previously displayed window. Prefer focus only when it
+    ## was already visible and still exists; otherwise anchor its first row.
+    reflow : U64, U64, Window, [NoFocus, At(U64)] -> Try(Window, [ZeroSize])
+    reflow = |total, size, prior, focus| {
+        row_to_keep = match focus {
+            NoFocus => prior.start
+            At(row) => if row >= prior.start and row < prior.end and row < total { row } else { prior.start }
+        }
+        reveal(total, size, row_to_keep)
+    }
+
 }

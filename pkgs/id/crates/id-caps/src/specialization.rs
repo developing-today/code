@@ -481,9 +481,16 @@ fn parity_line_text(value: &str) -> Cow<'_, str> {
         character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')
     }
     if value.chars().any(separator) {
-        Cow::Owned(value.chars().map(|character| {
-            if separator(character) { ' ' } else { character }
-        }).collect())
+        Cow::Owned(
+            value
+                .chars()
+                .map(
+                    |character| {
+                        if separator(character) { ' ' } else { character }
+                    },
+                )
+                .collect(),
+        )
     } else {
         Cow::Borrowed(value)
     }
@@ -948,7 +955,12 @@ impl ParityDriftReport {
             self.findings.len()
         );
         for finding in &self.findings {
-            let _ = writeln!(out, "  - [{:?}] {}", finding.severity(), drift_finding_text(finding));
+            let _ = writeln!(
+                out,
+                "  - [{:?}] {}",
+                finding.severity(),
+                drift_finding_text(finding)
+            );
         }
         out
     }
@@ -958,35 +970,129 @@ fn drift_finding_text(finding: &ParityDriftFinding) -> String {
     use ParityDriftFinding as Finding;
 
     fn names(capabilities: &BTreeSet<String>) -> String {
-        capabilities.iter().map(|capability| parity_line_text(capability)).collect::<Vec<_>>().join(", ")
+        capabilities
+            .iter()
+            .map(|capability| parity_line_text(capability))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     match finding {
-        Finding::PlatformMismatch { baseline_platform, candidate_platform } =>
-            format!("Platform changed from {} to {}.", parity_line_text(baseline_platform), parity_line_text(candidate_platform)),
-        Finding::EpochRegression { baseline_epoch, candidate_epoch } =>
-            format!("Declaration epoch moved backward from {baseline_epoch} to {candidate_epoch}."),
-        Finding::SameEpochDeclarationEquivocation { epoch, baseline_digest, candidate_digest } =>
-            format!("Epoch {epoch} names two declaration digests: {} and {}.", parity_line_text(baseline_digest), parity_line_text(candidate_digest)),
-        Finding::ManifestDigestChanged { baseline_digest, candidate_digest } =>
-            format!("Manifest digest changed from {} to {}.", to_hex(baseline_digest), to_hex(candidate_digest)),
-        Finding::ActiveCapabilityDropped { entry_id, dropped_capabilities, broke_passing_preflight } =>
-            format!("{} now lacks {}.{}", parity_line_text(entry_id), names(dropped_capabilities),
-                if *broke_passing_preflight { " Preflight no longer passes." } else { "" }),
-        Finding::ActiveCapabilityRestored { entry_id, restored_capabilities } =>
-            format!("{} regained {}.", parity_line_text(entry_id), names(restored_capabilities)),
-        Finding::SpecializationRemoved { entry_id, was_active_here, previous_divergence } =>
-            format!("Removed {} ({} here, {}).", parity_line_text(entry_id), if *was_active_here { "active" } else { "inactive" }, previous_divergence.wire_name()),
-        Finding::SpecializationAdded { entry_id, active_here, divergence } =>
-            format!("Added {} ({} here, {}).", parity_line_text(entry_id), if *active_here { "active" } else { "inactive" }, divergence.wire_name()),
-        Finding::DivergenceSeverityEscalated { entry_id, before, after } =>
-            format!("{} divergence increased from {} to {}.", parity_line_text(entry_id), before.wire_name(), after.wire_name()),
-        Finding::DivergenceSeverityReduced { entry_id, before, after } =>
-            format!("{} divergence decreased from {} to {}.", parity_line_text(entry_id), before.wire_name(), after.wire_name()),
-        Finding::OtherPlatformBehaviorChanged { entry_id, platform, before, after } =>
-            format!("{} on {} changed from \"{}\" to \"{}\".", parity_line_text(entry_id), parity_line_text(platform), parity_line_text(before), parity_line_text(after)),
-        Finding::IdenticalCoreRulesLost => "Core rules are no longer declared identical.".to_owned(),
-        Finding::BlockingInterstitialIntroduced => "Joining now requires a blocking confirmation step.".to_owned(),
+        Finding::PlatformMismatch {
+            baseline_platform,
+            candidate_platform,
+        } => format!(
+            "Platform changed from {} to {}.",
+            parity_line_text(baseline_platform),
+            parity_line_text(candidate_platform)
+        ),
+        Finding::EpochRegression {
+            baseline_epoch,
+            candidate_epoch,
+        } => {
+            format!("Declaration epoch moved backward from {baseline_epoch} to {candidate_epoch}.")
+        }
+        Finding::SameEpochDeclarationEquivocation {
+            epoch,
+            baseline_digest,
+            candidate_digest,
+        } => format!(
+            "Epoch {epoch} names two declaration digests: {} and {}.",
+            parity_line_text(baseline_digest),
+            parity_line_text(candidate_digest)
+        ),
+        Finding::ManifestDigestChanged {
+            baseline_digest,
+            candidate_digest,
+        } => format!(
+            "Manifest digest changed from {} to {}.",
+            to_hex(baseline_digest),
+            to_hex(candidate_digest)
+        ),
+        Finding::ActiveCapabilityDropped {
+            entry_id,
+            dropped_capabilities,
+            broke_passing_preflight,
+        } => format!(
+            "{} now lacks {}.{}",
+            parity_line_text(entry_id),
+            names(dropped_capabilities),
+            if *broke_passing_preflight {
+                " Preflight no longer passes."
+            } else {
+                ""
+            }
+        ),
+        Finding::ActiveCapabilityRestored {
+            entry_id,
+            restored_capabilities,
+        } => format!(
+            "{} regained {}.",
+            parity_line_text(entry_id),
+            names(restored_capabilities)
+        ),
+        Finding::SpecializationRemoved {
+            entry_id,
+            was_active_here,
+            previous_divergence,
+        } => format!(
+            "Removed {} ({} here, {}).",
+            parity_line_text(entry_id),
+            if *was_active_here {
+                "active"
+            } else {
+                "inactive"
+            },
+            previous_divergence.wire_name()
+        ),
+        Finding::SpecializationAdded {
+            entry_id,
+            active_here,
+            divergence,
+        } => format!(
+            "Added {} ({} here, {}).",
+            parity_line_text(entry_id),
+            if *active_here { "active" } else { "inactive" },
+            divergence.wire_name()
+        ),
+        Finding::DivergenceSeverityEscalated {
+            entry_id,
+            before,
+            after,
+        } => format!(
+            "{} divergence increased from {} to {}.",
+            parity_line_text(entry_id),
+            before.wire_name(),
+            after.wire_name()
+        ),
+        Finding::DivergenceSeverityReduced {
+            entry_id,
+            before,
+            after,
+        } => format!(
+            "{} divergence decreased from {} to {}.",
+            parity_line_text(entry_id),
+            before.wire_name(),
+            after.wire_name()
+        ),
+        Finding::OtherPlatformBehaviorChanged {
+            entry_id,
+            platform,
+            before,
+            after,
+        } => format!(
+            "{} on {} changed from \"{}\" to \"{}\".",
+            parity_line_text(entry_id),
+            parity_line_text(platform),
+            parity_line_text(before),
+            parity_line_text(after)
+        ),
+        Finding::IdenticalCoreRulesLost => {
+            "Core rules are no longer declared identical.".to_owned()
+        }
+        Finding::BlockingInterstitialIntroduced => {
+            "Joining now requires a blocking confirmation step.".to_owned()
+        }
     }
 }
 
@@ -1411,11 +1517,19 @@ params = { scope = "per-world", max_files = 16, atomic = true, formats = ["md", 
         let reversed = evaluate_specializations(&reordered, "roc-world", &offered);
         assert_eq!(first, reversed);
         assert_eq!(
-            first.active_here.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            first
+                .active_here
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
             ["a-local", "z-local"],
         );
         assert_eq!(
-            first.other_platforms.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            first
+                .other_platforms
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
             ["b-web", "y-web"],
         );
         assert_eq!(
@@ -1648,11 +1762,14 @@ requires_capabilities = ["fs.sandbox.write"]
             ],
         };
         let summary = report.render_summary();
-        assert_eq!(summary.lines().collect::<Vec<_>>(), [
-            "[term profile] parity drift epoch 3 -> 4 (severity: Blocking, findings: 2)",
-            "  - [Blocking] seating now lacks Focus, Input. Preflight no longer passes.",
-            "  - [Warning] captions on web changed from \"station bell\" to \"جرس المحطة\".",
-        ]);
+        assert_eq!(
+            summary.lines().collect::<Vec<_>>(),
+            [
+                "[term profile] parity drift epoch 3 -> 4 (severity: Blocking, findings: 2)",
+                "  - [Blocking] seating now lacks Focus, Input. Preflight no longer passes.",
+                "  - [Warning] captions on web changed from \"station bell\" to \"جرس المحطة\".",
+            ]
+        );
     }
 
     #[test]
@@ -1661,6 +1778,13 @@ requires_capabilities = ["fs.sandbox.write"]
             baseline_digest: [0xaa; 32],
             candidate_digest: [0xbb; 32],
         });
-        assert_eq!(line, format!("Manifest digest changed from {} to {}.", "aa".repeat(32), "bb".repeat(32)));
+        assert_eq!(
+            line,
+            format!(
+                "Manifest digest changed from {} to {}.",
+                "aa".repeat(32),
+                "bb".repeat(32)
+            )
+        );
     }
 }

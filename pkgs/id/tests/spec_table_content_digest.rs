@@ -61,7 +61,13 @@ fn published_digest_vectors_verify_through_the_id_profile() {
         let id = ContentId::new(profile, literal_digest(expected));
         for width in [1, 7, 1024] {
             let verified = dispatch
-                .verify_content(&id, ShortReads { remaining: bytes, width })
+                .verify_content(
+                    &id,
+                    ShortReads {
+                        remaining: bytes,
+                        width,
+                    },
+                )
                 .unwrap();
             assert_eq!(verified.profile, profile);
             assert_eq!(verified.bytes, bytes.len() as u64);

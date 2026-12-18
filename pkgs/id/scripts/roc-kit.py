@@ -25,6 +25,8 @@ def parse_args():
     listing.add_argument("query", nargs="*", help="module, signature or qualified member")
     listing.add_argument("--all", action="store_true", help="include source-only packages outside the portable kit")
     listing.add_argument("--json", action="store_true")
+    listing.add_argument("--matched-signatures", action="store_true",
+                         help="with --json, include only signatures matched by the query")
     inventory = commands.add_parser("packages", help="list known Roc packages and consumer fixtures", allow_abbrev=False)
     inventory.add_argument("--json", action="store_true")
     scaffold = commands.add_parser("new", help="create a working app core and adapters", allow_abbrev=False)

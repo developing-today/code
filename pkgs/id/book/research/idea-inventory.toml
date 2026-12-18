@@ -462,7 +462,9 @@ area = "store-and-data"
 kind = "half-design"
 size = "XL"
 tier = 2
-status = "open-issue"
+# The worlds runtime (id-worlds host, Wasmtime sandbox, world_caps protocol) runs the roc-* examples and packaged
+# apps; #22088 closed as delivered, remaining worlds work tracked under #5955.
+status = "landed"
 sources = ["pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "capability protocol, Plaza ABI"
 unblocks = "all world apps, shells, agents in worlds; IDEA-0549, IDEA-0553, IDEA-0609"
@@ -672,8 +674,10 @@ area = "economy"
 kind = "half-design"
 size = "XL"
 tier = 2
-status = "open-issue"
-sources = ["pkgs/id/book/research/tokens.md"]
+# #22100 slice 1 added id-caps fuel_budget: the pure quote/reserve/settle ledger with narrowing child grants,
+# idempotent invocation IDs and reserved-versus-actual receipts. Signing, persistence and the sandbox wiring remain.
+status = "partially-landed"
+sources = ["pkgs/id/book/research/tokens.md", "pkgs/id/crates/id-caps/src/fuel_budget.rs"]
 depends_on = "GuestBurnBudget, grant authority"
 unblocks = "paid execution, per-call resource receipts; IDEA-0639"
 issues = [22100]
@@ -1027,8 +1031,8 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/research/charter.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/charter.md", "pkgs/id/crates/id-core/src/fresh_host_import.rs"]
 depends_on = "export/import, federation"
 unblocks = "federation acceptance, hosted parity; IDEA-0647"
 issues = [22124]
@@ -1335,8 +1339,10 @@ area = "authority-and-trust"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/research/research-discovery-search.md"]
+# #22148 decided the three propositions in doc/2026-12-16T20-53-00Z_design_id22148_searchable_corpus and added the
+# hosted-model egress gate (`hosted_model_context`) to id-core discovery_search; no hosted route calls it yet.
+status = "partially-landed"
+sources = ["pkgs/id/book/research/research-discovery-search.md", "doc/2026-12-16T20-53-00Z_design_id22148_searchable_corpus/2026-12-16T20-53-00Z_design_id22148_searchable_corpus.md"]
 depends_on = "Atlas retrieval pipeline"
 unblocks = "local-first search design; IDEA-0663"
 issues = [22148]
@@ -1643,7 +1649,9 @@ area = "authority-and-trust"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "open-issue"
+# #22172 slice 1 added id-worlds world::release_change: release identity by publisher and content hash, and the
+# post-commit downgrade planner (exact restore, reverse migration, or restore with a visible branch). Wiring remains.
+status = "partially-landed"
 sources = ["pkgs/id/book/research/lifecycle.md"]
 depends_on = "program bundle, upgrade helper"
 unblocks = "app distribution, update channels #8546"
@@ -1881,7 +1889,9 @@ area = "identity"
 kind = "todo"
 size = "L"
 tier = 3
-status = "open-issue"
+# Delivered: CustodyProfile variants, recovery codes, guardian recovery (#2382), keyset log (#2380), issuer_rotation
+# and graph cross_signing (#10240); #22196 closed.
+status = "landed"
 sources = ["pkgs/id/book/design/identity-directory-groups.md"]
 depends_on = "keysets, seed-phrase recovery, key envelope"
 unblocks = "hosted account recovery, mainstream onboarding; IDEA-0638"
@@ -2329,7 +2339,7 @@ area = "store-and-data"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/crates/id-import-notion/src/comments.rs:25"]
 depends_on = "importer blob pipeline (§4)"
 unblocks = "complete Notion comment import fidelity"
@@ -2677,8 +2687,8 @@ area = "sync-and-transport"
 kind = "open-question"
 size = "L"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/TODO.md"]
+status = "partially-landed"
+sources = ["pkgs/id/TODO.md", "doc/2026-12-17T00-12-57Z_design_id22256_alternative_transports/2026-12-17T00-12-57Z_design_id22256_alternative_transports.md"]
 depends_on = "Transport negotiation"
 unblocks = "Transport resilience and privacy options"
 issues = [22256]
@@ -2845,7 +2855,8 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "open-issue"
+# F12.13 (#806) delivered the signed stream, read-only replicas, oversized-checkpoint frames and JournalAckMode; #22268 closed.
+status = "landed"
 sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-11-01_design_id806.md"]
 depends_on = "journal format, region-seam handoff; World journals; receipt contract"
 unblocks = "hosted worlds, spill/read replicas, world mirror at scale; Read scale; hosted read paths"
@@ -3278,11 +3289,13 @@ area = "graph-and-query"
 kind = "todo"
 size = "M"
 tier = 3
-status = "open-issue"
+status = "partially-landed"
 sources = ["pkgs/id/book/design/first-apps.md", "doc/2026-11-01_design_id2031.md"]
 depends_on = "event body persistence; ID core v1 app model"
 unblocks = "packaged first apps, knowledge objects; Notes product line; reference app"
 issues = [22292]
+# apps/sticky-didit (ada083d821) packages the first app as a Roc app with its own model; it does not
+# yet run on the Rust slices (#4837 bodies, #3788 evaluator, #3789 writer sets) the PoC test composes.
 
 [[idea]]
 id = "IDEA-0233"
@@ -3424,7 +3437,9 @@ unblocks = "journal replication, replay tooling; Session replay; transcript expo
 issues = [22304]
 # #3794 / PR #4627 shipped the combined signed header and segment in session.checkpoint.
 # #25621 verified the pinned vector and documented the difference from the proposed
-# standalone session.start. Independent replay remains separate.
+# standalone session.start. #22304 added session_replay::replay_session, the independent
+# chain-level replay of a session's checkpoints; recomputing a segment's frame root waits on
+# the protocol fixing how that root is built.
 
 [[idea]]
 id = "IDEA-0243"
@@ -3812,7 +3827,8 @@ area = "worlds-and-runtime"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "open-issue"
+# #1355 delivered bounded fixed-rate recurrence and reciprocal-consent cross-world delivery in id-worlds; #22328 closed.
+status = "landed"
 sources = ["doc/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules.md", "pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "Scheduled events; cross-world access; scheduled events v1, world runtime"
 unblocks = "Automation inside worlds; always-on worlds, agent wake schedules"
@@ -3994,10 +4010,10 @@ area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/crates/id-import-atproto/src/live.rs:23"]
+status = "landed"
+sources = ["pkgs/id/crates/id-import-atproto/src/live.rs:23", "pkgs/id/crates/id-import-atproto/src/live_verify.rs", "pkgs/id/crates/id-import-atproto/src/mst.rs"]
 depends_on = "full CAR ingest path (landed)"
-unblocks = "stronger trust for live-mirrored records"
+unblocks = "stronger trust for live-mirrored records; op-list completeness (prevData inversion, sync 1.1) is not built"
 issues = [22341]
 
 [[idea]]
@@ -6295,8 +6311,8 @@ area = "clients-and-shells"
 kind = "idea"
 size = "M"
 tier = 3
-status = "inferred"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
+status = "partially-landed"
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/platforms/fantasy-console/minimal-profile.toml"]
 depends_on = "—"
 unblocks = "—; IDEA-0491, IDEA-0532"
 
@@ -8776,14 +8792,14 @@ unblocks = "IDEA-0641"
 [[idea]]
 id = "IDEA-0641"
 title = "Decentralized localization bundles (l10n.bundle/1, Fluent FTL / MF2) as Track B overlays"
-statement = "Store app and world translations as signed Track B graph/blob overlays (`l10n.bundle/1` carrying Mozilla Fluent `.ftl` or Unicode UTS #35 MessageFormat 2 `.mf2` catalogs) keyed by `(app_line|app_hash, bcp47_locale)` so communities translate any world without forking app code. The Checklist release now has English and demonstration Arabic assets; renderer integration, interaction receipts and signed distribution remain open."
+statement = "Store app and world translations as signed Track B graph/blob overlays (`l10n.bundle/1` carrying Mozilla Fluent `.ftl` or Unicode UTS #35 MessageFormat 2 `.mf2` catalogs) keyed by `(app_line|app_hash, bcp47_locale)` so communities translate any world without forking app code. The Checklist release now has English and demonstration Arabic assets, and `id-core::localization_bundle` adds signed `id.l10n.bundle/1` distribution with publisher-key binding and locale fallback chains (#22934); renderer integration and interaction receipts remain open."
 area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 2
 status = "partially-landed"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#53-internationalization-i18n-bidi--rtl--community-translation-overlays", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
-issues = [21857]
+sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#53-internationalization-i18n-bidi--rtl--community-translation-overlays", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md", "pkgs/id/crates/id-core/src/localization_bundle.rs"]
+issues = [21857, 22934]
 depends_on = "IDEA-0450, IDEA-0561, IDEA-0640"
 unblocks = "—"
 

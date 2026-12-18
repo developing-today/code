@@ -118,10 +118,15 @@ fn web_route_refuses_unknown_signature_suite_before_handler() {
     let runs = Arc::new(AtomicUsize::new(0));
     let runs_c = runs.clone();
 
-    let res = admission.admit_route(op("web-suite-1"), &env, &ctx("alice", TENANT_A), move |_| {
-        runs_c.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    });
+    let res = admission.admit_route(
+        op("web-suite-1"),
+        &env,
+        &ctx("alice", TENANT_A),
+        move |_| {
+            runs_c.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+    );
     assert!(res.is_err());
     assert_eq!(runs.load(Ordering::SeqCst), 0);
     assert!(ledger.entry(&op("web-suite-1")).is_none());

@@ -233,8 +233,30 @@ try:
             raise ValueError(f"{name}: expected {expected_format} format")
     if rows["tailscale"][:4] != rows["tailscaled"][:4]:
         raise ValueError("tailscale/tailscaled must share version, URL, sha256 and format")
+    # op is optional for rollout compatibility (#14134): a pinned row is
+    # validated like the required rows; an unpinned "-" row stays
+    # accepted and simply installs nothing (restore provisions op).
+    if "op" in rows:
+        version, url, checksum, fmt, _ = rows["op"]
+        if version == "-":
+            if (url, checksum, fmt) != ("-", "-", "-"):
+                raise ValueError("op: unpinned row must carry '-' for url, sha256 and format")
+        else:
+            if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", version):
+                raise ValueError("op: invalid pinned version")
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.netloc or any(c.isspace() for c in url):
+                raise ValueError("op: expected https artifact URL")
+            if not re.fullmatch(r"[0-9a-f]{64}", checksum):
+                raise ValueError("op: invalid pinned sha256")
+            if fmt != "zip":
+                raise ValueError("op: expected zip format")
     for name in ("bws", "restic", "tailscale"):
         print("\t".join(rows[name][1:3]))
+    if "op" in rows and rows["op"][0] != "-":
+        print("\t".join(rows["op"][1:3]))
+    else:
+        print("-\t-")
 except (OSError, ValueError) as error:
     print(f"bootstrap: invalid pinned-binaries table: {error}", file=sys.stderr)
     sys.exit(1)
@@ -249,7 +271,9 @@ PY
     IFS=$'\t' read -r BWS_URL BWS_SHA256
     IFS=$'\t' read -r RESTIC_URL RESTIC_SHA256
     IFS=$'\t' read -r TS_URL TS_SHA256
+    IFS=$'\t' read -r OP_URL OP_SHA256
   } <<<"$pins"
+  if [ "$OP_URL" = "-" ]; then OP_URL=""; fi
 }
 
 # ---- tools ----
@@ -286,6 +310,12 @@ PY
       say "tools: tailscale download failed; the tailnet phase will be skipped"
     fi
     rm -f "$BIN/ts.tgz"
+  fi
+  if [ -n "$OP_URL" ] && [ ! -x "$BIN/op" ]; then
+    fetch "$OP_URL" "$OP_SHA256" "$BIN/op.zip"
+    python3 -c 'import sys,zipfile,os; z=zipfile.ZipFile(sys.argv[1]); name=next(n for n in z.namelist() if os.path.basename(n)=="op"); open(os.path.join(sys.argv[2],"op"),"wb").write(z.read(name))' "$BIN/op.zip" "$BIN"
+    rm -f "$BIN/op.zip"
+    chmod 755 "$BIN/op"
   fi
   say "tools: fleet $("$FLEET_DL" version 2>/dev/null | sed -n 's/^Source rev: //p'); in $BIN: $(ls "$BIN" | tr "\n" " ")"
 fi

@@ -37,9 +37,7 @@ fn restricted_policy_enforces_writers_and_allows_runtime_addition() {
 fn parse_and_load_allowed_nodes_ignores_comments_and_invalid_lines() {
     let a = key_id(21);
     let b = key_id(22);
-    let text = format!(
-        "# allowed writers\n\n{a}\nnot-a-valid-node-id\n  {b}  \n"
-    );
+    let text = format!("# allowed writers\n\n{a}\nnot-a-valid-node-id\n  {b}  \n");
 
     let parsed = parse_allowed_nodes(&text);
     assert_eq!(parsed, vec![a, b]);

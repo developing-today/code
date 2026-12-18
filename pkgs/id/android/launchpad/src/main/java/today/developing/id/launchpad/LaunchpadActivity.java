@@ -60,7 +60,7 @@ public final class LaunchpadActivity extends Activity {
     private ListView results;
     private Dialog dialog;
     private Catalog.Target selected;
-    private int restorePosition;
+    private int restorePosition, restoreOffset;
     private boolean loaded;
 
     @Override protected void onCreate(Bundle state) {
@@ -119,6 +119,7 @@ public final class LaunchpadActivity extends Activity {
             query.setText(state.getString("query", ""));
             filter = state.getString("filter", "All");
             restorePosition = state.getInt("position");
+            restoreOffset = state.getInt("offset");
             pending = state.getString("target");
         } else if (Intent.ACTION_SEND.equals(getIntent().getAction())) {
             CharSequence text = getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT);
@@ -238,9 +239,15 @@ public final class LaunchpadActivity extends Activity {
             }
         }
         filter();
-        if (restorePosition > 0 && restorePosition < visible.size()) {
-            results.setSelection(restorePosition);
+        // Restore the saved scroll index AND its pixel offset, clamped to
+        // whatever the (possibly filtered) catalog now shows; the old code
+        // dropped the offset and skipped out-of-range positions entirely.
+        int restore = new Catalog.ViewState(query.getText().toString(), filter,
+                restorePosition, restoreOffset).restorePosition(visible.size());
+        if (restore >= 0 && (restorePosition > 0 || restoreOffset != 0)) {
+            results.setSelectionFromTop(restore, restoreOffset);
             restorePosition = 0;
+            restoreOffset = 0;
         }
     }
 
@@ -308,6 +315,8 @@ public final class LaunchpadActivity extends Activity {
         out.putString("filter", filter);
         out.putString("query", query.getText().toString());
         out.putInt("position", results.getFirstVisiblePosition());
+        View first = results.getChildAt(0);
+        out.putInt("offset", first == null ? 0 : first.getTop() - results.getListPaddingTop());
     }
 
     @Override protected void onResume() {

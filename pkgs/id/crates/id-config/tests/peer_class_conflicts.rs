@@ -48,7 +48,11 @@ fn class_ceiling_conflicts_are_rejected_at_validate() {
         entry(PeerClass::FullyTrusted, vec![PeerOperation::Relay], false),
         entry(PeerClass::Unknown, vec![PeerOperation::QueryOut], false),
         entry(PeerClass::SendOnly, vec![PeerOperation::SyncAccept], false),
-        entry(PeerClass::AcceptSignedFrom, vec![PeerOperation::SyncSend], false),
+        entry(
+            PeerClass::AcceptSignedFrom,
+            vec![PeerOperation::SyncSend],
+            false,
+        ),
     ];
     for p in conflicts {
         let mut doc = base_doc();
@@ -82,7 +86,11 @@ fn valid_grants_for_each_peer_class_pass_validation() {
             peer_id: "p-send".to_owned(),
             ..entry(
                 PeerClass::SendOnly,
-                vec![PeerOperation::SyncSend, PeerOperation::QueryOut, PeerOperation::QueryAnswer],
+                vec![
+                    PeerOperation::SyncSend,
+                    PeerOperation::QueryOut,
+                    PeerOperation::QueryAnswer,
+                ],
                 false,
             )
         },
@@ -90,7 +98,11 @@ fn valid_grants_for_each_peer_class_pass_validation() {
             peer_id: "p-accept".to_owned(),
             ..entry(
                 PeerClass::AcceptSignedFrom,
-                vec![PeerOperation::SyncAccept, PeerOperation::QueryOut, PeerOperation::QueryAnswer],
+                vec![
+                    PeerOperation::SyncAccept,
+                    PeerOperation::QueryOut,
+                    PeerOperation::QueryAnswer,
+                ],
                 false,
             )
         },

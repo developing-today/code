@@ -1,10 +1,15 @@
 import Semver
 
 Version : { major : Str, minor : Str, patch : Str, prerelease : List(Str) }
-Bound : { version : Version, text : Str, parts : U64 }
-Rule : [Exact(Bound), Prefix(Bound), AtLeast(Bound, U64), Between(Bound, Bound)]
+Bound : { version : Version, parts : U64 }
+Comparison : [Below, AtOrBelow, Above, AtOrAbove, EqualTo]
+Comparator : { comparison : Comparison, bound : Bound }
+Rule : [Exact(Bound), Prefix(Bound), AtLeast(Bound, U64), Between(Bound, Bound), Intersection(List(Comparator))]
 Failure : [InvalidRange, InvalidVersion]
 Selection : [Found(Str), NoMatch]
+Partition : { matching : List(Str), excluded : List(Str) }
+CandidateBudgetFailure : [InvalidRange, InvalidVersion, CandidateBudgetExceeded]
+Best : [Chosen({ text : Str, version : Version }), Unchosen]
 
 ## Supported single npm-style expressions; see the package README for limits.
 VersionRange := {}.{
@@ -17,16 +22,90 @@ VersionRange := {}.{
     highest : Str, List(Str) -> Try(Selection, Failure)
     highest = |range, candidates| match parse_range(range) {
         Err(_) => Err(InvalidRange)
-        Ok(rule) => List.fold(candidates, Ok(NoMatch), |acc, candidate| keep_best(rule, acc, candidate))
+        Ok(rule) => select_matching([rule], candidates, Bool.False)
     }
+
+    ## One to eight alternatives separated by the literal " || ".
+    ## A malformed branch invalidates the whole expression.
+    satisfies_any : Str, Str -> Try(Bool, Failure)
+    satisfies_any = |range, candidate| match parse_alternatives(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rules) => evaluate_any(rules, candidate)
+    }
+
+    ## Return every qualifying input in original order, including build metadata.
+    ## Branch overlap contributes once per input; malformed inputs reject the batch.
+    matching_any : Str, List(Str) -> Try(List(Str), Failure)
+    matching_any = |range, candidates| match parse_alternatives(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rules) => List.fold(candidates, Ok([]), |acc, candidate| match acc {
+            Err(problem) => Err(problem)
+            Ok(found) => match evaluate_any(rules, candidate) {
+                Err(problem) => Err(problem)
+                Ok(Bool.True) => Ok(List.append(found, candidate))
+                Ok(Bool.False) => Ok(found)
+            }
+        })
+    }
+
+    ## Partition once for callers displaying both results and exclusions.
+    ## Preserve source order, duplicates and original build spelling.
+    partition_any : Str, List(Str) -> Try(Partition, Failure)
+    partition_any = |range, candidates| match parse_alternatives(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rules) => partition_candidates(rules, candidates)
+    }
+
+    ## Validate the range first. An over-budget list is refused before
+    ## parsing candidates or constructing either output list.
+    partition_bounded : Str, List(Str), U64 -> Try(Partition, CandidateBudgetFailure)
+    partition_bounded = |range, candidates, maximum| match parse_alternatives(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rules) => if List.len(candidates) > maximum {
+            Err(CandidateBudgetExceeded)
+        } else {
+            match partition_candidates(rules, candidates) {
+                Ok(groups) => Ok(groups)
+                Err(InvalidRange) => Err(InvalidRange)
+                Err(InvalidVersion) => Err(InvalidVersion)
+            }
+        }
+    }
+
+    highest_any : Str, List(Str) -> Try(Selection, Failure)
+    highest_any = |range, candidates| select_any(range, candidates, Bool.False)
+
+    ## Select the lowest matching input, retaining the first input on a tie.
+    lowest_any : Str, List(Str) -> Try(Selection, Failure)
+    lowest_any = |range, candidates| select_any(range, candidates, Bool.True)
+    ## Inspect at most the caller's candidate budget before choosing.
+    ## As with partition_bounded, validate every range alternative first.
+    highest_bounded : Str, List(Str), U64 -> Try(Selection, CandidateBudgetFailure)
+    highest_bounded = |range, candidates, maximum| select_bounded(range, candidates, maximum, Bool.False)
+
+    lowest_bounded : Str, List(Str), U64 -> Try(Selection, CandidateBudgetFailure)
+    lowest_bounded = |range, candidates, maximum| select_bounded(range, candidates, maximum, Bool.True)
+
+
 }
+
+partition_candidates : List(Rule), List(Str) -> Try(Partition, Failure)
+partition_candidates = |rules, candidates|
+    List.fold_until(candidates, Ok({ matching: [], excluded: [] }), |acc, candidate| match acc {
+        Err(problem) => Break(Err(problem))
+        Ok(groups) => match evaluate_any(rules, candidate) {
+            Err(problem) => Break(Err(problem))
+            Ok(Bool.True) => Continue(Ok({ ..groups, matching: List.append(groups.matching, candidate) }))
+            Ok(Bool.False) => Continue(Ok({ ..groups, excluded: List.append(groups.excluded, candidate) }))
+        }
+    })
 
 wildcard : Str -> Bool
 wildcard = |text| text == "*" or text == "x" or text == "X"
 
 make_bound : Str -> Try(Bound, [InvalidRange])
 make_bound = |text| match Semver.parse(text) {
-    Ok(version) => Ok({ version, text, parts: 3 })
+    Ok(version) => Ok({ version, parts: 3 })
     Err(_) => {
         fields = Str.split_on(text, ".")
         major = List.get(fields, 0) ?? ""
@@ -44,7 +123,7 @@ make_bound = |text| match Semver.parse(text) {
             ], ".")
             match Semver.parse(normalized) {
                 Ok(version) => if List.is_empty(version.prerelease) and !Str.contains(normalized, "+") {
-                    Ok({ version, text: normalized, parts })
+                    Ok({ version, parts })
                 } else { Err(InvalidRange) }
                 Err(_) => Err(InvalidRange)
             }
@@ -74,10 +153,51 @@ parse_single = |text| {
     }
 }
 
+starts_comparator : Str -> Bool
+starts_comparator = |text| Str.starts_with(text, "<") or Str.starts_with(text, ">") or Str.starts_with(text, "=")
+
+parse_comparator : Str -> Try(Comparator, [InvalidRange])
+parse_comparator = |text| {
+    if !starts_comparator(text) {
+        Err(InvalidRange)
+    } else {
+        (comparison, width) =
+            if Str.starts_with(text, "<=") { (AtOrBelow, 2) }
+            else if Str.starts_with(text, ">=") { (AtOrAbove, 2) }
+            else if Str.starts_with(text, "<") { (Below, 1) }
+            else if Str.starts_with(text, ">") { (Above, 1) }
+            else { (EqualTo, 1) }
+        operand = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(text), width))
+        match Semver.parse(operand) {
+            Ok(version) => Ok({ comparison, bound: { version, parts: 3 } })
+            Err(_) => Err(InvalidRange)
+        }
+    }
+}
+
+parse_intersection : Str -> Try(Rule, [InvalidRange])
+parse_intersection = |text| {
+    pieces = Str.split_on(text, " ")
+    if List.len(pieces) > 8 {
+        Err(InvalidRange)
+    } else {
+        result = List.fold(pieces, Ok([]), |acc, piece| match (acc, parse_comparator(piece)) {
+            (Ok(comparators), Ok(comparator)) => Ok(List.append(comparators, comparator))
+            _ => Err(InvalidRange)
+        })
+        match result {
+            Ok(comparators) => Ok(Intersection(comparators))
+            Err(_) => Err(InvalidRange)
+        }
+    }
+}
+
 parse_range : Str -> Try(Rule, [InvalidRange])
 parse_range = |text| {
     if List.len(Str.to_utf8(text)) > 1027 {
         Err(InvalidRange)
+    } else if starts_comparator(text) {
+        parse_intersection(text)
     } else {
         ranges = Str.split_on(text, " - ")
         match List.len(ranges) {
@@ -87,6 +207,24 @@ parse_range = |text| {
                 _ => Err(InvalidRange)
             }
             _ => Err(InvalidRange)
+        }
+    }
+}
+
+
+parse_alternatives : Str -> Try(List(Rule), [InvalidRange])
+parse_alternatives = |text| {
+    if List.len(Str.to_utf8(text)) > 4096 {
+        Err(InvalidRange)
+    } else {
+        parts = Str.split_on(text, " || ")
+        if List.is_empty(parts) or List.len(parts) > 8 {
+            Err(InvalidRange)
+        } else {
+            List.fold(parts, Ok([]), |acc, part| match (acc, parse_range(part)) {
+                (Ok(rules), Ok(rule)) => Ok(List.append(rules, rule))
+                _ => Err(InvalidRange)
+            })
         }
     }
 }
@@ -101,54 +239,108 @@ permits_prerelease = |bound, version| {
     !List.is_empty(bound.version.prerelease) and same_prefix(bound.version, version, 3)
 }
 
-is_at_least : Str, Bound -> Bool
-is_at_least = |text, lower| match Semver.compare(text, lower.text) {
-    Ok(Same) => Bool.True
-    Ok(Newer) => Bool.True
-    _ => Bool.False
+is_at_least : Version, Bound -> Bool
+is_at_least = |version, lower| match Semver.compare_parsed(version, lower.version) {
+    Same | Newer => Bool.True
+    Older => Bool.False
 }
 
-is_at_most : Str, Version, Bound -> Bool
-is_at_most = |text, version, upper| {
+is_at_most : Version, Bound -> Bool
+is_at_most = |version, upper| {
     if upper.parts < 3 and same_prefix(version, upper.version, upper.parts) {
         Bool.True
     } else {
-        match Semver.compare(text, upper.text) {
-            Ok(Older) => Bool.True
-            Ok(Same) => Bool.True
-            _ => Bool.False
+        match Semver.compare_parsed(version, upper.version) {
+            Older | Same => Bool.True
+            Newer => Bool.False
         }
+    }
+}
+
+matches_comparator : Comparator, Version -> Bool
+matches_comparator = |item, version| match Semver.compare_parsed(version, item.bound.version) {
+    Older => item.comparison == Below or item.comparison == AtOrBelow
+    Same => item.comparison == EqualTo or item.comparison == AtOrBelow or item.comparison == AtOrAbove
+    Newer => item.comparison == Above or item.comparison == AtOrAbove
+}
+
+matches_rule : Rule, Version -> Bool
+matches_rule = |rule, version| {
+    stable = List.is_empty(version.prerelease)
+    match rule {
+        Exact(bound) => Semver.compare_parsed(version, bound.version) == Same
+        Prefix(bound) => stable and same_prefix(version, bound.version, bound.parts)
+        AtLeast(bound, width) =>
+            (stable or permits_prerelease(bound, version)) and same_prefix(version, bound.version, width) and is_at_least(version, bound)
+        Between(lower, upper) =>
+            (stable or permits_prerelease(lower, version) or permits_prerelease(upper, version))
+                and is_at_least(version, lower) and is_at_most(version, upper)
+        Intersection(comparators) =>
+            (stable or List.any(comparators, |item| permits_prerelease(item.bound, version)))
+                and !List.any(comparators, |item| !matches_comparator(item, version))
     }
 }
 
 evaluate : Rule, Str -> Try(Bool, Failure)
 evaluate = |rule, text| match Semver.parse(text) {
     Err(_) => Err(InvalidVersion)
-    Ok(version) => {
-        stable = List.is_empty(version.prerelease)
-        accepted = match rule {
-            Exact(bound) => Semver.compare(text, bound.text) == Ok(Same)
-            Prefix(bound) => stable and same_prefix(version, bound.version, bound.parts)
-            AtLeast(bound, width) =>
-                (stable or permits_prerelease(bound, version)) and same_prefix(version, bound.version, width) and is_at_least(text, bound)
-            Between(lower, upper) =>
-                (stable or permits_prerelease(lower, version) or permits_prerelease(upper, version))
-                    and is_at_least(text, lower) and is_at_most(text, version, upper)
+    Ok(version) => Ok(matches_rule(rule, version))
+}
+
+evaluate_any : List(Rule), Str -> Try(Bool, Failure)
+evaluate_any = |rules, text| match Semver.parse(text) {
+    Err(_) => Err(InvalidVersion)
+    Ok(version) => Ok(List.any(rules, |rule| matches_rule(rule, version)))
+}
+
+select_any : Str, List(Str), Bool -> Try(Selection, Failure)
+select_any = |range, candidates, prefer_older| match parse_alternatives(range) {
+    Err(_) => Err(InvalidRange)
+    Ok(rules) => select_matching(rules, candidates, prefer_older)
+}
+
+select_bounded : Str, List(Str), U64, Bool -> Try(Selection, CandidateBudgetFailure)
+select_bounded = |range, candidates, maximum, prefer_older| match parse_alternatives(range) {
+    Err(_) => Err(InvalidRange)
+    Ok(rules) => if List.len(candidates) > maximum {
+        Err(CandidateBudgetExceeded)
+    } else {
+        match select_matching(rules, candidates, prefer_older) {
+            Ok(found) => Ok(found)
+            Err(InvalidRange) => Err(InvalidRange)
+            Err(InvalidVersion) => Err(InvalidVersion)
         }
-        Ok(accepted)
     }
 }
 
-keep_best : Rule, Try(Selection, Failure), Str -> Try(Selection, Failure)
-keep_best = |rule, acc, candidate| match acc {
-    Err(problem) => Err(problem)
-    Ok(best) => match evaluate(rule, candidate) {
+select_matching : List(Rule), List(Str), Bool -> Try(Selection, Failure)
+select_matching = |rules, candidates, prefer_older| {
+    preferred = if prefer_older { Older } else { Newer }
+    result : Try(Best, Failure)
+    result = List.fold(candidates, Ok(Unchosen), |acc, candidate| match acc {
         Err(problem) => Err(problem)
-        Ok(matches) => if !matches { acc } else {
-            match best {
-                NoMatch => Ok(Found(candidate))
-                Found(previous) => if Semver.compare(candidate, previous) == Ok(Newer) { Ok(Found(candidate)) } else { acc }
+        Ok(best) => match Semver.parse(candidate) {
+            Err(_) => Err(InvalidVersion)
+            Ok(version) => {
+                if !List.any(rules, |rule| matches_rule(rule, version)) {
+                    Ok(best)
+                } else {
+                    match best {
+                        Unchosen => Ok(Chosen({ text: candidate, version }))
+                        Chosen(previous) =>
+                            if Semver.compare_parsed(version, previous.version) == preferred {
+                                Ok(Chosen({ text: candidate, version }))
+                            } else {
+                                Ok(best)
+                            }
+                    }
+                }
             }
         }
+    })
+    match result {
+        Err(problem) => Err(problem)
+        Ok(Unchosen) => Ok(NoMatch)
+        Ok(Chosen(best)) => Ok(Found(best.text))
     }
 }

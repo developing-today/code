@@ -3,9 +3,7 @@
 //! Refs #10192
 
 use ed25519_dalek::SigningKey;
-use id_core::existence_receipt::{
-    AckContext, AckError, Responder, check_presence,
-};
+use id_core::existence_receipt::{AckContext, AckError, Responder, check_presence};
 
 #[test]
 fn check_presence_rejects_different_content_bytes() {

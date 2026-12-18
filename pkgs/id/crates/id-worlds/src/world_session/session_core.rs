@@ -54,11 +54,11 @@ pub(crate) async fn run_world_session<I: SessionIo>(
             )
             .await;
         }
-        ClientFrame::FormResult { .. } => {
+        ClientFrame::BlobPut { .. } | ClientFrame::FormResult { .. } => {
             let _ = send_error(
                 service.frame_meter(),
                 io,
-                "form results need a joined session",
+                "this frame needs a joined session",
             )
             .await;
         }
@@ -950,7 +950,13 @@ async fn query_session<I: SessionIo>(
                 )
                 .await
                 {
-                    let _ = send_error(service.frame_meter(), io, message).await;
+                    let _ = send_error_with_code(
+                        service.frame_meter(),
+                        io,
+                        Some(RECORDS_FETCH_FAILED_CODE),
+                        message,
+                    )
+                    .await;
                     return;
                 }
             }
