@@ -93,9 +93,49 @@ export function contacts(api,conceal=()=>{}){
     }
     return commit(next)
   }
+  function page(cursor='',pageSize=limit){
+    const cap=Math.max(1,Math.min(100,Number.isInteger(pageSize)?pageSize:limit))
+    const sorted=list().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).filter(r=>r.id>cursor)
+    const items=sorted.slice(0,cap)
+    return {items,nextCursor:sorted.length>cap?items.at(-1).id:null}
+  }
+  function exportJsonl(){
+    if(!unlock())return ''
+    return [...rows.values()].filter(r=>visible(r.id)&&r.pet&&r.id.startsWith('u-'))
+      .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)
+      .map(r=>JSON.stringify({owner,peer:r.id,pet:r.pet}))
+      .join('\n')
+  }
+  function importJsonl(jsonl){
+    if(!unlock()||typeof jsonl!=='string')return 'Reconnect with the same profile.'
+    const lines=jsonl.split('\n').map(l=>l.trim()).filter(Boolean)
+    if(lines.length>limit)return 'Import exceeds local contact cap.'
+    const next=new Map(rows)
+    for(const line of lines){
+      let obj
+      try{obj=JSON.parse(line)}catch{return 'Malformed JSONL line.'}
+      if(obj?.owner&&obj.owner!==owner)return 'Owner mismatch.'
+      const id=obj?.peer
+      if(!actor(id)||id===owner)return 'Invalid contact ID.'
+      const pet=petname(obj?.pet)
+      if(pet===null)return 'Invalid petname.'
+      if(!next.has(id)&&next.size>=limit)return 'Contact list full.'
+      if(pet)next.set(id,{id,pet,friend:next.get(id)?.friend??false})
+    }
+    return commit(next)
+  }
+  async function syncPetnames(){
+    if(!unlock()||guest||typeof api.friends!=='function')return {error:'Sign in and connect to sync petnames.'}
+    const jsonl=exportJsonl()
+    return api.friends({op:'import_petnames',jsonl})
+  }
+  async function pullFriends(cursor=''){
+    if(!unlock()||guest||typeof api.friends!=='function')return {error:'Sign in and connect to view server friends.'}
+    return api.friends({op:'list',cursor,limit:64})
+  }
   function clear(){return unlock()?commit(new Map()):'Reconnect with the same profile.'}
   function storage(e){if(e.key===null||e.key==='super.'+scope+'.'+key)lock()}
-  return {get,list,friendIDs,label,set,clear,unlock,protect,poll,lock,storage,any:()=>unlock()&&rows.size>0}
+  return {get,list,page,friendIDs,label,set,clear,unlock,protect,poll,lock,storage,exportJsonl,importJsonl,syncPetnames,pullFriends,any:()=>unlock()&&rows.size>0}
 }
 
 function add(root,tag,text=''){

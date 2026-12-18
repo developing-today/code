@@ -160,3 +160,93 @@ test('policy oracle • revision conflict, list validation, signed public access
   assert.equal(publicMember.packets.length,n)
   assert.ok(!JSON.stringify(b.packets).includes(second.invite))
 })
+
+test('S15.7 gating, NPC rejection, #27793 directory lifecycle & #27792 friends group oracle',async t=>{
+  const {evaluateAccess,hashPassword,prefixShard,openFriends}=await import('./places-server.mjs')
+  const {isNpcId,isReservedServiceId,NPC_COUNT_AT_LAUNCH,getActiveNpcActors}=await import('./themes/roles.mjs')
+  assert.equal(NPC_COUNT_AT_LAUNCH,0)
+  assert.deepEqual(getActiveNpcActors(),[])
+  for(const bad of ['ai','ai1','AI-9','npc','bot_2'])assert.equal(isNpcId(bad),true)
+  assert.equal(isReservedServiceId('s-shop'),true)
+
+  const h=await hotel(t)
+  if(!h)return
+  const {join,command,configure,sql}=h
+  // Directory migration from legacy single-column table, quota, lookup rate limit, delete/restore/transfer
+  const legacyStorage=await dbFor(t)
+  legacyStorage.sql.exec('CREATE TABLE places(owner TEXT PRIMARY KEY)')
+  legacyStorage.sql.exec('INSERT INTO places VALUES(?)',owner)
+  const qRes=await directory(legacyStorage.sql,new Request('https://super.internal/quota',{method:'POST'}),{quota:2})
+  assert.equal((await qRes.json()).active,1)
+  const reqFor=(path,actor,target=owner,extra={})=>new Request('https://super.internal'+path,{
+    method:'POST',headers:{'X-Super-Place':target,'X-Super-Actor':actor,...extra}
+  })
+  assert.equal(directory(legacyStorage.sql,reqFor('/registered',friend,friend),{quota:2}).status,204)
+  assert.equal(directory(legacyStorage.sql,reqFor('/registered',visitor,visitor),{quota:2}).status,507)
+  assert.equal(directory(legacyStorage.sql,reqFor('/delete',owner,owner)).status,200)
+  assert.equal(directory(legacyStorage.sql,reqFor('/registered',visitor,owner)).status,403)
+  assert.equal(directory(legacyStorage.sql,reqFor('/restore',owner,owner)).status,200)
+  assert.equal(directory(legacyStorage.sql,reqFor('/registered',visitor,owner)).status,204)
+  assert.equal(directory(legacyStorage.sql,reqFor('/registered',visitor,owner),{lookupLimit:2}).status,429)
+  assert.equal(directory(legacyStorage.sql,reqFor('/transfer',owner,owner,{'X-Super-Target':other})).status,200)
+  assert.equal(directory(legacyStorage.sql,reqFor('/unknown',owner,owner)).status,403)
+  assert.ok(Number.isInteger(prefixShard(owner,16))&&prefixShard(owner,16)>=0&&prefixShard(owner,16)<16)
+
+  // Password, friends group, coin, achievement & title gating with explicit refusal reasons
+  const a=await join(owner)
+  assert.ok((await configure(a,0,{public:true,password:'plain-forbidden'})).error)
+  const pw=await command(a,'setPassword',0,{password:'maple-leaf'})
+  assert.equal(pw.place.passwordProtected,true)
+  assert.equal(JSON.stringify(pw).includes('maple-leaf'),false)
+  assert.equal((await join(friend,{reasons:1})).packets[0].reason,'not_listed')
+  await configure(a,1,{public:true,minCoins:10,requiredAchievements:['reception_greeter'],requiredTitles:['Patron']})
+  assert.equal((await join(friend,{password:'wrong',reasons:1})).packets[0].reason,'password_invalid')
+  assert.equal((await join(friend,{password:'maple-leaf',reasons:1})).packets[0].reason,'coins_required')
+
+  // Evaluate pure access oracle directly for remaining gates + NPC denial
+  const policy={owner,name:'VIP',public:false,rev:2,allow:[],block:[],epoch:0,hash:null,
+    passwordHash:hashPassword('secret'),groupId:'friends',minCoins:5,
+    requiredAchievements:['shop_artisan'],requiredTitles:['Artisan']}
+  assert.equal(evaluateAccess(policy,'ai1',{},{}).reason,'npc_forbidden')
+  assert.equal(evaluateAccess(policy,friend,{password:'secret'},{isGroupMember:()=>false}).reason,'group_required')
+  assert.equal(evaluateAccess(policy,friend,{password:'secret'},{isGroupMember:()=>true,coinBalance:()=>5,hasAchievement:()=>false}).reason,'achievement_required')
+  assert.equal(evaluateAccess(policy,friend,{password:'secret'},{isGroupMember:()=>true,coinBalance:()=>5,hasAchievement:()=>true,hasTitle:()=>false}).reason,'title_required')
+  assert.equal(evaluateAccess(policy,friend,{password:'secret'},{isGroupMember:()=>true,coinBalance:()=>5,hasAchievement:()=>true,hasTitle:()=>true}).allowed,true)
+
+  // Server-backed mutual friendships & private petname pagination + JSONL export/import (#27792)
+  const f=openFriends(sql)
+  assert.equal(f.isMutualFriend(owner,friend),false)
+  assert.equal(f.request(owner,friend).state,'requested')
+  assert.equal(f.isMutualFriend(owner,friend),false)
+  assert.equal(f.accept(friend,owner).state,'accepted')
+  assert.equal(f.isMutualFriend(owner,friend),true)
+  assert.equal(f.setPetname(owner,friend,'Maple Owl').pet,'Maple Owl')
+  // Petnames stay private to owner and never leak to peer
+  assert.equal(f.listPetnames(friend).items.length,0)
+  const exported=f.exportPetnamesJsonl(owner)
+  assert.equal(exported.count,1)
+  assert.equal(f.importPetnamesJsonl(other,exported.jsonl).error,'Owner mismatch.')
+  // Cursor pagination past 64 friends
+  for(let i=1;i<=70;i++){
+    const id='u-'+i.toString(16).padStart(32,'0')
+    f.request(owner,id)
+    f.accept(id,owner)
+  }
+  const p1=f.list(owner,{limit:50})
+  const p2=f.list(owner,{cursor:p1.nextCursor,limit:50})
+  assert.equal(p1.items.length,50)
+  assert.ok(p1.nextCursor)
+  assert.ok(p2.items.length>=21)
+  assert.equal(f.revoke(owner,friend).state,'none')
+  assert.equal(f.isMutualFriend(owner,friend),false)
+
+  // Owner delete evicts active visitors with 4004 'place_deleted'
+  await configure(a,2,{public:true,minCoins:0,requiredAchievements:[],requiredTitles:[]})
+  await command(a,'clearPassword',3)
+  const guest=await join(friend)
+  assert.equal(guest.readyState,1)
+  const del=await command(a,'delete',4)
+  assert.equal(del.place.status,'deleted')
+  assert.equal(guest.code,4004)
+  assert.equal((await join(friend,{reasons:1})).packets[0].reason,'place_deleted')
+})

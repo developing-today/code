@@ -101,3 +101,19 @@ test('Private receipt oracle • changed actor, stale revision, quota and malfor
   await privatePage(actor,{op:'write',base:null,name,owner:'other',kind:'sprite'},encodePage(data),send)
   assert.equal(calls,2)
 })
+
+test('Retention & stats oracle (S5.18) • configure maxPages and retentionDays without key-gap leaks and report accurate usage',()=>{
+  const db=memoryPages(10,7)
+  const now=1800000000000
+  const bytes=new Uint8Array(128)
+  db.add({name:'old',bytes,at:now-8*86400000,pending:1})
+  db.add({name:'fresh1',bytes,at:now-1000,pending:1})
+  db.add({name:'fresh2',bytes,at:now,pending:0})
+  // Aged row (>7d) pruned automatically even below maxPages
+  assert.deepEqual(db.stats(),{count:2,bytes:256,pendingCount:1})
+  // Lowering cap prunes oldest remaining page
+  assert.equal(db.configure(1,7),1)
+  assert.deepEqual(db.stats(),{count:1,bytes:128,pendingCount:0})
+  assert.equal(sample('settings',{key:'retention',value:14},p,1,now,true).kind,'retention')
+  assert.equal(sample('settings',{key:'retention',value:14},p,1,now,true).ms,14)
+})

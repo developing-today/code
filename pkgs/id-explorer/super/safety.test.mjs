@@ -167,3 +167,13 @@ test('quota oracle • per-owner and global report caps, bounded physical cleanu
   assert.equal(sql.exec('SELECT count(*) n FROM room_reports')[0].n,768)
   assert.equal(clock.next,clock.now+100)
 })
+
+test('departure block availability oracle (#27783) • live vs receipt-backed vs departed-without-receipt states',async()=>{
+  const {blockAvailability}=await import('./safety.mjs')
+  const now=1800000000000
+  const proof='11111111-1111-4111-8111-111111111111'
+  assert.equal(blockAvailability({people:()=>[{id:bob}]},{id:bob},now).mode,'live')
+  assert.equal(blockAvailability({people:()=>[]},{id:bob},now).canBlock,false)
+  assert.equal(blockAvailability({people:()=>[]},{id:bob,seq:7,proof,at:now-60000},now).mode,'receipt')
+  assert.equal(blockAvailability({people:()=>[]},{id:bob,seq:7,proof,at:now-16*60000},now).canBlock,false)
+})

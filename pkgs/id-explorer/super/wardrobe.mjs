@@ -73,8 +73,35 @@ function persist(api,next) {
   api.save(key,next)
   return JSON.stringify(state(api))===JSON.stringify(next)
 }
+const THEME_ID_MAP=Object.freeze({house:'default',frost:'winter_festival',parade:'spring_parade'})
+const SFX_KEY_MAP=Object.freeze({poolHit:'pool',chessMove:'chess',drink:'glass'})
+const clampTempo=bpm=>Number.isFinite(bpm)?Math.max(50,Math.min(180,Math.round(bpm))):112
+function adaptOverrides(marks,themeId){
+  const preset=marks?.THEME_PRESETS?.[themeId]
+  if(!preset)return {}
+  const active=marks.getActiveTheme?.()?.themeId===themeId?marks.getActiveTheme():preset
+  const sfxOverrides={}
+  for(const [k,v] of Object.entries(active.sfxOverrides??{})){
+    sfxOverrides[SFX_KEY_MAP[k]??k]=v
+  }
+  const audioStems={}
+  for(const [k,v] of Object.entries(active.audioStems??{})){
+    audioStems[k]={...v,tempoBpm:clampTempo(v.tempoBpm)}
+  }
+  return {
+    tilesheetOverrides:active.tilesheetOverrides??{},
+    spriteOverrides:active.spriteOverrides??{},
+    audioStems,
+    sfxOverrides,
+    itemNames:active.itemNames??{},
+    skyboxTint:active.skyboxTint??{},
+    uiChrome:active.uiChrome??{},
+  }
+}
 export function skin(api) {
-  return structuredClone(known(packs,state(api).theme))
+  const pack=structuredClone(known(packs,state(api).theme))
+  const themeId=THEME_ID_MAP[pack.id]??'default'
+  return {...pack,themeId,overrides:adaptOverrides(api?.marks,themeId)}
 }
 export function visit(api,room) {
   if(!rooms.includes(room)) return false
@@ -95,7 +122,8 @@ export function tailor(api,action,id) {
   if(action==='theme') {
     if(!known(packs,id)||s.theme===id||!persist(api,{...s,theme:id}))return false
     api.log?.('settings',{key:'festival',value:id})
-    api.applySkin?.()
+    api.marks?.setActiveTheme?.(THEME_ID_MAP[id]??'default')
+    api.applySkin?.(skin(api))
     return true
   }
   if(action==='sew') {
@@ -210,7 +238,28 @@ export function wardrobe(api) {
       swatches.style.display='block'
       for(const color of pack.neon.slice(0,4))chip(swatches,color)
     }
-    el(body,'small','Choosing another festival reloads your view. Stamps and sewn jackets carry over.')
+    el(body,'small','Festival looks update immediately without reloading. Stamps and sewn jackets carry over.')
+    if(api.shop&&api.online?.()){
+      const trade=grid('South Bar Shop · Trade & Receipts')
+      const note=el(trade,'small','Official festival patterns and two-party atomic swaps are verified by the server.')
+      const loadBtn=el(trade,'button','View catalog & inventory')
+      loadBtn.type='button'
+      loadBtn.onclick=async()=>{
+        const cat=await api.shop({op:'catalog'})
+        if(cat.error){note.textContent=cat.error;return}
+        const patterns=(cat.patterns??[]).map(p=>p.title).join(' · ')
+        note.textContent=patterns?'Patterns: '+patterns:'No official patterns active.'
+      }
+      const rcpInput=el(trade,'input')
+      rcpInput.placeholder='rcp-… receipt ID'
+      rcpInput.setAttribute('aria-label','Receipt ID')
+      const verifyBtn=el(trade,'button','Verify receipt')
+      verifyBtn.type='button'
+      verifyBtn.onclick=async()=>{
+        const res=await api.shop({op:'verify_receipt',receiptId:rcpInput.value.trim()})
+        note.textContent=res.error||(res.valid?'Receipt verified ('+res.receipt.kind+').':'Receipt invalid.')
+      }
+    }
     buttons.get(focus)?.focus()
   }
   render()

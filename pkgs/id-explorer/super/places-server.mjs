@@ -1,44 +1,151 @@
 // Server only. No public endpoint accepts an internal admission header.
-export const address=id=>typeof id==='string'&&/^u-[a-f0-9]{32}$/.test(id)
-const denied=()=>new Response('Place unavailable',{status:403})
-const internal='https://super.internal/registered'
+import {sha256Hex,timingSafeEqualHex} from './avatars/achievements.mjs'
+import {isNpcId,isReservedServiceId} from './themes/roles.mjs'
+
+export const address=id=>typeof id==='string'&&/^u-[a-f0-9]{32}$/.test(id)&&!isNpcId(id)&&!isReservedServiceId(id)
+export const DEFAULT_DIRECTORY_QUOTA=100000
+export const DEFAULT_LOOKUP_LIMIT=60
+const LOOKUP_WINDOW_MS=60000
+const PLACE_ID_RE=/^[a-z0-9_-]{1,32}$/
+const ACHIEVEMENT_ID_RE=/^[a-z][a-z0-9_]{1,47}$/
+const HEX64_RE=/^[a-f0-9]{64}$/
+const DENIED_RESPONSE=()=>new Response('Place unavailable',{status:403})
+const INTERNAL_ORIGIN='https://super.internal'
+const INTERNAL_REGISTERED=INTERNAL_ORIGIN+'/registered'
+
+export function prefixShard(owner,buckets=16){
+  if(!address(owner)||!Number.isInteger(buckets)||buckets<1||buckets>4096)throw RangeError('Invalid shard request')
+  const val=Number.parseInt(owner.slice(2,6),16)
+  return val%buckets
+}
+
+function ensurePlacesSchema(sql){
+  sql.exec('CREATE TABLE IF NOT EXISTS places(owner TEXT PRIMARY KEY)')
+  const cols=new Set([...sql.exec('PRAGMA table_info(places)')].map(c=>c.name))
+  if(!cols.has('created_at'))sql.exec('ALTER TABLE places ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0')
+  if(!cols.has('updated_at'))sql.exec('ALTER TABLE places ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0')
+  if(!cols.has('status'))sql.exec("ALTER TABLE places ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+  if(!cols.has('rev'))sql.exec('ALTER TABLE places ADD COLUMN rev INTEGER NOT NULL DEFAULT 0')
+  if(!cols.has('deleted_at'))sql.exec('ALTER TABLE places ADD COLUMN deleted_at INTEGER')
+  if(!cols.has('name'))sql.exec("ALTER TABLE places ADD COLUMN name TEXT NOT NULL DEFAULT 'Side room'")
+  sql.exec('CREATE TABLE IF NOT EXISTS place_lookup_rates(actor TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)')
+}
+
+function checkLookupRate(sql,actor,now,limit=DEFAULT_LOOKUP_LIMIT){
+  const [row]=sql.exec('SELECT window_start,count FROM place_lookup_rates WHERE actor=?',actor)
+  if(!row||now-row.window_start>=LOOKUP_WINDOW_MS){
+    sql.exec('INSERT OR REPLACE INTO place_lookup_rates(actor,window_start,count) VALUES(?,?,1)',actor,now)
+    return true
+  }
+  if(row.count>=limit)return false
+  sql.exec('UPDATE place_lookup_rates SET count=count+1 WHERE actor=?',actor)
+  return true
+}
 
 // Consult a single fixed object before resolving any caller-selected place.
-// Only the actual signed-in owner can allocate its one directory row.
-export function directory(sql,request){
+// Only the actual signed-in owner can allocate, delete, restore, or transfer its row.
+export function directory(sql,request,opts={}){
+  let parsed
+  try{parsed=new URL(request.url)}catch{return DENIED_RESPONSE()}
+  if(parsed.origin!==INTERNAL_ORIGIN)return DENIED_RESPONSE()
+  const path=parsed.pathname
   const owner=request.headers.get('X-Super-Place')
   const actor=request.headers.get('X-Super-Actor')
-  if(request.url!==internal||!address(owner)||!address(actor))return denied()
-  sql.exec('CREATE TABLE IF NOT EXISTS places(owner TEXT PRIMARY KEY)')
-  if(actor===owner)sql.exec('INSERT OR IGNORE INTO places(owner) VALUES(?)',owner)
-  else if(![...sql.exec('SELECT 1 FROM places WHERE owner=?',owner)].length)return denied()
-  return new Response(null,{status:204})
+  const now=Number.isFinite(opts.now)?opts.now:Date.now()
+  const quota=Number.isInteger(opts.quota)&&opts.quota>0?opts.quota:DEFAULT_DIRECTORY_QUOTA
+  const lookupLimit=Number.isInteger(opts.lookupLimit)&&opts.lookupLimit>0?opts.lookupLimit:DEFAULT_LOOKUP_LIMIT
+  ensurePlacesSchema(sql)
+
+  if(path==='/quota'){
+    if(actor!==null&&!address(actor))return DENIED_RESPONSE()
+    const total=[...sql.exec('SELECT count(*) AS n FROM places')][0].n
+    const active=[...sql.exec("SELECT count(*) AS n FROM places WHERE status='active'")][0].n
+    const deleted=[...sql.exec("SELECT count(*) AS n FROM places WHERE status='deleted'")][0].n
+    return Response.json({count:total,active,deleted,quota})
+  }
+  if(!address(owner)||!address(actor))return DENIED_RESPONSE()
+
+  if(path==='/registered'||path==='/lookup'){
+    if(actor!==owner&&!checkLookupRate(sql,actor,now,lookupLimit))return new Response('Rate limited',{status:429})
+    const [existing]=sql.exec('SELECT owner,status,rev,created_at,updated_at,deleted_at,name FROM places WHERE owner=?',owner)
+    if(actor===owner){
+      if(!existing){
+        const total=[...sql.exec('SELECT count(*) AS n FROM places')][0].n
+        if(total>=quota)return new Response('Place quota reached',{status:507})
+        sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name) VALUES(?,?,?,'active',0,NULL,'Side room')",owner,now,now)
+      }
+      if(path==='/lookup'){
+        const [row]=sql.exec('SELECT owner,status,rev,created_at,updated_at,deleted_at,name FROM places WHERE owner=?',owner)
+        return Response.json({place:row})
+      }
+      return new Response(null,{status:204})
+    }
+    if(!existing||existing.status==='deleted')return DENIED_RESPONSE()
+    if(path==='/lookup')return Response.json({exists:true,status:existing.status})
+    return new Response(null,{status:204})
+  }
+
+  if(path==='/delete'){
+    if(actor!==owner)return DENIED_RESPONSE()
+    sql.exec("UPDATE places SET status='deleted',deleted_at=?,updated_at=?,rev=rev+1 WHERE owner=?",now,now,owner)
+    return Response.json({status:'deleted',owner,deletedAt:now})
+  }
+  if(path==='/restore'){
+    if(actor!==owner)return DENIED_RESPONSE()
+    const [existing]=sql.exec('SELECT owner FROM places WHERE owner=?',owner)
+    if(!existing)return DENIED_RESPONSE()
+    sql.exec("UPDATE places SET status='active',deleted_at=NULL,updated_at=?,rev=rev+1 WHERE owner=?",now,owner)
+    return Response.json({status:'active',owner})
+  }
+  if(path==='/transfer'){
+    if(actor!==owner)return DENIED_RESPONSE()
+    const target=request.headers.get('X-Super-Target')
+    if(!address(target)||target===owner)return new Response('Invalid target',{status:400})
+    const [existing]=sql.exec('SELECT * FROM places WHERE owner=?',owner)
+    if(!existing||existing.status==='deleted')return DENIED_RESPONSE()
+    const [conflict]=sql.exec('SELECT 1 FROM places WHERE owner=?',target)
+    if(conflict)return new Response('Target already owns a place',{status:409})
+    sql.exec('UPDATE places SET owner=?,updated_at=?,rev=rev+1 WHERE owner=?',target,now,owner)
+    return Response.json({status:'transferred',from:owner,to:target})
+  }
+  return DENIED_RESPONSE()
 }
 
 export async function routePlace(url,namespace,headers,identity){
   const owners=url.searchParams.getAll('place'),owner=owners[0]
   if(owners.length!==1||!address(owner)||typeof identity!=='string'||!/^u-[0-9a-f]{64}$/.test(identity)||
     identity==='u-'+'0'.repeat(64))
-    return denied()
+    return DENIED_RESPONSE()
   headers.set('X-Super-Place',owner)
   const gate=namespace.get(namespace.idFromName('places-v1'))
   const lookup=new Headers(headers)
   lookup.delete('Upgrade')
-  const res=await gate.fetch(new Request(internal,{method:'POST',headers:lookup}))
-  if(res.status!==204)return denied()
+  const res=await gate.fetch(new Request(INTERNAL_REGISTERED,{method:'POST',headers:lookup}))
+  if(res.status!==204)return DENIED_RESPONSE()
   const room=namespace.get(namespace.idFromName('place-v1:'+owner))
   return room.fetch(new Request(url.origin+url.pathname,{headers}))
 }
 
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
 export async function proof(invite){
-  if(typeof invite!=='string'||!/^[a-f0-9]{64}$/.test(invite))return null
+  if(typeof invite!=='string'||!HEX64_RE.test(invite))return null
   const bytes=new TextEncoder().encode('super-invite-v1:'+invite)
   return hex(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)))
 }
 export async function generate(){
   const invite=hex(crypto.getRandomValues(new Uint8Array(32)))
   return {invite,hash:await proof(invite)}
+}
+
+// Synchronous domain-separated SHA-256 password hash (no await inside DO transactions).
+export function hashPassword(password){
+  if(typeof password!=='string'||password.length<4||password.length>128||/[\p{Cc}\p{Cs}]/u.test(password))return null
+  return sha256Hex('super-place-pw-v1:'+password)
+}
+export function verifyPassword(password,expectedHash){
+  if(typeof expectedHash!=='string'||!HEX64_RE.test(expectedHash))return false
+  const candidate=hashPassword(password)
+  return candidate!==null&&timingSafeEqualHex(candidate,expectedHash)
 }
 
 export function loadPlace(sql,owner){
@@ -52,27 +159,122 @@ export function loadPlace(sql,owner){
 
 export function visible(place,actor){
   const {owner,name,rev}=place
-  return {owner,name,rev,public:place.public,...(actor===owner?{
-    allow:place.allow,block:place.block,invited:!!place.hash
-  }:{})}
+  const out={owner,name,rev,public:place.public}
+  if(place.status&&place.status!=='active')out.status=place.status
+  if(place.passwordHash)out.passwordProtected=true
+  if(place.groupId)out.groupId=place.groupId
+  if(place.minCoins>0)out.minCoins=place.minCoins
+  if(Array.isArray(place.requiredAchievements)&&place.requiredAchievements.length)
+    out.requiredAchievements=place.requiredAchievements.slice()
+  if(Array.isArray(place.requiredTitles)&&place.requiredTitles.length)
+    out.requiredTitles=place.requiredTitles.slice()
+  if(actor===owner){
+    out.allow=place.allow
+    out.block=place.block
+    out.invited=!!place.hash
+  }
+  return out
 }
-export function permits(place,actor,ticket){
-  return address(actor)&&(actor===place.owner||(!place.block.includes(actor)&&(
-    place.public||place.allow.includes(actor)||(place.hash!==null&&ticket===place.epoch))))
+
+export function evaluateAccess(place,actor,credentials={},context={}){
+  if(typeof actor==='string'&&(isNpcId(actor)||isReservedServiceId(actor)))
+    return {allowed:false,ticket:null,reason:'npc_forbidden'}
+  if(!address(actor))return {allowed:false,ticket:null,reason:'invalid_actor'}
+  if(place.status==='deleted'&&actor!==place.owner)return {allowed:false,ticket:null,reason:'place_deleted'}
+  if(place.status==='inactive'&&actor!==place.owner)return {allowed:false,ticket:null,reason:'place_inactive'}
+  if(actor===place.owner)return {allowed:true,ticket:0,reason:'owner'}
+  if(place.block.includes(actor))return {allowed:false,ticket:null,reason:'blocked'}
+  if(context?.roleDenied===true)return {allowed:false,ticket:null,reason:'role_denied'}
+
+  const ticket=credentials?.inviteHash&&credentials.inviteHash===place.hash?place.epoch:
+    (Number.isInteger(credentials?.ticket)?credentials.ticket:0)
+  const inviteOk=place.hash!==null&&ticket===place.epoch
+  const groupOk=Boolean(place.groupId&&context?.isGroupMember?.(place.groupId,actor)===true)
+  const baseOk=place.public||place.allow.includes(actor)||inviteOk||groupOk
+  if(!baseOk)return {allowed:false,ticket:null,reason:place.groupId?'group_required':'not_listed'}
+
+  if(place.passwordHash){
+    const suppliedHash=typeof credentials?.passwordHash==='string'&&HEX64_RE.test(credentials.passwordHash)
+      ? credentials.passwordHash
+      : typeof credentials?.password==='string'?hashPassword(credentials.password):null
+    if(!suppliedHash)return {allowed:false,ticket:null,reason:'password_required'}
+    if(!timingSafeEqualHex(suppliedHash,place.passwordHash))return {allowed:false,ticket:null,reason:'password_invalid'}
+  }
+  if(place.minCoins>0){
+    const coins=Number(context?.coinBalance?.(actor)??0)
+    if(!Number.isFinite(coins)||coins<place.minCoins)return {allowed:false,ticket:null,reason:'coins_required'}
+  }
+  if(Array.isArray(place.requiredAchievements)&&place.requiredAchievements.length){
+    for(const id of place.requiredAchievements){
+      if(context?.hasAchievement?.(actor,id)!==true)return {allowed:false,ticket:null,reason:'achievement_required'}
+    }
+  }
+  if(Array.isArray(place.requiredTitles)&&place.requiredTitles.length){
+    for(const title of place.requiredTitles){
+      if(context?.hasTitle?.(actor,title)!==true)return {allowed:false,ticket:null,reason:'title_required'}
+    }
+  }
+  return {allowed:true,ticket:inviteOk?place.epoch:0,reason:'ok'}
 }
-export function admitted(place,actor,hash){
-  const ticket=hash&&hash===place.hash?place.epoch:0
-  return permits(place,actor,ticket)?ticket:null
+
+export function permits(place,actor,ticket,context){
+  if(!address(actor))return false
+  if(actor===place.owner)return true
+  if(place.status==='deleted'||place.status==='inactive')return false
+  if(place.block.includes(actor))return false
+  const baseOk=place.public||place.allow.includes(actor)||(place.hash!==null&&ticket===place.epoch)||
+    Boolean(place.groupId&&context?.isGroupMember?.(place.groupId,actor)===true)
+  if(!baseOk)return false
+  if(place.minCoins>0&&context?.coinBalance&&(Number(context.coinBalance(actor)??0)<place.minCoins))return false
+  if(Array.isArray(place.requiredAchievements)&&place.requiredAchievements.length&&context?.hasAchievement){
+    if(place.requiredAchievements.some(id=>context.hasAchievement(actor,id)!==true))return false
+  }
+  if(Array.isArray(place.requiredTitles)&&place.requiredTitles.length&&context?.hasTitle){
+    if(place.requiredTitles.some(t=>context.hasTitle(actor,t)!==true))return false
+  }
+  return true
+}
+
+export function admitted(place,actor,hash,credentials={},context={}){
+  const decision=evaluateAccess(place,actor,{...credentials,inviteHash:hash},context)
+  return decision.allowed?decision.ticket:null
 }
 
 const validList=(list,owner)=>Array.isArray(list)&&list.length<=64&&
   list.every(id=>address(id)&&id!==owner)&&new Set(list).size===list.length
-function configure(m,owner) {
+const validTitle=t=>typeof t==='string'&&t.trim()===t&&t.length>0&&t.length<=32&&!/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(t)
+
+function configure(m,owner){
   if(typeof m.name!=='string'||!m.name.trim()||m.name.length>40||
     /[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(m.name)||typeof m.public!=='boolean'||
     !validList(m.allow,owner)||!validList(m.block,owner)||m.allow.some(id=>m.block.includes(id)))return null
-  return {name:m.name.trim(),public:m.public,allow:m.allow,block:m.block}
+  const patch={name:m.name.trim(),public:m.public,allow:m.allow,block:m.block}
+  if(Object.hasOwn(m,'passwordHash')){
+    if(m.passwordHash===null)patch.passwordHash=null
+    else if(typeof m.passwordHash==='string'&&HEX64_RE.test(m.passwordHash))patch.passwordHash=m.passwordHash
+    else return null
+  }
+  if(Object.hasOwn(m,'groupId')){
+    if(m.groupId===null||m.groupId==='')patch.groupId=null
+    else if(typeof m.groupId==='string'&&PLACE_ID_RE.test(m.groupId))patch.groupId=m.groupId
+    else return null
+  }
+  if(Object.hasOwn(m,'minCoins')){
+    if(Number.isSafeInteger(m.minCoins)&&m.minCoins>=0&&m.minCoins<=1e9)patch.minCoins=m.minCoins
+    else return null
+  }
+  if(Object.hasOwn(m,'requiredAchievements')){
+    if(!Array.isArray(m.requiredAchievements)||m.requiredAchievements.length>8||
+      !m.requiredAchievements.every(id=>typeof id==='string'&&ACHIEVEMENT_ID_RE.test(id)&&!/pool/i.test(id)))return null
+    patch.requiredAchievements=[...new Set(m.requiredAchievements)]
+  }
+  if(Object.hasOwn(m,'requiredTitles')){
+    if(!Array.isArray(m.requiredTitles)||m.requiredTitles.length>8||!m.requiredTitles.every(validTitle))return null
+    patch.requiredTitles=[...new Set(m.requiredTitles)]
+  }
+  return patch
 }
+
 // The caller must re-read policy inside the same transaction after key generation.
 export function changePlace(sql,place,actor,m,rotation){
   const {owner,rev}=place
@@ -80,13 +282,170 @@ export function changePlace(sql,place,actor,m,rotation){
   if(m.rev!==rev)return {error:'Settings changed. Check the current settings.'}
   const keys=['type','op','request','rev']
   let patch
-  if(m.op==='configure') {
-    keys.push('name','public','allow','block')
+  if(m.op==='configure'){
+    keys.push('name','public','allow','block','passwordHash','groupId','minCoins','requiredAchievements','requiredTitles')
     patch=configure(m,owner)
-  } else if(m.op==='rotate'&&rotation)patch={epoch:place.epoch+1,hash:rotation.hash}
+  }else if(m.op==='rotate'&&rotation)patch={epoch:place.epoch+1,hash:rotation.hash}
   else if(m.op==='revoke')patch={epoch:place.epoch+1,hash:null}
+  else if(m.op==='setPassword'){
+    keys.push('password')
+    const hashed=rotation?.passwordHash??hashPassword(m.password)
+    if(!hashed)return {error:'Password must be 4 to 128 printable characters.'}
+    patch={passwordHash:hashed}
+  }else if(m.op==='clearPassword'){
+    patch={passwordHash:null}
+  }else if(m.op==='delete'){
+    patch={status:'deleted',deletedAt:rotation?.now??Date.now(),public:false,epoch:place.epoch+1,hash:null}
+  }else if(m.op==='deactivate'){
+    patch={status:'inactive',public:false}
+  }else if(m.op==='restore'){
+    patch={status:'active',deletedAt:null}
+  }else if(m.op==='transfer'){
+    keys.push('nextOwner')
+    if(!address(m.nextOwner)||m.nextOwner===owner)return {error:'Invalid transfer owner.'}
+    patch={owner:m.nextOwner,epoch:place.epoch+1,hash:null}
+  }
   if(!patch||Object.keys(m).some(k=>!keys.includes(k)))return {error:'Invalid settings.'}
   const next={...place,...patch,rev:rev+1}
   sql.exec('INSERT OR REPLACE INTO place_settings VALUES(1,?)',JSON.stringify(next))
   return {next,invite:m.op==='rotate'?rotation.invite:undefined}
+}
+
+// --- Server-backed mutual friendships & owner-private petnames (#27792, S5.14, S5.15, S15.6) ---
+function normalizePetname(value){
+  if(typeof value!=='string'||value.length>80)return null
+  const text=value.normalize('NFC').trim().replace(/ +/g,' ')
+  if(!text)return ''
+  return Array.from(text).length<=20&&/^[\p{L}\p{N}][\p{L}\p{M}\p{N} _'’-]*$/u.test(text)?text:null
+}
+
+export function openFriends(sql){
+  sql.exec(`CREATE TABLE IF NOT EXISTS friend_edges(
+    owner TEXT NOT NULL,
+    peer TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('requested','accepted')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(owner, peer)
+  )`)
+  sql.exec('CREATE INDEX IF NOT EXISTS friend_edges_peer ON friend_edges(peer, state)')
+  sql.exec(`CREATE TABLE IF NOT EXISTS friend_petnames(
+    owner TEXT NOT NULL,
+    peer TEXT NOT NULL,
+    pet TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(owner, peer)
+  )`)
+  const first=(q,...args)=>[...sql.exec(q,...args)][0]
+
+  function isMutualFriend(owner,peer){
+    if(!address(owner)||!address(peer)||owner===peer)return false
+    return Boolean(
+      first("SELECT 1 FROM friend_edges WHERE owner=? AND peer=? AND state='accepted'",owner,peer)&&
+      first("SELECT 1 FROM friend_edges WHERE owner=? AND peer=? AND state='accepted'",peer,owner)
+    )
+  }
+  function request(owner,peer,now=Date.now()){
+    if(!address(owner)||!address(peer)||owner===peer)return {error:'Invalid friend ID.'}
+    const rev=first('SELECT state FROM friend_edges WHERE owner=? AND peer=?',peer,owner)
+    if(rev){
+      sql.exec("INSERT OR REPLACE INTO friend_edges VALUES(?,?,'accepted',?,?)",owner,peer,now,now)
+      sql.exec("UPDATE friend_edges SET state='accepted',updated_at=? WHERE owner=? AND peer=?",now,peer,owner)
+      return {state:'accepted',peer}
+    }
+    const cur=first('SELECT state FROM friend_edges WHERE owner=? AND peer=?',owner,peer)
+    if(cur?.state==='accepted')return {state:'accepted',peer}
+    sql.exec("INSERT OR REPLACE INTO friend_edges VALUES(?,?,'requested',?,?)",owner,peer,now,now)
+    return {state:'requested',peer}
+  }
+  function accept(owner,peer,now=Date.now()){
+    if(!address(owner)||!address(peer)||owner===peer)return {error:'Invalid friend ID.'}
+    const rev=first('SELECT state FROM friend_edges WHERE owner=? AND peer=?',peer,owner)
+    if(!rev)return {error:'No pending request.'}
+    sql.exec("INSERT OR REPLACE INTO friend_edges VALUES(?,?,'accepted',?,?)",owner,peer,now,now)
+    sql.exec("UPDATE friend_edges SET state='accepted',updated_at=? WHERE owner=? AND peer=?",now,peer,owner)
+    return {state:'accepted',peer}
+  }
+  function revoke(owner,peer){
+    if(!address(owner)||!address(peer))return {error:'Invalid friend ID.'}
+    sql.exec('DELETE FROM friend_edges WHERE owner=? AND peer=?',owner,peer)
+    sql.exec('DELETE FROM friend_edges WHERE owner=? AND peer=?',peer,owner)
+    return {state:'none',peer}
+  }
+  function list(owner,{cursor='',limit=64}={}){
+    if(!address(owner))return {error:'Invalid account.'}
+    const cap=Math.max(1,Math.min(100,Number.isInteger(limit)?limit:64))
+    const rows=[...sql.exec('SELECT peer,state,updated_at FROM friend_edges WHERE owner=? AND peer>? ORDER BY peer LIMIT ?',
+      owner,typeof cursor==='string'?cursor:'',cap+1)]
+    const hasMore=rows.length>cap
+    const items=rows.slice(0,cap).map(r=>({peer:r.peer,state:r.state,updatedAt:r.updated_at}))
+    return {items,nextCursor:hasMore?items.at(-1).peer:null}
+  }
+  function setPetname(owner,peer,rawPet,now=Date.now()){
+    if(!address(owner)||!address(peer)||owner===peer)return {error:'Invalid contact ID.'}
+    const pet=normalizePetname(rawPet)
+    if(pet===null)return {error:'Invalid petname.'}
+    if(!pet){
+      sql.exec('DELETE FROM friend_petnames WHERE owner=? AND peer=?',owner,peer)
+      return {peer,pet:''}
+    }
+    sql.exec('INSERT OR REPLACE INTO friend_petnames(owner,peer,pet,updated_at) VALUES(?,?,?,?)',owner,peer,pet,now)
+    return {peer,pet}
+  }
+  function listPetnames(owner,{cursor='',limit=64}={}){
+    if(!address(owner))return {error:'Invalid account.'}
+    const cap=Math.max(1,Math.min(100,Number.isInteger(limit)?limit:64))
+    const rows=[...sql.exec('SELECT peer,pet,updated_at FROM friend_petnames WHERE owner=? AND peer>? ORDER BY peer LIMIT ?',
+      owner,typeof cursor==='string'?cursor:'',cap+1)]
+    const hasMore=rows.length>cap
+    const items=rows.slice(0,cap).map(r=>({peer:r.peer,pet:r.pet,updatedAt:r.updated_at}))
+    return {items,nextCursor:hasMore?items.at(-1).peer:null}
+  }
+  function exportPetnamesJsonl(owner){
+    if(!address(owner))return {error:'Invalid account.'}
+    const rows=[...sql.exec('SELECT peer,pet FROM friend_petnames WHERE owner=? ORDER BY peer',owner)]
+    return {jsonl:rows.map(r=>JSON.stringify({owner,peer:r.peer,pet:r.pet})).join('\n'),count:rows.length}
+  }
+  function importPetnamesJsonl(owner,jsonl,now=Date.now()){
+    if(!address(owner)||typeof jsonl!=='string')return {error:'Invalid import.'}
+    const lines=jsonl.split('\n').map(l=>l.trim()).filter(Boolean)
+    if(lines.length>256)return {error:'Import exceeds 256 entries.'}
+    let imported=0
+    for(const line of lines){
+      let obj
+      try{obj=JSON.parse(line)}catch{return {error:'Malformed JSONL line.'}}
+      if(obj?.owner&&obj.owner!==owner)return {error:'Owner mismatch.'}
+      const res=setPetname(owner,obj?.peer,obj?.pet,now)
+      if(res.error)return res
+      imported++
+    }
+    return {imported}
+  }
+  return {isMutualFriend,request,accept,revoke,list,setPetname,listPetnames,exportPetnamesJsonl,importPetnamesJsonl}
+}
+
+export async function friendsRoute(sql,request,now=Date.now()){
+  let parsed
+  try{parsed=new URL(request.url)}catch{return DENIED_RESPONSE()}
+  if(parsed.origin!==INTERNAL_ORIGIN||!parsed.pathname.startsWith('/friends/'))return DENIED_RESPONSE()
+  const store=openFriends(sql)
+  const op=parsed.pathname.slice('/friends/'.length)
+  const actor=request.headers.get('X-Super-Actor')
+  let body={}
+  try{body=await request.json()}catch{}
+  if(op==='is_member'){
+    const owner=body.owner,peer=body.peer
+    if(!address(owner)||!address(peer))return DENIED_RESPONSE()
+    return Response.json({member:store.isMutualFriend(owner,peer)})
+  }
+  if(!address(actor))return DENIED_RESPONSE()
+  if(op==='request')return Response.json(store.request(actor,body.peer,now))
+  if(op==='accept')return Response.json(store.accept(actor,body.peer,now))
+  if(op==='revoke')return Response.json(store.revoke(actor,body.peer))
+  if(op==='list')return Response.json(store.list(actor,{cursor:body.cursor,limit:body.limit}))
+  if(op==='set_petname')return Response.json(store.setPetname(actor,body.peer,body.pet,now))
+  if(op==='list_petnames')return Response.json(store.listPetnames(actor,{cursor:body.cursor,limit:body.limit}))
+  if(op==='export_petnames')return Response.json(store.exportPetnamesJsonl(actor))
+  if(op==='import_petnames')return Response.json(store.importPetnamesJsonl(actor,body.jsonl,now))
+  return DENIED_RESPONSE()
 }

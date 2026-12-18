@@ -104,3 +104,26 @@ test('Bounded schema, concurrent edits, unaffordable writes and whole-list clear
   assert.match(book.clear(),/storage/)
   assert.equal(book.list().length,64)
 })
+
+test('Pagination & JSONL oracle (#27792) • deterministic paging, owner-locked export/import, rejects foreign owner',()=>{
+  const {api,book,peers}=fixture()
+  for(let i=1;i<=5;i++){
+    if(i>1)peers.push({id:user(i),name:'N'+i})
+    assert.equal(book.set(user(i),'Pet '+i,i%2===0),'')
+  }
+  const p1=book.page('',2)
+  const p2=book.page(p1.nextCursor,2)
+  const p3=book.page(p2.nextCursor,2)
+  assert.equal(p1.items.length,2)
+  assert.equal(p2.items.length,2)
+  assert.equal(p3.items.length,1)
+  assert.equal(p3.nextCursor,null)
+  const jsonl=book.exportJsonl()
+  assert.equal(jsonl.split('\n').length,5)
+  assert.equal(book.clear(),'')
+  assert.equal(book.importJsonl(jsonl.replaceAll(self,user(99))),'Owner mismatch.')
+  assert.equal(book.importJsonl(jsonl),'')
+  assert.equal(book.list().length,5)
+  api.player.id=user(1)
+  assert.equal(book.exportJsonl(),'')
+})

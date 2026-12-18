@@ -43,17 +43,48 @@ function list(text,owner){
   if(!ids.every(address))throw Error('Use hotel IDs beginning with u- followed by 32 lowercase hexadecimal characters.')
   return ids
 }
-export function settings(owner,name,open,allowed,blocked){
+export const ROOM_REFUSAL_LABELS=Object.freeze({
+  blocked:'You are blocked from this room.',
+  not_listed:'This room is invite-only.',
+  password_required:'A room password is required.',
+  password_invalid:'Incorrect room password.',
+  group_required:'This room is restricted to members of the owner’s group.',
+  coins_required:'More coins are required to enter this room.',
+  achievement_required:'A required achievement is missing.',
+  title_required:'A required title is missing.',
+  place_deleted:'This room was deleted by its owner.',
+  place_inactive:'This room is currently closed.',
+  npc_forbidden:'Automated accounts cannot enter private rooms.',
+  role_denied:'Access denied for your current role.',
+})
+export function settings(owner,name,open,allowed,blocked,extra={}){
   name=name.trim()
   if(!validName(name))throw Error('Enter a room name of 1 to 40 printable characters.')
   const allow=list(allowed,owner),block=list(blocked,owner)
   if(allow.some(id=>block.includes(id)))throw Error('A person cannot appear on both lists.')
-  return {op:'configure',name,public:open===true,allow,block}
+  const out={op:'configure',name,public:open===true,allow,block}
+  if(extra&&typeof extra==='object'){
+    if(extra.groupId!==undefined)out.groupId=extra.groupId||null
+    if(extra.minCoins!==undefined){
+      const coins=Number(extra.minCoins)
+      if(!Number.isSafeInteger(coins)||coins<0||coins>1e9)throw Error('Enter a whole number of coins (0 or more).')
+      out.minCoins=coins
+    }
+    if(extra.requiredAchievements!==undefined)out.requiredAchievements=[...new Set(extra.requiredAchievements.filter(Boolean))]
+    if(extra.requiredTitles!==undefined)out.requiredTitles=[...new Set(extra.requiredTitles.filter(Boolean))]
+  }
+  return out
 }
 function metadata(raw,owner,me){
   if(raw?.owner!==owner||!validName(raw.name)||typeof raw.public!=='boolean'||
      !Number.isSafeInteger(raw.rev)||raw.rev<0)return null
   const view={owner,name:raw.name,public:raw.public,rev:raw.rev}
+  if(raw.status)view.status=raw.status
+  if(raw.passwordProtected===true)view.passwordProtected=true
+  if(typeof raw.groupId==='string')view.groupId=raw.groupId
+  if(Number.isSafeInteger(raw.minCoins)&&raw.minCoins>0)view.minCoins=raw.minCoins
+  if(Array.isArray(raw.requiredAchievements))view.requiredAchievements=raw.requiredAchievements.slice()
+  if(Array.isArray(raw.requiredTitles))view.requiredTitles=raw.requiredTitles.slice()
   if(me===owner){
     for(const k of ['allow','block']){
       if(!Array.isArray(raw[k])||raw[k].length>64||!raw[k].every(address))return null
@@ -97,14 +128,28 @@ export function roomLink(route,scope,online,send) {
     clear({ok:true})
   }
   function request(command){
+    const allowedOps=['rotate','revoke','configure','setPassword','clearPassword','delete','deactivate','restore','transfer']
     if(!owner||!online()||!current||me!==owner||pending||command.rev!==current.rev||
-       !['rotate','revoke','configure'].includes(command.op))
+       !allowedOps.includes(command.op))
       return Promise.resolve({error:'Check the connection and reopen Rooms to review the latest access list.'})
     let body={op:command.op}
     if(command.op==='configure'){
       try{
-        body=settings(owner,command.name,command.public,command.allow.join(' '),command.block.join(' '))
+        body=settings(owner,command.name,command.public,command.allow.join(' '),command.block.join(' '),{
+          ...(Object.hasOwn(command,'groupId')?{groupId:command.groupId}:{}),
+          ...(Object.hasOwn(command,'minCoins')?{minCoins:command.minCoins}:{}),
+          ...(Object.hasOwn(command,'requiredAchievements')?{requiredAchievements:command.requiredAchievements}:{}),
+          ...(Object.hasOwn(command,'requiredTitles')?{requiredTitles:command.requiredTitles}:{}),
+        })
       }catch{return Promise.resolve({error:'Check the room settings and try again.'})}
+    }else if(command.op==='setPassword'){
+      if(typeof command.password!=='string'||command.password.length<4||command.password.length>128)
+        return Promise.resolve({error:'Password must be 4 to 128 characters.'})
+      body={op:'setPassword',password:command.password}
+    }else if(command.op==='transfer'){
+      if(!address(command.nextOwner)||command.nextOwner===owner)
+        return Promise.resolve({error:'Enter a valid target hotel ID.'})
+      body={op:'transfer',nextOwner:command.nextOwner}
     }
     return new Promise(resolve=>{
       const id=++serial
@@ -116,7 +161,7 @@ export function roomLink(route,scope,online,send) {
   }
   return {
     endpoint(url){if(owner)url.searchParams.set('place',owner)},
-    hello(){return owner?{place:owner,...(route.invite?{invite:route.invite}:{})}:{}},
+    hello(){return owner?{place:owner,...(route.invite?{invite:route.invite}:{}),...(route.password?{password:route.password}:{}),...(route.reasons?{reasons:1}:{})}:{}},
     welcome,receive,request,clear,current:()=>current
   }
 }
@@ -189,7 +234,15 @@ export function rooms(api,notice=''){
     return
   }
   let closed=false
-  api.onClose(()=>{closed=true;root.replaceChildren()})
+  const concealEditor=e=>{if(e.type==='pagehide'||document.hidden)api.close()}
+  document.addEventListener('visibilitychange',concealEditor)
+  window.addEventListener('pagehide',concealEditor)
+  api.onClose(()=>{
+    closed=true
+    document.removeEventListener('visibilitychange',concealEditor)
+    window.removeEventListener('pagehide',concealEditor)
+    root.replaceChildren()
+  })
   api.contacts?.protect?.(true)
   const editor=node(root,'div')
   const name=field(editor,'Room name',view.name)
@@ -199,6 +252,16 @@ export function rooms(api,notice=''){
   open.type='checkbox'
   open.checked=view.public
   line.append('Allow anyone signed in with my room address')
+  const friendsLine=node(editor,'label')
+  const friendsOnly=node(friendsLine,'input')
+  friendsOnly.type='checkbox'
+  friendsOnly.checked=view.groupId==='friends'
+  friendsLine.append(' Allow mutual friends group (live membership)')
+  const coinsField=field(editor,'Minimum coins required',String(view.minCoins??0))
+  coinsField.type='number'
+  coinsField.min='0'
+  const achField=field(editor,'Required achievement IDs (comma-separated)',(view.requiredAchievements??[]).join(', '))
+  const titleField=field(editor,'Required titles (comma-separated)',(view.requiredTitles??[]).join(', '))
   node(editor,'small','Otherwise only listed people and holders of the current invite may enter. Blocks always win. Changes can disconnect visitors.')
   const allow=field(editor,'Allowed hotel IDs',view.allow.join('\n'),true)
   const block=field(editor,'Blocked hotel IDs',view.block.join('\n'),true)
@@ -253,14 +316,26 @@ export function rooms(api,notice=''){
     rooms(api,command.op==='revoke'?'Invite revoked.':'Access saved.')
   }
   button(editor,'Save access',()=>{
-    try{void submit(settings(me,name.value,open.checked,allow.value,block.value))}
-    catch(error){status.textContent=error.message;status.scrollIntoView({block:'nearest'})}
+    try{
+      const extra={
+        groupId:friendsOnly.checked?'friends':null,
+        minCoins:Number(coinsField.value||0),
+        requiredAchievements:achField.value.split(',').map(s=>s.trim()).filter(Boolean),
+        requiredTitles:titleField.value.split(',').map(s=>s.trim()).filter(Boolean),
+      }
+      void submit(settings(me,name.value,open.checked,allow.value,block.value,extra))
+    }catch(error){status.textContent=error.message;status.scrollIntoView({block:'nearest'})}
   })
+  const pwBox=node(editor,'div')
+  const pwField=field(pwBox,view.passwordProtected?'Replace room password':'Set room password','')
+  pwField.type='password'
+  button(pwBox,'Set password',()=>void submit({op:'setPassword',password:pwField.value}))
+  if(view.passwordProtected)button(pwBox,'Clear password',()=>void submit({op:'clearPassword'}))
   const links=node(editor,'div')
-  function confirm(label,op,question){
+  function confirm(label,op,question,msg='Anyone relying on the old link will lose access. Unsaved list edits will be discarded.'){
     button(links,label,()=>{
       links.replaceChildren()
-      node(links,'p','Anyone relying on the old link will lose access. Unsaved list edits will be discarded.')
+      node(links,'p',msg)
       button(links,question,()=>submit({op}))
       button(links,'Cancel',showLinks)
     })
@@ -271,6 +346,11 @@ export function rooms(api,notice=''){
       confirm('Replace invite','rotate','Confirm replacement')
       confirm('Revoke invite','revoke','Confirm revoke')
     }else button(links,'Create invite',()=>submit({op:'rotate'}))
+    if(view.status==='deleted'){
+      confirm('Restore room','restore','Confirm restore','This reopens your room directory entry.')
+    }else{
+      confirm('Delete room','delete','Confirm delete','Deleting disconnects all visitors and tombstones this room until restored.')
+    }
     copyField(links,'My hotel ID',me,status)
   }
   showLinks()

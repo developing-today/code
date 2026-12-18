@@ -25,6 +25,10 @@ export function sample(type, data, player, seq, at, online) {
     e.kind=data.key
     e.enabled=data.value
   }
+  if(e.type==='settings' && data.key==='retention' && Number.isFinite(data.value)) {
+    e.kind='retention'
+    e.ms=Math.max(0,Math.round(data.value))
+  }
   if ((e.type==='fixture' || data.action==='interact') && token(data.key)) e.kind=data.key
   if (data.action==='gesture' && (gestures.includes(data.value)||stickers.includes(data.value)||data.value==='trophy')) e.emote=data.value
   for (const k of flags) if (typeof data[k] === 'boolean') e[k] = data[k]
@@ -114,13 +118,40 @@ export async function privatePage(id, command, body, send=fetch) {
 
 // Each database contains one owner's records. Page keys are assigned in
 // transaction order even if two tabs or two clocks produce the same timestamp.
-export function memoryPages(limit=maxPages) {
-  let rows = [], next = 0
+export function memoryPages(limit=maxPages,retentionDays=30) {
+  let rows = [], next = 0, cap = limit, maxAgeMs = retentionDays * 86400000
+  function prune(now=Date.now()) {
+    let evicted = 0
+    if (maxAgeMs > 0) {
+      while (rows.length && Number.isFinite(rows[0].at) && now - rows[0].at > maxAgeMs) {
+        evicted += rows.shift().pending ? 1 : 0
+      }
+    }
+    while (rows.length > cap) {
+      evicted += rows.shift().pending ? 1 : 0
+    }
+    return evicted
+  }
   return {
     volatile:true,
-    add(row) { rows.push({...row,key:++next}); if(rows.length>limit) return rows.shift().pending },
+    configure(nextLimit=cap,nextDays=retentionDays) {
+      cap = Math.max(1,Math.min(2048,Math.round(nextLimit)))
+      maxAgeMs = Math.max(0,Math.round(nextDays)) * 86400000
+      return prune()
+    },
+    add(row) {
+      rows.push({...row,at:row.at??Date.now(),key:++next})
+      return prune(row.at??Date.now()) || undefined
+    },
     read(before=Infinity) { return rows.filter(r=>r.key<before).at(-1) },
     pending() { return rows.find(r=>r.pending) },
+    stats() {
+      return {
+        count:rows.length,
+        bytes:rows.reduce((n,r)=>n+(r.bytes?.byteLength??0),0),
+        pendingCount:rows.filter(r=>r.pending).length,
+      }
+    },
     ack(key) { const r=rows.find(r=>r.key===key); if(r) r.pending=0 },
     clear() { rows=[] },
   }
@@ -141,26 +172,52 @@ async function database(id) {
       tx.onabort = () => reject(Error('Browser storage full'))
     })
   }
-  return {
-    add(row) {
-      return use(true,s=>{
-        const oldest = {}
-        const add = s.add(row)
-        add.onsuccess = () => {
-          if (add.result<=maxPages) return
-          const get = s.get(add.result-maxPages)
-          get.onsuccess = () => {
-            oldest.result = get.result?.pending
-            s.delete(add.result-maxPages)
-          }
+  function prune(cap=maxPages,retentionDays=30,now=Date.now()) {
+    const cutoff = retentionDays > 0 ? now - retentionDays * 86400000 : -Infinity
+    return use(true, s => {
+      const outcome = { result: 0 }
+      const keys = s.getAll()
+      keys.onsuccess = () => {
+        const all = (keys.result ?? []).sort((a,b)=>a.key-b.key)
+        const aged = all.filter(r => Number.isFinite(r.at) && r.at < cutoff)
+        for (const r of aged) {
+          if (r.pending) outcome.result++
+          s.delete(r.key)
         }
-        return oldest
-      })
+        const remaining = all.filter(r => !(Number.isFinite(r.at) && r.at < cutoff))
+        while (remaining.length > cap) {
+          const drop = remaining.shift()
+          if (drop.pending) outcome.result++
+          s.delete(drop.key)
+        }
+      }
+      return outcome
+    })
+  }
+  return {
+    configure:(cap=maxPages,days=30)=>prune(Math.max(1,Math.min(2048,Math.round(cap))),Math.max(0,Math.round(days))),
+    async add(row,cap=maxPages,days=30) {
+      const stamped = {...row,at:row.at??Date.now()}
+      await use(true, s => s.add(stamped))
+      return (await prune(cap,days,stamped.at)) || undefined
     },
     async read(before) {
       return (await use(false,s=>s.openCursor(before ? IDBKeyRange.upperBound(before,true) : null,'prev')))?.value
     },
     pending:()=>use(false,s=>s.index('pending').get(1)),
+    stats:()=>use(false,s=>{
+      const out={result:{count:0,bytes:0,pendingCount:0}}
+      const req=s.getAll()
+      req.onsuccess=()=>{
+        const rows=req.result??[]
+        out.result={
+          count:rows.length,
+          bytes:rows.reduce((n,r)=>n+(r.bytes?.byteLength??0),0),
+          pendingCount:rows.filter(r=>r.pending).length,
+        }
+      }
+      return out
+    }),
     ack:key=>use(true,s=>{
       const get = s.get(key)
       get.onsuccess = () => { if (get.result) s.put({...get.result,pending:0}) }
@@ -181,6 +238,15 @@ export function history(api) {
   const scenes=recentScene()
   const run = crypto.randomUUID()
   let seq=0, events=[], status='', busy=false, closed=false, generation=0
+  const bootOwner = api.owner?.() ?? null
+  const retentionOf = id => {
+    const raw = api.local?.('history-retention-'+id, null)
+    return {
+      maxPages: Number.isInteger(raw?.maxPages) ? Math.max(1, Math.min(2048, raw.maxPages)) : maxPages,
+      retentionDays: Number.isInteger(raw?.retentionDays) ? Math.max(0, Math.min(365, raw.retentionDays)) : 30,
+    }
+  }
+  const sameOwner = () => (api.owner?.() ?? null) === bootOwner
   const ready = (async()=>{
     // Named rooms have separate local journals. Their namespace cannot
     // pass the save-account check used for official hotel backups.
@@ -189,14 +255,14 @@ export function history(api) {
     const codec = await import('../graph/pack.mjs').catch(()=>null)
     return {id,db,codec}
   })()
-  const enabled = id => account(id) && api.local('history-cloud-'+id,false) === true
+  const enabled = id => sameOwner() && account(id) && api.local('history-cloud-'+id,false) === true
   async function sync() {
-    if (busy || !api.online()) return
+    if (busy || !api.online() || !sameOwner()) return
     busy = true
     try {
       const {db,id} = await ready
       const start = generation
-      for (let i=0;i<4 && enabled(id) && start===generation && api.online();i++) {
+      for (let i=0;i<4 && enabled(id) && start===generation && api.online() && sameOwner();i++) {
         if (!await uploadOne(db,id)) break
         status = 'Saved privately'
       }
@@ -209,10 +275,12 @@ export function history(api) {
       const batch = events
       events = []
       writing = writing.then(async()=>{
+        if (!sameOwner()) return
         const {id,db,codec} = await ready
+        const ret = retentionOf(id)
         const bytes = encodePage({run,events:batch},codec)
         if (bytes.length>maxBytes) throw Error('Page too large')
-        const evicted = await db.add({name:pageName(run,batch),bytes,pending:Number(enabled(id))})
+        const evicted = await db.add({name:pageName(run,batch),bytes,at:Date.now(),pending:Number(enabled(id))},ret.maxPages,ret.retentionDays)
         if (evicted) api.say('Oldest unsent page expired from this device')
       }).catch(err=>{status=err.message;api.say('Could not cache this route')})
     }
@@ -325,7 +393,11 @@ export function history(api) {
       view.replaceChildren();nav.replaceChildren()
       note.textContent=(db.volatile?'Memory only · ':'')+(row?'* Offline · movement and actions. ':'No more local pages. ')+status
       if(row) {
-        play(decodePage(row.bytes,row.name,codec))
+        try {
+          play(decodePage(row.bytes,row.name,codec))
+        } catch {
+          node(view,'p','Skipped a corrupted local page.')
+        }
         if(await db.read(row.key)) button(nav,'Older',()=>localPage(row.key))
       }
       if(before)button(nav,'Latest',()=>localPage())
@@ -371,6 +443,25 @@ export function history(api) {
         })
       } else node(tools,'small',api.place?'This room has a separate journal on this browser.':'Guest journal on this browser. Open Super signed in for private backups.')
       button(tools,"Around me",()=>reviewScene(api,scenes.read(performance.now()),show))
+      const stats=await db.stats?.()??{count:0,bytes:0,pendingCount:0}
+      const usage=node(tools,'small',stats.count+' pages · '+Math.ceil(stats.bytes/1024)+' KB local · '+stats.pendingCount+' pending')
+      const ret=retentionOf(id)
+      const retDays=node(tools,'input')
+      retDays.type='number';retDays.min='0';retDays.max='365';retDays.value=String(ret.retentionDays)
+      retDays.setAttribute('aria-label','Retention days')
+      const retPages=node(tools,'input')
+      retPages.type='number';retPages.min='1';retPages.max='2048';retPages.value=String(ret.maxPages)
+      retPages.setAttribute('aria-label','Maximum local pages')
+      button(tools,'Save retention',async()=>{
+        const next={maxPages:Math.max(1,Math.min(2048,Number(retPages.value)||maxPages)),retentionDays:Math.max(0,Math.min(365,Number(retDays.value)||0))}
+        api.save('history-retention-'+id,next)
+        log('settings',{key:'retention',value:next.retentionDays})
+        await db.configure?.(next.maxPages,next.retentionDays)
+        const fresh=await db.stats?.()??stats
+        usage.textContent=fresh.count+' pages · '+Math.ceil(fresh.bytes/1024)+' KB local · '+fresh.pendingCount+' pending'
+        status='Retention saved ('+next.maxPages+' pages, '+next.retentionDays+'d).'
+        await localPage(undefined,false)
+      })
       button(tools,'Clear local journal',async b=>{
         if(b.textContent!=='Confirm local clear'){b.textContent='Confirm local clear';return}
         generation++
@@ -379,7 +470,20 @@ export function history(api) {
         await writing
         await db.clear()
         b.textContent='Clear local journal'
-        status='Private archive unchanged.'
+        status='Private archive, contacts and blocks unchanged.'
+        await localPage(undefined,false)
+      })
+      button(tools,'Clear local cache & journal',async b=>{
+        if(b.textContent!=='Confirm cache & journal clear'){b.textContent='Confirm cache & journal clear';return}
+        generation++
+        scenes.clear()
+        events=[]
+        await writing
+        await db.clear()
+        api.save?.('room.v1',null)
+        api.save?.('history-cloud-'+id,false)
+        b.textContent='Clear local cache & journal'
+        status='Local cache & journal cleared. Cloud archive, contacts and blocks unchanged.'
         await localPage(undefined,false)
       })
       await localPage()

@@ -8,9 +8,14 @@ const atDesk=p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)&&
 const code=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v)
 const denied='Delivery unavailable. Check your contact list or try later.'
 const invalid='Invalid postcard request.'
+const nonceRe=v=>typeof v==='string'&&/^[A-Za-z0-9_:-]{8,64}$/.test(v)
 const columns=Object.freeze({list:[],allow:['peer'],block:['peer'],remove:['peer'],send:['peer','body'],delete:['id']})
+const optionalColumns=Object.freeze({
+  list:['cardCursor','cardLimit','linkCursor','linkLimit'],
+  send:['clientNonce'],
+})
 const validRequest=m=>m?.type==='postcard'&&typeof m.op==='string'&&Object.hasOwn(columns,m.op)&&
-  Object.keys(m).every(k=>['type','op','request',...columns[m.op]].includes(k))&&
+  Object.keys(m).every(k=>['type','op','request',...columns[m.op],...(optionalColumns[m.op]??[])].includes(k))&&
   columns[m.op].every(k=>Object.hasOwn(m,k))
 function postcardText(v) {
   if(typeof v!=='string'||v.length>320||/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\p{Bidi_Control}\p{Cs}]/u.test(v))return ''
@@ -27,25 +32,57 @@ export function openPostcards(ctx) {
   run('CREATE INDEX IF NOT EXISTS postcard_due ON postcards(expires)')
   run('CREATE TABLE IF NOT EXISTS postcard_delay(actor TEXT PRIMARY KEY, until_at INTEGER NOT NULL)')
   run('CREATE INDEX IF NOT EXISTS postcard_delay_due ON postcard_delay(until_at)')
+  run('CREATE TABLE IF NOT EXISTS postcard_receipts(owner TEXT NOT NULL, nonce TEXT NOT NULL, card_id TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(owner,nonce))')
+  run('CREATE INDEX IF NOT EXISTS postcard_receipts_due ON postcard_receipts(expires)')
 
   function expire(now) {
     // Bound one alarm's work. A backlog gets an early follow-up.
     run('DELETE FROM postcards WHERE id IN (SELECT id FROM postcards WHERE expires<=? ORDER BY expires LIMIT 256)',now)
     run('DELETE FROM postcard_delay WHERE actor IN (SELECT actor FROM postcard_delay WHERE until_at<=? ORDER BY until_at LIMIT 256)',now)
+    run('DELETE FROM postcard_receipts WHERE rowid IN (SELECT rowid FROM postcard_receipts WHERE expires<=? ORDER BY expires LIMIT 256)',now)
     const due=first('SELECT min(expires) AS tick FROM postcards').tick
     const delay=first('SELECT min(until_at) AS tick FROM postcard_delay').tick
-    if(due==null&&delay==null)return null
-    return Math.max(now+100,Math.min(due??Infinity,delay??Infinity))
+    const rcp=first('SELECT min(expires) AS tick FROM postcard_receipts').tick
+    if(due==null&&delay==null&&rcp==null)return null
+    return Math.max(now+100,Math.min(due??Infinity,delay??Infinity,rcp??Infinity))
   }
-  function inbox(owner,now) {
-    const cards=[...run('SELECT id,sender,alias,body,sent,expires FROM postcards WHERE recipient=? AND expires>? ORDER BY expires DESC LIMIT 24',owner,now)]
+  function inbox(owner,now,opts={}) {
+    const usePage=opts.cardCursor!==undefined||opts.cardLimit!==undefined||opts.linkCursor!==undefined||opts.linkLimit!==undefined
+    const cardLimit=Math.max(1,Math.min(24,Number.isInteger(opts.cardLimit)?opts.cardLimit:24))
+    const linkLimit=Math.max(1,Math.min(64,Number.isInteger(opts.linkLimit)?opts.linkLimit:64))
+    let cards
+    if(typeof opts.cardCursor==='string'&&opts.cardCursor.includes(':')){
+      const [expStr,id]=opts.cardCursor.split(':')
+      const expNum=Number(expStr)
+      if(Number.isSafeInteger(expNum)&&typeof id==='string'){
+        cards=[...run('SELECT id,sender,alias,body,sent,expires FROM postcards WHERE recipient=? AND expires>? AND (expires<? OR (expires=? AND id>?)) ORDER BY expires DESC,id ASC LIMIT ?',
+          owner,now,expNum,expNum,id,cardLimit+1)]
+      }else cards=[]
+    }else{
+      cards=[...run('SELECT id,sender,alias,body,sent,expires FROM postcards WHERE recipient=? AND expires>? ORDER BY expires DESC,id ASC LIMIT ?',
+        owner,now,usePage?cardLimit+1:24)]
+    }
+    let nextCardCursor=null
+    if(usePage&&cards.length>cardLimit){
+      cards=cards.slice(0,cardLimit)
+      const tail=cards.at(-1)
+      nextCardCursor=tail.expires+':'+tail.id
+    }
     // Reveal only a mutual connection. A one-sided allow, block and absence
     // on the other side are deliberately indistinguishable.
-    const links=[...run(`SELECT a.peer,a.alias,a.blocked,
+    const linkCursor=typeof opts.linkCursor==='string'?opts.linkCursor:''
+    const linkOrder=usePage?'a.peer':'a.alias,a.peer'
+    let links=[...run(`SELECT a.peer,a.alias,a.blocked,
       CASE WHEN a.blocked=0 AND b.blocked=0 THEN 1 ELSE 0 END AS ready
       FROM postcard_links a LEFT JOIN postcard_links b ON b.owner=a.peer AND b.peer=a.owner
-      WHERE a.owner=? ORDER BY a.alias,a.peer LIMIT 64`,owner)]
-    return {cards,links,now}
+      WHERE a.owner=?${usePage?' AND a.peer>?':''} ORDER BY ${linkOrder} LIMIT ?`,
+      ...(usePage?[owner,linkCursor,linkLimit+1]:[owner,64]))]
+    let nextLinkCursor=null
+    if(usePage&&links.length>linkLimit){
+      links=links.slice(0,linkLimit)
+      nextLinkCursor=links.at(-1).peer
+    }
+    return usePage?{cards,links,now,nextCardCursor,nextLinkCursor}:{cards,links,now}
   }
   function knownName(owner,peer,now) {
     for(const socket of ctx.getWebSockets()) {
@@ -60,7 +97,7 @@ export function openPostcards(ctx) {
     if(a.trip||!atDesk(a.player))return {error:'Visit the reception desk.'}
     if(!validRequest(m))return {error:invalid}
     const owner=a.user, peer=m.peer
-    if(m.op==='list')return inbox(owner,now)
+    if(m.op==='list')return inbox(owner,now,m)
     if(m.op==='delete'){
       if(!code(m.id))return {error:invalid}
       run('DELETE FROM postcards WHERE recipient=? AND id=?',owner,m.id)
@@ -71,14 +108,26 @@ export function openPostcards(ctx) {
     if(m.op==='remove'){
       run('DELETE FROM postcard_links WHERE owner=? AND peer=?',owner,peer)
     }else if(m.op==='send'){
+      const hasNonce=m.clientNonce!==undefined
+      if(hasNonce&&!nonceRe(m.clientNonce))return {error:invalid}
+      if(hasNonce){
+        const prev=first('SELECT card_id,expires FROM postcard_receipts WHERE owner=? AND nonce=? AND expires>?',owner,m.clientNonce,now)
+        if(prev)return {...inbox(owner,now),duplicate:true,receiptId:prev.card_id}
+      }
       const body=postcardText(m.body)
       if(!body)return {error:'Use 1–320 characters of plain text.'}
       if(!old||old.blocked||!first('SELECT 1 FROM postcard_links WHERE owner=? AND peer=? AND blocked=0',peer,owner))return {error:denied}
       if(first('SELECT 1 FROM postcard_delay WHERE actor=? AND until_at>?',owner,now))return {error:'Wait ten seconds between postcards.'}
       if(first('SELECT 1 FROM postcards WHERE recipient=? AND expires>? LIMIT 1 OFFSET 23',peer,now))return {error:denied}
+      const cardId=crypto.randomUUID()
+      const expires=now+postcardLife
       run('INSERT INTO postcards(id,recipient,sender,alias,body,sent,expires) VALUES(?,?,?,?,?,?,?)',
-        crypto.randomUUID(),peer,owner,a.player.name,body,now,now+postcardLife)
+        cardId,peer,owner,a.player.name,body,now,expires)
       run('INSERT OR REPLACE INTO postcard_delay(actor,until_at) VALUES(?,?)',owner,now+10000)
+      if(hasNonce){
+        run('INSERT OR REPLACE INTO postcard_receipts(owner,nonce,card_id,expires) VALUES(?,?,?,?)',owner,m.clientNonce,cardId,expires)
+        return {...inbox(owner,now),receiptId:cardId}
+      }
     }else{
       if(m.op==='allow'&&old?.blocked)return {error:'Unblock this person before allowing mail.'}
       const alias=old?.alias??knownName(owner,peer,now)
