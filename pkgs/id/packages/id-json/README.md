@@ -9,3 +9,8 @@ Pure, zero-dependency JSON checking and pretty printing (RFC 8259) for Roc apps 
 | `JsonText.plain : Str -> Str` | A JSON string token without its quotes and with its escapes decoded |
 
 It checks and reformats tokens without building a value tree, so numbers and strings keep their exact spelling and nothing is rounded. Run the expects with `roc test packages/id-json/package.roc`.
+
+The consumer witness (`roc test packages/id-json/tests/package.roc`) checks
+that decoded strings and object keys combine UTF-16 escape pairs, while
+formatting still preserves the original escape spelling. Lone surrogates
+decode to U+FFFD.

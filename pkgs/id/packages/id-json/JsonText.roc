@@ -243,14 +243,29 @@ unescape = |bytes, i, out| {
     } else {
         e = at(bytes, i + 1)
         if e == 117 {
-            code = List.fold(List.sublist(bytes, { start: i + 2, len: 4 }), 0, |acc, h| acc * 16 + hex_value(h))
-            unescape(bytes, i + 6, List.concat(out, utf8(code)))
+            code = read_hex4(List.sublist(bytes, { start: i + 2, len: 4 }))
+            tail = List.sublist(bytes, { start: i + 8, len: 4 })
+            if code >= 55296 and code <= 56319 and at(bytes, i + 6) == 92 and at(bytes, i + 7) == 117 and
+                List.len(tail) == 4 and List.all(tail, is_hex) {
+                low = read_hex4(tail)
+                if low >= 56320 and low <= 57343 {
+                    scalar = 65536 + (code - 55296) * 1024 + (low - 56320)
+                    unescape(bytes, i + 12, List.concat(out, utf8(scalar)))
+                } else {
+                    unescape(bytes, i + 6, List.concat(out, utf8(code)))
+                }
+            } else {
+                unescape(bytes, i + 6, List.concat(out, utf8(code)))
+            }
         } else {
             plain_byte = if e == 98 { 8 } else if e == 102 { 12 } else if e == 110 { 10 } else if e == 114 { 13 } else if e == 116 { 9 } else { e }
             unescape(bytes, i + 2, List.append(out, plain_byte))
         }
     }
 }
+
+read_hex4 : List(U8) -> U32
+read_hex4 = |digits| List.fold(digits, 0, |acc, h| acc * 16 + hex_value(h))
 
 hex_value : U8 -> U32
 hex_value = |c| if is_digit(c) { U8.to_u32(c - 48) } else if c >= 97 { U8.to_u32(c - 87) } else { U8.to_u32(c - 55) }
@@ -264,8 +279,15 @@ utf8 = |code| {
         [U32.bitwise_or(192, U32.shr_zf_wrap(code, 6)).to_u8_wrap(), U32.bitwise_or(128, U32.bitwise_and(code, 63)).to_u8_wrap()]
     } else if code >= 55296 and code <= 57343 {
         [239, 191, 189]
-    } else {
+    } else if code <= 65535 {
         [U32.bitwise_or(224, U32.shr_zf_wrap(code, 12)).to_u8_wrap(), U32.bitwise_or(128, U32.bitwise_and(U32.shr_zf_wrap(code, 6), 63)).to_u8_wrap(), U32.bitwise_or(128, U32.bitwise_and(code, 63)).to_u8_wrap()]
+    } else {
+        [
+            U32.bitwise_or(240, U32.shr_zf_wrap(code, 18)).to_u8_wrap(),
+            U32.bitwise_or(128, U32.bitwise_and(U32.shr_zf_wrap(code, 12), 63)).to_u8_wrap(),
+            U32.bitwise_or(128, U32.bitwise_and(U32.shr_zf_wrap(code, 6), 63)).to_u8_wrap(),
+            U32.bitwise_or(128, U32.bitwise_and(code, 63)).to_u8_wrap(),
+        ]
     }
 }
 
