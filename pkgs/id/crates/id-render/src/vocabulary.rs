@@ -351,7 +351,7 @@ pub const REGISTRY: &[ElementSpec] = &[
         purpose: "Block of preformatted text, whitespace kept",
         role: "generic (preformatted)",
         required: &[],
-        optional: &[],
+        optional: &["lang"],
         enums: &[],
     },
     ElementSpec {
