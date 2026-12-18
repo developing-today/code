@@ -23,8 +23,9 @@ use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 
 use crate::graph_index::{
-    AssertionKey, AuthorSeqEntry, Continuation, GraphIndex, GraphReadSession, IndexError,
-    IndexedTriple, Pattern, ROW_CEILING, ScanCost, TypeTimeEntry, Willow3dEntry, plan, row_key,
+    AssertionKey, AuthorSeqEntry, AuthorSeqQuery, Continuation, GraphIndex, GraphReadSession,
+    IndexError, IndexedTriple, Pattern, ROW_CEILING, ScanCost, SecondaryScanPage, TypeTimeEntry,
+    TypeTimeQuery, Willow3dQuery, WillowEntry, plan, row_key,
 };
 
 const QUERY_DOMAIN: &str = "id graph query ir v1";
@@ -1355,19 +1356,30 @@ pub fn evaluate_datalog(program: &Program, index: &GraphIndex, policy: &dyn Grap
 }
 
 // ---------------------------------------------------------------------------
-// Secondary covering index query evaluators (#21519)
+// Policy-enforcing wrappers over graph_index secondary queries (#21519 / #27726)
 // ---------------------------------------------------------------------------
 
-/// Generic secondary covering-index page response.
-fn execute_secondary_query<R>(
+/// Capability-scoped page wrapping `graph_index` secondary covering scans with
+/// `GraphReadPolicy`, `LowDisclosure` zero reads, and authority-bound `KeysetCursorV2`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicySecondaryPage<T> {
+    /// Matching covering rows.
+    pub rows: Vec<T>,
+    /// Authority-bound `KeysetCursorV2` when more rows follow.
+    pub next_cursor: Option<Vec<u8>>,
+    /// Index scan work.
+    pub cost: ScanCost,
+}
+
+fn execute_scoped_secondary<T>(
     index: &GraphIndex,
     policy: &dyn GraphReadPolicy,
     target_graph: [u8; 32],
     digest: [u8; 32],
     after: Option<&[u8]>,
     limit: usize,
-    scan: impl FnOnce(&GraphReadSession<'_>, Option<&[u8]>) -> Result<(Vec<(Vec<u8>, R)>, bool, ScanCost), IndexError>,
-) -> Result<(Vec<R>, Option<Vec<u8>>, ScanCost), QueryError> {
+    scan: impl FnOnce(Option<&Continuation>) -> Result<SecondaryScanPage<T>, IndexError>,
+) -> Result<PolicySecondaryPage<T>, QueryError> {
     if limit == 0 || limit > ROW_CEILING {
         return Err(IndexError::LimitOutOfRange(limit).into());
     }
@@ -1380,177 +1392,75 @@ fn execute_secondary_query<R>(
     let anchor = readable_snapshot_anchor(&session, &readable)?;
     let scope = single_scope_hash(&readable);
     let policy_epoch = policy.authority_generation();
-    let after_key = match after {
+    let cont = match after {
         Some(bytes) => {
             let c = check_keyset_v2_cursor(bytes, &digest, &anchor, policy_epoch, &scope)?;
-            if c.last_key.is_empty() {
-                return Err(QueryError::CursorMismatch);
-            }
-            Some(c.last_key)
+            if c.last_key.is_empty() { return Err(QueryError::CursorMismatch); }
+            Some(Continuation::from_bytes(c.last_key))
         }
         None => None,
     };
     if !readable_target {
-        return Ok((Vec::new(), None, ScanCost::default()));
+        return Ok(PolicySecondaryPage { rows: Vec::new(), next_cursor: None, cost: ScanCost::default() });
     }
-    let (pairs, more, cost) = scan(&session, after_key.as_deref())?;
-    let last_key = pairs.last().map(|(k, _)| k.clone());
-    let rows = pairs.into_iter().map(|(_, e)| e).collect();
-    let next_cursor = match (more, last_key) {
-        (true, Some(lk)) => Some(
-            KeysetCursorV2 {
-                query_digest: digest,
-                snapshot_anchor: anchor,
-                policy_epoch,
-                cap_scope_hash: scope,
-                last_key: lk,
-            }
-            .encode(),
-        ),
-        _ => None,
-    };
-    Ok((rows, next_cursor, cost))
+    let page = scan(cont.as_ref())?;
+    let next_cursor = page.next.map(|c| KeysetCursorV2 {
+        query_digest: digest, snapshot_anchor: anchor, policy_epoch, cap_scope_hash: scope, last_key: c.as_bytes().to_vec(),
+    }.encode());
+    Ok(PolicySecondaryPage { rows: page.rows, next_cursor, cost: page.cost })
 }
 
-/// Bounded time-ordered feed query over `GRAPH_TYPE_TIME`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TypeTimeQuery {
-    /// Logical graph.
-    pub graph: [u8; 32],
-    /// Type tag filter.
-    pub type_tag: u64,
-    /// Inclusive lower bound (`ts_or_seq`).
-    pub from_ts: u64,
-    /// Inclusive upper bound (`ts_or_seq`).
-    pub to_ts: u64,
+/// Executes [`TypeTimeQuery`] with `GraphReadPolicy`, `LowDisclosure`, and `KeysetCursorV2`.
+///
+/// # Errors
+///
+/// [`QueryError`] on invalid limit, unauthorized graph, bad/expired cursor, or index error.
+pub fn execute_type_time(
+    query: &TypeTimeQuery, index: &GraphIndex, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize,
+) -> Result<PolicySecondaryPage<TypeTimeEntry>, QueryError> {
+    let mut h = blake3::Hasher::new_derive_key(TYPE_TIME_DOMAIN);
+    h.update(&query.graph);
+    h.update(&(query.type_tag.len() as u64).to_be_bytes());
+    h.update(&query.type_tag);
+    h.update(&[u8::from(query.time_start.is_some())]);
+    if let Some(s) = query.time_start { h.update(&s.to_be_bytes()); }
+    h.update(&[u8::from(query.time_end.is_some())]);
+    if let Some(e) = query.time_end { h.update(&e.to_be_bytes()); }
+    h.update(&[match query.direction { crate::graph_index::ScanDirection::Asc => 0, crate::graph_index::ScanDirection::Desc => 1 }]);
+    execute_scoped_secondary(index, policy, query.graph, *h.finalize().as_bytes(), after, limit, |c| index.scan_type_time(query, c, limit))
 }
 
-/// One page returned by [`TypeTimeQuery::execute`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TypeTimePage {
-    /// Matching covering rows in `(ts_or_seq, subject, record, index)` order.
-    pub rows: Vec<TypeTimeEntry>,
-    /// Authority-bound cursor when more rows follow.
-    pub next_cursor: Option<Vec<u8>>,
-    /// Scan work.
-    pub cost: ScanCost,
+/// Executes [`AuthorSeqQuery`] with `GraphReadPolicy`, `LowDisclosure`, and `KeysetCursorV2`.
+///
+/// # Errors
+///
+/// [`QueryError`] on invalid limit, unauthorized graph, bad/expired cursor, or index error.
+pub fn execute_author_seq(
+    query: &AuthorSeqQuery, index: &GraphIndex, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize,
+) -> Result<PolicySecondaryPage<AuthorSeqEntry>, QueryError> {
+    let mut h = blake3::Hasher::new_derive_key(AUTHOR_SEQ_DOMAIN);
+    h.update(&query.graph);
+    h.update(&query.author_pk);
+    h.update(&[u8::from(query.seq_start.is_some())]);
+    if let Some(s) = query.seq_start { h.update(&s.to_be_bytes()); }
+    h.update(&[u8::from(query.seq_end.is_some())]);
+    if let Some(e) = query.seq_end { h.update(&e.to_be_bytes()); }
+    execute_scoped_secondary(index, policy, query.graph, *h.finalize().as_bytes(), after, limit, |c| index.scan_author_seq(query, c, limit))
 }
 
-impl TypeTimeQuery {
-    /// Executes one bounded page under `policy`.
-    ///
-    /// # Errors
-    ///
-    /// [`QueryError`] on invalid limit, unauthorized graph, bad cursor, or index error.
-    pub fn execute(
-        &self,
-        index: &GraphIndex,
-        policy: &dyn GraphReadPolicy,
-        after: Option<&[u8]>,
-        limit: usize,
-    ) -> Result<TypeTimePage, QueryError> {
-        let mut h = blake3::Hasher::new_derive_key(TYPE_TIME_DOMAIN);
-        h.update(&self.graph);
-        h.update(&self.type_tag.to_be_bytes());
-        h.update(&self.from_ts.to_be_bytes());
-        h.update(&self.to_ts.to_be_bytes());
-        let (rows, next_cursor, cost) = execute_secondary_query(
-            index,
-            policy,
-            self.graph,
-            *h.finalize().as_bytes(),
-            after,
-            limit,
-            |s, a| s.scan_type_time(self.graph, self.type_tag, self.from_ts, self.to_ts, a, limit),
-        )?;
-        Ok(TypeTimePage { rows, next_cursor, cost })
-    }
+/// Executes [`Willow3dQuery`] with `GraphReadPolicy`, `LowDisclosure`, and `KeysetCursorV2`.
+///
+/// # Errors
+///
+/// [`QueryError`] on invalid limit, unauthorized namespace, bad/expired cursor, or index error.
+pub fn execute_willow_3d(
+    query: &Willow3dQuery, index: &GraphIndex, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize,
+) -> Result<PolicySecondaryPage<WillowEntry>, QueryError> {
+    let mut h = blake3::Hasher::new_derive_key(WILLOW_3D_DOMAIN);
+    h.update(&query.namespace_id);
+    match query.subspace_id { Some(sub) => { h.update(&[1]); h.update(&sub); } None => { h.update(&[0]); } }
+    h.update(&(query.path_prefix.len() as u64).to_be_bytes());
+    h.update(&query.path_prefix);
+    h.update(&[u8::from(query.exact_path)]);
+    execute_scoped_secondary(index, policy, query.namespace_id, *h.finalize().as_bytes(), after, limit, |c| index.scan_willow_3d(query, c, limit))
 }
-
-/// Bounded author-sequence query over `GRAPH_AUTHOR_SEQ`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AuthorSeqQuery {
-    /// Logical graph.
-    pub graph: [u8; 32],
-    /// Author Ed25519 verifying key bytes.
-    pub author_pk: [u8; 32],
-    /// Inclusive lower sequence bound.
-    pub from_seq: u64,
-    /// Inclusive upper sequence bound.
-    pub to_seq: u64,
-}
-
-/// One page returned by [`AuthorSeqQuery::execute`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthorSeqPage {
-    /// Matching covering rows in `(seq, record, index)` order.
-    pub rows: Vec<AuthorSeqEntry>,
-    /// Authority-bound cursor when more rows follow.
-    pub next_cursor: Option<Vec<u8>>,
-    /// Scan work.
-    pub cost: ScanCost,
-}
-
-impl AuthorSeqQuery {
-    /// Executes one bounded page under `policy`.
-    ///
-    /// # Errors
-    ///
-    /// [`QueryError`] on invalid limit, unauthorized graph, bad cursor, or index error.
-    pub fn execute(
-        &self,
-        index: &GraphIndex,
-        policy: &dyn GraphReadPolicy,
-        after: Option<&[u8]>,
-        limit: usize,
-    ) -> Result<AuthorSeqPage, QueryError> {
-        let mut h = blake3::Hasher::new_derive_key(AUTHOR_SEQ_DOMAIN);
-        h.update(&self.graph);
-        h.update(&self.author_pk);
-        h.update(&self.from_seq.to_be_bytes());
-        h.update(&self.to_seq.to_be_bytes());
-        let (rows, next_cursor, cost) = execute_secondary_query(
-            index,
-            policy,
-            self.graph,
-            *h.finalize().as_bytes(),
-            after,
-            limit,
-            |s, a| s.scan_author_seq(self.graph, self.author_pk, self.from_seq, self.to_seq, a, limit),
-        )?;
-        Ok(AuthorSeqPage { rows, next_cursor, cost })
-    }
-}
-
-/// Bounded Meadowcap/Willow 3D area query over `GRAPH_WILLOW_3D`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Willow3dQuery {
-    /// Namespace ID (checked against `GraphReadPolicy`).
-    pub namespace_id: [u8; 32],
-    /// Optional subspace filter.
-    pub subspace_id: Option<[u8; 32]>,
-    /// Optional path prefix filter.
-    pub path_prefix: Option<Vec<u8>>,
-}
-
-/// One page returned by [`Willow3dQuery::execute`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Willow3dPage {
-    /// Matching covering rows in `(subspace_id, path, timestamp, record, index)` order.
-    pub rows: Vec<Willow3dEntry>,
-    /// Authority-bound cursor when more rows follow.
-    pub next_cursor: Option<Vec<u8>>,
-    /// Scan work.
-    pub cost: ScanCost,
-}
-
-impl Willow3dQuery {
-    /// Executes one bounded page under `policy`.
-    ///
-    /// # Errors
-    ///
-    /// [`QueryError`] on invalid limit, unauthorized namespace, bad cursor, or index error.
-    pub fn execute(
-        &self,
-        index: &GraphIndex,
-        policy: &dyn GraphReadPolicy,

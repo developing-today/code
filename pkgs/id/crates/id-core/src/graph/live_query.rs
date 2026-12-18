@@ -49,8 +49,8 @@ use super::cursor::{AssertionRef, Frontier};
 use super::live_sub::{self, CausalWatermark, Change, LiveSubHost, Support, VisKey};
 use super::query::{
     self, ByteTriplePattern, GraphReadPolicy, MAX_PATTERNS, Matched, PatternScanPage, Profile,
-    Query, QueryError, Snapshot, StoredAssertion, TermPattern, TriplePattern, TriplePatternSource,
-    Variable, canonical_term_bytes,
+    Query, QueryError, Snapshot, TermPattern, TriplePattern, TriplePatternSource, Variable,
+    canonical_term_bytes,
 };
 use super::term::Term;
 use crate::canonical_cbor::{Value, decode_canonical, encode_canonical};
@@ -514,7 +514,7 @@ impl QueryFeed {
     ///
     /// [`FeedError`] on query failure, row ceiling overflow, encoding error, or host error.
     pub fn refresh_delta_batch(
-        &mut self, added: &[StoredAssertion], removed: &[StoredAssertion], source: &dyn TriplePatternSource,
+        &mut self, added: &[query::StoredAssertion], removed: &[query::StoredAssertion], source: &dyn TriplePatternSource,
         policy: &dyn GraphReadPolicy, profile: &Profile, host: &mut LiveSubHost,
     ) -> Result<FeedOutcome, FeedError> {
         let (generation, initial_seed) = (policy.authority_generation(), self.authority.is_none());
@@ -757,7 +757,7 @@ impl SyncFeedDriver {
     #[must_use]
     pub fn feed_count(&self) -> usize { self.feeds.len() }
     /// Drives all registered feeds from `(added, removed)` deltas + post-commit `source`.
-    pub fn commit_deltas(&mut self, added: &[StoredAssertion], removed: &[StoredAssertion], source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Vec<Result<FeedOutcome, FeedError>> {
+    pub fn commit_deltas(&mut self, added: &[query::StoredAssertion], removed: &[query::StoredAssertion], source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Vec<Result<FeedOutcome, FeedError>> {
         self.feeds.iter_mut().map(|d| d.feed.refresh_delta_batch(added, removed, source, &*d.policy, &d.profile, host)).collect()
     }
     /// Refreshes one feed against `source`.
@@ -991,7 +991,7 @@ fn evaluate_source(query: &Query, source: &dyn TriplePatternSource, policy: &dyn
 
 #[allow(clippy::too_many_arguments)]
 fn evaluate_single_pattern_delta_source(
-    query: &Query, current: &Rows, added: &[StoredAssertion], removed: &[StoredAssertion],
+    query: &Query, current: &Rows, added: &[query::StoredAssertion], removed: &[query::StoredAssertion],
     source: &dyn TriplePatternSource, policy: &dyn GraphReadPolicy, profile: &Profile, max_rows: usize,
 ) -> Result<Rows, FeedError> {
     let added_rows = if added.is_empty() { Rows::new() } else { evaluate(query, &Snapshot::new(added.to_vec()), policy, profile, usize::MAX)? };
@@ -1040,7 +1040,7 @@ fn support_still_matches_in_source(
 
 #[allow(clippy::too_many_arguments)]
 fn evaluate_multi_pattern_delta_source(
-    query: &Query, current: &Rows, added: &[StoredAssertion], removed: &[StoredAssertion],
+    query: &Query, current: &Rows, added: &[query::StoredAssertion], removed: &[query::StoredAssertion],
     source: &dyn TriplePatternSource, policy: &dyn GraphReadPolicy, profile: &Profile, max_rows: usize,
 ) -> Result<Rows, FeedError> {
     let mut next = current.clone();
@@ -1055,7 +1055,7 @@ fn evaluate_multi_pattern_delta_source(
     Ok(next)
 }
 
-fn evaluate_assertion_joins_source(query: &Query, source: &dyn TriplePatternSource, assertion: &StoredAssertion, policy: &dyn GraphReadPolicy, profile: &Profile) -> Result<Rows, FeedError> {
+fn evaluate_assertion_joins_source(query: &Query, source: &dyn TriplePatternSource, assertion: &query::StoredAssertion, policy: &dyn GraphReadPolicy, profile: &Profile) -> Result<Rows, FeedError> {
     let mut rows = Rows::new();
     for pos in 0..query.patterns.len() {
         let (mut paged, mut cur) = (query.clone(), None);
@@ -1076,8 +1076,8 @@ fn evaluate_assertion_joins_source(query: &Query, source: &dyn TriplePatternSour
 
 struct OverlaySource<'a> { base: &'a dyn TriplePatternSource, exclude_refs: BTreeSet<AssertionRef>, extra: Snapshot }
 impl<'a> OverlaySource<'a> {
-    fn new(base: &'a dyn TriplePatternSource, added: &[StoredAssertion], removed: &[StoredAssertion]) -> Self {
-        Self { base, exclude_refs: added.iter().map(StoredAssertion::assertion_ref).collect(), extra: Snapshot::new(removed.to_vec()) }
+    fn new(base: &'a dyn TriplePatternSource, added: &[query::StoredAssertion], removed: &[query::StoredAssertion]) -> Self {
+        Self { base, exclude_refs: added.iter().map(query::StoredAssertion::assertion_ref).collect(), extra: Snapshot::new(removed.to_vec()) }
     }
 }
 
@@ -1127,7 +1127,7 @@ impl TriplePatternSource for OverlaySource<'_> {
         let ep = self.extra.scan_pattern(pattern, policy, inner, limit)?;
         Ok(PatternScanPage { rows: ep.rows, next_after: ep.next_after.map(|t| enc_overlay_tok(1, &t)), scanned_steps: ep.scanned_steps })
     }
-    fn lookup_assertion(&self, id: &AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, QueryError> {
+    fn lookup_assertion(&self, id: &AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Option<query::StoredAssertion>, QueryError> {
         if let Some(found) = self.extra.lookup_assertion(id, policy)? { return Ok(Some(found)); }
         if self.exclude_refs.contains(id) { return Ok(None); }
         self.base.lookup_assertion(id, policy)

@@ -383,7 +383,7 @@ mod tests {
     use id_core::graph::term::Term;
     use id_core::signed_envelope::LogicalGraphId;
 
-    use crate::graph_index::{AssertionKey, GraphIndex, IndexBatch, IndexDurability, IndexedTriple, RetractionRequest};
+    use crate::graph_index::{AssertionKey, GraphIndex, IndexBatch, IndexDurability, IndexedTriple, RetractionEntry};
     use super::{AuthorizedSubscription, GraphIndexLiveAdapter, IndexMaskedMatrix, LiveFeedError, LiveSubAuthorizer};
 
     static NEXT_PATH: AtomicU64 = AtomicU64::new(0);
@@ -422,11 +422,11 @@ mod tests {
         let reg = ad.handle_client_bytes(sid, &index, &auth, &ClientFrame::Register(SubRegister { query_ir: qir, cap_proof: b"ok".into(), resume: None, initial_credits: 8, page_rows: 16 }).encode().unwrap()).unwrap();
         let HostFrame::Registered { sub_id } = reg[0] else { panic!(); };
         assert!(matches!(&reg[1], HostFrame::SnapshotPage { rows, watermark, complete: true, .. } if rows.len() == 1 && watermark.policy_epoch == 3));
-        let hid = index.commit_batch(IndexBatch { assertions: vec![idx(2, g2, "m", "likes", "x")], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
+        let hid = index.commit_batch(IndexBatch { triples: vec![idx(2, g2, "m", "likes", "x")], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
         assert!(ad.on_index_commit(&index, &hid).unwrap().frames.is_empty());
-        let add = index.commit_batch(IndexBatch { assertions: vec![idx(3, g1, "b", "likes", "coffee")], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
+        let add = index.commit_batch(IndexBatch { triples: vec![idx(3, g1, "b", "likes", "coffee")], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
         assert!(matches!(&ad.on_index_commit(&index, &add).unwrap().frames[0].1[0], HostFrame::Delta { batch, .. } if matches!(batch.ops.as_slice(), [DeltaOp::Insert { .. }])));
-        let ret = index.retract([RetractionRequest { graph: g1, target: AssertionKey { record: [3; 32], index: 0 }, retraction_record: [99; 32] }]).unwrap();
+        let ret = index.commit_batch(IndexBatch { retractions: vec![RetractionEntry::assertion(g1, AssertionKey { record: [3; 32], index: 0 }, [99; 32])], ..IndexBatch::default() }, IndexDurability::Immediate).unwrap();
         assert!(matches!(&ad.on_index_commit(&index, &ret).unwrap().frames[0].1[0], HostFrame::Delta { batch, .. } if matches!(batch.ops.as_slice(), [DeltaOp::Retract { .. }])));
         let vk = QueryFeed::new(&[9u8; 32], query.clone(), 100).vis_key();
         ad.register_feed(&index, QueryFeed::new(&[9u8; 32], query, 100), Box::new(P(BTreeSet::from([g1]), 4)), Profile::INITIAL).unwrap();

@@ -1,3 +1,5 @@
+import {placeLabel,wrapBubble} from './labels.mjs'
+import {postcards} from './postcards.mjs'
 import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
 import {floor,spawn} from './floor.mjs'
@@ -10,6 +12,7 @@ import {connect} from './sync.mjs'
 import {history as journal} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
 import {boards} from './boards.mjs'
+import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
 
@@ -60,7 +63,8 @@ function express(value){
 function launch(game,watch=false){
   if(!game)return
   log('launch',{game:game.id,phase:watch?'watch':'play'})
-  if(game.id==='rally'){rally(api,watch);return}
+  if(game.id==='lanterns')return lanterns(api,game.mirror)
+  if(game.id==='rally'){rally(api,watch,game.seed);return}
   const root=panel(game.title+(api.online()?'':' *'))
   if(!game.launch)return
   const url=new URL(game.launch,location.origin)
@@ -137,6 +141,7 @@ function interact(o=active){
       const root=panel('Reception')
       add(root,'p','Welcome to Super. Walk north for the arcade, east to the pitches, or around the corner for the bar. Press X near an object to use it.')
       button(root,'Meet people',menu)
+      button(root,'Postcards',()=>postcards(api))
       button(root,'Bar',()=>atmo.act({kind:'bar'}))
       link(root,'Feedback ↗','https://github.com/developing-today/code/issues/27657')
       link(root,'Community ↗','/try/community/')
@@ -212,13 +217,34 @@ function startInput(){
 let refreshArcade
 let cam={...spawn},zoom=1,nearby=[],previous=0,lastPose=0,lastSample='',lastRoom='',directions,hotel,sprites
 const within=(v,l,r)=>l>r?(l+r)/2:Math.min(r,Math.max(l,v))
+const placed=[],wraps=new Map()
+let labelView
 function tag(p,t,offset,accent){
   if(!t)return
   ctx.font='bold 13px system-ui';ctx.textAlign='center';ctx.textBaseline='middle'
-  const w=Math.min(250,ctx.measureText(t).width)+18,x=p.x,y=p.y-p.jump-offset
+  const width=Math.min(224,Math.floor(labelView.right-labelView.left)-20)
+  if(width<10)return
+  const key=width+'|'+t
+  let shape=wraps.get(key)
+  if(!shape){
+    const measure=s=>ctx.measureText(s).width
+    const lines=wrapBubble(t,measure,width,accent?4:1)
+    shape={w:18+Math.min(width,Math.max(0,...lines.map(measure))),h:6+16*lines.length,lines}
+    if(wraps.size>=256)wraps.delete(wraps.keys().next().value)
+    wraps.set(key,shape)
+  }
+  const {w,h,lines}=shape
+  const box=placeLabel(p.x,p.y-p.jump-offset+11,w,h,labelView,placed)
+  if(!box)return
   ctx.fillStyle=accent?'#fff2cf':'#171126e6'
-  ctx.beginPath();ctx.roundRect(x-w/2,y-11,w,22,7);ctx.fill()
-  ctx.fillStyle=accent?'#161124':'#fff1da';ctx.fillText(t,x,y,238)
+  ctx.beginPath();ctx.roundRect(box.left,box.top,w,h,7);ctx.fill()
+  if(accent){
+    const tail=Math.min(box.right-10,Math.max(box.left+10,p.x))
+    ctx.beginPath();ctx.moveTo(tail-3,box.bottom-1);ctx.lineTo(tail+3,box.bottom-1)
+    ctx.lineTo(tail,box.bottom+3);ctx.fill()
+  }
+  ctx.fillStyle=accent?'#161124':'#fff1da'
+  for(let i=0;i<lines.length;i++)ctx.fillText(lines[i],box.x,box.top+11+16*i)
 }
 function render(dt){
   const dpr=Math.min(2,devicePixelRatio||1),W=innerWidth,H=innerHeight
@@ -258,8 +284,11 @@ function render(dt){
   }
   if(tube.riding())tube.drawRide(ctx,(c,x,y)=>sprites.avatar(c,{...player,x,y}))
   if(y+h/2>=220)atmo.effects(...scene)
-  for(const p of actors){
+  placed.length=0
+  labelView={left:x-w/2+6,right:x+w/2-6,top:y-h/2+4,bottom:y+h/2}
+  for(const p of actors.reverse()){
     if((p===player&&tube.riding())||p.ride)continue
+    if(Math.abs(p.x-x)>w/2+14)continue
     const b=bubbles.get(p.id)
     tag(p,p.name,66,false)
     if(b?.until>performance.now())tag(p,b.text,92,true)
@@ -300,7 +329,8 @@ async function boot(){
   const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({id,title,launch,namespace,featured})=>({id,title,launch,namespace,featured:featured===true}))
   if(listings?.length)save('catalog',listings)
   const available=listings?.length?listings:local('catalog',[])
-  api.catalog=catalog(available)
+  api.catalog=catalog(available.filter(o=>o.id!=='lanterns'))
+  api.catalog.push({id:'lanterns',title:'Lanterns'})
   const id=scope==='guest'?local('seed','u-'+crypto.randomUUID().replaceAll('-','').repeat(2)):scope
   save('seed',id)
   const n=parseInt(id.slice(-6),16)||101

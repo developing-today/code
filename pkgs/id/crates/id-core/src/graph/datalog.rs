@@ -832,7 +832,7 @@ pub fn evaluate_with_source(
                     }
                 }
             }
-            if !grew || next_delta.is_empty() { break; }
+            if !grew || next_delta.by_predicate.is_empty() { break; }
             prev_delta = next_delta;
             round += 1;
         }
@@ -843,4 +843,97 @@ pub fn evaluate_with_source(
     let snapshot = source.visible_frontier(policy).map_err(|_| DatalogError::InvalidProgram("frontier failed"))?;
     let returned = u32::try_from(derived.len()).unwrap_or(u32::MAX);
     Ok(Evaluation { derived, strata: program.stratum_count, snapshot, cost: Cost { scanned, returned } })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::collections::BTreeSet;
+    use proptest::prelude::*;
+
+    use super::super::query::{DisclosureProfile, GraphReadPolicy, Snapshot, StoredAssertion, Variable};
+    use super::super::term::{MAX_TERM_BYTES, Term, Triple};
+    use super::{Arg, DatalogError, DatalogLimits, Literal, Program, Rule, compile, evaluate, evaluate_with_source};
+    use crate::id_shape::{ContentId, HashProfile};
+    use crate::signed_envelope::{EnvelopeId, LogicalGraphId};
+
+    struct SetPolicy { allowed: BTreeSet<[u8; 32]>, disclosure: DisclosureProfile }
+    impl GraphReadPolicy for SetPolicy {
+        fn may_read(&self, g: &LogicalGraphId) -> bool { self.allowed.contains(g.as_bytes()) }
+        fn authority_generation(&self) -> u64 { 1 }
+        fn disclosure_profile(&self) -> DisclosureProfile { self.disclosure }
+    }
+
+    fn t(s: &str) -> Term { Term::typed(1, s.as_bytes().to_vec()) }
+    fn sa(rec: u8, g: [u8; 32], s: &str, p: &str, o: &str) -> StoredAssertion {
+        StoredAssertion {
+            record: EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [rec; 32])),
+            index: 0, graph: LogicalGraphId::new(g), triple: Triple::new(t(s), t(p), t(o)), source_record: None,
+        }
+    }
+
+    #[test]
+    fn oversize_term_and_low_disclosure_fail_closed() {
+        let big = Term::typed(1, vec![b'x'; MAX_TERM_BYTES + 1]);
+        let bad = Program { rules: vec![Rule {
+            head_predicate: big, head_subject: Arg::Var(Variable::new("x").unwrap()), head_object: Arg::Var(Variable::new("y").unwrap()),
+            body: vec![Literal { negated: false, predicate: t("e"), subject: Arg::Var(Variable::new("x").unwrap()), object: Arg::Var(Variable::new("y").unwrap()) }],
+        }] };
+        assert!(matches!(compile(&bad), Err(DatalogError::InvalidProgram(_))));
+
+        let prog = Program { rules: vec![
+            Rule { head_predicate: t("reach"), head_subject: Arg::Var(Variable::new("x").unwrap()), head_object: Arg::Var(Variable::new("y").unwrap()),
+                body: vec![Literal { negated: false, predicate: t("edge"), subject: Arg::Var(Variable::new("x").unwrap()), object: Arg::Var(Variable::new("y").unwrap()) }] },
+            Rule { head_predicate: t("reach"), head_subject: Arg::Var(Variable::new("x").unwrap()), head_object: Arg::Var(Variable::new("z").unwrap()),
+                body: vec![Literal { negated: false, predicate: t("edge"), subject: Arg::Var(Variable::new("x").unwrap()), object: Arg::Var(Variable::new("y").unwrap()) },
+                    Literal { negated: false, predicate: t("reach"), subject: Arg::Var(Variable::new("y").unwrap()), object: Arg::Var(Variable::new("z").unwrap()) }] },
+        ] };
+        let compiled = compile(&prog).unwrap();
+        assert!(compiled.strata[0].rules[0].positive_query().is_some());
+        let (g1, g2) = ([1u8; 32], [2u8; 32]);
+        let s_pub = Snapshot::new(vec![sa(1, g1, "a", "edge", "b")]);
+        let s_mix = Snapshot::new(vec![sa(1, g1, "a", "edge", "b"), sa(2, g2, "b", "edge", "c")]);
+        let pol = SetPolicy { allowed: BTreeSet::from([g1]), disclosure: DisclosureProfile::LowDisclosure };
+        let lim = DatalogLimits { max_strata: 4, max_derived_tuples: 64, max_steps: 512 };
+        let r_pub = evaluate_with_source(&compiled, &s_pub, &pol, &lim).unwrap();
+        let r_mix = evaluate_with_source(&compiled, &s_mix, &pol, &lim).unwrap();
+        assert_eq!(r_pub.derived, r_mix.derived);
+        assert_eq!(r_pub.snapshot, r_mix.snapshot);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, cases: 48, ..ProptestConfig::default() })]
+        /// Oracle: compiled `evaluate_with_source` over `Snapshot` matches `datalog::evaluate`
+        /// tuple-for-tuple across stratified recursive + negated programs.
+        #[test]
+        fn compiled_evaluate_with_source_matches_snapshot_oracle(
+            edges in prop::collection::vec((0u8..2, 0u8..4, 0u8..4), 0..10),
+            blocked in prop::collection::vec((0u8..2, 0u8..4), 0..4),
+        ) {
+            let mut rows = Vec::new();
+            for (i, (g, a, b)) in edges.into_iter().enumerate() {
+                rows.push(sa(u8::try_from(i + 1).unwrap(), [g; 32], &format!("n{a}"), "edge", &format!("n{b}")));
+            }
+            for (i, (g, a)) in blocked.into_iter().enumerate() {
+                rows.push(sa(u8::try_from(i + 100).unwrap(), [g; 32], &format!("n{a}"), "blk", &format!("n{a}")));
+            }
+            let snap = Snapshot::new(rows);
+            let prog = Program { rules: vec![
+                Rule { head_predicate: t("r"), head_subject: Arg::Var(Variable::new("x").unwrap()), head_object: Arg::Var(Variable::new("y").unwrap()),
+                    body: vec![Literal { negated: false, predicate: t("edge"), subject: Arg::Var(Variable::new("x").unwrap()), object: Arg::Var(Variable::new("y").unwrap()) }] },
+                Rule { head_predicate: t("r"), head_subject: Arg::Var(Variable::new("x").unwrap()), head_object: Arg::Var(Variable::new("z").unwrap()),
+                    body: vec![Literal { negated: false, predicate: t("edge"), subject: Arg::Var(Variable::new("x").unwrap()), object: Arg::Var(Variable::new("y").unwrap()) },
+                        Literal { negated: false, predicate: t("r"), subject: Arg::Var(Variable::new("y").unwrap()), object: Arg::Var(Variable::new("z").unwrap()) }] },
+                Rule { head_predicate: t("ok"), head_subject: Arg::Var(Variable::new("x").unwrap()), head_object: Arg::Var(Variable::new("y").unwrap()),
+                    body: vec![Literal { negated: false, predicate: t("r"), subject: Arg::Var(Variable::new("x").unwrap()), object: Arg::Var(Variable::new("y").unwrap()) },
+                        Literal { negated: true, predicate: t("blk"), subject: Arg::Var(Variable::new("y").unwrap()), object: Arg::Var(Variable::new("y").unwrap()) }] },
+            ] };
+            let pol = SetPolicy { allowed: BTreeSet::from([[0u8; 32]]), disclosure: DisclosureProfile::LowDisclosure };
+            let lim = DatalogLimits { max_strata: 4, max_derived_tuples: 128, max_steps: 4096 };
+            let expected = evaluate(&prog, &snap, &pol, &lim).unwrap();
+            let got = evaluate_with_source(&compile(&prog).unwrap(), &snap, &pol, &lim).unwrap();
+            prop_assert_eq!(got.derived, expected.derived);
+            prop_assert_eq!(got.snapshot, expected.snapshot);
+        }
+    }
 }
