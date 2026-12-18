@@ -19,7 +19,7 @@ import { MenuItem, blockTypeItem, liftItem, redoItem, selectParentNodeItem, undo
 import { Fragment, type Mark, type MarkType, Node, Schema, Slice } from "prosemirror-model";
 import { schema as basicSchema } from "prosemirror-schema-basic";
 import { addListNodes } from "prosemirror-schema-list";
-import { EditorState, type Plugin, Selection, TextSelection, type Transaction } from "prosemirror-state";
+import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "prosemirror-state";
 import { ReplaceStep } from "prosemirror-transform";
 import { EditorView } from "prosemirror-view";
 import { createActiveLinePlugin } from "./active-line";
@@ -31,7 +31,12 @@ import { ImageNodeView } from "./image-node-view";
 import { createImageUploadPlugin } from "./image-upload";
 import { createIndentPlugin } from "./indent";
 import { createSearchPlugins } from "./search-panel";
-import { createWrapPlugins } from "./wrap";
+import {
+  EDITOR_PREFERENCES_EVENT,
+  loadEditorPreferences,
+  type EditorPreferences,
+} from "./settings-identity";
+import { createWrapPlugins, toggleWrap, wrapPluginKey } from "./wrap";
 import { MAX_STEPS_MESSAGE_BYTES, stepWireSize } from "./collab-step-budget";
 
 /**
@@ -787,8 +792,36 @@ export function initEditor(
   // Add syntax highlighting + line numbers for code_block nodes
   plugins.push(createSyntaxHighlightPlugin({ filename, lineNumbers: true }));
 
-  // Add word wrap toggle (default: ON, toggle with Alt+Z)
-  plugins.push(...createWrapPlugins({ defaultEnabled: true }));
+  // Add word wrap toggle (toggle with Alt+Z). The default comes from
+  // the persisted editor preferences (#26267); Alt+Z stays a live,
+  // per-editor toggle on top of it.
+  plugins.push(...createWrapPlugins({ defaultEnabled: loadEditorPreferences().wrap }));
+
+  // Apply editor preferences live (#26267): the settings panel fires
+  // EDITOR_PREFERENCES_EVENT on every change; open editors follow the
+  // wrap default and the cursor presentation without a reload.
+  plugins.push(
+    new Plugin({
+      view: (view) => {
+        const applyPrefs = (prefs: EditorPreferences) => {
+          view.dom.classList.toggle("id-editor-native-caret", prefs.cursor === "native");
+          const wrapState = wrapPluginKey.getState(view.state);
+          if (wrapState && wrapState.enabled !== prefs.wrap) {
+            toggleWrap(view.state, view.dispatch);
+          }
+        };
+        applyPrefs(loadEditorPreferences());
+        const onPrefsChange = (event: Event) => {
+          const detail = (event as CustomEvent<EditorPreferences>).detail;
+          applyPrefs(detail ?? loadEditorPreferences());
+        };
+        window.addEventListener(EDITOR_PREFERENCES_EVENT, onPrefsChange);
+        return {
+          destroy: () => window.removeEventListener(EDITOR_PREFERENCES_EVENT, onPrefsChange),
+        };
+      },
+    }),
+  );
 
   // Add line number toggle (Alt+L) — shown by default, CSS class hides them
   plugins.push(

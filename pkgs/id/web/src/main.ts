@@ -22,7 +22,14 @@ import {
   saveIdentity,
   updateDisplayName,
 } from "./identity-session";
-import { clientIdForDisplay } from "./settings-identity";
+import {
+  clientIdForDisplay,
+  EDITOR_PREFERENCES_EVENT,
+  loadEditorPreferences,
+  saveEditorPreferences,
+  type CursorPreference,
+  type EditorPreferences,
+} from "./settings-identity";
 import { closeDownloadMenu, toggleDownloadMenu } from "./download-menu";
 import { closeImageBrowser } from "./image-browser";
 import { createNavigation } from "./navigation";
@@ -32,7 +39,7 @@ import { createEditorTagLoadGuard } from "./editor-tag-load";
 import { isCopyFileResponse, isNewFileResponse, isRenameFileResponse, isSaveFileResponse } from "./file-op-responses";
 import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
-import { cycleTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
+import { cycleTheme, getTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
 
 /**
  * The offline-draft store (#16808), opened lazily on first use.
@@ -457,8 +464,43 @@ function refreshSettingsClientId(): void {
   }
 }
 
+/**
+ * Wire the settings page's Editor Preferences panel (#26267): theme,
+ * word wrap and cursor controls backed by the settings-identity.ts
+ * storage record. Every change persists immediately and applies live —
+ * theme through setTheme, wrap/cursor through the
+ * EDITOR_PREFERENCES_EVENT that open editors listen for — so nothing
+ * needs a reload. No-op off the settings page.
+ */
+function initEditorPreferences(): void {
+  const themeSelect = document.getElementById("editor-pref-theme") as HTMLSelectElement | null;
+  const wrapCheckbox = document.getElementById("editor-pref-wrap") as HTMLInputElement | null;
+  const cursorSelect = document.getElementById("editor-pref-cursor") as HTMLSelectElement | null;
+  if (!themeSelect && !wrapCheckbox && !cursorSelect) return;
+
+  const prefs = loadEditorPreferences();
+  if (themeSelect) themeSelect.value = prefs.theme;
+  if (wrapCheckbox) wrapCheckbox.checked = prefs.wrap;
+  if (cursorSelect) cursorSelect.value = prefs.cursor;
+
+  const applyChange = () => {
+    const next: EditorPreferences = {
+      theme: (themeSelect?.value as Theme | undefined) ?? prefs.theme,
+      wrap: wrapCheckbox?.checked ?? prefs.wrap,
+      cursor: (cursorSelect?.value as CursorPreference | undefined) ?? prefs.cursor,
+    };
+    saveEditorPreferences(next);
+    if (next.theme !== getTheme()) setTheme(next.theme);
+    window.dispatchEvent(new CustomEvent(EDITOR_PREFERENCES_EVENT, { detail: next }));
+  };
+  themeSelect?.addEventListener("change", applyChange);
+  wrapCheckbox?.addEventListener("change", applyChange);
+  cursorSelect?.addEventListener("change", applyChange);
+}
+
 function initSettingsIdentity(): void {
   refreshSettingsClientId();
+  initEditorPreferences();
 
   const input = document.getElementById("display-name-input") as HTMLInputElement | null;
   if (!input) return; // Not on settings page
