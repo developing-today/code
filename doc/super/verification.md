@@ -89,3 +89,153 @@ Merged at 83dcfd97e11e. [117 tests and Worker restart](https://github.com/develo
 |     96 |                8.632 |               683.928 |              681.515 |             976.905 |                 16 / 16 |
 
 All ordered deliveries arrived, but the full-room test missed every timing target. This is a paced loopback test that waits for the slowest receipt before proceeding. It does not simulate an incoming queue growing without bound. The same UI can draw at 60 Hz locally while peers are almost a second behind. Verify client prediction and real network traffic separately.
+
+## Public deliveries and follow-up evidence · 18 December
+
+[Item-by-item review](status.md) · [Acceptance tests](granular-breakdown.md) · [Play Super](https://id-launchpad.developing-today.workers.dev/try/super/)
+
+The release workflow gates publication on built web assets. The container job can finish separately. Compare the [active revision](https://id-launchpad.developing-today.workers.dev/version) before assuming a merged feature is public.
+
+| Scope                       | Revision and evidence                                                                                                                                                  | Result                                                                                                                                                                                                                                                                                                   |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| First public release        | [fdefaf338770](https://github.com/developing-today/code/actions/runs/50297208106) and [live browser probe](https://github.com/dezren39/fleet/actions/runs/50302133491) | Two distinct guest sessions saw one another, the first observed the second leave and the second reloaded offline. Verified CSP, MIME types, guest listing, a rendered hotel and 426 on a non-upgrade request. No production chat, scores, mail or edited fixtures.                                       |
+| Scored court                | [ef09fd212c1c](https://github.com/developing-today/code/actions/runs/50298860855)                                                                                      | Publisher and public revision check succeeded. Separate from exercising a signed-in competition.                                                                                                                                                                                                         |
+| Rotation and routes         | [83dcfd97e11e](https://github.com/developing-today/code/actions/runs/50300184070)                                                                                      | Checked publisher and live revision.                                                                                                                                                                                                                                                                     |
+| Cabinet recordings and mail | [#27716 Chromium](https://github.com/dezren39/fleet/actions/runs/50301548900)                                                                                          | 113 checks, Bricks manual vs live progression, review, restart and deletion. Replay of Rally and Lanterns and pool interaction. The earlier fixture omitted the audio module. The corrected server retains an explicit allowlist. Postcard tests use isolated accounts.                                  |
+| Delivery batching           | [#27727 Worker and benchmark](https://github.com/developing-today-forks/fleet/actions/runs/50301882035)                                                                | 127 tests and an isolated SQLite restart. Watchers can receive several poses in order while legacy peers receive each individually.                                                                                                                                                                      |
+| Identity and return         | [#27738 full route](https://github.com/developing-today-forks/fleet/actions/runs/50303108737)                                                                          | 117 tests. First-connection scope, keeping recovery pending across three sockets, a warehouse kick and adjacent note windows. Two local Chromium sessions reached the warehouse, made the outbound and return trip, restored the saved stop and observed departure. 112 peer poses, 115 acknowledgments. |
+
+### Public cold requests and early loading
+
+The first live runner reported 182 ms for HTML, 156 ms for the entry module, 175 ms for the service worker, 178 ms for CSS, 357 ms for the catalog and 14 ms for a refused non-upgrade request. These were individual sequential probes. A browser can overlap those requests. The [startup test](https://github.com/dezren39/fleet/actions/runs/50303423835) deliberately delayed the entry module by 120 ms. The browser made one private catalog request. On the phone viewport the request started at 25 ms, the module finished at 156.5 ms and first draw finished at 195.9 ms. On desktop those times were 13.3, 157 and 189.2 ms. The wider job failed at Garden because its shared plot has a separate API and canvas. The startup assertions passed. See #27731 and #27743. Measure warm and cold end-user delays before attributing a production gain.
+
+### Room throughput
+
+[One paired experiment](https://github.com/developing-today-forks/fleet/actions/runs/50301882035) in isolated workerd. Sixteen synchronized bursts, 96 movers and a minimum interval of 150 ms. Each mode received 1,536 acknowledgments and 145,920 ordered updates. A 5 ms grouping window applies only to ordinary poses.
+
+| Protocol                   | Peer frames | Updates/s |  Ack p50 / p95 ms | Peer p95 ms | Burst p95 ms | Bursts >150 ms |
+| -------------------------- | ----------: | --------: | ----------------: | ----------: | -----------: | -------------: |
+| [Legacy](room-legacy.json) |     145,920 |    23,970 | 232.164 / 365.149 |     364.343 |      407.798 |             16 |
+| [Batched](room-batch.json) |       3,071 |    58,103 |  34.572 / 200.374 |     234.257 |      248.347 |              1 |
+
+[Repeated SQLite experiment](https://github.com/dezren39/fleet/actions/runs/50303420836) on another runner. Both sides batch deliveries. The optional protocol also groups up to 16 distinct movers into one transaction with a 2 ms timer. The following four samples ran in order, each with 16 full-room bursts. Each delivered all 145,920 updates within the burst budgets at 96. A smaller eight-person group trial had one burst over budget. A single slow burst represents 6.25% of the samples and can dominate p95. Compare treatments within a runner, and avoid treating a fast paced run as a sustainable arrival rate.
+
+| Mode                       | Single mover median ms | 96 movers ack p50 / p95 ms | All receipts p95 ms |
+| -------------------------- | ---------------------: | -------------------------: | ------------------: |
+| [Control 1](control1.json) |                  1.603 |            32.437 / 50.109 |              83.377 |
+| [Group 1](group1.json)     |                  4.803 |            10.614 / 33.947 |              58.229 |
+| [Group 2](group2.json)     |                  4.676 |            11.289 / 34.807 |              54.115 |
+| [Control 2](control2.json) |                  1.482 |            32.248 / 48.838 |              84.245 |
+
+Keep group commits off in ordinary clients. The lone sender pays for a timer that gains nothing. #27744 tracks a sparse bypass and further fault injection. #27718 tracks admission, egress and fixed-rate backpressure. A 96-socket ceiling is still in force.
+
+### Four million native descriptors
+
+[Graph trial](https://github.com/developing-today-forks/fleet/actions/runs/50303662168) · [raw measurements and query plans](native4.json) · #27746. One fresh SQLite file contained 4,000,031 ID objects, 2,000,031 blobs, a million events and two million publication references. The relaxed bulk rebuild took 248.52 s plus 16.74 s for indexes. The 6,206,263,296-byte file included a 106,348,544-byte extra index. Over 500 intersection reads, p95 fell from 0.651 ms to 0.310 ms with that index. Incoming links measured 0.416 ms p95. Actor-only reverse pages reached 1.003 ms p95 and 3.724 ms p99.
+
+This test excludes durable ingestion, HTTP, authentication and full-text indexing. At this mix, allow about 15.5 GB for 10M, 62 GB for 40M or 155 GB for 100M descriptors before journaling, temporary space and replication. Those are estimates. Compare smaller binary keys with interning and denser posting lists in one file against 10 or 25 partitions with stable merge cursors. Verify revocations, crash recovery, byte budgets and read amplification before raising any cap. A 100M integer edge case does not certify a 100M native object store.
+
+### Cabinet and recovery checks
+
+The [corrected browser sweep](https://github.com/dezren39/fleet/actions/runs/50304677816) on 05bd0c95 verified the launch surfaces of all 24 initial selections. Rally and Lanterns were played in the hotel. Nineteen external player games rendered, including a ready Garden plot with a read-only API. Three additional live games loaded their shells with outbound sessions disabled. The harness checked a manual tick specifically on Bricks. This exercise excludes ranked competition, multiplayer quality and end-to-end completion of every external title.
+
+[First offline trial](https://github.com/developing-today-forks/fleet/actions/runs/50304965732) and [follow-up](https://github.com/dezren39/fleet/actions/runs/50305384797) exercised a two-game fixture staged using the candidate player and release generator. Starting from Switchback, Chromium anonymously fetched a collection, disconnected, opened Bricks in a frame, stepped it once, confirmed storage isolation, reconnected and removed only the collection. The second run also observed two guests and exercised the reception feedback destination without posting. No real support message, mail or feedback was sent.
+
+Both jobs had separate unit test failures. #27757 covers a mock that reused one owner's storage for another. The second build's movement driver overwrote its own step wrapper and a simulated map retained a search string after recreating the panel. Keep those runs visible when interpreting later checks.
+
+### Shared table and motion regression
+
+[Final #27754 runner](https://github.com/dezren39/fleet/actions/runs/50306333721) at d9fd3f24 passed 155 tests, no skips. The Worker accepted two visitors and exercised chat, spectator state, a revision race, invalid motion, departure and SQLite restart. Sixteen ping/pong samples in the local process had 0.227 ms median and 0.280 ms p95. Those figures exclude database work and transport across the public network. The merge reached main as [ba4024ae](https://github.com/developing-today/code/pull/27754).
+
+The [earlier failing revision](https://github.com/dezren39/fleet/actions/runs/50306059020) had 147 of 155 checks. The last eight failures were in the movement and search fixtures tracked by #27761. The replacement preserves the wrapper with its explicit object collection and clears the fake search field when the map is rebuilt. The layout test now models separate browser stores.
+
+[Production #27716](https://github.com/developing-today/code/actions/runs/50302110507) served 08953eb22d89 when checked at 13:43 UTC. This establishes the hosted revision. The mail tests still use isolated identities.
+
+### Server station receipts
+
+[Station Chromium and Worker trial](https://github.com/dezren39/fleet/actions/runs/50307318808) on a5e7dfb0. Six new registration tests including cold restart, account separation, legacy rescue, eviction and a fresh device passed. Two guests saw 116 peer poses and 119 acknowledgments on the way to and from 101,2. The desktop route covered Rally, Lanterns and pool. The phone check covered two orientations. An anonymous cabinet collection download was verified again. See [protocol and recovery limits](../../pkgs/id-explorer/super/registration.md).
+
+One of 180 tests failed. The cache cleanup fixture still expected shell 6 to survive the migration to 7. Correct the test alongside future version changes and assert the unrelated player, store and journal caches survive. See #27706. No account access, form submission or production fixture edits are part of this test.
+
+The [corrected migration](https://github.com/dezren39/fleet/actions/runs/50307822648) at 1df8c6f5 passed all 180 tests without skips. The extra benchmark command in the same job failed before running because its graph codec needed npm dependencies. [#27764](https://github.com/developing-today/code/pull/27764) merged at 318b1e78. The newer fixture enumerates historical cache names from the active version.
+
+### Motion, identity and backroom routes
+
+[First integrated trial of #27751 and #27769](https://github.com/dezren39/fleet/actions/runs/50308112306) at 00875667 passed 197 tests, the SQLite restart and the two-visitor browser trip with 117 peer poses, 120 acknowledgments and four trip packets. Both the anonymous cabinet collection and the assisted flight to 101,2 worked. Guests exchanged chat, a wave, a dance and a sticker. These were loopback tests. Two chat actions reached the peer in 120 and 110 ms including Playwright input and browser scheduling. The previous two readings were 203 and 265 ms. Use #27710 and instrument pointer event, WebSocket send, accept, broadcast and first paint independently before comparing against a 10 ms goal. A local echo can hide transport time but cannot stand in for acceptance.
+
+Two other browser guests drew from the same deck, edited and racked the pool table, played a shot, then sat on opposite sides of a chess table and played e4 and e5 across a flip. The desktop guest next tried to walk through that table. It stopped near (507,1490). The kitchen test timed out. #27771 routes both players along the west aisle instead. No collision or server check was relaxed.
+
+[Phone chat and sticker](screenshots/super-online-sticker.png) · [Flipped chess position](screenshots/super-props-chess.png) · [Shared billiards](screenshots/super-props-break.png) · [Nearby motion review](screenshots/super-nearby.png)
+
+### Durable graph baseline
+
+[Runner and workload](https://github.com/dezren39/fleet/actions/runs/50308177257) · [raw data](durable-baseline.json) · [method](../../pkgs/id-explorer/super/native-durable.md) · #27763
+
+SQLite 3.54.1, Node 24.24.0, WAL, synchronous FULL, production search triggers, local synthetic POST requests through graphResponse. In 69.67 s the trial completed 59,392 publications with 237,632 objects and 118,848 blobs. It reopened a 561,930,240-byte file, verified the latest post, checked row counts and passed quick_check. No D1, R2, network transit, identity provider, competing writer or simulated power cut is in this measurement.
+
+| Writer configuration    | Events/s | Complete group p95 ms | Complete group p99 ms |
+| ----------------------- | -------: | --------------------: | --------------------: |
+| 1 event, writer alone   |    663.9 |                 1.681 |                13.172 |
+| 32 events, writer alone |    975.8 |                84.256 |                87.387 |
+| 1 event, two readers    |    598.4 |                 2.419 |                14.252 |
+| 32 events, two readers  |    842.1 |                56.765 |                89.079 |
+
+The 32-event groups trade slower acknowledgments for higher throughput. Keep commits individual in the live path. Test adaptive groups with both a byte ceiling and a one-millisecond maximum wait, then compare ten partitioned writers against one writer at ten times this load. Include the 140.14 ms p99 of initial filling. Confirm crash recovery, nonce retries, index costs and cost per million events.
+
+Two reader threads compared the primary with the sealed projection at the same watermark while the writer continued. Rows below are read service times.
+
+| Source and activity | Samples | p50 ms | p95 ms | p99 ms | Over 1 ms |
+| ------------------- | ------: | -----: | -----: | -----: | --------: |
+| primary · hot       |    9310 |  0.562 |  0.820 |  1.227 |       220 |
+| sealed · hot        |    9310 |  0.108 |  0.176 |  0.299 |         2 |
+| primary · tail      |    9310 |  0.560 |  0.917 |  1.565 |       344 |
+| sealed · tail       |    9310 |  0.111 |  0.187 |  0.484 |         3 |
+| primary · dense     |    9310 |  0.715 |  1.098 |  1.676 |       862 |
+| sealed · dense      |    9310 |  0.273 |  0.417 |  0.815 |        37 |
+| primary · sparse    |    9310 |  0.245 |  0.451 |  0.987 |        93 |
+| sealed · sparse     |    9310 |  0.202 |  0.329 |  0.493 |        23 |
+| primary · absent    |    9310 |  0.158 |  0.280 |  0.532 |        49 |
+| sealed · absent     |    9310 |  0.149 |  0.264 |  0.298 |         4 |
+
+The [first candidate query trial](https://github.com/developing-today-forks/fleet/actions/runs/50308879570) passed 11 tests including 288 boundary cases. It encountered SQLite 261 during the second concurrent smoke round, before the timing trial. See #27774. The next harness arms both connections in order before releasing the shared barrier.
+
+[Production #27727](https://github.com/developing-today/code/actions/runs/50302415922) served 2d36b652cfa6 at 13:53 UTC. Verify subsequent publications separately.
+
+### Two-player kitchen, desk and block controls
+
+[Second walkthrough](https://github.com/dezren39/fleet/actions/runs/50309264989) at df0e78b9 passed 198 tests without skips. Both Chromium profiles negotiated matching revisions for cards (2), pool (5), chess (3) and fridge (2). Participants also checked an empty fridge after reload, a dry tap, the unplugged monitor, the ball mouse, all 71 keyboard buttons and the enlarged phone keyboard. The guest report boundary held. A saved room block persisted after a fresh page, and chat delivery resumed after unblocking.
+
+[CRT and physical keys](screenshots/super-props-computer.png) · [Phone keyboard](screenshots/super-props-keyboard.png) · [Fridge](screenshots/super-props-fridge.png) · [Test script](../../pkgs/id-explorer/super/prop-smoke.mjs)
+
+The generated cabinet's node test passed. Its separate mobile browser test found that a queued input during pause recorded correctly but the highlight waited for a tick. #27776 requires immediate visual feedback without advancing the live state. Check the pending input separately from the last simulated lane. The optional offline cabinet and both Super travel paths passed again.
+
+Room blocks stop chat delivery both ways. Other people can still see the blocker. Reports are private and expire after seven days. There is no staff notification. Keyboard and screen-reader checks still need hardware coverage. See [room controls](../../pkgs/id-explorer/super/safety.md).
+
+### Cross-run comparison for #27770
+
+[Second runner](https://github.com/developing-today-forks/fleet/actions/runs/50309503896) · [raw data](durable-candidate.json). Eleven tests passed, including 288 boundary cases. The same 59,392 requests produced the same counts and file size, with successful reopen and quick_check. The trial took 124.55 s. This included independent workers, full-text indexing, conditional snapshot lookups and result validation.
+
+| Query            | First isolated p95 ms | Candidate isolated p95 ms | First loaded p95 ms | Candidate loaded p95 ms |
+| ---------------- | --------------------: | ------------------------: | ------------------: | ----------------------: |
+| primary · hot    |                 0.642 |                     0.858 |               0.820 |                   1.133 |
+| sealed · hot     |                 0.122 |                     0.170 |               0.176 |                   0.214 |
+| primary · tail   |                 0.632 |                     0.714 |               0.917 |                   1.259 |
+| sealed · tail    |                 0.203 |                     0.229 |               0.187 |                   0.227 |
+| primary · dense  |                 0.852 |                     0.970 |               1.098 |                   1.368 |
+| sealed · dense   |                 0.410 |                     0.449 |               0.417 |                   0.470 |
+| primary · sparse |                 0.249 |                     0.345 |               0.451 |                   0.507 |
+| sealed · sparse  |                 0.215 |                     0.310 |               0.329 |                   0.398 |
+| primary · absent |                 0.155 |                     0.253 |               0.280 |                   0.341 |
+| sealed · absent  |                 0.148 |                     0.237 |               0.264 |                   0.332 |
+
+The new plan uses two bounded seeks. The older query first materializes 257 candidates. On these two runs the new measurements were higher across every row, even on the unchanged hot and tail control queries. With concurrent reads, 32-event writes reached 217.56 ms p95 on the second runner. Do not infer speedup or causality from different machines. Compare the exact queries on the same data, alternate execution order and keep any measurable regressions out of the default path.
+
+[Final starter trial](https://github.com/developing-today-forks/fleet/actions/runs/50310262815) on 9877bad1 passed all 198 checks with no skips and a fresh end-to-end cabinet creation. The touch and keyboard run changed pace, paused, queued an input, advanced one tick, restarted, finished twelve deliveries, replayed, saved a personal result and cleared it. The starter stays local until an author deliberately integrates it into the catalog. [Five-minute guide](../../pkgs/id-explorer/super/new-cabinet.md). The hotel, chat, backroom, motion review and creator changes reached main in [#27769](https://github.com/developing-today/code/pull/27769) at 31bbdc1bc8f2. The public release and post-release guest probe require independent confirmation.
+
+### What remains before sign-off
+
+1. Verify a public revision that includes #27769, then repeat the independent guest probe. Use two real Android clients and an authenticated pair in an isolated environment to test camera transitions, sound, awards, discovery across profiles, private backup and restore. Record route failures and hardware frame times.
+2. Add consistent replay and ranking adapters where the host can observe all gameplay. Distinguish replayable controls from externally timed actions. Protect non-game content, mail and raw text. A room event is not equivalent to a signed transcript. The replay SDK has an explicit limit of 32,768 frames and 16 MiB. Plan streaming and verified checkpoints before longer sessions.
+3. Compare the candidate SQL on a single host. Extend native object counts with explicit disk guards. Keep the 96-socket admission ceiling until tests with 960 simultaneous visitors, slow consumers, replay after reconnect, multiple ingress gateways and measured costs justify an increase.
+4. Leave private instances, friend policy, player trade, administration and general profile progression unclaimed. Test access revocation and recording boundaries before opening any isolated or economic activity. Maintain the official world as the default.
+5. Recheck the [full breakdown](status.md), including languages, guest ABI, cross-device distribution, graph and cloud service requirements outside the hotel. Mark a bar met only when a linked check covers the whole claim.
