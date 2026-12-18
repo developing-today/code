@@ -35,3 +35,18 @@ verified history. A higher position in another history is not a match.
 
 These counts measure only this fixture, not a signed wire encoding, cache hit
 rate in production, real network latency, or a released replica behavior.
+
+## Synthetic placement trial (#27644)
+
+A single 4 KiB object stays fixed or follows demand after one or two
+consecutive qualifying windows. Requests count against the placement at the
+start of each window; a proposed move only affects later requests. On five
+windows of 20 requests to a new eligible region the two-window planner
+serves 60 locally, compared with zero for fixed placement, at one proposed
+4 KiB move. On six alternating windows the one-window rule proposes six
+moves and five reversals; fixed and two-window placement each serve 60
+requests locally and propose no moves. The fixture also checks that budget,
+residency eligibility, and available space constrain proposals independently.
+
+These are deterministic request counts for one toy trace, not observed
+latency, production cost, a shipped planner, or authorization to move data.
