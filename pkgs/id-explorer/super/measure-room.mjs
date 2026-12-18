@@ -1,4 +1,4 @@
-// Usage from pkgs/id-explorer: node super/measure-room.mjs (no arguments).
+// Usage from pkgs/id-explorer: node super/measure-room.mjs [--legacy].
 // Fixed-size loopback benchmark. No remote URL, credentials, user records or
 // production namespace. Emit one machine-readable JSON report on stdout.
 import assert from 'node:assert/strict'
@@ -11,7 +11,8 @@ import {performance} from 'node:perf_hooks'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {fileURLToPath} from 'node:url'
 
-if(process.argv.length!==2)throw Error('Usage: node super/measure-room.mjs')
+const legacy=process.argv[2]==='--legacy'
+if(process.argv.length!==(legacy?3:2))throw Error('Usage: node super/measure-room.mjs [--legacy]')
 const load=createRequire(import.meta.url)
 function dependency(name) {
   try {return load(name)}
@@ -36,7 +37,7 @@ const now=()=>performance.now()
 const round=n=>Math.round(n*1000)/1000
 const interval=150,sizes=[8,32,96],guests=[]
 const report={scope:'Isolated local workerd, one SQLite SuperWorld, Node WebSocket clients',
-  node:process.version,minimumIntervalMs:interval,levels:[]}
+  node:process.version,protocol:legacy?'legacy':'batch-1',minimumIntervalMs:interval,levels:[]}
 const storage=await mkdtemp(join(tmpdir(),'super-load-'))
 const options={
   cf:{},resourcePersistencePath:storage,isolatedResourcePersistencePath:storage,durableObjectsPersist:storage,
@@ -98,29 +99,55 @@ function receive(guest,raw) {
     guest.reject=false
     return
   }
-  if(!active||(m.type!=='pose'&&m.type!=='ack'))throw Error('Unexpected event '+m.type)
+  if(!active)throw Error('Unexpected event '+m.type)
   const arrived=now()
-  const move=active.moves.get(m.type==='pose'?m.player.id:guest.id)
+  const stats=active.stats
+  const bytes=Buffer.byteLength(raw)
+  if(m.type==='ack'){
+    stats.ackBytes+=bytes
+    return receipt(guest,null,m,arrived)
+  }
+  // Count the actual received UTF-8 envelope once, including shared self
+  // entries and separators, independently of the number of peer receipts.
+  stats.peerFrames++
+  stats.peerBytes+=bytes
+  stats.maxPeerFrameBytes=Math.max(stats.maxPeerFrameBytes,bytes)
+  if(legacy&&m.type==='pose')return receipt(guest,m.player,null,arrived)
+  if(legacy||m.type!=='poses'||!Array.isArray(m.players)||!m.players.length||m.players.length>96)
+    throw Error('Unexpected motion frame '+m.type)
+  let peers=0
+  for(const player of m.players){
+    if(player.id===guest.id){
+      const own=active.moves.get(guest.id)
+      if(!own||own.echo||player.x!==own.x||player.y!==spawn.y)throw Error('Invalid self echo')
+      own.echo=true
+      stats.selfRecords++
+      continue
+    }
+    receipt(guest,player,null,arrived)
+    peers++
+  }
+  if(!peers)throw Error('Empty peer frame')
+}
+function receipt(guest,player,ack,arrived) {
+  const move=active.moves.get(ack?guest.id:player.id)
   if(!move)throw Error('Unexpected sender')
   const stats=active.stats
   const latency=arrived-move.sent
-  if(m.type==='ack') {
+  if(ack) {
     assert.equal(move.ack,false)
-    assert.equal(m.n,guest.n)
-    assert.equal(m.x,guest.x)
-    assert.equal(m.y,spawn.y)
+    assert.equal(ack.n,guest.n)
+    assert.equal(ack.x,guest.x)
+    assert.equal(ack.y,spawn.y)
     move.ack=true
     stats.ack.push(latency)
-    stats.ackBytes+=Buffer.byteLength(raw)
   } else {
-    const player=m.player
     // The one-pixel step is unique per sender and sequence. This independent
     // per-recipient oracle catches a duplicate even if another peer is missing.
     if(player.id===guest.id||player.y!==spawn.y||player.x!==move.x||
       guest.seen.get(player.id)!==player.x-1)throw Error('Missing, duplicate, misdirected or unordered pose')
     guest.seen.set(player.id,player.x)
     stats.delivery.push(latency)
-    stats.peerBytes+=Buffer.byteLength(raw)
     if(--move.left===0)stats.slowestPeer.push(latency)
   }
   if(move.ack&&move.left===0){
@@ -145,7 +172,7 @@ async function addGuest() {
   })
   ws.addEventListener('error',()=>{if(!closing)fault??=Error('Guest socket error')})
   ws.accept()
-  ws.send(JSON.stringify({type:'hi',key:randomUUID(),name:guest.name,color:'#82b6f5'}))
+  ws.send(JSON.stringify({type:'hi',batch:legacy?undefined:1,key:randomUUID(),name:guest.name,color:'#82b6f5'}))
   await until('admission',()=>guest.joined&&guests.every(g=>g===guest||
     (g.seen.has(guest.id)&&guest.seen.get(g.id)===g.x)))
   return now()-start
@@ -153,7 +180,8 @@ async function addGuest() {
 async function sample(mode,rounds) {
   const count=guests.length
   const writers=mode==='single'?1:count
-  const stats={ack:[],delivery:[],slowestPeer:[],confirmed:[],burst:[],peerBytes:0,ackBytes:0,inputBytes:0}
+  const stats={ack:[],delivery:[],slowestPeer:[],confirmed:[],burst:[],peerBytes:0,ackBytes:0,inputBytes:0,
+    peerFrames:0,selfRecords:0,maxPeerFrameBytes:0}
   const start=now()
   for(let i=0;i<rounds;i++) {
     // Closed loop with no catch-up: a slow burst cannot overload the next one.
@@ -175,12 +203,17 @@ async function sample(mode,rounds) {
     if(fault)throw fault
   }
   const ms=now()-start
-  const moves=rounds*writers,peerFrames=moves*(count-1)
+  const moves=rounds*writers,peerDeliveries=moves*(count-1)
+  const {peerFrames,selfRecords,maxPeerFrameBytes}=stats
   assert.equal(stats.ack.length,moves)
-  assert.equal(stats.delivery.length,peerFrames)
+  assert.equal(stats.delivery.length,peerDeliveries)
+  assert.ok(peerFrames>0&&peerFrames<=peerDeliveries)
+  if(legacy)assert.equal(peerFrames,peerDeliveries)
   assert.equal(stats.slowestPeer.length,moves)
   assert.equal(stats.confirmed.length,moves)
-  return {rounds,writersPerBurst:writers,moves,peerFrames,ackFrames:moves,windowMs:round(ms),
+  return {rounds,writersPerBurst:writers,moves,peerFrames,peerDeliveries,selfRecords,maxPeerFrameBytes,
+    deliveriesPerFrame:round(peerDeliveries/peerFrames),ackFrames:moves,windowMs:round(ms),
+    peerDeliveriesPerSecond:round(peerDeliveries*1000/ms),
     movesPerSecond:round(moves*1000/ms),peerFramesPerSecond:round(peerFrames*1000/ms),
     outboundMbitPerSecond:round((stats.peerBytes+stats.ackBytes)*.008/ms),
     jsonBytes:{input:stats.inputBytes,ack:stats.ackBytes,peers:stats.peerBytes},
@@ -218,7 +251,8 @@ try {
     const single=await sample('single',8)
     const all=await sample('all',16)
     report.levels.push({guests:count,incrementalAdmissionMs:summary(joins),single,all})
-    console.error('Room guests',count,'all-mover peer frames/s',all.peerFramesPerSecond,
+    console.error('Room guests',count,report.protocol,'all-mover deliveries/s',all.peerDeliveriesPerSecond,
+      'peer frames/s',all.peerFramesPerSecond,'peer p95 ms',all.milliseconds.peerDelivery.p95,
       'ack p95 ms',all.milliseconds.authorityAck.p95,'slowest peer p95 ms',all.milliseconds.slowestPeerPerMove.p95)
   }
   if(fault)throw fault
