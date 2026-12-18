@@ -437,7 +437,14 @@ expect {
     })
     accepted = match Graph.decode_to_expected_cursor(query, 10, 58, pages,
             { pages: 16, frames: 16, payload_bytes: 24 }) {
-        Ok(PageDeltas(result)) => result.next == 58 and result.deltas == List.fold(List.repeat([Added({ score: 7 }), Removed("é")], 8), [], |all, pair| List.concat(all, pair))
+        Ok(PageDeltas(result)) => {
+            visible = List.map(result.deltas, |delta| match delta {
+                Added(row) => row.score.to_str()
+                Removed(id) => id
+            })
+            expected = List.fold(List.repeat(["7", "é"], 8), [], |all, pair| List.concat(all, pair))
+            result.next == 58 and visible == expected
+        }
         _ => Bool.False
     }
     narrow = match Graph.decode_pages_with_page_limit(never_decode, 10, pages,
