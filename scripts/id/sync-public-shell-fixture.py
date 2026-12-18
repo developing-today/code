@@ -41,18 +41,29 @@ def digest(data):
     return value
 
 
+def read_example(name):
+    content = (FIXTURE / name).read_bytes()
+    return content, decode(content)
+
+
+def encode_changed(original, value):
+    # Preserve exact bytes for a semantically unchanged input. In particular,
+    # its hash is part of the checker report and must not drift on a no-op.
+    return original if decode(original) == value else encode(value)
+
+
 def generate(binary):
     contract_bytes = CONTRACT.read_bytes()
     contract = decode(contract_bytes)
     pin = {key: contract[key] for key in ("version", "revision")}
     pin["digest"] = f"blake3:{digest(contract_bytes)}"
 
-    suite = decode((FIXTURE / "suite.json").read_bytes())
-    lock = decode((FIXTURE / "runner.lock.json").read_bytes())
-    listing = decode((FIXTURE / "listing/listing.json").read_bytes())
+    suite_original, suite = read_example("suite.json")
+    lock_original, lock = read_example("runner.lock.json")
+    listing_original, listing = read_example("listing/listing.json")
     for document in (suite, lock, listing):
         document["contract"] = pin
-    suite_bytes = encode(suite)
+    suite_bytes = encode_changed(suite_original, suite)
 
     # Run the normal checker on copies so failure never rewrites tracked files.
     # Only copy regular files from within the checked-in example.
@@ -119,8 +130,8 @@ def generate(binary):
     evidence[0]["digest"] = f"blake3:{digest(report_bytes)}"
     return {
         "suite.json": suite_bytes,
-        "runner.lock.json": encode(lock),
-        "listing/listing.json": encode(listing),
+        "runner.lock.json": encode_changed(lock_original, lock),
+        "listing/listing.json": encode_changed(listing_original, listing),
         "listing/report.json": report_bytes,
     }
 
