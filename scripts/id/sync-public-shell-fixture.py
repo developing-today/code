@@ -30,6 +30,8 @@ def decode(data):
 
 def validate_contract(contract):
     """Check metadata that the transcript checker does not compare."""
+    if not isinstance(contract, dict):
+        raise ValueError("shell contract root must be a JSON object")
     if (
         contract.get("contract") != "id-shell"
         or type(contract.get("version")) is not int
