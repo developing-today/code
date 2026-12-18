@@ -65,6 +65,22 @@ dialog closed. Historical readability is a separate check: changing signing
 authority neither supplies missing decryption material nor proves old content
 was wiped.
 
+A recovery status should keep three claims separate: **identity updated**
+(the successor can act), **history linked** (verified lineage links the old
+and successor envelopes), and **older content opened** (an authorized
+restore actually read and authenticated the selected older version).
+Do not infer the third from the first two. If a key or artifact is unavailable,
+show which check remains unverified without discarding a surviving local copy
+or silently switching the selection to the latest version.
+
+For a recovery drill, use synthetic old and new versions with different
+contents. After rotation, reopen after restart and confirm that the UI
+identifies the selected version, reports an authorized old-version read only
+after it succeeds, and does not substitute the current content when the older
+material is unavailable. The [sealed blob conformance tests](../reference/data-stores.md#sealed-blob-migration-conformance)
+cover local format and lineage boundaries; they are not a completed
+cross-device recovery drill.
+
 ## The directory
 
 The directory is the home-server account layer, in the crate `id-directory` (split step 6b, #4409). Its core type is `Directory`, with methods `new`, `open`, `replay`, `replay_read_only`, `append`, `sign_up`, `sign_up_keyed`, `add_key`, `remove_key`, `confirm_email`, `account_for` and `verify_account`, among others named in the library survey.
