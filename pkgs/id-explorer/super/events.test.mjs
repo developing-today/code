@@ -60,8 +60,10 @@ test('Spatial oracle • every festival combination preserves all collision foot
 test('Preference oracle • personal settings survive reload, stay separate from shared settings and fall back on cache corruption',()=>{
   const state={festival:[1,0,0],booth1:[1,3,1,1]}
   const local={}
-  const viewer=()=>({read:read(state),local:(k,f)=>local[k]??f,save:(k,v)=>local[k]=structuredClone(v)})
-  const a=viewer(),b=viewer()
+  const viewer=(store=local)=>({read:read(state),local:(k,f)=>store[k]??f,save:(k,v)=>store[k]=structuredClone(v)})
+  // The host scopes storage per profile. A reload of A reads A's edits,
+  // while B reads the shared design even if its first access happens later.
+  const a=viewer(),b=viewer({})
   const table=decorated.find(o=>o.booth==='booth6')
   assert.equal(boothTone(a,table,0,'plum'),'wine')
   assert.ok(keep(a,'festival',[2,1,0]))

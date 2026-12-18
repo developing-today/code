@@ -4,6 +4,7 @@ import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './sc
 import {floor,pitches,spawn as home} from "./floor.mjs"
 import {isDecor,serves,validDecor} from './events.mjs'
 import {trajectory} from './atmosphere.mjs'
+import {tableTransition} from './table-authority.mjs'
 // One official hotel. Route only /api/super/world to superRequest after session lookup.
 // Requires a SQLite-backed Durable Object binding named SUPER_WORLD.
 const LIMIT = 96, WINDOW = 65536, SPEED = 400
@@ -476,6 +477,11 @@ export class SuperWorld {
       if(a.trip) return send(ws,{type:'edit',key:k,...before,error:'In transit'})
       const checked=this.controls.interaction(k,p,m.value,before.value,now)
       if(checked.error) return send(ws,{type:'edit',key:k,...before,error:checked.error})
+      if(k==='pool'||k==='chess') {
+        const value=tableTransition(k,before.value,checked.value)
+        if(!value)return send(ws,{type:'edit',key:k,...before,error:k==='chess'?'Illegal board update':'Illegal pool update'})
+        checked.value=value
+      }
       let best=null
       if(k==='rally') {
         if(checked.value.turn) a.rally=startTurn(checked.value,now)

@@ -183,3 +183,35 @@ test('Commit oracle • a failed fixture write rolls back its log row and never 
   assert.equal(h.last(h.spectator).rev,1)
   await h.recover(1,{open:true})
 })
+
+test('Table authority • illegal edits leave the SQLite fixture, event stream and spectators untouched',async t=>{
+  const h=await hotel(t,'chess')
+  const opening=play(chessStart(),52,36)
+  await h.edit(h.a,0,opening)
+  const count=h.spectator.packets.length
+  const previous=h.log()
+  await h.edit(h.b,1,{...opening,flipped:true,ep:-1})
+  assert.deepEqual(h.last(h.b),{type:'edit',key:'chess',rev:1,value:opening,error:'Illegal board update'})
+  assert.equal(h.spectator.packets.length,count)
+  assert.deepEqual(h.log(),previous)
+  await h.recover(1,opening)
+})
+
+test('Table authority • a rejected impulse leaves no footprint and a corrected shot persists across restart',async t=>{
+  const h=await hotel(t,'pool')
+  const {balls:from}=rack()
+  const shot={from,angle:0,power:.86}
+  const counterfeit={id:'old-solver',balls:Array(16).fill(null),shot}
+  const count=h.spectator.packets.length
+  await h.edit(h.a,0,{...counterfeit,shot:{...shot,power:2}})
+  assert.equal(h.last(h.a).error,'Illegal pool update')
+  assert.equal(h.spectator.packets.length,count)
+  assert.deepEqual(h.log(),[])
+  assert.equal(h.fixture(),undefined)
+  await h.edit(h.b,0,counterfeit)
+  const value={balls:shoot(from,0,.86).at(-1),shot}
+  assert.deepEqual(h.last(h.b),{type:'edit',key:'pool',rev:1,value})
+  assert.deepEqual(h.last(h.spectator),h.last(h.b))
+  assert.deepEqual(h.log(),[{actor:'bob',key:'pool',rev:1,value}])
+  await h.recover(1,value)
+})
