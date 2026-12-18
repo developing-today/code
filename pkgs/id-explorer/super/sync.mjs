@@ -1,5 +1,6 @@
 import {postcardLink} from './postcards.mjs'
 import {safetyLink} from './safety.mjs'
+import {roomLink} from './places.mjs'
 // Local motion and drawing never wait for the network. Only the server advances
 // shared revisions. A disputed or oversized trace stays local until confirmed.
 import {replayTrip} from './tube.mjs'
@@ -32,7 +33,7 @@ function restorePoints(anchor,points) {
   return clean
 }
 
-export function connect(api) {
+export function connect(api,route=null) {
   const p=api.player
   const scope=api.owner?.()??'guest'
   const cache=api.local('room.v1',{})??{}
@@ -162,6 +163,16 @@ export function connect(api) {
   }
   const mail=postcardLink(online,send)
   const safety=safetyLink(online,send,api.say,api.clearSpeaker)
+  const link=roomLink(route,scope,online,send)
+  let admitted=!route,finishAdmission
+  const admission=new Promise(resolve=>{finishAdmission=resolve;if(!route)resolve(true)})
+  function denyRoom(){
+    if(closed)return
+    closed=true
+    dirty=false
+    stop()
+    api.roomDenied?.()
+  }
   // This is the cookie-backed Launchpad identity used at room admission.
   // A device save account may remain valid after logout and is not sufficient.
   const signed=scope!=='guest'
@@ -322,6 +333,7 @@ export function connect(api) {
       return
     }
     if(m.type==='postcard')return mail.receive(m)
+    if(m.type==='place')return link.receive(m)
     if(m.type==='safety'){
       if(m.blocks)dirty=true
       return safety.receive(m)
@@ -335,6 +347,9 @@ export function connect(api) {
         revoke()
         return
       }
+      if(!link.welcome(m))return denyRoom()
+      admitted=true
+      finishAdmission(true)
       attached=m.player.id
       safety.restore(m.blocks,m.at)
       reply=null
@@ -395,6 +410,7 @@ export function connect(api) {
     }
   }
   function disconnected() {
+    link.clear()
     safety.clear()
     privateStops=reply=null
     mail.clear()
@@ -418,6 +434,7 @@ export function connect(api) {
     checking=null
     clearTimeout(retry)
     const url=new URL('/api/super/world',location.href)
+    link.endpoint(url)
     url.protocol=url.protocol==='https:'?'wss:':'ws:'
     let ws
     try { ws=socket=new WebSocket(url) } catch {disconnected();return}
@@ -435,12 +452,13 @@ export function connect(api) {
       }
       if(ws!==socket||closed||ws.readyState!==1)return
       attached=expected
-      send({type:'hi',batch:1,registry:1,key,expected,...(recovering?{}:profile())})
+      send({type:'hi',batch:1,registry:1,key,expected,...link.hello(),...(recovering?{}:profile())})
     }
     leaseStart=performance.now()
     ws.onmessage=e=>{if(ws===socket&&!closed&&ws.readyState===1) receive(JSON.parse(e.data))}
     ws.onclose=e=>{
       if(ws!==socket) return
+      if(e.code===4004||(!admitted&&e.code!==4002))return denyRoom()
       if(e.code===4001) {closed=true;api.say('Active in another window')}
       if(e.code===4002)return revoke()
       disconnected()
@@ -465,6 +483,8 @@ export function connect(api) {
   }
   function offline(){ready=false;checking=null;socket?.close()}
   function stop() {
+    finishAdmission(false)
+    link.clear()
     checkpoint()
     safety.clear()
     privateStops=reply=null
@@ -496,5 +516,6 @@ export function connect(api) {
   const rallyInput=batch=>online()&&send({...batch,type:'rally-input'})
   const rallyScores=()=>online()?state.rallyScores?.value??[]:[]
   const withdrawScore=()=>online()&&send({type:'withdraw-score'})
-  return {safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
+  const rooms={ready:admission,current:link.current,request:guarded(link.request)}
+  return {rooms,safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop}
 }

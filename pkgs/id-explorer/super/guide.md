@@ -20,6 +20,10 @@ Across the center aisle, play Lanterns with F and J or tap the two pads. Drift i
 
 In the Launchpad player, eligible solo games have an optional recording control. Bricks, Paddle Ball, Pacifism and Asteroids provide board views. Other supported games show events. See [solo replay limits](../player/run-trail.md).
 
+## A room for your group
+
+Sign in to Launchpad and open **Hotel menu → Rooms → My room**. Your room starts closed. Name it and choose visitors from your contacts or copy an invite. Anyone signed in with a valid link can use it until you revoke it or block them. **Leave room** returns to the public hotel. These rooms record activity too. [Room controls](places.md), [admission and limits](places-server.md) and [two-account checks](signed-smoke.md).
+
 ## Your room controls
 
 The hotel menu has dances, a hat tip and stickers. Use **Room safety** to manage blocks. Block prevents room chat both ways for 30 days and hides the visitor on your screen. They can still see you in the public hotel. Signed-in visitors can report a recent message. Reports expire after seven days. There is no automatic penalty or guarantee of staff review. See [retention and limits](safety.md).

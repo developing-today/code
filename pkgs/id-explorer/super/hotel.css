@@ -347,3 +347,39 @@ iframe {
     flex-wrap: wrap;
   }
 }
+
+.super-rooms button {
+  margin: 4px 6px 4px 0;
+}
+.super-rooms label {
+  display: block;
+  margin: 12px 0 6px;
+}
+.super-rooms input:not([type="checkbox"]),
+.super-rooms textarea {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  border-radius: 9px;
+  border: 1px solid #81719c;
+  background: #171328;
+  color: inherit;
+  font: 16px / 1.4 monospace;
+  padding: 10px;
+}
+.super-rooms input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.super-rooms [role="status"] {
+  color: #7bf6d1;
+}
+.super-rooms details {
+  margin: 12px 0;
+}
+.super-rooms summary {
+  cursor: pointer;
+  padding: 10px 0;
+}

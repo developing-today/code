@@ -1,4 +1,5 @@
 import {placeLabel,wrapBubble} from './labels.mjs'
+import {account,takeRoom,storageKey,roomGate,rooms} from './places.mjs'
 import {choices,duration,interrupt,speech,stickers} from './expressions.mjs'
 import {contacts,editContact,friends} from './contacts.mjs'
 import {postcards} from './postcards.mjs'
@@ -21,13 +22,18 @@ import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
 
+const destination=takeRoom(window)
+const place=destination?.owner
+// A fragment navigation to a different room must replace all world state,
+// even when an invitation is opened in the currently running hotel tab.
+addEventListener('hashchange',()=>{if(destination||/^#(?:place|invite)/.test(location.hash))location.reload()})
 const $=id=>document.getElementById(id), canvas=$('world'), ctx=canvas.getContext?.('2d',{alpha:false})
 const dialog=$('panel'), compose=$('compose'), field=compose.querySelector('input')
 const player={...spawn,face:1,emote:'',jump:0,game:'',view:''}
 const held=new Set(), joy={x:0,y:0}, bubbles=speech(), chat=[]
 let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false, atmo, tube, travel, session
-function local(k,fallback){try{return JSON.parse(localStorage.getItem('super.'+scope+'.'+k))??fallback}catch{return fallback}}
-function save(k,v){try{localStorage.setItem('super.'+scope+'.'+k,JSON.stringify(v))}catch{say('Device storage full')}}
+function local(k,fallback){try{return JSON.parse(localStorage.getItem(storageKey(scope,place,k)))??fallback}catch{return fallback}}
+function save(k,v){try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
 function say(text){notice=text;till=performance.now()+2700}
 function release(){held.clear();joy.x=joy.y=0;$('stick').firstElementChild.style.transform='';$('run').classList.remove('active')}
 function clean(){for(const fn of exits.splice(0))fn();$('content').replaceChildren();release()}
@@ -79,6 +85,7 @@ function concealPrivate(){
   if(dialog.open)close()
 }
 function accountChanged(){
+  if(place){roomClosed=true;canvas.hidden=true;session?.stop()}
   concealPrivate()
   const root=panel('Account changed')
   $('exit').hidden=true
@@ -86,7 +93,21 @@ function accountChanged(){
   add(root,'p','Reload Super to join with your current Launchpad profile.')
   button(root,'Reload Super',()=>location.reload())
 }
-const api={owner:()=>scope,applySkin:()=>location.reload(),player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
+let roomClosed=false
+function roomDenied(){
+  roomClosed=true
+  concealPrivate()
+  session?.stop()
+  canvas.hidden=true
+  $('exit').hidden=true
+  $('status').textContent='Disconnected'
+  dialog.oncancel=e=>e.preventDefault()
+  roomGate(api,'Room unavailable',scope==='guest'
+    ?'Sign in to Launchpad and reopen your original room link.'
+    :'Check your connection and ask the owner for access or a current invitation.')
+  if(scope==='guest')link($('content'),'Open Launchpad','/try/store/')
+}
+const api={place,roomDenied,owner:()=>scope,applySkin:()=>location.reload(),player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
   sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args)}
 function log(...args){api.log(...args)}
 function express(value){
@@ -112,7 +133,8 @@ function launch(game,watch=false){
 }
 function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
 function menu(){
-  const root=panel('Super · '+player.name)
+  const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
+  button(root,'Rooms',()=>rooms(api))
   api.contacts.protect()
   button(root,'Read the room (R)',readRoom)
   for(const [id,label] of choices)button(root,label,()=>express(id))
@@ -132,7 +154,7 @@ function menu(){
   button(root,'My friends',()=>friends(api,menu)).disabled=!api.contacts.unlock()
   button(root,'Room safety',()=>roomSafety(api,menu))
   link(root,'Launchpad ↗','/try/store/')
-  add(root,'h3','In the hotel · '+(api.people().length+1))
+  add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
   for(const p of api.people()){
     const line=add(root,'div',api.contacts.label(p)+' · '+api.room(p.x,p.y)+' ');line.className='people'
     button(line,'Private contact',()=>editContact(api,menu,p)).disabled=!api.contacts.unlock()
@@ -142,7 +164,8 @@ function menu(){
     button(line,local(k,false)?'Unmute':'Mute chat',()=>{save(k,!local(k,false));clearSpeaker(p.id);menu()})
     button(line,'Block',()=>roomSafety(api,menu,p))
   }
-  add(root,'small','Names are self-chosen. The public room records activity, positions and chat. Device history can be managed in Route journal.')
+  add(root,'small','Names are self-chosen. The room records activity, positions and chat. Device history can be managed in Route journal.')
+  if(place)add(root,'small','Launchpad games and public feedback use their own services outside this room.')
   for(const s of chat.slice(-12)){
     if(api.safety.hidden(s.id)||local('mute.'+s.id,false))continue
     const row=add(root,'p',api.contacts.label(s)+' · '+s.text)
@@ -367,6 +390,7 @@ function render(dt){
   canvas.dataset.x=Math.round(player.x);canvas.dataset.y=Math.round(player.y)
 }
 function frame(t){
+  if(roomClosed)return
   const dt=Math.max(0,Math.min(.05,(t-previous)/1000));previous=t
   const input=directions()
   atmo.step(dt);player.drunk=atmo.drunk()
@@ -402,6 +426,7 @@ async function boot(){
   // Never put the personalized response in the service worker's shell cache.
   const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
   scope=store?.actor?.guest===false&&store.actor.id||'guest'
+  if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
   const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({id,title,launch,namespace,featured})=>({id,title,launch,namespace,featured:featured===true}))
   if(listings?.length)save('catalog',listings)
   const available=listings?.length?listings:local('catalog',[])
@@ -412,11 +437,28 @@ async function boot(){
   const n=parseInt(id.slice(-6),16)||101
   Object.assign(player,{id,name:local('name',store?.actor?.alias||defaultAlias(n)),color:local('color',colors[n%colors.length]),avatar:store?.actor?.avatar||encodePortrait(portraitFor(id)),hue:n%360})
   hide=local('hide',false)
-  Object.assign(api,connect(api))
+  Object.assign(api,connect(api,destination))
   api.contacts=contacts(api,()=>{$('spoken').textContent=''})
   addEventListener('storage',api.contacts.storage)
   document.addEventListener('visibilitychange',api.contacts.poll)
   addEventListener('pagehide',api.contacts.lock)
+  if(place){
+    $('exit').hidden=true
+    dialog.oncancel=e=>e.preventDefault()
+    roomGate(api,'Entering room','Checking access…')
+    const timeout=setTimeout(()=>{api.stop();roomDenied()},15000)
+    const admitted=await api.rooms.ready
+    clearTimeout(timeout)
+    if(!admitted||roomClosed)return
+    close()
+    document.querySelector('.sign b').textContent='ROOM'
+    $('exit').hidden=false
+    dialog.oncancel=e=>{e.preventDefault();close()}
+    $('talk').setAttribute('aria-label','Chat in this room')
+    field.setAttribute('aria-label','Room message')
+    field.placeholder='Message this room'
+    compose.querySelector('small').textContent='This room records chat.'
+  }
   session=journal(api)
   api.skin=skin(api);api.palette=api.skin.palette
   sprites=art(api);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
@@ -428,8 +470,9 @@ async function boot(){
   refreshArcade()
   directions=startInput()
   log('start',{game:'super'});log('settings',{sound:!atmo.muted()})
-  say('Public room · Chat and movement are recorded')
+  say((api.rooms.current()?.name||'Public room')+' · Chat and movement are recorded')
   requestAnimationFrame(t=>{
+    if(roomClosed)return
     frame(t)
     if(!ctx){readRoom();return}
     performance.mark('super:first-frame')
