@@ -2729,8 +2729,9 @@ area = "sync-and-transport"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["doc/2026-11-03T14-55-00Z_design_id4630_oversized_replication_entries.md"]
+status = "landed"
+sources = ["doc/2026-11-03T14-55-00Z_design_id4630_oversized_replication_entries.md", "pkgs/id/crates/id-worlds/src/world/core/checkpoint_parts.rs", "pkgs/id/crates/id-worlds/src/world/replication.rs"]
+# #5316 bounds newly written checkpoints; #7890 handles legacy oversized checkpoints.
 depends_on = "Journal checkpoints; replication"
 unblocks = "Replicating long-lived worlds"
 issues = [22259]
