@@ -22,7 +22,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 mkdir -p "$scratch/bin" "$scratch/copy/.github/scripts" "$scratch/copy/pkgs/id"
 cp -- "$script" "$scratch/copy/.github/scripts/"
 test_script="$scratch/copy/.github/scripts/id-smoke-check.sh"
-cat > "$scratch/bin/cargo" <<'CARGO'
+cat >"$scratch/bin/cargo" <<'CARGO'
 #!/usr/bin/env bash
 case "${SMOKE_TEST_RESULT:?}" in
 empty) printf 'test result: ok. 0 passed; 0 failed; 0 ignored; 30 filtered out\n' ;;

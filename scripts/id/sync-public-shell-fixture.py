@@ -102,7 +102,9 @@ def validate_contract(contract):
 
 
 def encode(value):
-    return (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode()
+    return (
+        json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    ).encode()
 
 
 def digest(data):

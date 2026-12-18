@@ -58,9 +58,13 @@ class ContractMetadataTest(unittest.TestCase):
             with self.subTest(side=side):
                 contract = fixture.decode(fixture.CONTRACT.read_bytes())
                 contract[side][frame]["fields"]["fixture_value"] = {
-                    "type": "u64", "min": 10, "max": 9,
+                    "type": "u64",
+                    "min": 10,
+                    "max": 9,
                 }
-                with self.assertRaisesRegex(ValueError, f"{side} {frame}\\.fixture_value"):
+                with self.assertRaisesRegex(
+                    ValueError, f"{side} {frame}\\.fixture_value"
+                ):
                     fixture.validate_contract(contract)
 
     def test_singleton_bound_and_open_ended_bounds_are_allowed(self):
@@ -78,7 +82,9 @@ class ContractMetadataTest(unittest.TestCase):
                 stderr = StringIO()
                 with (
                     patch.object(fixture, "CONTRACT", contract),
-                    patch.object(sys, "argv", [str(SCRIPT), "--check", "--id", sys.executable]),
+                    patch.object(
+                        sys, "argv", [str(SCRIPT), "--check", "--id", sys.executable]
+                    ),
                     patch.object(fixture.subprocess, "run") as run,
                     redirect_stderr(stderr),
                 ):
@@ -92,31 +98,41 @@ class ContractMetadataTest(unittest.TestCase):
     def test_nonfinite_tokens_are_not_json_numbers(self):
         for token in ("NaN", "Infinity", "-Infinity"):
             with self.subTest(token=token):
-                with self.assertRaisesRegex(ValueError, f"invalid JSON numeric token: {token}"):
-                    fixture.decode('{"value":' + token + '}')
+                with self.assertRaisesRegex(
+                    ValueError, f"invalid JSON numeric token: {token}"
+                ):
+                    fixture.decode('{"value":' + token + "}")
         self.assertEqual(fixture.decode('{"value":1.25}'), {"value": 1.25})
 
     def test_decoder_refuses_float_overflow_and_preserves_supported_numbers(self):
         for token in ("1e999", "-1e999"):
             with self.subTest(token=token):
-                with self.assertRaisesRegex(ValueError, "exceeds the finite float range"):
-                    fixture.decode('{"value":' + token + '}')
+                with self.assertRaisesRegex(
+                    ValueError, "exceeds the finite float range"
+                ):
+                    fixture.decode('{"value":' + token + "}")
         self.assertEqual(fixture.decode('{"value":1.25e2}'), {"value": 125.0})
-        self.assertEqual(fixture.decode('{"value":18446744073709551615}'),
-                         {"value": 18446744073709551615})
+        self.assertEqual(
+            fixture.decode('{"value":18446744073709551615}'),
+            {"value": 18446744073709551615},
+        )
 
     def test_encoder_refuses_nonfinite_values(self):
         for value in (float("nan"), float("inf"), float("-inf")):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 fixture.encode({"value": value})
-        self.assertEqual(fixture.decode(fixture.encode({"value": 1.25})), {"value": 1.25})
+        self.assertEqual(
+            fixture.decode(fixture.encode({"value": 1.25})), {"value": 1.25}
+        )
 
     def test_write_mode_leaves_existing_fixtures_untouched_on_float_overflow(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             contract = root / "shell-contract.v1.json"
             original = fixture.CONTRACT.read_text(encoding="utf-8").rstrip()
-            contract.write_text(original[:-1] + ', "fixture_value": 1e999}', encoding="utf-8")
+            contract.write_text(
+                original[:-1] + ', "fixture_value": 1e999}', encoding="utf-8"
+            )
             examples = root / "examples"
             examples.mkdir()
             suite = examples / "suite.json"
@@ -126,7 +142,9 @@ class ContractMetadataTest(unittest.TestCase):
             with (
                 patch.object(fixture, "CONTRACT", contract),
                 patch.object(fixture, "FIXTURE", examples),
-                patch.object(sys, "argv", [str(SCRIPT), "--write", "--id", sys.executable]),
+                patch.object(
+                    sys, "argv", [str(SCRIPT), "--write", "--id", sys.executable]
+                ),
                 patch.object(fixture.subprocess, "run") as run,
                 redirect_stderr(stderr),
             ):
@@ -158,11 +176,20 @@ class ContractMetadataTest(unittest.TestCase):
                 stderr = StringIO()
                 with (
                     patch.object(fixture, "FIXTURE", examples),
-                    patch.object(sys, "argv", [str(SCRIPT), "--write", "--id", sys.executable]),
+                    patch.object(
+                        sys, "argv", [str(SCRIPT), "--write", "--id", sys.executable]
+                    ),
                     patch.object(fixture, "digest", return_value="a" * 64),
-                    patch.object(fixture.subprocess, "run", return_value=CompletedProcess(
-                        args=[], returncode=0, stdout=payload, stderr=b"",
-                    )) as run,
+                    patch.object(
+                        fixture.subprocess,
+                        "run",
+                        return_value=CompletedProcess(
+                            args=[],
+                            returncode=0,
+                            stdout=payload,
+                            stderr=b"",
+                        ),
+                    ) as run,
                     redirect_stderr(stderr),
                 ):
                     self.assertEqual(fixture.main(), 1)
@@ -173,8 +200,11 @@ class ContractMetadataTest(unittest.TestCase):
                     "public-shell fixtures: checker report must be a JSON object\n",
                 )
                 self.assertEqual(
-                    {str(path.relative_to(examples)): path.read_bytes()
-                     for path in examples.rglob("*") if path.is_file()},
+                    {
+                        str(path.relative_to(examples)): path.read_bytes()
+                        for path in examples.rglob("*")
+                        if path.is_file()
+                    },
                     before,
                 )
 
@@ -183,10 +213,15 @@ class ContractMetadataTest(unittest.TestCase):
         for version, revision in (("true", "1"), ("1", "true"), ("1.0", "1")):
             with self.subTest(version=version, revision=revision):
                 original = (
-                    '{"contract":{"version":' + version + ',"revision":'
-                    + revision + ',"digest":"pin"}}'
+                    '{"contract":{"version":'
+                    + version
+                    + ',"revision":'
+                    + revision
+                    + ',"digest":"pin"}}'
                 ).encode()
-                self.assertEqual(fixture.encode_changed(original, correct), fixture.encode(correct))
+                self.assertEqual(
+                    fixture.encode_changed(original, correct), fixture.encode(correct)
+                )
 
     def test_pin_noop_preserves_original_bytes_and_object_key_order(self):
         original = b'{ "contract" : { "version": 1, "digest": "pin", "revision": 1 } }'
