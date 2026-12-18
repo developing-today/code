@@ -13,6 +13,15 @@ empty_feed = { title: "", entries: [] }
 App := {}.{
     parse_feed : Str -> Feed
     parse_feed = |xml| parse_feed_impl(without_ignored_markup(xml))
+
+    ## Limit the full source before cleaning or parsing it. Bytes in
+    ## comments, trailers and multibyte UTF-8 text count toward the cap.
+    parse_feed_with_limit : Str, U64 -> Try(Feed, [TooManySourceBytes])
+    parse_feed_with_limit = |xml, max_bytes| {
+        if Str.count_utf8_bytes(xml) > max_bytes { Err(TooManySourceBytes) }
+        else { Ok(parse_feed(xml)) }
+    }
+
 }
 
 # Ignore comments and processing instructions before scanning tags.
@@ -162,13 +171,35 @@ collect_entries = |bytes, cursor, open, close, is_atom, acc| {
     }
 }
 
+# Atom permits one optional source block carrying metadata about a
+# different feed. Its title, ID and links do not describe this entry.
+# Skip that block but leave the original text elsewhere untouched.
+without_atom_source : Str -> Str
+without_atom_source = |xml| {
+    bytes = Str.to_utf8(xml)
+    match find_element_open(bytes, Str.to_utf8("<source"), 0) {
+        Err(NoEntry) => xml
+        Ok(source) => {
+            close = Str.to_utf8("</source>")
+            end = find_markup_bytes(bytes, close, source.body)
+            prefix = List.take_first(bytes, source.start)
+            if end >= List.len(bytes) {
+                Str.from_utf8_lossy(prefix)
+            } else {
+                Str.from_utf8_lossy(List.concat(prefix, List.drop_first(bytes, end + List.len(close))))
+            }
+        }
+    }
+}
+
 parse_entry : Str, Bool -> Entry
 parse_entry = |xml, is_atom| {
-    title = element_text(xml, "title")
-    summary = if is_atom { element_text(xml, "summary") } else { element_text(xml, "description") }
-    raw_link = if is_atom { atom_link(xml) } else { element_text(xml, "link") }
+    own = if is_atom { without_atom_source(xml) } else { xml }
+    title = element_text(own, "title")
+    summary = if is_atom { element_text(own, "summary") } else { element_text(own, "description") }
+    raw_link = if is_atom { atom_link(own) } else { element_text(own, "link") }
     link = Str.join_with(Str.split_on(raw_link, "&amp;"), "&")
-    id = if is_atom { element_text(xml, "id") } else { element_text(xml, "guid") }
+    id = if is_atom { element_text(own, "id") } else { element_text(own, "guid") }
     { title, link, id, summary }
 }
 

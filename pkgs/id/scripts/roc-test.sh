@@ -77,11 +77,20 @@ echo "=== RSS/Atom feed reader: portable parser consumer (#26127) ==="
 roc test packages/id-feed-reader/tests/package.roc
 echo "=== SemVer: portable precedence consumer (#26055) ==="
 roc test packages/id-semver/tests/package.roc
+echo "=== SemVer Range Calculator app (#26055) ==="
+roc test apps/semver-range/core/main.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
 
 echo "=== Hidden view: concealed-hand non-interference (#26103) ==="
 roc test packages/id-hidden-view/tests/package.roc
+echo "=== Base encodings: hex, base32, base58 and base64 vectors (#26058) ==="
+roc test packages/id-encoding/package.roc
+echo "=== Hashes: MD5, SHA-1, SHA-256, BLAKE3 and CRC-32 vectors (#26050) ==="
+roc test packages/id-hash/package.roc
+echo "=== JSON text: format, members and string escapes (#26061) ==="
+roc test packages/id-json/package.roc
+roc test packages/id-json/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
@@ -92,9 +101,11 @@ python3 scripts/roc_package_import_policy.py
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
-for app in bill-split bookmarks compound-growth concrete-gravel-calc drive-time floor-pack focus-blocks gear-pulley-ratio \
-    lumber-boardfoot mortgage-refinance paint-plan power-cost print-fit reading-pace recipe-scaler sale-price \
-    savings-goal seed-germination-planner shift-hours trip-cost unit-price ups-runtime; do
+for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
+    cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum jwt-inspect \
+    loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan power-cost print-fit \
+    reading-pace recipe-scaler regex-glob-test sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours \
+    trip-cost unit-price ups-runtime wireguard-planner; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
@@ -102,6 +113,12 @@ echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
 echo "=== Date Difference & Business Days (#26192) ==="
 roc test apps/date-business-days/core/main.roc
+echo "=== Twin-Stick Arena (#26060) ==="
+roc test apps/twinstick-arena/game/main.roc
+echo "=== Rhythm Lanes (#26012) ==="
+roc test apps/rhythm-lanes/game/main.roc
+echo "=== Ant Colony (#26072) ==="
+roc test apps/ant-colony-sim/game/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="

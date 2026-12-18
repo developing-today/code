@@ -52,6 +52,24 @@ Graph := {}.{
         }
     }
 
+    ## Limit a cursorless subscription batch before running row decoders.
+    ## A reset counts as a frame but costs zero payload bytes.
+    decode_batch_with_limits : GraphQuery(row), List(GraphFrame), { frames : U64, payload_bytes : U64 } ->
+        Try(GraphBatch(row), [FrameBudgetExceeded, PayloadBudgetExceeded, InvalidRow])
+    decode_batch_with_limits = |descriptor, frames, limits| {
+        if List.len(frames) > limits.frames {
+            Err(FrameBudgetExceeded)
+        } else {
+            match remaining_payload_budget(frames, limits.payload_bytes) {
+                Err(PayloadBudgetExceeded) => Err(PayloadBudgetExceeded)
+                Ok(_) => match decode_batch(descriptor, frames) {
+                    Ok(result) => Ok(result)
+                    Err(InvalidRow) => Err(InvalidRow)
+                }
+            }
+        }
+    }
+
     GraphPage := { prior : U64, through : U64, frames : List(GraphFrame) }.{}
     PageResult(row) := [PageDeltas({ next : U64, deltas : List(GraphDelta(row)) }), PageResetRequired].{}
 
@@ -133,19 +151,10 @@ Graph := {}.{
             match remaining_frame_budget(pages, limits.frames) {
                 Err(FrameBudgetExceeded) => Err(FrameBudgetExceeded)
                 Ok(_) => {
-                    remaining = List.fold(pages, Ok(limits.payload_bytes), |state, page|
-                        List.fold(page.frames, state, |frame_state, frame| match frame_state {
-                            Err(PayloadBudgetExceeded) => Err(PayloadBudgetExceeded)
-                            Ok(left) => {
-                                bytes = match frame {
-                                    RowAdded(encoded) => List.len(encoded)
-                                    RowRemoved(id) => Str.count_utf8_bytes(id)
-                                    Reset => 0
-                                }
-                                if bytes > left { Err(PayloadBudgetExceeded) } else { Ok(left - bytes) }
-                            }
-                        })
-                    )
+                    remaining = List.fold(pages, Ok(limits.payload_bytes), |state, page| match state {
+                        Err(PayloadBudgetExceeded) => Err(PayloadBudgetExceeded)
+                        Ok(left) => remaining_payload_budget(page.frames, left)
+                    })
                     match remaining {
                         Err(PayloadBudgetExceeded) => Err(PayloadBudgetExceeded)
                         Ok(_) => match decode_pages(descriptor, saved, pages) {
@@ -184,6 +193,19 @@ Graph := {}.{
             else { Err(UnexpectedFinalCursor) }
         }
     }
+
+    remaining_payload_budget : List(GraphFrame), U64 -> Try(U64, [PayloadBudgetExceeded])
+    remaining_payload_budget = |frames, budget| List.fold_until(frames, Ok(budget), |state, frame| match state {
+        Err(PayloadBudgetExceeded) => Break(Err(PayloadBudgetExceeded))
+        Ok(left) => {
+            bytes = match frame {
+                RowAdded(encoded) => List.len(encoded)
+                RowRemoved(id) => Str.count_utf8_bytes(id)
+                Reset => 0
+            }
+            if bytes > left { Break(Err(PayloadBudgetExceeded)) } else { Continue(Ok(left - bytes)) }
+        }
+    })
 
     remaining_frame_budget : List(GraphPage), U64 -> Try(U64, [FrameBudgetExceeded])
     remaining_frame_budget = |pages, max_frames| List.fold(pages, Ok(max_frames), |state, page| match state {

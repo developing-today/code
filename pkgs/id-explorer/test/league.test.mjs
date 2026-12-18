@@ -150,6 +150,9 @@ test("oracle: workerd binds public rankings to real Launchpad sessions and expli
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
   t.after(() => mf.dispose());
   const page = async params => (await mf.dispatchFetch(origin + "/try/player/?app=euchre-table" + params)).text();
+  const reach = async query => (await mf.dispatchFetch(origin + "/try/reach/" + query)).text();
+  assert.match(await reach(""), /data-league="1"/);
+  assert.doesNotMatch(await reach("?offline=1"), /data-league/);
   assert.match(await page(""), /data-league="1"/);
   assert.doesNotMatch(await page("&peer=mine"), /data-league/);
   const post = (data, headers) => mf.dispatchFetch(endpoint + board, send(data, headers));
@@ -172,4 +175,21 @@ test("oracle: workerd binds public rankings to real Launchpad sessions and expli
   assert.deepEqual(anon.rows, [{ ...joined.profile, score: 3, rank: 1 }]);
   await read(auth({ op: "logout" }, headers));
   await read(post(points(100), headers), 401);
+});
+
+test("Pacifism scores partition by wall rule, pace and play mode", async t => {
+  const ask=local(t), player=actor(20), other=actor(21);
+  const cohort=n=>"game=pacifism&difficulty="+n;
+  await ask(player, profile("Pilot"),cohort(21));
+  await ask(other, profile("Other"),cohort(22));
+  assert.deepEqual((await ask(player,points(18),cohort(21))).rows.map(r=>r.score),[18]);
+  assert.deepEqual((await ask(other,points(9),cohort(22))).rows.map(r=>r.score),[9]);
+  for (const n of [23,24,25,26,27,28]) assert.deepEqual((await ask(null,undefined,cohort(n))).rows,[]);
+  assert.deepEqual((await ask(null,undefined,cohort(21))).rows.map(r=>r.score),[18]);
+  assert.deepEqual((await ask(null,undefined,cohort(22))).rows.map(r=>r.score),[9]);
+  assert.equal((await ask(null,undefined,cohort(22))).selfReported,true);
+  for (const n of ["02","2","20","29","22.0"]) await ask(player,points(999),cohort(n),400);
+  await ask(null,points(999),cohort(21),401);
+  await ask(player,{...points(999),snapshot:"private"},cohort(21),400);
+  await ask(player,points(999),"game=euchre-table&difficulty=21",400);
 });

@@ -45,6 +45,18 @@ Breaker := {}.{
     ## Receipts cover only the supplied moves and keep their original ordinals.
     resume : State, List(Move) -> Try(Replay, ReplayFailure)
     resume = |state, moves| replay_from(state, moves, 0, [])
+
+    ## Bound receipt allocation for a caller-supplied checkpoint continuation.
+    ## This does not validate serialized states or reset the game clock.
+    resume_bounded : State, List(Move), U64 -> Try(Replay, [TooManyMoves, RejectedReplay(ReplayFailure)])
+    resume_bounded = |state, moves, limit| {
+        if List.len(moves) > limit { Err(TooManyMoves) }
+        else match resume(state, moves) {
+            Ok(result) => Ok(result)
+            Err(reason) => Err(RejectedReplay(reason))
+        }
+    }
+
 }
 
 serve : Breaker.Ball

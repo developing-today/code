@@ -1,0 +1,21 @@
+[app]
+id = "bulls-and-cows"
+name = "Bulls and Cows"
+version = "0.1.0"
+description = "Guess a secret 4-digit code with distinct digits in twelve guesses, scored by bulls and cows, with a hotseat mode."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/bulls-and-cows"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/bulls-and-cows-web.wasm"
+purity = "pure"
+permissions = []

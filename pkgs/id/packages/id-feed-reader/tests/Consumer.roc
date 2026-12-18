@@ -161,3 +161,32 @@ expect {
     feed = App.parse_feed(xml)
     feed == { title: "News", entries: [{ title: "", link: "", id: "real", summary: "AB" }] }
 }
+
+expect {
+    xml = "<feed><entry><source xml:lang='en'><title>Upstream</title><id>remote-feed</id><link href='/upstream'/></source><title>Own article</title><id>own-entry</id><link href='/article'/></entry></feed>"
+    result = App.parse_feed(xml)
+    result.entries == [{ title: "Own article", id: "own-entry", link: "/article", summary: "" }]
+}
+
+expect {
+    xml = "<feed><entry><summary><![CDATA[A literal <source> example]]></summary><link rel='self' href='/entry.xml'/><source><link href='/parent-feed'/></source><id>own-entry</id></entry></feed>"
+    result = App.parse_feed(xml)
+    result.entries == [{ title: "", id: "own-entry", link: "", summary: "<![CDATA[A literal <source> example]]>" }]
+}
+
+expect {
+    xml = "<feed><title>é</title></feed>"
+    exact = Str.count_utf8_bytes(xml)
+    match (App.parse_feed_with_limit(xml, exact), App.parse_feed_with_limit(xml, exact - 1)) {
+        (Ok(parsed), Err(TooManySourceBytes)) => parsed.title == "é" and List.is_empty(parsed.entries)
+        _ => Bool.False
+    }
+}
+expect {
+    significant = "<rss><channel><title>News</title></channel></rss>"
+    padded = Str.concat("<!-- extra -->", significant)
+    match (App.parse_feed_with_limit(padded, Str.count_utf8_bytes(significant)), App.parse_feed_with_limit("", 0)) {
+        (Err(TooManySourceBytes), Ok(empty)) => empty.title == "" and List.is_empty(empty.entries)
+        _ => Bool.False
+    }
+}

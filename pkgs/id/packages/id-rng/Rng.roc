@@ -13,6 +13,21 @@ Rng := {}.{
         U64.bitwise_xor(b, U64.shl_wrap(b, 17))
     }
 
+    ## Skip raw state transitions without building a draw history.
+    ## This does not skip balanced draws, which consume a variable
+    ## number of transitions. Zero transitions preserve the raw state.
+    advance_steps : U64, U64 -> Try(U64, [TooManySteps])
+    advance_steps = |state, count| {
+        if count > 4096 { Err(TooManySteps) }
+        else { Ok(advance_raw(state, count)) }
+    }
+
+    advance_raw : U64, U64 -> U64
+    advance_raw = |state, remaining| {
+        if remaining == 0 { state }
+        else { advance_raw(step(state), remaining - 1) }
+    }
+
     ## Advance once and project that state to a die face. Retain modulo
     ## projection for replay compatibility rather than resampling.
     roll_six : U64 -> { state : U64, face : U64 }

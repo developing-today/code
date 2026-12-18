@@ -57,3 +57,18 @@ expect match result {
         _ => Bool.False
     }
 }
+
+expect {
+    tape = List.repeat(Breaker.Move.Hold, 3)
+    full_replay = Breaker.replay([{ x: 7, y: 2 }], 2, tape) ?? crash "valid tape"
+    first_part = Breaker.replay([{ x: 7, y: 2 }], 2, List.take_first(tape, 1)) ?? crash "valid prefix"
+    match (Breaker.resume_bounded(first_part.state, List.drop_first(tape, 1), 2),
+        Breaker.resume_bounded(first_part.state, List.drop_first(tape, 1), 1)) {
+        (Ok(suffix), Err(TooManyMoves)) => match List.last(suffix.accepted) {
+            Ok(last) => last.ordinal == 3 and suffix.state.sequence == full_replay.state.sequence and
+                suffix.state.points == full_replay.state.points and suffix.state.points == 1
+            Err(_) => Bool.False
+        }
+        _ => Bool.False
+    }
+}

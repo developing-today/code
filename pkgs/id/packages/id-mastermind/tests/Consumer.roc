@@ -46,3 +46,25 @@ expect {
     Mastermind.suggest(inconsistent) == Err(NoConsistentGuess) and
         Mastermind.suggest({ ..inconsistent, remaining: 10 }) == Err(InvalidHistory)
 }
+
+expect {
+    host = Mastermind.replay([1, 2, 3, 4], ["1111"]) ?? crash "valid public guess"
+    view = Mastermind.observe(host)
+    Mastermind.suggest_bounded(view, 43) == Err(SearchBudgetExceeded)
+        and Mastermind.suggest_bounded(view, 44) == Ok([1, 2, 2, 2])
+        and Mastermind.suggest_bounded(view, 0) == Err(SearchBudgetExceeded)
+}
+expect {
+    impossible : Mastermind.View
+    impossible = {
+        history: [
+            { pegs: [1, 1, 1, 1], feedback: { exact: 1, misplaced: 0 } },
+            { pegs: [1, 1, 1, 1], feedback: { exact: 0, misplaced: 0 } },
+        ],
+        remaining: 8,
+        status: Mastermind.Status.Playing,
+    }
+    Mastermind.suggest_bounded(impossible, 1295) == Err(SearchBudgetExceeded)
+        and Mastermind.suggest_bounded(impossible, 1296) == Err(NoConsistentGuess)
+        and Mastermind.suggest_bounded({ ..impossible, remaining: 9 }, 0) == Err(InvalidHistory)
+}

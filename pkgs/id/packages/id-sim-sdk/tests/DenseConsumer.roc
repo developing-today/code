@@ -242,3 +242,15 @@ expect {
         DenseGrid.values(copy_fixture) == DenseGrid.values(restored) and
         dense_over_budget(DenseGrid.rotate_counterclockwise(copy_fixture, 11))
 }
+
+expect {
+    fixture_grid = DenseGrid.from_cells(4, 2, 8, [1, 2, 3, 4, 5, 6, 7, 8]) ?? crash "rectangular grid"
+    match (DenseGrid.clipped_window(fixture_grid, 2, 0, 9, 18446744073709551615, 4),
+        DenseGrid.clipped_window(fixture_grid, 1, 1, 1, 1, 1),
+        DenseGrid.clipped_window(fixture_grid, 2, 0, 9, 9, 3),
+        DenseGrid.clipped_window(fixture_grid, 4, 0, 2, 2, 10)) {
+        (Ok(clipped), Ok(smaller), Err(OverCellBudget), Err(Outside)) =>
+            DenseGrid.values(clipped) == [3, 4, 7, 8] and DenseGrid.values(smaller) == [6]
+        _ => Bool.False
+    }
+}
