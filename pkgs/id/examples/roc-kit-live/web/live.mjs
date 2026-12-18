@@ -103,7 +103,7 @@ async function open() {
     const source = mode==="menu" ? recent : authority;
     const local = mode==="menu" || !!authority;
     const record = source?.recording;
-    const s = latest?.state || initial;
+    const s = latest?.state || source?.state || initial;
     const assisted = Boolean(s.next_tick_assisted);
     const seedBlocked = (s.seed ?? 0) !== 0;
     const variantBlocked = (s.settings?.mode ?? "standard") !== "standard";

@@ -351,6 +351,7 @@ elif sys.argv[1] == "build":
         self.assertIn("unrecordedPause", raw_js)
         self.assertIn("pauseBlocked", raw_js)
         self.assertIn("if (finished(frame.state))", raw_js)
+        self.assertIn("const s = latest?.state || source?.state || initial;", raw_js)
         raw_roc = (dest / "core/App.roc").read_text(encoding="utf-8")
         self.assertIn("parse_u64 :", raw_roc)
         self.assertNotIn("seed_val == 999999", raw_roc)
