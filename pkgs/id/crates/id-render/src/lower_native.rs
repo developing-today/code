@@ -316,12 +316,11 @@ fn lower_element(
         lower_assertion(el, prop, platform, report);
     }
 
-    let role = match (el.name.as_str(), source.attr("kind")) {
-        ("preference", Some("toggle")) => "checkbox",
-        ("preference", Some("choice")) => "combobox",
-        ("preference", Some("text")) => "textbox",
-        ("preference", Some("number")) => "spinbutton",
-        _ => vocabulary::lookup(&el.name).map_or("", |spec| spec.role),
+    let base_role = vocabulary::lookup(&el.name).map_or("", |spec| spec.role);
+    let role = if el.name == "preference" {
+        vocabulary::preference_role(source.attr("kind")).unwrap_or(base_role)
+    } else {
+        base_role
     };
 
     let mut children = Vec::new();

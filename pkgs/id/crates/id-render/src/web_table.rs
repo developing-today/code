@@ -217,7 +217,8 @@ pub fn variant_tag(kind: &str, variant: Option<&str>) -> Option<&'static str> {
         ("field", Some("text" | "password" | "number" | "date" | "checkbox" | "file")) => {
             Some("input")
         }
-        ("field", Some("choice")) => Some("select"),
+        ("preference", Some("toggle" | "text" | "number")) => Some("input"),
+        ("field" | "preference", Some("choice")) => Some("select"),
         ("alert", Some(_)) => Some("div"),
         ("cell", Some("header")) => Some("th"),
         ("cell", Some("data")) => Some("td"),

@@ -442,3 +442,50 @@ fn native_preference_kind_selects_a_labelled_control() {
         assert!(!report.element_defaults.iter().any(|entry| entry.kind == "preference"));
     }
 }
+
+#[test]
+fn web_preference_kind_emits_a_labelled_native_control() {
+    use id_render::lower::{WebElement, WebNode};
+
+    fn child_elements(parent: &WebElement) -> impl Iterator<Item = &WebElement> {
+        parent.children.iter().filter_map(|child| match child {
+            WebNode::Element(element) => Some(element),
+            _ => None,
+        })
+    }
+
+    let document = id_render::parse_and_validate(
+        r#"<document version="1"><page title="Example"><settings title="Display">
+            <preference kind="toggle" label="Grid" bind="grid"></preference>
+            <preference kind="choice" label="Theme" bind="theme" options="themeOptions"></preference>
+            <preference kind="text" label="Name" bind="name"></preference>
+            <preference kind="number" label="Width" bind="width"></preference>
+        </settings></page></document>"#,
+    )
+    .unwrap();
+    let target = TargetSpec {
+        name: "web".to_owned(),
+        form_factor: "desktop".to_owned(),
+        capabilities: BTreeSet::new(),
+    };
+    let composed = compose_document(&document, &target, &ComposeData::default()).unwrap();
+    let (web, report) = lower_web(&document, &composed).unwrap();
+    let page = child_elements(&web.root).next().unwrap();
+    let group = child_elements(page).next().unwrap();
+    let controls: Vec<_> = child_elements(group).collect();
+    let expected = [
+        ("input", Some("checkbox"), "checkbox", "Grid"),
+        ("select", None, "combobox", "Theme"),
+        ("input", Some("text"), "textbox", "Name"),
+        ("input", Some("number"), "spinbutton", "Width"),
+    ];
+    assert_eq!(controls.len(), expected.len());
+    for (element, (tag, input_type, role, label)) in controls.iter().zip(expected) {
+        let attr = |key| element.attributes.iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str());
+        assert_eq!((element.tag.as_str(), attr("type")), (tag, input_type));
+        assert_eq!((element.role.as_str(), attr("aria-label")), (role, Some(label)));
+    }
+    assert!(!report.element_defaults.iter().any(|entry| entry.kind == "preference"));
+}

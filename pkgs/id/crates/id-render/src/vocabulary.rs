@@ -543,3 +543,14 @@ pub fn is_embellishment(el: &crate::Element) -> bool {
     CONDITIONAL_EMBELLISHMENT.contains(&el.name.as_str())
         || (el.name == "raw" && el.attr("kind") == Some("css"))
 }
+
+// Shared by the native and web source artifact projections.
+pub(crate) fn preference_role(variant: Option<&str>) -> Option<&'static str> {
+    match variant {
+        Some("toggle") => Some("checkbox"),
+        Some("choice") => Some("combobox"),
+        Some("text") => Some("textbox"),
+        Some("number") => Some("spinbutton"),
+        _ => None,
+    }
+}
