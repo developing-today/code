@@ -12,7 +12,6 @@ fn atlas_eval_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_atlas-eval")))
 }
 
-
 use atlas_core::eval::{EvalData, Split, evaluate};
 
 #[test]
@@ -37,7 +36,11 @@ fn eval_cli_precision_and_original_output() {
 
     // Oracle: the original command emits exactly the original report's
     // pretty JSON, with its trailing newline, and retains its verdict.
-    let original = Command::new(&binary).arg(&path).arg("dev").output().unwrap();
+    let original = Command::new(&binary)
+        .arg(&path)
+        .arg("dev")
+        .output()
+        .unwrap();
     assert!(original.status.success());
     let data = EvalData::from_json(&input).unwrap();
     let expected = format!(

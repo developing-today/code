@@ -82,7 +82,7 @@ HOME="$home" PATH="$bin:$PATH" bash "$decoy/systemd/install-units.sh" >/dev/null
 
 installed="$home/.config/systemd/user/github-backup-fetch.service"
 real_anchor="$(cd "$real" && pwd -P)"
-if [[ ! -f "$installed" ]]; then
+if [[ ! -f $installed ]]; then
   printf 'FAIL: no unit installed via the symlinked installer\n' >&2
   exit 1
 fi

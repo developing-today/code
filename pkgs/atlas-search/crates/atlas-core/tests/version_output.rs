@@ -42,7 +42,6 @@ fn atlas_sweep_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_atlas-sweep")))
 }
 
-
 use atlas_core::version::version_string;
 
 fn version_output(binary: &Path) -> String {
@@ -60,10 +59,7 @@ fn atlas_core_binaries_report_source_revision() {
     for (name, binary) in [
         ("atlas-classify", atlas_classify_bin()),
         ("atlas-eval", atlas_eval_bin()),
-        (
-            "atlas-github-comments",
-            atlas_github_comments_bin(),
-        ),
+        ("atlas-github-comments", atlas_github_comments_bin()),
         ("atlas-sweep", atlas_sweep_bin()),
     ] {
         assert_eq!(version_output(&binary), format!("{name} {expected}\n"));

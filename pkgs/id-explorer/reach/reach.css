@@ -2085,69 +2085,146 @@ body.surfing {
   }
 }
 
-#surf[data-mode="result"] :is(.wakePad,.wakeKeys,#surfLive) { display:none; }
-#surf[data-mode="result"] #surfBoard { cursor:default; touch-action:auto; }
-#surf[data-practice="true"] #surfBay { color:#ffe795; background:#543e28; }
-#surf #surfResults { min-height:46px; }
+#surf[data-mode="result"] :is(.wakePad, .wakeKeys, #surfLive) {
+  display: none;
+}
+#surf[data-mode="result"] #surfBoard {
+  cursor: default;
+  touch-action: auto;
+}
+#surf[data-practice="true"] #surfBay {
+  color: #ffe795;
+  background: #543e28;
+}
+#surf #surfResults {
+  min-height: 46px;
+}
 #surf #surfBoards {
-  color:var(--ice);
-  padding:5px 10px;
-  font-size:14px;
-  min-height:40px;
+  color: var(--ice);
+  padding: 5px 10px;
+  font-size: 14px;
+  min-height: 40px;
 }
 #surfDialog #surfInspect {
-  width:auto;
-  min-height:44px;
-  margin:0 0 8px;
-  padding:6px 15px;
-  color:var(--ice);
+  width: auto;
+  min-height: 44px;
+  margin: 0 0 8px;
+  padding: 6px 15px;
+  color: var(--ice);
 }
-#surfDialog #surfRetry { min-height:44px; }
-#surfDialog .wakeResultActions { display:flex; gap:8px; }
-#surfDialog .wakeResultActions button { min-width:0; min-height:44px; flex:1; }
-@media (max-width:450px), (max-height:550px) {
-  #surfDialog { padding:15px; }
-  #surfDialog h2 { font-size:24px; margin:6px 0 9px; }
-  #surfDialog .wakePerk { padding:7px 11px; }
-  #surfDialog p { font-size:14px; margin:7px 0; }
-  #surfDialog .wakeSplit { font-size:14px; padding:5px 0; }
-  #surfDialog button { margin-top:9px; }
-  #surfDialog #surfInspect { margin:0; }
-  #surf .wakeFoot { gap:6px; flex-wrap:wrap; }
+#surfDialog #surfRetry {
+  min-height: 44px;
+}
+#surfDialog .wakeResultActions {
+  display: flex;
+  gap: 8px;
+}
+#surfDialog .wakeResultActions button {
+  min-width: 0;
+  min-height: 44px;
+  flex: 1;
+}
+@media (max-width: 450px), (max-height: 550px) {
+  #surfDialog {
+    padding: 15px;
+  }
+  #surfDialog h2 {
+    font-size: 24px;
+    margin: 6px 0 9px;
+  }
+  #surfDialog .wakePerk {
+    padding: 7px 11px;
+  }
+  #surfDialog p {
+    font-size: 14px;
+    margin: 7px 0;
+  }
+  #surfDialog .wakeSplit {
+    font-size: 14px;
+    padding: 5px 0;
+  }
+  #surfDialog button {
+    margin-top: 9px;
+  }
+  #surfDialog #surfInspect {
+    margin: 0;
+  }
+  #surf .wakeFoot {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
 }
 #wakeScores {
-  width:min(96vw,520px);
-  max-height:93dvh;
-  overflow:auto;
-  overscroll-behavior:contain;
-  border:1px solid #457393;
-  border-radius:20px;
-  background:#102d46;
-  color:#fff5df;
-  padding:0 16px 16px;
+  width: min(96vw, 520px);
+  max-height: 93dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #457393;
+  border-radius: 20px;
+  background: #102d46;
+  color: #fff5df;
+  padding: 0 16px 16px;
 }
-#wakeScores::backdrop { background:#030e22ac; }
-#wakeScores header { position:sticky; top:0; padding:10px 0; background:#102d46; justify-content:space-between; margin:0; }
-#wakeScores h2 { font:800 21px system-ui; }
-#wakeScores .filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
-#wakeScores :is(select,input,button) {
-  font:600 14px system-ui;
-  color:#f6fafc;
-  background:#1c435e;
-  border:1px solid #46748f;
-  border-radius:10px;
-  min-width:0;
-  max-width:100%;
-  min-height:44px;
-  padding:6px;
+#wakeScores::backdrop {
+  background: #030e22ac;
 }
-#wakeScores select { width:100%; }
-#wakeScores :is(p,small) { color:#bfdeec; font-size:14px; line-height:1.4; margin:8px 0; }
-#wakeScores article { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 8px; align-items:center; padding:10px 0; border-top:1px solid #365a71; overflow-wrap:anywhere; }
-#wakeScores b { color:#ffdb88; }
-#wakeScores article small { margin:0; }
-#wakeScores .publish { color:#98f6dd; }
-#wakeScores article small:only-child { grid-column:1/-1; }
+#wakeScores header {
+  position: sticky;
+  top: 0;
+  padding: 10px 0;
+  background: #102d46;
+  justify-content: space-between;
+  margin: 0;
+}
+#wakeScores h2 {
+  font: 800 21px system-ui;
+}
+#wakeScores .filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+#wakeScores :is(select, input, button) {
+  font: 600 14px system-ui;
+  color: #f6fafc;
+  background: #1c435e;
+  border: 1px solid #46748f;
+  border-radius: 10px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px;
+}
+#wakeScores select {
+  width: 100%;
+}
+#wakeScores :is(p, small) {
+  color: #bfdeec;
+  font-size: 14px;
+  line-height: 1.4;
+  margin: 8px 0;
+}
+#wakeScores article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid #365a71;
+  overflow-wrap: anywhere;
+}
+#wakeScores b {
+  color: #ffdb88;
+}
+#wakeScores article small {
+  margin: 0;
+}
+#wakeScores .publish {
+  color: #98f6dd;
+}
+#wakeScores article small:only-child {
+  grid-column: 1 / -1;
+}
 
 /* Keep the helm reachable on short displays. */
 #sailing .race-bar {
