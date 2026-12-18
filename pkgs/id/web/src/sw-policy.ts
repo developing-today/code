@@ -276,10 +276,10 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     if (blobs && isCacheableBlobResponse(response)) {
       try {
         await blobs.put(key, response.clone());
+        await trimCache(blobs, MAX_CACHED_BLOBS);
       } catch {
-        return response;
+        // Storage upkeep is optional; the verified live blob remains usable.
       }
-      await trimCache(blobs, MAX_CACHED_BLOBS);
     }
     return response;
   }
