@@ -157,6 +157,27 @@ The third command runs the tiny-platform fixtures above: the signed `tiny-notes`
 
 The first test pins the Gemini declaration to the format and signature checks. The second scans real starter apps and compares their declared and used capabilities with the existing Roc world platform declaration. The module-level tests also pin the Roc world's component and capability catalogue to `platform.roc` and `ABI.md`. The remaining commands exercise the Phase 4 Pass 1–4 library and live-transport contracts: `cap_expr` evaluation, `cap_agreement` handshake/remediation/approval policy, `specialization` parity & epoch-drift detection, `PurityLevel` / workspace purity regression gating, reusable `conformance_kit` checks, `session_synth` exact synthesis & multi-transport pre-flight parity across HTTP/Gemini/`/id-world/1`/`app.toml`, and `id-core::jini_lease` + `lease_policy` + `quota_cap` DRF scheduling.
 
+## Compare declared web and native roles before testing a device
+
+The [role preview example](../../crates/id-render/examples/role_preview.rs)
+reports differences in declared roles by document path. Use a regular UTF-8
+fixture (up to 1 MiB) checked into the ref you dispatch. In the command below,
+replace `<fixture-from-pkgs-id>` with its path relative to `pkgs/id`, and
+`<sha>` with the pushed commit you want to check:
+
+```sh
+fleet queue dispatch --repo developing-today/code --ref <sha> \
+  --command 'nix develop --accept-flake-config ./pkgs/id --command bash -c "cd pkgs/id && cargo run --locked -p id-render --example role_preview -- mac <fixture-from-pkgs-id>"' \
+  --dispatch --json
+```
+
+Choose `mac`, `windows`, or `gnome`. A path shown as `<not rendered>` may
+be intentionally excluded by a conditional. Differences are printed for
+review; they do not fail the command. An unreadable or invalid fixture does
+fail. A zero-difference result only covers declared roles in these artifacts.
+It does not prove accessible names, action identity, keyboard focus, or what
+assistive technology announces.
+
 ## Test accessibility as an interaction
 
 Use one small portable scene to compare hosts: give a heading, two actions,
