@@ -24,8 +24,12 @@ def unique_object(pairs):
     return result
 
 
+def reject_nonfinite(token):
+    raise ValueError(f"invalid JSON numeric token: {token}")
+
+
 def decode(data):
-    return json.loads(data, object_pairs_hook=unique_object)
+    return json.loads(data, object_pairs_hook=unique_object, parse_constant=reject_nonfinite)
 
 
 def validate_contract(contract):
@@ -85,7 +89,7 @@ def validate_contract(contract):
 
 
 def encode(value):
-    return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode()
+    return (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode()
 
 
 def digest(data):
