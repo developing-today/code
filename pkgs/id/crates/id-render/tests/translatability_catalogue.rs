@@ -103,7 +103,6 @@ fn three_way_39_element_vocabulary_bijection_and_table_coverage() {
         if !matches!(
             kind.as_str(),
             "preference"
-                | "note"
                 | "code"
                 | "pre"
                 | "divider"

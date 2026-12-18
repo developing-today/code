@@ -103,6 +103,12 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
         gnome: "label (libadwaita typography style class)",
     },
     ControlRow {
+        kind: "note",
+        mac: "label (Dynamic Type text style)",
+        windows: "TextBlock",
+        gnome: "label (libadwaita typography style class)",
+    },
+    ControlRow {
         kind: "strong",
         mac: "label (Dynamic Type text style)",
         windows: "TextBlock",
