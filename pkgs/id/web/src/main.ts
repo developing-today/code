@@ -8,7 +8,7 @@ import { bindFileBatch } from "./file-batch";
 import { bindFileListKeyboard, bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
 import { initHome } from "./home";
 import "./world";
-import { AutoSaveManager, type SaveResult } from "./auto-save";
+import { AutoSaveManager, isStaleSaveConflict, type SaveResult } from "./auto-save";
 import { DraftStore, restoreOfflineDraftState } from "./draft-store";
 import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
@@ -1146,7 +1146,9 @@ async function init(): Promise<void> {
           // Offline drafts (#14774 slice 4): keep the edited doc in the
           // local store so a failed save no longer loses it.
           this.persistDraft(filename, hash, state.doc);
-          return { ok: false };
+          return isStaleSaveConflict(response.status, errorText)
+            ? { ok: false, staleBase: true }
+            : { ok: false };
         }
 
         const result: unknown = await response.json();
@@ -1560,6 +1562,8 @@ async function init(): Promise<void> {
               setTimeout(() => {
                 btn.textContent = "save";
               }, 2000);
+            } else if (result.staleBase) {
+              btn.textContent = "save conflict";
             } else if (!result.retryAfterMs) {
               btn.textContent = "error!";
               setTimeout(() => {
