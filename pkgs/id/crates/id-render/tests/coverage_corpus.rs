@@ -402,7 +402,7 @@ fn native_preference_kind_selects_a_labelled_control() {
     let document = id_render::parse_and_validate(
         r#"<document version="1"><page title="Example"><settings title="Display">
             <preference kind="toggle" label="Grid" bind="grid"></preference>
-            <preference kind="choice" label="Theme" bind="theme" options="light,dark"></preference>
+            <preference kind="choice" label="Theme" bind="theme" options="themeOptions"></preference>
             <preference kind="text" label="Name" bind="name"></preference>
             <preference kind="number" label="Width" bind="width"></preference>
         </settings></page></document>"#,
