@@ -7,7 +7,7 @@ Do not use a single “sandbox passed” result for these different claims.
 
 | Boundary | Current local test witness | What remains separate |
 | --- | --- | --- |
-| Unknown or malformed ABI entry point | The host refuses an absent/unsupported/malformed declaration before init where the contract requires a declaration. The startup tests also exercise a guest trap and exhaustion of its startup budget. | Whether a larger component profile offers compatible imports or is authorized to use them. |
+| Unknown or malformed ABI entry point | An absent version export selects legacy v1. Unsupported declared versions, malformed exports, and a trap or budget exhaustion when calling the version export are rejected before init. | Whether a larger component profile offers compatible imports or is authorized to use them. |
 | Startup fuel | Version negotiation and init are accounted against one bounded startup budget in the exercised core-Wasm runner. | A CPU/wall-time guarantee or a quota ledger measurement for a deployed shared host. |
 | State restore | The checked-in conformance guests restore saved state with identical view and records under the tested configuration. | Recovery after an interrupted append, retaining the acknowledged journal head, or proving that no host side effect occurred before a failure. |
 
