@@ -16,6 +16,7 @@ pub mod checkpoint_split_view;
 pub mod comment_projection;
 pub mod cross_signing;
 pub mod cursor;
+pub mod datalog;
 pub mod delegation;
 pub mod delete_policy;
 pub mod deletion;
