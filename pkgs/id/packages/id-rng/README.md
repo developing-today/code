@@ -9,6 +9,9 @@ does not provide secret randomness or read clocks, files, or the host.
   transition (left 13, right 7, left 17). The zero-state recovery rule
   differs from initialisation by design. When resuming, pass a saved
   state to the next transition rather than treating it as a new seed.
+- `Rng.park_miller_step(state)` provides the existing 48271 transition for
+  seeded maze and cave games. It preserves raw zero and does not replace
+  the xorshift stream or choose an app's fresh seed.
 - `Rng.roll_six(state)` advances once and returns both the new state
   and a face in 1–6. The modulo projection preserves existing games'
   streams; it is not an unbiased sampler.

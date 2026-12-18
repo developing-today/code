@@ -235,3 +235,24 @@ expect {
     tail = Rng.advance_steps(after, 7) ?? crash "seven transitions"
     tail == replay(start, 12).state and tail == 2218958084732182517.U64
 }
+
+# Independent integer golden vectors for the existing 48271 stream.
+park_miller_replay : U64, U64 -> List(U64)
+park_miller_replay = |seed, count| {
+    out = List.fold(List.repeat(0.U8, count), { state: seed, states: [] }, |acc, _| {
+        next = Rng.park_miller_step(acc.state)
+        { state: next, states: List.append(acc.states, next) }
+    })
+    out.states
+}
+
+expect park_miller_replay(1, 6) == [48271, 182605794, 1291394886, 1914720637, 2078669041, 407355683]
+expect park_miller_replay(42, 6) == [2027382, 1226992407, 551494037, 961371815, 1404753842, 2076553157]
+expect park_miller_replay(2147483646, 3) == [2147435376, 1964877853, 856088761]
+expect park_miller_replay(18446744073709551615.U64, 3) == [144813, 547817382, 1726701011]
+expect Rng.park_miller_step(0) == 0 and Rng.park_miller_step(2147483647) == 0
+expect {
+    first = park_miller_replay(42, 3)
+    resumed = park_miller_replay(551494037, 3)
+    List.concat(first, resumed) == park_miller_replay(42, 6)
+}
