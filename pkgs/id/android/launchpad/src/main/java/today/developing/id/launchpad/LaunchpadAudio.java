@@ -346,7 +346,7 @@ final class LaunchpadAudio {
         }
         try {
             vibrator.vibrate(VibrationEffect.createOneShot(ms, amp));
-        } catch (SecurityException | RuntimeException ignored) {}
+        } catch (RuntimeException ignored) {}
     }
 
     void pause() {
