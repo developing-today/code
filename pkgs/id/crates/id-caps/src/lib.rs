@@ -49,6 +49,7 @@ pub mod mcp_gateway;
 pub mod mcp_policy;
 pub mod owner_review;
 pub mod parcel;
+pub mod performance_rank;
 pub mod platform_declaration;
 pub mod platform_performance;
 pub mod platform_performance_fixture;
