@@ -32,6 +32,7 @@ pub mod block_list;
 pub mod boundary;
 pub mod boundary_surfaces;
 pub mod canonical_cbor;
+pub mod cbor_time;
 pub mod cap_area;
 pub mod connectivity;
 pub mod content_id;
