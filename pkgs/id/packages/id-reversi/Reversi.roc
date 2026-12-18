@@ -136,8 +136,63 @@ Reversi := {}.{
         _ => Err(Failure.Finished)
     }
 
+    ## Solve a checked game state with at most four empty cells exactly.
+    ## Returns the terminal disc margin from the active player's perspective.
+    ## Equal optimal values keep the first legal move in row-major order.
+    suggest_endgame : State -> Try({ move : Move, margin : I64 }, [Finished, TooManyEmpty, NoCapture])
+    suggest_endgame = |state| match state.status {
+        Status.ToMove(current) => {
+            totals = score(state)
+            if totals.black + totals.white < 60 {
+                Err(TooManyEmpty)
+            } else {
+                List.fold(legal(state, current), Err(NoCapture), |best, position| {
+                    move = { player: current, position }
+                    match play(state, move) {
+                        Err(_) => best
+                        Ok(accepted) => {
+                            margin = endgame_margin(accepted.state, current)
+                            match best {
+                                Err(_) => Ok({ move, margin })
+                                Ok(previous) => if margin > previous.margin { Ok({ move, margin }) } else { best }
+                            }
+                        }
+                    }
+                })
+            }
+        }
+        _ => Err(Finished)
+    }
+
     replay : List(Move) -> Try(State, Rejection)
     replay = |moves| replay_at(start, moves, 0)
+}
+
+## Use the resulting state's active player: a forced pass can leave the
+## same color to move again. Each placement still removes an empty square.
+endgame_margin : Reversi.State, Reversi.Player -> I64
+endgame_margin = |state, root| {
+    totals = Reversi.score(state)
+    black_margin = totals.black.to_i64_wrap() - totals.white.to_i64_wrap()
+    static_margin = if color(root) == 1 { black_margin } else { 0 - black_margin }
+    match state.status {
+        Reversi.Status.ToMove(active) => {
+            options = Reversi.legal(state, active)
+            if List.is_empty(options) { static_margin }
+            else {
+                maximizing = color(active) == color(root)
+                initial = if maximizing { 0 - 65 } else { 65 }
+                List.fold(options, initial, |best, position| match Reversi.play(state, { player: active, position }) {
+                    Err(_) => best
+                    Ok(accepted) => {
+                        margin = endgame_margin(accepted.state, root)
+                        if (maximizing and margin > best) or (!maximizing and margin < best) { margin } else { best }
+                    }
+                })
+            }
+        }
+        _ => static_margin
+    }
 }
 
 color : Reversi.Player -> U64

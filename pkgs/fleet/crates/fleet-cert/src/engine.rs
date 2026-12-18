@@ -31,8 +31,8 @@ use crate::profile::{KeyCustody, SanPolicy, check_broker_sans, resolve_profile};
 use crate::timeparse::Rfc3339;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, DnValue, IsCa, Issuer, KeyPair, KeyUsagePurpose,
-    PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P384_SHA384, PKCS_ED25519, PKCS_ML_DSA_44,
-    PKCS_ML_DSA_65, PKCS_ML_DSA_87, PKCS_RSA_SHA256, RsaKeySize, SerialNumber,
+    PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P384_SHA384, PKCS_ED25519, PKCS_ML_DSA_44, PKCS_ML_DSA_65,
+    PKCS_ML_DSA_87, PKCS_RSA_SHA256, RsaKeySize, SerialNumber,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -155,14 +155,14 @@ pub fn inspect_key(algo: AlgorithmId, pkcs8: &[u8]) -> Result<Vec<u8>> {
         )?
         .public_key_raw()
         .to_vec()),
-        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 | AlgorithmId::Rsa8192 => Ok(
-            KeyPair::from_pkcs8_der_and_sign_algo(
+        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 | AlgorithmId::Rsa8192 => {
+            Ok(KeyPair::from_pkcs8_der_and_sign_algo(
                 &rustls_pki_types::PrivatePkcs8KeyDer::from(pkcs8.to_vec()),
                 &PKCS_RSA_SHA256,
             )?
             .public_key_raw()
-            .to_vec(),
-        ),
+            .to_vec())
+        }
     }
 }
 

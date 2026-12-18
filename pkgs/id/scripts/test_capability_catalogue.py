@@ -68,6 +68,18 @@ class CatalogueTests(unittest.TestCase):
         })
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_registry_drift_ignores_position_shifts_from_provider_churn(self):
+        self.write_history_for_drift("first.provider", "retired.provider", "last.provider")
+        registry = self.write_registry(
+            self.registry_row("new.provider"), self.registry_row("first.provider"),
+            self.registry_row("last.provider"),
+        )
+        result = validator["compare_registry"](self.path, registry)
+        self.assertEqual(result["added"], ["new.provider"])
+        self.assertEqual(result["removed"], ["retired.provider"])
+        self.assertEqual(result["changed_summary_fields"], {})
+        self.assertFalse(result["shared_order_changed"])
+
     def test_registry_drift_refuses_duplicates_and_unknown_kinds(self):
         self.write_history_for_drift("test.provider")
         row = self.registry_row("test.provider")

@@ -1,5 +1,26 @@
 ## Move keyboard or controller focus through an ordered mask of enabled controls.
 Focus := {}.{
+    ## Repair an existing focus cursor after controls change enabled state.
+    ## Keep an enabled cursor. Prefer the next enabled control to the
+    ## previous one, but do not grant focus when no cursor existed.
+    reconcile : List(Bool), [None, At(U64)] -> [None, At(U64)]
+    reconcile = |enabled, current| match current {
+        None => None
+        At(index) => {
+            count = List.len(enabled)
+            if index >= count {
+                backward(enabled, count)
+            } else if List.get(enabled, index) ?? Bool.False {
+                At(index)
+            } else {
+                match forward(enabled, index + 1) {
+                    At(found) => At(found)
+                    None => backward(enabled, index)
+                }
+            }
+        }
+    }
+
     ## An absent or out-of-range cursor enters at the corresponding edge.
     move : List(Bool), [None, At(U64)], [Next, Previous, First, Last], Bool -> [None, At(U64)]
     move = |enabled, current, action, wrap| {

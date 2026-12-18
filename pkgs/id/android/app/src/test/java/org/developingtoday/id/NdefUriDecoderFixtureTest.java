@@ -14,6 +14,7 @@ public final class NdefUriDecoderFixtureTest {
         rejectsAbbreviatedSchemes();
         rejectsNonIdAndMalformedAddresses();
         rejectsOversizedAndMalformedUtf8Payloads();
+        previewOmitsExtrasAndBoundsUntrustedText();
         System.out.println("PASS: Android NDEF URI fixtures");
     }
 
@@ -86,6 +87,20 @@ public final class NdefUriDecoderFixtureTest {
                 NdefUriDecoder.decode(List.of(uriRecord((byte) 0, malformed))));
         expectRejected(NdefUriDecoder.Rejection.EMPTY_PAYLOAD,
                 NdefUriDecoder.decode(List.of(uriRecord((byte) 0, new byte[0]))));
+    }
+
+    private static void previewOmitsExtrasAndBoundsUntrustedText() {
+        String plain = "id://example.test/ns/item";
+        if (!NdefUriDecoder.previewText(plain).equals(plain)
+                || !NdefUriDecoder.previewText(plain + "?key=hidden#fragment").equals(plain)
+                || !NdefUriDecoder.previewText("id://user:secret@example.test/ns/item").equals(plain)
+                || !NdefUriDecoder.previewText(plain + "\u202E").equals(plain + "\uFFFD")) {
+            throw new AssertionError("NDEF preview must be plain, redacted display text");
+        }
+        String longText = NdefUriDecoder.previewText(plain + "x".repeat(200));
+        if (longText.length() != 161 || !longText.endsWith("\u2026")) {
+            throw new AssertionError("oversized preview must end in an ellipsis");
+        }
     }
 
     private static byte[] bytes(String text) {

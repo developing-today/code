@@ -47,6 +47,57 @@ FlowState : {
     margin : I64,
 }
 
+Budget : { nodes : U64, source_bytes : U64 }
+BudgetError : [NodeBudgetExceeded, TextBudgetExceeded]
+
+charge_node : Budget -> Try(Budget, BudgetError)
+charge_node = |limit| {
+    if limit.nodes == 0 { Err(NodeBudgetExceeded) }
+    else { Ok({ ..limit, nodes: limit.nodes - 1 }) }
+}
+
+charge_text : Budget, Str -> Try(Budget, BudgetError)
+charge_text = |limit, value| {
+    bytes = Str.count_utf8_bytes(value)
+    if bytes > limit.source_bytes { Err(TextBudgetExceeded) }
+    else { Ok({ ..limit, source_bytes: limit.source_bytes - bytes }) }
+}
+
+charge_entries : Budget, List(Str) -> Try(Budget, BudgetError)
+charge_entries = |limit, entries| List.fold_until(entries, Ok(limit), |progress, value| match progress {
+    Err(reason) => Break(Err(reason))
+    Ok(remaining) => match charge_node(remaining) {
+        Err(reason) => Break(Err(reason))
+        Ok(next) => match charge_text(next, value) {
+            Err(reason) => Break(Err(reason))
+            Ok(rest) => Continue(Ok(rest))
+        }
+    }
+})
+
+charge_block : Budget, Block -> Try(Budget, BudgetError)
+charge_block = |limit, block| match charge_node(limit) {
+    Err(reason) => Err(reason)
+    Ok(next) => match block {
+        Heading(_, value) | Paragraph(value) => charge_text(next, value)
+        BulletList(entries) | NumberedList(entries) => charge_entries(next, entries)
+        Table(table) => match charge_entries(next, table.headers) {
+            Err(reason) => Err(reason)
+            Ok(after_header) => List.fold_until(table.rows, Ok(after_header), |progress, row| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(remaining) => match charge_node(remaining) {
+                    Err(reason) => Break(Err(reason))
+                    Ok(after_row) => match charge_entries(after_row, row) {
+                        Err(reason) => Break(Err(reason))
+                        Ok(rest) => Continue(Ok(rest))
+                    }
+                }
+            })
+        }
+        _ => Ok(next)
+    }
+}
+
 Pdf := {}.{
     ## Standard US Letter (8.5 x 11 in = 612 x 792 pt).
     letter : PageSize
@@ -106,6 +157,25 @@ Pdf := {}.{
     # =========================================================================
     # Public Rendering APIs (`render_str` & `render_bytes`)
     # =========================================================================
+
+    ## Refuse a document before layout when structure or UTF-8 text is
+    ## oversized. This bounds source effort, not the final PDF byte size.
+    render_with_budget : Document, Budget -> Try(Str, BudgetError)
+    render_with_budget = |source, limit| match charge_text(limit, source.title) {
+        Err(reason) => Err(reason)
+        Ok(after_title) => match List.fold_until(source.blocks, Ok(after_title), |progress, block| {
+            match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(remaining) => match charge_block(remaining, block) {
+                    Err(reason) => Break(Err(reason))
+                    Ok(next) => Continue(Ok(next))
+                }
+            }
+        }) {
+            Err(reason) => Err(reason)
+            Ok(_) => Ok(render_str(source))
+        }
+    }
 
     ## Render a `Document` into a standards-conformant ASCII PDF 1.4 `Str`.
     render_str : Document -> Str
@@ -175,10 +245,14 @@ Pdf := {}.{
 
     ensure_space : FlowState, I64 -> FlowState
     ensure_space = |st, needed| {
-        if st.cursor_y - needed < st.margin and !List.is_empty(st.current) {
-            flush_page(st)
-        } else {
+        if st.cursor_y - needed >= st.margin {
             st
+        } else if List.is_empty(st.current) {
+            # Discard overflowing leading whitespace on an otherwise
+            # empty page without emitting another blank page.
+            { ..st, cursor_y: st.page_h - st.margin }
+        } else {
+            flush_page(st)
         }
     }
 
@@ -296,12 +370,26 @@ Pdf := {}.{
             content_w = st0.page_w - 2.I64 * st0.margin
             col_w = content_w / U64.to_i64_wrap(col_count)
             row_h = 20.I64
-            st1 = if List.is_empty(headers) {
-                st0
+            has_header = !List.is_empty(headers)
+            pair_height = 2.I64 * row_h
+            can_pair = has_header and st0.page_h - 2.I64 * st0.margin >= pair_height
+            st1 = if has_header {
+                # Keep the initial heading with a body row whenever a
+                # full page can fit both.
+                first_page = if can_pair and !List.is_empty(rows) { ensure_space(st0, pair_height) } else { st0 }
+                draw_table_row(first_page, headers, col_count, col_w, row_h, Bool.True)
             } else {
-                draw_table_row(st0, headers, col_count, col_w, row_h, Bool.True)
+                st0
             }
-            st2 = List.fold(rows, st1, |acc, r| draw_table_row(acc, r, col_count, col_w, row_h, Bool.False))
+            st2 = List.fold(rows, st1, |acc, r| {
+                ready = if can_pair and acc.cursor_y - row_h < acc.margin {
+                    new_page = ensure_space(acc, pair_height)
+                    draw_table_row(new_page, headers, col_count, col_w, row_h, Bool.True)
+                } else {
+                    acc
+                }
+                draw_table_row(ready, r, col_count, col_w, row_h, Bool.False)
+            })
             advance_y(st2, 8.I64)
         }
     }

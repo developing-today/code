@@ -17,7 +17,7 @@ fn zone_annotated_timestamp() {
     // lose the zone; the annotation preserves it.
     let x = parse("2022-08-08T10:00:00+01:00[Europe/London]").expect("parses");
     assert_eq!((x.year, x.month, x.day), (2022, 8, 8));
-    let t = x.time.expect("has time");
+    let t = x.time.as_ref().expect("has time");
     assert_eq!((t.hour, t.minute, t.second), (10, 0, 0));
     assert_eq!(t.offset_minutes, 60);
     assert!(!t.zulu);
@@ -47,7 +47,7 @@ fn critical_zone_annotation() {
 #[test]
 fn calendar_annotation() {
     let x = parse("2022-08-08T10:00:00Z[u-ca=buddhist]").expect("parses");
-    assert!(x.time.expect("has time").zulu);
+    assert!(x.time.as_ref().expect("has time").zulu);
     assert_eq!(x.calendar(), Some("buddhist"));
     assert!(!x.has_critical_annotations());
 }
@@ -64,7 +64,7 @@ fn critical_calendar_annotation() {
 fn zone_then_annotations_in_order() {
     let x = parse("2024-01-15T09:00:00-05:00[America/New_York][u-ca=gregory]").expect("parses");
     assert_eq!(x.time_zone.as_deref(), Some("America/New_York"));
-    assert_eq!(x.time.expect("has time").offset_minutes, -300);
+    assert_eq!(x.time.as_ref().expect("has time").offset_minutes, -300);
     assert_eq!(x.calendar(), Some("gregory"));
 }
 

@@ -3,7 +3,10 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
+
+from roc_kit_catalog import fixture_package_aliases, manifest_exports, package_alias
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts/roc-kit.py"
@@ -28,6 +31,51 @@ class Catalog(unittest.TestCase):
         self.assertTrue(rows[0]["bundled"])
         self.assertIn("text : Data -> Str", rows[0]["signatures"])
 
+    def test_multiline_signature_keeps_return_type_and_is_searchable(self):
+        expected = (
+            "decode_page : GraphQuery(row), U64, GraphPage -> Try(PageResult(row), "
+            "[CursorMismatch, InvertedPage, StalledPage, TooManyFrames, InvalidRow])"
+        )
+        rows = json.loads(self.search("--all", "--json", "Graph.decode_page").stdout)
+        graph = next(row for row in rows if row["package"] == "id-graph")
+        self.assertIn(expected, graph["signatures"])
+        output = self.search("--all", "Graph.decode_page CursorMismatch").stdout
+        self.assertIn(expected, output)
+        self.assertNotIn("decode_page = ", output)
+
+    def test_json_can_opt_into_narrow_signatures_without_changing_default(self):
+        complete = json.loads(self.search("--json", "History.undo").stdout)
+        filtered = json.loads(self.search("--json", "--matched-signatures", "History.undo").stdout)
+        self.assertEqual(len(complete), 1)
+        self.assertEqual(len(filtered), 1)
+        self.assertTrue(any(sig.startswith("redo : ") for sig in complete[0]["signatures"]))
+        self.assertEqual(filtered[0], dict(complete[0], signatures=[
+            sig for sig in complete[0]["signatures"] if sig.startswith("undo : ")
+        ]))
+        self.assertEqual(len(filtered[0]["signatures"]), 1)
+        module = self.search("--json", "--matched-signatures", "runtime.History").stdout
+        self.assertEqual(json.loads(module), json.loads(self.search("--json", "runtime.History").stdout))
+        terms = ("Graph.decode_page", "CursorMismatch")
+        graph = json.loads(self.search("--all", "--json", "--matched-signatures", *terms).stdout)
+        full_graph = json.loads(self.search("--all", "--json", *terms).stdout)
+        text_members = [line.strip() for line in self.search("--all", *terms).stdout.splitlines()
+                        if line.startswith("    ")]
+        self.assertEqual(len(graph), 1)
+        # Prefix matching intentionally finds decode_page and its relatives.
+        self.assertEqual(graph[0]["signatures"], text_members)
+        self.assertLess(len(text_members), len(full_graph[0]["signatures"]))
+        self.assertTrue(any(line.startswith("decode_page :") and "CursorMismatch" in line
+                            for line in text_members))
+
+    def test_generic_and_nongeneric_record_backed_modules_are_searchable(self):
+        for module, method in (("SparseSet", "ordered_page"), ("Fixed", "round_int_even")):
+            with self.subTest(module=module, method=method):
+                rows = json.loads(self.search("--all", "--json", "--matched-signatures",
+                                              f"id-sim-sdk.{module}.{method}").stdout)
+                self.assertEqual([(row["package"], row["module"]) for row in rows],
+                                 [("id-sim-sdk", module)])
+                self.assertTrue(any(sig.startswith(f"{method} : ") for sig in rows[0]["signatures"]))
+
     def test_repository_scope(self):
         # Oracle: a legacy module is discoverable only by explicit opt-in.
         self.search("Qr.to_svg", status=1)
@@ -38,7 +86,7 @@ class Catalog(unittest.TestCase):
         self.assertFalse(qr["bundled"])
         self.assertTrue(any(sig.startswith("to_svg :") for sig in qr["signatures"]))
         self.assertFalse(any(sig.startswith("format_bits :") for sig in qr["signatures"]))
-        self.assertEqual(by_key["id-feed-reader", "App"]["path"], "packages/id-feed-reader/main.roc")
+        self.assertEqual(by_key["id-feed-reader", "App"]["path"], "packages/id-feed-reader/package.roc")
         self.assertIn(("id-runtime", "Agenda"), by_key)
         self.assertIn(("id-calendar-recurrence", "Agenda"), by_key)
         sprites = ROOT / "packages/id-sprites"
@@ -53,6 +101,107 @@ class Catalog(unittest.TestCase):
         for row in rows:
             self.assertTrue((ROOT / row["path"]).is_file(), row)
         self.assertIn("source only", self.search("--all", "Qr.to_svg").stdout)
+
+    def test_consumer_alias_discovery_ignores_comments_and_body_strings(self):
+        fixture = '''# historical: "../unused/package.roc"
+package [Consumer] {
+    # commented: "../old/package.roc",
+    public_api: "../package.roc",
+    sibling: "../../../packages/other/package.roc", # alias used by the fixture
+}
+note = "../not-a-dependency/package.roc"
+'''
+        self.assertEqual(fixture_package_aliases(fixture),
+                         ["../package.roc", "../../../packages/other/package.roc"])
+        self.assertEqual(fixture_package_aliases('note = "../unrelated/package.roc"'), [])
+
+    def test_manifest_exports_ignore_comments_and_preserve_order(self):
+        fixture = """# package [Wrong]
+package [
+    Alpha, # ] is not the end
+    # Fiction, Gamma,
+    Beta, # package [NotAHeader]
+] {}
+"""
+        self.assertEqual(manifest_exports(fixture, "fixture/package.roc"), ["Alpha", "Beta"])
+
+    def test_manifest_exports_reject_duplicates_or_missing_exports(self):
+        path = "fixture/package.roc"
+        with self.assertRaisesRegex(ValueError, "duplicate package export 'Alpha'.*fixture/package.roc"):
+            manifest_exports("package [Alpha, Alpha] {}", path)
+        with self.assertRaisesRegex(ValueError, "missing package exports"):
+            manifest_exports("package [# Alpha\n] {}", path)
+        with self.assertRaisesRegex(ValueError, "invalid module name"):
+            manifest_exports("package [alpha] {}", path)
+
+    def test_manifest_exports_reject_empty_slots_but_preserve_trailing_comma(self):
+        path = "fixture/package.roc"
+        for source in ("package [,Alpha] {}", "package [Alpha,,Beta] {}",
+                       "package [Alpha, # comment\n,] {}", "package [,] {}"):
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(ValueError, "empty package export slot.*fixture/package.roc"):
+                    manifest_exports(source, path)
+        self.assertEqual(manifest_exports("package [Alpha, # comment\n] {}", path), ["Alpha"])
+
+    def test_suggested_alias_uses_only_the_binding_for_the_actual_manifest(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp) / "id-example"
+            (folder / "tests").mkdir(parents=True)
+            fixture = folder / "tests/package.roc"
+            fixture.write_text('''# wrong: "../package.roc"
+package [Consumer] {
+    other: "../package.roc",
+    actual: "../main.roc",
+}
+# stale: "../main.roc"
+''', encoding="utf-8")
+            self.assertEqual(package_alias(folder / "package.roc"), "other")
+            self.assertEqual(package_alias(folder / "main.roc"), "actual")
+            fixture.write_text('# stale: "../package.roc"\npackage [Consumer] {}\n',
+                               encoding="utf-8")
+            self.assertEqual(package_alias(folder / "package.roc"), "example")
+
+    def test_suggested_alias_resolves_equivalent_relative_spelling(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "id-example"
+            (folder / "tests").mkdir(parents=True)
+            sibling = root / "id-sibling"
+            sibling.mkdir()
+            (sibling / "package.roc").write_text("package [Other] {}", encoding="utf-8")
+            entry = folder / "package.roc"
+            entry.write_text("package [Example] {}", encoding="utf-8")
+            fixture = folder / "tests/package.roc"
+            fixture.write_text(
+                'package [Consumer] { foreign: "../../id-sibling/package.roc", '
+                'authored: ".././package.roc" }\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(package_alias(entry), "authored")
+
+    def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
+        result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        inventory = json.loads(result.stdout)
+        by_name = {row["package"]: row for row in inventory}
+        self.assertEqual(list(by_name), sorted(by_name))
+        self.assertEqual(set(by_name), {p.name for p in (ROOT / "packages").glob("id-*")
+                                       if (p / "package.roc").is_file() or (p / "main.roc").is_file()})
+        self.assertEqual(by_name["id-qr"]["modules"], ["Qr"])
+        self.assertEqual(by_name["id-qr"]["import_policy"], "zero-dependency")
+        self.assertIn("packages/id-qr/tests/package.roc", by_name["id-qr"]["consumer_manifests"])
+        self.assertIn("packages/id-starter-witness/package.roc",
+                      by_name["id-calculator"]["consumer_manifests"])
+        feed = by_name["id-feed-reader"]
+        self.assertEqual(feed["manifest"], "packages/id-feed-reader/package.roc")
+        self.assertEqual(feed["modules"], ["App"])
+        self.assertEqual(feed["import_policy"], "zero-dependency")
+        self.assertEqual(feed["import_observations"], [])
+        self.assertIn("packages/id-feed-reader/tests/package.roc", feed["consumer_manifests"])
+        for row in inventory:
+            for consumer in row["consumer_manifests"]:
+                self.assertTrue((ROOT / consumer).is_file(), consumer)
 
     def test_typo_hint_keeps_stdout_machine_readable(self):
         # Oracle: stderr carries human hints independently of the JSON protocol.

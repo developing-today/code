@@ -27,13 +27,9 @@ import { closeDownloadMenu, toggleDownloadMenu } from "./download-menu";
 import { closeImageBrowser } from "./image-browser";
 import { createNavigation } from "./navigation";
 import { resolveSaveFilename } from "./save-filename";
-import { parseTagsResponse, parseTagWsEvent } from "./tags-response";
-import {
-  isCopyFileResponse,
-  isNewFileResponse,
-  isRenameFileResponse,
-  isSaveFileResponse,
-} from "./file-op-responses";
+import { type FileTag, fileOrigin, parseTagsResponse, parseTagWsEvent, shortId, tagProvenance } from "./tags-response";
+import { createEditorTagLoadGuard } from "./editor-tag-load";
+import { isCopyFileResponse, isNewFileResponse, isRenameFileResponse, isSaveFileResponse } from "./file-op-responses";
 import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
 import { cycleTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
@@ -78,7 +74,7 @@ interface IdApp {
   connectTagsWs: () => void;
   disconnectTagsWs: () => void;
   loadFileTags: (filename: string) => Promise<void>;
-  renderEditorTags: (tags: Array<{ key: string; value: string | null }>) => void;
+  renderEditorTags: (tags: FileTag[], origin?: string | null) => void;
   renderEditorTagsLoadError: () => void;
   addTagInline: () => Promise<void>;
   removeTag: (subject: string, key: string, value: string | null) => Promise<void>;
@@ -527,6 +523,8 @@ async function init(): Promise<void> {
   // Initialize client identity (register if needed, validate if stored)
   currentIdentity = programSurface ? null : await ensureIdentity();
 
+  const beginEditorTagLoad = createEditorTagLoadGuard(() => document.getElementById("editor-tag-panel"));
+
   // Create app API
   const app: IdApp = {
     collab: null,
@@ -639,14 +637,18 @@ async function init(): Promise<void> {
      * Load tags for a file from the REST API and render them in the editor tag panel.
      */
     async loadFileTags(filename: string): Promise<void> {
+      const isCurrent = beginEditorTagLoad(filename);
+      if (!isCurrent) return;
       try {
         const response = await fetch(`/api/tags?subject=${encodeURIComponent(filename)}`);
+        if (!isCurrent()) return;
         if (!response.ok) {
           console.error(`[id] Failed to load file tags for ${filename}: HTTP ${response.status}`);
           this.renderEditorTagsLoadError();
           return;
         }
         const raw: unknown = await response.json();
+        if (!isCurrent()) return;
         // API may return { tags: [...] } or a flat array. Validate the
         // shape at the fetch boundary (#7841): a wrong-shape 200 fails
         // closed into the explicit load-failure state — never a false
@@ -658,13 +660,19 @@ async function init(): Promise<void> {
           this.renderEditorTagsLoadError();
           return;
         }
-        // Filter out system tags (created, modified, deleted, archive.*)
+        // Filter out system tags (created, modified, deleted, origin,
+        // archive.*); the upload origin gets its own line (#26228).
         const userTags = tags.filter(
           (t: { key: string }) =>
-            t.key !== "created" && t.key !== "modified" && t.key !== "deleted" && !t.key.startsWith("archive."),
+            t.key !== "created" &&
+            t.key !== "modified" &&
+            t.key !== "deleted" &&
+            t.key !== "origin" &&
+            !t.key.startsWith("archive."),
         );
-        this.renderEditorTags(userTags);
+        this.renderEditorTags(userTags, fileOrigin(tags));
       } catch (err) {
+        if (!isCurrent()) return;
         console.error("[id] Failed to load file tags:", err);
         this.renderEditorTagsLoadError();
       }
@@ -690,7 +698,7 @@ async function init(): Promise<void> {
     /**
      * Render tag pills in the editor tag panel.
      */
-    renderEditorTags(tags: Array<{ key: string; value: string | null }>): void {
+    renderEditorTags(tags: FileTag[], origin: string | null = null): void {
       const list = document.getElementById("editor-tag-list");
       if (!list) return;
 
@@ -703,6 +711,13 @@ async function init(): Promise<void> {
         pill.className = "tag-pill-removable";
         const label = tag.value ? `${tag.key}: ${tag.value}` : tag.key;
         pill.textContent = label;
+        // Provenance (#26228): who applied the tag and when, with the
+        // full author id, on hover and for assistive tech.
+        const provenance = tagProvenance(tag);
+        if (provenance) {
+          pill.title = tag.author ? `${provenance} (author ${tag.author})` : provenance;
+          pill.dataset.provenance = provenance;
+        }
 
         // Add remove button
         const removeBtn = document.createElement("button");
@@ -726,6 +741,16 @@ async function init(): Promise<void> {
         empty.textContent = "none";
         empty.style.fontSize = "9px";
         list.appendChild(empty);
+      }
+
+      // Uploaded-file origin (#26228): the node the file came from.
+      if (origin) {
+        const line = document.createElement("span");
+        line.className = "tag-origin text-muted";
+        line.textContent = `origin: ${shortId(origin)}`;
+        line.title = `Uploaded from node ${origin}`;
+        line.style.fontSize = "9px";
+        list.appendChild(line);
       }
     },
 
@@ -1530,7 +1555,14 @@ async function init(): Promise<void> {
 
   // SPA navigation: click delegation for [data-nav] links
   document.addEventListener("click", (event: MouseEvent) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    ) {
       return;
     }
     const link = (event.target as Element)?.closest<HTMLAnchorElement>("a[data-nav]");
