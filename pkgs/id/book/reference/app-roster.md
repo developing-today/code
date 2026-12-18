@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `7052e1767fa38ab721456e36bc5dc1e6222a24f6297fbd5649db79bdae99fd21` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `e26cb95f8f99ccfcac177b635969a60921673a57649ae32db06ef8a55d3123e7` (sorted paths and manifest contents).
 
-Tracked app manifests: **281**.
+Tracked app manifests: **282**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -141,6 +141,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `launchpad` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html |
 | `laundry-symbols` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `layout` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `lemming-rescue` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lending` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `liars-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `light-trails` | `program/` | roc-world, roc-web-wasm |
