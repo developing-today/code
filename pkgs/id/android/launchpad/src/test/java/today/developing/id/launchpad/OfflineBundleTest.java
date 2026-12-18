@@ -26,6 +26,13 @@ public final class OfflineBundleTest {
         Path assets = Path.of(System.getProperty("launchpad.assets"));
         assertTrue(Files.isRegularFile(assets.resolve("packaged.json")));
         assertTrue(Files.isRegularFile(assets.resolve("try/community/target.mjs")));
+        Path bundledModules = assets.resolve("try/player/apps");
+        if (Files.isDirectory(bundledModules)) {
+            try (var files = Files.list(bundledModules)) {
+                assertFalse("Offline app modules belong in the private store, not APK assets",
+                        files.anyMatch(Files::isRegularFile));
+            }
+        }
         for (String file : new String[]{"appearance.css", "appearance.mjs", "portraits.mjs"}) {
             String name = "try/community/" + file;
             String url = "https://appassets.androidplatform.net/" + name;

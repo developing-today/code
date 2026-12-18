@@ -21,7 +21,9 @@ val seedCatalog by tasks.registering(Sync::class) {
     // Android job. A catalog-only build remains possible without Roc.
     from(rootProject.file("../../id-explorer/built/try/player")) {
         into("try/player")
-        include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css", "apps/*-web.wasm")
+        // App modules are downloaded into the app-private offline store. Keeping
+        // them out of APK assets makes each app independently removable.
+        include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css")
     }
     into(layout.buildDirectory.dir("generated/catalogAssets"))
 }
