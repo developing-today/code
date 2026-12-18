@@ -1,0 +1,9 @@
+# Evaluate migration placement before automating it
+
+The Akkio supplement in [#27644](https://github.com/developing-today/code/issues/27644) suggests using sustained locality evidence to choose a placement. For ID, treat that as a candidate planner, not as a change to residency or to the migration transaction.
+
+- **Placement chooses among already allowed destinations.** A popular location is not permission to copy there. Apply destination eligibility before considering any benefit; the store still checks its signed plan and the existing residency rules when executing.
+- **The existing evidence is local.** The [blob migration tests](../../../pkgs/id/crates/id-store/src/blob_migration/tests.rs) reopen a store after planned and staged interruptions, refuse widening or incomparable residency without a valid waiver, and exercise reexecution without duplicates. They do not select a destination from a live workload or measure the economics of changing it.
+- **An offline comparison should precede an automatic policy.** Replay the same synthetic trace through a fixed-placement baseline and a dry-run candidate planner. Include a sustained locality shift, short alternating bursts, an ineligible destination with the highest demand, and a destination with no spare capacity. Hold allowed destinations and object sizes fixed. Report proposed moves, repeated reversals, bytes that would need moving, and requests that would become local. Do not count observed savings from a counterfactual trace as service latency gains.
+
+Advance only if sustained demand improves locality under an explicit byte budget without oscillation on the alternating trace, and the ineligible destination is never proposed. This is a read-only planning experiment; do not create a waiver, move a real object, or change the live policy on the strength of the result.
