@@ -441,6 +441,7 @@ expect {
             visible = List.map(result.deltas, |delta| match delta {
                 Added(row) => row.score.to_str()
                 Removed(id) => id
+                ResetRequired => "unexpected reset"
             })
             expected = List.fold(List.repeat(["7", "é"], 8), [], |all, pair| List.concat(all, pair))
             result.next == 58 and visible == expected
