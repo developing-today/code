@@ -2,7 +2,7 @@
 
 Steer a school of 48 fish with a lure (`+`) around a shrinking reef (`#`) and into four kelp beds, one after another. The bed to fill is marked `:` and fed beds `=`. A bed is fed when half the school is inside it at the end of a swim. Feed all four beds before you run out of swims.
 
-WASD moves the lure one square. X swims: ten simulation ticks in which every fish is pulled one unit toward the lure, on top of its schooling and reef-avoidance steering, at a top speed of 6. Each board square is 50 by 100 units of the 1000 by 1000 wrapping arena and shows how many fish are in it (`*` for ten or more). V before play picks Easy (72 swims), Normal (56) or Hard (44).
+WASD moves the lure one square. X swims: ten simulation ticks in which every fish is pulled one unit toward the lure, on top of its schooling and reef-avoidance steering, at a top speed of 6. Each board square is 50 by 100 units of the 1000 by 1000 wrapping arena and shows how many fish are in it (`*` for ten or more). V before play picks Easy (72 swims), Normal (56) or Hard (44). After a win or loss, press R or tap **Retry** to start again with the same seed and difficulty. Retry does nothing while a run is in progress.
 
 Each fed bed scores 100, and a win adds 10 per swim left. The school, the bed order and every tick come from the seed, so the same inputs always replay the same way. Saves replay at most 400 inputs.
 
