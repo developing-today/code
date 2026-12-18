@@ -179,6 +179,13 @@ try {
   await page.getByRole('button',{name:'wave',exact:true}).click()
   await until('peer wave',()=>b.poses.some(p=>p.id===a.id&&p.emote==='wave'))
   await capture(page,'greeting')
+  assert.match(await b.page.locator('#spoken').textContent(),/See you upstairs|Meet me at the desk/)
+  for(const [label,value] of [['Rave Dance','dance_rave'],['⚽','⚽']]){
+    await menu(page)
+    await page.getByRole('button',{name:label,exact:true}).click()
+    await until('peer expression '+label,()=>b.poses.some(p=>p.id===a.id&&p.emote===value))
+  }
+  await capture(b.page,'sticker')
   await move(page,'ArrowLeft','x',-786)
   await move(page,'ArrowUp','y',1322,true)
   await move(page,'ArrowRight','x',-12,true)

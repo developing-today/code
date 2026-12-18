@@ -142,13 +142,95 @@ export function mixSettings(saved) {
   prefs.gentle=saved?.gentle===true
   return prefs
 }
-export function audible(listener,source,walls) {
+// Relative pressure after the direct path crosses common hotel furnishings.
+// A solid wall remains much heavier than a low table or an upholstered seat.
+const absorption=new Map([
+  ['cabinet',.71],['shelf',.74],['fridge',.68],['bar',.82],['desk',.82],
+  ['chair',.94],['table',.91],['cards',.91],['pool',.87],['rail',.94]
+])
+export function audible(listener,source,barriers) {
   const d=distance(listener,source)
   if(d>=1750)return 0
   let level=clamp((1750-d)/300)/(1+(d/390)**2)
-  for(const o of walls)if(o.solid && crosses(listener,source,o))level*=.34
+  for(const o of barriers) {
+    if(o===source||!crosses(listener,source,o)||!o.solid)continue
+    level*=absorption.get(o.kind)??.34
+  }
   return level
 }
+
+// Duck quieter sources in a crowded sound field. Direct actions and local
+// previews use dedicated gains and never participate in room masking.
+export function soundField(listener,sources,barriers,gain=()=>1) {
+  const audibleSources=new Map()
+  let power=0
+  for(const source of sources){
+    const direct=audible(listener,source,barriers)
+    if(direct<.006)continue
+    power+=(direct*gain(source))**2
+    audibleSources.set(source,direct)
+  }
+  for(const [source,direct] of audibleSources){
+    const others=Math.max(0,power-(direct*gain(source))**2)
+    audibleSources.set(source,direct/Math.sqrt(1+others*(1.7-direct)))
+  }
+  return audibleSources
+}
+
+const styles=['club','half-time','pop','rock']
+export function denTime(ms,bpm,night,still) {
+  // The floor advances on quarter notes and the synthesizer on sixteenths.
+  const step=Math.floor(ms*bpm/15000)
+  return {step,still,style:night?styles[Math.floor(step/128)%4]:'lounge',
+    tile:still||!night?0:Math.floor(step/4)%8}
+}
+function denBand(local,style,beat,note,bass,volume) {
+  const hz=n=>293.66*2**(scale[n]/12)
+  const i=beat%16
+  if(style==='lounge'){
+    if(note!=='.'){
+      local(hz(note),1.35,volume*.72)
+      local(hz(note)*1.5,1.1,volume*.16,'sine',.035)
+    }
+    if(bass!=='.')local(hz(bass)/4,2,volume*.82)
+    return
+  }
+  const rock=style==='rock',slow=style==='half-time',pop=style==='pop'
+  const kick=rock||pop?i===0||i===6||i===10:slow?i===0||i===11:i%4===0
+  if(kick)local(148,.21,volume*1.55,'sine',0,.24)
+  if(slow?i===8:i%8===4) {
+    local(240,.095,volume*.62,'triangle',0,.62)
+    local(1040,.075,volume*.16,'square',.008,.63)
+  }
+  if(i%4===2||rock&&i%4===0)local(4810,.05,volume*.17,'triangle',0,.56)
+  if(note!=='.'&&(!slow||i%2===0)){
+    local(hz(note),pop ? .53 : .27,volume*(rock ? .31 : .6),rock?'square':'triangle')
+    if(rock)local(hz(note)*.75,.24,volume*.28,'sawtooth')
+    if(pop)local(hz(note)*1.5,.54,volume*.29,'sine',.05)
+  }
+  if(bass!=='.'&&(!slow||i%2===0)){
+    local(hz(bass)/4,slow ? .53 : .27,volume*1.03,slow?'triangle':'sine',0,slow&&i%4===2 ? .68 : 1)
+  }
+}
+
+const garden=[
+  {kind:'songbird',x:-916,y:2316},{kind:'songbird',x:-492,y:2384},
+  {kind:'songbird',x:192,y:2265}
+]
+export function birdPose(o,ms,weather,still=false){
+  const window=o.kind==='window'
+  if(weather.night || window&&(weather.rain>.35||random((still?0:Math.floor(ms/31000))+o.x)>=.42))return null
+  const t=still?0:ms/1000,offset=random(o.x)*11
+  const cycle=(t+offset)%9
+  const a=clamp((cycle-2)/1.4), b=clamp((cycle-6)/1.4)
+  const travel=window?0:a-b
+  const hop=Math.abs(Math.sin(travel*Math.PI*4))
+  return {
+    x:Math.round(o.x+(window?30:travel*56)),y:Math.round(o.y-(window?13:hop*7)),
+    face:cycle<5?1:-1,peck:!still&&cycle>7.7&&cycle<8,
+  }
+}
+
 function audio(api) {
   const prefs=mixSettings(api.local('sound-light',null))
   const motion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
@@ -206,26 +288,36 @@ function audio(api) {
     return ()=>{try{osc.stop()}catch{ /* voice already finished */ }}
   }
   const sound=(name,vol=1)=>(Array.isArray(cues[name])?cues[name].slice(0,8):[392]).forEach((f,i)=>voice(f,.18,vol*.12,'triangle',i*.068))
-  const sources=api.objects.filter(o=>['music','jukebox','fire','desk','fridge'].includes(o.kind))
-  sources.push({kind:'den',x:2480,y:770},{kind:'arcade',x:-764,y:1390})
-  const walls=api.objects.filter(o=>['wall','shutter','gate'].includes(o.kind))
+  const sources=api.objects.filter(o=>['music','jukebox','fire','desk','fridge','window'].includes(o.kind))
+  sources.push(...garden,{kind:'den',x:2480,y:770},{kind:'arcade',x:-764,y:1390})
+  const barriers=api.objects.filter(o=>absorption.has(o.kind)||['wall','shutter','gate'].includes(o.kind))
   const beats=new Map()
-  function play(ms,s) {
+  let field=new Map(),lastMix=-Infinity
+  function channel(o){return ['music','den','jukebox'].includes(o.kind)?'music':'ambience'}
+  function play(ms,s,stage) {
     if(!context || failed || muted || context.state!=='running') return
-    for(const o of sources) {
-      if(distance(api.player,o)>1750)continue
-      const birds=o.kind==='music'&&!api.read('tune',null)
-      const channel=!birds&&['music','den','jukebox'].includes(o.kind)?'music':'ambience'
-      if(!prefs[channel])continue
+    if(ms<lastMix||ms-lastMix>=80){
+      const playing=sources.filter(o=>{
+        if(!prefs[channel(o)]||distance(api.player,o)>1750)return false
+        if(o.kind==='music')return !!api.read('tune',null)
+        if(o.kind==='songbird'||o.kind==='window')return !!birdPose(o,ms,s,stage.still)||o.kind==='window'&&s.rain>0
+        return true
+      })
+      field=soundField(api.player,playing,barriers,o=>prefs[channel(o)])
+      lastMix=ms
+    }
+    for(const [o,level] of field) {
+      const bus=channel(o)
+      if(!prefs[bus])continue
       const id=o.kind==='den'?(s.night?3:2):o.kind==='music'?4:o.kind==='jukebox'?api.read('music',0):0
       const rec=records[Number.isInteger(id)?id:0]??records[0]
-      const beat=Math.floor(ms*rec.beat/15000)
+      const beat=o.kind==='den'?stage.step:Math.floor(ms*rec.beat/15000)
       if(beats.get(o)===beat) continue
       beats.set(o,beat)
-      let volume=.095*audible(api.player,o,walls)
+      let volume=.095*level
       if(volume<.0006)continue
       const pan=clamp((o.x-api.player.x)/660,-.78,.78)
-      const local=(f,d,v,w,delay,slide)=>voice(f,d,v,w,delay,slide,channel,pan)
+      const local=(f,d,v,w,delay,slide)=>voice(f,d,v,w,delay,slide,bus,pan)
       const i=beat%16
       if(o.kind==='desk' || o.kind==='fridge' || o.kind==='arcade') {
         if(o.kind==='desk' && i===0) {
@@ -243,22 +335,46 @@ function audio(api) {
         if(random(beat)<.28) local(110+random(beat+32)*230,.09,volume*.44,'triangle',0,.22)
         continue
       }
-      if(o.kind==='music') {
-        if(birds) {
-          if(i===0 || i===3) local(1400,.22,volume*.21,'sine',0,1.65)
-          continue
+      if(o.kind==='window'||o.kind==='songbird'){
+        if(o.kind==='window'&&s.rain>0&&random(beat+o.x)<s.rain*.31){
+          local(650+random(beat-o.x)*1100,.084,volume*.19,'triangle',0,.51)
         }
-        volume*=.75
+        if(birdPose(o,ms,s,stage.still) && (beat+Math.abs(o.x))%37===0){
+          const pitch=1100+random(o.x)*700
+          local(pitch,.17,volume*.27,'sine',0,1.47)
+          local(pitch*1.24,.22,volume*.19,'sine',.19,.82)
+        }
+        continue
       }
+      if(o.kind==='music')volume*=.75
       const tune=id===4?api.read('tune',null):null
       const note=validTune(tune)?tune[i]:rec.notes[i]
+      if(o.kind==='den'){
+        denBand(local,stage.style,beat,note,rec.bass[i],volume)
+        continue
+      }
       if(note!=='.') local(293.66*2**(scale[note]/12),.47,volume,'triangle')
       if(rec.bass[i]!=='.') local(73.42*2**(scale[rec.bass[i]]/12),.63,volume*1.4)
       if(rec.beat>100 && i%4===0) local(140,.19,volume*1.8,'sine',0,.25)
       if(rec.beat>115 && i%4===2) local(5400,.04,volume*.22,'triangle',0,.56)
     }
   }
-  return {play,sound,voice,records,prefs,gentle,change,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
+  function thunder(){
+    if(!prefs.ambience || muted || !context)return
+    const openings=[...sources.filter(o=>o.kind==='window'),...skylights.map(([x,y])=>({x,y}))]
+    let best=0,pan=0
+    for(const o of openings){
+      const direct=audible(api.player,o,barriers)
+      if(direct>best){
+        best=direct
+        pan=clamp((o.x-api.player.x)/950,-.5,.5)
+      }
+    }
+    const v=(gentle() ? .028 : .075)*(.15+.85*best)
+    voice(67,2,v,'triangle',.35,.42,'ambience',pan)
+    voice(104,1.2,v*.5,'sine',.62,.46,'ambience',-pan)
+  }
+  return {play,sound,voice,records,prefs,gentle,change,thunder,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
     muted=!muted
     api.save('muted',muted)
     unlock()
@@ -397,6 +513,85 @@ function studio(api,a,kind) {
   })
 }
 
+// Perches and shadows are scenery, never actors or navigation barriers.
+function finch(c,pose,tone) {
+  if(!pose)return
+  const {x,y,face,peck}=pose
+  c.save()
+  c.translate(x,y)
+  c.scale(face,1)
+  c.globalCompositeOperation='source-over'
+  const r=(u,v,w,h,color)=>{c.fillStyle=color;c.fillRect(u,v,w,h)}
+  r(-9,0,19,3,'#12162d50')
+  r(-4,-4,2,5,'#dfa467')
+  r(3,-4,2,5,'#dfa467')
+  r(-14,-10,11,4,'#17253b')
+  r(-10,-13,18,9,'#17253b')
+  r(-7,-6,14,4,'#17253b')
+  r(-6,-11,12,7,'#ffedc5')
+  r(-9,-11,10,5,tone)
+  r(-7,-9,7,2,'#e3ffef6e')
+  c.translate(peck?5:0,peck?8:0)
+  r(0,-18,10,11,'#17253b')
+  r(2,-16,6,6,tone)
+  r(6,-15,2,2,'#111127')
+  r(10,-13,4,3,'#ffb753')
+  c.restore()
+}
+const skylights=[[1400,1110],[2150,2580],[1860,3970]]
+export function overflight(ms,index,s,still) {
+  if(still)return null
+  // An occasional long-tailed shape can cross one skylight on a stormy night.
+  const time=ms/1000+index*37
+  if(s.night)return s.storm&&time%367<.6?{kind:'shadow',t:time%367/.6}:null
+  if(s.storm)return null
+  if(time%113<8)return {kind:'hawk',t:time%113/8}
+  if(time%43<6)return {kind:'flock',t:time%43/6}
+  return null
+}
+function overhead(c,flight) {
+  if(!flight)return
+  const {kind,t}=flight
+  if(kind==='flock'){
+    for(let i=0;i<7;i++){
+      const row=Math.ceil(i/2)
+      bird(c,t*690-row*37-58,147+(i%2?-1:1)*row*26,1.35,'#2020394d',4+3*Math.sin(31*t+i))
+    }
+    return
+  }
+  c.save()
+  if(kind==='hawk'){
+    // Gliding wings, fingers and broad tail.
+    c.translate(510-580*t,76+119*t+24*Math.sin(Math.PI*t))
+    c.rotate(Math.PI*1.41)
+    c.fillStyle='#20203963'
+    c.beginPath()
+    c.moveTo(0,-13)
+    for(const [x,y] of [[4,-8],[26,-10],[46,-18],[42,-11],[51,-14],[42,-5],[46,-4],[29,3],[7,5],
+      [4,11],[10,23],[-10,23],[-4,11],[-7,5],[-29,3],[-46,-4],[-42,-5],[-51,-14],[-42,-11],
+      [-46,-18],[-26,-10],[-4,-8]])c.lineTo(x,y)
+    c.fill()
+  }else{
+    c.translate(-180+890*t,156-62*t)
+    c.rotate(-.18)
+    c.fillStyle='#09051d94'
+    c.beginPath()
+    c.moveTo(-188,36)
+    c.quadraticCurveTo(-80,4,-14,2)
+    c.lineTo(-64,-113)
+    c.quadraticCurveTo(-23,-73,53,-103)
+    c.lineTo(23,-10)
+    c.lineTo(91,-16)
+    c.lineTo(119,-4)
+    c.lineTo(26,10)
+    c.lineTo(43,113)
+    c.quadraticCurveTo(-12,62,-77,105)
+    c.lineTo(-14,11)
+    c.fill()
+  }
+  c.restore()
+}
+
 function bird(c,x,y,size,color,wing) {
   c.save()
   c.translate(x,y)
@@ -455,6 +650,8 @@ export function atmosphere(api) {
   const a=audio(api)
 
   let ms=Date.now(), weather=sky(ms), expiry=api.local('buzz',0), lastThunder=0
+  const clock=()=>denTime(ms,a.records[weather.night?3:2].beat,weather.night,a.gentle())
+  let stage=clock()
   const drunk=()=>strength(expiry,Date.now())
   const balls=pitches.map(({x,y},i)=>({key:'ball'+i,home:{x,y,z:0},b:{x,y,z:0},goalTime:-1}))
   const glass=api.objects.filter(o=>o.kind==='window')
@@ -463,10 +660,11 @@ export function atmosphere(api) {
   function step() {
     ms=Date.now()
     weather=sky(ms)
-    a.play(ms,weather)
+    stage=clock()
+    a.play(ms,weather,stage)
     if(weather.storm && ms%38000<1400 && ms-lastThunder>30000 && api.player.y>=220) {
       lastThunder=ms
-      a.voice(67,2,a.gentle() ? .028 : .075,'triangle',.35,.42,'ambience')
+      a.thunder()
     }
     for(const ball of balls) {
       const start=api.read(ball.key,null)
@@ -592,6 +790,9 @@ export function atmosphere(api) {
         c.fillRect(Math.round(px)-3,Math.round(py)-3,9,9)
       }
     }
+    for(const o of garden)if(visible(o.x,o.y,102)){
+      finch(c,birdPose(o,ms,weather,stage.still),api.palette?.honey??'#ffbf72')
+    }
     for(const m of cabinets) {
       if(!visible(m.x,m.y,75))continue
       const dir=m.facing==='north'?-1:1
@@ -643,7 +844,7 @@ export function atmosphere(api) {
         glow(o.x,o.y-32,fire?182+9*Math.sin(t*9):108,fire?'#ff71252b':'#ffe58b1c')
       }
     }
-    for(const [u,v] of [[1400,1110],[2150,2580],[1860,3970]]) {
+    for(const [index,[u,v]] of skylights.entries()) {
       const left=u+192*Math.cos(sun)-224, top=v-146-109*Math.sin(sun)
       if(!visible(left+220,top+140,440)) continue
       glow(left+220,top+140,395,'rgba(255,200,140,'+light*.086+')')
@@ -663,11 +864,8 @@ export function atmosphere(api) {
           c.fill()
         }
       }
-      const eclipse=night && storm, flight=(t+v*.07)%(eclipse?107:43)
-      if(!reduced && eclipse && flight<.65) bird(c,left+flight*1280-160,top+130,18,'#150e2b52',7)
-      else if(!reduced && !night && flight<5) for(let i=0;i<5;i++) {
-        bird(c,left+flight*140-28*i,top+133+(i%2?-1:1)*i*23,i===0?2:1.3,'#1d1d3036',4+3*Math.sin(6*t+i))
-      }
+      c.translate(left,top)
+      overhead(c,overflight(ms,index,weather,reduced))
       c.restore()
     }
     for(const o of glass) {
@@ -682,26 +880,17 @@ export function atmosphere(api) {
           if(yy<o.y-41 || yy>o.y-32)c.fillRect(xx,yy,2,6)
         }
       }
-      if(!night && !storm && random(Math.floor(t/31)+o.x)<.42) {
-        c.save()
-        c.globalCompositeOperation='source-over'
-        c.fillStyle='#1c2338'
-        c.fillRect(o.x-7,o.y-32,13,9)
-        c.fillRect(o.x+2,o.y-38,8,8)
-        c.fillStyle='#ffb361'
-        c.fillRect(o.x+10,o.y-35,4,3)
-        c.restore()
-      }
+      finch(c,birdPose(o,ms,weather,reduced),api.palette?.mint??'#73d7d1')
     }
     if(visible(2480,770,700)) {
       if(night) for(let i=0;i<4;i++) {
-        const phase=t*.9+i*tau/4
+        const phase=(reduced?0:ms*a.records[3].beat*tau/960000)+i*tau/4
         glow(2480+230*Math.sin(phase),770+147*Math.cos(phase),194,i%2?'#f52a9e30':'#39d6f039')
       } else glow(2480,770,275,'#7736dc1c')
     }
     if(storm && !reduced && ms%38000<1100) {
       const intensity=Math.sin(Math.PI*(ms%38000)/1100)
-      for(const [u,v] of [[1400,1110],[2150,2580],[1860,3970]])glow(u,v,520,'rgba(150,190,255,'+intensity*.14+')')
+      for(const [u,v] of skylights)glow(u,v,520,'rgba(150,190,255,'+intensity*.14+')')
       for(const o of glass)glow(o.x,o.y,300,'rgba(150,190,255,'+intensity*.09+')')
     }
     const buzz=drunk()
@@ -717,11 +906,14 @@ export function atmosphere(api) {
   }
   function settings(){
     const panel=api.panel('Local preferences')
+    const track=document.createElement('p')
+    track.textContent='Den · '+a.records[weather.night?3:2].name+' · '+stage.style
+    panel.append(track)
     controls(panel,a).open=true
     const mute=button(panel,a.muted()?'Sound on':'Mute',()=>{
       a.mute()
       mute.textContent=a.muted()?'Sound on':'Mute'
     })
   }
-  return {settings,night:()=>weather.night,sound:a.sound,step,draw,effects,act,kick,drunk,mute:a.mute,muted:a.muted}
+  return {settings,stage:()=>stage,night:()=>weather.night,sound:a.sound,step,draw,effects,act,kick,drunk,mute:a.mute,muted:a.muted}
 }

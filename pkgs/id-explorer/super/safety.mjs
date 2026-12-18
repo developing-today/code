@@ -1,0 +1,169 @@
+// Public chat is recorded once. Private blocks and reports never enter the
+// shared event stream, fixtures, spectator views or local route journal.
+const day=86400000
+const reasons=['Harassment','Spam or scam','Hate or threats','Personal information','Other']
+const address=id=>typeof id==='string'&&/^[ug]-[a-f0-9]{32}$/.test(id)
+const clean=s=>s.normalize('NFKC').toLowerCase().replace(/[\s\p{Cf}]/gu,'')
+const invalid={error:'Invalid safety request.'}
+export function openSafety(sql) {
+  const run=(q,...args)=>sql.exec(q,...args)
+  const first=(...args)=>[...run(...args)][0]
+  run("CREATE INDEX IF NOT EXISTS room_chat_actor ON events(actor,at) WHERE kind='chat'")
+  run("CREATE INDEX IF NOT EXISTS room_chat_clock ON events(at) WHERE kind='chat'")
+  run('CREATE TABLE IF NOT EXISTS room_blocks(owner TEXT,peer TEXT,alias TEXT,expires INTEGER,PRIMARY KEY(owner,peer))')
+  run('CREATE INDEX IF NOT EXISTS room_peer ON room_blocks(peer,expires)')
+  run('CREATE TABLE IF NOT EXISTS room_reports(owner TEXT,seq INTEGER,peer TEXT,reason TEXT,body TEXT,sent INTEGER,created INTEGER,expires INTEGER,PRIMARY KEY(owner,seq))')
+  run('CREATE INDEX IF NOT EXISTS room_quota ON room_reports(owner,created)')
+  const tables=['room_blocks','room_reports']
+  for(const t of tables)run('CREATE INDEX IF NOT EXISTS '+t+'_expiry ON '+t+'(expires)')
+  function expire(now) {
+    let next=Infinity
+    for(const t of tables){
+      run('DELETE FROM '+t+' WHERE rowid IN (SELECT rowid FROM '+t+' WHERE expires<=? ORDER BY expires LIMIT 256)',now)
+      next=Math.min(next,first('SELECT min(expires) AS due FROM '+t).due??Infinity)
+    }
+    return Number.isFinite(next)?Math.max(next,now+100):null
+  }
+  function list(owner,now) {
+    return [...run('SELECT peer,alias,expires FROM room_blocks WHERE owner=? AND expires>? ORDER BY expires DESC LIMIT 48',owner,now)]
+  }
+  function excluded(actor,now) {
+    return new Set([...run('SELECT peer FROM room_blocks WHERE owner=? AND expires>? UNION ALL SELECT owner FROM room_blocks WHERE peer=? AND expires>?',actor,now,actor,now)].map(row=>row.peer))
+  }
+  function slow(actor,text,now) {
+    const recent=[...run("SELECT at,payload FROM events WHERE kind='chat' AND actor=? AND at>? ORDER BY at DESC LIMIT 5",actor,now-10000)]
+    const key=clean(text)
+    return !key||/\p{Cs}/u.test(text)||recent.length>=5||recent[0]?.at>now-900||
+      recent.some(row=>clean(JSON.parse(row.payload).text)===key)||
+      !!first("SELECT 1 FROM events WHERE kind='chat' AND at>? LIMIT 1 OFFSET 23",now-1000)
+  }
+  function handle(a,m,now,people) {
+    const owner=a.player.id
+    const only=(...fields)=>Object.keys(m).every(k=>['type','op','request',...fields].includes(k))
+    if(!address(owner))return invalid
+    if(m.op==='report'){
+      if(a.user!==owner||!owner.startsWith('u-'))return {error:'Sign in to report a message.'}
+      if(!only('seq','proof','reason')||!reasons.includes(m.reason)||!Number.isSafeInteger(m.seq)||
+        typeof m.proof!=='string'||m.proof.length!==36)return invalid
+      const row=first("SELECT actor,payload,at FROM events WHERE seq=? AND kind='chat' AND at>?",m.seq,now-15*60000)
+      const source=row&&JSON.parse(row.payload)
+      if(!source||source.proof!==m.proof||row.actor===owner)return {error:'Message unavailable or expired.'}
+      if(first('SELECT 1 FROM room_reports WHERE owner=? AND seq=?',owner,m.seq))return {error:'Already reported.'}
+      if(first('SELECT 1 FROM room_reports WHERE owner=? AND created>?',owner,now-60000)||
+        first('SELECT 1 FROM room_reports WHERE owner=? AND created>? LIMIT 1 OFFSET 4',owner,now-day))
+        return {error:'Report limit reached. Try again later.'}
+      if(first('SELECT 1 FROM room_reports LIMIT 1 OFFSET 1023'))return {error:'Report storage full. Try again later.'}
+      run('INSERT INTO room_reports VALUES(?,?,?,?,?,?,?,?)',owner,m.seq,row.actor,m.reason,source.text,row.at,now,now+7*day)
+      return {filed:true}
+    }
+    const peer=m.peer
+    if(!only('peer')||!address(peer)||peer===owner)return invalid
+    if(m.op==='unblock')run('DELETE FROM room_blocks WHERE owner=? AND peer=?',owner,peer)
+    else if(m.op==='block'){
+      const visitor=people().find(p=>p.id===peer)
+      if(!visitor)return {error:'This visitor has left.'}
+      if(first('SELECT 1 FROM room_blocks WHERE owner=? LIMIT 1 OFFSET 47',owner)||
+        first('SELECT 1 FROM room_blocks LIMIT 1 OFFSET 4095'))return {error:'Block list full. You can still mute chat.'}
+      run('INSERT OR REPLACE INTO room_blocks VALUES(?,?,?,?)',owner,peer,visitor.name,now+30*day)
+    } else return invalid
+    return {blocks:list(owner,now),at:now}
+  }
+  return {list,excluded,slow,expire,handle}
+}
+
+export function safetyLink(online,send,say,clearSpeaker) {
+  let blocks=new Map(),serial=0,pending
+  function restore(list,at) {
+    blocks=new Map((list??[]).map(({peer,alias,expires})=>[peer,{peer,alias,until:performance.now()+expires-at}]))
+    for(const id of blocks.keys())clearSpeaker?.(id)
+  }
+  const hidden=id=>blocks.has(id)&&blocks.get(id).until>performance.now()
+  const blocked=()=>[...blocks.values()].filter(b=>hidden(b.peer))
+  function clear(result={error:'No confirmation. Reconnect before retrying.'}){
+    if(!pending)return
+    const {timer,resolve}=pending
+    pending=null
+    clearTimeout(timer)
+    resolve(result)
+  }
+  function receive(m){
+    if(m.notice)return say(m.notice)
+    if(m.blocks&&m.request===serial)restore(m.blocks,m.at)
+    if(pending&&pending.request===m.request)clear(m)
+  }
+  function request(command){
+    if(!online())return Promise.resolve({error:'Reconnect to use room safety.'})
+    if(pending)return Promise.resolve({error:'A request is pending.'})
+    return new Promise(resolve=>{
+      const request=++serial
+      pending={request,resolve,timer:setTimeout(()=>clear(),10000)}
+      try {if(!send({...command,type:'safety',request}))clear()} catch {clear()}
+    })
+  }
+  return {clear,restore,hidden,blocked,receive,request}
+}
+
+// Everything displayed here, including message evidence, is literal text.
+export function roomSafety(api,back,visitor,message) {
+  const root=api.panel(message?'Report chat':visitor?'Block in Super':'Room safety')
+  let open=true
+  api.onClose(()=>{open=false})
+  const add=(tag,text)=>{
+    const e=document.createElement(tag)
+    e.textContent=text
+    root.append(e)
+    return e
+  }
+  function button(text,action){
+    const e=add('button',text)
+    e.onclick=action
+    return e
+  }
+  const label=(name,id)=>name+' · '+id.slice(-6)
+  const status=add('p','')
+  status.setAttribute('role','status')
+  let busy=false
+  async function apply(command,success){
+    if(busy)return
+    busy=true
+    status.textContent='Waiting for confirmation…'
+    const reply=await api.safety.request(command)
+    busy=false
+    if(!open)return
+    if(reply.error){status.textContent=reply.error;return}
+    root.replaceChildren(status)
+    status.textContent=success
+    if(message&&!api.safety.hidden(message.id))
+      button('Block sender',()=>roomSafety(api,back,message))
+    button('Back to hotel menu',back)
+  }
+  if(message){
+    add('p',label(message.name,message.id)+' · '+message.text)
+    if(!api.player.id?.startsWith('u-'))add('p','Sign in to report messages you receive while signed in. You can block this visitor now.')
+    else {
+      add('p','Send this recorded message, both room IDs and a reason to private server storage for seven days. Review is not guaranteed. No one is automatically penalized.')
+      const select=add('select','')
+      select.setAttribute('aria-label','Reason')
+      for(const reason of reasons){
+        const option=document.createElement('option')
+        option.textContent=reason
+        select.append(option)
+      }
+      button('Submit report',()=>apply({op:'report',seq:message.seq,proof:message.proof,reason:select.value},'Report stored privately.'))
+    }
+    button('Block sender',()=>roomSafety(api,back,message))
+  } else {
+    add('p','A 30-day block stops room chat both ways and hides that avatar on your screen. They can still see you in the public room. Manage postcards separately at reception.')
+    add('small','Guest IDs can change. To report a recent message, select Report beside it before blocking.')
+    if(visitor){
+      add('p',label(visitor.name,visitor.id))
+      button('Confirm block',()=>apply({op:'block',peer:visitor.id},'Room block saved.'))
+    } else {
+      const rows=api.safety.blocked()
+      if(!rows.length)add('p','No room blocks.')
+      for(const {peer,alias} of rows)
+        button('Unblock '+label(alias,peer),()=>apply({op:'unblock',peer},'Room block removed.'))
+    }
+  }
+  button('Back',back)
+}

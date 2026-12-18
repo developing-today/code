@@ -1,4 +1,5 @@
 import {openRegistration} from './registration.mjs'
+import {openSafety} from './safety.mjs'
 import {openPostcards} from './postcards.mjs'
 import {lineupKey,rotateArcade} from './curation.mjs'
 import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './scores.mjs'
@@ -239,6 +240,7 @@ export class SuperWorld {
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
     this.state=Object.fromEntries([...this.sql.exec('SELECT * FROM fixtures')].map(row=>[row.key,{rev:row.rev,value:JSON.parse(row.value)}]))
     this.postcards=openPostcards(ctx)
+    this.safety=openSafety(this.sql)
     this.registry=openRegistration(this.sql)
     this.scores=openScores(this.sql)
     this.state.rallyScores={rev:0,value:this.scores.read()}
@@ -263,7 +265,7 @@ export class SuperWorld {
       if(now-a.at>(a.player?90000:15000)) ws.close(1001,'idle')
     }
     const due=this.postcards.expire(now)
-    const next=Math.min(due??Infinity,this.ctx.getWebSockets().length?now+30000:Infinity)
+    const next=Math.min(due??Infinity,this.safety.expire(now)??Infinity,this.ctx.getWebSockets().length?now+30000:Infinity)
     if(Number.isFinite(next))await this.ctx.storage.setAlarm(next)
   }
   others(ws) {
@@ -272,11 +274,14 @@ export class SuperWorld {
   people(ws) {
     return this.others(ws).map(s=>presence(s.deserializeAttachment())).filter(Boolean)
   }
-  publish(packet,except) {
+  publish(packet,except,excluded) {
     this.flushPoses()
     const data=JSON.stringify(packet)
     for(const s of this.others(except)) {
-      try { if(s.deserializeAttachment().player) s.send(data) } catch { /* peer closed */ }
+      try {
+        const p=s.deserializeAttachment().player
+        if(p&&!excluded?.has(p.id))s.send(data)
+      } catch { /* peer closed */ }
     }
   }
   // Only ordinary, accepted movement can wait for a frame. Hold no sockets or
@@ -400,7 +405,7 @@ export class SuperWorld {
     else if(this.commits?.moves.has(ws))this.commitPoses()
     const a=ws.deserializeAttachment(),now=Date.now()
     if(a.commit!==1)this.commitPoses()
-    if(!m||!charge(a,now,m.type==='chat'?10:m.type==='postcard'?5:m.type==='edit'?4:1)) return ws.close(1008,'rate')
+    if(!m||!charge(a,now,m.type==='chat'?10:m.type==='postcard'||m.type==='safety'?5:m.type==='edit'?4:1)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
     if(m.type==='hi'&&!a.player&&typeof m.key==='string'&&/^[a-f0-9-]{36}$/.test(m.key)) {
       const id=a.user||'g-'+await digest('guest:'+m.key)
@@ -424,7 +429,7 @@ export class SuperWorld {
       if(stops.rescue)a.rescue=true
       if(m.registry===1)a.registry=1
       send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws),at:now,commit:a.commit,
-        freight:a.registry===1?{actor:id,...stops}:undefined})
+        blocks:this.safety.list(id,now),freight:a.registry===1?{actor:id,...stops}:undefined})
       this.save(ws,a,'join',a.player)
       return
     }
@@ -446,6 +451,14 @@ export class SuperWorld {
       return send(ws,{type:'freight',actor:p.id,request:m.request,error:'Move closer to the map'})
     }
     if(m.type==='postcard')return this.postcards.dispatch(ws,m,now)
+    if(m.type==='safety'){
+      if(!Number.isSafeInteger(m.request)||m.request<1)return
+      let result
+      try {
+        result=this.ctx.storage.transactionSync(()=>this.safety.handle(a,m,now,()=>this.people(ws)))
+      } catch {result={error:'Room safety unavailable.'}}
+      return send(ws,{type:'safety',request:m.request,...result})
+    }
     if(m.type==='ping') return send(ws,{type:'pong'})
     if(m.type==='withdraw-score') {
       if(!a.user||a.user!==p.id||!this.scores.has(a.user)) return send(ws,{type:'score-removed'})
@@ -480,8 +493,11 @@ export class SuperWorld {
     if(m.type==='chat') {
       const text=safe(m.text,240)
       if(!text) return
-      this.record(p.id,'chat',{text})
-      this.publish({type:'chat',player:p,text})
+      if(this.safety.slow(p.id,text,now))
+        return send(ws,{type:'safety',notice:'Chat paused · wait or change the message'})
+      const proof=crypto.randomUUID()
+      const seq=this.record(p.id,'chat',{text,proof})
+      this.publish({type:'chat',player:p,text,seq,proof},null,this.safety.excluded(p.id,now))
       return
     }
     if(m.type==='edit') {
