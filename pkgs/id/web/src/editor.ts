@@ -32,11 +32,7 @@ import { ImageNodeView } from "./image-node-view";
 import { createImageUploadPlugin } from "./image-upload";
 import { createIndentPlugin } from "./indent";
 import { createSearchPlugins } from "./search-panel";
-import {
-  EDITOR_PREFERENCES_EVENT,
-  loadEditorPreferences,
-  type EditorPreferences,
-} from "./settings-identity";
+import { EDITOR_PREFERENCES_EVENT, loadEditorPreferences, type EditorPreferences } from "./settings-identity";
 import { createWrapPlugins, toggleWrap, wrapPluginKey } from "./wrap";
 import { MAX_STEPS_MESSAGE_BYTES, stepWireSize } from "./collab-step-budget";
 

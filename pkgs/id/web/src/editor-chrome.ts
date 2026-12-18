@@ -25,13 +25,7 @@
 
 export type ChromeState = "expanded" | "collapsed";
 
-export type ChromeEvent =
-  | "idle"
-  | "pointer-enter"
-  | "pointer-leave"
-  | "focus-in"
-  | "focus-out"
-  | "toggle";
+export type ChromeEvent = "idle" | "pointer-enter" | "pointer-leave" | "focus-in" | "focus-out" | "toggle";
 
 /** localStorage key for the persisted explicit chrome preference. */
 export const CHROME_STORAGE_KEY = "id-editor-chrome";
@@ -58,9 +52,7 @@ export function chromeStateAfter(state: ChromeState, event: ChromeEvent): Chrome
 }
 
 /** Read the persisted explicit preference, if the user ever toggled. */
-export function loadChromePreference(
-  storage: Pick<Storage, "getItem"> | null | undefined,
-): ChromeState | null {
+export function loadChromePreference(storage: Pick<Storage, "getItem"> | null | undefined): ChromeState | null {
   try {
     const stored = storage?.getItem(CHROME_STORAGE_KEY);
     if (stored === "collapsed" || stored === "expanded") return stored;
@@ -71,10 +63,7 @@ export function loadChromePreference(
 }
 
 /** Persist an explicit toggle choice. */
-export function saveChromePreference(
-  storage: Pick<Storage, "setItem"> | null | undefined,
-  state: ChromeState,
-): void {
+export function saveChromePreference(storage: Pick<Storage, "setItem"> | null | undefined, state: ChromeState): void {
   try {
     storage?.setItem(CHROME_STORAGE_KEY, state);
   } catch {
@@ -109,10 +98,7 @@ export interface EditorChromeController {
  * controller; calling init twice on the same page returns the existing
  * controller instead of stacking listeners.
  */
-export function initEditorChrome(
-  page: HTMLElement,
-  options: EditorChromeOptions = {},
-): EditorChromeController {
+export function initEditorChrome(page: HTMLElement, options: EditorChromeOptions = {}): EditorChromeController {
   const existing = (page as unknown as { __editorChrome?: EditorChromeController }).__editorChrome;
   if (existing) return existing;
 
@@ -163,9 +149,7 @@ export function initEditorChrome(
     if (state === "expanded") scheduleIdle();
   }
 
-  const chromeEls = Array.from(
-    page.querySelectorAll<HTMLElement>(".editor-inline-header, .editor-inline-footer"),
-  );
+  const chromeEls = Array.from(page.querySelectorAll<HTMLElement>(".editor-inline-header, .editor-inline-footer"));
   const onPointerEnter = () => handle("pointer-enter");
   const onPointerLeave = () => handle("pointer-leave");
   const onFocusIn = () => handle("focus-in");

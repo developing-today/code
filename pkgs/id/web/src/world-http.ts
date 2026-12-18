@@ -447,7 +447,12 @@ export async function resolveCurrentWorldRelease(
   const query = new URLSearchParams();
   if (world) query.set("world", world);
   const headers = { authorization: `Bearer ${capability}` };
-  const proofResponse = await fetchWorldGet(fetcher, `/api/world/current-release?${query}`, { headers, cache: "no-store" }, timeoutMs);
+  const proofResponse = await fetchWorldGet(
+    fetcher,
+    `/api/world/current-release?${query}`,
+    { headers, cache: "no-store" },
+    timeoutMs,
+  );
   if (!proofResponse.ok) throw new Error(`Release unavailable: proof request returned ${proofResponse.status}`);
   const proof = (await proofResponse.json()) as unknown;
   if (!isRecord(proof) || typeof proof.active_module_hash !== "string") {
@@ -464,10 +469,15 @@ export async function resolveCurrentWorldRelease(
   }
   const moduleQuery = new URLSearchParams({ module_hash: proof.active_module_hash });
   if (world) moduleQuery.set("world", world);
-  const moduleResponse = await fetchWorldGet(fetcher, `/api/world/current-release/module?${moduleQuery}`, {
-    headers,
-    cache: "no-store",
-  }, timeoutMs);
+  const moduleResponse = await fetchWorldGet(
+    fetcher,
+    `/api/world/current-release/module?${moduleQuery}`,
+    {
+      headers,
+      cache: "no-store",
+    },
+    timeoutMs,
+  );
   if (!moduleResponse.ok) throw new Error(`Release unavailable: module request returned ${moduleResponse.status}`);
   return verifyCurrentReleasePayload(proof, new Uint8Array(await moduleResponse.arrayBuffer()));
 }

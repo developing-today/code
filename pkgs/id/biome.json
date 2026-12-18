@@ -9,7 +9,12 @@
       "!**/node_modules",
       "!**/test-results",
       "!**/playwright-report",
-      "!**/.iroh-meta"
+      "!**/.iroh-meta",
+      "!**/preservation/fixtures",
+      "!**/contract/examples/public-shell",
+      "!**/book/research/evidence",
+      "!**/web/src/test-fixtures/prosemirror-step-corpus.json",
+      "!**/packages/id-sprites/tools/kenney/catalog.json"
     ]
   },
   "formatter": {

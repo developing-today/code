@@ -66,7 +66,10 @@ export async function liveReferencePage(
   let rows: readonly unknown[];
   try {
     if (source.backend === "d1") {
-      const result = await source.db.prepare(SQL).bind(...args).all();
+      const result = await source.db
+        .prepare(SQL)
+        .bind(...args)
+        .all();
       if ("success" in result && result.success !== true) throw new Error("query failed");
       rows = result.results;
     } else if (source.backend === "turso") {

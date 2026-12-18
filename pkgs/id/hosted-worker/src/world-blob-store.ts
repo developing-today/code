@@ -9,7 +9,9 @@ import {
 } from "./world-blob-plane.ts";
 
 export type WorldBlobOperation = "write" | "read" | "remove" | "gc";
-export interface WorldBlobActor { bindingId: string }
+export interface WorldBlobActor {
+  bindingId: string;
+}
 export type WorldBlobAuthorize = (
   actor: WorldBlobActor | null,
   world: WorldBlobOwner,
@@ -95,37 +97,55 @@ export class WorldBlobStore {
   private async exclusive<T>(work: () => Promise<T>): Promise<T> {
     let release!: () => void;
     const previous = SQL_GATES.get(this.sql as object) ?? Promise.resolve();
-    const current = new Promise<void>((resolve) => { release = resolve; });
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     SQL_GATES.set(this.sql as object, current);
     await previous;
-    try { return await work(); }
-    finally {
+    try {
+      return await work();
+    } finally {
       release();
       if (SQL_GATES.get(this.sql as object) === current) SQL_GATES.delete(this.sql as object);
     }
   }
 
-  private async requireAuthorized(actor: WorldBlobActor | null, operation: WorldBlobOperation, contentId: string | null): Promise<string | null> {
+  private async requireAuthorized(
+    actor: WorldBlobActor | null,
+    operation: WorldBlobOperation,
+    contentId: string | null,
+  ): Promise<string | null> {
     const bindingId = actor === null ? null : parseBindingId(actor.bindingId);
-    if (!await this.authorize(bindingId === null ? null : { bindingId }, this.world, operation, contentId)) {
+    if (!(await this.authorize(bindingId === null ? null : { bindingId }, this.world, operation, contentId))) {
       throw new FailClosed(403, "world_blob_forbidden", "world blob operation is not authorized");
     }
     return bindingId;
   }
 
   /** Put bytes, deduplicating within this world, then create an idempotent reference. */
-  async put(bytes: Uint8Array, actor: WorldBlobActor, opts: { now?: string } = {}): Promise<{ contentId: string; referenceId: string; created: boolean }> {
+  async put(
+    bytes: Uint8Array,
+    actor: WorldBlobActor,
+    opts: { now?: string } = {},
+  ): Promise<{ contentId: string; referenceId: string; created: boolean }> {
     return this.exclusive(async () => {
-      if (!(bytes instanceof Uint8Array)) throw new FailClosed(400, "invalid_blob", "world blob bytes must be a Uint8Array");
+      if (!(bytes instanceof Uint8Array))
+        throw new FailClosed(400, "invalid_blob", "world blob bytes must be a Uint8Array");
       const contentId = await sha256Hex(bytes);
       const createdBy = await this.requireAuthorized(actor, "write", contentId);
-      if (createdBy === null) throw new FailClosed(403, "world_blob_forbidden", "world blob write requires an authenticated actor");
+      if (createdBy === null)
+        throw new FailClosed(403, "world_blob_forbidden", "world blob write requires an authenticated actor");
       const now = opts.now ?? new Date().toISOString();
-      const existing = this.sql.exec(
-        `SELECT reference_id FROM world_blob_reference
+      const existing = this.sql
+        .exec(
+          `SELECT reference_id FROM world_blob_reference
          WHERE jurisdiction = ? AND world_name = ? AND content_id = ? AND created_by = ? AND tombstoned_at IS NULL`,
-        this.world.jurisdiction, this.world.name, contentId, createdBy,
-      ).toArray()[0];
+          this.world.jurisdiction,
+          this.world.name,
+          contentId,
+          createdBy,
+        )
+        .toArray()[0];
       // Same-world content addressing makes repeated puts converge on one key.
       await this.bucket.put(worldBlobObjectKey(this.world, contentId), bytes);
       if (existing) {
@@ -136,11 +156,18 @@ export class WorldBlobStore {
         `INSERT INTO world_blob_reference
          (reference_id, jurisdiction, world_name, content_id, created_by, created_at, tombstoned_at)
          VALUES (?, ?, ?, ?, ?, ?, NULL)`,
-        referenceId, this.world.jurisdiction, this.world.name, contentId, createdBy, now,
+        referenceId,
+        this.world.jurisdiction,
+        this.world.name,
+        contentId,
+        createdBy,
+        now,
       );
       this.sql.exec(
         `DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?`,
-        this.world.jurisdiction, this.world.name, contentId,
+        this.world.jurisdiction,
+        this.world.name,
+        contentId,
       );
       return { contentId, referenceId, created: true };
     });
@@ -151,16 +178,22 @@ export class WorldBlobStore {
     return this.exclusive(async () => {
       const id = parseContentId(contentId);
       await this.requireAuthorized(actor, "read", id);
-      const live = this.sql.exec(
-        `SELECT 1 AS live FROM world_blob_reference
+      const live = this.sql
+        .exec(
+          `SELECT 1 AS live FROM world_blob_reference
          WHERE jurisdiction = ? AND world_name = ? AND content_id = ? AND tombstoned_at IS NULL LIMIT 1`,
-        this.world.jurisdiction, this.world.name, id,
-      ).toArray()[0];
+          this.world.jurisdiction,
+          this.world.name,
+          id,
+        )
+        .toArray()[0];
       if (!live) throw new FailClosed(404, "world_blob_not_found", "world blob not found");
       const object = await this.bucket.get(worldBlobObjectKey(this.world, id));
-      if (!object) throw new FailClosed(503, "world_blob_integrity", "referenced world blob is missing from its partition");
+      if (!object)
+        throw new FailClosed(503, "world_blob_integrity", "referenced world blob is missing from its partition");
       const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
-      if (await sha256Hex(bytes) !== id) throw new FailClosed(503, "world_blob_integrity", "world blob bytes do not match their content id");
+      if ((await sha256Hex(bytes)) !== id)
+        throw new FailClosed(503, "world_blob_integrity", "world blob bytes do not match their content id");
       return bytes;
     });
   }
@@ -169,25 +202,42 @@ export class WorldBlobStore {
   async remove(referenceId: string, actor: WorldBlobActor, opts: { now?: string } = {}): Promise<boolean> {
     return this.exclusive(async () => {
       const bindingId = await this.requireAuthorized(actor, "remove", null);
-      if (bindingId === null) throw new FailClosed(403, "world_blob_forbidden", "reference removal requires an authenticated actor");
-      const row = this.sql.exec(
-        `SELECT content_id, tombstoned_at FROM world_blob_reference
+      if (bindingId === null)
+        throw new FailClosed(403, "world_blob_forbidden", "reference removal requires an authenticated actor");
+      const row = this.sql
+        .exec(
+          `SELECT content_id, tombstoned_at FROM world_blob_reference
          WHERE reference_id = ? AND jurisdiction = ? AND world_name = ? AND created_by = ?`,
-        referenceId, this.world.jurisdiction, this.world.name, bindingId,
-      ).toArray()[0];
+          referenceId,
+          this.world.jurisdiction,
+          this.world.name,
+          bindingId,
+        )
+        .toArray()[0];
       if (!row) throw new FailClosed(404, "world_blob_reference_not_found", "world blob reference not found");
       if (row.tombstoned_at !== null) return false;
       const contentId = parseContentId(String(row.content_id));
-      this.sql.exec("UPDATE world_blob_reference SET tombstoned_at = ? WHERE reference_id = ?", opts.now ?? new Date().toISOString(), referenceId);
-      const live = this.sql.exec(
-        `SELECT 1 AS live FROM world_blob_reference
+      this.sql.exec(
+        "UPDATE world_blob_reference SET tombstoned_at = ? WHERE reference_id = ?",
+        opts.now ?? new Date().toISOString(),
+        referenceId,
+      );
+      const live = this.sql
+        .exec(
+          `SELECT 1 AS live FROM world_blob_reference
          WHERE jurisdiction = ? AND world_name = ? AND content_id = ? AND tombstoned_at IS NULL LIMIT 1`,
-        this.world.jurisdiction, this.world.name, contentId,
-      ).toArray()[0];
+          this.world.jurisdiction,
+          this.world.name,
+          contentId,
+        )
+        .toArray()[0];
       if (!live) {
         this.sql.exec(
           `INSERT OR IGNORE INTO world_blob_gc_candidate (jurisdiction, world_name, content_id, candidate_at) VALUES (?, ?, ?, ?)`,
-          this.world.jurisdiction, this.world.name, contentId, opts.now ?? new Date().toISOString(),
+          this.world.jurisdiction,
+          this.world.name,
+          contentId,
+          opts.now ?? new Date().toISOString(),
         );
       }
       return true;
@@ -213,42 +263,77 @@ export class WorldBlobStore {
         const page = await this.bucket.list({ prefix, ...(cursor ? { cursor } : {}) });
         for (const object of page.objects) keys.push(object.key);
         cursor = page.truncated ? page.cursor : undefined;
-        if (page.truncated && !cursor) throw new FailClosed(503, "world_blob_gc_listing_incomplete", "world blob listing did not return a continuation cursor");
+        if (page.truncated && !cursor)
+          throw new FailClosed(
+            503,
+            "world_blob_gc_listing_incomplete",
+            "world blob listing did not return a continuation cursor",
+          );
       } while (cursor);
-      const contentIds = [...new Set(keys.flatMap((key) => {
-        if (!key.startsWith(prefix)) return [];
-        const suffix = key.slice(prefix.length);
-        try { return [parseContentId(suffix)]; } catch { return []; }
-      }))].sort();
+      const contentIds = [
+        ...new Set(
+          keys.flatMap((key) => {
+            if (!key.startsWith(prefix)) return [];
+            const suffix = key.slice(prefix.length);
+            try {
+              return [parseContentId(suffix)];
+            } catch {
+              return [];
+            }
+          }),
+        ),
+      ].sort();
       for (const contentId of contentIds) {
-        const live = this.sql.exec(
-          `SELECT 1 AS live FROM world_blob_reference
+        const live = this.sql
+          .exec(
+            `SELECT 1 AS live FROM world_blob_reference
            WHERE jurisdiction = ? AND world_name = ? AND content_id = ? AND tombstoned_at IS NULL LIMIT 1`,
-          this.world.jurisdiction, this.world.name, contentId,
-        ).toArray()[0];
+            this.world.jurisdiction,
+            this.world.name,
+            contentId,
+          )
+          .toArray()[0];
         if (live) {
-          this.sql.exec("DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?", this.world.jurisdiction, this.world.name, contentId);
+          this.sql.exec(
+            "DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?",
+            this.world.jurisdiction,
+            this.world.name,
+            contentId,
+          );
           continue;
         }
-        const candidate = this.sql.exec(
-          `SELECT candidate_at FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?`,
-          this.world.jurisdiction, this.world.name, contentId,
-        ).toArray()[0];
+        const candidate = this.sql
+          .exec(
+            `SELECT candidate_at FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?`,
+            this.world.jurisdiction,
+            this.world.name,
+            contentId,
+          )
+          .toArray()[0];
         if (!candidate) {
           this.sql.exec(
             `INSERT INTO world_blob_gc_candidate (jurisdiction, world_name, content_id, candidate_at) VALUES (?, ?, ?, ?)`,
-            this.world.jurisdiction, this.world.name, contentId, now,
+            this.world.jurisdiction,
+            this.world.name,
+            contentId,
+            now,
           );
           marked++;
           continue;
         }
         const candidateMs = Date.parse(String(candidate.candidate_at));
-        if (!Number.isFinite(candidateMs)) throw new FailClosed(503, "world_blob_gc_state_invalid", "world blob GC candidate time is invalid");
+        if (!Number.isFinite(candidateMs))
+          throw new FailClosed(503, "world_blob_gc_state_invalid", "world blob GC candidate time is invalid");
         if (nowMs - candidateMs < graceMs) continue;
         // Lock + a fresh live-reference query above fence adds/removes within
         // this world's DO. Never delete by content id without its world prefix.
         await this.bucket.delete(worldBlobObjectKey(this.world, contentId));
-        this.sql.exec("DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?", this.world.jurisdiction, this.world.name, contentId);
+        this.sql.exec(
+          "DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?",
+          this.world.jurisdiction,
+          this.world.name,
+          contentId,
+        );
         deleted++;
       }
       return { marked, deleted };

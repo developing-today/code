@@ -64,7 +64,8 @@ export async function exportAttachmentPage(
       objects.push({ contentId, bytes, servedFromReplica: head.servedFromReplica });
     } catch (error) {
       if (error instanceof FailClosed) {
-        if (error.code === "object_too_large") return { ok: false, refusal: { kind: "attachment", reason: "byte_limit" } };
+        if (error.code === "object_too_large")
+          return { ok: false, refusal: { kind: "attachment", reason: "byte_limit" } };
         if (error.code === "object_not_found") {
           return { ok: false, refusal: { kind: "attachment", reason: "no_verified_copy" } };
         }
