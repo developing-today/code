@@ -962,6 +962,43 @@ test.describe("Tab Indentation", () => {
     expect(text).not.toContain("    hello");
   });
 
+  test("Chromium Shift+Tab keeps a backward multiline selection", async ({ page, baseURL, browserName }) => {
+    test.skip(browserName !== "chromium", "This covers Chromium's native key focus behavior.");
+    const source = "  first\n  second\n  third";
+    await createCodeFile(page, `outdent-selection-${Date.now()}.rs`, baseURL!, source);
+    await waitForEditorReady(page);
+    const editor = page.locator("#editor .ProseMirror");
+
+    const backward = { anchor: source.indexOf("  third") + 1, head: source.indexOf("rst") + 1 };
+    await page.evaluate(({ anchor, head }) => {
+      /* eslint-disable @typescript-eslint/no-explicit-any */
+      const view = (window as any).idApp.collab.editor.view;
+      view.focus();
+      view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, anchor, head)));
+      /* eslint-enable @typescript-eslint/no-explicit-any */
+    }, backward);
+    await expect(editor).toBeFocused();
+
+    const readState = () => page.evaluate(() => {
+      /* eslint-disable @typescript-eslint/no-explicit-any */
+      const { doc, selection } = (window as any).idApp.collab.editor.view.state;
+      /* eslint-enable @typescript-eslint/no-explicit-any */
+      return { text: doc.textContent, anchor: selection.anchor, head: selection.head,
+        selected: doc.textBetween(selection.from, selection.to) };
+    });
+    expect(await readState()).toEqual({ text: source, ...backward, selected: "rst\n  second\n" });
+
+    await page.keyboard.press("Shift+Tab");
+    const expected = "first\nsecond\n  third";
+    await expect.poll(readState).toEqual({
+      text: expected,
+      anchor: expected.indexOf("  third") + 1,
+      head: expected.indexOf("rst") + 1,
+      selected: "rst\nsecond\n",
+    });
+    await expect(editor).toBeFocused();
+  });
+
   test("Tab at start of line indents", async ({ page, baseURL }) => {
     const fileName = `indent-start-${Date.now()}.rs`;
     const rustCode = "fn main() {\nhello\n}";
