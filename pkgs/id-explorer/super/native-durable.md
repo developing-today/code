@@ -17,3 +17,7 @@ Run from pkgs/id-explorer on Node 24 with `node super/measure-native-durable.mjs
 ## Decisions after the run
 
 Compare p95 and p99, the slowest commit, the fraction over 1 ms and 10 ms and the two connections' read plans. Prefer verified sealed previews for cold immutable windows if they save meaningful hydration time. A preview archive duplicates public card data, must be verified before binding and cannot replace the live writable range. If sparse scans dominate, measure an actor-target index on the immutable export before changing production indexes. If FULL commits dominate, try a bounded queue constrained by both elapsed time and maximum transaction bytes. Preserve nonce idempotence, acknowledge after commit and test rollback and crash recovery before enabling it in a service. Repeat under a 10× larger seed, cold caches, fixed-rate open-loop clients and multiple independent writers on a dedicated runner before extrapolating.
+
+### Reader startup
+
+Run npm install before invoking either workload. The graph codec needs the repository dependencies. Two simultaneous cold opens of the sealed WAL file on the first query trial produced SQLite error 261 before the original last PRAGMA had installed its timeout. Establish the timeout at open and arm each reader before starting the next. Both readers still start the measured workload at the shared barrier. Keep startup cost separate from steady-state results and fail immediately on unexpected read errors.
