@@ -109,6 +109,10 @@ function fixture(t) {
     const result = spawnSync("python3", [inspector, expected.revision, expected.image,
       expected.catalog, readback], { encoding: "utf8", env: fixtureEnv });
     assert.equal(result.status, status, result.stderr);
+    if (status === 2) {
+      assert.equal(result.stdout, "");
+      return result.stderr.trim();
+    }
     return JSON.parse(result.stdout);
   }
   return { a, b, docs, divergent, arrive, check };
@@ -176,5 +180,14 @@ test("no release decision is written if ancestry comparison is temporarily unava
   assert.equal(unchanged.match, true);
   assert.equal(unchanged.alias_matches_pinned_image, false);
   assert.equal(arrive(b), "publish=true");
+  assert.equal(check(b).match, true);
+});
+
+test("a matching mutable alias cannot stand in for the running image digest", t => {
+  const { b, arrive, check } = fixture(t);
+  assert.equal(arrive(b), "publish=true");
+  assert.equal(check(b).alias_matches_pinned_image, true);
+  assert.match(check(b, { image_ref: "local.invalid/explorer:v1" }, 2), /digest-pinned image/);
+  assert.match(check(b, { image_ref: undefined }, 2), /incomplete release readback/);
   assert.equal(check(b).match, true);
 });
