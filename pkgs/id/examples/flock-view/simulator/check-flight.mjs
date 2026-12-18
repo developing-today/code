@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { WIDTH, HEIGHT, stepFlock } from "./engine.mjs";
+import { WIDTH, HEIGHT, stepScene } from "./engine.mjs";
 import { decode } from "./saves.mjs";
 
 const root = process.argv[2];
@@ -222,10 +222,10 @@ async function desktop() {
   }, committed.tick, {polling: 250});
   assert.ok(await page.evaluate(async () => {
     const {decode, encode, getSave} = await import("/try/flight/saves.mjs");
-    const {stepFlock} = await import("/try/flight/engine.mjs");
+    const {stepScene} = await import("/try/flight/engine.mjs");
     const expected = decode(await getSave("Paused large baseline"));
     expected.tick++;
-    for (const flock of expected.flocks) stepFlock(flock);
+    stepScene(expected.flocks);
     const a = new Uint8Array(encode(expected)), b = new Uint8Array(await getSave("@auto"));
     return a.length === b.length && a.every((value, i) => value === b[i]);
   }), "the committed recovery snapshot should match exactly one engine step");
@@ -305,8 +305,8 @@ async function portable(saved) {
   await advance(saved.world.tick + 1);
   const next = (await snapshot()).world;
   assert.equal(next.tick, saved.world.tick + 1);
+  stepScene(saved.world.flocks);
   for (const [i, flock] of saved.world.flocks.entries()) {
-    stepFlock(flock);
     assert.equal(next.flocks[i].tick, flock.tick);
     assert.equal(next.flocks[i].target, flock.target);
     assert.equal(next.flocks[i].data.length, flock.data.length);

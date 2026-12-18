@@ -1,4 +1,4 @@
-import {createFlock,resetFlock,resizeFlock,stepFlock,WIDTH,HEIGHT,MAX_BIRDS,MAX_FLOCKS,MAX_CENTERS} from "./engine.mjs";
+import {createFlock,resetFlock,resizeFlock,stepScene,settleScene,WIDTH,HEIGHT,MAX_BIRDS,MAX_FLOCKS,MAX_CENTERS} from "./engine.mjs";
 import {renderer} from "./render.mjs";
 import {encode,decode,MAX_BYTES,getSave,listSaves,deleteSave,putSave} from "./saves.mjs";
 
@@ -94,7 +94,7 @@ function simulate(steps,manual=false) {
     catch {stopWorker();}
     return;
   }
-  for(const f of world.flocks) for(let i=0;i<steps;i++) stepFlock(f);
+  for(let i=0;i<steps;i++) stepScene(world.flocks);
   world.tick+=steps;
   invalid=true;
   if(manual) changed(false,false);
@@ -133,7 +133,7 @@ function clock(now) {
     $("tick").dataset.tick=world.tick;
     $("tick").title="Tick "+num(world.tick);
     const engine=worker && count>=3000 ? "Worker" : "Local";
-    const legend=render+" · "+engine+" · "+num(count)+(count===1?" bird":" birds");
+    const legend=render+" · Shared airspace"+" · "+engine+" · "+num(count)+(count===1?" bird":" birds");
     if($("system").textContent!==legend) $("system").textContent=legend;
     if(playing && ++frames && now-lastStats>=1000) {
       $("perf").textContent=Math.round(1000*frames/(now-lastStats))+" fps";
@@ -210,6 +210,7 @@ function changed(refresh=false,interrupt=true) {
 }
 function restart() {
   resetFlock(active());
+  settleScene(world.flocks,active());
   painter.reset();
   changed();
 }
@@ -235,12 +236,14 @@ $("newFlock").onclick=()=>{
   const i=world.flocks.length;
   const x=120+(307*i)%910, y=135+(201*i)%360;
   world.flocks.push(build("Flock "+(i+1),i,{x,y},[{x:WIDTH-x,y:HEIGHT-y}],Math.min(120,MAX_BIRDS-total())));
+  settleScene(world.flocks,world.flocks[i]);
   selectFlock(i);
   hint("Drag the new flag to change the start. Add a center to extend the flight.");
 };
 $("removeFlock").onclick=()=>{
   if(world.flocks.length<=1 || !confirm("Remove "+config().name+" from this flight?")) return;
   world.flocks.splice(world.selected,1);
+  settleScene(world.flocks);
   selectFlock(Math.min(world.selected,world.flocks.length-1));
 };
 $("target").onclick=()=>{active().target=center;changed();hint("Heading to center "+(center+1)+".");};
@@ -265,6 +268,7 @@ function applyCount(count) {
   }
   hint();
   resizeFlock(active(),count);
+  settleScene(world.flocks,active());
   painter.reset();
   changed(true);
 }
@@ -282,6 +286,7 @@ $("rate").onchange=e=>{world.rate=Number(e.target.value);changed();};
 $("restart").onclick=restart;
 $("restartAll").onclick=()=>{
   for(const f of world.flocks) resetFlock(f);
+  settleScene(world.flocks);
   world.tick=0;
   painter.reset();
   changed();
@@ -497,6 +502,7 @@ action("delete",async()=>{
 });
 function restore(buffer) {
   const restored=decode(buffer);
+  settleScene(restored.flocks);
   world=restored;
   resume=false;
   painter.reset();
@@ -551,6 +557,7 @@ async function start() {
       hint("Resumed your last flight. Drag a center to steer, or move the flag to restart.");
     }
   } catch(error) {hint(error.message);}
+  settleScene(world.flocks);
   ready=true;
   savedAt=Date.now();
   document.querySelector("main").inert=false;

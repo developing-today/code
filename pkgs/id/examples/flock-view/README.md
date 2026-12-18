@@ -4,6 +4,8 @@ Open [Flight Simulator](https://id-launchpad.developing-today.workers.dev/try/fl
 
 Each scene supports up to 32 flocks, 32 centers per flock and one million birds overall. Those are input and memory limits. Throughput depends on the device. The engine advances all birds even when the Canvas fallback samples the drawing. A worker advances large flocks without blocking the controls, including a single paused step. Step is disabled until the in-flight frame is committed or discarded; editing, resuming playback or opening the save dialog discards a pending frame.
 
+Birds in every flock share a single 2D airspace. If the next position would overlap a body, the bird slides around its neighbor or brakes. Wings can cross. **Separation** adjusts the flock's preferred spacing, while the body constraint stays active even at zero. Dense starts spread out to make room. Body size scales with the scene population. In very large flights, several bodies can share one display pixel. Contacts are resolved at tick boundaries, so a very fast bird can pass through another between samples.
+
 Use **Save** for a named local snapshot and **Flights** to load it. Recovery snapshots are automatic. Browser file export and import use the .idsky format with positions, velocities, settings, phase and checksum. The Android in-app player supports local saves. Browser and app storage are separate.
 
 For the Fleet check, run `node stage-flight.mjs built/try` from `pkgs/id-explorer` with the starter toolchain. Use `node --test ../id/examples/flock-view/simulator/*.test.mjs` for the physics and save tests. With Chromium and playwright-core available, run `node ../id/examples/flock-view/simulator/check-flight.mjs "$PWD/built/try"` to check touch, animation, reload, and offline resumption.
