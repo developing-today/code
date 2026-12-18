@@ -244,35 +244,37 @@ let grid;
 function reservations(flocks) {
   let n = 0;
   for (const f of flocks) n += f.config.count;
-  const d = bodyDiameter(n);
+  const d = bodyDiameter(n), d2 = d*d;
   const cell = Math.max(1.5, d + .001);
   const stride = Math.floor(WIDTH / cell) + 3;
   const size = stride * (Math.floor(HEIGHT / cell) + 3);
   if (!grid || grid.x.length <= n || grid.head.length < size) {
     grid = {
-      head: new Int32Array(size), next: new Int32Array(n + 1),
+      head: new Int32Array(size), next: new Int32Array(n + 1), bucket: new Int32Array(n + 1),
       x: new Float32Array(n + 1), y: new Float32Array(n + 1),
     };
   } else grid.head.fill(0, 0, size);
-  const {head, next, x, y} = grid;
+  const {head, next, bucket, x, y} = grid;
   const key = (u,v) => 1 + Math.floor(u / cell) + stride * (1 + Math.floor(v / cell));
-  function place(i,u,v) {
+  function place(i,u,v,k = key(u,v)) {
     x[i] = u;
     y[i] = v;
-    const k = key(u,v);
+    bucket[i] = k;
     next[i] = head[k];
     head[k] = i;
   }
   function move(i,u,v) {
-    const k = key(x[i], y[i]);
-    if (k === key(u,v)) { x[i] = u; y[i] = v; return; }
+    // The stored owner cell comes from place(), not from recalculating
+    // the old coordinates for every bird on every tick.
+    const k = bucket[i], destination = key(u,v);
+    if (k === destination) { x[i] = u; y[i] = v; return; }
     if (head[k] === i) head[k] = next[i];
     else {
       let j = head[k];
       while (next[j] !== i) j = next[j];
       next[j] = next[i];
     }
-    place(i,u,v);
+    place(i,u,v,destination);
   }
   function blocker(i,u,v) {
     const k = key(u,v);
@@ -281,7 +283,7 @@ function reservations(flocks) {
         for (let j = head[b]; j; j = next[j]) {
           if (i === j) continue;
           const dx = x[j] - u, dy = y[j] - v;
-          if (dx*dx + dy*dy < d*d) return j;
+          if (dx*dx + dy*dy < d2) return j;
         }
       }
     }
