@@ -170,6 +170,7 @@ function drawPool(ctx,balls,angle,power,edit,selected,rolling,racking) {
     const [x,y]=b || tray(i)
     c.save()
     c.translate(x,y)
+    if (c.canvas.height>c.canvas.width) c.rotate(-Math.PI/2)
     if (edit && i===selected) disc(0,0,15,'#9efee6')
     disc(1,2,12,'#06241c88')
     disc(0,0,radius,i>8 ? '#f5ecd4' : palette[i])
@@ -192,6 +193,20 @@ function drawPool(ctx,balls,angle,power,edit,selected,rolling,racking) {
 }
 function tray(i) { return [100+32*i,397] }
 
+// The portrait table faces south like the room prop. World coordinates and
+// persisted shots remain identical in either orientation.
+export function tablePoint(u,v,portrait) {
+  return portrait ? [v*680,(1-u)*424] : [u*680,v*424]
+}
+export function pickBall(balls,p) {
+  let nearest=-1, limit=22
+  balls.forEach((b,i)=>{
+    const d=dist(b||tray(i),p)
+    if (d<limit) { limit=d; nearest=i }
+  })
+  return nearest
+}
+
 function pool(root,api) {
   root.innerHTML=`<canvas width="1360" height="848" tabindex="0" aria-label="Pool table. Use arrows to aim and set power. Space takes a shot. In edit mode use Tab controls to select a ball and arrows to move it."></canvas>
     <div class="br-tools"><button data-edit aria-pressed="false">Edit</button><button data-rack>Rack</button>
@@ -199,13 +214,24 @@ function pool(root,api) {
     <select aria-label="Ball" hidden></select><button data-hit>Strike</button></div>`
   const find=s=>root.querySelector(s)
   const el=find('canvas'), ctx=el.getContext('2d')
-  ctx.scale(2,2)
+  const portrait=matchMedia('(max-width: 590px) and (orientation: portrait)')
   const hit=find('[data-hit]'), editButton=find('[data-edit]'), rackButton=find('[data-rack]')
   const range=find('input'), select=find('select')
   for (let i=0;i<16;i++) select.add(new Option(i ? 'Ball '+i : 'Cue',String(i)))
-  let angle=0, edit=false, rolling=false, drag=null, job=0, last=null
+  let angle=0, edit=false, rolling=false, drag=null, picked=-1, job=0, last=null
   let balls=rack().balls
   const draw=(layout=balls,racking=false)=>drawPool(ctx,layout,angle,+range.value/100,edit,+select.value,rolling,racking)
+  const orient=()=>{
+    drag=null
+    el.classList.toggle('br-tall',portrait.matches)
+    el.width=portrait.matches ? 848 : 1360
+    el.height=portrait.matches ? 1360 : 848
+    if (portrait.matches) ctx.setTransform(0,2,-2,0,848,0)
+    else ctx.setTransform(2,0,0,2,0,0)
+    draw()
+  }
+  portrait.addEventListener('change',orient)
+  api.onClose(()=>portrait.removeEventListener('change',orient))
   const accept=(s,localFrames)=>{
     if (!validBalls(s?.balls) || s.id && last===s.id) return
     last=s.id
@@ -255,6 +281,7 @@ function pool(root,api) {
   }
   editButton.onclick=()=>{
     edit=!edit
+    editButton.textContent=edit ? 'Done' : 'Edit'
     editButton.setAttribute('aria-pressed',String(edit))
     hit.hidden=range.parentNode.hidden=edit
     select.hidden=!edit
@@ -265,7 +292,7 @@ function pool(root,api) {
   hit.onclick=strike
   function point(e) {
     const rect=el.getBoundingClientRect()
-    return [(e.clientX-rect.left)*680/rect.width,(e.clientY-rect.top)*424/rect.height]
+    return tablePoint((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,portrait.matches)
   }
   el.oncontextmenu=e=>e.preventDefault()
   el.onpointerdown=e=>{
@@ -274,8 +301,8 @@ function pool(root,api) {
     const p=point(e)
     drag=p
     if (edit) {
-      const i=balls.findIndex((b,n)=>dist(b || tray(n),p)<19)
-      if (i!==-1) select.value=String(i)
+      picked=pickBall(balls,p)
+      if (picked!==-1) select.value=String(picked)
       draw()
     } else if (balls[0] && dist(balls[0],p)>8) {
       angle=Math.atan2(p[1]-balls[0][1],p[0]-balls[0][0])
@@ -285,7 +312,9 @@ function pool(root,api) {
   el.onpointermove=e=>{
     if (!e.isPrimary || !drag || rolling) return
     const p=point(e)
-    if (edit) relocate(...p,false)
+    if (edit) {
+      if (picked===-1 || dist(drag,p)>7) relocate(...p,false)
+    }
     else if (dist(drag,p)>7) {
       angle=Math.atan2(drag[1]-p[1],drag[0]-p[0])
       range.value=String(Math.min(100,dist(p,drag)/1.6))
@@ -295,7 +324,7 @@ function pool(root,api) {
   el.onpointerup=e=>{
     if (!drag || !e.isPrimary) return
     const p=point(e)
-    if (edit && p[1]<354) relocate(...p,true)
+    if (edit && p[1]<354 && (picked===-1 || dist(drag,p)>7)) relocate(...p,true)
     else if (!edit && dist(p,drag)>7) {
       angle=Math.atan2(drag[1]-p[1],drag[0]-p[0])
       range.value=String(Math.min(100,dist(p,drag)/1.6))
@@ -312,11 +341,12 @@ function pool(root,api) {
     const dy=Number(e.key==='ArrowDown')-Number(e.key==='ArrowUp')
     if (edit) {
       const [x,y]=balls[+select.value] || tray(+select.value)
-      relocate(x+dx*6,y+dy*6,true)
+      if (portrait.matches) relocate(x+dy*6,y-dx*6,true)
+      else relocate(x+dx*6,y+dy*6,true)
     } else if (e.code==='Space') strike()
     else { angle+=dx*(e.shiftKey ? .01 : .06); range.value=String(+range.value-dy*4); draw() }
   }
-  draw()
+  orient()
 }
 
 const color=p=>p==='.' ? null : p===p.toUpperCase() ? 'w' : 'b'
@@ -422,7 +452,7 @@ export function legal(s) {
 }
 
 function chess(root,api) {
-  root.innerHTML=`<div class="br-board"></div><div class="br-tools"><output aria-live="polite"></output>
+  root.innerHTML=`<div class="br-board" role="group" aria-label="Chess board. Navigate with arrow keys, select with Enter."></div><div class="br-tools"><output aria-live="polite"></output>
     <button data-flip>Flip table</button><button data-reset>New game</button></div>`
   const board=root.querySelector('.br-board'), output=root.querySelector('output')
   const reset=root.querySelector('[data-reset]')
@@ -430,6 +460,18 @@ function chess(root,api) {
   const squares=Array.from({length:64},(_,idx)=>{
     const tile=document.createElement('button')
     tile.type='button'
+    tile.tabIndex=idx===52 ? 0 : -1
+    tile.onfocus=()=>{
+      for (const item of squares) item.tabIndex=item===tile ? 0 : -1
+    }
+    tile.onkeydown=e=>{
+      if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return
+      e.preventDefault()
+      const x=idx%8,y=idx>>3
+      const dx=Number(e.key==='ArrowRight')-Number(e.key==='ArrowLeft')
+      const dy=Number(e.key==='ArrowDown')-Number(e.key==='ArrowUp')
+      squares[8*clamp(y+dy,0,7)+clamp(x+dx,0,7)].focus()
+    }
     tile.onclick=()=>choose(state.flipped ? 63-idx : idx)
     board.append(tile)
     return tile
@@ -459,10 +501,12 @@ function chess(root,api) {
         light ? 'white' : '',
         Array.isArray(state.last) && state.last.includes(i) ? 'recent' : '',
         selected===i ? 'chosen' : '',
+        check && piece===(state.turn==='w'?'K':'k') ? 'threatened' : '',
         target ? 'dest' : ''
       ].join(' ')
       tile.textContent=empty ? '' : signs[6+glyph.indexOf(piece)%6]+'\uFE0E'
       tile.setAttribute('aria-label',square(i)+' '+desc+(target ? ' move here' : ''))
+      tile.setAttribute('aria-pressed',String(i===selected))
       tile.dataset.coord=square(i)
     })
   }
@@ -534,7 +578,7 @@ function fridge(root,api) {
 }
 
 function computer(root,api) {
-  root.innerHTML=`<div class="br-desk">
+  root.innerHTML=`<div class="br-desk"><div class="br-monitor">
     <svg viewBox="0 0 620 398" role="img" aria-label="Dark CRT on its cream desktop tower. A loose plug lies beside a wall socket and a steel wastebasket.">
       <defs>
         <linearGradient id="br-phosphor" x2=".75" y2="1">
@@ -566,7 +610,7 @@ function computer(root,api) {
         <rect x="438" y="284" width="95" height="97" rx="10" fill="#506e7a"/>
       </g>
     </svg>
-    <div class="br-keys"></div><button class="br-mouse" aria-label="Ball mouse"></button></div>
+    <button class="br-mouse" aria-label="Ball mouse"></button></div><div class="br-keys"></div></div>
     <div class="br-tools"><button aria-pressed="false">Enlarge keyboard</button></div>`
   const keys=root.querySelector('.br-keys')
   const rows=[
@@ -607,19 +651,22 @@ const style=`
 .br-fixture{width:100%;max-width:740px;margin:auto;container-type:inline-size;color:#ffefd5}
 .br-fixture [hidden]{display:none!important}
 .br-fixture canvas{display:block;position:static;width:100%;height:auto;max-height:60dvh;max-width:96dvh;aspect-ratio:680/424;touch-action:none;cursor:crosshair;margin:auto}
+.br-fixture canvas.br-tall{width:min(100%,calc((95dvh - 212px) * .623529));max-width:100%;max-height:none;aspect-ratio:424/680}
 .br-tools{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;padding:12px 0 4px}
 .br-tools button,.br-tools select{background:#273b44;color:#ffefd5;font:600 14px system-ui;border:1px solid #57717b;border-radius:10px;padding:8px 13px;min-height:42px}
 .br-tools button[aria-pressed=true],.br-tools [data-hit]{background:#94e4c7;color:#122c33}
 .br-tools button:disabled{opacity:.5}
-.br-tools label,.br-tools output{font:600 14px system-ui;color:inherit;display:flex;gap:5px;align-items:center}
-.br-tools input{width:clamp(66px,20cqw,150px);accent-color:#94e4c7}
+.br-tools label,.br-tools output{font:600 14px system-ui;color:inherit;display:flex;gap:5px;align-items:center;flex-wrap:wrap;justify-content:center}
+.br-tools output button{min-width:44px;font-size:19px;padding:6px}
+.br-tools input{width:clamp(108px,20cqw,150px);padding:0;height:44px;accent-color:#94e4c7;touch-action:none}
 .br-fixture button{cursor:pointer;touch-action:manipulation}
 .br-board{display:grid;grid-template-columns:repeat(8,1fr);width:min(100%,60dvh);margin:auto;outline:4px solid #805143;box-shadow:0 6px 20px #140f1259}
-.br-board button{border:0;border-radius:0;color:#1d262b;position:relative;display:grid;place-items:center;text-shadow:0 1px #facb8a;aspect-ratio:1;width:100%;min-width:0;min-height:0;background:#f4d6a5;padding:0;line-height:1;font: min(9cqw,5.5dvh)/1 'DejaVu Sans','Segoe UI Symbol',serif}
+.br-board button{border:0;border-radius:0;color:#1d262b;position:relative;display:grid;place-items:center;text-shadow:0 1px #facb8a;aspect-ratio:1;width:100%;min-width:0;min-height:0;background:#f4d6a5;padding:0;line-height:1;font: min(9cqw,5.5dvh)/1 'DejaVu Sans','Segoe UI Symbol',serif;box-shadow:none}
 .br-board .dark{background:#9c6250}
 .br-board .white{color:#fff9de;text-shadow:1px 1px 2px #26191b,-1px -1px 1px #523c38}
 .br-board .recent{box-shadow:inset 0 0 0 3px #e9bc58}
 .br-board .chosen{background:#67bb98}
+.br-board .threatened{background:#dc5d4e;box-shadow:inset 0 0 0 3px #ffbea5}
 .br-board .dest:after{content:'';position:absolute;inset:12%;border-radius:50%;border:3px solid #137867;background:#53ceae3d}
 .br-board button:focus-visible,.br-board button:hover{z-index:1;outline:2px solid #92fbe5}
 .br-kitchen{display:grid;place-items:center;height:min(105cqw,51dvh);background:repeating-linear-gradient(0deg,#36464b 0 3px,#4d5b5b 3px 43px);overflow:hidden;border-radius:14px}
@@ -629,7 +676,7 @@ const style=`
 .br-door:after{content:'';position:absolute;top:28%;left:10%;height:24%;width:6%;background:linear-gradient(90deg,#59626a,#eee,#525c62);border-radius:5px;box-shadow:2px 3px 3px #46535b69}
 .br-cold[aria-expanded=true] .br-door{transform:rotateY(110deg)}
 @media(prefers-reduced-motion:no-preference){.br-door{transition:transform .55s}}
-.br-desk{position:relative;isolation:isolate}
+.br-desk,.br-monitor{position:relative;isolation:isolate}
 .br-desk svg{display:block;width:100%;border-radius:12px}
 .br-keys{position:absolute;top:71%;bottom:3%;left:9%;width:58%;padding:1%;background:#cfc3a8;border:2px solid #2c2524;display:grid;grid-template-rows:repeat(6,1fr);box-shadow:0 4px #392f29}
 .br-keys>div{display:flex;min-height:0}
@@ -641,6 +688,21 @@ const style=`
 .br-desk .br-mouse{position:absolute;top:76%;left:75%;width:7%;height:15%;border-radius:26%;background:linear-gradient(90deg,#ada291,#f1e8d5);border:2px solid #4e4942}
 .br-mouse:after{content:'';position:absolute;inset:0 48% 68% 0;border-right:1px solid #50433a;border-bottom:1px solid #50433a}
 .br-desk button:active{transform:translateY(2px);box-shadow:inset 0 2px #635b51}
+@container (max-width:440px){
+  .br-pool .br-tools label{width:100%;order:-1}
+  .br-pool .br-tools input{width:70%}
+  .br-pool .br-tools button{flex:1;min-height:44px}
+  .br-pool .br-tools select{flex:1;font-size:16px}
+  .br-chess .br-tools output{width:100%}
+}
+@media (orientation:landscape) and (max-height:520px){
+  .br-pool,.br-chess{display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,24%);align-items:center;gap:12px}
+  .br-pool canvas{width:min(100%,calc((95dvh - 94px) * 1.6037));max-width:none;max-height:none}
+  .br-chess .br-board{width:min(100%,95dvh - 98px)}
+  .br-pool .br-tools,.br-chess .br-tools{padding:0;gap:6px}
+  .br-pool .br-tools label{width:100%}
+  .br-pool .br-tools button{flex:1;padding:7px 8px}
+}
 `
 
 export function backroom(kind,api) {
@@ -649,7 +711,7 @@ export function backroom(kind,api) {
   const panel=api.panel(title)
   const css=document.createElement('style'), root=document.createElement('div')
   css.textContent=style
-  root.className='br-fixture'
+  root.className='br-fixture br-'+kind
   panel.append(css,root)
   ;({pool,chess,fridge,crt:computer})[kind](root,api)
 }
