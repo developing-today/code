@@ -182,7 +182,9 @@ export function history(api) {
   const run = crypto.randomUUID()
   let seq=0, events=[], status='', busy=false, closed=false, generation=0
   const ready = (async()=>{
-    const id = await owner()
+    // Named rooms have separate local journals. Their namespace cannot
+    // pass the save-account check used for official hotel backups.
+    const id = api.place?'place/'+api.owner()+'/'+api.place:await owner()
     const db = await database(id).catch(()=>memoryPages())
     const codec = await import('../graph/pack.mjs').catch(()=>null)
     return {id,db,codec}
@@ -367,7 +369,7 @@ export function history(api) {
           b.textContent=label()
           if(enabled(id))void sync()
         })
-      } else node(tools,'small','Guest journal on this browser. Open Super signed in for private backups.')
+      } else node(tools,'small',api.place?'This room has a separate journal on this browser.':'Guest journal on this browser. Open Super signed in for private backups.')
       button(tools,"Around me",()=>reviewScene(api,scenes.read(performance.now()),show))
       button(tools,'Clear local journal',async b=>{
         if(b.textContent!=='Confirm local clear'){b.textContent='Confirm local clear';return}

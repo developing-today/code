@@ -7,6 +7,7 @@ import {floor,pitches,spawn as home} from "./floor.mjs"
 import {isDecor,serves,validDecor} from './events.mjs'
 import {trajectory} from './atmosphere.mjs'
 import {tableTransition} from './table-authority.mjs'
+import {address,admitted,changePlace,directory,generate,loadPlace,permits,proof,routePlace,visible} from './places-server.mjs'
 // One official hotel. Route only /api/super/world to superRequest after session lookup.
 // Requires a SQLite-backed Durable Object binding named SUPER_WORLD.
 const LIMIT = 96, WINDOW = 65536, SPEED = 400
@@ -84,8 +85,10 @@ export async function superRequest(request,env,identity) {
     return new Response('WebSocket required',{status:426})
   if(request.headers.get('Origin')!==url.origin) return new Response('Wrong origin',{status:403})
   if(!env.SUPER_WORLD) return new Response('World unavailable',{status:503})
+  if(url.searchParams.has('invite'))return new Response('Use a private hello',{status:400})
   const headers=new Headers({Upgrade:'websocket'})
   if(typeof identity==='string'&&identity) headers.set('X-Super-Actor','u-'+await digest('super:'+identity))
+  if(url.searchParams.has('place'))return routePlace(url,env.SUPER_WORLD,headers,identity)
   const room=env.SUPER_WORLD.get(env.SUPER_WORLD.idFromName('official-v1'))
   return room.fetch(new Request(request.url,{headers}))
 }
@@ -250,11 +253,21 @@ export class SuperWorld {
     this.blocked=this.controls.blocked
   }
   async fetch(request) {
+    if(request.method==='POST')return directory(this.sql,request)
     this.flushPoses()
-    if(this.ctx.getWebSockets().length>=LIMIT) return new Response('Full',{status:503})
+    const place=request.headers.get('X-Super-Place'),user=request.headers.get('X-Super-Actor')
+    if(place!==null&&(!address(place)||!address(user)))return new Response('Unavailable',{status:403})
+    const sockets=this.ctx.getWebSockets()
+    // Reserve owner access. Keep pre-hello sockets outside all room broadcasts.
+    if(sockets.length>=LIMIT)return new Response('Full',{status:503})
+    if(place&&place!==user){
+      const connected=sockets.map(s=>s.deserializeAttachment())
+      if(connected.filter(a=>a?.user!==place).length>=LIMIT-1||connected.filter(a=>!a?.player).length>=8)
+        return new Response('Full',{status:503})
+    }
     const [client,ws]=Object.values(new WebSocketPair())
     this.ctx.acceptWebSocket(ws)
-    ws.serializeAttachment({user:request.headers.get('X-Super-Actor'),tokens:35,at:Date.now()})
+    ws.serializeAttachment({user,tokens:35,at:Date.now(),...(place?{place}:{})})
     const alarm=await this.ctx.storage.getAlarm(),idleAt=Date.now()+30000
     if(alarm===null||alarm>idleAt)await this.ctx.storage.setAlarm(idleAt)
     return new Response(null,{status:101,webSocket:client})
@@ -400,6 +413,40 @@ export class SuperWorld {
     else this.publish({type:'pose',player:presence(a),at:a.trip?Date.now():undefined},ws)
     send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
   }
+  async administer(ws,a,m) {
+    if(!Number.isSafeInteger(m.request)||m.request<1)return
+    const reply=data=>send(ws,{type:'place',request:m.request,...data})
+    if(!a.place||a.user!==a.place||a.player.id!==a.user)return reply({error:'Owner only.'})
+    const rotation=m.op==='rotate'?await generate():undefined
+    this.flushPoses()
+    if(ws.readyState!==1||ws.deserializeAttachment().player?.id!==a.user)return
+    if(expired(a,Date.now()))return ws.close(4003,'Renew session')
+    // No awaits from the revision check through changed membership and replies.
+    const current=loadPlace(this.sql,a.place)
+    const result=this.ctx.storage.transactionSync(()=>{
+      const result=changePlace(this.sql,current,a.user,m,rotation)
+      if(result.next)this.record(a.user,'place',{op:m.op,rev:result.next.rev})
+      return result
+    })
+    const {next,invite,error}=result
+    if(error)return reply({error,place:visible(current,a.user)})
+    const removed=[]
+    for(const peer of this.others(ws)){
+      const member=peer.deserializeAttachment()
+      if(!member.player||permits(next,member.user,member.ticket))continue
+      // Remove authority first. Never depend on a delayed close handshake to
+      // hide new chat, personal inboxes, movement or fixture updates.
+      peer.serializeAttachment({denied:true,tokens:0,at:Date.now()})
+      removed.push(member.player.id)
+      try {peer.close(4004,'Place unavailable')} catch { /* already closed */ }
+    }
+    for(const id of removed) {
+      this.record(id,'leave',{code:4004})
+      this.publish({type:'leave',id})
+    }
+    this.publish({type:'place',place:visible(next,null)},ws)
+    reply({place:visible(next,a.user),invite})
+  }
   async webSocketMessage(ws,raw) {
     if(typeof raw!=='string'||size(raw)>24576) return ws.close(1009,'size')
     let m
@@ -407,6 +454,7 @@ export class SuperWorld {
     if(m?.type!=='pose')this.flushPoses()
     else if(this.commits?.moves.has(ws))this.commitPoses()
     const a=ws.deserializeAttachment(),now=Date.now()
+    if(a.denied)return ws.close(4004,'Place unavailable')
     // The first attachment's at is the upgrade time. Never slide this lease
     // on heartbeat, including for sockets opened before this migration.
     if(a.user){
@@ -414,16 +462,28 @@ export class SuperWorld {
       if(expired(a,now))return ws.close(4003,'Renew session')
     }
     if(a.commit!==1)this.commitPoses()
-    if(!m||!charge(a,now,m.type==='chat'?10:m.type==='postcard'||m.type==='safety'?5:m.type==='edit'?4:1)) return ws.close(1008,'rate')
+    if(!m||!charge(a,now,m.type==='chat'?10:m.type==='postcard'||m.type==='safety'||m.type==='place'?5:m.type==='edit'?4:1)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
     if(m.type==='hi'&&!a.player&&typeof m.key==='string'&&/^[a-f0-9-]{36}$/.test(m.key)) {
       const id=a.user||'g-'+await digest('guest:'+m.key)
+      const invite=a.place&&m.invite!==undefined?await proof(m.invite):null
       // The digest may have yielded while other sockets were moving.
       this.flushPoses()
-      if(ws.readyState!==1||ws.deserializeAttachment().player) return
+      const latest=ws.deserializeAttachment()
+      if(ws.readyState!==1||latest.player||latest.denied)return
       // A tab left open through a sign-in change must not publish its old
       // profile, location and queued trace into a different account.
       if(m.expected!==undefined&&m.expected!==id) return ws.close(4002,'Account changed')
+      let place
+      if(a.place) {
+        if(m.place!==a.place||m.expected!==a.user||id!==a.user||expired(a,Date.now()))
+          return ws.close(4004,'Place unavailable')
+        // Load after hashing. A rotation while this hello yielded wins.
+        const policy=loadPlace(this.sql,a.place)
+        a.ticket=admitted(policy,id,invite)
+        if(a.ticket===null)return ws.close(4004,'Place unavailable')
+        place=visible(policy,id)
+      } else if(m.place!==undefined||m.invite!==undefined)return ws.close(4004,'Place unavailable')
       for(const other of this.others(ws)) if(other.deserializeAttachment().player?.id===id)
         other.close(4001,'Another window joined')
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
@@ -438,12 +498,13 @@ export class SuperWorld {
       if(stops.rescue)a.rescue=true
       if(m.registry===1)a.registry=1
       send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws),at:now,commit:a.commit,
-        blocks:this.safety.list(id,now),freight:a.registry===1?{actor:id,...stops}:undefined})
+        place,blocks:this.safety.list(id,now),freight:a.registry===1?{actor:id,...stops}:undefined})
       this.save(ws,a,'join',a.player)
       return
     }
     const p=a.player
     if(!p||ws.readyState!==1) return ws.close(1008,'join')
+    if(m.type==='place')return this.administer(ws,a,m)
     if(m.type==='freight') {
       if(!a.trip&&a.registry===1&&m.actor===p.id&&Number.isSafeInteger(m.request)) {
         let receipt

@@ -259,7 +259,7 @@ export function rally(api,watch=false,deal) {
     catch(error){message.textContent=error.message||'Backup unavailable'}
     finally {busy=restore.disabled=remove.disabled=false}
   }
-  if (!watch && sdk.replayArchive) sdk.replayArchive().then(a=>{
+  if (!api.place && !watch && sdk.replayArchive) sdk.replayArchive().then(a=>{
     if (closed||!a) return
     const scope=typeof api.owner==='function' ? api.owner() : api.owner
     if (!scope || scope!==a.owner) {
