@@ -53,7 +53,7 @@ impl ControlRow {
 }
 
 /// #5852 §2 rows. Kinds whose control depends on a variant
-/// attribute (`field` or `split`) are resolved by [`variant_control`]; kinds
+/// attribute (`field`, `preference` or `split`) are resolved by [`variant_control`]; kinds
 /// with no row at all lower to the platform's standard container
 /// and are reported (see [`crate::lower_native`]). Rows the record
 /// groups (card / media / page-section / master-detail, §2 last
@@ -283,8 +283,12 @@ pub fn variant_control(kind: &str, variant: Option<&str>, platform: &str) -> Opt
         ("field", Some("text" | "password" | "number" | "date" | "file")) => {
             ("text field", "TextBox", "GtkEntry")
         }
-        ("field", Some("checkbox")) => ("checkbox", "CheckBox", "GtkCheckButton"),
-        ("field", Some("choice")) => ("pop-up button", "ComboBox", "GtkDropDown"),
+        ("field", Some("checkbox")) | ("preference", Some("toggle")) => {
+            ("checkbox", "CheckBox", "GtkCheckButton")
+        }
+        ("field" | "preference", Some("choice")) => ("pop-up button", "ComboBox", "GtkDropDown"),
+        ("preference", Some("text")) => ("text field", "TextBox", "GtkEntry"),
+        ("preference", Some("number")) => ("number field", "NumberBox", "GtkSpinButton"),
         ("split", None | Some("h")) => ("HStack", "horizontal StackPanel", "horizontal GtkBox"),
         ("split", Some("v")) => ("VStack", "vertical StackPanel", "vertical GtkBox"),
         _ => return None,
