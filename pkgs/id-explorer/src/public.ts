@@ -28,7 +28,10 @@ import { starterResponse } from "./starter";
 import { authenticateStoreToken, storeResponse } from "./store.mjs";
 import { sweepPackages } from "./r2.mjs";
 
+import { superRequest } from "../super/world.mjs";
+
 interface Env {
+  SUPER_WORLD?: DurableObjectNamespace;
   STORE: DurableObjectNamespace;
   PACKAGES: R2Bucket;
   GRAPH: D1Database;
@@ -211,6 +214,18 @@ export default {
       );
     }
     const signedIn = /(?:^|;\s*)__Host-launchpad=[a-f0-9]{64}(?:;|$)/.test(request.headers.get("cookie") || "");
+    if (url.pathname === "/api/super/world") {
+      if (request.headers.get("Origin") !== url.origin || request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+        return superRequest(request, env, null);
+      let actor = null;
+      if (signedIn) {
+        const profile = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
+          new Request(new URL("/try/player/profile", url), { headers: { cookie: request.headers.get("cookie")! } }),
+        );
+        actor = (await profile.json<{ id: string | null }>()).id;
+      }
+      return superRequest(request, env, actor);
+    }
     if (url.pathname === chatPath) return routeChat(request, env.STORE);
     if (url.pathname === livePath) return routeLive(request, env.STORE);
     if (url.pathname === pairRelayPath) return routePairRelay(request, env.STORE);
@@ -331,6 +346,8 @@ export default {
     }
     if (url.pathname.startsWith("/try/") || url.pathname === "/try") {
       const result = await starterResponse(request, env.STARTER);
+      // Super caches only an unpersonalized shell. It loads its account on the live origin.
+      if (url.pathname.startsWith("/try/super/")) return result;
       const isHtml = result.headers.get("content-type")?.startsWith("text/html");
       if (!result.ok || (request.method !== "GET" && request.method !== "HEAD") || !isHtml) {
         if (
@@ -512,7 +529,17 @@ export default {
       // Some browsers need an explicit same-origin socket URL in addition
       // to 'self'. Keep peer selections and private Explorer disconnected.
       const wsBase = (url.protocol === "https:" ? "wss://" : "ws://") + url.host;
-      const paletteEligible = ["store", "player", "graph", "pages", "community", "realms", "reach", "haven", "sprites"].includes(room);
+      const paletteEligible = [
+        "store",
+        "player",
+        "graph",
+        "pages",
+        "community",
+        "realms",
+        "reach",
+        "haven",
+        "sprites",
+      ].includes(room);
       if (noOverride && paletteEligible) {
         const extraConnect = [wsBase + privateStreamPath];
         if (room === "player") {
@@ -531,7 +558,8 @@ export default {
         rewrite.on("head", {
           element(el) {
             el.append('<link rel="stylesheet" href="/try/community/palette.css">', { html: true });
-            if (room === "store") el.append('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
+            if (room === "store")
+              el.append('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
           },
         });
         rewrite.on("body", {

@@ -1,0 +1,97 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { atmosphere, blocked, crosses, sky, strength, trajectory } from './atmosphere.mjs'
+import { pitches } from './floor.mjs'
+
+const kick={x:0,y:0,z:0,vx:480,vy:0,vz:0}
+
+test('calendar oracle • 06 UTC is hotel midnight, 18 UTC noon, storm forecast repeats on all clients',()=>{
+  for(let d=1;d<=70;d++) {
+    const start=d*86400000
+    const midnight=sky(start+6*3600000),noon=sky(start+18*3600000)
+    assert.equal(midnight.light,0)
+    assert.ok(midnight.night && !noon.night && noon.light>.4)
+    assert.deepEqual(sky(start+18*3600000),noon)
+  }
+})
+
+test('expiry oracle • strength is bounded and fades linearly, including after reload',()=>{
+  assert.equal(strength(120000,60000),.5)
+  assert.equal(strength(120000,130000),0)
+  assert.equal(strength(300000,1),1)
+  assert.equal(strength(NaN,0),0)
+})
+
+test('ray oracle • wall on direct acoustic path attenuates, parallel and beyond-source walls do not',()=>{
+  const wall={x:10,y:0,w:1,h:20}
+  for(let i=-20;i<=20;i++) {
+    const a={x:0,y:i}, b={x:20,y:i}
+    assert.equal(crosses(a,b,wall),Math.abs(i)<=10)
+    assert.equal(crosses(b,a,wall),Math.abs(i)<=10)
+    assert.equal(crosses(a,{x:5,y:0},wall),false)
+    assert.equal(crosses(a,{x:0,y:100},wall),false)
+  }
+})
+
+test('barrier oracle • lofted shots clear a low rail, floor shots rebound, late join uses kick-time mask',()=>{
+  const rail={kind:'rail',x:100,y:0,w:10,h:500,solid:true,key:'rails1',gateKey:'rails1'}
+  const ground=trajectory({...kick,mask:4},[rail])
+  assert.ok(ground.frames.every(f=>f.x<=86))
+  assert.ok(ground.frames.some(f=>f.vx<0))
+  assert.ok(trajectory({...kick,vz:325},[rail]).frames.at(-1).x>150)
+  assert.ok(trajectory({...kick,mask:0},[rail]).frames.at(-1).x>150)
+  rail.solid=false
+  assert.deepEqual(trajectory({...kick,mask:4},[rail]),ground)
+})
+
+test('drag oracle • all directions settle within six seconds, never gain horizontal speed or hit invisible boundaries',()=>{
+  for(let i=0;i<64;i++) {
+    const angle=i*Math.PI/32
+    const {frames}=trajectory({...kick,vx:620*Math.cos(angle),vy:620*Math.sin(angle),vz:i%2?325:54},[])
+    assert.ok(frames.length<=721)
+    let speed=621
+    for(const b of frames) {
+      assert.ok(b.z>=0 && Math.hypot(b.vx,b.vy)<=speed+.00001)
+      speed=Math.hypot(b.vx,b.vy)
+    }
+    const end=frames.at(-1)
+    assert.equal(speed,0)
+    assert.ok(Math.hypot(end.x,end.y)>400)
+  }
+})
+
+test('net oracle • centre shot enters each goal, misses and high shots do not register',()=>{
+  for(const {x,y,w} of pitches) for(const dir of [-1,1]) {
+    const start={...kick,x:x+(w/2-150)*dir,y,vx:480*dir}
+    const net={kind:'net',x:x+(w/2+22)*dir,y,w:43,h:136}
+    const {frames,goal}=trajectory(start,[net])
+    assert.ok(goal>0 && frames.some(f=>f.vx*dir<0))
+    assert.equal(trajectory({...start,y:y+90},[net]).goal,-1)
+    assert.equal(trajectory({...start,z:50,vz:325},[net]).goal,-1)
+  }
+})
+
+test('interlock oracle • room occupant or body in blade path blocks closure, empty room permits it',()=>{
+  const button={kind:'button',key:'arcade'}
+  const shutter={kind:'shutter',key:'arcade',x:0,y:0,w:400,h:20}
+  const room=(x,y)=>y<0?'Arcade':'Atrium'
+  for(const y of [-600,10,21,23,70]) {
+    assert.equal(blocked(button,[shutter],[{x:0,y}],room),y<22)
+  }
+  assert.equal(blocked(button,[shutter],[],room),false)
+  assert.equal(blocked({kind:'button',key:'rails2'},[{gateKey:'rails2',x:0,y:0,w:100,h:5}],[{x:8,y:4}],room),true)
+})
+
+test('interaction oracle • no background writes, one event per kick, an empty room need not have a Web Audio device',()=>{
+  const events=[]
+  const player={x:0,y:0}
+  const env=atmosphere({player,objects:[],read:(k,d)=>d,local:(k,d)=>d,write:(...args)=>events.push(args)})
+  env.step(1/60)
+  assert.equal(env.kick(),false)
+  assert.equal(events.length,0)
+  Object.assign(player,{x:pitches[0].x-30,y:pitches[0].y})
+  assert.ok(env.kick(true))
+  assert.equal(events.length,1)
+  assert.equal(events[0][0],'ball0')
+  assert.ok(events[0][1].vx>0 && events[0][1].vz>300)
+})

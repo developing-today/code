@@ -13,10 +13,12 @@
   ],
   "durable_objects": {
     "bindings": [
-      { "name": "STORE", "class_name": "PublicLaunchpad" }
+      { "name": "STORE", "class_name": "PublicLaunchpad" },
+      { "name": "SUPER_WORLD", "class_name": "SuperWorld" }
     ]
   },
   "migrations": [
-    { "new_sqlite_classes": ["PublicLaunchpad"], "tag": "v1" }
+    { "new_sqlite_classes": ["PublicLaunchpad"], "tag": "v1" },
+    { "new_sqlite_classes": ["SuperWorld"], "tag": "v2-super" }
   ]
 }

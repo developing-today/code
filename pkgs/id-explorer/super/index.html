@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Super · ID</title>
+    <link rel="stylesheet" href="./hotel.css" />
+    <script type="module" src="./main.mjs"></script>
+  </head>
+  <body>
+    <canvas
+      id="world"
+      tabindex="0"
+      aria-label="Super hotel. Walk with arrows or WASD. X interacts, Space jumps, Shift runs, Enter chats."
+    ></canvas>
+    <header id="hud">
+      <div class="sign">
+        <b>SUPER</b>
+        <div>
+          <strong id="room">Reception</strong
+          ><small id="status">Arriving…</small>
+        </div>
+      </div>
+      <button id="recover" hidden>Go back online</button
+      ><button id="talk">Chat</button
+      ><button id="menu" aria-label="Hotel menu">☰</button>
+    </header>
+    <div id="hint" role="status"></div>
+    <footer>
+      <div id="stick" role="group" aria-label="Drag to move"><i></i></div>
+      <div id="commands">
+        <button id="run">Run</button><button id="jump">Jump</button
+        ><button id="act">X</button>
+      </div>
+    </footer>
+    <div id="keys">
+      WASD · Move　 Shift · Run　 Space · Jump　 X · Action　 Enter · Chat
+    </div>
+    <dialog id="panel">
+      <header>
+        <h2 id="title"></h2>
+        <button id="exit" aria-label="Close">×</button>
+      </header>
+      <div id="content"></div>
+    </dialog>
+    <form id="compose" hidden>
+      <input
+        aria-label="Public room message"
+        placeholder="Say something to the room…"
+        maxlength="160"
+        autocomplete="off"
+      /><button>Send</button><button type="button" id="cancel">×</button
+      ><small
+        >Public chat and activity are recorded. Keep personal information
+        private.</small
+      >
+    </form>
+  </body>
+</html>

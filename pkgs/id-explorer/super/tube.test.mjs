@@ -1,0 +1,105 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {address,directory,warehouse} from './tube.mjs'
+
+function model() {
+  const player={x:0,y:0}, catalog=Array.from({length:4100},(_,i)=>({title:'Game '+i,id:'g'+i}))
+  const messages=[],events=[]
+  let online=true, data, onClose
+  const ctx=new Proxy({},{get:()=>()=>{}})
+  const [X,Y,star,copy,go]=Array.from({length:5},()=>({}))
+  const form={elements:[X,Y,star,copy,go]}
+  const slots={div:{},canvas:{getContext:()=>ctx},form,aside:{children:[{},{}]},'[type=search]':{value:''},nav:{rows:[],append(button){this.rows.push(button)},replaceChildren(){this.rows=[]}}}
+  const api={
+    player,catalog,people:()=>[],online:()=>online,local:(k,f)=>data??f,save:(k,v)=>{data=v},
+    panel:()=>({querySelector:s=>slots[s.slice(9)]}),onClose:fn=>{onClose=fn},close:()=>onClose?.(),
+    say:m=>messages.push(m),sound:()=>{},transit:v=>events.push(v),launch:g=>messages.push(g.id)
+  }
+  const floor=warehouse(api)
+  const station=kind=>floor.objects(player.x,player.y).find(v=>v.kind===kind)
+  const press=kind=>floor.act(station(kind))
+  const submit=(x,y)=>{ X.value=x;Y.value=y;form.onsubmit({preventDefault(){}}) }
+  const advance=(n,dir={})=>{ for(let i=0;i<n;i++) floor.step(1/60,dir) }
+  return {floor,player,catalog,messages,events,station,press,submit,advance,slots,star,api,disconnect:()=>{online=false}}
+}
+
+test('Address oracle rejects missing irises, fractions, negative and overflowing coordinates',()=>{
+  for(const bad of [-1,'-12','',0.5,'3e2',NaN,Infinity,2**31,' 5']) assert.equal(address(0,bad),null)
+  assert.equal(address(7,11),null)
+  assert.deepEqual(address('003','14'),{x:3,y:14})
+  assert.equal(address(2**31-1,0).x,2**31-1)
+})
+
+test('Canonical search oracle finds each primary cabinet at its published stop with clear boundaries',()=>{
+  const {floor,catalog}=model()
+  for(let i=0;i<catalog.length;i+=24) {
+    const p=directory(i)
+    const all=floor.objects(p.x*1088,-p.y*896)
+    const games=all.filter(o=>o.primary)
+    assert.deepEqual(games.map(o=>o.game),catalog.slice(i,i+24))
+    assert.ok(all.some(o=>o.kind==='iris'))
+    assert.equal(all.some(o=>o.kind==='tube'),p.x%4===0&&p.y%4===0)
+    for(const o of all) {
+      assert.ok(o.y+o.h/2<220)
+      if(o.solid) assert.ok(Math.abs(o.x-p.x*1088)-o.w/2>=80)
+    }
+  }
+  const far=floor.objects((2**31-1)*1088,0)
+  assert.equal(far.filter(o=>o.game).length,24)
+})
+
+test('Interaction oracle launches a real catalogue item and enforces maintenance',()=>{
+  const {press,disconnect,messages}=model()
+  press('cabinet');press('tube')
+  assert.deepEqual(messages,['g0'])
+  disconnect();press('tube')
+  assert.deepEqual(messages,['g0','Maintenance'])
+})
+
+test('Journey oracle covers initialization, warning once, registered returns, cancellation and disconnect',t=>{
+  const saved=globalThis.document
+  if(!saved) globalThis.document={createElement:()=>({})}
+  const {api,player,press,slots,submit,advance,star,messages,events,disconnect,floor}=model()
+  t.after(()=>{api.close(); if(!saved) delete globalThis.document})
+  press('tube');press('tube');press('tube')
+  assert.equal(slots.div.textContent,'INITIALIZED')
+  submit(-1,0)
+  assert.equal(slots.div.textContent,'NOT FOUND')
+  submit(104,0)
+  assert.equal(slots.aside.hidden,false)
+  slots.aside.children[1].onclick()
+  star.onclick()
+  submit(104,0)
+  assert.equal(messages.at(-1),'Alrighty')
+  advance(340)
+  assert.deepEqual(player,{x:104*1088-112,y:0})
+  press('iris');submit(4,0)
+  assert.equal(slots.div.textContent,'NOT FOUND')
+  submit(0,0);advance(340)
+  assert.equal(player.x,0)
+  assert.deepEqual(events.map(e=>e.phase),['start','finish','start','finish'])
+  assert.equal(events.at(-1).returning,true)
+  press('tube')
+  assert.ok(slots.form.hidden&&slots.canvas.hidden)
+  assert.equal(slots.nav.rows.length,1)
+  slots.nav.rows[0].onclick()
+  assert.equal(floor.riding(),true)
+  floor.cancel()
+  player.x=70;player.y=72
+  press('terminal')
+  assert.equal(slots.div.textContent,'WELCOME')
+  submit(1,0);advance(20,{x:1,y:1})
+  assert.equal(floor.riding(),false)
+  assert.equal(events.at(-1).phase,'cancel')
+  player.x=70;player.y=72
+  press('terminal');submit(2,0)
+  for(const x of [1,-1,1])advance(1,{x,y:0})
+  assert.equal(floor.riding(),false)
+  player.x=4*1088+68
+  press('terminal')
+  assert.equal(slots.div.textContent,'REGISTERED')
+  const before={...player}
+  submit(9,2);advance(150);disconnect();advance(1)
+  assert.deepEqual(player,before)
+  assert.equal(messages.at(-1),'Maintenance')
+})

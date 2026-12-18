@@ -1,0 +1,103 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {sample, encodePage,decodePage, memoryPages, pageName, privatePage, uploadOne} from './history.mjs'
+
+const actor = 'u-'+'2'.repeat(64)
+const p = {x:-12,y:19,id:actor,name:'private'}
+const fixture = (count=10) => ({
+  run:'player-session',
+  events:Array.from({length:count},(_,i)=>sample(['start','step','play','input','pause','resume','restart','pose','chat','end'][i%10],
+    {x:i,y:20-i,game:'orbit',action:'jump',key:'secret',token:'secret',text:'private'},p,i+1,10000+i,i%2===0))
+})
+
+test('Allowlist oracle • no ambient identity, keyboard text, credentials or chat body',()=>{
+  const {events}=fixture()
+  assert.deepEqual(events[8],{type:'chat',seq:9,at:10008,offline:false,x:8,y:12})
+  assert.equal(events[1].offline,true)
+  assert.equal(events[1].type,'step')
+  assert.equal(events[2].type,'play')
+  assert.equal(events[3].action,'jump')
+  assert.doesNotMatch(JSON.stringify(events),/secret|private|u-2222/)
+  assert.deepEqual(sample('pose',{},p,1,100,false),{type:'pose',seq:1,at:100,offline:true,x:p.x,y:p.y})
+  assert.deepEqual(sample('input',{action:'stick',x:0.25,y:-1},p,2,110,true),
+    {type:'input',action:'stick',seq:2,at:110,offline:false,x:p.x,y:p.y,dx:0.25,dy:-1})
+  assert.equal(sample('settings',{key:'audio',value:false},p,3,120,true).enabled,false)
+  assert.equal(sample('input',{phase:'down',key:'w'},p,4,130,true).control,'w')
+  assert.equal(sample('input',{phase:'down',key:'secret'},p,5,140,true).control,undefined)
+})
+
+test('Order and integrity oracle • round trip every page size and reject mismatched cursor, sequence and cap',()=>{
+  for(let n=1;n<=128;n++){
+    const data=fixture(n)
+    const name=pageName(data.run,data.events)
+    const bytes=encodePage(data)
+    assert.deepEqual(decodePage(bytes,name),data.events)
+    assert.throws(()=>decodePage(bytes,name+'0'))
+    data.events[n-1].seq++
+    assert.throws(()=>decodePage(encodePage(data),name))
+  }
+  const over=fixture(129)
+  assert.throws(()=>decodePage(encodePage(over),pageName(over.run,over.events)))
+  assert.throws(()=>decodePage(new Uint8Array(524289),''))
+})
+
+test('Graph topology oracle • each page has one run edge and two indexed properties',()=>{
+  // Inspect descriptors before serializing. The actual digest codec belongs
+  // to graph/pack.mjs and runs in the Launchpad bundle.
+  let n=0, state
+  const graph={digest:()=>String(++n),descriptor:()=>String(++n),
+    pack:(s,full)=>{state=s;assert.equal(full,true);return new Uint8Array([1])},
+    unpack:()=>state}
+  const data=fixture()
+  const bytes=encodePage(data,graph)
+  const all=[...state.objects.values()]
+  assert.equal(state.blobs.size,2)
+  assert.equal(all.length,5)
+  const link=all.find(o=>o.kind==='link')
+  assert.equal(state.objects.get(link.from).label,'super-run')
+  assert.equal(state.objects.get(link.to).label,'super-page')
+  assert.deepEqual(all.filter(o=>o.kind==='property').map(o=>[o.key,o.value]),[['first',1],['offline',true]])
+  assert.deepEqual(decodePage(bytes,pageName(data.run,data.events),graph),data.events)
+})
+
+test('FIFO model oracle • 1000 appends yield only the most recent 256 keys in reverse key order',()=>{
+  const db=memoryPages()
+  for(let n=0;n<1000;n++)assert.equal(db.add({pending:1}),n<256?undefined:1)
+  let key
+  for(let n=1000;n>744;n--){
+    key=db.read(key).key
+    assert.equal(key,n)
+  }
+  assert.equal(db.read(key),undefined)
+  db.clear()
+  assert.equal(db.read(),undefined)
+  assert.equal(db.pending(),undefined)
+})
+
+test('Private receipt oracle • changed actor, stale revision, quota and malformed responses never clear the outbox',async()=>{
+  const data=fixture(),name=pageName(data.run,data.events)
+  const db=memoryPages()
+  db.add({name,bytes:encodePage(data),pending:1})
+  let calls=0
+  const send=async(path,opts)=>{
+    calls++
+    assert.equal(path,'/try/store/saves')
+    assert.equal(opts.mode,'same-origin')
+    assert.equal(opts.redirect,'error')
+    const command=JSON.parse(decodeURIComponent(opts.headers['x-id-save']))
+    assert.deepEqual(command,{op:'write',base:null,name,owner:actor,kind:'app'})
+    assert.deepEqual(decodePage(opts.body,name),data.events)
+    return Response.json({item:{name,rev:'received'}})
+  }
+  await assert.rejects(uploadOne(db,'guest',send))
+  for(const status of [401,403,409,413,503,200]) {
+    await assert.rejects(uploadOne(db,actor,async()=>Response.json({},{status})))
+    assert.equal(db.pending().key,1)
+  }
+  assert.equal(calls,0)
+  assert.equal(await uploadOne(db,actor,send),true)
+  assert.equal(await uploadOne(db,actor,send),false)
+  assert.equal(calls,1)
+  await privatePage(actor,{op:'write',base:null,name,owner:'other',kind:'sprite'},encodePage(data),send)
+  assert.equal(calls,2)
+})

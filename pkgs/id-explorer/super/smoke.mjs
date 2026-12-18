@@ -1,0 +1,189 @@
+// Usage from pkgs/id-explorer: node super/smoke.mjs (no arguments).
+// Oracle: the real offline client receives pointer and keyboard input, draws the
+// floor, crosses the plant passage and opens a cabinet from a standing position.
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { mkdir, readFile } from 'node:fs/promises'
+import { resolve, sep, extname } from 'node:path'
+import { chromium } from 'playwright-core'
+
+if (process.argv.length !== 2) throw new Error('Usage: node super/smoke.mjs')
+const root=process.cwd()
+const out=resolve(root,'../../target/fleet-output')
+const contentTypes={
+  '.mjs':'text/javascript','.js':'text/javascript','.css':'text/css',
+  '.html':'text/html','.svg':'image/svg+xml','.png':'image/png','.json':'application/json',
+}
+const server=createServer(async(req,res)=>{
+  const path=new URL(req.url,'http://localhost').pathname
+  if (path==='/try/store/api') {
+    res.writeHead(200,{'content-type':'application/json'})
+    return res.end(JSON.stringify({actor:{guest:true},listings:[]}))
+  }
+  const file=resolve(root,path==='/try/super/'?'super/index.html':path.slice('/try/'.length))
+  const type=contentTypes[extname(file)]
+  if(req.method==='GET'&&path.startsWith('/try/')&&file.startsWith(root+sep)&&type) {
+    try {
+      const bytes=await readFile(file)
+      res.writeHead(200,{'content-type':type})
+      return res.end(bytes)
+    } catch {}
+  }
+  res.writeHead(404)
+  res.end()
+})
+
+async function check(browser,url,mobile) {
+  const viewport=mobile?{width:390,height:844}:{width:1240,height:780}
+  const context=await browser.newContext({viewport,hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'})
+  const page=await context.newPage()
+  const errors=[]
+  const capture=name=>page.screenshot({path:resolve(out,'super-'+name+'.png'),timeout:10000})
+  page.on('pageerror',error=>{errors.push(error.message); console.error(error)})
+  page.on('response',response=>{
+    if(response.status()>=400 && response.request().resourceType()==='script')errors.push('Missing '+response.url())
+  })
+  await page.addInitScript(()=>{
+    // This exercise covers disconnected play. Server integration has its own tests.
+    Object.defineProperty(navigator,'onLine',{value:false})
+    window.WebSocket=class { constructor(){throw new Error('Socket disabled in smoke test')} }
+  })
+  const world=page.locator('#world')
+  const panel=page.locator('#panel')
+  const report=()=>world.evaluate(c=>({x:Number(c.dataset.x),y:Number(c.dataset.y),room:document.querySelector('#room').textContent}))
+  const route=async(key,axis,threshold)=>{
+    const direction=key==='ArrowDown'||key==='ArrowRight'?1:-1
+    await page.keyboard.down(key)
+    try {
+      await page.waitForFunction(([a,t,d])=>d*(Number(document.querySelector('#world').dataset[a])-t)>=0,[axis,threshold,direction],{timeout:30000})
+    } finally {await page.keyboard.up(key)}
+    console.log(key,await report())
+  }
+  async function controls() {
+    for(const selector of ['#world','#talk','#menu',...(mobile?['#act','#jump','#run','#stick']:['#keys'])]) {
+      const box=await page.locator(selector).boundingBox()
+      assert.ok(box && box.width>0 && box.height>0 && box.x+box.width/2>0 && box.y+box.height/2>0 &&
+        box.x+box.width/2<page.viewportSize().width && box.y+box.height/2<page.viewportSize().height,selector+' outside viewport')
+    }
+    assert.match(await page.locator(mobile?'#act':'#keys').innerText(),/X/i)
+  }
+  try {
+    await page.goto(url,{waitUntil:'load'})
+    await page.waitForFunction(()=>document.querySelector('#room')?.textContent.includes('Reception') &&
+      document.querySelector('#world')?.dataset.x==='-550',{},{timeout:10000})
+    await controls()
+    assert.equal((await report()).y,2950)
+    const colors=await world.evaluate(c=>{
+      const ctx=c.getContext('2d')
+      const {data}=ctx.getImageData(0,0,c.width,c.height)
+      const colors=new Set()
+      for(let i=0;i<data.length;i+=4*59)colors.add((data[i]<<16)+(data[i+1]<<8)+data[i+2])
+      return colors.size
+    })
+    assert.ok(colors>20,'Canvas lacks floor and furniture detail')
+    if(mobile) {
+      await capture('portrait')
+      await page.locator('#talk').tap()
+      await page.locator('#compose input').fill('draft')
+      await page.locator('#cancel').tap()
+      assert.equal(await page.locator('#compose').isVisible(),false)
+      await page.locator('#jump').tap()
+      const pad=await page.locator('#stick').boundingBox()
+      const cdp=await context.newCDPSession(page)
+      const x=pad.x+pad.width/2,y=pad.y+pad.height/2
+      const send=(type,touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints})
+      await send('touchStart',[{x,y,id:1}])
+      await send('touchMove',[{x:x+pad.width*.38,y,id:1}])
+      try {
+        await page.waitForFunction(()=>Number(document.querySelector('#world').dataset.x)>-520,null,{timeout:5000})
+      } finally {await send('touchEnd',[])}
+      await page.setViewportSize({width:844,height:390})
+      await page.waitForFunction(()=>innerWidth>innerHeight)
+      await controls()
+      await capture('landscape')
+      await page.locator('#menu').tap()
+      await panel.waitFor({state:'visible',timeout:5000})
+      await capture('menu')
+      // Touch playback exercises an IndexedDB write, a page read, offline
+      // attribution and the two-step local deletion flow in the guest profile.
+      const tap=label=>panel.getByRole('button',{name:label,exact:true}).tap({timeout:5000})
+      await tap('Route journal')
+      const position=panel.getByRole('slider',{name:'Event number'})
+      await position.waitFor({state:'visible',timeout:8000})
+      assert.match(await panel.innerText(),/\* Offline/)
+      await tap('Next event')
+      assert.equal(Number(await position.inputValue()),Math.min(1,Number(await position.getAttribute('max'))))
+      await tap('Play')
+      await capture('journal')
+      await tap('Clear local journal')
+      await tap('Confirm local clear')
+      await panel.getByText(/No more local pages/).waitFor({state:'visible',timeout:5000})
+    }else{
+      await capture('reception')
+      // Natural stop near the planter at x=-809. The desk and its west lamp
+      // must be clear before turning north through the opening at x=-710.
+      await route('ArrowLeft','x',-789)
+      const turn=await report()
+      assert.ok(turn.x>=-812&&turn.x<=-775,'Missed the planter passage')
+      await route('ArrowUp','y',2230)
+      assert.match((await report()).room,/Atrium/)
+      await capture('atrium')
+      await route('ArrowUp','y',1310)
+      assert.match((await report()).room,/Arcade/)
+      // Reach the first cabinet on its front side. This plays the bundled
+      // game without depending on an unrelated app or a simulated endpoint.
+      await route('ArrowLeft','x',-1266)
+      await route('ArrowDown','y',1388)
+      await capture('arcade')
+      await page.keyboard.press('x')
+      await panel.waitFor({state:'visible',timeout:5000})
+      assert.equal(await panel.locator('#title').innerText(),'Rally')
+      const click=selector=>panel.locator(selector).click({timeout:5000})
+      await click('[data-practice]')
+      assert.match(await panel.locator('.rally output').innerText(),/Practice \*/)
+      await page.keyboard.down('ArrowRight')
+      await page.waitForTimeout(180)
+      await page.keyboard.up('ArrowRight')
+      await click('[data-pause]')
+      await click('[data-tick]')
+      assert.equal(await panel.locator('[data-pause]').innerText(),'Resume')
+      await capture('cabinet')
+      await click('[data-pause]')
+      await click('[data-end]')
+      await click('[data-replay]')
+      await panel.locator('[aria-label="Replay position"]').waitFor({state:'visible',timeout:5000})
+      await click('#exit')
+      await route('ArrowUp','y',1310)
+      await route('ArrowRight','x',424)
+      assert.match((await report()).room,/Backroom/)
+      await capture('backroom')
+      await page.keyboard.press('x')
+      await panel.locator('[data-hit]').waitFor({state:'visible',timeout:5000})
+      assert.equal(await panel.locator('#title').innerText(),'Pool')
+      await click('[data-edit]')
+      assert.equal(await panel.locator('[data-edit]').getAttribute('aria-pressed'),'true')
+      await capture('pool')
+    }
+    assert.deepEqual(errors,[])
+    console.log('PASS',mobile?'Touch input and two phone orientations':'Reception → Atrium → Rally practice and replay → Pool')
+  }catch(error){
+    console.error('Smoke failure',await report().catch(()=>null),errors)
+    await capture(mobile?'touch-failure':'keyboard-failure').catch(()=>{})
+    throw error
+  }finally{await context.close()}
+}
+
+await mkdir(out,{recursive:true})
+server.listen(0,'127.0.0.1')
+await once(server,'listening')
+let browser
+try{
+  browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true})
+  const url='http://127.0.0.1:'+server.address().port+'/try/super/'
+  const results=await Promise.allSettled([check(browser,url,false),check(browser,url,true)])
+  for(const result of results)if(result.status==='rejected')throw result.reason
+}finally{
+  await browser?.close()
+  server.close()
+}

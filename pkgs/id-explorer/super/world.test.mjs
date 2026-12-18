@@ -1,0 +1,217 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {SuperWorld,rallyTurn,superRequest,validateTrace,destination,allowedEdit,obstacleMap,controls} from './world.mjs'
+import {spawn} from './floor.mjs'
+
+test('origin and upgrade oracle • no cross-site or HTTP admission',async()=>{
+  const url='https://hotel.example/api/super/world'
+  assert.equal((await superRequest(new Request(url),{})).status,426)
+  const req=origin=>new Request(url,{headers:{Upgrade:'websocket',Origin:origin}})
+  assert.equal((await superRequest(req('https://other.example'),{})).status,403)
+  assert.equal((await superRequest(req('https://hotel.example'),{})).status,503)
+  const headers=await superRequest(req('https://hotel.example'),{SUPER_WORLD:{
+    idFromName:name=>name,get:id=>({fetch:r=>r.headers})
+  }})
+  assert.equal(headers.get('X-Super-Actor'),null)
+})
+
+test('time and sequence oracle • bounded walk succeeds, malformed or impossible trace fails',()=>{
+  const p={...spawn,n:0},points=[]
+  for(let n=1;n<=50;n++) {
+    points.push({n,x:p.x+n*30,y:p.y,ms:150})
+    assert.equal(validateTrace(p,points,150*n).n,n)
+  }
+  assert.equal(validateTrace(p,points,300),null)
+  for(const change of [{x:Infinity},{n:0},{y:5000},{ms:-1},{ms:NaN}])
+    assert.equal(validateTrace(p,[{...points[0],...change}],500),null)
+  assert.equal(validateTrace(p,Array(257).fill(points[0]),10000),null)
+  assert.equal(validateTrace({x:200,y:260,n:0},[{x:200,y:180,n:1,ms:300}],300),null)
+})
+
+test('floor oracle • cannot cross walls, service door remains walkable, closing arcade locks both routes',()=>{
+  const room={},blocked=obstacleMap((k,f)=>room[k]??f)
+  assert.equal(blocked(spawn),false)
+  const cross=y=>validateTrace({x:-100,y,n:0},[{x:-40,y,n:1,ms:200}],300,blocked)
+  assert.equal(cross(1190),null)
+  assert.ok(cross(1310))
+  room.arcade=true
+  assert.equal(cross(1310),null)
+  assert.ok(blocked({x:2700,y:480}))
+  assert.ok(!blocked({x:0,y:225}))
+})
+
+test('compare-and-swap and shutter oracle • every occupant protects a room, only valid fixtures can mutate',()=>{
+  const p=[spawn,{x:-400,y:1200},{x:2000,y:700}]
+  for(const key of ['arcade','den']) {
+    assert.equal(allowedEdit(key,true,1,1,p),'Room in use')
+    assert.equal(allowedEdit(key,false,1,1,p),'')
+    assert.equal(allowedEdit(key,true,1,1,[spawn]),'')
+  }
+  assert.equal(allowedEdit('fridge',{open:true},1,2,p),'Changed by another player')
+  assert.ok(allowedEdit('cards',{deck:Array(52).fill(0),index:1},0,0,p))
+  assert.ok(allowedEdit('admin',{enabled:true},0,0,p))
+  assert.ok(allowedEdit('pool',{balls:[null]},0,0,p))
+  assert.ok(allowedEdit('chess',{board:'K'},0,0,p))
+  assert.ok(allowedEdit('fridge',{open:true,privateNote:'ignored'},0,0,p))
+  assert.equal(allowedEdit('pool',{balls:Array(16).fill(null),racked:true},0,0,p),'')
+})
+
+test('control oracle • shutters require reach and pitch gates cannot close on a body',()=>{
+  const control=controls((k,f)=>f)
+  const visitor={x:-304,y:1905}
+  assert.ok(control.check('arcade',true,spawn,[spawn]))
+  assert.equal(control.check('arcade',true,visitor,[visitor]),'')
+  const side={x:2020,y:1950},occupant={x:2070,y:1950}
+  assert.equal(control.check('gate1w',true,side,[side]),'')
+  assert.equal(control.check('gate1w',true,side,[side,occupant]),'Space occupied')
+  assert.equal(control.check('gate1w',false,side,[side,occupant]),'')
+})
+
+test('warehouse address oracle • 4×4 district rules and source proximity agree both ways',()=>{
+  const home={x:0,y:0}
+  for(let x=0;x<10;x++) for(let y=0;y<10;y++){
+    const target={x,y},out=destination(home,{source:home,target})
+    if(x%4===3&&y%4===3) {assert.equal(out,null);continue}
+    assert.equal(out.x,x*1088-(x%4||y%4?0:112))
+    assert.equal(out.y,-y*896)
+    assert.equal(destination(out,{source:target,target:home,returning:true}).x,0)
+    assert.equal(destination({...out,y:out.y+310},{source:target,target:home,returning:true}),null)
+  }
+  assert.equal(destination(home,{source:home,target:{x:-1,y:4}}),null)
+})
+
+test('SQLite recovery oracle • two visitors, one revision, chat, restart, stale write, unchanged durable state',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite) return t.skip('Requires Node with built-in sqlite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>sockets}
+  const visitor=user=>{
+    let saved={user,at:Date.now(),tokens:35}
+    const ws={readyState:1,packets:[],serializeAttachment:a=>saved=structuredClone(a),
+      deserializeAttachment:()=>structuredClone(saved),send:v=>ws.packets.push(JSON.parse(v)),
+      close:()=>{ws.readyState=3}}
+    sockets.push(ws)
+    return ws
+  }
+  let world=new SuperWorld(ctx)
+  const post=(s,m)=>world.webSocketMessage(s,JSON.stringify(m))
+  const a=visitor('alpha'),b=visitor('beta')
+  const hi={type:'hi',key:'a'.repeat(36),name:'Row',id:'forged',avatar:{bad:true},face:-1,moving:true}
+  const changed=visitor('beta')
+  await post(changed,{...hi,expected:'alpha'})
+  assert.equal(changed.readyState,3)
+  assert.equal(changed.packets.length,0)
+  await post(a,hi)
+  await post(b,hi)
+  assert.equal(a.packets[0].player.id,'alpha')
+  assert.equal(a.packets[0].player.avatar,undefined)
+  assert.equal(a.packets[0].player.face,-1)
+  assert.equal(a.packets[0].player.moving,true)
+  assert.equal(b.packets[0].people[0].id,'alpha')
+  await post(a,{type:'edit',key:'fridge',rev:0,value:{open:true}})
+  assert.equal(b.packets.at(-1).rev,1)
+  await post(b,{type:'edit',key:'fridge',rev:0,value:{open:false}})
+  assert.equal(b.packets.at(-1).error,'Changed by another player')
+  await post(b,{type:'chat',text:'hello'})
+  assert.equal(a.packets.at(-1).text,'hello')
+  await post(a,{type:'pose',points:[{...spawn,x:spawn.x+15,n:1,ms:150}]})
+  assert.equal(b.packets.at(-1).player.x,spawn.x+15)
+  world.webSocketClose(a,1000)
+  world.webSocketClose(b,1000)
+  world=new SuperWorld(ctx)
+  const c=visitor('alpha')
+  await post(c,hi)
+  assert.equal(c.packets[0].state.fridge.value.open,true)
+  assert.equal(c.packets[0].player.x,spawn.x+15)
+  assert.equal(sql.exec("SELECT count(*) AS n FROM events WHERE kind='edit'")[0].n,1)
+})
+
+test('browser transport oracle • cached peers, observer teardown, offline trace and confirmation before correction',async t=>{
+  const {connect}=await import('./sync.mjs')
+  const browser=new EventTarget(),sockets=[]
+  class Socket {
+    constructor(url){this.url=url;this.sent=[];this.readyState=0;sockets.push(this)}
+    send(msg){this.sent.push(JSON.parse(msg))}
+    close(){this.readyState=3;this.onclose?.({code:1000})}
+    receive(data){this.onmessage({data:JSON.stringify(data)})}
+    join(){
+      this.readyState=1
+      this.onopen()
+      this.receive({type:'welcome',player:{...spawn,id:'self'},n:0,state:{},people:[{...spawn,id:'other'}]})
+    }
+  }
+  const originals={}
+  for(const [key,value] of Object.entries({
+    window:browser,location:{href:'https://hotel.example/super'},navigator:{onLine:true},WebSocket:Socket
+  })) {
+    originals[key]=Object.getOwnPropertyDescriptor(globalThis,key)
+    Object.defineProperty(globalThis,key,{configurable:true,value})
+  }
+  let sync,unsubscribe,corrected
+  t.after(()=>{
+    sync?.stop()
+    for(const [key,desc] of Object.entries(originals)) {
+      if(desc) Object.defineProperty(globalThis,key,desc)
+      else delete globalThis[key]
+    }
+  })
+  const player={...spawn,name:'Row'},changes=[]
+  sync=connect({player,local:(k,d)=>k==='visitor.v1'?'b'.repeat(36):d,save(){},say(){},
+    onClose(fn){unsubscribe=fn},recover(fn){corrected=fn}})
+  let ws=sockets[0]
+  assert.equal(ws.url.protocol,'wss:')
+  ws.join()
+  assert.equal(player.id,'self')
+  sync.watch('fridge',v=>changes.push(v))
+  sync.write('fridge',{open:true})
+  assert.equal(changes[0].open,true)
+  unsubscribe()
+  ws.receive({type:'edit',key:'fridge',value:{open:false},rev:2})
+  assert.equal(sync.read('fridge').open,false)
+  assert.equal(changes.length,1)
+  assert.equal(sync.writable('fridge'),true)
+  sync.write('fridge',{open:true})
+  assert.equal(sync.writable('fridge'),false)
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  sync.write('fridge',{open:false})
+  assert.equal(sync.read('fridge').open,false)
+  assert.equal(sync.online(),false)
+  assert.equal(sync.people()[0].id,'other')
+  player.x+=400
+  sync.pose()
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  ws=sockets[1]
+  ws.join()
+  assert.equal(ws.sent[0].expected,'self')
+  assert.equal(ws.sent.at(-1).points[0].x,player.x)
+  ws.receive({type:'recover',...spawn,n:0})
+  assert.equal(sync.online(),false)
+  assert.equal(player.x,spawn.x+400)
+  sync.write('fridge',{open:true})
+  ws.receive({type:'edit',key:'fridge',rev:3,value:{open:false}})
+  ws.receive({type:'leave',id:'other'})
+  assert.equal(sync.people().length,1)
+  assert.equal(sync.read('fridge').open,true)
+  corrected()
+  assert.equal(sync.people().length,0)
+  assert.equal(sync.read('fridge').open,false)
+  assert.equal(sync.online(),true)
+  assert.equal(player.x,spawn.x)
+})
+
+test('rally lease oracle • only the active player scores, a timeout releases the same side',()=>{
+  const claim={side:'a',a:0,b:0,round:0,turn:'one',until:39000}
+  assert.ok(rallyTurn(null,claim,'one',1000))
+  assert.ok(!rallyTurn(null,claim,'two',1000))
+  const next={side:'b',a:1,b:0,round:1,turn:'',until:0}
+  assert.ok(!rallyTurn(claim,next,'two',2000))
+  assert.ok(!rallyTurn(claim,{...next,b:5},'one',2000))
+  assert.ok(rallyTurn(claim,next,'one',2000))
+  assert.ok(!rallyTurn(claim,next,'one',40000))
+  assert.ok(rallyTurn(claim,{...claim,turn:'two',until:78000},'two',40000))
+})
