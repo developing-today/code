@@ -1728,7 +1728,18 @@ async function start() {
   document.body.dataset.state = "ready";
   if (playable) {
     trail=mountTrail({
-      id,after:$("hint"),illustrate:atlas,scope,
+      id,after:$("hint"),illustrate:atlas,
+      // Device profiles also have a real owner. Do not share the legacy
+      // "local" handoff with other IDs or place replays in private backups.
+      scope:recoveryOwner ? recoveryOwner+"/"+scope : scope,
+      device:recoveryOwner && !edition && !replay ? {
+        account:recoveryOwner,version:meta.version,bytes,
+        async verify(){
+          const current=await progressOwner(true);
+          if(current!==undefined && current!==recoveryOwner)lockSession();
+          return current;
+        },
+      }:null,
       source:()=>({app,seat:player,paused:paused || browsing || restoring || document.hidden,awaitingStart,
         available:!locked && !pair?.live && document.body.dataset.state==="ready"}),
       suspend(on) {

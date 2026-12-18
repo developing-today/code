@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {actionFor,createTrail,geometry,boardFor,mountTrail} from "./run-trail.mjs";
+import {actionFor,createTrail,geometry,boardFor,mountTrail,deviceClips} from "./run-trail.mjs";
 
 const state={arena_w:3000,arena_h:2000,px:117,py:294,score:72,multiplier:2,kills:4,
   chasers:[[0,1],[44,13]],gates:[[230,77,370,77]],initial:{walls:"safe",alias:"PRIVATE"},
@@ -107,4 +107,107 @@ test("Bound oracle • malformed frames and capacity never interrupt game execut
   assert.equal(r.frames.length,4096);
   assert.equal(r.recording,false);
   assert.match(r.reason,/partial/);
+});
+
+const first="u-"+"a".repeat(64),second="u-"+"b".repeat(64);
+const active=()=>true;
+function device(){
+  const rows=new Map();
+  let accesses=0;
+  async function store(key,live,change){
+    assert.ok(live());
+    accesses++;
+    const k=JSON.stringify(key);
+    if(!change)return rows.get(k);
+    if(rows.get(k)!==change.previous)return false;
+    if(change.next===undefined)rows.delete(k);
+    else rows.set(k,change.next);
+    return true;
+  }
+  const open=(opts={},driver=store)=>deviceClips({account:first,id:"pacifism",version:"1",
+    bytes:new Uint8Array([1,2,3]),verify:()=>first,...opts},driver);
+  const clip=createTrail("pacifism",()=>0);
+  clip.begin();
+  clip.append("start",read);
+  clip.accept("PRIVATE");
+  clip.append("input",read);
+  clip.append("nextTick",read,20);
+  clip.append("stop",read);
+  clip.stop("Stopped");
+  return {open,rows,clip,get accesses(){return accesses}};
+}
+
+test("Library oracle • explicit saves survive a fresh session, never overwrite, and delete separately",async()=>{
+  const d=device(),a=d.open(),b=d.open(),frames=d.clip.frames;
+  assert.equal(d.accesses,0);
+  assert.equal(await a.save(active,frames,true),true);
+  assert.equal(await b.save(active,frames,false),false);
+  d.clip.clear();
+  const saved=await d.open().read(active);
+  assert.equal(saved.partial,true);
+  assert.deepEqual(saved.frames,frames);
+  assert.equal(d.clip.frames.length,0);
+  assert.equal(await a.erase(active,()=>false),"cancel");
+  assert.equal(await b.erase(active,()=>true),"deleted");
+  assert.equal(await a.read(active),null);
+  assert.equal(await a.erase(active,()=>assert.fail()),"empty");
+});
+
+test("Build oracle • owner, app, catalog version and binary must all match",async()=>{
+  const d=device();
+  for(const account of [null,undefined,"local","unverified","guest",{}])assert.equal(d.open({account}),null);
+  assert.equal(d.open({id:"chip8"}),null);
+  await d.open().save(active,d.clip.frames);
+  for(const opts of [{account:second,verify:()=>second},{id:"bricks"},{version:"2"},{bytes:new Uint8Array([1,2,4])}])
+    assert.equal(await d.open(opts).read(active),null);
+  const wrong=d.open({verify:()=>second});
+  const before=d.accesses;
+  await assert.rejects(wrong.read(active));
+  await assert.rejects(wrong.save(active,d.clip.frames));
+  await assert.rejects(wrong.erase(active,()=>assert.fail()));
+  assert.equal(before,d.accesses);
+  let count=0;
+  await assert.rejects(d.open({verify:()=>count++?second:first}).read(active));
+  await assert.rejects(d.open({verify:()=>undefined}).read(active));
+  await assert.rejects(d.open().read(()=>false));
+  assert.equal(d.rows.size,1);
+});
+
+test("Projection oracle • writes and reads discard free text, other games' controls and unreviewed state",async()=>{
+  const d=device(),s=d.open(),frames=d.clip.frames;
+  frames[0].memo="PRIVATE";
+  frames[0].board.image="PRIVATE";
+  frames[0].inputs=["Court 1,1","Fire","Steer 22,-1","Steer 99,99","PRIVATE"];
+  await s.save(active,frames);
+  const [[key,raw]]=d.rows;
+  assert.ok(!raw.includes("PRIVATE"));
+  const v=JSON.parse(raw);
+  v.frames[1].inputs=["PRIVATE"];
+  v.frames[1].board.gates=[[1,2,3,4,"PRIVATE"]];
+  d.rows.set(key,JSON.stringify(v));
+  const copy=await s.read(active);
+  assert.deepEqual(copy.frames[0].inputs,["Action","Action","Steer 22,-1","Action","Action"]);
+  assert.ok(!JSON.stringify(copy).includes("PRIVATE"));
+  for(const bad of ["{"," ".repeat(1501100),JSON.stringify({...v,slot:[second]}),
+      JSON.stringify({...v,frames:[]}),JSON.stringify({...v,frames:[{...v.frames[0],kind:"bogus"}]})]){
+    d.rows.set(key,bad);
+    await assert.rejects(s.read(active));
+  }
+  assert.equal(await s.erase(active,()=>true),"deleted");
+});
+
+test("Concurrency oracle • stale deletion, ownership change and storage errors preserve the clip",async()=>{
+  const d=device(),s=d.open(),frames=d.clip.frames;
+  await s.save(active,frames);
+  let owner=first;
+  await assert.rejects(d.open({verify:()=>owner}).erase(active,()=>{owner=second;return true}));
+  assert.equal(await s.erase(active,()=>{
+    const [[k,v]]=d.rows;
+    d.rows.set(k,JSON.stringify({...JSON.parse(v),partial:true}));
+    return true;
+  }),"changed");
+  assert.equal((await s.read(active)).partial,true);
+  await assert.rejects(d.open({},()=>{throw Error("quota")}).save(active,frames));
+  assert.equal(d.clip.frames.length,4);
+  assert.equal(d.rows.size,1);
 });
