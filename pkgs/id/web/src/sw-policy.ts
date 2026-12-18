@@ -290,8 +290,8 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     try {
       response = await fetchFn(request);
     } catch {
-      const pages = await caches.open(pagesCacheName(manifest));
-      return (await pages.match(key)) ?? offlineResponse();
+      const { cached } = await readOptionalCache(pagesCacheName(manifest), key);
+      return cached ?? offlineResponse();
     }
     if (forbidsStorage(response)) {
       // The origin withdrew offline storage for this URL. A former visit

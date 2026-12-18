@@ -344,6 +344,21 @@ describe("createShellWorker", () => {
     expect(missing?.status).toBe(503);
   });
 
+  it("shows the offline page when navigation cannot open or read the cache", async () => {
+    const { caches, worker } = setup(async () => { throw new TypeError("offline"); });
+    const pages = await caches.open(pagesCacheName(MANIFEST));
+    const unavailable = new DOMException("cache unavailable", "SecurityError");
+    vi.spyOn(caches, "open").mockRejectedValueOnce(unavailable);
+    vi.spyOn(pages, "match").mockRejectedValueOnce(unavailable);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await worker.respond(navigate("/files"));
+      expect(response?.status).toBe(503);
+      expect(response?.headers.get("cache-control")).toBe("no-store");
+      expect(await response?.text()).toContain("You are offline");
+    }
+  });
+
   it("returns live server errors unchanged and never caches them", async () => {
     let status = 401;
     let online = true;
