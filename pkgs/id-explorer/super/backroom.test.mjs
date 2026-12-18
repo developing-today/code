@@ -1,6 +1,19 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {rack,place,shoot,chessStart,move,legal} from './backroom.mjs'
+import {rack,place,shoot,chessStart,move,legal,tablePoint,pickBall} from './backroom.mjs'
+
+test('Touch oracle • portrait and landscape select the same balls, including overlapping touch targets and the tray',()=>{
+  const {balls}=rack()
+  for (const [i,[x,y]] of balls.entries()) {
+    assert.equal(pickBall(balls,tablePoint(x/680,y/424,false)),i)
+    assert.equal(pickBall(balls,tablePoint(1-y/424,x/680,true)),i)
+  }
+  const [x,y]=balls[1]
+  assert.equal(pickBall(balls,[x+14,y-9]),2)
+  balls[4]=null
+  assert.equal(pickBall(balls,[228,397]),4)
+  assert.equal(pickBall(balls,[300,235]),-1)
+})
 
 test('rack oracle • 15 separated balls in five rows, eight at the centre and immutable edit rejection',()=>{
   const {balls}=rack()

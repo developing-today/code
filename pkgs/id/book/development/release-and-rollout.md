@@ -65,6 +65,10 @@ When the gating issues close and a deployment is authorised, the rollout procedu
 
 Two neighbouring Worker workflows are not the hosted edition and do not change this status: `.github/workflows/id-mail-worker-publish.yml` and `.github/workflows/id-mail-worker-promote.yml` concern the separate mail worker. Their existence is not evidence that `id-hosted-worker` is published or promoted.
 
+## Pre-release Launchpad Explorer and Android CI
+
+Separate from `pkgs/id/hosted-worker/`, the pre-release Launchpad sandbox in `pkgs/id-explorer/` deploys automatically on matching `main` pushes, manual dispatch, and `id-launchpad-v*` releases through `.github/workflows/id-explorer-deploy.yml` (building the `id` container image, staging Roc WASM apps, running Node/Playwright checks, and verifying live deployment drift against `https://id-launchpad.developing-today.workers.dev`). Launchpad Android checks run in `.github/workflows/id-launchpad-android-tests.yml`, and unsigned Android release inputs are staged by `id-explorer-deploy.yml` for signing. See [Launchpad web, Android and audio architecture](../plans/launchpad-platform.md) and [Project plans and execution status](../plans/index.md).
+
 ## This book's own release
 
 This book ships as the `.#id-docs` Nix build. Its build gate runs on `main` in `.github/workflows/id-docs.yml`, which builds only and never deploys; the actual GitHub Pages deployment is performed by a combined deploy that stages every book in the repository together, because one Pages deployment replaces the whole site. Both halves are specified in [Deploying this book](../operations/deploying-this-book.md), and the maintenance contract that keeps the book true between releases is [Keeping this book current](keeping-this-book-current.md).

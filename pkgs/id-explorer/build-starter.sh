@@ -28,7 +28,7 @@ cp graph/{index.html,graph.css} "$dest/graph/"
 node_modules/.bin/esbuild graph/pack.mjs --bundle --format=esm --outfile="$dest/graph/pack.mjs"
 node_modules/.bin/esbuild graph/app.mjs --bundle --format=esm --outfile="$dest/graph/app.mjs"
 mkdir -p "$dest/super"
-cp super/{index.html,hotel.css,sw.mjs,main.mjs,art.mjs,boards.mjs,wardrobe.mjs,atmosphere.mjs,backroom.mjs,floor.mjs,history.mjs,play.mjs,rally.mjs,sdk.mjs,segments.mjs,sync.mjs,tube.mjs} "$dest/super/"
+cp super/{index.html,hotel.css,sw.mjs,main.mjs,art.mjs,boards.mjs,wardrobe.mjs,atmosphere.mjs,backroom.mjs,curation.mjs,floor.mjs,history.mjs,play.mjs,rally.mjs,scores.mjs,sdk.mjs,segments.mjs,sync.mjs,tube.mjs} "$dest/super/"
 mkdir -p "$dest/store"
 cp store/{index.html,store.mjs,showcase.mjs,account.mjs,device-id.mjs,google.mjs,google-android.png,store.css,publish.mjs,publish.css,sw.js,manifest.webmanifest,icon.svg,wasm-preview.mjs} "$dest/store/"
 cp "$dest/runtime.mjs" "$dest/store/"
@@ -60,7 +60,7 @@ cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,co
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity,audio-bridge}.mjs "$dest/player/"
+cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity,audio-bridge,run-trail}.mjs "$dest/player/"
 cp player/{boards,checklist,vault}.css "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";

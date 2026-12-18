@@ -67,6 +67,35 @@ test('control oracle • shutters require reach and pitch gates cannot close on 
   assert.equal(control.check('gate1w',false,side,[side,occupant]),'')
 })
 
+test('interaction oracle • each shared prop requires proximity on the correct side of walls',()=>{
+  const controlsHere=controls((k,f)=>f)
+  for(const [key,x,y] of [
+    ['cards',-1030,3118],['cards',-865,4530],['fridge',704,1540],
+    ['pool',407,1310],['chess',550,1700],['music',-1010,3950],['tune',-1100,1980],
+  ]) {
+    assert.ok(controlsHere.interaction(key,spawn,{}).error,key)
+    assert.equal(controlsHere.interaction(key,{x,y},{}).error,undefined,key)
+  }
+  assert.ok(controlsHere.interaction('fridge',{x:885,y:1540},{}).error)
+  assert.ok(controlsHere.interaction('music',{x:-1100,y:1980},1).error)
+  assert.ok(allowedEdit('crt',{key:'a'},0,0,[]))
+})
+
+test('kick oracle • real pitch and trajectory required, canonical time and rail mask win',()=>{
+  const room=controls((k,f)=>f),now=Date.now()
+  const player={x:1410,y:1830}
+  const shot={x:1450,y:1830,z:0,vx:620,vy:0,vz:54,t:now-1000,mask:0}
+  const check=(actor,v,previous,time=now)=>room.interaction('ball0',actor,v,previous,time)
+  assert.ok(check(spawn,shot).error)
+  assert.ok(check(spawn,{...shot,...spawn}).error)
+  assert.ok(check(player,{...shot,vx:799}).error)
+  const kick=check(player,shot).value
+  assert.equal(kick.t,now)
+  assert.equal(kick.mask,1020)
+  assert.ok(check(player,shot,kick,now+500).error)
+  assert.ok(check(player,{...shot,vz:325,vx:480},kick,now+100).value)
+})
+
 test('warehouse address oracle • 4×4 district rules and source proximity agree both ways',()=>{
   const home={x:0,y:0}
   for(let x=0;x<10;x++) for(let y=0;y<10;y++){
@@ -83,6 +112,8 @@ test('warehouse address oracle • 4×4 district rules and source proximity agre
 test('SQLite recovery oracle • two visitors, one revision, chat, restart, stale write, unchanged durable state',async t=>{
   const sqlite=await import('node:sqlite').catch(()=>null)
   if(!sqlite) return t.skip('Requires Node with built-in sqlite')
+  let clock=Date.now()
+  t.mock.method(Date,'now',()=>clock)
   const db=new sqlite.DatabaseSync(':memory:')
   t.after(()=>db.close())
   const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
@@ -112,21 +143,68 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   assert.equal(a.packets[0].player.moving,true)
   assert.equal(b.packets[0].people[0].id,'alpha')
   await post(a,{type:'edit',key:'fridge',rev:0,value:{open:true}})
+  assert.equal(a.packets.at(-1).error,'Move closer to the fixture')
+  const deck=Array.from({length:52},(_,i)=>i)
+  await post(b,{type:'edit',key:'cards',rev:0,value:{deck,index:1}})
+  assert.equal(b.packets.at(-1).error,'Move closer to the fixture')
+  const points=Array.from({length:12},(_,i)=>({
+    x:spawn.x-40*(i+1),y:spawn.y+14*(i+1),n:i+1,ms:166
+  }))
+  clock+=2000
+  for(const ws of [a,b]) {
+    await post(ws,{type:'pose',points})
+    assert.equal(ws.packets.at(-1).n,12)
+  }
+  await post(a,{type:'edit',key:'cards',rev:0,value:{deck,index:1}})
   assert.equal(b.packets.at(-1).rev,1)
-  await post(b,{type:'edit',key:'fridge',rev:0,value:{open:false}})
+  await post(b,{type:'edit',key:'cards',rev:0,value:{deck,index:2}})
   assert.equal(b.packets.at(-1).error,'Changed by another player')
   await post(b,{type:'chat',text:'hello'})
   assert.equal(a.packets.at(-1).text,'hello')
-  await post(a,{type:'pose',points:[{...spawn,x:spawn.x+15,n:1,ms:150}]})
-  assert.equal(b.packets.at(-1).player.x,spawn.x+15)
+  const {x,y}=points.at(-1)
+  await post(a,{type:'pose',points:[{x:x+15,y,n:13,ms:150}]})
+  assert.equal(b.packets.at(-1).player.x,x+15)
   world.webSocketClose(a,1000)
   world.webSocketClose(b,1000)
   world=new SuperWorld(ctx)
   const c=visitor('alpha')
   await post(c,hi)
-  assert.equal(c.packets[0].state.fridge.value.open,true)
-  assert.equal(c.packets[0].player.x,spawn.x+15)
+  assert.equal(c.packets[0].state.fridge,undefined)
+  assert.equal(c.packets[0].state.cards.value.index,1)
+  assert.equal(c.packets[0].player.x,x+15)
   assert.equal(sql.exec("SELECT count(*) AS n FROM events WHERE kind='edit'")[0].n,1)
+
+  // Start from a persisted warehouse checkpoint. New connections join a
+  // moving scene with a server time reference, never an invented endpoint.
+  sql.exec('INSERT INTO anchors VALUES(?,?,?,?,?)','rider',0,0,0,clock)
+  const rider=visitor('rider'),source={x:0,y:0},target={x:101,y:2}
+  await post(rider,{...hi,trip:[1,2,3,4,5,6]})
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  await post(rider,{type:'trip',phase:'start',source,target,returning:false})
+  const event=c.packets.at(-1)
+  assert.deepEqual(event.player.trip,[clock,0,0,101*1088,-2*896,0])
+  assert.equal(event.at,clock)
+  assert.ok(JSON.stringify(event.player.trip).length<100)
+  assert.equal(rider.packets.at(-1).x,0)
+  clock+=2000
+  const newcomer=visitor('newcomer')
+  await post(newcomer,hi)
+  const late=newcomer.packets[0]
+  assert.deepEqual(late.people.find(q=>q.id==='rider').trip,event.player.trip)
+  assert.equal(late.at-event.at,2000)
+  clock+=4000
+  await post(rider,{type:'trip',phase:'finish'})
+  assert.equal(rider.packets.at(-1).x,101*1088)
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  assert.equal(c.packets.at(-1).player.y,-2*896)
+  await post(rider,{type:'trip',phase:'start',source:target,target:source,returning:true})
+  assert.equal(c.packets.at(-1).player.trip[5],1)
+  await post(rider,{type:'trip',phase:'cancel'})
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  assert.equal(c.packets.at(-1).player.x,101*1088)
+  const log=sql.exec("SELECT payload FROM events WHERE kind='trip' ORDER BY seq").map(row=>JSON.parse(row.payload))
+  assert.deepEqual(log.map(e=>e.phase),['start','finish','start','cancel'])
+  assert.deepEqual(log[0].trip,event.player.trip)
 })
 
 test('browser transport oracle • cached peers, observer teardown, offline trace and confirmation before correction',async t=>{
@@ -189,7 +267,14 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   ws.join()
   assert.equal(ws.sent[0].expected,'self')
   assert.equal(ws.sent.at(-1).points[0].x,player.x)
+  assert.equal(sync.validating(),true)
+  assert.equal(sync.online(),false)
+  assert.equal(sync.chat('hold'),false)
+  assert.equal(sync.rallyInput({}),false)
+  ws.receive({type:'ack',...spawn,n:0})
+  assert.equal(sync.online(),false)
   ws.receive({type:'recover',...spawn,n:0})
+  assert.equal(sync.validating(),false)
   assert.equal(sync.online(),false)
   assert.equal(player.x,spawn.x+400)
   sync.write('fridge',{open:true})
@@ -202,6 +287,40 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   assert.equal(sync.read('fridge').open,false)
   assert.equal(sync.online(),true)
   assert.equal(player.x,spawn.x)
+
+  // A valid path can rejoin silently, but only after the authority has
+  // acknowledged both the original batch and any tail sampled while waiting.
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  player.x+=1
+  sync.pose()
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  ws=sockets[2]
+  ws.join()
+  assert.equal(sync.online(),false)
+  assert.equal(sync.writable('cards'),false)
+  ws.receive({type:'ack',...spawn,n:0})
+  const first=ws.sent.at(-1).points.at(-1)
+  player.x+=2
+  sync.pose()
+  ws.receive({type:'ack',...first})
+  assert.equal(sync.validating(),true)
+  assert.equal(sync.online(),false)
+  const last=ws.sent.at(-1).points.at(-1)
+  assert.equal(last.x,player.x)
+  assert.ok(last.n>first.n)
+  ws.receive({type:'ack',...last})
+  assert.equal(sync.validating(),false)
+  assert.equal(sync.online(),true)
+  ws.receive({type:'pose',at:20000,player:{id:'other',x:0,y:0,trip:[18000,0,0,1088,0,0]}})
+  const passenger=sync.people()[0]
+  assert.ok(passenger.x>0&&passenger.x<1088)
+  assert.ok(passenger.ride.t>=2)
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  assert.equal(sync.people()[0].trip,undefined)
+  assert.equal(sync.people()[0].ride,undefined)
 })
 
 test('rally lease oracle • only the active player scores, a timeout releases the same side',()=>{

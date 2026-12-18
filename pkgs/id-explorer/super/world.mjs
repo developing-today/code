@@ -1,4 +1,7 @@
-import {floor,spawn as home} from "./floor.mjs"
+import {lineupKey,rotateArcade} from './curation.mjs'
+import {applyBatch,finishTurn,openScores,ownsTurn,snapshot,startTurn} from './scores.mjs'
+import {floor,pitches,spawn as home} from "./floor.mjs"
+import {trajectory} from './atmosphere.mjs'
 // One official hotel. Route only /api/super/world to superRequest after session lookup.
 // Requires a SQLite-backed Durable Object binding named SUPER_WORLD.
 const LIMIT = 96, WINDOW = 65536, SPEED = 400
@@ -23,7 +26,7 @@ export function allowedEdit(key,value,base,revision,people) {
 function profile(p) {
   const result={
     name:safe(p.name,32)||'Visitor',color:typeof p.color==='string'&&/^#[a-f0-9]{6}$/i.test(p.color)?p.color:'#85daca',
-    view:safe(p.view,200),game:safe(p.game,100),emote:safe(p.emote,32),
+    view:safe(p.view,200),game:safe(p.game,100),emote:safe(p.emote,32)==='trophy'?'':safe(p.emote,32),
     drunk:Number.isFinite(p.drunk)?Math.max(0,Math.min(1,p.drunk)):0,
     jump:Number.isFinite(p.jump)?Math.max(0,Math.min(128,p.jump)):0
   }
@@ -119,7 +122,7 @@ function validFixture(k,v) {
   return false
 }
 
-// The cooperative score is self-reported. Only the active side can change it.
+// Validate only turn shape here. finishTurn replaces both submitted totals.
 export function rallyTurn(previous,next,id,now) {
   const old=(!previous||previous.round===6)?{side:'a',a:0,b:0,round:0,turn:'',until:0}:previous
   if(old.turn&&old.until>now) {
@@ -140,6 +143,12 @@ export function destination(p,t) {
   const from=station(t.source,!t.returning)
   return from&&distance(p,from)<300 ? station(t.target,!!t.returning) : null
 }
+// A single six-number receipt is also the replay descriptor. The source
+// anchor remains authoritative until a finish with a valid travel time.
+// Only the server derives the departure clock, endpoints and direction.
+function presence(a) {
+  return Array.isArray(a.trip)?{...a.player,trip:a.trip}:a.player
+}
 const fixtures=read=>floor({read,catalog:[{id:'',title:''}]}).objects
 export function obstacleMap(read,objects=fixtures(read)) {
   const obstacles=objects.filter(o=>['wall','shutter'].includes(o.kind))
@@ -149,12 +158,58 @@ export function obstacleMap(read,objects=fixtures(read)) {
     obstacles.some(o=>Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid))
 }
 const gap=(p,o)=>Math.hypot(Math.max(0,Math.abs(p.x-o.x)-o.w/2),Math.max(0,Math.abs(p.y-o.y)-o.h/2))
+const ballMask=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e']
+const props={fridge:'fridge',chess:'chess',pool:'pool',cards:'cards',music:'jukebox',tune:'music'}
 export function controls(read) {
   const objects=fixtures(read)
   const switches=objects.filter(o=>['button','gate','shutter'].includes(o.kind))
   const barriers=objects.filter(o=>['gate','rail','shutter'].includes(o.kind))
+  const blocked=obstacleMap(read,objects)
+  const paths=new WeakMap()
+  function reachable(actor,target) {
+    // Reject reaching through walls, including from the hall behind the fridge.
+    const steps=Math.ceil(distance(actor,target)/8)
+    for(let i=1;i<steps;i++) {
+      if(blocked({x:actor.x+(target.x-actor.x)*i/steps,y:actor.y+(target.y-actor.y)*i/steps})) return false
+    }
+    return true
+  }
+  function kick(key,actor,ball,previous,now) {
+    const speed=ball.vz===54?620:ball.vz===325?480:0
+    if(!speed||Math.abs(Math.hypot(ball.vx,ball.vy)-speed)>.01||distance(actor,ball)>96) return null
+    let frames,latest
+    if(previous) {
+      // One deterministic flight per committed impulse. Bounded rewind allows
+      // a player who saw the ball shortly before receipt to return it.
+      if(!paths.has(previous)) paths.set(previous,trajectory(previous,objects).frames)
+      frames=paths.get(previous)
+      latest=Math.min(frames.length-1,Math.max(0,Math.floor((now-previous.t)*.12)))
+    } else {
+      const {x,y}=pitches[Number(key.at(-1))]
+      frames=[{x,y,z:0}]
+      latest=0
+    }
+    const earliest=previous?Math.max(0,Math.floor((now-previous.t-300)*.12)):0
+    for(let i=latest;i>=Math.min(earliest,latest);i--) {
+      const hit=frames[i]
+      if(hit.z>60||Math.abs(ball.z-hit.z)>2||distance(hit,ball)>2||distance(actor,hit)>96||!reachable(actor,hit)) continue
+      const mask=ballMask.reduce((bits,k,j)=>read(k,j>=2)?bits|(1<<j):bits,0)
+      return {...ball,x:hit.x,y:hit.y,z:hit.z,t:now,mask}
+    }
+    return null
+  }
   return {
-    blocked:obstacleMap(read,objects),
+    blocked,
+    interaction(key,actor,value,previous,now) {
+      if(/^ball[0-2]$/.test(key)) {
+        const next=kick(key,actor,value,previous,now)
+        return next?{value:next}:{error:'Move closer to the ball'}
+      }
+      const target=props[key]
+      if(target&&!objects.some(o=>(o.kind===target||o.activity===target)&&gap(actor,o)<=150&&reachable(actor,o)))
+        return {error:'Move closer to the fixture'}
+      return {value}
+    },
     // Allow one pose interval of travel in addition to the interaction radius.
     check(key,closing,actor,people) {
       if(!switches.some(o=>o.key===key&&gap(actor,o)<=150)) return 'Move closer to the control'
@@ -174,6 +229,8 @@ export class SuperWorld {
     this.sql.exec('CREATE INDEX IF NOT EXISTS expiry ON anchors(updated)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
     this.state=Object.fromEntries([...this.sql.exec('SELECT * FROM fixtures')].map(row=>[row.key,{rev:row.rev,value:JSON.parse(row.value)}]))
+    this.scores=openScores(this.sql)
+    this.state.rallyScores={rev:0,value:this.scores.read()}
     this.controls=controls((k,f)=>this.state[k]?.value??f)
     this.blocked=this.controls.blocked
   }
@@ -197,7 +254,7 @@ export class SuperWorld {
     return this.ctx.getWebSockets().filter(s=>s!==ws&&s.readyState===1)
   }
   people(ws) {
-    return this.others(ws).map(s=>s.deserializeAttachment().player).filter(Boolean)
+    return this.others(ws).map(s=>presence(s.deserializeAttachment())).filter(Boolean)
   }
   publish(packet,except) {
     const data=JSON.stringify(packet)
@@ -221,7 +278,7 @@ export class SuperWorld {
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
     })
     ws.serializeAttachment(a)
-    this.publish({type:'pose',player:p},ws)
+    this.publish({type:'pose',player:presence(a),at:a.trip?Date.now():undefined},ws)
     send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
   }
   async webSocketMessage(ws,raw) {
@@ -241,17 +298,47 @@ export class SuperWorld {
         other.close(4001,'Another window joined')
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
       const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
-      a.player={...profile(m),id,x,y}
+      a.player={...profile(m),id,x,y,view:''}
       a.n=n
       a.time=updated
       a.credit=500
-      send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws)})
+      send(ws,{type:'welcome',player:a.player,n,state:this.state,people:this.people(ws),at:now})
       this.save(ws,a,'join',a.player)
       return
     }
     const p=a.player
     if(!p||ws.readyState!==1) return ws.close(1008,'join')
     if(m.type==='ping') return send(ws,{type:'pong'})
+    if(m.type==='withdraw-score') {
+      if(!a.user||a.user!==p.id||!this.scores.has(a.user)) return send(ws,{type:'score-removed'})
+      const board={rev:this.state.rallyScores.rev+1}
+      this.ctx.storage.transactionSync(()=>{
+        board.value=this.scores.withdraw(a.user)
+        this.record(p.id,'withdraw-score',{})
+      })
+      if(a.rally){a.rally.eligible=false;ws.serializeAttachment(a)}
+      this.state.rallyScores=board
+      this.publish({type:'edit',key:'rallyScores',...board})
+      if(p.emote==='trophy') {
+        p.emote=''
+        ws.serializeAttachment(a)
+        this.publish({type:'pose',player:p},ws)
+      }
+      return send(ws,{type:'score-removed'})
+    }
+    if(m.type==='rally-input') {
+      const room=this.state.rally?.value
+      const turn=!a.trip&&applyBatch(a.rally,room,p.id,m,now)
+      if(!turn) {
+        a.rally=null
+        ws.serializeAttachment(a)
+        return send(ws,{type:'rally-error'})
+      }
+      this.record(p.id,'rally-input',{until:m.until,tick:m.tick,controls:m.controls,paused:m.paused,share:m.share})
+      a.rally=turn
+      ws.serializeAttachment(a)
+      return
+    }
     if(m.type==='chat') {
       const text=safe(m.text,240)
       if(!text) return
@@ -270,32 +357,68 @@ export class SuperWorld {
       if(!error&&k==='rally'&&!rallyTurn(before.value,m.value,p.id,now))
         return send(ws,{type:'edit',key:k,...before,error:'Turn unavailable'})
       if(error) return send(ws,{type:'edit',key:k,...before,error})
-      const next={rev:before.rev+1,value:m.value}
+      if(a.trip) return send(ws,{type:'edit',key:k,...before,error:'In transit'})
+      const checked=this.controls.interaction(k,p,m.value,before.value,now)
+      if(checked.error) return send(ws,{type:'edit',key:k,...before,error:checked.error})
+      let best=null
+      if(k==='rally') {
+        if(checked.value.turn) a.rally=startTurn(checked.value,now)
+        else {
+          const result=finishTurn(a.rally,before.value,p,a.user,now)
+          checked.value=result.value
+          best=result.best
+          a.rally=null
+        }
+      }
+      const next={rev:before.rev+1,value:checked.value}
+      let lineup
       this.ctx.storage.transactionSync(()=>{
+        lineup=rotateArcade(this.sql,k,before,next)
+        if(lineup)this.record(p.id,'edit',{key:lineupKey,...lineup})
+        if(best)this.scores.credit(best)
         this.record(p.id,'edit',{key:k,...next})
         this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',k,next.rev,JSON.stringify(next.value))
       })
+      if(k==='rally') ws.serializeAttachment(a)
+      if(best) {
+        const board={rev:next.rev,value:this.scores.read()}
+        this.state.rallyScores=board
+        this.publish({type:'edit',key:'rallyScores',...board})
+      }
+      if(lineup) {
+        this.state[lineupKey]=lineup
+        this.publish({type:'edit',key:lineupKey,...lineup})
+      }
       this.state[k]=next
       this.publish({type:'edit',key:k,...next})
       return
     }
     const reject=()=>{
+      const interrupted=!!a.trip
       a.trip=null
       ws.serializeAttachment(a)
+      if(interrupted) {
+        this.record(p.id,'trip',{phase:'cancel',x:p.x,y:p.y})
+        this.publish({type:'pose',player:p},ws)
+      }
       send(ws,{type:'recover',x:p.x,y:p.y,n:a.n})
     }
     if(m.type==='trip') {
       if(m.phase==='start'&&!a.trip) {
         const target=destination(p,m)
         if(!target) return reject()
-        a.trip={target,time:now}
-      } else if(m.phase==='finish'&&a.trip&&now-a.trip.time>=3800&&now-a.trip.time<=120000) {
-        Object.assign(p,a.trip.target)
+        const source=station(m.source,!m.returning)
+        a.trip=[now,source.x,source.y,target.x,target.y,m.returning?1:0]
+      } else if(m.phase==='finish'&&a.trip) {
+        // Older hibernated sockets can still be carrying {time,target}.
+        const elapsed=now-(a.trip[0]??a.trip.time)
+        if(!(elapsed>=3800&&elapsed<=120000))return reject()
+        Object.assign(p,a.trip.target??{x:a.trip[3],y:a.trip[4]})
         a.trip=null
         a.time=now
       } else if(m.phase==='cancel') a.trip=null
       else return reject()
-      return this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,target:a.trip?.target})
+      return this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,trip:a.trip})
     }
     if(m.type!=='pose'||a.trip) return reject()
     const result=validateTrace({...p,n:a.n},m.points,now-a.time+a.credit,this.blocked)
@@ -304,6 +427,11 @@ export class SuperWorld {
     a.credit=result.credit
     a.n=result.n
     Object.assign(p,profile(m),{x:result.x,y:result.y})
+    if(m.emote==='trophy'&&a.user===p.id&&this.scores.has(p.id))p.emote='trophy'
+    if(p.game==='rally') {
+      p.view=ownsTurn(a.rally,this.state.rally?.value,p.id,now)
+        ?snapshot(a.rally.state,a.rally.paused):''
+    }
     this.save(ws,a,'pose',{player:p,points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
   }
   webSocketClose(ws,code) {

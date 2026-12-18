@@ -1,0 +1,111 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {arcadeRefresh,lineupKey,recentGames,rotateArcade,selectGames} from './curation.mjs'
+import {catalog} from './play.mjs'
+import {SuperWorld} from './world.mjs'
+
+const vote=(actor,game)=>({actor,game})
+const entry=id=>({namespace:'id',id,title:id,launch:'/try/player/?app='+id})
+test('Audience oracle • count distinct visitors, cap per visitor, deterministic ties and bounded payload',()=>{
+  const poses=[vote('A','bricks'),vote('B','bricks'),vote('A','darts'),vote('A','darts'),
+    vote('C','chess'),vote('A','rally'),vote('D','<script>'),vote('D','super'),vote('E','__proto__')]
+  assert.deepEqual(recentGames(poses),['bricks','chess','darts'])
+  assert.deepEqual(recentGames(poses.toReversed()),['bricks','chess','darts'])
+  assert.deepEqual(recentGames('abcdef'.split('').map(id=>vote('A',id))),['a','b','c','d'])
+  const many=Array.from({length:600},(_,i)=>vote('visitor-'+i,('test-'+i).padEnd(100,'-')))
+  const result=recentGames(many)
+  assert.equal(result.length,48)
+  assert.ok(JSON.stringify(result).length<=8192)
+  assert.deepEqual(recentGames([...Array(512).fill(vote('a','')),vote('b','late')]),[])
+})
+
+test('Catalog oracle • preserve front bank, skip missing games and restrict both editorial and room picks to local games',()=>{
+  const source=[...catalog([]),entry('hot'),entry('pick'),entry('third'),
+    {...entry('hidden'),hidden:true},{...entry('escape'),launch:'/try/player/../super/'},
+    {...entry('cross'),launch:'https://example.org/'},{...entry('other'),namespace:'foreign'},
+    {...entry('tool'),launch:'/try/services/timer/'},{...entry('bad'),launch:'javascript:void(0)'}]
+  const ids=games=>games.map(g=>g.id)
+  const before=ids(selectGames(source,null,['pick']))
+  assert.deepEqual(before,ids(catalog([])))
+  const order=['hidden','escape','cross','other','tool','bad','gone','hot','hot','rally','third']
+  const after=ids(selectGames(source,order,['pick']))
+  assert.equal(new Set(after).size,24)
+  assert.deepEqual(after.slice(0,6),before.slice(0,6))
+  assert.deepEqual(after.slice(6,9),['pick','hot','third'])
+  assert.deepEqual(ids(selectGames([entry('third'),{id:'rally'},entry('pick')],order)),['rally','third','pick'])
+  assert.equal(selectGames([{...entry('tile'),title:'<Title>\u0000'}],['tile'])[0].title,'Title')
+})
+
+test('Projection oracle • refresh cached and live selections in place without renumbering warehouse games',()=>{
+  const games=[...catalog([]),entry('hot')]
+  const original=structuredClone(games)
+  const objects=Array.from({length:24},(_,slot)=>({kind:'cabinet',slot}))
+  const same=objects[6]
+  let rotation=null
+  const apply=arcadeRefresh({catalog:games,objects,read:()=>rotation},[])
+  assert.equal(apply(),true)
+  assert.equal(apply(),false)
+  rotation=['hot']
+  assert.equal(apply(),true)
+  assert.equal(same.game.id,'hot')
+  assert.equal(same.label,'hot')
+  assert.equal(objects[0].game.id,'rally')
+  assert.equal(apply(),false)
+  assert.deepEqual(games,original)
+})
+
+test('Shutter oracle • no database work on opening, another switch, or a redundant closure',()=>{
+  const db={exec(){assert.fail('unexpected usage query')}}
+  for(const [k,b,n] of [['arcade',true,false],['arcade',true,true],['den',false,true]])
+    assert.equal(rotateArcade(db,k,{value:b},{value:n}),null)
+})
+
+test('SQLite authority oracle • vacancy before rotation, rejected writes, tail seek, durable publish and reconnect',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite) return t.skip('Requires built-in sqlite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let reads=0
+  const sql={exec:(query,...args)=>{
+    if(query.includes('json_extract')) {
+      reads++
+      const plan=db.prepare('EXPLAIN QUERY PLAN '+query).all(...args)
+      assert.ok(plan.some(r=>/SEARCH events USING INTEGER PRIMARY KEY.*rowid>/.test(r.detail)))
+      assert.ok(!plan.some(r=>r.detail.startsWith('SCAN events')))
+    }
+    return db.prepare(query).all(...args)
+  }}
+  const visitors=[]
+  const ctx={storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>visitors}
+  const world=new SuperWorld(ctx)
+  function visitor(player){
+    let data={player,tokens:35,at:Date.now()}
+    const ws={packets:[],readyState:1,deserializeAttachment:()=>structuredClone(data),
+      serializeAttachment:x=>data=structuredClone(x),send:x=>ws.packets.push(JSON.parse(x))}
+    visitors.push(ws)
+    return ws
+  }
+  const user=visitor({x:-304,y:1905,id:'outside'})
+  const other=visitor({x:-900,y:1350,id:'inside'})
+  const edit=(key,value,rev=0)=>world.webSocketMessage(user,JSON.stringify({type:'edit',key,value,rev}))
+  world.record('past','pose',{player:{game:'old'}})
+  db.prepare("INSERT INTO events(seq,kind,payload) VALUES(3000,'chat','{}')").run()
+  for(const [actor,game] of [['a','popular'],['b','popular'],['c','bricks'],['c','bricks']])
+    world.record(actor,'pose',{player:{game}})
+  await edit(lineupKey,['forged'])
+  assert.equal(user.packets.at(-1).error,'Invalid fixture')
+  await edit('arcade',true)
+  assert.equal(user.packets.at(-1).error,'Room in use')
+  other.readyState=3
+  await edit('arcade',true,8)
+  assert.equal(user.packets.at(-1).error,'Changed by another player')
+  assert.equal(reads,0)
+  await edit('arcade',true)
+  assert.equal(reads,1)
+  const next={rev:1,value:['popular','bricks']}
+  assert.deepEqual(world.state[lineupKey],next)
+  assert.ok(user.packets.some(m=>m.key===lineupKey&&m.rev===1&&m.value[0]==='popular'))
+  await edit('arcade',false,1)
+  assert.equal(reads,1)
+  assert.deepEqual(new SuperWorld(ctx).state[lineupKey],next)
+})

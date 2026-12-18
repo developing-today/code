@@ -25,7 +25,7 @@ export function sample(type, data, player, seq, at, online) {
     e.enabled=data.value
   }
   if ((e.type==='fixture' || data.action==='interact') && token(data.key)) e.kind=data.key
-  if (data.action==='gesture' && ['wave','dance','♥','★','☕','♫'].includes(data.value)) e.emote=data.value
+  if (data.action==='gesture' && ['wave','dance','♥','★','☕','♫','trophy'].includes(data.value)) e.emote=data.value
   for (const k of flags) if (typeof data[k] === 'boolean') e[k] = data[k]
   for (const k of labels) if (token(data[k])) e[k] = data[k]
   return e

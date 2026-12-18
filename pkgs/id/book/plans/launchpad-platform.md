@@ -1,0 +1,40 @@
+# Launchpad web, Android and audio architecture
+
+Source: `pkgs/id-explorer/` (`src/`, `player/`, `community/`, `store/`, `graph/`, `scripts/`), `pkgs/id/android/launchpad/`, and `pkgs/id/crates/{id-render,id-core,id-platform-html}/`.
+
+This chapter documents the unified pre-release architecture spanning the Launchpad Cloudflare Worker and web application, the Launchpad Android shell, and the cross-platform Web Audio / semantic audio stack. For deployment gating of the separate multi-tenant Worker scaffold, see [The hosted edition](../concepts/hosted.md) and [Release and rollout](../development/release-and-rollout.md).
+
+## Launchpad Worker and web application (`pkgs/id-explorer/`)
+
+The pre-release Launchpad deployment runs on Cloudflare Workers (`https://id-launchpad.developing-today.workers.dev`) paired with the bundled `id` server container image (`v1`) and client modules under `pkgs/id-explorer/`:
+
+- **Progressive Web App & offline caching**: `store/sw.js` and `store/manifest.webmanifest` provide offline shell caching and installable app metadata for `/try/store/`, `/try/player/`, and `/try/graph/`.
+- **Graph full-text search & discovery**: `GET /try/graph/api?q=<query>` queries SQLite FTS5 indexes over packaged apps, metadata, and public graph nodes; `/.well-known/id-graph` exposes the node's public graph descriptor; `Cmd/Ctrl+K` opens the interactive command and graph search palette across desktop and mobile.
+- **Peer-to-peer rooms & relay fallback**: Direct WebRTC data channels upgrade cleanly with `PairRelayRoom` WebSocket relay fallback (`/try/pair/ws`, encoded invite/room tokens `c1.<game>.<hex>`), enabling two browser or mobile peers to exchange board moves, chat, and session events across NATs.
+- **Private event stream & offline outbox**: `/try/community/stream` maintains a hibernating Durable Object WebSocket paired with client-side offline outbox queueing so posts and social updates flush automatically once connectivity returns.
+- **Publisher workflow & safe rollbacks**: SHA-256-hashed `idp_` publisher tokens authorize app updates (`scripts/launchpad-publish.mjs`) while preserving a 10-entry `release_history` table for instant version rollback.
+- **Responsive session ergonomics**: Mobile viewports use `#session-tabs` for fast switching between active game cabinets, Store browse (`Examples & Fixtures` vs `Games`), community activity, and live room panes.
+
+## Launchpad Android shell (`pkgs/id/android/launchpad/`)
+
+The Android Launchpad application bridges native Android capabilities with the web Player, Store, and Graph experiences:
+
+- **Audio control round-trip (`id.audio/v1`)**: `AudioPreferences`, `LaunchpadAudio`, and `AudioBridge` synchronize mute/volume/music state bidirectionally between native Android preferences and the hosted WebView (`player/audio-bridge.mjs` & `community/audio.mjs`).
+- **Relay reachability diagnostics**: `irohRelayPing()` probes configured Iroh relay endpoints directly from the Android shell to surface live transport health alongside Store and Peer controls.
+- **Curated catalog & offline pages**: The flagship `Catalog` allowlist highlights vetted games and interactive utilities (`Games` filter) backed by `LaunchGraph`'s atomic disk page cache for instant cold-start offline browsing (`OfflineBundleTest` verified against synced assets).
+- **Interactive graph navigation**: `GraphActivity` supports smooth pan and two-finger pinch-zoom gestures over the local graph view.
+- **Continuous integration**: `.github/workflows/id-launchpad-android-tests.yml` verifies Gradle unit tests and offline asset bundling; `pkgs/id/android/check-android-shell.sh` validates shell invariants locally.
+
+## Unified audio pipeline (Web Audio, Android, `id-render`, `id-core`)
+
+Music and sound effects share a declarative contract from Roc / Rust core surfaces down to WebView and browser playback:
+
+1. **Semantic schema (`id-render` v2 & `id-core`)**: `AudioSurface` extends semantic v2 with `"music-score"`, `"ambient-loop"`, and `"spatial-source"` elements alongside `AudioBus` routing and `Midi`/`Mml` sequence codecs verified across `id-render` (`153` tests) and `id-platform-html` (`8` tests).
+2. **Browser & WebView synthesis (`community/audio.mjs`, `player/audio-bridge.mjs`)**: A shared Web Audio synthesizer renders chiptune/procedural SFX (button taps, legal moves, captures, victories, tempo clicks) and background score loops across `reach/`, `realms/`, Store, and Player cabinets without requiring external audio codecs.
+3. **Sample-accurate timing (`player/club/rhythm.mjs`)**: Rhythm-driven apps schedule audio clicks via `AudioContext.currentTime` lookahead scheduling decoupled from DOM repaint jitter.
+
+## Next native & scale enhancements
+
+- Shard high-traffic rooms and streams per actor/world beyond global/single-room DO instances.
+- Wire native Android JNI (`id-android-remote` / `id-client`) and hardware-accelerated Oboe / `AudioTrack` synthesis beneath `AudioBridge`.
+- Expand Playwright E2E automation covering WebRTC-to-relay `/try/pair/ws` fallback and PWA offline outbox replay.
