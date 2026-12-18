@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Run a deliberately small, named ID check on the dispatched commit.
+set -euo pipefail
+
+usage() {
+  echo "usage: $0 [--print] <core|cli|web|reach|book|roster> [...]" >&2
+  exit 2
+}
+
+print_only=false
+if [[ ${1-} == --print ]]; then
+  print_only=true
+  shift
+fi
+(( $# > 0 )) || usage
+seen=:
+for check in "$@"; do
+  case "$check" in
+    core|cli|web|reach|book|roster) ;;
+    *) usage ;;
+  esac
+  [[ "$seen" != *":$check:"* ]] || usage
+  seen+="$check:"
+done
+
+if ! $print_only && [[ ${GITHUB_ACTIONS-} != true ]]; then
+  echo "Use Fleet to dispatch this check on the pushed ref; locally use --print." >&2
+  exit 2
+fi
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+export CARGO_INCREMENTAL=0
+run() {
+  local dir="$1"
+  shift
+  printf 'CARGO_INCREMENTAL=0 [cwd=%s]' "$dir"
+  printf ' %q' "$@"
+  printf '\n'
+  if ! $print_only; then
+    (cd -- "$root/$dir" && "$@")
+  fi
+}
+
+for check in "$@"; do
+  case "$check" in
+    core)   run pkgs/id cargo test --locked -p id-core --lib residency:: ;;
+    cli)    run pkgs/id cargo test --locked -p id-cli --lib app_manifest::tests ;;
+    web)    run pkgs/id cargo test --locked -p id-web --lib templates::tests ;;
+    reach)  run . bash .github/scripts/check-rust-module-reach.sh . pkgs/id ;;
+    book)   run . python3 -B scripts/docs-check/check_books.py --book id ;;
+    roster) run . python3 -B pkgs/id/scripts/app_roster.py --check ;;
+  esac
+done
