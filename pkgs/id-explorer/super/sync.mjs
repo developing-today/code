@@ -11,7 +11,7 @@ export function connect(api) {
   let last=performance.now(),seen=last,previous='',dirty=false
   let anchor=cache.anchor??{x:p.x,y:p.y,n:0},pending=[],n=anchor.n,overflow=false
   if(cache.anchor) Object.assign(p,{x:anchor.x,y:anchor.y})
-  let frozen
+  let frozen,attached
   function people(){return [...(frozen?.members??members).values()]}
   function persist() {
     if(dirty) api.save('room.v1',{anchor,state,people:people()})
@@ -32,6 +32,17 @@ export function connect(api) {
     return off
   }
   const online=()=>ready&&socket?.readyState===1&&!recovering
+  const writable=k=>online()&&!optimistic.has(k)
+  function parkEdits() {
+    // An unacknowledged change is a local draft until the next authoritative
+    // snapshot. It must never shadow later disconnected edits to the same key.
+    const local=frozen?.state??state
+    for(const [k,value] of optimistic) {
+      local[k]={rev:local[k]?.rev??0,value}
+      dirty=true
+    }
+    optimistic.clear()
+  }
   function send(packet) {
     if(socket?.readyState!==1) return false
     if(socket.bufferedAmount>65536) {socket.close();return false}
@@ -46,6 +57,7 @@ export function connect(api) {
       if(!send({type:'edit',key:k,rev,value})) return false
       optimistic.set(k,value)
     } else {
+      parkEdits()
       const local=frozen?.state??state
       local[k]={rev:local[k]?.rev??0,value}
     }
@@ -122,6 +134,14 @@ export function connect(api) {
     if(m.type==='pong') return
     dirty=true
     if(m.type==='welcome') {
+      if(attached&&attached!==m.player.id) {
+        closed=true
+        ready=false
+        api.say('Account changed · reload Super')
+        socket.close()
+        return
+      }
+      attached=m.player.id
       wait=750
       recovering=false
       frozen=null
@@ -161,6 +181,7 @@ export function connect(api) {
   }
   function disconnected() {
     ready=false
+    parkEdits()
     persist()
     clearInterval(heartbeat)
     clearTimeout(retry)
@@ -176,11 +197,12 @@ export function connect(api) {
     let ws
     try { ws=socket=new WebSocket(url) } catch {disconnected();return}
     seen=performance.now()
-    ws.onopen=()=>{if(ws===socket) send({type:'hi',key,...profile()})}
+    ws.onopen=()=>{if(ws===socket) send({type:'hi',key,expected:attached,...profile()})}
     ws.onmessage=e=>{if(ws===socket) receive(JSON.parse(e.data))}
     ws.onclose=e=>{
       if(ws!==socket) return
       if(e.code===4001) {closed=true;api.say('Active in another window')}
+      if(e.code===4002) {closed=true;api.say('Account changed · reload Super')}
       disconnected()
     }
     clearInterval(heartbeat)
@@ -205,5 +227,5 @@ export function connect(api) {
   window.addEventListener('offline',offline)
   window.addEventListener('pagehide',persist)
   open()
-  return {online,people,read,write,watch,chat,pose,transit,stop}
+  return {online,people,read,write,writable,watch,chat,pose,transit,stop}
 }

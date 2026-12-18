@@ -7,6 +7,8 @@ import {atmosphere} from './atmosphere.mjs'
 import {backroom} from './backroom.mjs'
 import {connect} from './sync.mjs'
 import {history as journal} from './history.mjs'
+import {wardrobe,skin,visit} from './wardrobe.mjs'
+import {boards} from './boards.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
 
@@ -47,7 +49,7 @@ function recover(fn){
     button(root,'Stay offline',close)
   }
 }
-const api={player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,recover,launch,
+const api={owner:()=>scope,applySkin:()=>location.reload(),player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,recover,launch,
   sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,log:(...args)=>session?.log(...args)}
 function log(...args){api.log(...args)}
 function express(value){
@@ -80,11 +82,12 @@ function menu(){
     button(form,'Save',()=>{const s=input.value.trim();if(s){player.name=s;save('name',s);api.pose();close()}})
   })
   button(root,hide?'Show frozen players':'Hide frozen players',()=>{hide=!hide;save('hide',hide);menu()})
+  button(root,'Personal records',()=>boards(api))
   link(root,'Launchpad ↗','/try/store/')
   add(root,'h3','In the hotel · '+(api.people().length+1))
   for(const p of api.people()){
     const line=add(root,'div',p.name+' · '+api.room(p.x,p.y)+' ');line.className='people'
-    if(p.game==='rally')button(line,'Watch Rally',()=>launch(api.catalog[0],true))
+    if(p.game==='rally'&&p.view&&api.read('rally',{}).turn===p.id)button(line,'Watch Rally',()=>launch(api.catalog[0],true))
     if(p.game)button(line,'Open '+p.game,()=>launch(api.catalog.find(g=>g.id===p.game)))
     const k='mute.'+p.id
     button(line,local(k,false)?'Unmute':'Mute chat',()=>{save(k,!local(k,false));bubbles.delete(p.id);menu()})
@@ -135,12 +138,7 @@ function interact(o=active){
       link(root,'Community ↗','/try/community/')
       break
     }
-    case 'shop':{
-      const root=panel('Patch counter')
-      add(root,'p','Pick a jacket color')
-      for(const color of colors){const b=button(root,'◆',()=>{player.color=color;save('color',color);close();api.pose()});b.style.color=color;b.ariaLabel=color}
-      break
-    }
+    case 'shop':wardrobe(api);break
     case 'cabinet':launch(o.game);break
     case 'cards':cards();break
     case 'sink':say('The tap drips.');break
@@ -207,7 +205,7 @@ function startInput(){
   return ()=>({x:joy.x+Number(held.has('d'))-Number(held.has('a')),y:joy.y+Number(held.has('s'))-Number(held.has('w')),fast:fast()})
 }
 
-let cam={...spawn},zoom=1,nearby=[],previous=0,lastPose=0,lastSample='',lastHint='',directions,hotel,sprites
+let cam={...spawn},zoom=1,nearby=[],previous=0,lastPose=0,lastSample='',lastRoom='',directions,hotel,sprites
 const within=(v,l,r)=>l>r?(l+r)/2:Math.min(r,Math.max(l,v))
 function tag(p,t,offset,accent){
   if(!t)return
@@ -226,6 +224,9 @@ function render(dt){
   if(!warehouse){
     const b=hotel.bounds(x,y)
     x=within(x,b.left+w/2,b.right-w/2);y=within(y,b.top+h/2,b.bottom-h/2)
+    // Keep the full silhouette visible on the near side of a door.
+    x=within(x,player.x-w/2+55,player.x+w/2-55)
+    y=within(y,player.y-h/2+50,player.y+h/2-Math.min(195,h*.46))
   }
   const snap=tube.riding()||Math.hypot(x-cam.x,y-cam.y)>1300
   const weight=snap?1:1-Math.exp(-dt*9)
@@ -275,11 +276,13 @@ function frame(t){
     const pose={x:Math.round(p.x),y:Math.round(p.y),jump:Math.round(p.jump),emote:p.emote,game:p.game}
     const s=JSON.stringify(pose)
     if(s!==lastSample){log('pose',pose);lastSample=s}
-    $('room').textContent=api.room(p.x,p.y)
+    const zone=api.room(p.x,p.y)
+    if(zone!==lastRoom){visit(api,zone);lastRoom=zone}
+    $('room').textContent=zone
     $('status').textContent=api.online()?'● Online · '+(api.people().length+1):'○ Offline *'
   }
   const hint=t<till?notice:tube.riding()?'':travel.seat()?'X · Stand':active?'X · '+active.label:''
-  if(hint!==lastHint){$('hint').textContent=hint;lastHint=hint}
+  if(hint!==$('hint').textContent)$('hint').textContent=hint
   render(dt);requestAnimationFrame(frame)
 }
 async function boot(){
@@ -295,15 +298,17 @@ async function boot(){
   hide=local('hide',false)
   Object.assign(api,connect(api))
   session=journal(api)
+  api.skin=skin(api);api.palette=api.skin.palette
   sprites=art(api);api.cabinet=sprites.cabinet
   hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
+  for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
   tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)
   cam={x:player.x,y:player.y}
   directions=startInput()
   log('start',{game:'super'});log('settings',{sound:!atmo.muted()})
   say('Public room · Chat and movement are recorded')
   requestAnimationFrame(frame)
-  if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(()=>{})
-  addEventListener('pagehide',e=>{if(!e.persisted){log('end',{game:'super'});session.stop();api.stop()}})
+  if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.mjs',{scope:'./'}).catch(()=>{})
+  addEventListener('pagehide',e=>{if(!e.persisted){clean();log('end',{game:'super'});session.stop();api.stop()}})
 }
 boot().catch(e=>{$('hint').textContent='Could not enter Super. Reload to try again.';console.error(e)})

@@ -25,6 +25,8 @@ test('pool physics oracle • direct impact transfers momentum, rail reverses tr
   const scratch=shoot(place(lone,0,340,120),-Math.PI/2,.5)
   assert.ok(scratch.some(frame=>!frame[0]))
   assert.deepEqual(scratch.at(-1)[0],[190,190])
+  const crowded=[[340,120],...Array.from({length:15},(_,i)=>[202.5+i*25,190])]
+  assert.deepEqual(shoot(crowded,-Math.PI/2,.5).at(-1)[0],[190,140])
   const pocket=shoot(place(place(lone,0,340,190),1,340,120),-Math.PI/2,.6)
   assert.equal(pocket.at(-1)[1],null)
 })

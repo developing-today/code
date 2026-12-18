@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {advance,claim,decode,hoop,idle,over,rallyGame,release,replayRally,serve,snapshot} from './rally.mjs'
+import {advance,claim,decode,hoop,idle,over,passTurn,rallyGame,release,replayRally,serve,snapshot} from './rally.mjs'
 import {createRun,verifyRun} from './sdk.mjs'
 
 test('Rally physics oracle • ceiling, rail, hoop, paddle, miss and terminal states',()=>{
@@ -73,4 +73,26 @@ test('Rally SDK oracle • a paused frame cannot advance continuously, explicit 
   const report=verifyRun(rallyGame,run.export())
   assert.ok(report.ok&&report.offline&&report.assisted)
   assert.equal(report.eligible,false)
+})
+
+test('Rally handoff oracle • closing before ack waits for the exact owned lease and skips later claims',()=>{
+  const lease=claim(idle(),'player',100)
+  const sent=[], pending=[]
+  let writable=false, room=lease
+  const host={
+    player:{id:'player'},online:()=>true,read:()=>room,writable:()=>writable,
+    write:(key,data)=>sent.push([key,data])
+  }
+  const close=()=>passTurn(host,lease,9,()=>101,fn=>pending.push(fn))
+  close()
+  assert.equal(sent.length,0)
+  writable=true
+  pending.shift()()
+  assert.deepEqual(sent,[['rally',release(lease,'player',101,9)]])
+  writable=false
+  close()
+  room=claim(idle(),'player',102)
+  writable=true
+  pending.shift()()
+  assert.equal(sent.length,1)
 })

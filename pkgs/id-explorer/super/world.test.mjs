@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {SuperWorld,rallyTurn,superRequest,validateTrace,destination,allowedEdit,obstacleMap} from './world.mjs'
+import {SuperWorld,rallyTurn,superRequest,validateTrace,destination,allowedEdit,obstacleMap,controls} from './world.mjs'
 import {spawn} from './floor.mjs'
 
 test('origin and upgrade oracle • no cross-site or HTTP admission',async()=>{
@@ -52,6 +52,19 @@ test('compare-and-swap and shutter oracle • every occupant protects a room, on
   assert.ok(allowedEdit('admin',{enabled:true},0,0,p))
   assert.ok(allowedEdit('pool',{balls:[null]},0,0,p))
   assert.ok(allowedEdit('chess',{board:'K'},0,0,p))
+  assert.ok(allowedEdit('fridge',{open:true,privateNote:'ignored'},0,0,p))
+  assert.equal(allowedEdit('pool',{balls:Array(16).fill(null),racked:true},0,0,p),'')
+})
+
+test('control oracle • shutters require reach and pitch gates cannot close on a body',()=>{
+  const control=controls((k,f)=>f)
+  const visitor={x:-304,y:1905}
+  assert.ok(control.check('arcade',true,spawn,[spawn]))
+  assert.equal(control.check('arcade',true,visitor,[visitor]),'')
+  const side={x:2020,y:1950},occupant={x:2070,y:1950}
+  assert.equal(control.check('gate1w',true,side,[side]),'')
+  assert.equal(control.check('gate1w',true,side,[side,occupant]),'Space occupied')
+  assert.equal(control.check('gate1w',false,side,[side,occupant]),'')
 })
 
 test('warehouse address oracle • 4×4 district rules and source proximity agree both ways',()=>{
@@ -87,6 +100,10 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   const post=(s,m)=>world.webSocketMessage(s,JSON.stringify(m))
   const a=visitor('alpha'),b=visitor('beta')
   const hi={type:'hi',key:'a'.repeat(36),name:'Row',id:'forged',avatar:{bad:true},face:-1,moving:true}
+  const changed=visitor('beta')
+  await post(changed,{...hi,expected:'alpha'})
+  assert.equal(changed.readyState,3)
+  assert.equal(changed.packets.length,0)
   await post(a,hi)
   await post(b,hi)
   assert.equal(a.packets[0].player.id,'alpha')
@@ -155,8 +172,13 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   ws.receive({type:'edit',key:'fridge',value:{open:false},rev:2})
   assert.equal(sync.read('fridge').open,false)
   assert.equal(changes.length,1)
+  assert.equal(sync.writable('fridge'),true)
+  sync.write('fridge',{open:true})
+  assert.equal(sync.writable('fridge'),false)
   navigator.onLine=false
   browser.dispatchEvent(new Event('offline'))
+  sync.write('fridge',{open:false})
+  assert.equal(sync.read('fridge').open,false)
   assert.equal(sync.online(),false)
   assert.equal(sync.people()[0].id,'other')
   player.x+=400
@@ -165,6 +187,7 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   browser.dispatchEvent(new Event('online'))
   ws=sockets[1]
   ws.join()
+  assert.equal(ws.sent[0].expected,'self')
   assert.equal(ws.sent.at(-1).points[0].x,player.x)
   ws.receive({type:'recover',...spawn,n:0})
   assert.equal(sync.online(),false)

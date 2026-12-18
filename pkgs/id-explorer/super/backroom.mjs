@@ -80,12 +80,22 @@ export function shoot(from,angle,power) {
         }
       })
     }
+    // Pair separation may nudge a previously solved neighbour through a
+    // cushion on the final pass. Never display or publish that penetration.
+    balls.forEach(b=>{
+      if (!b) return
+      b[0]=clamp(b[0],54,626)
+      b[1]=clamp(b[1],54,326)
+    })
     if (tick%2 || !active) frames.push(balls.map(b=>b && [...b]))
     if (!active) break
   }
   if (!balls[0]) {
     let reset=balls
-    for (let i=0; i<16 && reset===balls; i++) reset=place(balls,0,190+i*25,190)
+    // Sixteen disjoint respot circles for at most fifteen occupied balls.
+    for (let i=0; i<16 && reset===balls; i++) {
+      reset=place(balls,0,190+(i%4)*50,[190,140,240,90][i>>2])
+    }
     frames.push(reset)
   }
   return frames
@@ -224,12 +234,12 @@ function pool(root,api) {
   }
   const saved=api.read('pool',rack())
   if (validBalls(saved?.balls)) { balls=saved.balls; last=saved.id }
-  api.watch('pool',s=>accept(s))
+  api.watch('pool',s=>accept(s??rack()))
   api.onClose(()=>cancelAnimationFrame(job))
   function save(s,frames) {
     s.id=crypto.randomUUID()
     accept(s,frames)
-    api.write('pool',s)
+    if (api.write('pool',s)===false) accept(api.read('pool',rack()))
   }
   function strike() {
     if (rolling || edit || !balls[0]) return
@@ -257,8 +267,9 @@ function pool(root,api) {
     const rect=el.getBoundingClientRect()
     return [(e.clientX-rect.left)*680/rect.width,(e.clientY-rect.top)*424/rect.height]
   }
+  el.oncontextmenu=e=>e.preventDefault()
   el.onpointerdown=e=>{
-    if (rolling || drag || !e.isPrimary) return
+    if (rolling || drag || !e.isPrimary || e.button!==0) return
     el.setPointerCapture(e.pointerId)
     const p=point(e)
     drag=p
@@ -285,11 +296,15 @@ function pool(root,api) {
     if (!drag || !e.isPrimary) return
     const p=point(e)
     if (edit && p[1]<354) relocate(...p,true)
-    else if (!edit && dist(p,drag)>7) strike()
+    else if (!edit && dist(p,drag)>7) {
+      angle=Math.atan2(drag[1]-p[1],drag[0]-p[0])
+      range.value=String(Math.min(100,dist(p,drag)/1.6))
+      strike()
+    }
     else draw()
     drag=null
   }
-  el.onpointercancel=()=>{ drag=null; draw() }
+  el.onpointercancel=()=>{ drag=null; if (!rolling) draw() }
   el.onkeydown=e=>{
     if (rolling || (!e.key.startsWith('Arrow') && e.code!=='Space')) return
     e.preventDefault()
@@ -463,7 +478,14 @@ function chess(root,api) {
     reset.textContent='New game'
     draw()
   }
-  function save(s) { accept(s); api.write('chess',s); api.sound('chess') }
+  function save(s) {
+    if (api.write('chess',s)===false) {
+      accept(api.read('chess',chessStart()))
+      return
+    }
+    if (state!==s) accept(s)
+    api.sound('chess')
+  }
   function choose(i) {
     reset.textContent='New game'
     promotion=options.filter(m=>m.from===selected && m.to===i)
@@ -478,7 +500,12 @@ function chess(root,api) {
   root.querySelector('[data-flip]').onclick=()=>save({...state,flipped:!state.flipped})
   const saved=api.read('chess',state)
   accept(validGame(saved) ? saved : state)
-  api.watch('chess',accept)
+  api.watch('chess',s=>{
+    // A duplicate server echo must not reset a second player's next selection.
+    if (!s) return accept(chessStart())
+    if (state.board!==s.board || state.turn!==s.turn || state.flipped!==s.flipped ||
+        state.rights!==s.rights || state.ep!==s.ep) accept(s)
+  })
 }
 
 function fridge(root,api) {
@@ -494,13 +521,16 @@ function fridge(root,api) {
   }
   front.onclick=toggle.onclick=()=>{
     const s={open:!open}
+    if (api.write('fridge',s)===false) {
+      accept(api.read('fridge',{open:false}))
+      return
+    }
     accept(s)
-    api.write('fridge',s)
     api.sound('fridge')
   }
   accept({open:false})
   accept(api.read('fridge',{open:false}))
-  api.watch('fridge',accept)
+  api.watch('fridge',s=>accept(s??{open:false}))
 }
 
 function computer(root,api) {

@@ -1,3 +1,5 @@
+import {stitch} from './wardrobe.mjs'
+
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
 const defaultNeon=['#78f0bd','#ff8194','#ffcf63','#9d9aff','#72ddeb','#fb98e6']
 function seed(value) {
@@ -142,7 +144,7 @@ export function art(api) {
       box(c,4,-17,3,6,slate)
       box(c,-6,-13,13,5,slate)
     } else box(c,1,-16,2,8,ink)
-    dot(c,4,-15,ivory)
+    if(!stitch(c,primary))dot(c,4,-15,ivory)
     for(const side of [-1,1]) {
       c.save()
       c.translate(side*9,-18)

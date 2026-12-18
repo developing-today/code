@@ -16,7 +16,8 @@ function inRoom(p,key) {
 export function allowedEdit(key,value,base,revision,people) {
   if(base!==revision) return 'Changed by another player'
   if(value===true && people.some(p=>inRoom(p,key))) return 'Room in use'
-  if(!validFixture(key,value)) return 'Invalid fixture'
+  // Validate the complete, bounded shape before serializing any untrusted tree.
+  if(!validFixture(key,value)||size(JSON.stringify(value))>8192) return 'Invalid fixture'
   return ''
 }
 function profile(p) {
@@ -85,26 +86,34 @@ function charge(a,now,amount) {
   return a.tokens>=0
 }
 const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max
+const fields=(o,...names)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).every(k=>names.includes(k))
 function balls(v) {
   return Array.isArray(v)&&v.length===16&&v.every(p=>p===null||
     (Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&p[0]>=52&&p[0]<=628&&p[1]>=52&&p[1]<=328))
 }
 function validFixture(k,v) {
-  if(typeof k!=='string'||k.length>16||v==null||size(JSON.stringify(v))>8192) return false
+  if(typeof k!=='string'||k.length>16||v==null) return false
   if(/^(arcade|den|rails[12]|gate[12][wes])$/.test(k)) return typeof v==='boolean'
   if(k==='music') return int(v,0,4)
   if(k==='tune') return typeof v==='string'&&(v===''||/^[.1-9]{16}$/.test(v))
-  if(k==='fridge') return typeof v.open==='boolean'
-  if(k==='rally') return [v.a,v.b].every(n=>int(n,0,1e6))&&typeof v.turn==='string'&&v.turn.length<128&&
+  if(k==='fridge') return fields(v,'open')&&typeof v.open==='boolean'
+  if(k==='rally') return fields(v,'a','b','turn','side','round','until')&&
+    [v.a,v.b].every(n=>int(n,0,1e6))&&typeof v.turn==='string'&&v.turn.length<128&&
     int(v.round,0,6)&&['a','b'].includes(v.side)&&Number.isSafeInteger(v.until)
-  if(k==='cards') return int(v.index,0,52)&&Array.isArray(v.deck)&&v.deck.length===52&&
+  if(k==='cards') return fields(v,'index','deck')&&int(v.index,0,52)&&Array.isArray(v.deck)&&v.deck.length===52&&
     v.deck.every(n=>int(n,0,51))&&new Set(v.deck).size===52
-  if(k==='pool') return balls(v.balls)&&(!v.shot||(balls(v.shot.from)&&
+  if(k==='pool') return fields(v,'id','balls','shot','racked')&&
+    (v.racked===undefined||typeof v.racked==='boolean')&&
+    (v.id===undefined||(typeof v.id==='string'&&v.id.length<=80))&&
+    balls(v.balls)&&(v.shot===undefined||(fields(v.shot,'from','angle','power')&&balls(v.shot.from)&&
     Number.isFinite(v.shot.angle)&&Number.isFinite(v.shot.power)))
-  if(k==='chess') return typeof v.board==='string'&&/^[.KQRBNPkqrbnp]{64}$/.test(v.board)&&
+  if(k==='chess') return fields(v,'board','turn','rights','flipped','ep','last')&&
+    (v.last===undefined||(Array.isArray(v.last)&&v.last.length===2&&v.last.every(n=>int(n,0,63))))&&
+    typeof v.board==='string'&&/^[.KQRBNPkqrbnp]{64}$/.test(v.board)&&
     v.board.split('K').length===2&&v.board.split('k').length===2&&['b','w'].includes(v.turn)&&
     typeof v.rights==='string'&&/^K?Q?k?q?$/.test(v.rights)&&int(v.ep,-1,63)&&typeof v.flipped==='boolean'
-  if(/^ball[0-2]$/.test(k)) return bounds(v)&&v.y>=220&&Number.isFinite(v.z)&&v.z>=0&&v.z<=220&&
+  if(/^ball[0-2]$/.test(k)) return fields(v,'x','y','z','vx','vy','vz','t','mask')&&
+    bounds(v)&&v.y>=220&&Number.isFinite(v.z)&&v.z>=0&&v.z<=220&&
     [v.vx,v.vy,v.vz].every(n=>Number.isFinite(n)&&Math.abs(n)<=800)&&Number.isSafeInteger(v.t)&&
     Math.abs(v.t-Date.now())<120000&&(v.mask===undefined||int(v.mask,0,1023))
   return false
@@ -131,12 +140,29 @@ export function destination(p,t) {
   const from=station(t.source,!t.returning)
   return from&&distance(p,from)<300 ? station(t.target,!!t.returning) : null
 }
-export function obstacleMap(read) {
-  const obstacles=floor({read,catalog:[{id:'',title:''}]}).objects.filter(o=>['wall','shutter'].includes(o.kind))
+const fixtures=read=>floor({read,catalog:[{id:'',title:''}]}).objects
+export function obstacleMap(read,objects=fixtures(read)) {
+  const obstacles=objects.filter(o=>['wall','shutter'].includes(o.kind))
   return p=>p.y>=220 && (
     (read('arcade',false)&&inRoom(p,'arcade'))||(read('den',false)&&inRoom(p,'den'))||
     inside(p,2630,220,3072,570)||inside(p,72,220,840,780)||
     obstacles.some(o=>Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid))
+}
+const gap=(p,o)=>Math.hypot(Math.max(0,Math.abs(p.x-o.x)-o.w/2),Math.max(0,Math.abs(p.y-o.y)-o.h/2))
+export function controls(read) {
+  const objects=fixtures(read)
+  const switches=objects.filter(o=>['button','gate','shutter'].includes(o.kind))
+  const barriers=objects.filter(o=>['gate','rail','shutter'].includes(o.kind))
+  return {
+    blocked:obstacleMap(read,objects),
+    // Allow one pose interval of travel in addition to the interaction radius.
+    check(key,closing,actor,people) {
+      if(!switches.some(o=>o.key===key&&gap(actor,o)<=150)) return 'Move closer to the control'
+      if(closing&&barriers.some(o=>(o.key===key||o.gateKey===key)&&people.some(p=>gap(p,o)<12)))
+        return 'Space occupied'
+      return ''
+    }
+  }
 }
 
 export class SuperWorld {
@@ -148,7 +174,8 @@ export class SuperWorld {
     this.sql.exec('CREATE INDEX IF NOT EXISTS expiry ON anchors(updated)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
     this.state=Object.fromEntries([...this.sql.exec('SELECT * FROM fixtures')].map(row=>[row.key,{rev:row.rev,value:JSON.parse(row.value)}]))
-    this.blocked=obstacleMap((k,f)=>this.state[k]?.value??f)
+    this.controls=controls((k,f)=>this.state[k]?.value??f)
+    this.blocked=this.controls.blocked
   }
   async fetch(request) {
     if(this.ctx.getWebSockets().length>=LIMIT) return new Response('Full',{status:503})
@@ -207,6 +234,9 @@ export class SuperWorld {
     if(m.type==='hi'&&!a.player&&typeof m.key==='string'&&/^[a-f0-9-]{36}$/.test(m.key)) {
       const id=a.user||'g-'+await digest('guest:'+m.key)
       if(ws.readyState!==1||ws.deserializeAttachment().player) return
+      // A tab left open through a sign-in change must not publish its old
+      // profile, location and queued trace into a different account.
+      if(m.expected!==undefined&&m.expected!==id) return ws.close(4002,'Account changed')
       for(const other of this.others(ws)) if(other.deserializeAttachment().player?.id===id)
         other.close(4001,'Another window joined')
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
@@ -233,8 +263,10 @@ export class SuperWorld {
       const k=m.key
       if(typeof k!=='string'||k.length>16||k in Object.prototype) return ws.close(1008,'key')
       const before=this.state[k]??{rev:0}
-      const error=allowedEdit(k,m.value,m.rev,before.rev,
-        (k==='arcade'||k==='den')?[p,...this.people(ws)]:[])
+      const switchEdit=typeof m.value==='boolean'
+      const people=switchEdit?[p,...this.people(ws)]:[]
+      const error=allowedEdit(k,m.value,m.rev,before.rev,people)||
+        (switchEdit&&this.controls.check(k,m.value,p,people))
       if(!error&&k==='rally'&&!rallyTurn(before.value,m.value,p.id,now))
         return send(ws,{type:'edit',key:k,...before,error:'Turn unavailable'})
       if(error) return send(ws,{type:'edit',key:k,...before,error})
