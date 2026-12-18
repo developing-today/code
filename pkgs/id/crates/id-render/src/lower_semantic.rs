@@ -823,10 +823,9 @@ fn lower_html_v2(
             out.push_str("</table></details></figure>");
         }
         "tree" => {
-            let label = attrs.get("label").or_else(|| attrs.get("title"));
-            match label.filter(|l| !l.trim().is_empty()) {
-                Some(l) => {
-                    let _ = write!(out, "<ul role=\"tree\" aria-label=\"{}\">", escape_html(l));
+            match v2::tree_title(attrs) {
+                Some(name) => {
+                    let _ = write!(out, "<ul role=\"tree\" aria-label=\"{}\">", escape_html(&name));
                 }
                 None => out.push_str("<ul role=\"tree\">"),
             }
@@ -1910,6 +1909,24 @@ mod tests {
         assert!(gemini.contains("[error] Sync failed"), "{gemini}");
         assert!(gemini.contains("Load: ▁▄▂█"), "{gemini}");
         assert!(gemini.contains("main.rs"), "{gemini}");
+    }
+
+    #[test]
+    fn html_tree_uses_a_readable_title_when_the_label_is_blank() {
+        let item = || v2_el("tree-item", &[], Some("One"), vec![]);
+        let doc = SemanticDoc {
+            title: "Trees".into(),
+            actions: vec![],
+            root: v2_el("page", &[], None, vec![
+                v2_el("tree", &[("label", " "), ("title", "Lists & Notes")], None, vec![item()]),
+                v2_el("tree", &[("label", "Primary"), ("title", "Alternate")], None, vec![item()]),
+                v2_el("tree", &[("label", " "), ("title", " ")], None, vec![item()]),
+            ]),
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains(r#"<ul role="tree" aria-label="Lists &amp; Notes">"#), "{html}");
+        assert!(html.contains(r#"<ul role="tree" aria-label="Primary">"#), "{html}");
+        assert!(html.contains(r#"<ul role="tree"><li role="treeitem">One"#), "{html}");
     }
 
     #[test]
