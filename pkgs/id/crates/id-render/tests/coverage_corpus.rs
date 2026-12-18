@@ -396,3 +396,49 @@ fn native_split_preserves_direction_and_pane_order() {
         assert!(!report.element_defaults.iter().any(|entry| entry.kind == "split"));
     }
 }
+
+#[test]
+fn native_preference_kind_selects_a_labelled_control() {
+    let document = id_render::parse_and_validate(
+        r#"<document version="1"><page title="Example"><settings title="Display">
+            <preference kind="toggle" label="Grid" bind="grid"></preference>
+            <preference kind="choice" label="Theme" bind="theme" options="light,dark"></preference>
+            <preference kind="text" label="Name" bind="name"></preference>
+            <preference kind="number" label="Width" bind="width"></preference>
+        </settings></page></document>"#,
+    )
+    .expect("all four preference kinds validate");
+    let shapes = [
+        ("checkbox", "Grid"),
+        ("combobox", "Theme"),
+        ("textbox", "Name"),
+        ("spinbutton", "Width"),
+    ];
+    for (platform, controls) in [
+        ("mac", ["checkbox", "pop-up button", "text field", "number field"]),
+        ("windows", ["CheckBox", "ComboBox", "TextBox", "NumberBox"]),
+        ("gnome", ["GtkCheckButton", "GtkDropDown", "GtkEntry", "GtkSpinButton"]),
+    ] {
+        let target = TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: BTreeSet::new(),
+        };
+        let composed = compose_document(&document, &target, &ComposeData::default()).unwrap();
+        let (native, report) = lower_native(&document, &composed).unwrap();
+        let actual: Vec<_> = native
+            .control_sequence
+            .iter()
+            .filter(|entry| entry.kind == "preference")
+            .map(|entry| entry.control.as_str())
+            .collect();
+        assert_eq!(actual, controls, "{platform}");
+        let group = &native.a11y.children[0].children[0];
+        assert_eq!(group.name, "Display");
+        assert_eq!(group.children.len(), shapes.len());
+        for (entry, (role, name)) in group.children.iter().zip(shapes) {
+            assert_eq!((entry.role.as_str(), entry.name.as_str()), (role, name));
+        }
+        assert!(!report.element_defaults.iter().any(|entry| entry.kind == "preference"));
+    }
+}
