@@ -24,3 +24,7 @@ cd pkgs/id && roc test packages/id-feed-reader/tests/package.roc
 ```
 
 The legacy `main.roc` entry still works for existing test commands.
+
+Use `parse_feed_with_limit(xml, max_bytes)` to reject oversized source before
+markup processing. The cap includes ignored comments and trailing bytes;
+it does not limit network downloads, which are outside this package.

@@ -13,6 +13,15 @@ empty_feed = { title: "", entries: [] }
 App := {}.{
     parse_feed : Str -> Feed
     parse_feed = |xml| parse_feed_impl(without_ignored_markup(xml))
+
+    ## Limit the full source before cleaning or parsing it. Bytes in
+    ## comments, trailers and multibyte UTF-8 text count toward the cap.
+    parse_feed_with_limit : Str, U64 -> Try(Feed, [TooManySourceBytes])
+    parse_feed_with_limit = |xml, max_bytes| {
+        if Str.count_utf8_bytes(xml) > max_bytes { Err(TooManySourceBytes) }
+        else { Ok(parse_feed(xml)) }
+    }
+
 }
 
 # Ignore comments and processing instructions before scanning tags.
