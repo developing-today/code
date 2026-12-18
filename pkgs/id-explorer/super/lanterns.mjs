@@ -36,11 +36,13 @@ const initial=(seed,{mode})=>({
 const song=s=>chart(s.mode,s.seed)
 const endAt=s=>song(s).at(-1).at+42
 export const finished=s=>s.tick>=endAt(s)
-export function strike(state,input={}) {
+export function strike(state,input={},legacy=false) {
   if(finished(state))return state
-  const s={...state,tick:state.tick+1},note=song(s)[s.next]
+  const s={...state,tick:state.tick+1}
+  let note=song(s)[s.next]
   if(!note)return s
-  const gap=s.tick-note.at,tolerance=windowTicks(s.mode)
+  const tolerance=windowTicks(s.mode)
+  let gap=s.tick-note.at
   function feedback(text,lane){
     s.feedback=text
     s.lane=lane
@@ -51,6 +53,11 @@ export function strike(state,input={}) {
     s.chain=0
     s.miss++
     feedback('Miss',note.lane)
+    // The final phrase has adjacent windows. The first tick after this
+    // miss may also be a valid tap for the next note.
+    note=song(s)[s.next]
+    if(legacy===true||!note||note.at-s.tick>tolerance)return s
+    gap=s.tick-note.at
   }
   // The SDK holds the last input between ticks. A tap is a single edge.
   if(input.at!==s.tick||gap>tolerance)return s
@@ -71,7 +78,7 @@ export function strike(state,input={}) {
   return s
 }
 export const lanternGame={
-  id:'lanterns',title:'Lanterns',build:'1',version:1,tickHz:60,ranked:false,
+  id:'lanterns',title:'Lanterns',build:'2',version:1,tickHz:60,ranked:false,
   validSettings:o=>Object.keys(o).length===2&&o.hz===60&&modes.includes(o.mode),
   validInput:i=>Object.keys(i).length===3&&[0,1].includes(i.lane)&&Number.isInteger(i.at)&&
     i.at>0&&i.at<=2000&&Number.isInteger(i.count)&&i.count>=1&&i.count<=8,
@@ -79,6 +86,7 @@ export const lanternGame={
   configure(){throw Error('Start a new song to change tempo')}
 }
 
+export const lanternGameV1={...lanternGame,build:'1',step:(state,input)=>strike(state,input,true)}
 const colors=['#63f5d3','#ffae5b'], ivory='#fff0c9',ink='#131530'
 const xOf=lane=>lane?346:134
 const tau=Math.PI*2
@@ -514,7 +522,7 @@ export function lanterns(api,mirror=false) {
     if(viewer)return stopViewer()
     clear.textContent='Clear replay'
     try{
-      viewer=replay(lanternGame,saved)
+      viewer=replay(saved.head.build==='1'?lanternGameV1:lanternGame,saved)
       replayOffline=saved.frames.some(f=>f.offline)
       slider.max=String(viewer.length-1)
       viewer.watch(f=>{

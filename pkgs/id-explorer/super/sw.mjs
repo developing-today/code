@@ -1,5 +1,5 @@
 // Cache only the public, unpersonalized hotel shell. Never intercept API, account or chat traffic.
-const cacheName='id-super-shell-4'
+const cacheName='id-super-shell-5'
 const files=['./','hotel.css','main.mjs','art.mjs','boards.mjs','wardrobe.mjs','atmosphere.mjs','backroom.mjs','curation.mjs','floor.mjs','history.mjs','labels.mjs','play.mjs','postcards.mjs','rally.mjs','lanterns.mjs','scores.mjs','sdk.mjs','segments.mjs','sync.mjs','tube.mjs','../community/portraits.mjs','../player/club/identity.mjs','../graph/pack.mjs']
 const urls=new Set(files.map(f=>new URL(f,self.location).href))
 self.addEventListener('install',e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(files))))
