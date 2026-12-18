@@ -317,15 +317,30 @@ class SharedAudioEngine {
     });
     globalThis.addEventListener("message", event => {
       const port = event?.ports?.[0];
-      if (!port || event.data?.channel !== "id.audio/v1") return;
-      this.attachAndroidBridge(port);
+      if (!port) return;
+      let data = event.data;
+      let stringMode = false;
+      if (typeof data === "string") {
+        stringMode = true;
+        if (data !== "id.audio/v1") {
+          try { data = JSON.parse(data); } catch { return; }
+        }
+      }
+      const channel = typeof data === "string" ? data : data?.channel;
+      if (channel !== "id.audio/v1") return;
+      this.attachAndroidBridge(port, { stringMode });
     });
-    if (globalThis.__idAudioPort) this.attachAndroidBridge(globalThis.__idAudioPort);
+    if (globalThis.__idAudioPort) {
+      this.attachAndroidBridge(globalThis.__idAudioPort, {
+        stringMode: Boolean(globalThis.__idAudioPortStringMode),
+      });
+    }
   }
 
-  attachAndroidBridge(port) {
+  attachAndroidBridge(port, options = {}) {
     if (!port || typeof port.postMessage !== "function") return;
     this.androidPort = port;
+    this.androidStringMode = Boolean(options?.stringMode);
     if (typeof port.addEventListener === "function") {
       port.addEventListener("message", event => this.#handleAndroidMessage(event.data));
     } else if ("onmessage" in port) {
@@ -338,10 +353,16 @@ class SharedAudioEngine {
 
   detachAndroidBridge() {
     this.androidPort = null;
+    this.androidStringMode = false;
     this.remoteState = { handlesSfx: false, handlesMusic: false };
   }
 
-  #handleAndroidMessage(msg) {
+  #handleAndroidMessage(raw) {
+    let msg = raw;
+    if (typeof raw === "string") {
+      this.androidStringMode = true;
+      try { msg = JSON.parse(raw); } catch { return; }
+    }
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "hello") {
       this.remoteState = {
@@ -358,16 +379,18 @@ class SharedAudioEngine {
         });
       }
     } else if (msg.type === "setPrefs" && msg.prefs) {
-      this.setPrefs(msg.prefs);
+      this.setPrefs(msg.prefs, { fromAndroid: true });
     } else if (msg.type === "mute") {
-      this.setPrefs({ sfx: false, music: false });
+      this.setPrefs({ sfx: false, music: false }, { fromAndroid: true });
+    } else if (msg.type === "haptic") {
+      // Acknowledgement / no-op from host.
     }
   }
 
   #postAndroid(payload) {
     if (!this.androidPort) return;
     try {
-      this.androidPort.postMessage(payload);
+      this.androidPort.postMessage(this.androidStringMode ? JSON.stringify(payload) : payload);
     } catch {
       this.detachAndroidBridge();
     }
@@ -403,7 +426,7 @@ class SharedAudioEngine {
     return { ...this.prefs };
   }
 
-  setPrefs(patch) {
+  setPrefs(patch, options = {}) {
     const next = normalizeAudioPrefs({ ...this.prefs, ...patch });
     this.prefs = next;
     const s = storage();
@@ -411,7 +434,9 @@ class SharedAudioEngine {
       try { s.setItem(audioKey, JSON.stringify(next)); } catch {}
     }
     this.#syncBusGains();
-    this.#postAndroid({ type: "prefs", prefs: next });
+    if (!options?.fromAndroid) {
+      this.#postAndroid({ type: "prefs", prefs: next, userInitiated: true });
+    }
     if (!next.music && this.musicActive && !this.musicForced) {
       this.#haltMusicLoop();
     } else if (next.music && this.musicActive && !this.musicTimer && !this.remoteState.handlesMusic) {

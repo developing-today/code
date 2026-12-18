@@ -248,4 +248,25 @@ final class HostedLinks {
             return base;
         }
     }
+
+    /** Exact public Iroh relay latency ping endpoints allowed from hosted Launchpad pages. */
+    static boolean irohRelayPing(String currentUrl, String requestUrl) {
+        if (!page(currentUrl) || handoff(currentUrl) || requestUrl == null) return false;
+        URI uri;
+        try {
+            uri = URI.create(requestUrl);
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+        if (!"https".equals(uri.getScheme())) return false;
+        String host = uri.getHost();
+        if (host == null) return false;
+        if (!("use1-1.relay.n0.iroh.link".equals(host)
+                || "usw1-1.relay.n0.iroh.link".equals(host)
+                || "euc1-1.relay.n0.iroh.link".equals(host)
+                || "aps1-1.relay.n0.iroh.link".equals(host))) {
+            return false;
+        }
+        return "/ping".equals(uri.getRawPath());
+    }
 }

@@ -54,6 +54,7 @@ public final class LaunchpadActivity extends Activity {
     private TextView summary, message;
     private Button refresh;
     private AccountBadge badge;
+    private LaunchpadAudio audio;
     private AppUpdates updates;
     private ListView results;
     private Dialog dialog;
@@ -63,6 +64,7 @@ public final class LaunchpadActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        audio = new LaunchpadAudio(this);
         LinearLayout root = stack();
         root.setBackgroundColor(NIGHT);
         root.setPadding(dp(16), dp(8), dp(16), dp(8));
@@ -79,6 +81,16 @@ public final class LaunchpadActivity extends Activity {
         title.setCompoundDrawables(mark, null, null, null);
         title.setCompoundDrawablePadding(dp(8));
         bar.addView(title, flex());
+        Button sound = button("♪", () -> {
+            if (audio != null) audio.playCue("click", 0.7);
+            ViewerControls.showAudioDialog(this, bar, null, audio, null);
+        }, false);
+        sound.setContentDescription("Sound & music");
+        sound.setTextSize(20);
+        sound.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams audioBtn = new LinearLayout.LayoutParams(dp(48), WRAP_CONTENT);
+        audioBtn.setMarginEnd(dp(4));
+        bar.addView(sound, audioBtn);
         Button appearance = button("⚙", () -> hosted(HostedLinks.APPEARANCE), false);
         appearance.setContentDescription("Appearance");
         appearance.setTextSize(21);
@@ -123,8 +135,9 @@ public final class LaunchpadActivity extends Activity {
         HorizontalScrollView tabs = new HorizontalScrollView(this);
         tabs.setHorizontalScrollBarEnabled(false);
         LinearLayout strip = row();
-        for (String key : new String[]{"All", "Featured", "Apps", "Platforms", "Community"}) {
+        for (String key : new String[]{"All", "Featured", "Games", "Apps", "Platforms", "Community"}) {
             Button tab = button(key, () -> {
+                if (audio != null) audio.playCue("tap", 0.6);
                 filter = key;
                 filter();
                 results.setSelection(0);
@@ -308,6 +321,7 @@ public final class LaunchpadActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (audio != null) audio.resume();
         badge.resume();
         updates.resume();
         NativeAppearance.apply(this);
@@ -317,12 +331,14 @@ public final class LaunchpadActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (audio != null) audio.pause();
         updates.pause();
         badge.pause();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        if (audio != null) audio.release();
         updates.close();
         badge.close();
         io.shutdownNow();
@@ -373,6 +389,7 @@ public final class LaunchpadActivity extends Activity {
         String id = x.optString("id");
         Catalog.Target target = new Catalog.Target(id, room);
         selected = target;
+        if (dialog != null && dialog.isShowing()) dialog.dismiss();
         dialog = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
         dialog.setOnDismissListener(ignored -> selected = null);
         ScrollView scroll = new ScrollView(this);

@@ -250,3 +250,39 @@ test("player audio bridge selects proper themes, infers state cues, and handles 
   assert.equal(shared.getPrefs().sfx, true);
   pa.destroy();
 });
+
+test("Android MessagePort string-mode round-trip serializes JSON payloads", t => {
+  const mock = installMockAudioContext();
+  t.after(() => mock.restore());
+
+  const listeners = new Map();
+  const prevAdd = globalThis.addEventListener;
+  globalThis.addEventListener = (type, fn) => listeners.set(type, fn);
+  t.after(() => {
+    if (prevAdd) globalThis.addEventListener = prevAdd;
+    else delete globalThis.addEventListener;
+  });
+
+  const sent = [];
+  let portHandler = null;
+  const fakePort = {
+    postMessage(msg) { sent.push(msg); },
+    addEventListener(type, fn) { if (type === "message") portHandler = fn; },
+    start() {},
+  };
+
+  const shared = getSharedAudio();
+  shared.attachAndroidBridge(fakePort, { stringMode: true });
+  assert.equal(typeof sent[0], "string");
+  assert.equal(JSON.parse(sent[0]).type, "prefs");
+
+  portHandler({ data: JSON.stringify({ type: "hello", handlesSfx: true, handlesMusic: false }) });
+  assert.equal(shared.play("click"), true);
+  const last = JSON.parse(sent.at(-1));
+  assert.equal(last.type, "cue");
+  assert.equal(last.name, "click");
+
+  portHandler({ data: JSON.stringify({ type: "setPrefs", prefs: { sfx: true, music: false } }) });
+  assert.equal(shared.getPrefs().music, false);
+  shared.detachAndroidBridge();
+});
