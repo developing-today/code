@@ -118,7 +118,7 @@ pub struct A11yNode {
     pub role: String,
     /// Accessible name: the element's `label` or `title`
     /// attribute when it carries one, else text content, else empty.
-    /// Buttons and links also use text inside phrasing wrappers.
+    /// Buttons, links and headings also use text inside phrasing wrappers.
     pub name: String,
     /// Child elements, in source order (text is name source,
     /// not a tree node).
@@ -461,7 +461,7 @@ fn platform_default(
     }
 }
 
-// Only name-from-content controls borrow wording from transparent phrasing
+// Only selected name-from-content elements borrow wording from transparent phrasing
 // wrappers. Never use raw regions or other controls as naming fragments.
 fn collect_name_text<'a>(nodes: &'a [NativeNode], include_phrasing: bool, out: &mut Vec<&'a str>) {
     for node in nodes {
@@ -499,7 +499,7 @@ fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) ->
                 return source.attr("alt").unwrap_or_default().to_owned();
             }
             let mut texts: Vec<&str> = Vec::new();
-            let name_from_content = matches!(el.kind.as_str(), "button" | "link");
+            let name_from_content = matches!(el.kind.as_str(), "button" | "link" | "heading");
             collect_name_text(&el.children, name_from_content, &mut texts);
             texts.join(" ")
         });
