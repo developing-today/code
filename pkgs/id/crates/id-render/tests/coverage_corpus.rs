@@ -265,3 +265,45 @@ fn native_titled_panel_preserves_the_region_name_and_child_content() {
         );
     }
 }
+
+#[test]
+fn native_code_and_preformatted_text_use_monospace_descriptors() {
+    let document = id_render::parse_and_validate(
+        r#"<document version="1"><page title="Examples"><text>Run <code>id serve</code>.</text><pre>server ready</pre></page></document>"#,
+    )
+    .expect("code example validates");
+    for (platform, expected) in [
+        ("mac", "label (Dynamic Type body, monospaced)"),
+        ("windows", "TextBlock (monospaced theme font)"),
+        ("gnome", "label (libadwaita monospace class)"),
+    ] {
+        let target = TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: BTreeSet::new(),
+        };
+        let composed = compose_document(&document, &target, &ComposeData::default()).unwrap();
+        let (native, report) = lower_native(&document, &composed).unwrap();
+        let page = &native.a11y.children[0];
+        let inline = &page.children[0].children[0];
+        let block = &page.children[1];
+        assert_eq!(inline.kind, "code");
+        assert_eq!(inline.role, "code");
+        assert_eq!(inline.name, "id serve");
+        assert_eq!(block.kind, "pre");
+        assert_eq!(block.role, "generic (preformatted)");
+        assert_eq!(block.name, "server ready");
+        for kind in ["code", "pre"] {
+            assert!(
+                native.control_sequence.iter().any(|entry| {
+                    entry.kind == kind && entry.control == expected
+                }),
+                "{platform}: {kind}"
+            );
+            assert!(
+                !report.element_defaults.iter().any(|entry| entry.kind == kind),
+                "{platform}: {kind}"
+            );
+        }
+    }
+}
