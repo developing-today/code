@@ -168,6 +168,12 @@ session frame. For an authorized HTTP surface that publishes the manifest,
 the body of `/.well-known/id/world/{world_id}/preflight` is already in that
 form. Save it first; the preview command accepts a local file, not a URL.
 
+This command needs a build with `world-state`, which the default CLI
+includes. A minimal build without it prints `this build has no world-state
+support` and produces no report. Use a world-enabled binary before
+changing the fixture; that message is about the binary, not the manifest.
+[Both build profiles were checked through Fleet](https://github.com/developing-today/fleet/actions/runs/50370461020).
+
 The command verifies the manifest's structure and digest, then prints the
 offline card. A malformed, altered, or oversized file fails without printing a
 card. The preview does not check a live host or release trust, grant consent,
