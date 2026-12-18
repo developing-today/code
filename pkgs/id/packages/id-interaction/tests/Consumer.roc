@@ -198,3 +198,18 @@ expect {
     is_selection(Selection.after_remove_range(edge, backward, edge - 3, 2), edge - 3, 0)
         and is_selection(Selection.after_remove_range(edge, backward, edge - 3, 5), edge - 1, 0)
 }
+
+expect {
+    prior = Page.window(20, 5, 1) ?? crash "visible window"
+    kept = Page.reflow(20, 2, prior, At(8)) ?? crash "valid reflow"
+    not_visible = Page.reflow(20, 2, prior, At(10)) ?? crash "valid reflow"
+    anchor = Page.reflow(20, 2, prior, NoFocus) ?? crash "valid reflow"
+    at_start_is_kept = not_visible.page == anchor.page and anchor.start == 4
+    kept.start == 8 and kept.end == 10 and at_start_is_kept
+}
+expect {
+    prior = Page.window(20, 5, 3) ?? crash "visible window"
+    truncated = Page.reflow(7, 3, prior, At(18)) ?? crash "valid smaller list"
+    empty = Page.reflow(0, 3, prior, NoFocus) ?? crash "valid empty list"
+    truncated.start == 6 and truncated.end == 7 and empty.pages == 0
+}
