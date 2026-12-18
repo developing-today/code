@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { atmosphere, blocked, crosses, sky, strength, trajectory } from './atmosphere.mjs'
+import { atmosphere, audible, mixSettings, blocked, crosses, sky, strength, trajectory } from './atmosphere.mjs'
 import { pitches } from './floor.mjs'
 
 const kick={x:0,y:0,z:0,vx:480,vy:0,vz:0}
@@ -94,4 +94,56 @@ test('interaction oracle • no background writes, one event per kick, an empty 
   assert.equal(events.length,1)
   assert.equal(events[0][0],'ball0')
   assert.ok(events[0][1].vx>0 && events[0][1].vz>300)
+})
+
+test('weather oracle • forecast boundaries are continuous and generated precipitation stays bounded',()=>{
+  for(let i=1;i<=256;i++){
+    const t=i*540000
+    assert.ok(Math.abs(sky(t).cloud-sky(t-1).cloud)<1e-9)
+    for(const dt of [0,10000,22500,45000,500000]){
+      const {cloud,rain,storm}=sky(t+dt)
+      assert.ok(cloud>=0&&cloud<=1&&rain>=0&&rain<=1)
+      if(storm)assert.ok(rain>.7)
+    }
+  }
+})
+
+test('acoustic oracle • direct sound falls smoothly with distance and closed barriers add attenuation',()=>{
+  const listener={x:0,y:0},source={x:500,y:0},wall={x:200,y:0,w:10,h:50,solid:true}
+  const direct=audible(listener,source,[])
+  assert.equal(audible(listener,source,[wall]),direct*.34)
+  assert.equal(audible(listener,source,[{...wall,solid:false}]),direct)
+  let previous=1
+  for(let x=0;x<=1800;x+=10){
+    const now=audible(listener,{x,y:0},[])
+    assert.ok(now>=0&&now<=previous)
+    previous=now
+  }
+  assert.equal(previous,0)
+})
+
+test('mixer oracle • persisted silence is retained, invalid levels never reach an AudioParam',()=>{
+  const saved={music:0,ambience:.4,actions:1,gentle:true}
+  assert.deepEqual(mixSettings(saved),saved)
+  assert.deepEqual(mixSettings({music:NaN,ambience:'bad',actions:Infinity,gentle:'false'}),mixSettings(null))
+  assert.equal(mixSettings({actions:100}).actions,1)
+  assert.equal(mixSettings({music:-1}).music,0)
+})
+
+test('render oracle • gentle atrium and occupied floor preserve caller state and never paint above the hotel',()=>{
+  const player={x:-710,y:2240}
+  const env=atmosphere({player,objects:[{kind:'cabinet',slot:0,x:-710,y:2240}],read:(k,d)=>d,
+    local:(k,d)=>k==='sound-light'?{gentle:true}:d})
+  let depth=0,draws=0
+  const c=new Proxy({
+    save(){depth++},restore(){assert.ok(--depth>=0)},
+    fillRect(...args){assert.ok(args.every(Number.isFinite));draws++},
+    createRadialGradient(){return {addColorStop(){}}}
+  },{get:(o,key)=>o[key]??(()=>{})})
+  env.effects(c,0,0,320,500)
+  assert.equal(draws,0)
+  env.draw(c,-710,2240,390,844)
+  env.effects(c,-710,2240,390,844)
+  assert.ok(draws>20)
+  assert.equal(depth,0)
 })

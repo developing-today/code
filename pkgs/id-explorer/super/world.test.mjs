@@ -173,6 +173,111 @@ test('SQLite recovery oracle • two visitors, one revision, chat, restart, stal
   assert.equal(c.packets[0].state.cards.value.index,1)
   assert.equal(c.packets[0].player.x,x+15)
   assert.equal(sql.exec("SELECT count(*) AS n FROM events WHERE kind='edit'")[0].n,1)
+
+  // Start from a persisted warehouse checkpoint. New connections join a
+  // moving scene with a server time reference, never an invented endpoint.
+  sql.exec('INSERT INTO anchors VALUES(?,?,?,?,?)','rider',0,0,0,clock)
+  const rider=visitor('rider'),source={x:0,y:0},target={x:101,y:2}
+  await post(rider,{...hi,trip:[1,2,3,4,5,6]})
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  await post(rider,{type:'trip',phase:'start',source,target,returning:false})
+  const event=c.packets.at(-1)
+  assert.deepEqual(event.player.trip,[clock,0,0,101*1088,-2*896,0])
+  assert.equal(event.at,clock)
+  assert.ok(JSON.stringify(event.player.trip).length<100)
+  assert.equal(rider.packets.at(-1).x,0)
+  clock+=2000
+  const newcomer=visitor('newcomer')
+  await post(newcomer,hi)
+  const late=newcomer.packets[0]
+  assert.deepEqual(late.people.find(q=>q.id==='rider').trip,event.player.trip)
+  assert.equal(late.at-event.at,2000)
+  clock+=4000
+  await post(rider,{type:'trip',phase:'finish'})
+  assert.equal(rider.packets.at(-1).x,101*1088)
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  assert.equal(c.packets.at(-1).player.y,-2*896)
+  await post(rider,{type:'trip',phase:'start',source:target,target:source,returning:true})
+  assert.equal(c.packets.at(-1).player.trip[5],1)
+  await post(rider,{type:'trip',phase:'cancel'})
+  assert.equal(c.packets.at(-1).player.trip,undefined)
+  assert.equal(c.packets.at(-1).player.x,101*1088)
+  const log=sql.exec("SELECT payload FROM events WHERE kind='trip' ORDER BY seq").map(row=>JSON.parse(row.payload))
+  assert.deepEqual(log.map(e=>e.phase),['start','finish','start','cancel'])
+  assert.deepEqual(log[0].trip,event.player.trip)
+
+  // A pending frame is only a delivery optimization. Every receipt must have
+  // its own log record, and a late join must not replay pre-welcome movement.
+  const mover=visitor('walker')
+  await post(mover,{...hi,batch:1})
+  for(const n of [1,2]){
+    clock+=150
+    await post(mover,{type:'pose',points:[{x:spawn.x+n,y:spawn.y,n,ms:150}]})
+    assert.equal(mover.packets.at(-1).type,'ack')
+    assert.equal(mover.packets.at(-1).n,n)
+  }
+  assert.equal(world.frame.players.length,2)
+  assert.deepEqual(sql.exec("SELECT payload FROM events WHERE kind='pose' AND actor='walker' ORDER BY seq")
+    .map(row=>JSON.parse(row.payload).player.x),[spawn.x+1,spawn.x+2])
+  assert.equal(sql.exec("SELECT n FROM anchors WHERE id='walker'")[0].n,2)
+  const observer=visitor('observer')
+  await post(observer,{...hi,batch:1})
+  assert.equal(world.frame,null)
+  assert.deepEqual(observer.packets.map(m=>m.type),['welcome','ack'])
+  assert.equal(observer.packets[0].people.find(q=>q.id==='walker').x,spawn.x+2)
+  assert.deepEqual(c.packets.slice(-3).map(m=>m.player.id),['walker','walker','observer'])
+})
+
+test('motion frame oracle • mixed protocols, barriers, stale timer, bounded order and idle peers',t=>{
+  const timers=[]
+  t.mock.method(globalThis,'setTimeout',(fn,ms)=>{
+    assert.equal(ms,5)
+    timers.push(fn)
+    return timers.length
+  })
+  t.mock.method(globalThis,'clearTimeout',()=>{})
+  const sockets=[]
+  function add(id,batch=1){
+    const player=id?{id,x:0}:null
+    const ws={readyState:1,packets:[],deserializeAttachment:()=>({player,batch}),
+      send:s=>ws.packets.push(JSON.parse(s)),close:()=>{ws.readyState=3}}
+    sockets.push(ws)
+    return ws
+  }
+  const world=Object.create(SuperWorld.prototype)
+  world.ctx={getWebSockets:()=>sockets}
+  world.record=()=>{}
+  const a=add('a'),b=add('b')
+  world.queuePose(a,{id:'a',x:1})
+  assert.equal(b.packets.pop().type,'pose')
+  assert.equal(timers.length,0)
+  const legacy=add('old',0),idle=add(null),c=add('c')
+  const first={id:'a',x:2}
+  world.queuePose(a,first)
+  first.x=3
+  world.queuePose(b,{id:'b',x:10})
+  world.queuePose(a,first)
+  assert.equal(c.packets.length,0)
+  world.publish({type:'chat',text:'hello'})
+  assert.deepEqual(c.packets.map(m=>m.type),['poses','chat'])
+  assert.deepEqual(c.packets[0].players.map(p=>p.x),[2,10,3])
+  assert.deepEqual(a.packets,c.packets)
+  assert.deepEqual(legacy.packets.map(m=>m.type),['pose','pose','pose','chat'])
+  assert.deepEqual(legacy.packets.slice(0,3).map(m=>m.player.x),[2,10,3])
+  world.queuePose(a,{id:'a',x:4})
+  timers[0]() // an obsolete callback must not deliver a subsequent frame
+  assert.equal(c.packets.length,2)
+  timers[1]()
+  assert.equal(c.packets.at(-1).players[0].x,4)
+  assert.equal(a.packets.length,2) // no self-only frames
+  for(let x=5;x<=100;x++)world.queuePose(a,{id:'a',x})
+  assert.equal(c.packets.at(-1).players.length,96)
+  assert.equal(c.packets.at(-1).players.at(-1).x,100)
+  assert.equal(world.frame,null)
+  world.queuePose(a,{id:'a',x:101})
+  world.webSocketClose(a,1000)
+  assert.deepEqual(c.packets.slice(-2).map(m=>m.type),['poses','leave'])
+  assert.equal(idle.packets.length,0)
 })
 
 test('browser transport oracle • cached peers, observer teardown, offline trace and confirmation before correction',async t=>{
@@ -211,6 +316,10 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   assert.equal(ws.url.protocol,'wss:')
   ws.join()
   assert.equal(player.id,'self')
+  assert.equal(ws.sent[0].batch,1)
+  ws.receive({type:'poses',players:[{id:'other',x:5},{id:'self',x:-99},{id:'other',x:9}]})
+  assert.deepEqual(sync.people(),[{id:'other',x:9}])
+  assert.equal(player.x,spawn.x)
   sync.watch('fridge',v=>changes.push(v))
   sync.write('fridge',{open:true})
   assert.equal(changes[0].open,true)
@@ -235,7 +344,14 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   ws.join()
   assert.equal(ws.sent[0].expected,'self')
   assert.equal(ws.sent.at(-1).points[0].x,player.x)
+  assert.equal(sync.validating(),true)
+  assert.equal(sync.online(),false)
+  assert.equal(sync.chat('hold'),false)
+  assert.equal(sync.rallyInput({}),false)
+  ws.receive({type:'ack',...spawn,n:0})
+  assert.equal(sync.online(),false)
   ws.receive({type:'recover',...spawn,n:0})
+  assert.equal(sync.validating(),false)
   assert.equal(sync.online(),false)
   assert.equal(player.x,spawn.x+400)
   sync.write('fridge',{open:true})
@@ -248,6 +364,40 @@ test('browser transport oracle • cached peers, observer teardown, offline trac
   assert.equal(sync.read('fridge').open,false)
   assert.equal(sync.online(),true)
   assert.equal(player.x,spawn.x)
+
+  // A valid path can rejoin silently, but only after the authority has
+  // acknowledged both the original batch and any tail sampled while waiting.
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  player.x+=1
+  sync.pose()
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  ws=sockets[2]
+  ws.join()
+  assert.equal(sync.online(),false)
+  assert.equal(sync.writable('cards'),false)
+  ws.receive({type:'ack',...spawn,n:0})
+  const first=ws.sent.at(-1).points.at(-1)
+  player.x+=2
+  sync.pose()
+  ws.receive({type:'ack',...first})
+  assert.equal(sync.validating(),true)
+  assert.equal(sync.online(),false)
+  const last=ws.sent.at(-1).points.at(-1)
+  assert.equal(last.x,player.x)
+  assert.ok(last.n>first.n)
+  ws.receive({type:'ack',...last})
+  assert.equal(sync.validating(),false)
+  assert.equal(sync.online(),true)
+  ws.receive({type:'pose',at:20000,player:{id:'other',x:0,y:0,trip:[18000,0,0,1088,0,0]}})
+  const passenger=sync.people()[0]
+  assert.ok(passenger.x>0&&passenger.x<1088)
+  assert.ok(passenger.ride.t>=2)
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  assert.equal(sync.people()[0].trip,undefined)
+  assert.equal(sync.people()[0].ride,undefined)
 })
 
 test('rally lease oracle • only the active player scores, a timeout releases the same side',()=>{

@@ -7,6 +7,47 @@ const clamp = t => Math.min(1,Math.max(0,t))
 const smooth = t => clamp(t)**2 * (3-2*clamp(t))
 const cell = (x,y) => ({x:Math.max(0,Math.round(x/W)),y:Math.max(0,Math.round(-y/H))})
 const entry = p => !(p.x%4 || p.y%4)
+// Version 1 trip replay. An accepted start event contains the original feet
+// (x,y) plus [serverMs,fromX,fromY,toX,toY,returnBit]. Sample at the desired
+// clock in milliseconds until a finish, cancel, correction or leave supersedes
+// it. No frame-by-frame coordinates or browser clocks enter the room log.
+function approach(start,from,back) {
+  const path=[]
+  // Route around the map pedestal before entering the tube.
+  if(!back && start.x>=from.x+79 && start.y>from.y+41) {
+    const side=start.y>=from.y+73?116:26
+    if(start.x>from.x+148)path.push({x:from.x+162,y:from.y+side})
+    path.push({x:from.x+64,y:from.y+side})
+  }
+  path.push(from)
+  return path
+}
+function flight(from,to,t,still) {
+  if(still||t>=5.1) {
+    const {x,y}=t<3.65?from:to
+    return {x,y}
+  }
+  const across=smooth((t-1.17)/1.65),sign=Math.sign(to.x-from.x)||1
+  return {
+    x:from.x+(to.x-from.x)*across+sign*(90*smooth((t-.92)/.45)-180*across+90*smooth((t-3.38)/.48)),
+    y:from.y+(to.y-from.y)*across-128*smooth((t-.36)/.88)+128*smooth((t-2.71)/.7)
+  }
+}
+export function replayTrip(person,now,still=false) {
+  if(!Array.isArray(person.trip)||person.trip.length!==6||!person.trip.every(Number.isFinite))return person
+  const [start,x,y,u,v,back]=person.trip
+  if(now<start||now-start>120000)return person
+  const from={x,y,kind:back?'iris':'tube'},to={x:u,y:v,kind:back?'tube':'iris'}
+  let left=(now-start)*.22,point=person
+  for(const next of approach(person,from,back)) {
+    const d=dist(next,point)
+    if(left<d)return {...person,x:point.x+(next.x-point.x)*left/d,y:point.y+(next.y-point.y)*left/d,moving:true}
+    left-=d
+    point=next
+  }
+  const t=left/220
+  return {...person,...flight(from,to,t,still),moving:false,ride:t<5.1?{from,to,t,still}:null}
+}
 export function address(x,y) {
   if (![x,y].every(n => /^-?\d+$/.test(n) && +n>=0 && +n<=MAX)) return null
   return x%4===3 && y%4===3 ? null : {x:+x,y:+y}
@@ -23,6 +64,22 @@ function first({x,y}) {
   if (r>100000) return Infinity
   return ((r*r+(a>=b?b:2*r-a))*15+y%4*4+x%4)*BANK
 }
+// A duplicate can carry a reproducible machine deal. Never rewrite the
+// primary index, personal app URLs or an unreviewed game's launch parameters.
+const fixedDeal=new Set(['asteroids','freecell','klondike','spider','minesweeper','backgammon','hearts','bridge'])
+export function machine(game,p,slot) {
+  const digit=(Math.imul(p.x,3571)^Math.imul(p.y,1031)^Math.imul(slot+1,65537))>>>0
+  if(!(digit&2))return game
+  const seed=digit%998+1
+  if(game.id==='rally')return {...game,seed,title:'Rally · Serve '+seed}
+  if(game.id==='lanterns')return {...game,mirror:true,title:'Lanterns · Mirror'}
+  if(!fixedDeal.has(game.id)||!game.launch?.startsWith('/try/player/?'))return game
+  const url=new URL(game.launch,'https://super.invalid')
+  if(url.searchParams.get('app')!==game.id||url.searchParams.has('seed')||
+     [...url.searchParams.keys()].some(k=>k!=='app')||url.hash)return game
+  url.searchParams.set('seed',String(seed))
+  return {...game,seed,launch:url.pathname+url.search,title:game.title+' · Deal '+seed}
+}
 function tile(p, catalog) {
   const X=p.x*W, Y=-p.y*H, items=[]
   function add(kind,label,x,y,w,h,extra={}) {
@@ -37,7 +94,8 @@ function tile(p, catalog) {
     const start=first(p)
     for (let i=0;i<BANK && catalog.length;i++) {
       const index=start+i, primary=index<catalog.length
-      const game=catalog[primary?index:((Math.imul(p.x,193)+Math.imul(p.y,311)+i*17)>>>0)%catalog.length]
+      const base=catalog[primary?index:((Math.imul(p.x,193)+Math.imul(p.y,311)+i*17)>>>0)%catalog.length]
+      const game=primary?base:machine(base,p,i)
       const x=(i%6<3?-300:300)+(i%3-1)*80, y=(i<12?-232:p.y?232:132)+(i%12<6?-33:33)
       add('cabinet',game.title,x,y,50,48,{game,primary,slot:i})
     }
@@ -186,7 +244,9 @@ export function warehouse(api) {
     return o=>busy.get(o.game.id)?.some(u=>dist(u,o)<115)
   }
   function draw(c,x,y,w,h) {
-    const people=remote().filter(u=>u.game && Math.abs(u.x-x)<w/2+200 && Math.abs(u.y-y)<h/2+200)
+    const visitors=remote(),rides=visitors.filter(u=>u.ride).map(u=>u.ride)
+    if(trip)rides.push(trip)
+    const people=visitors.filter(u=>u.game && Math.abs(u.x-x)<w/2+200 && Math.abs(u.y-y)<h/2+200)
     const live=activity(people), queue=[]
     c.save()
     visible(x,y,w+260,h+380,p=>{
@@ -211,8 +271,11 @@ export function warehouse(api) {
     })
     // Put the painted floor underneath all racks, including pillars spanning tiles.
     for(const o of queue.sort((a,b)=>a.y-b.y)) {
-      const a=trip&&trip.from.kind===o.kind&&dist(trip.from,o)<1?clamp(trip.t*3)*clamp((1.5-trip.t)*3):0
-      const b=trip&&trip.to.kind===o.kind&&dist(trip.to,o)<1?clamp((trip.t-3.3)*3)*clamp((5.1-trip.t)*3):0
+      let a=0,b=0
+      if(o.kind==='tube'||o.kind==='iris')for(const r of rides) {
+        if(r.from.kind===o.kind&&dist(r.from,o)<1)a=Math.max(a,clamp(r.t*3)*clamp((1.5-r.t)*3))
+        if(r.to.kind===o.kind&&dist(r.to,o)<1)b=Math.max(b,clamp((r.t-3.3)*3)*clamp((5.1-r.t)*3))
+      }
       drawItem(c,o,o.game&&live(o),Math.max(a,b),Math.max(a,b),time)
     }
     c.restore()
@@ -229,14 +292,7 @@ export function warehouse(api) {
     const to=get(target).find(v=>v.kind===(returning?'tube':'iris'))
     if(!from||!to) return
     api.close()
-    const start={x:player.x,y:player.y}, path=[]
-    // Clear either side of the map pedestal before approaching the entrance.
-    if(!returning && player.x>=from.x+79 && player.y>from.y+41) {
-      const side=player.y>=from.y+73?116:26
-      if(player.x>from.x+148) path.push({x:from.x+162,y:from.y+side})
-      path.push({x:from.x+64,y:from.y+side})
-    }
-    path.push(from)
+    const start={x:player.x,y:player.y}, path=approach(start,from,returning)
     const still=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
     trip={from,to,start,path,still,t:-1,opposed:0,changes:0,prev:null}
     api.sound('click')
@@ -467,15 +523,7 @@ export function warehouse(api) {
       return true
     }
     const before=r.t, t=r.t+=dt, {from,to}=r
-    const across=smooth((t-1.17)/1.65)
-    const sign=Math.sign(to.x-from.x)||1
-    player.x=from.x+(to.x-from.x)*across+sign*(90*smooth((t-.92)/.45)-180*across+90*smooth((t-3.38)/.48))
-    player.y=from.y+(to.y-from.y)*across-128*smooth((t-.36)/.88)+128*smooth((t-2.71)/.7)
-    if(r.still) {
-      const point=t<3.65?from:to
-      player.x=point.x
-      player.y=point.y
-    }
+    Object.assign(player,flight(from,to,t,r.still))
     if(t>=3.6&&before<3.6) api.sound('click')
     if(t>=5.1) {
       player.x=to.x;player.y=to.y
@@ -485,16 +533,16 @@ export function warehouse(api) {
     }
     return true
   }
-  function drawRide(c,drawPlayer) {
-    if(!trip)return
-    const {t,from,to}=trip
-    if(trip.still) {
-      drawPlayer(c,player.x,player.y)
+  function drawRide(c,drawPlayer,ride=trip,subject=player) {
+    if(!ride)return
+    const {t,from,to}=ride
+    if(ride.still) {
+      drawPlayer(c,subject.x,subject.y)
       return
     }
     const direction=Math.sign(to.x-from.x)||1
     c.save()
-    c.translate(player.x,player.y)
+    c.translate(subject.x,subject.y)
     if(t>1.2&&t<2.85) {
       box(c,-1500,-65,3000,76,'#7dcbe255')
       for(const y of [-66,10]) box(c,-1500,y,3000,5,'#bbdaea')
@@ -523,5 +571,8 @@ export function warehouse(api) {
     }
     c.restore()
   }
-  return {objects,draw,act,step,riding:()=>!!trip,drawRide,cancel}
+  function drawRemote(c,subject,avatar) {
+    drawRide(c,(ctx,x,y)=>avatar(ctx,{...subject,x,y}),subject.ride,subject)
+  }
+  return {objects,draw,act,step,riding:()=>!!trip,drawRide,drawRemote,cancel}
 }

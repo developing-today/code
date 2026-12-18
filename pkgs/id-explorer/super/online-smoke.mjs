@@ -1,0 +1,255 @@
+// Usage from pkgs/id-explorer: node super/online-smoke.mjs (no arguments).
+// Oracle: two actual Chromium contexts exercise the shipping UI and the
+// SQLite-backed SuperWorld over browser WebSockets. Observe frames only.
+// Never inject network responses, synthetic sessions, poses, or game state.
+import assert from 'node:assert/strict'
+import {mkdir,mkdtemp,readFile,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {extname,join,resolve,sep} from 'node:path'
+import {createRequire} from 'node:module'
+import {fileURLToPath} from 'node:url'
+import {setTimeout as sleep} from 'node:timers/promises'
+import {chromium} from 'playwright-core'
+
+if(process.argv.length!==2)throw Error('Usage: node super/online-smoke.mjs')
+const load=createRequire(import.meta.url)
+function dependency(name) {
+  try {return load(name)}
+  catch(err) {
+    if(err.code!=='MODULE_NOT_FOUND')throw err
+    return createRequire(load.resolve('wrangler'))(name)
+  }
+}
+const {build}=dependency('esbuild')
+const {Miniflare,convertV4MiniflareOptions}=dependency('miniflare')
+const root=fileURLToPath(new URL('../',import.meta.url)),output=resolve(root,'../../target/fleet-output')
+const files=Object.create(null)
+const types={'.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.html':'text/html'}
+// Collect only the browser entrypoint and its local imports. Serve the original
+// ES modules directly. The store and private account APIs are absent, so the
+// normal guest fallback runs. The shared world route is live in this process.
+async function asset(path) {
+  if(Object.hasOwn(files,path))return
+  const local=resolve(root,path.slice('/try/'.length))
+  const type=types[extname(local)]
+  if(!path.startsWith('/try/')||!local.startsWith(resolve(root)+sep)||!type)
+    throw Error('Outside browser asset tree: '+path)
+  const source=await readFile(local,'utf8')
+  files[path]=[type,source]
+  if(type!=='text/javascript')return
+  for(const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.\.?\/[^'"]+?\.m?js)['"]/g)){
+    await asset(new URL(match[1],'http://localhost'+path).pathname)
+  }
+}
+for(const file of ['index.html','hotel.css','main.mjs'])await asset('/try/super/'+file)
+const {outputFiles}=await build({
+  stdin:{contents:`
+    import {superRequest,SuperWorld} from './world.mjs'
+    export {SuperWorld}
+    const files=${JSON.stringify(files)}
+    export default {
+      fetch(request,env) {
+        const path=new URL(request.url).pathname
+        if(path==='/api/super/world')return superRequest(request,env)
+        const pair=files[path==='/try/super/'?path+'index.html':path]
+        if(!pair)return new Response('Unavailable',{status:404})
+        return new Response(pair[1],{headers:{'Content-Type':pair[0]+'; charset=utf-8'}})
+      }
+    }
+  `,sourcefile:'online-entry.mjs',resolveDir:resolve(root,'super')},
+  bundle:true,write:false,format:'esm',target:'es2022',platform:'browser'
+})
+await mkdir(output,{recursive:true})
+const storage=await mkdtemp(join(tmpdir(),'super-online-'))
+const options={
+  cf:{},resourcePersistencePath:storage,isolatedResourcePersistencePath:storage,durableObjectsPersist:storage,
+  workers:[{
+    name:'super-worker',
+    modules:[{type:'ESModule',path:'online-entry.mjs',contents:outputFiles[0].text}],
+    compatibilityDate:'2026-10-01',
+    durableObjects:{SUPER_WORLD:{className:'SuperWorld',useSQLite:true}}
+  }]
+}
+let mf,browser,url
+const clients=[],errors=[]
+const position=page=>page.locator('#world').evaluate(el=>({x:+el.dataset.x,y:+el.dataset.y}))
+const capture=(page,name)=>page.screenshot({path:join(output,'super-online-'+name+'.png'),timeout:10000})
+const count=(page,n)=>page.locator('#status').filter({hasText:'Online · '+n}).waitFor()
+const menu=page=>page.locator('#menu').click()
+const close=page=>page.locator('#exit').click()
+async function until(description,read,timeout=8000) {
+  const end=Date.now()+timeout
+  while(Date.now()<end) {
+    assert.deepEqual(errors,[])
+    const data=read()
+    if(data)return data
+    await sleep(40)
+  }
+  throw Error('Timed out waiting for '+description)
+}
+async function joinVisitor(name,mobile=false) {
+  const context=await browser.newContext({
+    viewport:mobile?{width:390,height:844}:{width:1152,height:760},
+    hasTouch:mobile,isMobile:mobile,serviceWorkers:'block',reducedMotion:'no-preference'
+  })
+  const page=await context.newPage()
+  page.setDefaultTimeout(30000)
+  const visitor={name,context,page,welcomes:[],trips:[],poses:[],chat:[],acks:[],departures:[]}
+  clients.push(visitor)
+  page.on('pageerror',error=>errors.push(name+' '+error.message))
+  page.on('websocket',ws=>{
+    if(!ws.url().endsWith('/api/super/world'))return
+    ws.on('framesent',({payload})=>{
+      const m=JSON.parse(String(payload))
+      if(m.type==='trip')visitor.trips.push(m)
+    })
+    ws.on('framereceived',({payload})=>{
+      const m=JSON.parse(String(payload))
+      if(m.type==='welcome')visitor.welcomes.push(m.player)
+      if(m.type==='pose')visitor.poses.push(m.player)
+      if(m.type==='chat')visitor.chat.push(m)
+      if(m.type==='ack')visitor.acks.push(m)
+      if(m.type==='leave')visitor.departures.push(m.id)
+      if(m.type==='recover'||m.error)errors.push(name+' '+JSON.stringify(m))
+    })
+  })
+  await page.goto(url)
+  visitor.id=(await until(name+' welcome',()=>visitor.welcomes[0])).id
+  assert.match(visitor.id,/^g-[a-f0-9]{32}$/)
+  await page.locator('#status').filter({hasText:'Online'}).waitFor()
+  assert.deepEqual(await position(page),{x:-550,y:2950})
+  await menu(page)
+  await page.getByRole('button',{name:'Change name'}).click()
+  await page.getByLabel('Display name').fill(name)
+  await page.getByRole('button',{name:'Save',exact:true}).click()
+  return visitor
+}
+async function chat(sender,receiver,text) {
+  const page=sender.page
+  const start=performance.now()
+  await page.locator('#talk').click()
+  await page.locator('#compose input').fill(text)
+  await page.locator('#compose button[type=submit],#compose button:not([type])').click()
+  const event=await until('peer chat',()=>receiver.chat.find(m=>m.text===text))
+  assert.equal(event.player.id,sender.id)
+  assert.equal(event.player.name,sender.name)
+  console.log('Chat UI to peer frame, including Playwright input (ms)',Math.round(performance.now()-start))
+  await menu(receiver.page)
+  await receiver.page.locator('#content p').filter({hasText:sender.name+' · '+text}).waitFor()
+  await close(receiver.page)
+}
+async function move(page,key,field,goal,run=false) {
+  const direction=['ArrowLeft','ArrowUp'].includes(key)?-1:1
+  if(run)await page.keyboard.down('Shift')
+  await page.keyboard.down(key)
+  try {
+    await page.waitForFunction(([axis,target,d])=>{
+      if(!document.querySelector('#recover').hidden)throw Error('Unexpected correction while walking')
+      return d*(+document.querySelector('#world').dataset[axis]-target)>=0
+    },[field,goal,direction])
+  } finally {
+    await page.keyboard.up(key)
+    if(run)await page.keyboard.up('Shift')
+  }
+  console.log(key,await position(page))
+}
+try {
+  mf=new Miniflare(convertV4MiniflareOptions?convertV4MiniflareOptions(options):options)
+  const service=new URL(await mf.ready)
+  if(service.hostname==='0.0.0.0')service.hostname='127.0.0.1'
+  assert.ok(['localhost','127.0.0.1','[::1]'].includes(service.hostname),'Expected local workerd')
+  url=new URL('/try/super/',service).href
+  browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true})
+  const a=await joinVisitor('Juniper'),b=await joinVisitor('Marigold',true)
+  const page=a.page
+  assert.notEqual(a.id,b.id)
+  await Promise.all([count(page,2),count(b.page,2)])
+  await until('remote identity',()=>a.poses.some(p=>p.id===b.id&&p.name===b.name))
+  await move(page,'ArrowLeft','x',-700)
+  await chat(a,b,'Meet me at the desk')
+  await chat(b,a,'See you upstairs')
+  await menu(page)
+  await page.getByRole('button',{name:'wave',exact:true}).click()
+  await until('peer wave',()=>b.poses.some(p=>p.id===a.id&&p.emote==='wave'))
+  await capture(page,'greeting')
+  await move(page,'ArrowLeft','x',-786)
+  await move(page,'ArrowUp','y',1322,true)
+  await move(page,'ArrowRight','x',-12,true)
+  await move(page,'ArrowUp','y',16,true)
+  const hint=text=>page.locator('#hint').filter({hasText:text}).waitFor()
+  await hint('Tube')
+  await until('peer sees warehouse arrival',()=>b.poses.some(p=>p.id===a.id&&p.y<220))
+  assert.ok(b.poses.some(p=>p.id===a.id&&p.x< -750&&p.y<1800&&p.y>1320))
+  assert.ok(b.poses.some(p=>p.id===a.id&&Math.abs(p.x)<49&&p.y>300&&p.y<1100))
+  await menu(b.page)
+  await b.page.locator('.people').filter({hasText:'Juniper · Warehouse'}).waitFor()
+  await capture(b.page,'guest-list')
+  await close(b.page)
+
+  await move(page,'ArrowRight','x',108)
+  await move(page,'ArrowDown','y',34)
+  await hint('Map')
+  await page.keyboard.press('x')
+  const map=page.locator('.freight'),go=map.getByRole('button',{name:'Go',exact:true})
+  assert.equal(await map.getByRole('status').innerText(),'INITIALIZED')
+  await map.getByLabel('X',{exact:true}).fill('101')
+  await map.getByLabel('Y',{exact:true}).fill('2')
+  await map.getByRole('button',{name:'Bookmark'}).click()
+  await go.click()
+  await map.getByRole('button',{name:'OK',exact:true}).click()
+  await page.waitForFunction(()=>+document.querySelector('#world').dataset.x>15000)
+  const middle=await position(page)
+  assert.ok(middle.x>0&&middle.x<101*1088)
+  await capture(page,'crossing')
+  const far={x:101*1088,y:-2*896},home={x:0,y:0}
+  const arrived=async(place,label)=>{
+    await hint(label)
+    assert.deepEqual(await position(page),place)
+    const there=p=>p?.x===place.x&&p?.y===place.y
+    await until('actor acknowledgment for '+label,()=>there(a.acks.at(-1)))
+    await until('second browser sees '+label,()=>there(b.poses.at(-1))&&b.poses.at(-1).id===a.id)
+    assert.equal(await page.locator('#recover').isVisible(),false)
+  }
+  await arrived(far,'101. 2.')
+  await capture(page,'arrival')
+  await page.keyboard.press('x')
+  await map.locator('nav button').filter({hasText:'0. 0.'}).first().click()
+  await go.click()
+  await arrived(home,'Tube')
+  assert.deepEqual(a.trips.map(t=>[t.phase,t.returning]),[
+    ['start',false],['finish',false],['start',true],['finish',true]
+  ])
+  assert.equal(b.poses.filter(p=>p.id===a.id&&Array.isArray(p.trip)).length,2,'one remote receipt per departure')
+  assert.equal(a.welcomes.length,1)
+  assert.equal(b.welcomes.length,1)
+  await page.reload()
+  const restored=await until('returning actor welcome',()=>a.welcomes[1])
+  assert.equal(restored.id,a.id)
+  assert.deepEqual({x:restored.x,y:restored.y},home)
+  await count(page,2)
+  await hint('Tube')
+  await page.keyboard.press('x')
+  await map.locator('nav button').filter({hasText:'101. 2.'}).waitFor()
+  await capture(page,'restored')
+  await close(page)
+  await b.context.close()
+  await until('peer departure',()=>a.departures.includes(b.id))
+  await count(page,1)
+  assert.deepEqual(errors,[])
+  console.log('PASS · live guests, chat, gesture, hotel walk, trip, return, identity, saved shortcut and departure',
+    {peerPoses:b.poses.length,acknowledgments:a.acks.length,trips:a.trips.length})
+} catch(error) {
+  for(const visitor of clients) {
+    const {page,name,poses,acks,trips,welcomes}=visitor
+    if(page.isClosed())continue
+    console.error(name,{lastPose:poses.at(-1),lastAck:acks.at(-1),trips,welcomes:welcomes.length,errors},
+      await page.evaluate(()=>['status','room','hint','title'].map(id=>document.getElementById(id)?.textContent)).catch(()=>null),
+      await position(page).catch(()=>null))
+    await capture(page,'failure-'+name).catch(()=>{})
+  }
+  throw error
+} finally {
+  await browser?.close()
+  await mf?.dispose()
+  await rm(storage,{recursive:true,force:true})
+}
