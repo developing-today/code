@@ -235,7 +235,8 @@ async function exercise(page) {
       window.stopPanel=mountDiscussion(slot,{target,mode:"chat"});
     },target);
     const slot=page.locator("#app-slot");
-    await slot.getByText("Maps from chat",{exact:true}).waitFor();
+    // A reply preview also contains this text. Require the actual post.
+    await slot.locator("li p").filter({hasText:/^Maps from chat$/}).waitFor();
     const other=page.locator("id-discussion");
     // Both embeds share the signed-in session but have different targets.
     await other.getByText(/^No posts yet\./).waitFor();
