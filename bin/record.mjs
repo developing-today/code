@@ -230,11 +230,19 @@ const serializeEntry = (raw, entry, stamps) => {
 // interleave partial lines. Creates the parent directory and the file
 // on first append. Throws on failure; callers decide what that means
 // (record() treats it as a no-op).
-export const appendLine = (file, line) => {
+export const appendLine = (file, line, { writeSync = fs.writeSync } = {}) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const fd = fs.openSync(file, 'a');
   try {
-    fs.writeSync(fd, line.endsWith('\n') ? line : `${line}\n`);
+    const bytes = Buffer.from(line.endsWith('\n') ? line : `${line}\n`);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = writeSync(fd, bytes, offset, bytes.length - offset, null);
+      if (!Number.isInteger(written) || written <= 0) {
+        throw new Error(`append made no progress at byte ${offset}`);
+      }
+      offset += written;
+    }
   } finally {
     fs.closeSync(fd);
   }
