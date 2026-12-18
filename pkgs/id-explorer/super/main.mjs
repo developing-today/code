@@ -1,3 +1,4 @@
+import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
 import {floor,spawn} from './floor.mjs'
 import {movement,near,catalog,gap} from './play.mjs'
@@ -73,8 +74,11 @@ function launch(game,watch=false){
 function menu(){
   const root=panel('Super · '+player.name)
   for(const e of ['wave','dance','♥','★','☕','♫'])button(root,e,()=>express(e))
+  if(api.online()&&player.id.startsWith('u-')&&api.rallyScores?.().some(r=>r.tag===player.id.slice(-6)))
+    button(root,'Show court trophy',()=>express('trophy'))
   add(root,'p','Walk with the pad or WASD. X interacts. Shift runs. Space jumps. Enter chats. Tap a nearby object to use it.')
   button(root,atmo.muted()?'Sound on':'Mute',()=>{atmo.mute();log('settings',{key:'audio',value:!atmo.muted()});menu()})
+  button(root,'Sound & light',()=>atmo.settings())
   button(root,'Route journal',()=>session.show())
   button(root,'Change name',()=>{
     const form=panel('Public display name'), input=add(form,'input','')
@@ -205,6 +209,7 @@ function startInput(){
   return ()=>({x:joy.x+Number(held.has('d'))-Number(held.has('a')),y:joy.y+Number(held.has('s'))-Number(held.has('w')),fast:fast()})
 }
 
+let refreshArcade
 let cam={...spawn},zoom=1,nearby=[],previous=0,lastPose=0,lastSample='',lastRoom='',directions,hotel,sprites
 const within=(v,l,r)=>l>r?(l+r)/2:Math.min(r,Math.max(l,v))
 function tag(p,t,offset,accent){
@@ -247,17 +252,20 @@ function render(dt){
     if(o===player&&tube.riding())continue
     ctx.save()
     if(o!==player&&!api.online())ctx.filter='grayscale(1)'
+    if(o!==player&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
     const chair=o===player&&travel.seat()
     sprites.avatar(ctx,chair?{...o,x:chair.x,y:chair.y}:o);ctx.restore()
   }
   if(tube.riding())tube.drawRide(ctx,(c,x,y)=>sprites.avatar(c,{...player,x,y}))
   if(y+h/2>=220)atmo.effects(...scene)
   for(const p of actors){
-    if(p===player&&tube.riding())continue
+    if((p===player&&tube.riding())||p.ride)continue
     const b=bubbles.get(p.id)
     tag(p,p.name,66,false)
     if(b?.until>performance.now())tag(p,b.text,92,true)
     else if(b)bubbles.delete(p.id)
+    const mark=p.emote==='trophy'?'🏆 Court top ten':['♥','★','☕','♫'].includes(p.emote)?p.emote:''
+    if(mark)tag(p,mark,b?.until>performance.now()?118:92,true)
   }
   canvas.dataset.x=Math.round(player.x);canvas.dataset.y=Math.round(player.y)
 }
@@ -268,10 +276,11 @@ function frame(t){
   if(emoteUntil&&t>emoteUntil){player.emote='';emoteUntil=0}
   const p=player
   nearby=p.y<220?tube.objects(p.x,p.y):hotel.objects.filter(o=>Math.abs(p.x-o.x)<o.w/2+170&&Math.abs(p.y-o.y)<o.h/2+170)
-  if(!tube.step(dt,input)&&!dialog.open&&compose.hidden)travel.step(dt,input,nearby)
+  if(!tube.step(dt,input)&&!api.validating()&&!dialog.open&&compose.hidden)travel.step(dt,input,nearby)
   else p.moving=false
   active=near(p,nearby)
   if(t-lastPose>=150){
+    refreshArcade()
     api.pose();lastPose=t
     const pose={x:Math.round(p.x),y:Math.round(p.y),jump:Math.round(p.jump),emote:p.emote,game:p.game}
     const s=JSON.stringify(pose)
@@ -279,7 +288,7 @@ function frame(t){
     const zone=api.room(p.x,p.y)
     if(zone!==lastRoom){visit(api,zone);lastRoom=zone}
     $('room').textContent=zone
-    $('status').textContent=api.online()?'● Online · '+(api.people().length+1):'○ Offline *'
+    $('status').textContent=api.validating()?'Checking route…':api.online()?'● Online · '+(api.people().length+1):'○ Offline *'
   }
   const hint=t<till?notice:tube.riding()?'':travel.seat()?'X · Stand':active?'X · '+active.label:''
   if(hint!==$('hint').textContent)$('hint').textContent=hint
@@ -288,9 +297,10 @@ function frame(t){
 async function boot(){
   const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
   scope=store?.actor?.guest===false&&store.actor.id||'guest'
-  const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({id,title,launch,namespace})=>({id,title,launch,namespace}))
+  const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({id,title,launch,namespace,featured})=>({id,title,launch,namespace,featured:featured===true}))
   if(listings?.length)save('catalog',listings)
-  api.catalog=catalog(listings?.length?listings:local('catalog',[]))
+  const available=listings?.length?listings:local('catalog',[])
+  api.catalog=catalog(available)
   const id=scope==='guest'?local('seed','u-'+crypto.randomUUID().replaceAll('-','').repeat(2)):scope
   save('seed',id)
   const n=parseInt(id.slice(-6),16)||101
@@ -304,6 +314,8 @@ async function boot(){
   for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
   tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)
   cam={x:player.x,y:player.y}
+  refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))
+  refreshArcade()
   directions=startInput()
   log('start',{game:'super'});log('settings',{sound:!atmo.muted()})
   say('Public room · Chat and movement are recorded')
