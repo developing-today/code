@@ -4,6 +4,7 @@ import importlib.util
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
+from subprocess import CompletedProcess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -137,6 +138,45 @@ class ContractMetadataTest(unittest.TestCase):
                 stderr.getvalue(),
                 "public-shell fixtures: JSON number exceeds the finite float range\n",
             )
+
+    def test_non_object_checker_report_does_not_rewrite_fixtures(self):
+        for payload in (b"[]", b"null", b'"report"'):
+            with self.subTest(payload=payload), TemporaryDirectory() as directory:
+                examples = Path(directory)
+                before = {
+                    "suite.json": b'{"workflow_evidence":"workflow.json","shells":[]}',
+                    "workflow.json": b"{}",
+                    "runner.lock.json": b"{}",
+                    "listing/listing.json": b"{}",
+                    "listing/report.json": b'{"already":"present"}',
+                }
+                for name, data in before.items():
+                    path = examples / name
+                    path.parent.mkdir(exist_ok=True, parents=True)
+                    path.write_bytes(data)
+
+                stderr = StringIO()
+                with (
+                    patch.object(fixture, "FIXTURE", examples),
+                    patch.object(sys, "argv", [str(SCRIPT), "--write", "--id", sys.executable]),
+                    patch.object(fixture, "digest", return_value="a" * 64),
+                    patch.object(fixture.subprocess, "run", return_value=CompletedProcess(
+                        args=[], returncode=0, stdout=payload, stderr=b"",
+                    )) as run,
+                    redirect_stderr(stderr),
+                ):
+                    self.assertEqual(fixture.main(), 1)
+
+                run.assert_called_once()
+                self.assertEqual(
+                    stderr.getvalue(),
+                    "public-shell fixtures: checker report must be a JSON object\n",
+                )
+                self.assertEqual(
+                    {str(path.relative_to(examples)): path.read_bytes()
+                     for path in examples.rglob("*") if path.is_file()},
+                    before,
+                )
 
     def test_duplicate_frame_key_is_rejected_by_loader(self):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key: inspection"):
