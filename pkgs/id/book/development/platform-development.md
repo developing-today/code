@@ -157,6 +157,29 @@ The third command runs the tiny-platform fixtures above: the signed `tiny-notes`
 
 The first test pins the Gemini declaration to the format and signature checks. The second scans real starter apps and compares their declared and used capabilities with the existing Roc world platform declaration. The module-level tests also pin the Roc world's component and capability catalogue to `platform.roc` and `ABI.md`. The remaining commands exercise the Phase 4 Pass 1–4 library and live-transport contracts: `cap_expr` evaluation, `cap_agreement` handshake/remediation/approval policy, `specialization` parity & epoch-drift detection, `PurityLevel` / workspace purity regression gating, reusable `conformance_kit` checks, `session_synth` exact synthesis & multi-transport pre-flight parity across HTTP/Gemini/`/id-world/1`/`app.toml`, and `id-core::jini_lease` + `lease_policy` + `quota_cap` DRF scheduling.
 
+## Test accessibility as an interaction
+
+Use one small portable scene to compare hosts: give a heading, two actions,
+an image with an authored description, and a status update distinct text.
+Change one item in place, open and close a modal where the host supports it,
+and repeat at a size that forces the view to scroll. Check the content a
+person can reach, not just whether a frame rendered.
+
+| Host | Evidence we already have | Next check that could change the release verdict |
+| --- | --- | --- |
+| Web semantic surface | The [HTML lowerer](../../crates/id-render/src/lower_semantic.rs) tests document-only focus styles and preserves accessible names and roles in its emitted markup. | Tab through a 390-pixel browser view with the toolbar or keyboard occupying space. Verify the focused control stays visible, activation works, and closing a modal returns focus to its invoker. See [WCAG 2.2 focus visibility guidance](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum). |
+| Native Bevy shell | The [headless renderer test](../../crates/id-native-shell/src/render.rs) verifies row order, stable entities, and plain text without duplicate fragments from visual styles. [Image descriptions](https://github.com/developing-today/code/pull/27313) have a separate native-name regression. | Capture the accessibility adapter's updates across one text change and one removal, then verify reading order, focus and names using a real desktop screen reader. A stable entity alone does not prove the OS adapter emitted a correct incremental update. |
+| Terminal shell | The [terminal text projection tests](../../crates/id-tui-shell/src/default_view.rs) confirm that content reaches a text-only view without escape controls. | Operate the scene with a keyboard in text mode and a screen reader or serial transcript. Require one meaningful status line after a change and keep the previous context audible or visible. A plain transcript does not prove assistive technology announces it correctly. |
+
+Keep snapshots for names, roles, order and change/removal. Use interaction
+checks for focus, keyboard activation and announcement behavior; matching an
+HTML or node snapshot cannot establish those outcomes. Add coverage to the
+existing [headless accessibility](https://github.com/developing-today/code/issues/22989)
+and [adapter update](https://github.com/developing-today/code/issues/23402)
+issues rather than opening parallel trackers. A canvas-only experience should
+report the absence of a usable semantic alternative, not inherit a green
+check from another host.
+
 ## Further platform work
 
 The Phase 4 capability and platform contracts landed across Pass 1 (2026-12-06: [`cap_expr.rs`](../../crates/id-caps/src/cap_expr.rs), [`specialization.rs`](../../crates/id-caps/src/specialization.rs), [`world_caps/purity.rs`](../../crates/id-caps/src/world_caps/purity.rs), [`composition_purity.rs`](../../crates/id-caps/src/composition_purity.rs), [`conformance_kit.rs`](../../crates/id-caps/src/conformance_kit.rs)), Pass 2 (2026-12-08: [`cap_agreement.rs`](../../crates/id-caps/src/cap_agreement.rs), epoch `detect_parity_drift`, workspace `evaluate_purity_regression_gate`, purity ceiling-audit findings), and Pass 4 (2026-12-11: [`id-core::jini_lease`](../../crates/id-core/src/jini_lease/mod.rs), [`lease_policy`](../../crates/id-caps/src/lease_policy/mod.rs), [`quota_cap`](../../crates/id-caps/src/quota_cap/mod.rs), [`session_synth`](../../crates/id-caps/src/session_synth/mod.rs), promoted optional `app.toml` sections, and live HTTP/Gemini/`/id-world/1` pre-flight endpoints), while `semantic_v2` landed in `id-render` via `#21537`. What remains follow-up work is browser pre-flight Parity Card UX, the standalone `id world preflight` CLI subcommand, `notes-wall` sidecar cutover and runtime `fs.sandbox.write` host export (`IDEA-0668`), live `WorldHub` `LeaseMap`/`DrfScheduler` background loops (`IDEA-0669`), ECS workload performance declarations, and the terminal-plus-companion process. V1 `PlatformDeclaration` still reserves the extension names `specializations`, `companion-processes`, and `performance-class`.
