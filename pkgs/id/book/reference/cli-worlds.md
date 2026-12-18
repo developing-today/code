@@ -154,6 +154,26 @@ $ id world download 0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab
 
 Failures: a world with no installed module fails with `world has no installed module to download`, exit `1`. A hash mismatch fails the command, exit `1`. An invalid capability is refused by the host, exit `1`.
 
+## `preflight` (offline preview)
+
+Use a saved JSON preflight manifest to see the parity card for the CLI
+terminal without connecting to a world:
+
+```sh
+id world preflight --manifest ./preflight.json
+```
+
+Use the manifest object itself, not the surrounding `preflight_manifest`
+session frame. For an authorized HTTP surface that publishes the manifest,
+the body of `/.well-known/id/world/{world_id}/preflight` is already in that
+form. Save it first; the preview command accepts a local file, not a URL.
+
+The command verifies the manifest's structure and digest, then prints the
+offline card. A malformed, altered, or oversized file fails without printing a
+card. The preview does not check a live host or release trust, grant consent,
+or admit a player. Use the normal [join](#join) for those live checks. No
+capability or admin token is required for the local preview.
+
 ## `join`
 
 Joins a world and chats. Stdin lines are chat; `/input <hex>` sends opaque input. Server frames print as JSON lines on stdout.
