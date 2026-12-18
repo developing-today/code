@@ -162,12 +162,13 @@ The first test pins the Gemini declaration to the format and signature checks. T
 The [role preview example](../../crates/id-render/examples/role_preview.rs)
 reports differences in declared roles by document path. Use a regular UTF-8
 fixture (up to 1 MiB) checked into the ref you dispatch. In the command below,
-replace `<fixture-from-pkgs-id>` with its path relative to `pkgs/id`, and
-`<sha>` with the pushed commit you want to check:
+replace `path/to/fixture.xml` with its path relative to `pkgs/id`, and
+`YOUR_PUSHED_SHA` with the pushed commit you want to check:
 
 ```sh
-fleet queue dispatch --repo developing-today/code --ref <sha> \
-  --command 'nix develop --accept-flake-config ./pkgs/id --command bash -c "cd pkgs/id && cargo run --locked -p id-render --example role_preview -- mac <fixture-from-pkgs-id>"' \
+ref=YOUR_PUSHED_SHA
+fleet queue dispatch --repo developing-today/code --ref "$ref" \
+  --command 'nix develop --accept-flake-config ./pkgs/id --command bash -c "cd pkgs/id && CARGO_INCREMENTAL=0 cargo run --locked -p id-render --example role_preview -- mac path/to/fixture.xml"' \
   --dispatch --json
 ```
 
