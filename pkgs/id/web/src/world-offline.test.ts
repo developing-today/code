@@ -526,6 +526,7 @@ describe("world page offline read model (#10927)", () => {
       maxBytes.value = bytes;
       planButton.click();
       expect(socket.sent("selected_records")).toHaveLength(0);
+      expect(planButton.disabled).toBe(false);
       expect(q("[data-world-working-set-status]").textContent).toContain("safe non-negative integer limits");
     }
     maxObjects.value = "1";

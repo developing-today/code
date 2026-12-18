@@ -734,7 +734,9 @@ function initWorld(): void {
       maxBytes < 0 ||
       maxBytes > 786432
     ) {
-      invalidateWorkingSetPlan("Enter up to 64 unique non-empty IDs and safe non-negative integer limits.");
+      // The form needs correction, not a fresh login or records request.
+      workingSetResults.replaceChildren();
+      workingSetStatus.textContent = "Enter up to 64 unique non-empty IDs and safe non-negative integer limits.";
       return;
     }
     const request: OfflineWorkingSetRequest & { requestId: number } = {
