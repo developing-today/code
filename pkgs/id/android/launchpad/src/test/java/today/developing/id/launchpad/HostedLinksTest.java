@@ -227,7 +227,7 @@ public class HostedLinksTest {
         }) {
             assertTrue(relay, HostedLinks.irohRelayPing(hosted, relay));
             assertFalse(relay, HostedLinks.irohRelayPing("https://example.org/", relay));
-            assertFalse(relay, HostedLinks.irohRelayPing(HostedLinks.GOOGLE_START, relay));
+            assertFalse(relay, HostedLinks.irohRelayPing(Catalog.STORE + "?android=" + DIGEST, relay));
         }
         assertFalse(HostedLinks.irohRelayPing(hosted, "http://use1-1.relay.n0.iroh.link/ping"));
         assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link/other"));
