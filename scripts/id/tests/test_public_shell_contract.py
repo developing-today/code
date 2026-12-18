@@ -47,6 +47,23 @@ class ContractMetadataTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown destination phase"):
             fixture.validate_contract(self.contract)
 
+    def test_inverted_bounds_are_rejected_on_both_frame_directions(self):
+        for side, frame in (("client_frames", "join"), ("server_frames", "snapshot")):
+            with self.subTest(side=side):
+                contract = fixture.decode(fixture.CONTRACT.read_bytes())
+                contract[side][frame]["fields"]["fixture_value"] = {
+                    "type": "u64", "min": 10, "max": 9,
+                }
+                with self.assertRaisesRegex(ValueError, f"{side} {frame}\\.fixture_value"):
+                    fixture.validate_contract(contract)
+
+    def test_singleton_bound_and_open_ended_bounds_are_allowed(self):
+        fields = self.contract["client_frames"]["join"]["fields"]
+        for bounds in ({"min": 10, "max": 10}, {"min": 10}, {"max": 10}):
+            with self.subTest(bounds=bounds):
+                fields["fixture_value"] = {"type": "u64", **bounds}
+                fixture.validate_contract(self.contract)
+
     def test_duplicate_frame_key_is_rejected_by_loader(self):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key: inspection"):
             fixture.decode('{"client_frames":{"inspection":{},"inspection":{}}}')

@@ -70,6 +70,17 @@ def validate_contract(contract):
         if not isinstance(frame, dict) or not isinstance(frame.get("fields"), dict):
             raise ValueError(f"server frame {name}: expected a fields map")
 
+    for side in ("client_frames", "server_frames"):
+        for name, frame in contract[side].items():
+            for field_name, field in frame["fields"].items():
+                if not isinstance(field, dict):
+                    continue
+                lower, upper = field.get("min"), field.get("max")
+                if type(lower) is int and type(upper) is int and lower > upper:
+                    raise ValueError(
+                        f"{side} {name}.{field_name}: minimum exceeds maximum"
+                    )
+
 
 def encode(value):
     return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode()
