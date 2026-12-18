@@ -43,6 +43,7 @@
 
 - [The crates](library/crates.md)
 - [The id facade crate](library/facade.md)
+- [The embedder compatibility boundary](library/embedder-boundary.md)
 - [Worlds and capabilities as a library](library/worlds-and-caps.md)
 - [The data crates](library/data-crates.md)
 - [Current packaged app roster](reference/app-roster.md)
