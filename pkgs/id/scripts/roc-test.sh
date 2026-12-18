@@ -77,6 +77,8 @@ echo "=== RSS/Atom feed reader: portable parser consumer (#26127) ==="
 roc test packages/id-feed-reader/tests/package.roc
 echo "=== SemVer: portable precedence consumer (#26055) ==="
 roc test packages/id-semver/tests/package.roc
+echo "=== SemVer Range Calculator app (#26055) ==="
+roc test apps/semver-range/core/main.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
 
