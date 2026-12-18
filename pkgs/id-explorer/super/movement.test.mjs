@@ -20,7 +20,7 @@ function driver(x,y,obstacles=[],hz=60) {
   function step(count=1,input=idle){
     for(let i=0;i<count;i++)controls.step(1/hz,input,obstacles)
   }
-  return {p,sounds,step,...controls}
+  return {p,sounds,...controls,step}
 }
 
 test('Speed oracle • a second at walk or run speed covers the same distance on a diagonal',()=>{

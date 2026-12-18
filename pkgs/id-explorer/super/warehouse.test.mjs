@@ -36,7 +36,7 @@ function station(t,storage=new Map()) {
     catalog:Array.from({length:400},(_,i)=>({id:'c'+i,title:'Cabinet '+i})),
     local:(k,d)=>structuredClone(storage.get(k)??d),save:(k,v)=>storage.set(k,structuredClone(v)),
     say:m=>messages.push(m),sound(){},transit:p=>signals.push(p),close,
-    panel:()=>{close();opened++;return panel},onClose:fn=>{cleanup=fn}
+    panel:()=>{close();search.value='';opened++;return panel},onClose:fn=>{cleanup=fn}
   }
   let floor=warehouse(api)
   const find=kind=>floor.objects(player.x,player.y).find(o=>o.kind===kind)
