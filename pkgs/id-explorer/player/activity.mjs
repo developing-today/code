@@ -86,6 +86,11 @@ export function deviceSlot(id, storage=()=>localStorage, body=bodies) {
     },
     current() { check(); return !blocked; },
     available() { return head!==undefined; },
+    syncRemoved() {
+      generation++;
+      if (head!==undefined) head=null;
+      blocked=false;
+    },
   };
 }
 
@@ -117,7 +122,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
   const slot=deviceSlot(key);
   const el=document.getElementById("activity");
   const retry=document.getElementById("activity-retry");
-  let pending, writing, dirty=false, stopped=false, last=0, damaged=null;
+  let pending, writing, dirty=false, stopped=false, clearing=false, last=0, damaged=null;
   function status(message,warn=false) {
     el.hidden=false;
     el.textContent=message;
@@ -140,7 +145,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
     }
   }
   function save(timed=false) {
-    if (stopped || !active()) return;
+    if (stopped || clearing || !active()) return;
     dirty=true;
     if (timed && performance.now()-last<1200) return;
     try {
@@ -236,5 +241,19 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       return false;
     }
   }
-  return {save,flush,replace,reset,forget};
+  async function prepareClearCache() {
+    clearing=true;
+    pending=null;
+    dirty=false;
+    if (writing) await writing.catch(()=>null);
+    clearing=false;
+  }
+  function clearCacheSync() {
+    pending=null;
+    dirty=false;
+    slot.syncRemoved();
+    delete el.dataset.recovered;
+    status("Device save cleared");
+  }
+  return {save,flush,replace,reset,forget,prepareClearCache,clearCacheSync};
 }

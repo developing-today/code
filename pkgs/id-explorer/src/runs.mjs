@@ -208,10 +208,18 @@ export async function sweepRuns(state, bucket, now = Date.now()) {
 
 const isPlain = (v) =>
   v !== null && typeof v === "object" && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const checkSafeKeys = (obj) => {
+  for (const k of Object.getOwnPropertyNames(obj)) {
+    if (FORBIDDEN_KEYS.has(k)) throw new Error(`Forbidden JSON key "${k}".`);
+  }
+};
 
 function validateStartHeader(body) {
   if (!isPlain(body)) throw new Error("Expected JSON run header.");
+  checkSafeKeys(body);
   const raw = isPlain(body.header) ? body.header : body;
+  checkSafeKeys(raw);
   if (raw.format !== RUN_FORMAT) throw new Error("Expected format id.run/v1.");
   if (!validRunId(raw.runId)) throw new Error("Invalid runId.");
   if (!validAppId(raw.appId)) throw new Error("Invalid appId.");
@@ -278,6 +286,7 @@ function validateStartHeader(body) {
 
 function normalizeBatchFrames(rawBody) {
   if (!isPlain(rawBody)) throw new Error("Expected JSON batch body.");
+  checkSafeKeys(rawBody);
   const list = Array.isArray(rawBody.frames) ? rawBody.frames : isPlain(rawBody.frame) ? [rawBody.frame] : null;
   if (!list || list.length === 0 || list.length > MAX_FRAMES_PER_BATCH) {
     throw new Error("Batch must contain 1..1024 frames.");
@@ -286,6 +295,7 @@ function normalizeBatchFrames(rawBody) {
   for (let i = 0; i < list.length; i++) {
     const raw = list[i];
     if (!isPlain(raw)) throw new Error("Invalid frame object.");
+    checkSafeKeys(raw);
     if (!Number.isSafeInteger(raw.seq) || raw.seq < 1 || raw.seq > RUN_MAX_FRAMES) {
       throw new Error("Invalid frame seq.");
     }
@@ -331,12 +341,20 @@ function normalizeBatchFrames(rawBody) {
       ...(stateHash !== undefined ? { stateHash } : {}),
     };
     const fBytes = utf8.encode(canonicalRunJson(frame)).length;
-    if (fBytes > RUN_MAX_FRAME_BYTES) throw new Error("Frame exceeds 1 MiB byte cap.");
+    if (fBytes > RUN_MAX_FRAME_BYTES) {
+      const err = new Error("Frame exceeds 1 MiB byte cap.");
+      err.status = 413;
+      throw err;
+    }
     normalized.push(frame);
   }
   const encoded = canonicalRunJson(normalized);
   const bytes = utf8.encode(encoded);
-  if (bytes.length > MAX_BATCH_REQUEST_BYTES) throw new Error("Batch exceeds 1 MiB limit.");
+  if (bytes.length > MAX_BATCH_REQUEST_BYTES) {
+    const err = new Error("Batch exceeds 1 MiB limit.");
+    err.status = 413;
+    throw err;
+  }
   return {
     frames: normalized,
     bytes,
@@ -361,9 +379,17 @@ function advanceHeadState(head, frames) {
   let metric = head.metric;
 
   for (const f of frames) {
+    if (f.seq === 1 && f.dtMs !== 0) {
+      return { error: "Start frame must have dtMs === 0.", status: 409 };
+    }
     if (f.nowMs !== undefined) {
-      if (lastNowMs !== null && f.nowMs < lastNowMs) {
-        return { error: "Non-monotonic frame nowMs.", status: 409 };
+      if (lastNowMs !== null) {
+        if (f.nowMs < lastNowMs) {
+          return { error: "Non-monotonic frame nowMs.", status: 409 };
+        }
+        if (f.nowMs - lastNowMs !== f.dtMs) {
+          return { error: "Frame dtMs does not match nowMs delta.", status: 409 };
+        }
       }
       lastNowMs = f.nowMs;
     }
@@ -392,16 +418,30 @@ function advanceHeadState(head, frames) {
           if (lifecycle !== "paused") return { error: "next_tick requires paused state.", status: 409 };
           nextTickAssisted = true;
         }
+        if (f.payload?.interval !== undefined && (!Number.isSafeInteger(f.payload.interval) || f.payload.interval <= 0 || f.payload.interval > 3600000)) {
+          return { error: "Invalid tick interval.", status: 400 };
+        }
+        if (f.nowMs !== undefined && typeof f.payload?.now === "number" && f.nowMs !== f.payload.now) {
+          return { error: "Frame nowMs does not match tick payload.now.", status: 409 };
+        }
         updates++;
         ticks++;
-      } else if (f.kind === "input" || f.kind === "host_event") {
+      } else if (f.kind === "host_event") {
+        if (f.nowMs !== undefined && typeof f.payload?.event?.now === "number" && f.nowMs !== f.payload.event.now) {
+          return { error: "Frame nowMs does not match host_event now.", status: 409 };
+        }
+        updates++;
+      } else if (f.kind === "input") {
         updates++;
       } else if (f.kind === "setting") {
         settingsChanged = true;
-        if (f.payload?.settings !== undefined && f.payload?.settingsHash !== undefined) {
-          if (hashSettingsSync(f.payload.settings) !== f.payload.settingsHash) {
-            return { error: "Settings hash mismatch.", status: 400 };
-          }
+        if (
+          !isPlain(f.payload?.settings) ||
+          typeof f.payload?.settingsHash !== "string" ||
+          !hashPattern.test(f.payload.settingsHash) ||
+          hashSettingsSync(f.payload.settings) !== f.payload.settingsHash
+        ) {
+          return { error: "Settings hash mismatch.", status: 400 };
         }
       } else if (f.kind === "restart") {
         restarted = true;
@@ -479,23 +519,41 @@ function summarizeRow(row) {
   };
 }
 
+class QuotaExceededError extends Error {}
+
 function evictOldestRunsIfNeeded(sql, neededRuns, neededBytes) {
   let usage = sql.exec("SELECT runs, bytes FROM run_usage WHERE slot = 1").toArray()[0];
+  const evictedRunIds = [];
+  let retiredR2 = false;
   while (usage.runs + neededRuns > MAX_OWNER_RUNS || usage.bytes + neededBytes > MAX_OWNER_BYTES) {
     const victim = sql
       .exec("SELECT run_id, total_bytes FROM run_heads WHERE status = 'ended' AND pinned = 0 ORDER BY updated_at ASC, run_id ASC LIMIT 1")
       .toArray()[0];
-    if (!victim) return false;
+    if (!victim) throw new QuotaExceededError("Run storage quota reached.");
     const r2Rows = sql.exec("SELECT r2_key, byte_length FROM run_batches WHERE run_id = ? AND r2_key IS NOT NULL", victim.run_id).toArray();
     for (const r of r2Rows) {
       sql.exec("INSERT OR REPLACE INTO run_retired VALUES(?,?,0)", r.r2_key, r.byte_length);
+      retiredR2 = true;
     }
     sql.exec("DELETE FROM run_batches WHERE run_id = ?", victim.run_id);
     sql.exec("DELETE FROM run_heads WHERE run_id = ?", victim.run_id);
     sql.exec("UPDATE run_usage SET runs = max(0, runs - 1), bytes = max(0, bytes - ?) WHERE slot = 1", victim.total_bytes);
+    evictedRunIds.push(victim.run_id);
     usage = sql.exec("SELECT runs, bytes FROM run_usage WHERE slot = 1").toArray()[0];
   }
-  return true;
+  return { evictedRunIds, retiredR2 };
+}
+
+async function deletePublicRuns(env, owner, runIds) {
+  if (!env.GRAPH || !Array.isArray(runIds) || !runIds.length) return;
+  await initD1(env.GRAPH);
+  for (let i = 0; i < runIds.length; i += 32) {
+    const chunk = runIds.slice(i, i + 32);
+    const placeholders = chunk.map(() => "?").join(",");
+    await env.GRAPH.prepare(`DELETE FROM runs_public WHERE owner = ? AND run_id IN (${placeholders})`)
+      .bind(owner, ...chunk)
+      .run();
+  }
 }
 
 function parseCursor(cursorStr) {
@@ -682,7 +740,10 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
     return "verified";
   };
 
-  let expectedBuildSha256 = null;
+  let expectedBuildSha256 =
+    typeof verifyContext.expectedBuildSha256 === "string" && hashPattern.test(verifyContext.expectedBuildSha256)
+      ? verifyContext.expectedBuildSha256
+      : null;
   let wasmBytes = null;
   let wasmModule = null;
 
@@ -690,26 +751,45 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
   else if (appId === "loomdeep" && verifyContext.realmModule) wasmModule = verifyContext.realmModule;
   else if (appId === "garden" && verifyContext.gardenModule) wasmModule = verifyContext.gardenModule;
 
-  if (env?.STARTER && !verifyContext.verifyEngine && !JS_REDUCERS.has(appId) && !wasmModule) {
-    try {
-      const catRes = await env.STARTER.fetch(new Request("https://starter.internal/try/player/catalog.json"));
-      if (catRes.ok) {
-        const list = await catRes.json().catch(() => null);
-        const entry = Array.isArray(list) ? list.find((e) => e.id === appId) : null;
-        if (entry?.wasmSha256 && hashPattern.test(entry.wasmSha256)) expectedBuildSha256 = entry.wasmSha256;
-      }
-    } catch { /* fallback to direct wasm fetch */ }
+  if (env?.STARTER && !verifyContext.verifyEngine && !JS_REDUCERS.has(appId)) {
+    if (!expectedBuildSha256) {
+      try {
+        const catRes = await env.STARTER.fetch(new Request("https://starter.internal/try/player/catalog.json"));
+        if (catRes.ok) {
+          const list = await catRes.json().catch(() => null);
+          const entry = Array.isArray(list) ? list.find((e) => e.id === appId) : null;
+          if (entry?.wasmSha256 && hashPattern.test(entry.wasmSha256)) expectedBuildSha256 = entry.wasmSha256;
+        }
+      } catch { /* fallback to direct wasm fetch */ }
+    }
 
-    try {
-      const wasmRes = await env.STARTER.fetch(new Request(`https://starter.internal/try/player/apps/${appId}-web.wasm`));
-      if (wasmRes.ok) {
-        wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
-        expectedBuildSha256 = await computeWasmSha256(wasmBytes);
-      }
-    } catch { /* optional starter wasm */ }
+    const candidateUrls = wasmModule
+      ? appId === "driftline"
+        ? ["/try/live/driftline.wasm", `/try/live/${appId}.wasm`, `/try/player/apps/${appId}-web.wasm`]
+        : appId === "garden"
+          ? ["/try/garden/rules.wasm", `/try/player/apps/${appId}-web.wasm`]
+          : appId === "loomdeep"
+            ? ["/try/realms/realm.wasm", `/try/realms/${appId}.wasm`, `/try/player/apps/${appId}-web.wasm`]
+            : [`/try/player/apps/${appId}-web.wasm`]
+      : [`/try/player/apps/${appId}-web.wasm`];
+
+    for (const candidatePath of candidateUrls) {
+      try {
+        const wasmRes = await env.STARTER.fetch(new Request("https://starter.internal" + candidatePath));
+        if (wasmRes.ok) {
+          const bytes = new Uint8Array(await wasmRes.arrayBuffer());
+          if (!expectedBuildSha256) expectedBuildSha256 = await computeWasmSha256(bytes);
+          if (!wasmModule) wasmBytes = bytes;
+          break;
+        }
+      } catch { /* optional starter wasm */ }
+    }
   }
 
-  if (expectedBuildSha256 && hashPattern.test(header.buildSha256) && header.buildSha256 !== expectedBuildSha256) {
+  if (
+    (expectedBuildSha256 && header.buildSha256 !== expectedBuildSha256) ||
+    ((wasmModule || wasmBytes) && !hashPattern.test(header.buildSha256))
+  ) {
     return {
       statusCode: 422,
       result: {
@@ -718,7 +798,7 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
         replayed: false,
         status: "build_mismatch",
         error: "Build SHA-256 mismatch",
-        expectedBuildSha256,
+        ...(expectedBuildSha256 ? { expectedBuildSha256 } : {}),
         actualBuildSha256: header.buildSha256,
         ...(guard ? { leaderboard: guard } : {}),
       },
@@ -739,7 +819,7 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
     createGuest = () => reducer;
     maxSteps = 32768;
   } else if (wasmModule) {
-    createGuest = (seed) => WebWasmApp.fromModule(wasmModule, seed, { buildSha256: header.buildSha256 });
+    createGuest = (seed) => WebWasmApp.fromModule(wasmModule, seed, { buildSha256: expectedBuildSha256 ?? header.buildSha256 });
   } else if (wasmBytes) {
     try {
       const compiled = await WebAssembly.compile(wasmBytes);
@@ -818,17 +898,17 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
       },
     };
   }
-  if (res.status === "partial_budget") {
+  if (res.status === "partial_budget" || res.status === "restored_snapshot_continuation") {
     return {
       statusCode: 200,
       result: {
         ok: true,
         verified: false,
         replayed: false,
-        status: "partial_budget",
-        verifiedUpToSeq: res.verifiedUpToSeq,
+        status: res.status,
+        ...(res.verifiedUpToSeq !== undefined ? { verifiedUpToSeq: res.verifiedUpToSeq } : {}),
         trust: res.offline ? "offline" : "self_reported",
-        reason: res.reason,
+        ...(res.reason ? { reason: res.reason } : {}),
         ...(guard ? { leaderboard: guard } : {}),
       },
     };
@@ -888,72 +968,85 @@ export async function serveRuns(state, env, request) {
     let parsed;
     try { parsed = validateStartHeader(payload.body); } catch (e) { return fail(400, e.message); }
     const { header, headerJson, headerBytes, pinned } = parsed;
-    return storage.transactionSync(() => {
-      const existing = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", header.runId).toArray()[0];
-      if (existing) {
-        if (
-          existing.app_id === header.appId &&
-          existing.build_sha256 === header.buildSha256 &&
-          existing.seed === header.seed &&
-          existing.settings_hash === header.settingsHash &&
-          existing.started_at === header.startedAt
-        ) {
-          return jsonReply({ ok: true, duplicate: true, run: summarizeRow(existing) });
+    let txResult;
+    try {
+      txResult = storage.transactionSync(() => {
+        const existing = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", header.runId).toArray()[0];
+        if (existing) {
+          if (existing.header_json === headerJson && Boolean(existing.pinned) === Boolean(pinned)) {
+            return { ok: true, duplicate: true, run: summarizeRow(existing), evictedRunIds: [], retiredR2: false };
+          }
+          return { conflict: true };
         }
-        return fail(409, "Run ID already exists with a different header.");
-      }
-      if (!evictOldestRunsIfNeeded(sql, 1, headerBytes)) {
-        return fail(413, "Run storage quota reached.");
-      }
-      const now = Date.now();
-      sql.exec(
-        `INSERT INTO run_heads(
-          run_id, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
-          seed, settings_hash, started_at, ended_at, status, last_mode, next_seq, last_now_ms,
-          frame_count, total_bytes, updates, ticks, rounds, offline, next_tick_assisted,
-          settings_changed, restarted, pinned, public_graph, private_archive, trust, replayed,
-          score, metric, final_state_hash, graph_action_id, header_json, updated_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        header.runId,
-        header.appId,
-        header.appVersion,
-        header.buildSha256,
-        header.modeRoot,
-        header.worldId ?? null,
-        header.cabinetId ?? null,
-        header.instanceId ?? null,
-        header.seed,
-        header.settingsHash,
-        header.startedAt,
-        null,
-        "active",
-        "awaiting_start",
-        1,
-        null,
-        0,
-        headerBytes,
-        0,
-        0,
-        1,
-        Number(header.offline),
-        0,
-        0,
-        0,
-        Number(pinned),
-        Number(header.consent.publicGraph),
-        Number(header.consent.privateArchive),
-        header.offline ? "offline" : "self_reported",
-        0,
-        null,
-        null,
-        null,
-        null,
-        headerJson,
-        now,
-      );
-      sql.exec("UPDATE run_usage SET runs = runs + 1, bytes = bytes + ? WHERE slot = 1", headerBytes);
-      const inserted = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", header.runId).toArray()[0];
-      return jsonReply({ ok: true, run: summarizeRow(inserted), row: inserted });
+        const ev = evictOldestRunsIfNeeded(sql, 1, headerBytes);
+        const now = Date.now();
+        sql.exec(
+          `INSERT INTO run_heads(
+            run_id, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+            seed, settings_hash, started_at, ended_at, status, last_mode, next_seq, last_now_ms,
+            frame_count, total_bytes, updates, ticks, rounds, offline, next_tick_assisted,
+            settings_changed, restarted, pinned, public_graph, private_archive, trust, replayed,
+            score, metric, final_state_hash, graph_action_id, header_json, updated_at
+          ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          header.runId,
+          header.appId,
+          header.appVersion,
+          header.buildSha256,
+          header.modeRoot,
+          header.worldId ?? null,
+          header.cabinetId ?? null,
+          header.instanceId ?? null,
+          header.seed,
+          header.settingsHash,
+          header.startedAt,
+          null,
+          "active",
+          "awaiting_start",
+          1,
+          null,
+          0,
+          headerBytes,
+          0,
+          0,
+          1,
+          Number(header.offline),
+          0,
+          0,
+          0,
+          Number(pinned),
+          Number(header.consent.publicGraph),
+          Number(header.consent.privateArchive),
+          header.offline ? "offline" : "self_reported",
+          0,
+          null,
+          null,
+          null,
+          null,
+          headerJson,
+          now,
+        );
+        sql.exec("UPDATE run_usage SET runs = runs + 1, bytes = bytes + ? WHERE slot = 1", headerBytes);
+        const inserted = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", header.runId).toArray()[0];
+        return {
+          ok: true,
+          run: summarizeRow(inserted),
+          row: inserted,
+          evictedRunIds: ev.evictedRunIds,
+          retiredR2: ev.retiredR2,
+        };
+      });
+    } catch (e) {
+      if (e instanceof QuotaExceededError) return fail(413, e.message);
+      throw e;
+    }
+    if (txResult.conflict) return fail(409, "Run ID already exists with a different header.");
+    if (txResult.retiredR2) await scheduleRunsAlarm(storage);
+    return jsonReply({
+      ok: true,
+      ...(txResult.duplicate ? { duplicate: true } : {}),
+      run: txResult.run,
+      ...(txResult.row ? { row: txResult.row } : {}),
+      ...(txResult.evictedRunIds?.length ? { evictedRunIds: txResult.evictedRunIds } : {}),
     });
   }
 
@@ -961,7 +1054,7 @@ export async function serveRuns(state, env, request) {
     const runId = payload.runId;
     if (!validRunId(runId)) return fail(400, "Invalid runId.");
     let batch;
-    try { batch = normalizeBatchFrames(payload.body); } catch (e) { return fail(400, e.message); }
+    try { batch = normalizeBatchFrames(payload.body); } catch (e) { return fail(e.status || 400, e.message); }
     if (!admitDoRate(sql, batch.bytes.length)) return fail(429, "Rate limit exceeded.");
 
     const existingHead = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
@@ -1011,37 +1104,37 @@ export async function serveRuns(state, env, request) {
       }
     }
 
+    let txOut;
     try {
-      return storage.transactionSync(() => {
+      txOut = storage.transactionSync(() => {
         const head = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
-        if (!head) return fail(404, "Run not found.");
+        if (!head) return { failStatus: 404, failMsg: "Run not found." };
         if (startSeq < head.next_seq) {
           const prior = sql
             .exec("SELECT end_seq, sha256 FROM run_batches WHERE run_id = ? AND start_seq = ?", runId, startSeq)
             .toArray()[0];
           if (prior && prior.end_seq === endSeq && prior.sha256 === batch.sha256) {
-            return jsonReply({ ok: true, duplicate: true, nextSeq: head.next_seq, run: summarizeRow(head), row: head });
+            return { ok: true, duplicate: true, nextSeq: head.next_seq, run: summarizeRow(head), row: head };
           }
-          return fail(409, "Concurrent frames conflict.", { expectedSeq: head.next_seq });
+          return { failStatus: 409, failMsg: "Concurrent frames conflict.", failExtra: { expectedSeq: head.next_seq } };
         }
-        if (startSeq !== head.next_seq) return fail(409, "Sequence mismatch.", { expectedSeq: head.next_seq });
-        if (head.status === "ended") return fail(409, "Run has already ended.");
+        if (startSeq !== head.next_seq) return { failStatus: 409, failMsg: "Sequence mismatch.", failExtra: { expectedSeq: head.next_seq } };
+        if (head.status === "ended") return { failStatus: 409, failMsg: "Run has already ended." };
         if (head.frame_count + batch.frames.length > RUN_MAX_FRAMES || head.total_bytes + batch.bytes.length > RUN_MAX_BYTES) {
-          return fail(413, "Run exceeds frame or byte limit.");
-        }
-        if (!evictOldestRunsIfNeeded(sql, 0, batch.bytes.length)) {
-          return fail(413, "Run storage quota reached.");
+          return { failStatus: 413, failMsg: "Run exceeds frame or byte limit." };
         }
 
         const nextState = advanceHeadState(head, batch.frames);
-        if (nextState.error) return fail(nextState.status, nextState.error);
+        if (nextState.error) return { failStatus: nextState.status, failMsg: nextState.error };
 
         if (useR2) {
           const lease = sql
             .exec("DELETE FROM run_retired WHERE r2_key = ? AND expires > ? RETURNING r2_key", r2Key, Date.now())
             .toArray();
-          if (!lease.length) return fail(503, "Batch lease expired.");
+          if (!lease.length) return { failStatus: 503, failMsg: "Batch lease expired." };
         }
+
+        const ev = evictOldestRunsIfNeeded(sql, 0, batch.bytes.length);
 
         const now = Date.now();
         sql.exec(
@@ -1085,19 +1178,36 @@ export async function serveRuns(state, env, request) {
         );
         sql.exec("UPDATE run_usage SET bytes = bytes + ? WHERE slot = 1", batch.bytes.length);
         const updated = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
-        return jsonReply({
+        return {
           ok: true,
           nextSeq: updated.next_seq,
           run: summarizeRow(updated),
           row: updated,
           justEnded: head.status !== "ended" && updated.status === "ended",
-        });
+          evictedRunIds: ev.evictedRunIds,
+          retiredR2: ev.retiredR2,
+        };
       });
+    } catch (e) {
+      if (r2Key) sql.exec("UPDATE run_retired SET expires = 0 WHERE r2_key = ?", r2Key);
+      if (e instanceof QuotaExceededError) return fail(413, e.message);
+      throw e;
     } finally {
-      if (r2Key) {
+      if (r2Key && (!txOut || txOut.failStatus)) {
         sql.exec("UPDATE run_retired SET expires = 0 WHERE r2_key = ?", r2Key);
       }
     }
+    if (txOut.failStatus) return fail(txOut.failStatus, txOut.failMsg, txOut.failExtra);
+    if (txOut.retiredR2) await scheduleRunsAlarm(storage);
+    return jsonReply({
+      ok: true,
+      ...(txOut.duplicate ? { duplicate: true } : {}),
+      nextSeq: txOut.nextSeq,
+      run: txOut.run,
+      row: txOut.row,
+      ...(txOut.justEnded !== undefined ? { justEnded: txOut.justEnded } : {}),
+      ...(txOut.evictedRunIds?.length ? { evictedRunIds: txOut.evictedRunIds } : {}),
+    });
   }
 
   if (op === "list_mine") {
@@ -1152,12 +1262,23 @@ export async function serveRuns(state, env, request) {
     const row = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", payload.runId).toArray()[0];
     if (!row) return fail(404, "Run not found.");
     const now = Date.now();
+    const isReplayed = Boolean(payload.replayed);
+    const nextScore = isPoolApp(row.app_id)
+      ? null
+      : isReplayed
+        ? (payload.score ?? null)
+        : (payload.score ?? row.score ?? null);
+    const nextMetric = isPoolApp(row.app_id)
+      ? null
+      : isReplayed
+        ? (payload.metric ?? null)
+        : (payload.metric ?? row.metric ?? null);
     sql.exec(
       "UPDATE run_heads SET trust = ?, replayed = ?, score = ?, metric = ?, final_state_hash = coalesce(?, final_state_hash), graph_action_id = coalesce(?, graph_action_id), updated_at = ? WHERE run_id = ?",
       payload.trust,
-      Number(Boolean(payload.replayed)),
-      isPoolApp(row.app_id) ? null : payload.score ?? row.score ?? null,
-      isPoolApp(row.app_id) ? null : payload.metric ?? row.metric ?? null,
+      Number(isReplayed),
+      nextScore,
+      nextMetric,
       payload.finalStateHash ?? null,
       payload.graphActionId ?? null,
       now,
@@ -1194,15 +1315,51 @@ export async function serveRuns(state, env, request) {
   return fail(400, "Unknown run operation.");
 }
 
+function parseAcceptQuality(acceptHeader, targetType) {
+  const items = String(acceptHeader || "").split(",");
+  let bestQ = -1;
+  let bestSpec = -1;
+  let firstPos = Infinity;
+  const wildcardType = targetType.split("/")[0] + "/*";
+  for (let idx = 0; idx < items.length; idx++) {
+    const parts = items[idx].trim().split(";").map((s) => s.trim());
+    const media = (parts[0] || "").toLowerCase();
+    if (!media) continue;
+    let spec = -1;
+    if (media === targetType) spec = 3;
+    else if (media === wildcardType) spec = 2;
+    else if (media === "*/*") spec = 1;
+    if (spec === -1) continue;
+    let q = 1;
+    for (let j = 1; j < parts.length; j++) {
+      const m = /^q\s*=\s*(\d(?:\.\d{0,3})?)$/i.exec(parts[j]);
+      if (m) {
+        const val = Number(m[1]);
+        if (Number.isFinite(val) && val >= 0 && val <= 1) q = val;
+      }
+    }
+    if (spec > bestSpec || (spec === bestSpec && q > bestQ)) {
+      bestSpec = spec;
+      bestQ = q;
+      firstPos = idx;
+    }
+  }
+  return { q: bestQ, spec: bestSpec, pos: firstPos };
+}
+
 function prefersHtml(request, url) {
   const fmt = url.searchParams.get("format");
   if (fmt === "html") return true;
   if (fmt === "json") return false;
   const accept = request.headers.get("accept") || "";
-  const htmlIdx = accept.indexOf("text/html");
-  if (htmlIdx === -1) return false;
-  const jsonIdx = accept.indexOf("application/json");
-  return jsonIdx === -1 || htmlIdx < jsonIdx;
+  if (!accept.trim()) return false;
+  const html = parseAcceptQuality(accept, "text/html");
+  if (html.q <= 0 || html.spec < 2) return false;
+  const json = parseAcceptQuality(accept, "application/json");
+  if (json.q <= 0) return html.q > 0;
+  if (html.q !== json.q) return html.q > json.q;
+  if (html.spec !== json.spec) return html.spec > json.spec;
+  return html.pos < json.pos;
 }
 
 function viewerHtmlPage(runId) {
@@ -1271,6 +1428,9 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       });
       const data = await res.json();
       if (!res.ok) return jsonReply(data, res.status);
+      if (data.evictedRunIds?.length) {
+        await deletePublicRuns(env, viewer, data.evictedRunIds);
+      }
       if (data.row?.public_graph) {
         await syncPublicD1(env, viewer, data.row);
       }
@@ -1299,6 +1459,9 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       });
       const data = await res.json();
       if (!res.ok) return jsonReply(data, res.status);
+      if (data.evictedRunIds?.length) {
+        await deletePublicRuns(env, viewer, data.evictedRunIds);
+      }
       let actionId = data.row?.graph_action_id ?? null;
       if (data.row?.public_graph) {
         if (data.justEnded && !actionId) {
@@ -1343,12 +1506,21 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       const outcome = await verifyServerRun(stored, env, verifyContext);
       if (outcome.statusCode === 200) {
         let actionId = stored.row.graph_action_id ?? null;
+        const isReplayed = Boolean(outcome.result.replayed);
         const nextRowPreview = {
           ...stored.row,
           trust: outcome.result.trust,
-          replayed: Number(Boolean(outcome.result.replayed)),
-          score: outcome.result.score ?? stored.row.score,
-          metric: outcome.result.metric ?? stored.row.metric,
+          replayed: Number(isReplayed),
+          score: isPoolApp(stored.row.app_id)
+            ? null
+            : isReplayed
+              ? (outcome.result.score ?? null)
+              : (outcome.result.score ?? stored.row.score ?? null),
+          metric: isPoolApp(stored.row.app_id)
+            ? null
+            : isReplayed
+              ? (outcome.result.metric ?? null)
+              : (outcome.result.metric ?? stored.row.metric ?? null),
           final_state_hash: outcome.result.finalStateHash ?? stored.row.final_state_hash,
         };
         if (stored.row.public_graph && outcome.result.replayed) {
