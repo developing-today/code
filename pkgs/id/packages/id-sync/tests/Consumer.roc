@@ -346,3 +346,25 @@ expect {
         _ => Bool.False
     }
 }
+
+replay_page_matches_model : Outbox.Queue(Str), U64, U64 -> Bool
+replay_page_matches_model = |queue, cursor, limit| {
+    numbered = [(21.U64, "first"), (22.U64, "second"), (23.U64, "third")]
+    wanted = List.take_first(List.keep_if(numbered, |(id, _)| id > cursor), limit)
+    match Outbox.replay_after(queue, cursor, limit) {
+        Ok(page) => match List.first(wanted) {
+            Ok((first_id, _)) => page.first == first_id and page.items == List.map(wanted, |(_, payload)| payload)
+            Err(_) => Bool.False
+        }
+        Err(ZeroLimit) => limit == 0
+        Err(Empty) => limit > 0 and cursor == 23
+        Err(BeyondTail) => limit > 0 and cursor > 23
+        Err(Exhausted) => Bool.False
+    }
+}
+
+expect {
+    fixture_queue = Outbox.restore(20, ["first", "second", "third"], 3) ?? crash "valid fixture"
+    List.all([0, 19, 20, 21, 22, 23, 24, 18446744073709551615], |cursor|
+        List.all([0, 1, 2, 3, 20], |limit| replay_page_matches_model(fixture_queue, cursor, limit)))
+}
