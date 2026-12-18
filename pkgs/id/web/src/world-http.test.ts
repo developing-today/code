@@ -160,10 +160,12 @@ describe("resolveCurrentWorldRelease request bounds", () => {
     ({ ok: true, status: 200, json: async () => body, arrayBuffer: async () => new ArrayBuffer(0) }) as Response;
 
   it("fails a never-resolving request with the typed timeout error inside the bound", async () => {
-    const fetcher = vi.fn((_url: string, init: RequestInit) =>
-      new Promise<Response>((_resolve, reject) => {
-        init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
-      })) as unknown as typeof fetch;
+    const fetcher = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    ) as unknown as typeof fetch;
     const started = Date.now();
     const error = await resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 25 }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(WorldRequestTimeoutError);
@@ -193,10 +195,12 @@ describe("resolveCurrentWorldRelease request bounds", () => {
   });
 
   it("does not retry an HTTP error response", async () => {
-    const fetcher = vi.fn(async () =>
-      ({ ok: false, status: 503, json: async () => ({}) }) as Response) as unknown as typeof fetch;
-    await expect(resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 1_000 }))
-      .rejects.toThrow("Release unavailable: proof request returned 503");
+    const fetcher = vi.fn(
+      async () => ({ ok: false, status: 503, json: async () => ({}) }) as Response,
+    ) as unknown as typeof fetch;
+    await expect(resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 1_000 })).rejects.toThrow(
+      "Release unavailable: proof request returned 503",
+    );
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

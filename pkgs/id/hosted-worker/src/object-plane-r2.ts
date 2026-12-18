@@ -277,16 +277,13 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   }
 
   private async readVerified(
-    contentId: string, capability: ObjectReadCapability, now: string, maxBytes?: number,
+    contentId: string,
+    capability: ObjectReadCapability,
+    now: string,
+    maxBytes?: number,
   ): Promise<ReadResult> {
     const id = parseContentId(contentId);
-    await verifyReadCapability(
-      this.capabilityKey,
-      id,
-      this.partition,
-      capability,
-      now,
-    );
+    await verifyReadCapability(this.capabilityKey, id, this.partition, capability, now);
     const key = publishedKey(this.partition, id);
     let overLimit = false;
     const stores: R2BucketLike[] = [this.primary, ...this.replicaBuckets];
@@ -298,7 +295,8 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         overLimit ||= found.size > maxBytes;
         continue;
       }
-      const bytes = maxBytes === undefined ? await readAllBytes(found.body) : await readCappedBody(found.body, found.size);
+      const bytes =
+        maxBytes === undefined ? await readAllBytes(found.body) : await readCappedBody(found.body, found.size);
       if (bytes === null) continue;
       // Verified-replica fallback: serve only bytes whose hash
       // matches the address; a corrupt or stale replica is skipped,

@@ -1,7 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, tenantWorkerStub, userStub } from "../src/routing.ts";
+import {
+  FailClosed,
+  blobsBindingFor,
+  parseBindingId,
+  parseJurisdiction,
+  tenantWorkerStub,
+  userStub,
+} from "../src/routing.ts";
 import {
   mintWorldBlobReadCapability,
   verifyWorldBlobReadCapability,
@@ -369,7 +376,9 @@ test("Wrangler scaffolds declare distinct world blob buckets per jurisdiction", 
     for (const jurisdiction of ["us", "eu", "fedramp"]) {
       assert.match(
         config,
-        new RegExp(`\\[\\[r2_buckets\\]\\]\\s+binding = "WORLD_BLOBS_${jurisdiction.toUpperCase()}"\\s+bucket_name = "${bucketPrefix}-${jurisdiction}"`),
+        new RegExp(
+          `\\[\\[r2_buckets\\]\\]\\s+binding = "WORLD_BLOBS_${jurisdiction.toUpperCase()}"\\s+bucket_name = "${bucketPrefix}-${jurisdiction}"`,
+        ),
         `${file} declares its own ${jurisdiction} world bucket`,
       );
     }
@@ -379,10 +388,20 @@ test("Wrangler scaffolds declare distinct world blob buckets per jurisdiction", 
 test("world blob binding fails closed on an unverified jurisdiction before bucket access", () => {
   const calls: string[] = [];
   const bucket = {
-    head: async () => { calls.push("head"); return null; },
-    get: async () => { calls.push("get"); return null; },
-    put: async () => { calls.push("put"); },
-    delete: async () => { calls.push("delete"); },
+    head: async () => {
+      calls.push("head");
+      return null;
+    },
+    get: async () => {
+      calls.push("get");
+      return null;
+    },
+    put: async () => {
+      calls.push("put");
+    },
+    delete: async () => {
+      calls.push("delete");
+    },
   };
   const env = { WORLD_BLOBS_US: bucket, WORLD_BLOBS_EU: bucket, WORLD_BLOBS_FEDRAMP: bucket };
 
@@ -426,15 +445,33 @@ test("world blob read capabilities bind world, jurisdiction, content, and expiry
 
   await verifyWorldBlobReadCapability(key, world, contentId, cap, "2029-12-31T23:59:59.000Z");
   await assert.rejects(
-    verifyWorldBlobReadCapability(key, { jurisdiction: "us", name: "beta" }, contentId, cap, "2029-12-31T23:59:59.000Z"),
+    verifyWorldBlobReadCapability(
+      key,
+      { jurisdiction: "us", name: "beta" },
+      contentId,
+      cap,
+      "2029-12-31T23:59:59.000Z",
+    ),
     (error: unknown) => error instanceof FailClosed && error.code === "capability_wrong_world",
   );
   await assert.rejects(
-    verifyWorldBlobReadCapability(key, { jurisdiction: "eu", name: "alpha" }, contentId, cap, "2029-12-31T23:59:59.000Z"),
+    verifyWorldBlobReadCapability(
+      key,
+      { jurisdiction: "eu", name: "alpha" },
+      contentId,
+      cap,
+      "2029-12-31T23:59:59.000Z",
+    ),
     (error: unknown) => error instanceof FailClosed && error.code === "capability_wrong_world",
   );
   await assert.rejects(
-    verifyWorldBlobReadCapability(key, world, contentId, { ...cap, contentId: "c".repeat(64) }, "2029-12-31T23:59:59.000Z"),
+    verifyWorldBlobReadCapability(
+      key,
+      world,
+      contentId,
+      { ...cap, contentId: "c".repeat(64) },
+      "2029-12-31T23:59:59.000Z",
+    ),
     (error: unknown) => error instanceof FailClosed && error.code === "capability_wrong_object",
   );
   await assert.rejects(
