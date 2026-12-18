@@ -44,7 +44,7 @@ application platform built on the Iroh networking stack.
 
 The code lives in the Cargo workspace at `pkgs/id/` in `developing-today/code`.
 It includes the root `id` facade, crates under `pkgs/id/crates/`, firmware,
-and workspace examples such as `flock-rapier-replay`. See
+and workspace example packages such as `id-flock-rapier-replay`. See
 [The crates](library/crates.md) for the inventory, or use
 `cargo metadata --no-deps --format-version 1` from `pkgs/id/` for the
 workspace membership of your checkout.
