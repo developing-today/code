@@ -12,6 +12,20 @@ import java.util.Set;
 import static org.junit.Assert.*;
 
 public final class OfflineBundleStoreTest {
+    @Test public void downloadUsesExactLaunchpadOriginAndInstalledRoute() throws Exception {
+        // Oracle: public download and WebView resolve to the same catalog resource.
+        var url = OfflineBundleStore.downloadUrl("tide-lines");
+        assertEquals("https://id-launchpad.developing-today.workers.dev/try/player/apps/tide-lines-web.wasm",
+                url.toExternalForm());
+        var local = OfflineAssets.ROOT + "apps/tide-lines-web.wasm";
+        assertEquals(url.getPath().substring(1), OfflineAssets.resolve(local, false, Set.of("tide-lines")));
+        assertNull(OfflineAssets.resolve(local, true, Set.of("tide-lines")));
+        assertNull(OfflineAssets.resolve(local, false, Set.of()));
+        for (String invalid : new String[]{"../x", "x?y", "x#y", "x/y", "x%2Fy", ""}) {
+            assertThrows(IllegalArgumentException.class, () -> OfflineBundleStore.downloadUrl(invalid));
+        }
+    }
+
     private static byte[] wasm(int... payload) {
         byte[] bytes = new byte[8 + payload.length];
         byte[] header = {0, 0x61, 0x73, 0x6d, 1, 0, 0, 0};

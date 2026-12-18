@@ -14,7 +14,7 @@ echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $stage/g
 unzip -qo "$stage/gradle.zip" -d "$stage"
 
 "$stage/gradle-8.11.1/bin/gradle" --no-daemon --max-workers=2 --console=plain \
-  -PlaunchpadUnsignedInputs=true :launchpad:assembleDebug :launchpad:assembleRelease \
+  -PlaunchpadUnsignedInputs=true :launchpad:assembleRelease \
   :launchpad:testReleaseUnitTest :launchpad:testDebugUnitTest
 
 out=launchpad/build/release-input
@@ -30,15 +30,12 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     catalog = json.loads(apk.read("assets/try/player/catalog.json"))
     if not catalog or catalog != [a for a in roster if not a.get("service")]:
         raise SystemExit("Android and Worker catalogs disagree")
-    packaged = set(apk.namelist())
     for app in catalog:
         path = "try/player/apps/" + app["id"] + "-web.wasm"
         data = (Path("../../id-explorer/built") / path).read_bytes()
-        if not data.startswith(b"\0asm"):
-            raise SystemExit("Invalid Worker offline module " + path)
-        if "assets/" + path in packaged:
-            raise SystemExit("Offline module must be stored privately, not in the APK: " + path)
-    print(f"Verified {len(catalog)} Worker modules stay outside the APK.")
+        if not data.startswith(b"\0asm") or apk.read("assets/" + path) != data:
+            raise SystemExit("Missing or different offline module " + path)
+    print(f"Verified {len(catalog)} offline apps against the Worker build.")
 PY
 tar -C ../../id-explorer/built -czf "$out/id-launchpad-web.tar.gz" try
 sha256sum "$out"/*

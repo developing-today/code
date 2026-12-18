@@ -21,11 +21,20 @@ val seedCatalog by tasks.registering(Sync::class) {
     // Android job. A catalog-only build remains possible without Roc.
     from(rootProject.file("../../id-explorer/built/try/player")) {
         into("try/player")
-        // App modules are downloaded into the app-private offline store. Keeping
-        // them out of APK assets makes each app independently removable.
         include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css")
     }
     into(layout.buildDirectory.dir("generated/catalogAssets"))
+}
+
+// Release and ordinary debug installations always keep offline assets.
+// Exercise private storage in a separate debug installation only.
+val privateTrial = providers.gradleProperty("launchpadPrivateModules").orNull == "true"
+val seedModules by tasks.registering(Sync::class) {
+    from(rootProject.file("../../id-explorer/built/try/player")) {
+        include("apps/*-web.wasm")
+        into("try/player")
+    }
+    into(layout.buildDirectory.dir("generated/moduleAssets"))
 }
 
 val slot = providers.gradleProperty("launchpadDebugSlot").orNull
@@ -45,18 +54,23 @@ val releaseIdentity = Properties().apply {
 android {
     namespace = "today.developing.id.launchpad"
     compileSdk = 35
+    buildFeatures { buildConfig = true }
+    sourceSets.getByName("release").assets.srcDir(seedModules)
+    if (!privateTrial) sourceSets.getByName("debug").assets.srcDir(seedModules)
     // AGP must never use its generated debug keystore. Both variants go
     // through the same certificate-pinned signer after packaging.
     buildTypes.getByName("release") {
         signingConfig = null
     }
     buildTypes.getByName("debug") {
-        applicationIdSuffix = debugSuffix
+        applicationIdSuffix = debugSuffix + if (privateTrial) ".privatepreview" else ""
+        buildConfigField("boolean", "PRIVATE_MODULES", privateTrial.toString())
         signingConfig = null
     }
     defaultConfig {
         applicationId = "today.developing.id.launchpad"
         minSdk = 26
+        buildConfigField("boolean", "PRIVATE_MODULES", "false")
         targetSdk = 35
         versionCode = releaseIdentity.getProperty("versionCode").toInt()
         versionName = releaseIdentity.getProperty("versionName")
@@ -102,7 +116,8 @@ if (!transportOnly) {
 }
 
 tasks.withType<Test>().configureEach {
-    dependsOn(seedCatalog)
+    dependsOn(seedCatalog, seedModules)
+    // Stage any available modules separately from shared shell assets.
     val assets = layout.buildDirectory.dir("generated/catalogAssets")
     inputs.dir(assets)
     systemProperty("launchpad.assets", assets.get().asFile.absolutePath)

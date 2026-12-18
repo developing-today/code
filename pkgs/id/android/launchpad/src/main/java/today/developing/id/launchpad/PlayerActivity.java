@@ -35,6 +35,7 @@ import java.io.InputStreamReader;
 import java.io.SequenceInputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -66,13 +67,19 @@ public final class PlayerActivity extends Activity {
         String path = OfflineAssets.PATH;
         try (JsonReader json = new JsonReader(new InputStreamReader(
                 assets.open(path + "catalog.json"), StandardCharsets.UTF_8))) {
+            Set<String> modules = Collections.emptySet();
+            if (!BuildConfig.PRIVATE_MODULES) {
+                String[] files = assets.list(path + "apps");
+                if (files != null) modules = new HashSet<>(Arrays.asList(files));
+            }
             json.beginArray();
             while (json.hasNext()) {
                 json.beginObject();
                 while (json.hasNext()) {
                     if ("id".equals(json.nextName())) {
                         String id = json.nextString();
-                        if (OfflineBundleStore.validId(id)) ids.add(id);
+                        if (OfflineBundleStore.validId(id) &&
+                                (BuildConfig.PRIVATE_MODULES || modules.contains(id + "-web.wasm"))) ids.add(id);
                     } else json.skipValue();
                 }
                 json.endObject();
@@ -86,6 +93,7 @@ public final class PlayerActivity extends Activity {
     }
 
     private static Set<String> catalog(Context context) {
+        if (!BuildConfig.PRIVATE_MODULES) return bundledIds(context.getAssets());
         Set<String> ids = new HashSet<>(new OfflineBundleStore(context.getFilesDir()).installedIds());
         ids.retainAll(bundledIds(context.getAssets()));
         return Collections.unmodifiableSet(ids);
@@ -98,6 +106,10 @@ public final class PlayerActivity extends Activity {
     public static void open(Context context, String id) {
         if (!available(context, id)) {
             Toast.makeText(context, "This app needs the online player.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!BuildConfig.PRIVATE_MODULES) {
+            launch(context, id);
             return;
         }
         OfflineBundleStore store = new OfflineBundleStore(context.getFilesDir());
@@ -135,7 +147,7 @@ public final class PlayerActivity extends Activity {
             String problem = null;
             HttpsURLConnection request = null;
             try {
-                URL url = new URL(Catalog.ORIGIN + OfflineAssets.PATH + "apps/" + id + "-web.wasm");
+                URL url = OfflineBundleStore.downloadUrl(id);
                 request = (HttpsURLConnection) url.openConnection();
                 request.setInstanceFollowRedirects(false);
                 request.setConnectTimeout(7500);
@@ -153,8 +165,9 @@ public final class PlayerActivity extends Activity {
             }
             final String result = problem;
             main.post(() -> {
+                if (activity.isDestroyed()) return;
                 if (progress.isShowing()) progress.dismiss();
-                if (activity.isFinishing() || activity.isDestroyed()) return;
+                if (activity.isFinishing()) return;
                 if (result == null) launch(activity, id);
                 else Toast.makeText(activity, result, Toast.LENGTH_LONG).show();
             });
@@ -393,7 +406,7 @@ public final class PlayerActivity extends Activity {
             String path = OfflineAssets.resolve(request.getUrl().toString(), request.isForMainFrame(), ids);
             if (path != null && "GET".equals(request.getMethod())) {
                 try {
-                    InputStream content = path.endsWith(".wasm")
+                    InputStream content = BuildConfig.PRIVATE_MODULES && path.endsWith(".wasm")
                             ? bundles.openAssetPath(path) : assets.open(path);
                     if (content == null) throw new IOException("Offline module is not installed");
                     if (path.endsWith("player.css")) {

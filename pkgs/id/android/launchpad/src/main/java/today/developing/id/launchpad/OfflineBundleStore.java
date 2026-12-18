@@ -5,6 +5,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URL;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -46,6 +47,11 @@ final class OfflineBundleStore {
 
     static boolean validId(String id) {
         return id != null && id.matches("[a-z0-9][a-z0-9-]{0,79}");
+    }
+
+    static URL downloadUrl(String id) throws IOException {
+        if (!validId(id)) throw new IllegalArgumentException("Invalid offline module ID");
+        return new URL(Catalog.ORIGIN + "/" + OfflineAssets.PATH + "apps/" + id + "-web.wasm");
     }
 
     private File module(String id) {
