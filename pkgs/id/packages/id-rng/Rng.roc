@@ -13,6 +13,16 @@ Rng := {}.{
         U64.bitwise_xor(b, U64.shl_wrap(b, 17))
     }
 
+    ## The Park–Miller step with multiplier 48271, used by seeded maze
+    ## and cave games. Zero stays zero; choose start-state policy in the
+    ## app. Reduce before multiplication so the full U64 input is safe.
+    ## This deterministic transition is not for security-sensitive use.
+    park_miller_step : U64 -> U64
+    park_miller_step = |state| {
+        modulus = 2147483647.U64
+        ((state % modulus) * 48271) % modulus
+    }
+
     ## Skip raw state transitions without building a draw history.
     ## This does not skip balanced draws, which consume a variable
     ## number of transitions. Zero transitions preserve the raw state.
