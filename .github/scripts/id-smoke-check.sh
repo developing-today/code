@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [--print] <core|cli|web|render|reach|book|roster> [...]" >&2
+  echo "usage: $0 [--print] <core|cli|web|render|netsim|reach|book|roster> [...]" >&2
   exit 2
 }
 
@@ -16,7 +16,7 @@ fi
 seen=:
 for check in "$@"; do
   case "$check" in
-  core | cli | web | render | reach | book | roster) ;;
+  core | cli | web | render | netsim | reach | book | roster) ;;
   *) usage ;;
   esac
   [[ $seen != *":$check:"* ]] || usage
@@ -63,6 +63,7 @@ for check in "$@"; do
   cli) run_test id-cli --lib app_manifest::tests ;;
   web) run_test id-web --lib templates::tests ;;
   render) run_test id-render --test pipeline ;;
+  netsim) run . bash pkgs/id/examples/id-netsim/verify.sh tests::adjacent_trace_windows_reconstruct_seeded_replay ;;
   reach) run . bash .github/scripts/check-rust-module-reach.sh . pkgs/id ;;
   book) run . python3 -B scripts/docs-check/check_books.py --book id ;;
   roster) run . python3 -B pkgs/id/scripts/app_roster.py --check ;;
