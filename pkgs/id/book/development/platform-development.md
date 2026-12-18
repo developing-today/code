@@ -174,8 +174,10 @@ fleet queue dispatch --repo developing-today/code --ref "$ref" \
 
 Choose `mac`, `windows`, or `gnome`. A path shown as `<not rendered>` may
 be intentionally excluded by a conditional. Differences are printed for
-review; they do not fail the command. An unreadable or invalid fixture does
-fail. A zero-difference result only covers declared roles in these artifacts.
+review and do not fail the command by default. For a fixture that should
+match, insert `--check` before the platform name to print differences and
+return a failure status. Unreadable or invalid fixtures fail in either mode.
+A zero-difference result only covers declared roles in these artifacts.
 It does not prove accessible names, action identity, keyboard focus, or what
 assistive technology announces.
 
