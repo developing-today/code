@@ -224,3 +224,14 @@ expect {
 expect Rng.balanced_deal_prefix(0, ["kept"], 0) == Ok({ state: 0, cards: [], remaining: ["kept"] })
 expect Rng.balanced_deal_prefix(0, ["a"], 2) == Err(TooManyDraws)
 expect Rng.balanced_deal_prefix(1, List.repeat(0.U8, 257), 0) == Err(TooManyCards)
+
+expect Rng.advance_steps(0, 0) == Ok(0.U64)
+expect Rng.advance_steps(0, 1) == Ok(8748534153485358512.U64)
+expect Rng.advance_steps(42, 4096) == Ok(3256314879451204307.U64)
+expect Rng.advance_steps(42, 4097) == Err(TooManySteps)
+expect {
+    start = Rng.initialize(3)
+    after = Rng.advance_steps(start, 5) ?? crash "five transitions"
+    tail = Rng.advance_steps(after, 7) ?? crash "seven transitions"
+    tail == replay(start, 12).state and tail == 2218958084732182517.U64
+}

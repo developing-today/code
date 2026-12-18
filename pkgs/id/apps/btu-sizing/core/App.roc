@@ -158,7 +158,7 @@ apply = |model, words| {
 }
 
 ## Whole numbers of at most `width` digits, with no sign or leading zero.
-whole : Str, U64 -> Result(U64, [Bad])
+whole : Str, U64 -> Try(U64, [Bad])
 whole = |text, width| {
     bytes = Str.to_utf8(text)
     size = List.len(bytes)
@@ -195,7 +195,7 @@ watts : U64 -> U64
 watts = |btu| (btu * 29307107 + 50000000) / 100000000
 
 ## The smallest standard size that covers the load, if any does.
-size_for : U64 -> Result(U64, [TooBig])
+size_for : U64 -> Try(U64, [TooBig])
 size_for = |btu| {
     fits = List.keep_if(sizes, |s| s >= btu)
     match List.first(fits) {

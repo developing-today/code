@@ -405,3 +405,24 @@ expect match Graph.decode_to_expected_cursor(never_decode, 3, 6, [
     Ok(PageResetRequired) => Bool.True
     _ => Bool.False
 }
+
+expect match Graph.decode_batch_with_limits(query, [RowAdded([7]), RowRemoved("é")], { frames: 2, payload_bytes: 3 }) {
+    Ok(BatchDeltas([Added(row), Removed(id)])) => row.score == 7 and id == "é"
+    _ => Bool.False
+}
+expect match Graph.decode_batch_with_limits(query, [RowAdded([7]), RowRemoved("é")], { frames: 2, payload_bytes: 2 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+expect match Graph.decode_batch_with_limits(query, [RowAdded([]), Reset], { frames: 1, payload_bytes: 0 }) {
+    Err(FrameBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+expect match Graph.decode_batch_with_limits(query, [RowAdded([]), Reset], { frames: 2, payload_bytes: 0 }) {
+    Ok(BatchResetRequired) => Bool.True
+    _ => Bool.False
+}
+expect match Graph.decode_batch_with_limits(query, [RowAdded([1, 2])], { frames: 1, payload_bytes: 1 }) {
+    Err(PayloadBudgetExceeded) => Bool.True
+    _ => Bool.False
+}

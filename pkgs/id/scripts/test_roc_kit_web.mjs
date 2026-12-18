@@ -259,6 +259,10 @@ async function exerciseSeed(browser, url) {
   }
 }
 
+// Use the pinned test fonts when running in the browser Nix shell. A
+// minimal runner may otherwise lay out text with zero-height line boxes.
+if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
+
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN ?? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
 try {
   if (seedOnly) {

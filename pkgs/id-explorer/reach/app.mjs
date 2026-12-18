@@ -1,3 +1,4 @@
+import "./surf-records.mjs";
 import {sprint,hz,sprintTarget,ghost,countLights,nextGate,steerTo} from "./sprint.mjs";
 import {mountSurf} from "./surf.mjs";
 import {mountRescue} from "./rescue.mjs";

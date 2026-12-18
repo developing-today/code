@@ -115,3 +115,40 @@ expect match VersionRange.partition_any("1.* || malformed", []) {
     Err(InvalidRange) => Bool.True
     _ => Bool.False
 }
+
+expect match VersionRange.partition_bounded("^1.2.0", ["1.2.0+one", "3.0.0", "1.2.0+one"], 3) {
+    Ok(groups) => groups.matching == ["1.2.0+one", "1.2.0+one"] and groups.excluded == ["3.0.0"]
+    Err(_) => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0", ["1.2.0", "not-a-version"], 1) {
+    Err(CandidateBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0", ["1.2.0", "not-a-version"], 2) {
+    Err(InvalidVersion) => Bool.True
+    _ => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0 || nope", ["1.2.0"], 0) {
+    Err(InvalidRange) => Bool.True
+    _ => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0", [], 0) {
+    Ok(groups) => List.is_empty(groups.matching) and List.is_empty(groups.excluded)
+    Err(_) => Bool.False
+}
+
+expect {
+    candidates = ["1.2.0+first", "1.2.0+later", "1.8.0", "2.0.0"]
+    match (VersionRange.highest_bounded("^1.2.0", candidates, 4), VersionRange.lowest_bounded("^1.2.0", candidates, 4)) {
+        (Ok(Found("1.8.0")), Ok(Found("1.2.0+first"))) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (VersionRange.highest_bounded("^1.2.0", ["1.2.0", "bad"], 1),
+    VersionRange.lowest_bounded("^1.2.0", ["1.2.0", "bad"], 2),
+    VersionRange.highest_bounded("^1.2.0 || bad", ["1.2.0"], 0),
+    VersionRange.lowest_bounded("^1.2.0", [], 0)) {
+    (Err(CandidateBudgetExceeded), Err(InvalidVersion), Err(InvalidRange), Ok(NoMatch)) => Bool.True
+    _ => Bool.False
+}

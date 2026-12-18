@@ -7,6 +7,18 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public final class AccountBadgeTest {
+    // Oracle: only a settled guest without any current cookie can see
+    // the returning-account sheet. A cookie change must win the race.
+    @Test public void onlyConfirmedGuestsCanRequestReturningAccounts() throws Exception {
+        AppSession account = AppSession.from(new JSONObject().put("id", "u-" + "b".repeat(64)));
+        for (AppSession session : new AppSession[]{AppSession.CHECKING, AppSession.UNVERIFIED,
+                AppSession.GUEST, account}) {
+            assertEquals(false, AccountBadge.offerReturning(session, null));
+            assertEquals(false, AccountBadge.offerReturning(session, "a".repeat(64)));
+            assertEquals(session == AppSession.GUEST, AccountBadge.offerReturning(session, ""));
+        }
+    }
+
     @Test public void onlyChangedSettledSessionsAreAnnounced() throws Exception {
         String firstId = "u-" + "a".repeat(64);
         String secondId = "u-" + "b".repeat(64);

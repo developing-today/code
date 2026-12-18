@@ -19,7 +19,9 @@ The first six packages have no external imports. The app kit adds the pure
 [roc-world](../examples/roc-world/package.roc) helpers and foundation. Existing
 specialized packages still cover [layout](id-layout/Layout.roc),
 [recurrence](id-calendar-recurrence/package.roc), [QR](id-qr/README.md),
-[PDF](id-pdf/README.md), [journal records](id-journal/README.md) and games.
+[PDF](id-pdf/README.md), [journal records](id-journal/README.md),
+[base encodings](id-encoding/README.md), [hashes](id-hash/README.md),
+[JSON text](id-json/README.md) and games.
 
 ## Find a function
 
