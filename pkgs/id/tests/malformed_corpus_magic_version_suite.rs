@@ -148,10 +148,10 @@ fn corpus_wrong_body_version_bytes_reject_at_decode_stage() {
         // Envelope::decode returns UnsupportedVersion(bad_v) (signed_envelope.rs:350-353);
         // admit_canonical maps all decode errors to Malformed (admission_gate.rs:507).
         let err = gate.admit_canonical(&wire, &ctx("alice")).unwrap_err();
-        assert_eq!(err.class(), "malformed", "v={bad_v}");
+        assert_eq!(err.class(), "unsupported", "v={bad_v}");
         assert_eq!(
             err,
-            AdmissionRejection::Malformed(EnvelopeError::UnsupportedVersion(bad_v)),
+            AdmissionRejection::Unsupported(EnvelopeError::UnsupportedVersion(bad_v)),
             "v={bad_v}"
         );
     }
@@ -204,13 +204,13 @@ fn corpus_unknown_hash_profile_tokens_reject_at_decode_stage() {
         .unwrap();
 
         let err = gate.admit_canonical(&wire, &ctx("alice")).unwrap_err();
-        assert_eq!(err.class(), "malformed", "profile={token:?}");
+        assert_eq!(err.class(), "unsupported", "profile={token:?}");
         assert_eq!(
             err,
-            AdmissionRejection::Malformed(EnvelopeError::Id(IdShapeError::UnsupportedProfile {
+            AdmissionRejection::Unsupported(EnvelopeError::Id(IdShapeError::UnsupportedProfile {
                 profile: token.to_string(),
             })),
-            "profile={token:?} (signed_envelope.rs:501-502; admission_gate.rs:507)"
+            "profile={token:?} (signed_envelope.rs:501-502; admission_gate.rs)"
         );
     }
 }

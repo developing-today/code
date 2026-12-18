@@ -258,13 +258,24 @@ fn corpus_mutated_optional_fields_reject_at_stage_1_as_malformed() {
         .unwrap();
 
         let err = gate.admit_canonical(&wire, &ctx("alice")).expect_err(case.id);
-        assert_eq!(
-            err.class(),
-            "malformed",
-            "{} ({}) got {err:?}",
-            case.id,
-            case.contract_ref
-        );
-        assert!(matches!(err, AdmissionRejection::Malformed(_)));
+        if case.id.contains("unknown_profile") || case.id.contains("unsupported") {
+            assert_eq!(
+                err.class(),
+                "unsupported",
+                "{} ({}) got {err:?}",
+                case.id,
+                case.contract_ref
+            );
+            assert!(matches!(err, AdmissionRejection::Unsupported(_)));
+        } else {
+            assert_eq!(
+                err.class(),
+                "malformed",
+                "{} ({}) got {err:?}",
+                case.id,
+                case.contract_ref
+            );
+            assert!(matches!(err, AdmissionRejection::Malformed(_)));
+        }
     }
 }
