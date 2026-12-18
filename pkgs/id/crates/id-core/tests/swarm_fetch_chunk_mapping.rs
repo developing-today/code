@@ -22,3 +22,19 @@ fn byte_range_to_chunks_maps_aligned_and_partial_ranges() {
         (16, 33)
     );
 }
+
+#[test]
+fn empty_byte_range_never_selects_a_chunk() {
+    for offset in [0, 1, CHUNK_BYTES - 1, CHUNK_BYTES, CHUNK_BYTES + 1, u64::MAX] {
+        let first = offset / CHUNK_BYTES;
+        assert_eq!(
+            byte_range_to_chunks(ByteRange::new(offset, offset)),
+            (first, first),
+            "empty range at offset {offset}"
+        );
+    }
+    assert_eq!(
+        byte_range_to_chunks(ByteRange::new(u64::MAX - 1, u64::MAX)),
+        (u64::MAX / CHUNK_BYTES, u64::MAX.div_ceil(CHUNK_BYTES))
+    );
+}
