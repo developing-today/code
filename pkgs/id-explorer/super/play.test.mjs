@@ -19,3 +19,9 @@ test('oracle • ignore hidden, foreign and duplicate cabinet routes and keep a 
   const app={namespace:'id',id:'my-app',launch:'/try/player/?app=my-app'}
   assert.deepEqual(catalog([app,app,{...app,id:'hidden',hidden:true},{...app,id:'elsewhere',launch:'https://example.com'},{...app,id:'user',namespace:'other'}]).map(g=>g.id),['rally','my-app'])
 })
+
+test('oracle • every Launchpad surface in the public catalog has a warehouse route',()=>{
+  const routes=['','flight/','graph/','peers/','#bill-split','player/?app=chess','live/','reach/','haven/','services/calendar/','platforms/tools/','tables/','crew/','signal/','sprites/']
+  const items=routes.map((name,i)=>({namespace:'id',id:'app-'+i,title:name,launch:'/try/'+name}))
+  assert.deepEqual(catalog(items).slice(1).map(x=>x.launch),items.map(x=>x.launch))
+})

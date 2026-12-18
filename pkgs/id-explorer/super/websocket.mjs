@@ -19,7 +19,7 @@ function dependency(name) {
   }
 }
 const {build}=dependency('esbuild')
-const {Miniflare}=dependency('miniflare')
+const {Miniflare,convertV4MiniflareOptions}=dependency('miniflare')
 const {outputFiles}=await build({
   stdin:{contents:`
     import {superRequest,SuperWorld} from './world.mjs'
@@ -29,11 +29,18 @@ const {outputFiles}=await build({
   bundle:true,write:false,format:'esm',target:'es2022',platform:'browser'
 })
 const storage=await mkdtemp(join(tmpdir(),'super-room-'))
-const create=()=>new Miniflare({
-  modules:true,script:outputFiles[0].text,compatibilityDate:'2025-04-01',
-  durableObjects:{SUPER_WORLD:{className:'SuperWorld',useSQLite:true}},
-  durableObjectsPersist:storage
-})
+function create() {
+  const options={
+    cf:{},durableObjectsPersist:storage,
+    workers:[{
+      name:'super-worker',
+      modules:[{type:'ESModule',path:'world-entry.mjs',contents:outputFiles[0].text}],
+      compatibilityDate:'2026-10-01',
+      durableObjects:{SUPER_WORLD:{className:'SuperWorld',useSQLite:true}}
+    }]
+  }
+  return new Miniflare(convertV4MiniflareOptions?convertV4MiniflareOptions(options):options)
+}
 const origin='http://localhost'
 const upgrade=(mf,from=origin)=>mf.dispatchFetch(origin+'/api/super/world',{
   headers:{Origin:from,Upgrade:'websocket','X-Super-Actor':'forged'}

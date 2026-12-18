@@ -193,7 +193,7 @@ export function connect(api) {
     if(closed||!navigator.onLine||socket?.readyState<2) return
     clearTimeout(retry)
     const url=new URL('/api/super/world',location.href)
-    url.protocol=location.protocol==='https:'?'wss:':'ws:'
+    url.protocol=url.protocol==='https:'?'wss:':'ws:'
     let ws
     try { ws=socket=new WebSocket(url) } catch {disconnected();return}
     seen=performance.now()

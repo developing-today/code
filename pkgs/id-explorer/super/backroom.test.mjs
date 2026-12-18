@@ -20,7 +20,12 @@ test('pool physics oracle • direct impact transfers momentum, rail reverses tr
   const impact=shoot(place(lone,1,240,190),0,.39).at(-1)
   assert.ok(impact[0][0]<220 && impact[1][0]>340)
   const bounce=shoot(lone,Math.PI,.5)
-  assert.ok(bounce.some(frame=>frame[0]?.[0]===54))
+  // 120 Hz physics, 60 Hz frames. Impact may fall between two rendered
+  // snapshots. At power .5 the cue can travel at most 4 px in one substep.
+  const xs=bounce.map(frame=>frame[0][0])
+  const turn=xs.indexOf(Math.min(...xs))
+  assert.ok(xs[turn]>=54 && xs[turn]<=58)
+  assert.ok(xs[turn-1]>xs[turn] && xs[turn+1]>xs[turn])
   assert.ok(bounce.at(-1)[0][0]>100)
   const scratch=shoot(place(lone,0,340,120),-Math.PI/2,.5)
   assert.ok(scratch.some(frame=>!frame[0]))
