@@ -61,7 +61,7 @@ select {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px 12px;
-  min-height: 42px;
+  min-height: 44px;
   min-width: 0;
   max-width: 100%;
 }
@@ -384,7 +384,7 @@ main:has(.keypad) #surface .screen-grid {
     text-align: right;
   }
   [data-midway] header button {
-    min-height: 38px;
+    min-height: 44px;
   }
   [data-midway] header h1 {
     font-size: 1rem;
@@ -2055,5 +2055,20 @@ body:has(#game-dialog[open]) {
     grid-row: 2;
     place-self: center;
     width: 100%;
+  }
+}
+
+/* Narrow layouts (#26274): at 390px-class widths every interactive control
+   keeps a 44px touch target, whichever game or panel rendered it. The
+   layout itself is already fluid (flex-wrap rows, minmax(0, 1fr) grids,
+   max-width: 100% controls), so no horizontal overflow is introduced by
+   the larger targets: rows wrap instead of stretching. */
+@media (max-width: 600px) {
+  button,
+  input,
+  textarea,
+  select,
+  summary {
+    min-height: 44px;
   }
 }
