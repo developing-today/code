@@ -23,7 +23,7 @@ terminal surface.
 
 The full desk shows the borrower code for a checked-out item. In the web
 app, select **Preview availability** for an equipment-only view and **Back
-to desk** to return. In the terminal, type `glance` for the same view or
+to Lending Desk** to return. In the terminal, type `glance` for the same view or
 `csv` for CSV with the columns `equipment_code,name,available`.
 Type `desk` to return to editing. Neither preview changes active loans.
 Use a preview or the CSV to share availability, not the full desk or a saved
