@@ -1,4 +1,5 @@
 import graph.Graph
+import graph.RunGraph
 
 Consumer := {}.{}
 
@@ -454,4 +455,57 @@ expect {
         _ => Bool.False
     }
     accepted and narrow
+}
+
+# Oracle: RunGraph builds id.run/v1 plans, excludes pool/super-backroom-pool while keeping
+# pool-chemistry eligible, and refuses next_tick_assisted or invalid provenance claims.
+expect RunGraph.is_leaderboard_excluded("pool") and
+    RunGraph.is_leaderboard_excluded("super-backroom-pool") and
+    !RunGraph.is_leaderboard_excluded("pool-chemistry")
+
+expect match RunGraph.plan_run_header({
+    run_id: "run-1",
+    app_id: "driftline",
+    build_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    seed: 42,
+    cohort: "mode=standard",
+    offline: Bool.False,
+    started_at: 1734500000000,
+}) {
+    Ok(plan_json) => Str.contains(plan_json, "id.run/v1") and Str.contains(plan_json, "\"driftline\"")
+    Err(_) => Bool.False
+}
+
+expect match RunGraph.plan_run_frames("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", [
+    { seq: 1, kind: "tick", mode: "play", dt_ms: 40, seat: 1, state_hash: "0123456789abcdef" },
+]) {
+    Ok(plan_json) => Str.contains(plan_json, "id.run-frame/v1") and Str.contains(plan_json, "\"frame_mode_1\"")
+    Err(_) => Bool.False
+}
+
+expect match (
+    RunGraph.plan_leaderboard_entry({
+        app_id: "pool", run_id: "r1", player_id: "p1", cohort: "default",
+        score: 100, metric: "points", provenance: "audited", next_tick_assisted: Bool.False,
+    }),
+    RunGraph.plan_leaderboard_entry({
+        app_id: "super-backroom-pool", run_id: "r1", player_id: "p1", cohort: "default",
+        score: 100, metric: "points", provenance: "audited", next_tick_assisted: Bool.False,
+    }),
+    RunGraph.plan_leaderboard_entry({
+        app_id: "driftline", run_id: "r1", player_id: "p1", cohort: "default",
+        score: 100, metric: "points", provenance: "audited", next_tick_assisted: Bool.True,
+    }),
+    RunGraph.plan_leaderboard_entry({
+        app_id: "driftline", run_id: "r1", player_id: "p1", cohort: "default",
+        score: 100, metric: "points", provenance: "bogus", next_tick_assisted: Bool.False,
+    }),
+    RunGraph.plan_leaderboard_entry({
+        app_id: "pool-chemistry", run_id: "r2", player_id: "p1", cohort: "default",
+        score: 95, metric: "accuracy", provenance: "verified", next_tick_assisted: Bool.False,
+    }),
+) {
+    (Err(LeaderboardExcluded), Err(LeaderboardExcluded), Err(AssistedRun), Err(InvalidProvenance), Ok(ok_json)) =>
+        Str.contains(ok_json, "id.leaderboard/v1") and Str.contains(ok_json, "pool-chemistry")
+    _ => Bool.False
 }

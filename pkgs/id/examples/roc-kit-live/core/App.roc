@@ -1,5 +1,7 @@
 import foundation.Decimal
 import live.Controls
+import live.Seed
+import live.TickLoop
 import world.RocJson
 
 ## The host supplies a clock and held buttons. Everything else lives here.
@@ -38,6 +40,8 @@ Seat : { pid : U64, held : U64, ttl : U64 }
 Model : {
     seed : U64, tick : U64, score : U64, lives : U64, combo : U64,
     first : Pilot, second : Pilot, a : Seat, b : Seat, taken : List(U64),
+    lifecycle : TickLoop.State,
+    mode_variant : Str,
 }
 Item : { x : I64, y : I64, id : U64, kind : Str }
 
@@ -45,8 +49,12 @@ app_id = "driftline"
 title = "Driftline"
 limit : U64
 limit = 1875
+endurance_limit : U64
+endurance_limit = 2500
 goal : U64
 goal = 2600
+endurance_goal : U64
+endurance_goal = 3400
 absent : U64
 absent = 32
 
@@ -56,19 +64,35 @@ pilot = |x| { x, y: 630, vx: 0, vy: 0, dash: 0, cool: 0, hit: 0, mask: absent }
 empty_seat : Seat
 empty_seat = { pid: 0, held: absent, ttl: 0 }
 
-init : U64 -> Model
-init = |seed| {
-    seed: seed % 65536, tick: 0, score: 0, lives: 5, combo: 0,
-    first: pilot(245), second: pilot(395), a: empty_seat, b: empty_seat, taken: [],
+active_limit : Model -> U64
+active_limit = |m| if m.mode_variant == "endurance" { endurance_limit } else { limit }
+
+active_goal : Model -> U64
+active_goal = |m| if m.mode_variant == "endurance" { endurance_goal } else { goal }
+
+init_with : U64, Str -> Model
+init_with = |seed, variant| {
+    s = seed % 65536
+    {
+        seed: s, tick: 0, score: 0, lives: 5, combo: 0,
+        first: pilot(245), second: pilot(395), a: empty_seat, b: empty_seat, taken: [],
+        lifecycle: TickLoop.start(s, Bool.False),
+        mode_variant: if variant == "endurance" { "endurance" } else { "standard" },
+    }
 }
 
+init : U64 -> Model
+init = |seed| init_with(seed, "standard")
+
 finished : Model -> Bool
-finished = |m| m.tick >= limit or m.lives == 0
+finished = |m| m.tick >= active_limit(m) or m.lives == 0 or m.lifecycle.run_mode == Ended
 
 phase : Model -> Str
 phase = |m| {
     if m.lives == 0 { "lost" }
-    else if m.tick >= limit { if m.score >= goal { "won" } else { "lost" } }
+    else if m.tick >= active_limit(m) or m.lifecycle.run_mode == Ended {
+        if m.score >= active_goal(m) { "won" } else { "lost" }
+    }
     else if m.tick == 0 { "ready" }
     else { "running" }
 }
@@ -197,16 +221,44 @@ contact = |m, obj| {
     } else { m }
 }
 
+step_physics : Model, U64, U64, TickLoop.State -> Model
+step_physics = |m, one, two, next_lifecycle| {
+    tick = m.tick + 1
+    along = distance(tick)
+    active = List.keep_if(m.taken, |id| id / 3 * 160 + 800 > along)
+    moved = {
+        ..m,
+        tick,
+        lifecycle: next_lifecycle,
+        first: move(m.first, one),
+        second: move(m.second, two),
+        taken: active,
+    }
+    List.fold(visible(moved), moved, contact)
+}
+
 advance : Model, U64, U64, U64 -> Model
 advance = |m, one, two, count| {
-    if count == 0 or finished(m) or (one == absent and two == absent) { m }
+    if count == 0 or finished(m) or TickLoop.is_paused(m.lifecycle) or (one == absent and two == absent) { m }
     else {
-        tick = m.tick + 1
-        along = distance(tick)
-        active = List.keep_if(m.taken, |id| id / 3 * 160 + 800 > along)
-        moved = { ..m, tick, first: move(m.first, one), second: move(m.second, two), taken: active }
-        after = List.fold(visible(moved), moved, contact)
-        advance(after, one, two, count - 1)
+        match TickLoop.step_play(m.lifecycle) {
+            Err(_) => m
+            Ok(next_lifecycle) => {
+                after = step_physics(m, one, two, next_lifecycle)
+                advance(after, one, two, count - 1)
+            }
+        }
+    }
+}
+
+step_single_next_tick : Model, U64, U64 -> Model
+step_single_next_tick = |m, one, two| {
+    if finished(m) or !TickLoop.is_paused(m.lifecycle) or (one == absent and two == absent) { m }
+    else {
+        match TickLoop.step_next_tick(m.lifecycle) {
+            Err(_) => m
+            Ok(next_lifecycle) => step_physics(m, one, two, next_lifecycle)
+        }
     }
 }
 
@@ -247,13 +299,17 @@ park = |p| { ..p, mask: absent, vx: 0, vy: 0, dash: 0 }
 
 native_tick : Model -> Model
 native_tick = |m| {
-    next = advance(m, m.a.held, m.b.held, 1)
-    a = expire(m.a)
-    b = expire(m.b)
-    {
-        ..next, a, b,
-        first: if a.pid == 0 { park(next.first) } else { next.first },
-        second: if b.pid == 0 { park(next.second) } else { next.second },
+    if TickLoop.is_paused(m.lifecycle) {
+        m
+    } else {
+        next = advance(m, m.a.held, m.b.held, 1)
+        a = expire(m.a)
+        b = expire(m.b)
+        {
+            ..next, a, b,
+            first: if a.pid == 0 { park(next.first) } else { next.first },
+            second: if b.pid == 0 { park(next.second) } else { next.second },
+        }
     }
 }
 
@@ -275,15 +331,141 @@ number = |s| {
     if value.to_str() == s { value } else { 999999 }
 }
 
+restart_round : Model, U64 -> Model
+restart_round = |m, next_seed| {
+    s = next_seed % 65536
+    base = init_with(s, m.mode_variant)
+    next_lifecycle = match TickLoop.restart(m.lifecycle, s) {
+        Ok(life) => life
+        Err(_) => {
+            ..base.lifecycle,
+            seq: m.lifecycle.seq + 1,
+            round: m.lifecycle.round + 1,
+            rev: m.lifecycle.rev,
+            adjusted: Bool.True,
+            offline: m.lifecycle.offline,
+        }
+    }
+    { ..base, lifecycle: next_lifecycle }
+}
+
+apply_variant_setting : Model, Str -> Model
+apply_variant_setting = |m, variant| {
+    if !(variant == "standard" or variant == "endurance") or variant == m.mode_variant {
+        m
+    } else {
+        match TickLoop.apply_settings(m.lifecycle) {
+            Err(_) => m
+            Ok(next_lifecycle) => { ..m, mode_variant: variant, lifecycle: next_lifecycle }
+        }
+    }
+}
+
+apply_json_command : Model, Str -> Model
+apply_json_command = |m, raw| {
+    if is_timer(raw) {
+        if occupied(m) { native_tick(m) } else { m }
+    } else {
+        match RocJson.decode(raw) {
+            Err(_) => m
+            Ok(doc) => {
+                cmd = match RocJson.get(doc, "cmd") {
+                    Ok(v) => match RocJson.as_string(v) {
+                        Ok(s) => s
+                        Err(_) => ""
+                    }
+                    Err(_) => ""
+                }
+                if cmd == "pause" {
+                    match TickLoop.pause(m.lifecycle) {
+                        Ok(next) => { ..m, lifecycle: next }
+                        Err(_) => m
+                    }
+                } else if cmd == "resume" {
+                    match TickLoop.resume(m.lifecycle) {
+                        Ok(next) => { ..m, lifecycle: next }
+                        Err(_) => m
+                    }
+                } else if cmd == "next_tick" {
+                    step_single_next_tick(m, 0, absent)
+                } else if cmd == "end" {
+                    match TickLoop.end(m.lifecycle) {
+                        Ok(next) => { ..m, lifecycle: next }
+                        Err(_) => m
+                    }
+                } else if cmd == "restart" {
+                    seed_val = match RocJson.get(doc, "seed") {
+                        Ok(v) => match RocJson.as_number(v) {
+                            Ok(ns) => number(ns)
+                            Err(_) => m.seed
+                        }
+                        Err(_) => m.seed
+                    }
+                    if seed_val == 999999 { m } else { restart_round(m, seed_val) }
+                } else if cmd == "settings" {
+                    mode_val = match RocJson.get(doc, "mode") {
+                        Ok(v) => match RocJson.as_string(v) {
+                            Ok(s) => s
+                            Err(_) => ""
+                        }
+                        Err(_) => ""
+                    }
+                    apply_variant_setting(m, mode_val)
+                } else {
+                    m
+                }
+            }
+        }
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, pid, raw| {
     if Str.count_utf8_bytes(raw) > 256 { m }
     else if pid == 0 {
-        if raw == "restart" { init(m.seed) }
-        else if Str.starts_with(raw, "{") {
-            if occupied(m) and is_timer(raw) { native_tick(m) } else { m }
+        if raw == "restart" { restart_round(m, m.seed) }
+        else if raw == "pause" {
+            match TickLoop.pause(m.lifecycle) {
+                Ok(next) => { ..m, lifecycle: next }
+                Err(_) => m
+            }
+        } else if raw == "resume" {
+            match TickLoop.resume(m.lifecycle) {
+                Ok(next) => { ..m, lifecycle: next }
+                Err(_) => m
+            }
+        } else if raw == "next_tick" {
+            step_single_next_tick(m, 0, absent)
+        } else if raw == "end" {
+            match TickLoop.end(m.lifecycle) {
+                Ok(next) => { ..m, lifecycle: next }
+                Err(_) => m
+            }
+        } else if Str.starts_with(raw, "{") {
+            apply_json_command(m, raw)
         } else {
             match Str.split_on(raw, " ") {
+                ["restart", seed_s] => {
+                    val = number(seed_s)
+                    if val < 65536 { restart_round(m, val) } else { m }
+                }
+                ["settings", spec] => {
+                    variant = if spec == "mode=endurance" or spec == "endurance" {
+                        "endurance"
+                    } else if spec == "mode=standard" or spec == "standard" {
+                        "standard"
+                    } else {
+                        ""
+                    }
+                    apply_variant_setting(m, variant)
+                }
+                ["next_tick", s1, s2] => {
+                    one = number(s1)
+                    two = number(s2)
+                    if one <= absent and two <= absent {
+                        step_single_next_tick(m, one, two)
+                    } else { m }
+                }
                 ["frame", s1, s2, steps] => {
                     one = number(s1)
                     two = number(s2)
@@ -305,7 +487,7 @@ update = |m, pid, raw| {
             }
             ["again"] => {
                 if finished(m) and !occupied(m) and m.first.mask == absent and m.second.mask == absent {
-                    init(m.seed)
+                    restart_round(m, m.seed)
                 } else { m }
             }
             _ => m
@@ -327,11 +509,30 @@ describe_item = |obj| "{\"x\":${obj.x.to_str()},\"y\":${obj.y.to_str()},\"id\":$
 records : Model -> Str
 records = |m| {
     items = Str.join_with(List.map(visible(m), describe_item), ",")
+    cur_limit = active_limit(m)
+    cur_goal = active_goal(m)
+    cur_phase = phase(m)
+    paused_s = if TickLoop.is_paused(m.lifecycle) { "true" } else { "false" }
+    assisted_s = if m.lifecycle.next_tick_assisted { "true" } else { "false" }
+    adjusted_s = if m.lifecycle.adjusted { "true" } else { "false" }
+    offline_s = if m.lifecycle.offline { "true" } else { "false" }
+    eligible = finished(m) and !m.lifecycle.next_tick_assisted and !m.lifecycle.adjusted and !m.lifecycle.offline
+    eligible_s = if eligible { "true" } else { "false" }
+    outcome = if cur_phase == "won" or cur_phase == "lost" { cur_phase } else { "in_progress" }
+    step_label = TickLoop.step_mode_label(m.lifecycle.last_step_mode)
+    cohort = "mode=${m.mode_variant}"
     Str.join_with([
-        "{\"app_id\":\"${app_id}\",\"title\":\"${title}\",\"phase\":\"${phase(m)}\"",
-        "\"tick\":${m.tick.to_str()},\"limit\":${limit.to_str()},\"score\":${m.score.to_str()}",
-        "\"goal\":${goal.to_str()},\"combo\":${m.combo.to_str()},\"lives\":${m.lives.to_str()}",
-        "\"pilots\":[${describe_pilot(m.first)},${describe_pilot(m.second)}],\"items\":[${items}]}",
+        "{\"app_id\":\"${app_id}\",\"title\":\"${title}\",\"phase\":\"${cur_phase}\"",
+        "\"tick\":${m.tick.to_str()},\"limit\":${cur_limit.to_str()},\"score\":${m.score.to_str()}",
+        "\"goal\":${cur_goal.to_str()},\"combo\":${m.combo.to_str()},\"lives\":${m.lives.to_str()}",
+        "\"run_schema\":\"id.run/v1\",\"seed\":${m.seed.to_str()},\"paused\":${paused_s}",
+        "\"last_step_mode\":\"${step_label}\",\"next_tick_assisted\":${assisted_s}",
+        "\"adjusted\":${adjusted_s},\"offline\":${offline_s},\"round\":${m.lifecycle.round.to_str()}",
+        "\"seq\":${m.lifecycle.seq.to_str()},\"settings_rev\":${m.lifecycle.rev.to_str()}",
+        "\"cohort\":\"${cohort}\",\"ranked\":true",
+        "\"settings\":{\"mode\":\"${m.mode_variant}\",\"hz\":25}",
+        "\"pilots\":[${describe_pilot(m.first)},${describe_pilot(m.second)}],\"items\":[${items}]",
+        "\"app_result\":{\"app_id\":\"${app_id}\",\"result_kind\":\"score\",\"metric\":\"points\",\"cohort\":\"${cohort}\",\"players\":[\"pilot-1\",\"pilot-2\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"provenance\":\"self_reported\",\"leaderboard_eligible\":${eligible_s},\"summary\":\"${title} (${m.mode_variant}) ${m.score.to_str()}/${cur_goal.to_str()} points\"}}",
     ], ",")
 }
 
@@ -343,18 +544,21 @@ location = |p| {
 
 view : Model -> Str
 view = |m| {
-    left = (limit - m.tick + 24) / 25
+    cur_limit = active_limit(m)
+    cur_goal = active_goal(m)
+    left = (cur_limit - m.tick + 24) / 25
     track = List.map(visible(m), |obj| {
         symbol = if obj.kind == "rock" { "R" } else { "*" }
         "${symbol}${obj.x.to_str()},${obj.y.to_str()}"
     })
+    paused_note = if TickLoop.is_paused(m.lifecycle) { " · paused" } else { "" }
     Str.join_with([
-        "${title} · ${phase(m)} · ${left.to_str()}s · ${m.score.to_str()}/${goal.to_str()} points · ${m.lives.to_str()} lives",
+        "${title} · ${phase(m)}${paused_note} · ${left.to_str()}s · ${m.score.to_str()}/${cur_goal.to_str()} points · ${m.lives.to_str()} lives · seed ${m.seed.to_str()}",
         "1 ${location(m.first)}  2 ${location(m.second)}",
-        "Catch * motes, dodge R rocks. Reach the finish with ${goal.to_str()} points.",
+        "Catch * motes, dodge R rocks. Reach the finish with ${cur_goal.to_str()} points.",
         Str.join_with(track, " "),
         "World: repeat hold MASK within 400 ms. Use leave to park, then again after the finish when both seats are free.",
-        "Local: frame MASK 32 5 or restart. Add left 1, right 2, up 4, down 8, dash 16.",
+        "Local: frame MASK 32 5, pause, resume, next_tick, settings mode=endurance, or restart.",
     ], "\n")
 }
 
@@ -372,9 +576,24 @@ pack_pilot = |p| [
 snapshot : Model -> Str
 snapshot = |m| {
     header = [m.seed, m.tick, m.score, m.lives, m.combo, m.a.pid, m.a.held, m.a.ttl, m.b.pid, m.b.held, m.b.ttl]
+    paused_u = if TickLoop.is_paused(m.lifecycle) { 1.U64 } else { 0.U64 }
+    ended_u = if m.lifecycle.run_mode == Ended { 1.U64 } else { 0.U64 }
+    step_u = match m.lifecycle.last_step_mode {
+        Init => 0.U64
+        Play => 1.U64
+        NextTick => 2.U64
+    }
+    assisted_u = if m.lifecycle.next_tick_assisted { 1.U64 } else { 0.U64 }
+    adjusted_u = if m.lifecycle.adjusted { 1.U64 } else { 0.U64 }
+    offline_u = if m.lifecycle.offline { 1.U64 } else { 0.U64 }
+    variant_u = if m.mode_variant == "endurance" { 1.U64 } else { 0.U64 }
+    life_nums = [
+        paused_u, ended_u, step_u, assisted_u, adjusted_u, offline_u,
+        m.lifecycle.round, m.lifecycle.seq, m.lifecycle.rev, variant_u,
+    ]
     boats = List.concat(pack_pilot(m.first), pack_pilot(m.second))
-    data = List.concat(header, List.concat(boats, m.taken))
-    Str.concat("d1 ", Str.join_with(List.map(data, U64.to_str), " "))
+    data = List.concat(header, List.concat(life_nums, List.concat(boats, m.taken)))
+    Str.concat("d2 ", Str.join_with(List.map(data, U64.to_str), " "))
 }
 
 unpack_pilot : List(U64) -> Try(Pilot, [Invalid])
@@ -402,8 +621,8 @@ valid_taken = |ids, objects| {
     }
 }
 
-unpack : List(U64) -> Model
-unpack = |nums| match List.take_first(nums, 11) {
+unpack_v1 : List(U64) -> Model
+unpack_v1 = |nums| match List.take_first(nums, 11) {
     [seed, tick, score, lives, combo, pid1, held1, ttl1, pid2, held2, ttl2] => {
         a = { pid: pid1, held: held1, ttl: ttl1 }
         b = { pid: pid2, held: held2, ttl: ttl2 }
@@ -417,7 +636,14 @@ unpack = |nums| match List.take_first(nums, 11) {
                 Err(_) => init(0)
                 Ok(first) => match unpack_pilot(List.drop_first(nums, 19)) {
                     Err(_) => init(0)
-                    Ok(second) => { seed, tick, score, lives, combo, first, second, a, b, taken }
+                    Ok(second) => {
+                        base_life = TickLoop.start(seed, Bool.False)
+                        {
+                            seed, tick, score, lives, combo, first, second, a, b, taken,
+                            lifecycle: { ..base_life, tick, seq: tick },
+                            mode_variant: "standard",
+                        }
+                    }
                 }
             }
         }
@@ -425,16 +651,75 @@ unpack = |nums| match List.take_first(nums, 11) {
     _ => init(0)
 }
 
+unpack_v2 : List(U64) -> Model
+unpack_v2 = |nums| match List.take_first(nums, 11) {
+    [seed, tick, score, lives, combo, pid1, held1, ttl1, pid2, held2, ttl2] =>
+        match List.take_first(List.drop_first(nums, 11), 10) {
+            [paused_u, ended_u, step_u, assisted_u, adjusted_u, offline_u, round, seq, rev, variant_u] => {
+                a = { pid: pid1, held: held1, ttl: ttl1 }
+                b = { pid: pid2, held: held2, ttl: ttl2 }
+                taken = List.drop_first(nums, 37)
+                variant = if variant_u == 1 { "endurance" } else { "standard" }
+                max_tick = if variant == "endurance" { endurance_limit } else { limit }
+                if seed > 65535 or tick > max_tick or score > 25000 or lives > 5 or combo > 5 or
+                    paused_u > 1 or ended_u > 1 or (paused_u == 1 and ended_u == 1) or
+                    step_u > 2 or assisted_u > 1 or adjusted_u > 1 or offline_u > 1 or variant_u > 1 or
+                    round == 0 or !valid_seat(a) or !valid_seat(b) or (pid1 != 0 and pid1 == pid2) or List.len(taken) > 15 {
+                    init(0)
+                } else if !valid_taken(taken, course(seed, distance(tick), [])) {
+                    init(0)
+                } else {
+                    match unpack_pilot(List.drop_first(nums, 21)) {
+                        Err(_) => init(0)
+                        Ok(first) => match unpack_pilot(List.drop_first(nums, 29)) {
+                            Err(_) => init(0)
+                            Ok(second) => {
+                                run_mode : TickLoop.RunMode
+                                run_mode = if ended_u == 1 { Ended } else if paused_u == 1 { Paused } else { Playing }
+                                last_step_mode : TickLoop.StepMode
+                                last_step_mode = if step_u == 2 { NextTick } else if step_u == 1 { Play } else { Init }
+                                base_seed = Seed.from_u64(seed)
+                                lifecycle : TickLoop.State
+                                lifecycle = {
+                                    run_mode,
+                                    last_step_mode,
+                                    tick,
+                                    seq,
+                                    round,
+                                    rev,
+                                    seed: base_seed,
+                                    next_tick_assisted: assisted_u == 1,
+                                    adjusted: adjusted_u == 1,
+                                    offline: offline_u == 1,
+                                }
+                                { seed, tick, score, lives, combo, first, second, a, b, taken, lifecycle, mode_variant: variant }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => init(0)
+        }
+    _ => init(0)
+}
+
 restore : Str -> Model
 restore = |raw| {
-    if Str.count_utf8_bytes(raw) > 300 or !Str.starts_with(raw, "d1 ") { init(0) }
-    else {
+    if Str.count_utf8_bytes(raw) > 512 {
+        init(0)
+    } else if Str.starts_with(raw, "d2 ") {
         parts = List.drop_first(Str.split_on(raw, " "), 1)
-        if List.len(parts) < 27 or List.len(parts) > 42 { init(0) }
+        if List.len(parts) < 37 or List.len(parts) > 52 { init(0) }
         else {
-            restored = unpack(List.map(parts, number))
+            restored = unpack_v2(List.map(parts, number))
             if snapshot(restored) == raw { restored } else { init(0) }
         }
+    } else if Str.starts_with(raw, "d1 ") {
+        parts = List.drop_first(Str.split_on(raw, " "), 1)
+        if List.len(parts) < 27 or List.len(parts) > 42 { init(0) }
+        else { unpack_v1(List.map(parts, number)) }
+    } else {
+        init(0)
     }
 }
 
@@ -453,7 +738,12 @@ expect update(start, 0, "frame 1.0 2 3") == start
 expect update(start, 0, "frame 1\n2 2 1") == start
 expect update(start, 1, "frame 0 0 1") == start
 expect update(running, 1, "restart") == running
-expect update(running, 0, "restart") == start
+expect {
+    restarted = update(running, 0, "restart")
+    restarted.tick == 0 and restarted.score == 0 and restarted.lives == 5 and
+        restarted.seed == start.seed and restarted.lifecycle.round == 2 and
+        restarted.lifecycle.adjusted and !TickLoop.is_paused(restarted.lifecycle)
+}
 expect update(update(start, 0, "frame 2 32 1"), 0, "frame 2 32 4") == running
 expect {
     opening = advance(init(65535), 0, 0, 45)
@@ -486,11 +776,11 @@ expect {
 
 ## Oracle: exact 75-second finish, target and no movement after the result.
 expect {
-    end = { ..running, tick: 1874, score: goal }
-    won = advance(end, 0, 32, 5)
+    end_m = { ..running, tick: 1874, score: goal }
+    won = advance(end_m, 0, 32, 5)
     lost = { ..won, score: 0 }
     won.tick == limit and phase(won) == "won" and phase(lost) == "lost" and
-        advance(won, 16, 2, 1) == won and phase({ ..end, lives: 0 }) == "lost"
+        advance(won, 16, 2, 1) == won and phase({ ..end_m, lives: 0 }) == "lost"
 }
 
 ## Oracle: a valid host tick consumes one lease tick. A third participant
@@ -525,20 +815,24 @@ expect {
     open = update(alone, 33, "leave")
     idle = List.fold(List.repeat(timer, 9), done, |m, event| update(m, 0, event))
     external = { ..running, tick: limit }
+    rematch = update(open, 45, "again")
+    idle_rematch = update(idle, 76, "again")
     update(near, 33, "again") == near and update(alone, 33, "again") == alone and
         open.first.dash == 0 and open.first.cool == 65 and open.second.mask == absent and
-        update(open, 45, "again") == init(8) and update(idle, 76, "again") == init(8) and
+        rematch.tick == 0 and rematch.seed == 8 and rematch.lifecycle.round == 2 and rematch.lifecycle.adjusted and
+        idle_rematch.tick == 0 and idle_rematch.seed == 8 and idle_rematch.lifecycle.round == 2 and
         wants(idle) == "{}" and update(external, 33, "again") == external and update(running, 0, timer) == running
 }
 
 ## Oracle: canonical host snapshots restore a matching next tick, including
-## collected objects and both pilots' momentum. Oversized saves reset safely.
+## collected objects, both pilots' momentum, pause/next_tick, and settings.
 expect {
     checkpoint = advance(init(0), 0, 0, 79)
     loaded = restore(snapshot(checkpoint))
     loaded.score > 0 and loaded == checkpoint and
         advance(loaded, 18, 1, 3) == advance(checkpoint, 18, 1, 3)
 }
+expect restore("d2 1 2") == start
 expect restore("d1 1 2") == start
 expect restore(Str.join_with(List.repeat("999 ", 90), "")) == start
 expect Str.contains(view(running), title)
@@ -546,4 +840,31 @@ expect Str.contains(records(running), app_id)
 expect match RocJson.decode(records(running)) {
     Ok(_) => Bool.True
     Err(_) => Bool.False
+}
+
+## Oracle: pause refuses continuous frame steps, next_tick runs strictly while paused
+## and latches next_tick_assisted, settings increments rev & updates cohort, and d2 preserves all flags.
+expect {
+    configured = update(running, 0, "settings mode=endurance")
+    paused = update(configured, 0, "pause")
+    ignored_play = update(paused, 0, "frame 2 32 1")
+    stepped = update(paused, 0, "next_tick 2 32")
+    unpaused_step = update(running, 0, "next_tick 2 32")
+    restored = restore(snapshot(stepped))
+    resumed = update(stepped, 0, "resume")
+    configured.mode_variant == "endurance" and
+        configured.lifecycle.rev == 1 and
+        configured.lifecycle.adjusted and
+        TickLoop.is_paused(paused.lifecycle) and
+        ignored_play == paused and
+        unpaused_step == running and
+        TickLoop.is_paused(stepped.lifecycle) and
+        stepped.tick == running.tick + 1 and
+        stepped.lifecycle.next_tick_assisted and
+        stepped.lifecycle.last_step_mode == NextTick and
+        restored == stepped and
+        !TickLoop.is_paused(resumed.lifecycle) and
+        Str.contains(records(stepped), "\"leaderboard_eligible\":false") and
+        Str.contains(records(stepped), "\"last_step_mode\":\"next_tick\"") and
+        Str.contains(records(configured), "\"cohort\":\"mode=endurance\"")
 }

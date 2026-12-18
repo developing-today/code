@@ -6,7 +6,10 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from roc_kit_catalog import fixture_package_aliases, manifest_exports, package_alias
+from roc_kit_catalog import (
+    MATRIX_HOSTS, fixture_package_aliases, host_compatibility_matrix,
+    manifest_exports, package_alias,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts/roc-kit.py"
@@ -202,6 +205,80 @@ package [Consumer] {
         for row in inventory:
             for consumer in row["consumer_manifests"]:
                 self.assertTrue((ROOT / consumer).is_file(), consumer)
+
+    def test_host_compatibility_matrix_covers_all_manifests_and_five_hosts(self):
+        # Oracle: every checked-in manifest yields explicit 5-host compatibility rows
+        # without collapsing world-only apps, web-only apps, services, or receipts.
+        matrix = host_compatibility_matrix(ROOT)
+        self.assertEqual(matrix["schema"], "id.host-matrix/v1")
+        self.assertEqual(matrix["errors"], [])
+        self.assertGreaterEqual(matrix["app_count"], 286)
+        by_id = {app["id"]: app for app in matrix["apps"]}
+
+        for world_only_id in ("eights", "harbor-hex"):
+            row = by_id[world_only_id]
+            self.assertTrue(row["world_only"])
+            self.assertEqual(row["hosts"]["web"]["status"], "unsupported")
+            self.assertEqual(row["hosts"]["world"]["status"], "supported")
+            self.assertEqual(row["hosts"]["stdio"]["status"], "unsupported")
+            self.assertEqual(row["hosts"]["native"]["status"], "supported")
+            self.assertEqual(row["hosts"]["android"]["status"], "degraded")
+
+        basalt = by_id["basalt-borough"]
+        self.assertEqual(basalt["hosts"]["web"]["status"], "supported")
+        self.assertEqual(basalt["hosts"]["world"]["status"], "unsupported")
+        self.assertEqual(basalt["hosts"]["android"]["status"], "supported")
+
+        atlas = by_id["atlas-notes"]
+        self.assertEqual(atlas["hosts"]["web"]["status"], "supported")
+        self.assertEqual(atlas["hosts"]["stdio"]["status"], "supported")
+        self.assertEqual(atlas["hosts"]["world"]["status"], "unsupported")
+        self.assertFalse(atlas["leaderboard_eligible"])
+
+        pool_chem = by_id["pool-chemistry"]
+        self.assertNotEqual(pool_chem["leaderboard_exclusion_reason"], "pool_has_no_score")
+
+        # Oracle: missing receipts remain unverified rather than fabricated passes.
+        for app in matrix["apps"]:
+            self.assertEqual(set(app["hosts"]), set(MATRIX_HOSTS))
+            for host, entry in app["hosts"].items():
+                self.assertEqual(entry["evidence_basis"], "manifest-declaration")
+                if host in ("native", "android") and entry["receipt_count"] == 0:
+                    self.assertEqual(entry["receipt_status"], "unverified")
+
+    def test_host_compatibility_matrix_excludes_only_exact_pool_ids(self):
+        # Oracle: synthetic pool / super-backroom-pool manifests are excluded as pool_has_no_score,
+        # while invalid manifests missing interfaces and world_only fail closed.
+        with TemporaryDirectory() as temp:
+            for app_id in ("pool", "super-backroom-pool", "pool-chemistry"):
+                app_dir = Path(temp) / app_id
+                app_dir.mkdir()
+                (app_dir / "app.toml").write_text(
+                    f'[app]\nid = "{app_id}"\nname = "{app_id}"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.web]\nmode = "adapter"\nroute = "/' + app_id + '"\n'
+                    '[platforms]\nsupported = ["roc-world", "roc-web-wasm"]\n',
+                    encoding="utf-8",
+                )
+                matrix = host_compatibility_matrix(ROOT, project=app_dir)
+                self.assertEqual(matrix["errors"], [])
+                entry = matrix["apps"][0]
+                if app_id in ("pool", "super-backroom-pool"):
+                    self.assertFalse(entry["leaderboard_eligible"])
+                    self.assertEqual(entry["leaderboard_exclusion_reason"], "pool_has_no_score")
+                else:
+                    self.assertNotEqual(entry["leaderboard_exclusion_reason"], "pool_has_no_score")
+
+            bad_dir = Path(temp) / "broken-app"
+            bad_dir.mkdir()
+            (bad_dir / "app.toml").write_text(
+                '[app]\nid = "broken-app"\nname = "Broken"\nversion = "0.1.0"\n'
+                '[program]\nkind = "roc-web-wasm"\nsource = "web/"\n'
+                '[platforms]\nsupported = ["roc-web-wasm"]\n',
+                encoding="utf-8",
+            )
+            bad_matrix = host_compatibility_matrix(ROOT, project=bad_dir)
+            self.assertEqual(len(bad_matrix["errors"]), 1)
 
     def test_typo_hint_keeps_stdout_machine_readable(self):
         # Oracle: stderr carries human hints independently of the JSON protocol.

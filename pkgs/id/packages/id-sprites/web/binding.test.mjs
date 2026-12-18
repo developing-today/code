@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash,webcrypto } from 'node:crypto'
 import { test } from 'node:test'
 import { art } from './art.mjs'
-import { bindSprite,quantizeSprite } from './binding.mjs'
+import { bindSprite, quantizeSprite, resolveThemeManifest, slotCompatibility } from './binding.mjs'
 
 globalThis.crypto ??= webcrypto
 const id = 'content/raw-blake3-256.'+'a'.repeat(64)
@@ -50,4 +50,23 @@ test('a different name, graph ID, hash or contract cannot fulfill the request',a
     {width:2},{height:2},{frames:1},{slot:'hero'}]) {
     await assert.rejects(bindSprite(catalog,{...request,...patch}),/Wrong sprite|Incompatible/)
   }
+})
+
+test('oracle: slotCompatibility and resolveThemeManifest validate dimensions and preserve fallbacks', async () => {
+  const wrong = { ...sprite, width: 2, frames: [{ ms: 110, pixels: ['', ''] }] }
+  assert.deepEqual(slotCompatibility([request], [sprite]), [{ slot: 'effect', compatible: true, reason: null }])
+  assert.deepEqual(slotCompatibility([request], [wrong]), [{ slot: 'effect', compatible: false, reason: 'Dimension mismatch' }])
+  assert.deepEqual(slotCompatibility([request], []), [{ slot: 'effect', compatible: false, reason: 'Missing candidate' }])
+
+  const pack = await resolveThemeManifest(catalog, {
+    theme_id: 'winter-fair',
+    base_theme: 'tide',
+    item_names: { mote: 'Snowflake' },
+    slot_overrides: { effect: sprite.name, hero: 'user/missing' },
+  }, [request, { key: 'hero/scout', slot: 'hero', width: 24, height: 24, frames: 8 }])
+  assert.equal(pack.theme_id, 'winter-fair')
+  assert.equal(pack.base_theme, 'tide')
+  assert.equal(pack.item_names.mote, 'Snowflake')
+  assert.equal(pack.resolved.effect.asset.name, sprite.name)
+  assert.match(pack.skipped.hero, /Wrong sprite|Incompatible/)
 })

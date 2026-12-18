@@ -2,7 +2,7 @@
 // verifies the graph descriptor and blob before conversion to indexed ink.
 import { palettes } from './art.mjs'
 import { hashOf } from './assets.mjs'
-import { check, hex, range, validName, validate } from './codec.mjs'
+import { check, checkSlotCompatible, hex, range, validName, validate } from './codec.mjs'
 
 const graphId = /^content\/raw-blake3-256\.[0-9a-f]{64}$/
 const ink = ['', ...palettes.grove]
@@ -51,4 +51,39 @@ export async function bindSprite(catalog, request) {
   const asset = {...indexed,hash,frames:indexed.frames.map(({ms,pixels}) =>
     ({ms,pixels:pixels.map(color => indexes.get(color))}))}
   return {key,id,sha256,asset}
+}
+
+export function slotCompatibility(requests, candidates) {
+  check(Array.isArray(requests) && Array.isArray(candidates), 'Expected request and candidate arrays')
+  const bySlot = new Map(candidates.map(item => [item?.slot, item]))
+  return requests.map(spec => {
+    const candidate = bySlot.get(spec?.slot)
+    if (!candidate) return { slot: spec?.slot ?? '', compatible: false, reason: 'Missing candidate' }
+    const result = checkSlotCompatible(spec, candidate)
+    return { slot: spec.slot, compatible: result.ok, reason: result.reason }
+  })
+}
+
+export async function resolveThemeManifest(catalog, manifest, baseSlots) {
+  check(manifest && typeof manifest === 'object', 'Invalid theme manifest')
+  check(typeof manifest.theme_id === 'string' && validName(manifest.theme_id), 'Invalid theme_id')
+  const overrides = manifest.slot_overrides ?? {}
+  const resolved = {}
+  const skipped = {}
+  for (const spec of baseSlots) {
+    const key = overrides[spec.slot]
+    if (!key) continue
+    try {
+      resolved[spec.slot] = await bindSprite(catalog, { ...spec, key })
+    } catch (error) {
+      skipped[spec.slot] = error.message
+    }
+  }
+  return {
+    theme_id: manifest.theme_id,
+    base_theme: typeof manifest.base_theme === 'string' && palettes[manifest.base_theme] ? manifest.base_theme : 'grove',
+    item_names: manifest.item_names && typeof manifest.item_names === 'object' ? { ...manifest.item_names } : {},
+    resolved,
+    skipped,
+  }
 }

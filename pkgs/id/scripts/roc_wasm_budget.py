@@ -1,4 +1,9 @@
-"""Check the size of a final, already validated Roc web/program Wasm artifact."""
+"""Check the size of a final, already validated Roc web/program Wasm artifact.
+
+Operator script argument contract (#3352): every argument is declared and
+validated strictly with ``allow_abbrev=False`` before inspecting any artifact;
+unaccounted or malformed inputs exit with status 2.
+"""
 
 import argparse
 import os
@@ -38,7 +43,7 @@ def safe_label(text):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("artifact", type=Path)
     parser.add_argument("--app", required=True, help="app and build surface for diagnostics")
     parser.add_argument("--limit-bytes", type=budget_value, default=EXCLUSIVE_DEFAULT,

@@ -30,3 +30,19 @@ export function encode(sprite) {
     name,slot,width,height,frames:frames.map(({ms,pixels}) => ({ms,pixels})),
   }));
 }
+export function checkSlotCompatible(slotSpec, sprite) {
+  try {
+    validate(sprite);
+  } catch (error) {
+    return { ok: false, reason: error.message };
+  }
+  if (!slotSpec || typeof slotSpec !== 'object') return { ok: false, reason: 'Invalid slot spec' };
+  if (sprite.slot !== slotSpec.slot) return { ok: false, reason: 'Slot mismatch' };
+  if (sprite.width !== slotSpec.width || sprite.height !== slotSpec.height) {
+    return { ok: false, reason: 'Dimension mismatch' };
+  }
+  if (sprite.frames.length !== slotSpec.frames) {
+    return { ok: false, reason: 'Frame count mismatch' };
+  }
+  return { ok: true, reason: null };
+}

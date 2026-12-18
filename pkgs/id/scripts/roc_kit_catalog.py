@@ -1,11 +1,23 @@
-"""Index exported Roc modules without a compiler or a generated registry."""
+"""Index exported Roc modules and derive 5-host app compatibility matrices."""
 from difflib import get_close_matches
 import json
+from pathlib import Path
 import re
 import sys
+import tomllib
 
 PACKAGES = ("foundation", "interaction", "runtime", "scene", "sync", "app-kit", "live")
 GENERATED = {("id-sprites", "Gallery"): "packages/id-sprites/ensure-gallery.sh"}
+MATRIX_HOSTS = ("web", "world", "stdio", "native", "android")
+EXCLUDED_LEADERBOARD_IDS = frozenset({"pool", "super-backroom-pool"})
+APP_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+KNOWN_PLATFORMS = frozenset({
+    "roc-world", "roc-stdio", "roc-web-wasm", "roc-html",
+    "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
+})
+ANDROID_DEFAULT_REFUSED = [
+    "hover_enter", "hover_leave", "hover_move", "secondary_press", "pinch", "multi_touch",
+]
 
 
 def manifests(root, include_all):
@@ -228,3 +240,347 @@ def show(root, args):
         hint += " Use --all to search other ID packages."
     print(f"No Roc modules matched {args.query!r}. {hint}", file=sys.stderr)
     return 1
+
+
+def _load_receipts_index(path):
+    if path is None or not path.is_file():
+        return {}
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    index = {}
+    for entry in data.get("receipt", []):
+        app = entry.get("app")
+        surface = entry.get("surface")
+        if app and surface:
+            index.setdefault((app, surface), []).append(entry)
+    return index
+
+
+def _inspect_roc_support(app_dir, program):
+    sources = []
+    for folder in (app_dir / "core", app_dir / "game"):
+        if folder.is_dir():
+            sources.extend(sorted(folder.glob("*.roc")))
+    if not sources and isinstance(program.get("source"), str):
+        candidate = app_dir / program["source"]
+        if candidate.is_dir():
+            sources.extend(sorted(candidate.glob("*.roc")))
+        elif candidate.is_file() and candidate.suffix == ".roc":
+            sources.append(candidate)
+    blob = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in sources)
+    has_seed = bool(
+        re.search(r"\binit\s*=\s*\|\s*seed\b", blob)
+        or "Seed." in blob
+        or '"seed"' in blob
+    )
+    has_settings = bool(
+        "Settings." in blob
+        or '"settings"' in blob
+        or "apply_settings" in blob
+        or "pacifism.start" in blob
+    )
+    has_pause_next_tick = bool(
+        "TickLoop." in blob
+        or ("next_tick" in blob and ("paused" in blob or "pause" in blob))
+    )
+    has_snapshot_restore = bool(
+        ("snapshot :" in blob and "restore :" in blob)
+        or ("RunEnvelope.encode_snapshot" in blob and "RunEnvelope.decode_snapshot" in blob)
+    )
+    has_app_result = bool("app_result" in blob or "RunEnvelope.encode_run_records" in blob)
+    return {
+        "has_seed": has_seed,
+        "has_settings": has_settings,
+        "has_pause_next_tick": has_pause_next_tick,
+        "has_snapshot_restore": has_snapshot_restore,
+        "has_app_result": has_app_result,
+    }
+
+
+def _evaluate_app_manifest(manifest_path, receipts_index, selected_hosts):
+    folder = manifest_path.parent
+    data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+    app = data.get("app")
+    if not isinstance(app, dict):
+        raise ValueError(f"{manifest_path}: missing [app] table")
+    app_id = app.get("id")
+    if not isinstance(app_id, str) or not APP_SLUG.fullmatch(app_id):
+        raise ValueError(f"{manifest_path}: invalid app.id {app_id!r}")
+    if app_id != folder.name:
+        raise ValueError(f"{manifest_path}: app.id {app_id!r} != folder {folder.name!r}")
+    name = app.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"{manifest_path}: app.name must be non-empty")
+
+    program = data.get("program") or {}
+    if not isinstance(program, dict):
+        raise ValueError(f"{manifest_path}: [program] must be a table")
+    kind = program.get("kind") or ""
+    if not isinstance(kind, str) or not kind.strip():
+        raise ValueError(f"{manifest_path}: program.kind must be non-empty")
+
+    platforms = data.get("platforms") or {}
+    if not isinstance(platforms, dict):
+        raise ValueError(f"{manifest_path}: [platforms] must be a table")
+    supported = platforms.get("supported") or []
+    if not isinstance(supported, list) or len(set(supported)) != len(supported):
+        raise ValueError(f"{manifest_path}: platforms.supported must be distinct strings")
+    unknown_platforms = set(supported) - KNOWN_PLATFORMS
+    if unknown_platforms:
+        raise ValueError(f"{manifest_path}: unknown platforms {sorted(unknown_platforms)}")
+
+    interfaces = data.get("interfaces") or {}
+    if not isinstance(interfaces, dict):
+        raise ValueError(f"{manifest_path}: [interfaces] must be a table")
+    web_iface = interfaces.get("web")
+    cli_iface = interfaces.get("cli")
+    input_iface = interfaces.get("input") or {}
+    wasm_bundle = platforms.get("wasm_bundle")
+    world_only = (
+        kind == "roc-world"
+        and supported == ["roc-world"]
+        and wasm_bundle is None
+    )
+    if not (world_only or web_iface is not None or cli_iface is not None):
+        raise ValueError(f"{manifest_path}: requires [interfaces.cli], [interfaces.web], or world-only roc-world")
+
+    has_web_wasm = "roc-web-wasm" in supported or kind == "roc-web-wasm"
+    has_world = "roc-world" in supported or kind == "roc-world"
+    has_stdio = "roc-stdio" in supported or cli_iface is not None or kind == "roc-stdio"
+    has_web = has_web_wasm or web_iface is not None or kind == "local-service"
+
+    run_support = _inspect_roc_support(folder, program)
+    excluded = app_id in EXCLUDED_LEADERBOARD_IDS
+    if excluded:
+        leaderboard_eligible = False
+        exclusion_reason = "pool_has_no_score"
+    elif kind == "local-service":
+        leaderboard_eligible = False
+        exclusion_reason = "local_service"
+    elif not run_support["has_app_result"]:
+        leaderboard_eligible = False
+        exclusion_reason = "no_app_result"
+    else:
+        leaderboard_eligible = True
+        exclusion_reason = None
+
+    def receipts_for(surfaces):
+        found = []
+        for surface in surfaces:
+            found.extend(receipts_index.get((app_id, surface), []))
+        return found
+
+    host_rows = {}
+    for host in selected_hosts:
+        if host == "web":
+            rc = receipts_for(("host:roc-web-wasm", "interface:web"))
+            status = "supported" if has_web else "unsupported"
+            src = (
+                "platforms.supported:roc-web-wasm" if has_web_wasm
+                else "interfaces.web" if web_iface is not None
+                else "omits:roc-web-wasm"
+            )
+            web_refused = ["pinch", "multi_touch"]
+            if not (isinstance(web_iface, dict) and web_iface.get("context_menu") == "app"):
+                web_refused.append("secondary_press")
+            row = {
+                "host": "web",
+                "declared": has_web,
+                "status": status,
+                "declaration_source": src,
+                "route": web_iface.get("route") if isinstance(web_iface, dict) else None,
+                "wasm_bundle": wasm_bundle,
+                "input_capabilities": {
+                    "declared": input_iface.get("web", []),
+                    "refused": web_refused,
+                },
+            }
+        elif host == "world":
+            rc = receipts_for(("host:roc-world",))
+            status = "supported" if has_world else "unsupported"
+            row = {
+                "host": "world",
+                "declared": has_world,
+                "status": status,
+                "declaration_source": "platforms.supported:roc-world" if has_world else f"program.kind:{kind}",
+                "permissions": list(platforms.get("permissions") or []),
+                "purity": platforms.get("purity"),
+                "input_capabilities": {
+                    "declared": input_iface.get("native", []),
+                    "refused": ["pinch", "multi_touch"],
+                },
+            }
+        elif host == "stdio":
+            rc = receipts_for(("host:roc-stdio", "interface:cli"))
+            status = "supported" if has_stdio else "unsupported"
+            row = {
+                "host": "stdio",
+                "declared": has_stdio,
+                "status": status,
+                "declaration_source": (
+                    "platforms.supported:roc-stdio" if "roc-stdio" in supported
+                    else "interfaces.cli" if cli_iface is not None
+                    else "omits:roc-stdio"
+                ),
+                "line_mode": bool(platforms.get("line_mode", False)),
+                "cli_commands": list(cli_iface.get("commands", [])) if isinstance(cli_iface, dict) else [],
+                "input_capabilities": {
+                    "declared": input_iface.get("tui", []),
+                    "refused": ["long_press", "pinch", "multi_touch"],
+                },
+            }
+        elif host == "native":
+            rc = receipts_for(("host:native", "host:roc-world"))
+            status = "supported" if has_world else "unsupported"
+            row = {
+                "host": "native",
+                "declared": has_world,
+                "status": status,
+                "declaration_source": "shell:id-native-shell(/id-world/1)" if has_world else "requires:roc-world",
+                "transport": "/id-world/1" if has_world else None,
+                "input_capabilities": {
+                    "declared": input_iface.get("native", []),
+                    "refused": ["pinch", "multi_touch"],
+                },
+            }
+        else:  # android
+            rc = receipts_for(("host:android", "interface:android"))
+            offline_apk = bool(has_web_wasm and web_iface is not None)
+            remote_world = bool(has_world)
+            if offline_apk and (remote_world or kind == "roc-web-wasm"):
+                status = "supported"
+                src = "apk:offline-wasm" + ("+remote:/id-world/1" if remote_world else "")
+            elif remote_world:
+                status = "degraded"
+                src = "shell:id-android-remote(/id-world/1);no-offline-apk"
+            else:
+                status = "unsupported"
+                src = "requires:roc-web-wasm|roc-world"
+            row = {
+                "host": "android",
+                "declared": offline_apk or remote_world,
+                "status": status,
+                "declaration_source": src,
+                "offline_apk": offline_apk,
+                "remote_world": remote_world,
+                "input_capabilities": {
+                    "declared": input_iface.get("android", []),
+                    "refused": list(ANDROID_DEFAULT_REFUSED),
+                },
+            }
+        row["evidence_basis"] = "manifest-declaration"
+        row["receipt_status"] = "historical-receipt" if rc else "unverified"
+        row["receipt_count"] = len(rc)
+        host_rows[host] = row
+
+    return {
+        "id": app_id,
+        "name": name,
+        "version": app.get("version"),
+        "manifest": str(manifest_path),
+        "program_kind": kind,
+        "world_only": world_only,
+        "default_surface": platforms.get("default_surface"),
+        "run_schema": "id.run/v1",
+        "run_replay_support": run_support,
+        "leaderboard_eligible": leaderboard_eligible,
+        "leaderboard_exclusion_reason": exclusion_reason,
+        "evidence_basis": "manifest-declaration",
+        "hosts": host_rows,
+    }
+
+
+def host_compatibility_matrix(root, *, apps=None, hosts=None, project=None, receipts_path=None):
+    """Derive a 5-host (web, world, stdio, native, android) matrix from app.toml files."""
+    selected_hosts = tuple(hosts) if hosts else MATRIX_HOSTS
+    unknown_hosts = set(selected_hosts) - set(MATRIX_HOSTS)
+    if unknown_hosts:
+        raise ValueError(f"unknown host(s): {', '.join(sorted(unknown_hosts))}")
+
+    if project is not None:
+        manifest = project / "app.toml"
+        if not manifest.is_file():
+            raise ValueError(f"missing app.toml in project: {project}")
+        manifest_paths = [manifest]
+    else:
+        manifest_paths = sorted((root / "apps").glob("*/app.toml"))
+        tutorial = root / "examples/tutorials/notes-wall/app.toml"
+        if tutorial.is_file():
+            manifest_paths.append(tutorial)
+
+    if receipts_path is not None:
+        if not receipts_path.is_file():
+            raise ValueError(f"receipts file not found: {receipts_path}")
+        receipts_index = _load_receipts_index(receipts_path)
+    else:
+        default_receipts = root / "book/reference/app-receipts.toml"
+        receipts_index = _load_receipts_index(default_receipts)
+
+    wanted_apps = set(apps or ())
+    evaluated = []
+    seen_ids = set()
+    errors = []
+    for path in manifest_paths:
+        try:
+            row = _evaluate_app_manifest(path, receipts_index, selected_hosts)
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ValueError) as exc:
+            errors.append(str(exc))
+            continue
+        if row["id"] in seen_ids:
+            errors.append(f"duplicate app.id: {row['id']}")
+            continue
+        seen_ids.add(row["id"])
+        if not wanted_apps or row["id"] in wanted_apps:
+            evaluated.append(row)
+
+    missing_apps = sorted(wanted_apps - seen_ids)
+    if missing_apps:
+        errors.append("unknown app(s): " + ", ".join(missing_apps))
+
+    evaluated.sort(key=lambda item: item["id"])
+    for row in evaluated:
+        for host in selected_hosts:
+            if host not in row["hosts"]:
+                errors.append(f"{row['id']}: missing {host} host entry")
+            elif row["hosts"][host]["evidence_basis"] != "manifest-declaration":
+                errors.append(f"{row['id']}.{host}: invalid evidence_basis")
+        if row["id"] in EXCLUDED_LEADERBOARD_IDS and row["leaderboard_eligible"]:
+            errors.append(f"{row['id']}: excluded pool fixture must not be leaderboard_eligible")
+        if row["id"] == "pool-chemistry" and row["leaderboard_exclusion_reason"] == "pool_has_no_score":
+            errors.append("pool-chemistry must never be excluded as pool")
+
+    return {
+        "schema": "id.host-matrix/v1",
+        "hosts": list(selected_hosts),
+        "app_count": len(evaluated),
+        "apps": evaluated,
+        "errors": errors,
+    }
+
+
+def show_matrix(root, args):
+    matrix = host_compatibility_matrix(
+        root,
+        apps=args.app,
+        hosts=args.host,
+        project=args.project,
+        receipts_path=args.receipts,
+    )
+    if args.json:
+        print(json.dumps(matrix, indent=2))
+    else:
+        for app in matrix["apps"]:
+            host_summary = "  ".join(
+                f"{host}={app['hosts'][host]['status']}({app['hosts'][host]['receipt_status']})"
+                for host in matrix["hosts"]
+            )
+            lb = "eligible" if app["leaderboard_eligible"] else f"excluded({app['leaderboard_exclusion_reason']})"
+            print(f"{app['id']} [{app['program_kind']}] lb={lb}  {host_summary}")
+        print(f"Apps: {matrix['app_count']} | Hosts: {', '.join(matrix['hosts'])}")
+    for err in matrix["errors"]:
+        print(f"roc-kit matrix: {err}", file=sys.stderr)
+    if matrix["errors"]:
+        return 1
+    if args.verify and matrix["app_count"] == 0:
+        print("roc-kit matrix: no apps verified", file=sys.stderr)
+        return 1
+    return 0

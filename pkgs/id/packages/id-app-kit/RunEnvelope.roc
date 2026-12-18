@@ -1,0 +1,321 @@
+import lib.RocJson
+import foundation.Decimal
+import Panel
+import Settings
+
+## Canonical id.run/v1 lifecycle, app_result, wants, and total snapshot codecs.
+RunEnvelope := {}.{
+    Provenance : [Audited, Verified, SelfReported, Offline]
+    ResultKind : [Score(U64), Match, Completion, None(Str)]
+
+    RunMeta : {
+        app_id : Str,
+        run_schema : Str,
+        seed : U64,
+        tick : U64,
+        seq : U64,
+        round : U64,
+        paused : Bool,
+        last_step_mode : Str,
+        next_tick_assisted : Bool,
+        adjusted : Bool,
+        offline : Bool,
+        settings : List(Settings.Entry),
+        settings_rev : U64,
+        cohort : Str,
+    }
+
+    AppResult : {
+        app_id : Str,
+        result_kind : ResultKind,
+        metric : Str,
+        cohort : Str,
+        provenance : Provenance,
+        leaderboard_eligible : Bool,
+        excluded_reason : Str,
+        players : List(Str),
+        outcome : Str,
+        summary : Str,
+    }
+
+    WantsSpec : {
+        time_tick_ms : U64,
+        players : Bool,
+        time_now : Bool,
+        schedule : Bool,
+    }
+
+    SnapshotEnvelope : {
+        format : Str,
+        app_id : Str,
+        seed : U64,
+        tick : U64,
+        seq : U64,
+        round : U64,
+        paused : Bool,
+        next_tick_assisted : Bool,
+        adjusted : Bool,
+        offline : Bool,
+        rev : U64,
+        settings_json : Str,
+        payload : Str,
+    }
+
+    ## Exact match exclusion for scoreless pool tables. Never excludes pool-chemistry.
+    is_excluded_app : Str -> Bool
+    is_excluded_app = |app_id| app_id == "pool" or app_id == "super-backroom-pool"
+
+    provenance_label : Provenance -> Str
+    provenance_label = |prov| match prov {
+        Audited => "audited"
+        Verified => "verified"
+        SelfReported => "self_reported"
+        Offline => "offline"
+    }
+
+    result_kind_label : ResultKind -> Str
+    result_kind_label = |kind| match kind {
+        Score(_) => "score"
+        Match => "match"
+        Completion => "completion"
+        None(_) => "none"
+    }
+
+    ## Build canonical app_result JSON while enforcing pool exclusion and assistance gates.
+    encode_app_result : AppResult -> RocJson
+    encode_app_result = |result| {
+        pool_excluded = is_excluded_app(result.app_id)
+        none_reason = match result.result_kind {
+            None(r) => r
+            _ => ""
+        }
+        eligible = !pool_excluded and result.leaderboard_eligible and match result.result_kind {
+            None(_) => Bool.False
+            _ => Bool.True
+        }
+        reason = if pool_excluded {
+            "pool_has_no_score"
+        } else if none_reason != "" {
+            none_reason
+        } else {
+            result.excluded_reason
+        }
+        effective_kind = if pool_excluded { None("pool_has_no_score") } else { result.result_kind }
+        base = [
+            { key: "app_id", value: RocJson.String(result.app_id) },
+            { key: "result_kind", value: RocJson.String(result_kind_label(effective_kind)) },
+            { key: "metric", value: RocJson.String(result.metric) },
+            { key: "cohort", value: RocJson.String(result.cohort) },
+            { key: "provenance", value: RocJson.String(provenance_label(result.provenance)) },
+            { key: "leaderboard_eligible", value: RocJson.Bool(eligible) },
+            { key: "players", value: RocJson.Array(List.map(result.players, RocJson.String)) },
+            { key: "outcome", value: RocJson.String(result.outcome) },
+            { key: "summary", value: RocJson.String(result.summary) },
+        ]
+        with_score = match effective_kind {
+            Score(points) => List.append(base, { key: "score", value: RocJson.Number(U64.to_str(points)) })
+            _ => base
+        }
+        with_reason = if reason != "" {
+            List.append(with_score, { key: "excluded_reason", value: RocJson.String(reason) })
+        } else {
+            with_score
+        }
+        RocJson.Object(with_reason)
+    }
+
+    ## Combine app-specific fields with canonical id.run/v1 metadata and gated app_result.
+    encode_run_records : RunMeta, AppResult, List({ key : Str, value : RocJson }) -> Str
+    encode_run_records = |meta, result, extra| {
+        gated_eligible = !is_excluded_app(meta.app_id)
+            and !is_excluded_app(result.app_id)
+            and result.leaderboard_eligible
+            and !meta.next_tick_assisted
+            and !meta.adjusted
+            and !meta.offline
+        gated_reason = if is_excluded_app(meta.app_id) or is_excluded_app(result.app_id) {
+            "pool_has_no_score"
+        } else if meta.next_tick_assisted {
+            "next_tick_assisted"
+        } else if meta.adjusted {
+            "adjusted"
+        } else if meta.offline {
+            "offline"
+        } else {
+            result.excluded_reason
+        }
+        gated_result = {
+            ..result,
+            leaderboard_eligible: gated_eligible,
+            excluded_reason: gated_reason,
+        }
+        settings_val = match RocJson.decode(Settings.encode_settings_json(meta.settings)) {
+            Ok(v) => v
+            Err(_) => RocJson.Object([])
+        }
+        run_fields = [
+            { key: "run_schema", value: RocJson.String(meta.run_schema) },
+            { key: "seed", value: RocJson.Number(U64.to_str(meta.seed)) },
+            { key: "tick", value: RocJson.Number(U64.to_str(meta.tick)) },
+            { key: "seq", value: RocJson.Number(U64.to_str(meta.seq)) },
+            { key: "round", value: RocJson.Number(U64.to_str(meta.round)) },
+            { key: "paused", value: RocJson.Bool(meta.paused) },
+            { key: "last_step_mode", value: RocJson.String(meta.last_step_mode) },
+            { key: "next_tick_assisted", value: RocJson.Bool(meta.next_tick_assisted) },
+            { key: "adjusted", value: RocJson.Bool(meta.adjusted) },
+            { key: "offline", value: RocJson.Bool(meta.offline) },
+            { key: "settings_rev", value: RocJson.Number(U64.to_str(meta.settings_rev)) },
+            { key: "cohort", value: RocJson.String(meta.cohort) },
+            { key: "settings", value: settings_val },
+            { key: "ranked", value: RocJson.Bool(gated_eligible) },
+            { key: "app_result", value: encode_app_result(gated_result) },
+        ]
+        merged = List.concat(extra, run_fields)
+        match RocJson.encode_document(RocJson.Object(merged)) {
+            Ok(json) => json
+            Err(_) => "{}"
+        }
+    }
+
+    ## Minimal-boilerplate records helper for editable Panel starter apps, keeping
+    ## Panel.editable_records keys exact while adding seed/ranked/app_result metadata.
+    starter_records : Panel.Data, Panel.Entry, U64 -> Str
+    starter_records = |data, entry, seed| {
+        input = RocJson.Object([
+            { key: "label", value: RocJson.String(entry.label) },
+            { key: "verb", value: RocJson.String(entry.verb) },
+            { key: "submit", value: RocJson.String(entry.submit) },
+            { key: "limit", value: RocJson.Number(entry.limit.to_str()) },
+            { key: "value", value: RocJson.String(entry.value) },
+        ])
+        payload = [
+            { key: "app_id", value: RocJson.String(data.app_id) },
+            { key: "message", value: RocJson.String(data.message) },
+            { key: "ok", value: RocJson.Bool(data.ok) },
+            { key: "lines", value: RocJson.Array(List.map(data.lines, RocJson.String)) },
+            { key: "input", value: input },
+            { key: "seed", value: RocJson.Number(U64.to_str(seed)) },
+            { key: "seed_used", value: RocJson.Bool(Bool.False) },
+            { key: "ranked", value: RocJson.Bool(Bool.False) },
+            { key: "app_result", value: RocJson.Null },
+        ]
+        match RocJson.encode(RocJson.Object(payload)) {
+            Ok(json) => json
+            Err(_) => "{}"
+        }
+    }
+
+    ## Emit canonical world capability subscription JSON for wants().
+    encode_wants : WantsSpec -> Str
+    encode_wants = |spec| {
+        subs0 = if spec.time_tick_ms > 0 { ["time.tick:${U64.to_str(spec.time_tick_ms)}"] } else { [] }
+        subs1 = if spec.players { List.append(subs0, "players") } else { subs0 }
+        subs2 = if spec.time_now { List.append(subs1, "time.now") } else { subs1 }
+        subs3 = if spec.schedule { List.append(subs2, "schedule") } else { subs2 }
+        if List.is_empty(subs3) {
+            "{}"
+        } else {
+            obj = RocJson.Object([{ key: "subscribe", value: RocJson.Array(List.map(subs3, RocJson.String)) }])
+            match RocJson.encode(obj) {
+                Ok(json) => json
+                Err(_) => "{}"
+            }
+        }
+    }
+
+    ## Encode a versioned id.snapshot/v1 envelope with lifecycle and settings metadata.
+    encode_snapshot : SnapshotEnvelope -> Str
+    encode_snapshot = |env| {
+        obj = RocJson.Object([
+            { key: "format", value: RocJson.String("id.snapshot/v1") },
+            { key: "app_id", value: RocJson.String(env.app_id) },
+            { key: "seed", value: RocJson.Number(U64.to_str(env.seed)) },
+            { key: "tick", value: RocJson.Number(U64.to_str(env.tick)) },
+            { key: "seq", value: RocJson.Number(U64.to_str(env.seq)) },
+            { key: "round", value: RocJson.Number(U64.to_str(env.round)) },
+            { key: "paused", value: RocJson.Bool(env.paused) },
+            { key: "next_tick_assisted", value: RocJson.Bool(env.next_tick_assisted) },
+            { key: "adjusted", value: RocJson.Bool(env.adjusted) },
+            { key: "offline", value: RocJson.Bool(env.offline) },
+            { key: "rev", value: RocJson.Number(U64.to_str(env.rev)) },
+            { key: "settings_json", value: RocJson.String(env.settings_json) },
+            { key: "payload", value: RocJson.String(env.payload) },
+        ])
+        match RocJson.encode_document(obj) {
+            Ok(json) => json
+            Err(_) => "{}"
+        }
+    }
+
+    ## Total id.snapshot/v1 decoder. Rejects malformed, oversized, or mismatched inputs.
+    decode_snapshot : Str -> Try(SnapshotEnvelope, [InvalidSnapshot])
+    decode_snapshot = |raw| match RocJson.decode_bounded(raw, 65536) {
+        Err(_) => Err(InvalidSnapshot)
+        Ok(doc) => match (field_str(doc, "format"), field_str(doc, "app_id")) {
+            (Ok("id.snapshot/v1"), Ok(app_id)) if app_id != "" =>
+                decode_snapshot_fields(doc, app_id)
+            _ => Err(InvalidSnapshot)
+        }
+    }
+}
+
+decode_snapshot_fields : RocJson, Str -> Try(RunEnvelope.SnapshotEnvelope, [InvalidSnapshot])
+decode_snapshot_fields = |doc, app_id| {
+    match (field_u64(doc, "seed"), field_u64(doc, "tick"), field_u64(doc, "seq"), field_u64(doc, "round")) {
+        (Ok(seed), Ok(tick), Ok(seq), Ok(round)) =>
+            match (field_bool(doc, "paused"), field_bool(doc, "next_tick_assisted"), field_bool(doc, "adjusted"), field_bool(doc, "offline")) {
+                (Ok(paused), Ok(next_tick_assisted), Ok(adjusted), Ok(offline)) =>
+                    match (field_u64(doc, "rev"), field_str(doc, "settings_json"), field_str(doc, "payload")) {
+                        (Ok(rev), Ok(settings_json), Ok(payload)) =>
+                            Ok({
+                                format: "id.snapshot/v1",
+                                app_id,
+                                seed,
+                                tick,
+                                seq,
+                                round,
+                                paused,
+                                next_tick_assisted,
+                                adjusted,
+                                offline,
+                                rev,
+                                settings_json,
+                                payload,
+                            })
+                        _ => Err(InvalidSnapshot)
+                    }
+                _ => Err(InvalidSnapshot)
+            }
+        _ => Err(InvalidSnapshot)
+    }
+}
+
+field_str : RocJson, Str -> Try(Str, [Invalid])
+field_str = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(s) => Ok(s)
+        Err(_) => Err(Invalid)
+    }
+    Err(_) => Err(Invalid)
+}
+
+field_bool : RocJson, Str -> Try(Bool, [Invalid])
+field_bool = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_bool(v) {
+        Ok(b) => Ok(b)
+        Err(_) => Err(Invalid)
+    }
+    Err(_) => Err(Invalid)
+}
+
+field_u64 : RocJson, Str -> Try(U64, [Invalid])
+field_u64 = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(text) => match Decimal.parse(text, 0) {
+            Ok(u) if u.to_str() == text => Ok(u)
+            _ => Err(Invalid)
+        }
+        Err(_) => Err(Invalid)
+    }
+    Err(_) => Err(Invalid)
+}

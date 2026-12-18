@@ -7,7 +7,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from roc_package_import_policy import ZERO_DEPENDENCY_KIT, inspect_packages, main
+from roc_package_import_policy import (
+    REQUIRED_ZERO_DEPENDENCY, ZERO_DEPENDENCY_KIT, inspect_packages, main,
+)
 
 
 class PackageImportPolicy(unittest.TestCase):
@@ -110,6 +112,38 @@ class PackageImportPolicy(unittest.TestCase):
                 self.assertEqual(payload["package_count"], 2)
                 self.assertEqual(payload["violations"], expected)
                 self.assertEqual(err.getvalue(), "")
+
+    def test_repo_id_sim_sdk_is_zero_dependency_and_protected(self):
+        # Oracle: id-sim-sdk in the live repository must declare zero-dependency
+        # and have zero external imports; stripping either invariant fails the guard.
+        packages_root = Path(__file__).resolve().parents[1] / "packages"
+        rows, violations = inspect_packages(packages_root)
+        self.assertEqual(violations, [])
+        by_name = {name: (label, deps) for name, label, deps in rows}
+        for name in REQUIRED_ZERO_DEPENDENCY:
+            self.assertEqual(by_name[name], ("zero-dependency", []))
+
+        args = [flag for name in sorted(REQUIRED_ZERO_DEPENDENCY)
+                for flag in ("--require-zero-dependency", name)]
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--json", *args])
+        self.assertEqual(code, 0, err.getvalue())
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["violations"], [])
+
+        # Regression oracle: removing the zero-dependency header fails the policy check.
+        self.write("id-sim-sdk", "package.roc", "## Independent structures.\npackage [Sim] {}\n")
+        reg_rows, reg_err = inspect_packages(self.root)
+        self.assertEqual(reg_err, [])
+        self.assertIn(("id-sim-sdk", "unclassified", []), reg_rows)
+
+    def test_cli_3352_refuses_empty_require_and_abbreviated_flags(self):
+        # Oracle: #3352 usage errors exit 2 before reading packages.
+        for bad in (["--require-zero-dependency", ""], ["--require-zero-dependency="], ["--jso"], ["extra"]):
+            with self.subTest(bad=bad), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
+                main(bad)
+            self.assertEqual(raised.exception.code, 2)
 
 
 if __name__ == "__main__":

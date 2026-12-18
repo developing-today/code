@@ -2,6 +2,8 @@ import live.Controls
 import live.Frame
 import live.Sequence
 import live.Interpolate
+import live.Seed
+import live.TickLoop
 
 Consumer := {}.{}
 
@@ -155,4 +157,101 @@ expect {
     ]
     List.all(cases, |sample|
         Interpolate.phase(sample.older, sample.newer, sample.target) == Ok(sample.expected))
+}
+
+# Oracle: Seed is deterministic across repeated runs, distinguishes splits, and round-trips JSON totals.
+expect {
+    s0 = Seed.from_u64(0)
+    s1 = Seed.next_u64(s0)
+    s2 = Seed.next_u64(s1.seed)
+    again = Seed.next_u64(Seed.from_u64(0))
+    child_a = Seed.split(s1.seed, 1)
+    child_b = Seed.split(s1.seed, 2)
+    decoded = Seed.decode_json(Seed.encode_json(s2.seed))
+    s0.initial == 0 and
+        s1.value == again.value and
+        s1.value != s2.value and
+        s2.seed.draws == 2 and
+        child_a.initial != child_b.initial and
+        decoded == Ok(s2.seed)
+}
+
+expect match Seed.bounded(Seed.from_u64(42), 0) {
+    Err(EmptyRange) => Bool.True
+    Ok(_) => Bool.False
+}
+
+expect match Seed.bounded(Seed.from_u64(42), 7) {
+    Ok(drawn) => drawn.value < 7 and drawn.seed.draws == 1
+    Err(_) => Bool.False
+}
+
+expect match (
+    Seed.decode_json("{\"initial\":1,\"current\":0,\"draws\":0}"),
+    Seed.decode_json("{\"initial\":01,\"current\":2,\"draws\":0}"),
+    Seed.decode_json("{\"initial\":1,\"current\":2}"),
+    Seed.decode_json("bad"),
+) {
+    (Err(InvalidSeed), Err(InvalidSeed), Err(InvalidSeed), Err(InvalidSeed)) => Bool.True
+    _ => Bool.False
+}
+
+# Oracle (MBT): TickLoop enforces Playing vs Paused vs Ended invariants, preserves rev on restart,
+# and marks next_tick_assisted only after step_next_tick.
+expect {
+    s0 = TickLoop.start(99, Bool.False)
+    play_ok = match TickLoop.step_play(s0) {
+        Ok(s1) =>
+            s1.tick == 1 and s1.seq == 1 and !s1.next_tick_assisted and
+            TickLoop.step_mode_label(s1.last_step_mode) == "play"
+        Err(_) => Bool.False
+    }
+    no_next_while_playing = match TickLoop.step_next_tick(s0) {
+        Err(WrongRunMode) => Bool.True
+        Ok(_) => Bool.False
+    }
+    paused_flow = match TickLoop.pause(s0) {
+        Ok(p0) => {
+            no_play_while_paused = match TickLoop.step_play(p0) {
+                Err(WrongRunMode) => Bool.True
+                Ok(_) => Bool.False
+            }
+            step_ok = match TickLoop.step_next_tick(p0) {
+                Ok(p1) =>
+                    TickLoop.is_paused(p1) and
+                    p1.tick == 1 and
+                    p1.next_tick_assisted and
+                    TickLoop.step_mode_label(p1.last_step_mode) == "next_tick" and
+                    match TickLoop.apply_settings(p1) {
+                        Ok(p2) =>
+                            p2.rev == 1 and p2.adjusted and
+                            match TickLoop.restart(p2, 1234) {
+                                Ok(r0) =>
+                                    r0.tick == 0 and
+                                    r0.round == 2 and
+                                    r0.rev == 1 and
+                                    r0.seed.initial == 1234 and
+                                    !TickLoop.is_paused(r0) and
+                                    match TickLoop.end(TickLoop.mark_offline(r0)) {
+                                        Ok(done) =>
+                                            done.offline and
+                                            TickLoop.run_mode_label(done.run_mode) == "ended" and
+                                            TickLoop.pause(done) == Err(AlreadyEnded) and
+                                            TickLoop.step_next_tick(done) == Err(WrongRunMode) and
+                                            TickLoop.restart(done, 5) == Err(AlreadyEnded)
+                                        Err(_) => Bool.False
+                                    }
+                                Err(_) => Bool.False
+                            }
+                        Err(_) => Bool.False
+                    }
+                Err(_) => Bool.False
+            }
+            no_play_while_paused and step_ok
+        }
+        Err(_) => Bool.False
+    }
+    play_ok and no_next_while_playing and paused_flow and
+        Str.contains(TickLoop.encode_state_json(s0), "\"run_schema\":\"id.run/v1\"") and
+        Str.contains(TickLoop.encode_event_json(s0, "start"), "\"kind\":\"start\"")
 }

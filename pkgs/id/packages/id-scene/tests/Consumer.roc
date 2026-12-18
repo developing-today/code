@@ -380,3 +380,45 @@ expect {
     }
     no_route and budget_refused
 }
+
+# Oracle: StepClock enforces paused-only next_tick, suspended-time-free resume, and total JSON round-trip.
+expect match StepClock.create(100, 40, 5) {
+    Err(_) => Bool.False
+    Ok(c0) => {
+        refuse_unpaused_step = StepClock.step_next_tick(c0) == Err(NotPaused)
+        match StepClock.advance_play(c0, 185) {
+            Err(_) => Bool.False
+            Ok(played) => {
+                c1 = StepClock.pause(played.state)
+                refuse_play_while_paused = match StepClock.advance_play(c1, 240) {
+                    Err(Paused) => Bool.True
+                    Ok(_) => Bool.False
+                    Err(_) => Bool.False
+                }
+                match StepClock.step_next_tick(c1) {
+                    Err(_) => Bool.False
+                    Ok(stepped) => {
+                        round_trip = StepClock.decode_json(StepClock.encode_json(stepped)) == Ok(stepped)
+                        bad_rejected = StepClock.decode_json("{bad}") == Err(InvalidStepClock)
+                        match StepClock.resume(stepped, 1000) {
+                            Err(_) => Bool.False
+                            Ok(resumed) =>
+                                refuse_unpaused_step and
+                                refuse_play_while_paused and
+                                played.batch.steps == 2 and
+                                stepped.paused and
+                                stepped.ticks == 3 and
+                                stepped.next_tick_count == 1 and
+                                stepped.last_mode == NextTick and
+                                !resumed.paused and
+                                resumed.cursor.sampled_at == 1000 and
+                                resumed.cursor.carry == 0 and
+                                round_trip and
+                                bad_rejected
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

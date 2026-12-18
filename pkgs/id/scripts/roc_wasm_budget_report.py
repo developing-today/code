@@ -1,15 +1,25 @@
-"""Report a batch of explicitly supplied final Roc Wasm artifacts as JSON."""
+"""Report a batch of explicitly supplied final Roc Wasm artifacts as JSON.
+
+Operator script argument contract (#3352): every argument is declared and
+validated strictly with ``allow_abbrev=False`` before inspecting any files;
+unaccounted or malformed inputs exit with status 2.
+"""
 
 import argparse
 import json
 from pathlib import Path
 import re
+import sys
+
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
 
 from roc_wasm_budget import EXCLUSIVE_DEFAULT, inspect_size
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--item", action="append", required=True, nargs=2,
                         metavar=("APP/SURFACE", "ARTIFACT"))
     args = parser.parse_args(argv)

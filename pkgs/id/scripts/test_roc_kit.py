@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -246,7 +247,11 @@ elif sys.argv[1] == "build":
             name = f"pad-{target}"
             self.cli("new", name, "--target", target)
             dest = self.root / name
-            expected = {"core", "web", "program", "stdio"} if target == "all" else {"core", target}
+            expected = (
+                {"app.toml", "core", "web", "program", "stdio"} if target == "all"
+                else {"app.toml", "core"} if target == "core"
+                else {"app.toml", "core", target}
+            )
             self.assertEqual({p.name for p in dest.iterdir()}, expected)
             for manifest in dest.glob("*/main.roc"):
                 for dep in re.findall(r'"([^"]+\.roc)"', manifest.read_text()):
@@ -254,6 +259,95 @@ elif sys.argv[1] == "build":
             self.assertIn(f'app_id = "{name}"', (dest / "core/App.roc").read_text())
             if target == "all":
                 self.roc(dest, "core/main.roc")
+
+    def test_scaffold_app_toml_contracts_and_dry_run(self):
+        # Oracle: scaffolded app.toml manifests match crates/id-cli/src/app_manifest.rs
+        # across every target and template, and --dry-run writes nothing to disk.
+        dry = self.cli("new", "dry-app", "--template", "live", "--dry-run")
+        self.assertIn("[dry-run]", dry)
+        self.assertIn("app.toml", dry)
+        self.assertFalse((self.root / "dry-app").exists())
+
+        self.cli("bundle", "dry-bundle", "--package", "live", "--dry-run")
+        self.assertFalse((self.root / "dry-bundle").exists())
+
+        self.cli("new", "pad-dry", "--target", "web")
+        dry_build = self.cli("build", "pad-dry", "--target", "web", "--dry-run")
+        self.assertIn("[dry-run] would build web at", dry_build)
+        self.assertFalse((self.root / "pad-dry/dist").exists())
+
+        for template in ("editor", "live"):
+            for target in ("all", "web", "program", "stdio", "core"):
+                slug = f"{template}-{target}"
+                self.cli("new", slug, "--target", target, "--template", template)
+                dest = self.root / slug
+                manifest = tomllib.loads((dest / "app.toml").read_text(encoding="utf-8"))
+                self.assertEqual(manifest["app"]["id"], slug)
+                self.assertEqual(manifest["app"]["name"], slug.replace("-", " ").title())
+                if target == "program":
+                    self.assertEqual(manifest["platforms"]["supported"], ["roc-world"])
+                    self.assertNotIn("wasm_bundle", manifest["platforms"])
+                    self.assertNotIn("web", manifest.get("interfaces", {}))
+                elif target in ("all", "web"):
+                    self.assertEqual(manifest["interfaces"]["web"]["route"], f"/{slug}")
+                    self.assertEqual(manifest["platforms"]["wasm_bundle"], f"web/{slug}-web.wasm")
+                elif target in ("stdio", "core"):
+                    self.assertGreater(len(manifest["interfaces"]["cli"]["commands"]), 0)
+                    self.assertNotIn("web", manifest.get("interfaces", {}))
+                if template == "live":
+                    self.assertEqual(manifest["platforms"]["permissions"], ["time.tick", "players"])
+                    self.assertEqual(manifest["platforms"]["transport"]["latency_class"], "realtime")
+                    self.assertEqual(manifest["platforms"]["transport"]["target_tick_hz"], 25)
+                matrix = json.loads(self.cli("matrix", "--project", str(dest), "--verify", "--json"))
+                self.assertEqual(matrix["errors"], [])
+                self.assertEqual(matrix["app_count"], 1)
+
+    def test_live_web_offline_bindings_remain_intact(self):
+        # Oracle: live_page() and room_archive() marker anchors survive UI upgrades.
+        from roc_kit_build import live_page
+        self.cli("new", "river-test", "--template", "live", "--target", "all")
+        dest = self.root / "river-test"
+        fake_wasm = self.root / "fake.wasm"
+        fake_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00")
+        html = live_page(ROOT, dest / "web", fake_wasm)
+        self.assertIn("Content-Security-Policy", html)
+        self.assertIn("<title>River Test</title>", html)
+        self.assertIn('id="step"', html)
+        self.assertIn('id="seed"', html)
+        self.assertIn('id="variant"', html)
+        raw_html = (dest / "web/index.html").read_text(encoding="utf-8")
+        self.assertEqual(raw_html.count("<body>"), 1)
+        self.assertEqual(raw_html.count('href="/try/store/" id="home">Launchpad</a>'), 1)
+        raw_js = (dest / "web/live.mjs").read_text(encoding="utf-8")
+        self.assertEqual(raw_js.count('"./driftline.wasm"'), 1)
+
+    def test_cli_3352_and_python_minus_I_isolation(self):
+        # Oracle: python3 -I works cleanly and #3352 rejects invalid flags/inputs with exit 2.
+        proc = subprocess.run(
+            [sys.executable, "-I", str(TOOL), "matrix", "--app", "eights", "--verify", "--json"],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["apps"][0]["id"], "eights")
+        for bad in (
+            ("list", "--matched-signatures", "History"),
+            ("new", ""),
+            ("new", "   "),
+            ("new", "a" * 56),
+            ("build", ""),
+            ("build", "pad", "--output", ""),
+            ("matrix", "--app", ""),
+            ("matrix", "--host", "bogus"),
+            ("matrix", "--project", ""),
+            ("matrix", "--app", "eights", "--ver"),
+        ):
+            with self.subTest(bad=bad):
+                res = subprocess.run(
+                    [sys.executable, "-I", str(TOOL), *bad],
+                    cwd=self.root, capture_output=True, text=True,
+                )
+                self.assertEqual(res.returncode, 2, res.stderr)
 
     def test_live_starter(self):
         # Oracle: the app ID, title, local dependencies and browser adapter
