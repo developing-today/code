@@ -143,7 +143,6 @@ function action(parent,label,fn) {
   button.onclick=fn
   return button
 }
-function person(name,id){return name+' · '+id.slice(-8)}
 
 export function postcards(api) {
   const root=api.panel('Reception · Postcards')
@@ -152,6 +151,11 @@ export function postcards(api) {
     return
   }
   const owner=api.player.id
+  api.contacts?.protect()
+  function person(name,id,blocked=false){
+    const label=blocked?name:api.contacts?.label({id,name})??name
+    return label+' · '+id.slice(-8)
+  }
   el(root,'small','Private to the recipient. The hotel stores each card for up to 30 days. Mail is not end-to-end encrypted. Names can change, so check the account suffix.')
   const status=el(root,'p','Collecting mail…')
   status.setAttribute('role','status')
@@ -228,7 +232,7 @@ export function postcards(api) {
     for(const card of cards){
       const row=el(body,'article')
       row.style.cssText='padding:14px;margin:10px 0;background:#372948;border-left:4px solid #f6bf82;border-radius:8px'
-      el(row,'strong',person(card.alias,card.sender))
+      el(row,'strong',person(card.alias,card.sender,known.get(card.sender)?.blocked))
       el(row,'small',new Date(card.sent).toLocaleString()+' · Expires '+new Date(card.expires).toLocaleString())
       const text=el(row,'p',card.body)
       text.style.whiteSpace='pre-wrap'
@@ -248,7 +252,7 @@ export function postcards(api) {
       const {peer,alias,blocked,ready}=contact
       const row=el(body,'div')
       row.style.cssText='padding:10px 0;border-bottom:1px solid #61486f'
-      el(row,'strong',person(alias,peer))
+      el(row,'strong',person(alias,peer,blocked))
       el(row,'small',blocked?'Blocked':ready?'Connected':'Allowed by you')
       if(ready)action(row,'Write',()=>compose(contact))
       if(!blocked)action(row,'Block',()=>request({op:'block',peer},'Blocked in both directions.'))

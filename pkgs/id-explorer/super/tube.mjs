@@ -330,6 +330,7 @@ export function warehouse(api) {
       save()
     }
     const panel=api.panel('FREIGHT  /  '+dot(s))
+    if(full)api.contacts?.protect()
     panel.innerHTML=`<style>
     .freight{width:min(100%,340px);margin:auto;box-sizing:border-box;border:7px ridge #859796;border-radius:8px;background:#031b14;color:#84ffb0;padding:10px;font:14px/1.5 ui-monospace,monospace;box-shadow:inset 0 0 25px #000}
     .freight canvas{display:block;width:100%;aspect-ratio:1.22;background:#041a12;cursor:crosshair}
@@ -414,8 +415,8 @@ export function warehouse(api) {
           oval(c,u,v-12,8,8,ink)
           for(const dx of [-4,3]) box(c,u+dx,v-14,2,4,'#10291e')
         }
-        lettering(c,person.name,u,v-34,18,'#cbffcd',120)
-        hits.push({u,v,p:cell(person.x,person.y),title:person.name})
+        lettering(c,api.contacts?.label(person,true)??person.name,u,v-34,18,'#cbffcd',120)
+        hits.push({u,v,p:cell(person.x,person.y),title:api.contacts?.label(person)??person.name})
       }
       for(let y=0;y<508;y+=6) box(c,0,y,620,2,'#0002')
     }
@@ -446,11 +447,12 @@ export function warehouse(api) {
       if(full){
         for(const u of remote()) {
           const here=cell(u.x,u.y)
-          row(here,'● '+u.name)
+          const visitor=api.contacts?.label(u)??u.name
+          row(here,'● '+visitor)
           const id=u.game?.id??u.game
           if(!id) continue
           const machine=get(here).find(o=>o.game?.id===id&&dist(o,u)<115)
-          if(machine)row(here,'▣ '+machine.label+' · '+u.name,id)
+          if(machine)row(here,'▣ '+machine.label+' · '+visitor,id)
         }
         for(let i=0;i<catalogue.length&&n<=pages;i++){
           const g=catalogue[i]

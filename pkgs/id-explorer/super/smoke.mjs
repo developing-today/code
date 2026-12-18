@@ -218,6 +218,43 @@ async function check(browser,url,mobile) {
   }finally{await context.close()}
 }
 
+async function checkText(browser,url) {
+  const context=await browser.newContext({viewport:{width:320,height:600},serviceWorkers:'block'})
+  try{
+    const page=await context.newPage(),errors=[]
+    page.on('pageerror',error=>errors.push(error.message))
+    // Simulate only the unavailable world renderer. All real hotel code,
+    // keyboard events and modal behavior run normally.
+    await page.addInitScript(()=>{
+      const get=HTMLCanvasElement.prototype.getContext
+      HTMLCanvasElement.prototype.getContext=function(...args){
+        return this.id==='world'?null:get.apply(this,args)
+      }
+    })
+    await page.goto(url)
+    const title=page.locator('#title')
+    const room=page.locator('#content p').first()
+    await page.getByRole('heading',{name:'Read the room'}).waitFor({timeout:10000})
+    assert.match(await room.innerText(),/Reception.*Offline.*Press X.*Reception desk.*North/s)
+    assert.ok(await room.evaluate(p=>p===document.activeElement))
+    await page.getByLabel('Include nearby guest count').check()
+    await page.getByRole('button',{name:'Refresh',exact:true}).click()
+    assert.doesNotMatch(await room.innerText(),/guest/i)
+    await page.keyboard.press('Escape')
+    await page.locator('#panel').waitFor({state:'hidden'})
+    assert.ok(await page.locator('#world').evaluate(c=>c===document.activeElement))
+    await page.keyboard.press('r')
+    await page.getByRole('heading',{name:'Read the room'}).waitFor({timeout:3000})
+    assert.equal(await page.getByLabel('Include nearby guest count').isChecked(),false)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('x')
+    await page.getByRole('heading',{name:'Reception',exact:true}).waitFor({timeout:3000})
+    assert.equal(await title.innerText(),'Reception')
+    assert.deepEqual(errors,[])
+    console.log('PASS No-canvas room, focus, refresh, offline privacy, R and X')
+  }finally{await context.close()}
+}
+
 await mkdir(out,{recursive:true})
 server.listen(0,'127.0.0.1')
 await once(server,'listening')
@@ -225,6 +262,7 @@ let browser
 try{
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true})
   const url='http://127.0.0.1:'+server.address().port+'/try/super/'
+  await checkText(browser,url)
   const results=await Promise.allSettled([check(browser,url,false),check(browser,url,true)])
   for(const result of results)if(result.status==='rejected')throw result.reason
 }finally{
