@@ -18,13 +18,15 @@ const contentTypes={
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname
   if (path==='/try/store/api') {
-    res.writeHead(200,{'content-type':'application/json'})
+    res.writeHead(200,{'content-type':'application/json','cache-control':'private, no-store'})
     return res.end(JSON.stringify({actor:{guest:true},listings:[]}))
   }
   const file=resolve(root,path==='/try/super/'?'super/index.html':path.slice('/try/'.length))
   const type=contentTypes[extname(file)]
   if(req.method==='GET'&&path.startsWith('/try/')&&file.startsWith(root+sep)&&type) {
     try {
+      // Make overlap observable even on loopback. No real network or user data.
+      if(path==='/try/super/main.mjs')await new Promise(resolve=>setTimeout(resolve,120))
       const bytes=await readFile(file)
       res.writeHead(200,{'content-type':type})
       return res.end(bytes)
@@ -39,6 +41,8 @@ async function check(browser,url,mobile) {
   const context=await browser.newContext({viewport,hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'})
   const page=await context.newPage()
   const errors=[]
+  let apiRequests=0
+  page.on('request',req=>{if(new URL(req.url()).pathname==='/try/store/api')apiRequests++})
   const capture=name=>page.screenshot({path:resolve(out,'super-'+name+'.png'),timeout:10000})
   page.on('pageerror',error=>{errors.push(error.message); console.error(error)})
   page.on('response',response=>{
@@ -72,6 +76,18 @@ async function check(browser,url,mobile) {
     await page.goto(url,{waitUntil:'load'})
     await page.waitForFunction(()=>document.querySelector('#room')?.textContent.includes('Reception') &&
       document.querySelector('#world')?.dataset.x==='-550',{},{timeout:10000})
+    const start=await page.evaluate(()=>{
+      const timing=path=>performance.getEntriesByName(location.origin+path,'resource')[0]
+      return {
+        apiStart:timing('/try/store/api')?.startTime,
+        moduleEnd:timing('/try/super/main.mjs')?.responseEnd,
+        firstFrame:performance.getEntriesByName('super:first-frame','mark')[0]?.startTime,
+      }
+    })
+    assert.equal(apiRequests,1,'Catalog requested more than once')
+    assert.ok(start.apiStart<start.moduleEnd,'Catalog did not overlap entry module')
+    assert.ok(start.firstFrame>=start.moduleEnd,'Missing first rendered frame')
+    console.log('Boot timing in ms',mobile?'phone':'desktop',start)
     await controls()
     assert.equal((await report()).y,2950)
     const colors=await world.evaluate(c=>{
