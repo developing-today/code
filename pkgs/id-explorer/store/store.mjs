@@ -1334,7 +1334,19 @@ async function start() {
   };
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
-  for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{
+  const browseFilters = [...document.querySelectorAll(".tools nav button[data-tab]")];
+  for (const [index, button] of browseFilters.entries()) {
+    button.addEventListener("keydown", event => {
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const rtl = getComputedStyle(button).direction === "rtl";
+      const step = (event.key === "ArrowRight" ? 1 : -1) * (rtl ? -1 : 1);
+      const next = (index + step + browseFilters.length) % browseFilters.length;
+      browseFilters[next].focus();
+    });
+  }
+  for (const b of browseFilters) b.onclick = ()=>{
     publisher = "";
     tab = b.dataset.tab;
     if (tab === "saved") {
