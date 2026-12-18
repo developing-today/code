@@ -37,6 +37,10 @@ pub struct ElementSpec {
     pub enums: &'static [(&'static str, &'static [&'static str])],
 }
 
+/// Compile-time-only registry directives excluded from the 39-element
+/// portable runtime `semantic/1` vocabulary (`IDEA-0577`).
+pub const NON_PORTABLE_KINDS: &[&str] = &["conditional", "raw"];
+
 /// The full registry: #5849 §4.1–§4.4, the seven wire elements of
 /// #21535, `raw` (§3.1), and the `conditional` block of #5854 §5 (see
 /// [`CONDITIONAL`]).
@@ -420,6 +424,14 @@ pub const REGISTRY: &[ElementSpec] = &[
 #[must_use]
 pub fn lookup(name: &str) -> Option<&'static ElementSpec> {
     REGISTRY.iter().find(|spec| spec.name == name)
+}
+
+/// Returns `true` iff `name` is one of the 39 portable runtime element kinds
+/// in [`REGISTRY`] (i.e. present in [`REGISTRY`] and excluded from
+/// [`NON_PORTABLE_KINDS`]).
+#[must_use]
+pub fn is_portable_kind(name: &str) -> bool {
+    lookup(name).is_some() && !NON_PORTABLE_KINDS.contains(&name)
 }
 
 /// Attributes every element accepts in addition to its own registry
