@@ -137,7 +137,7 @@ export function movement(p, api = {}) {
       stand()
     }
     const r = avatarRadiusPx(p.scaleClass)
-    if (pendingTakeoff) {
+    if (pendingTakeoff && safeDt > 0) {
       pendingTakeoff = false
       jumpRun = Boolean(jumpingFast && wantsFast && Math.hypot(inX, inY) > 0.1)
     }
@@ -173,7 +173,7 @@ export function movement(p, api = {}) {
           if (o.kind === 'chair' && (inside || p.jump > 18)) continue
           if (o.kind === 'rail' || o.kind === 'gate') {
             if (inside || (jumpRun && p.jump > 32)) continue
-            if (air && wantsFast && Math.abs(delta) > 0) {
+            if (air && (jumpRun || wantsFast) && Math.abs(delta) > 0) {
               p.x = stepStartX
               p.y = stepStartY
               trip()
@@ -189,7 +189,7 @@ export function movement(p, api = {}) {
       if (tripped) break
     }
     if (tripped) return
-    p.moving = Math.hypot(p.x - oldX, p.y - oldY) > .05
+    p.moving = safeDt > 0 && Math.hypot(p.x - oldX, p.y - oldY) > safeDt
     if (p.moving && Math.abs(x) > .15) p.face = Math.sign(x)
     // Resolve balance once per landing, on the first actual movement.
     // A held direction or drink-induced sway can be moving on touchdown.

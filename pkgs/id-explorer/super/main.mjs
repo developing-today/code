@@ -59,24 +59,34 @@ const KEY_FALLBACK_TO_ACTION = new Map([
 
 export function isEditableElement(el) {
   if (!el) return false
-  if (el.isContentEditable) return true
+  if (el.isContentEditable === true) return true
   const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : ''
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  const ce = typeof el.getAttribute === 'function' ? el.getAttribute('contenteditable') : null
+  if (ce !== null && ce !== undefined && String(ce).toLowerCase() !== 'false') return true
   if (typeof el.closest === 'function') {
-    return Boolean(
-      el.closest('input,select,textarea,[contenteditable],[role="textbox"],[role="slider"],[role="combobox"]')
-    )
+    if (el.closest('input,select,textarea,[role="textbox"],[role="slider"],[role="combobox"]')) return true
+    const ceAncestor = el.closest('[contenteditable]')
+    if (ceAncestor) {
+      if (ceAncestor.isContentEditable === false) return false
+      const val = ceAncestor.getAttribute?.('contenteditable')
+      if (val === null || val === undefined || String(val).toLowerCase() !== 'false') return true
+    }
+    return false
   }
   const role = el.getAttribute?.('role')
   return role === 'textbox' || role === 'slider' || role === 'combobox'
 }
 
 export function isButtonLike(el) {
-  if (!el) return false
+  if (!el || el.disabled) return false
   const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : ''
   if (tag === 'BUTTON' || tag === 'SUMMARY') return true
+  if (tag === 'A' && typeof el.getAttribute === 'function' && el.getAttribute('href') !== null) return true
   if (typeof el.closest === 'function') {
-    return Boolean(el.closest('button,summary,a[href],[role="button"]'))
+    const match = el.closest('button,summary,a[href],[role="button"]')
+    if (!match || match.disabled) return false
+    return true
   }
   return el.getAttribute?.('role') === 'button'
 }
@@ -155,6 +165,9 @@ export function computeStick(dx, dy, opts = {}) {
   if (!Number.isFinite(length)) {
     return { active: false, x: 0, y: 0, fast: false, distance: 0 }
   }
+  if (length === 0) {
+    return { active: false, x: 0, y: 0, fast: false, distance: 0 }
+  }
   if (length < deadZone) {
     return { active: true, x: 0, y: 0, fast: false, distance: length }
   }
@@ -172,12 +185,33 @@ export function computeStick(dx, dy, opts = {}) {
 export function bindPointerControl(el, { onStart, onMove, onEnd } = {}) {
   let activePointer = null
   let pointerHandled = false
+  let fallbackBound = false
+  const winUp = e => finish(e, false)
+  const winCancel = e => finish(e, true)
+  function unbindFallback() {
+    if (!fallbackBound) return
+    fallbackBound = false
+    globalThis.removeEventListener?.('pointerup', winUp)
+    globalThis.removeEventListener?.('pointercancel', winCancel)
+  }
+  function bindFallback() {
+    if (fallbackBound || typeof globalThis.addEventListener !== 'function') return
+    fallbackBound = true
+    globalThis.addEventListener('pointerup', winUp)
+    globalThis.addEventListener('pointercancel', winCancel)
+  }
   if (el) el.oncontextmenu = e => e.preventDefault?.()
   function down(e) {
+    if (e?.pointerType === 'mouse' && e.button !== undefined && e.button !== 0) return
+    if (activePointer !== null) return
     e?.preventDefault?.()
     const pid = e?.pointerId ?? 0
     activePointer = pid
-    try { el?.setPointerCapture?.(pid) } catch { /* headless or unsupported fallback */ }
+    let captured = false
+    if (typeof el?.setPointerCapture === 'function') {
+      try { el.setPointerCapture(pid); captured = true } catch { captured = false }
+    }
+    if (!captured) bindFallback()
     pointerHandled = true
     onStart?.(e, pid)
   }
@@ -190,7 +224,9 @@ export function bindPointerControl(el, { onStart, onMove, onEnd } = {}) {
     const pid = e?.pointerId ?? 0
     if (activePointer === null || pid !== activePointer) return
     activePointer = null
-    if (cancelled) pointerHandled = false
+    unbindFallback()
+    const outside = Boolean(e?.target && el && e.target !== el && typeof el.contains === 'function' && !el.contains(e.target))
+    if (cancelled || outside) pointerHandled = false
     try {
       if (el?.hasPointerCapture?.(pid)) el.releasePointerCapture?.(pid)
     } catch { /* ignore */ }
@@ -207,7 +243,7 @@ export function bindPointerControl(el, { onStart, onMove, onEnd } = {}) {
     isHandled: () => pointerHandled,
     consumeHandled: () => { const v = pointerHandled; pointerHandled = false; return v },
     activePointer: () => activePointer,
-    reset() { activePointer = null; pointerHandled = false },
+    reset() { activePointer = null; pointerHandled = false; unbindFallback() },
   }
 }
 
@@ -260,8 +296,13 @@ export function createFrameScheduler(opts = {}) {
           fastStreak += 1
           slowStreak = 0
           if (fastStreak >= fastRecoverThreshold) effectiveDrawHz = drawHz
+        } else {
+          // Mid-band (10, slowFrameMs] resets both streaks.
+          slowStreak = 0
+          fastStreak = 0
         }
       }
+      if (lastDrawMs !== null && t < lastDrawMs) lastDrawMs = null
       const drawIntervalMs = 1000 / effectiveDrawHz
       const drawReady = lastDrawMs === null || t - lastDrawMs >= drawIntervalMs - 0.5
       const shouldDraw = dirty || (!idleStop && drawReady)
@@ -309,23 +350,24 @@ export function computeCamera({ player, cam, viewportW, viewportH, bounds, ridin
 
 export function screenToWorld(clientX, clientY, cam, zoom, metrics = {}) {
   if (!Number.isFinite(clientX) || !Number.isFinite(clientY) || !Number.isFinite(zoom) || zoom <= 0) return null
+  const m = metrics && typeof metrics === 'object' ? metrics : {}
   const cx = Number.isFinite(cam?.x) ? cam.x : 0
   const cy = Number.isFinite(cam?.y) ? cam.y : 0
-  const rectW = metrics.rectWidth, rectH = metrics.rectHeight
+  const rectW = m.rectWidth, rectH = m.rectHeight
   if (!Number.isFinite(rectW) || rectW <= 0 || !Number.isFinite(rectH) || rectH <= 0) {
-    const vw = Number.isFinite(metrics.viewportWidth) && metrics.viewportWidth > 0 ? metrics.viewportWidth : 0
-    const vh = Number.isFinite(metrics.viewportHeight) && metrics.viewportHeight > 0 ? metrics.viewportHeight : 0
+    const vw = Number.isFinite(m.viewportWidth) && m.viewportWidth > 0 ? m.viewportWidth : 0
+    const vh = Number.isFinite(m.viewportHeight) && m.viewportHeight > 0 ? m.viewportHeight : 0
     if (!vw || !vh) return null
     return { x: cx + (clientX - vw / 2) / zoom, y: cy + (clientY - vh / 2) / zoom }
   }
-  const rectLeft = Number.isFinite(metrics.rectLeft) ? metrics.rectLeft : 0
-  const rectTop = Number.isFinite(metrics.rectTop) ? metrics.rectTop : 0
-  const offsetW = Number.isFinite(metrics.offsetWidth) && metrics.offsetWidth > 0 ? metrics.offsetWidth : rectW
-  const offsetH = Number.isFinite(metrics.offsetHeight) && metrics.offsetHeight > 0 ? metrics.offsetHeight : rectH
-  const clientW = metrics.clientWidth !== undefined ? metrics.clientWidth : offsetW
-  const clientH = metrics.clientHeight !== undefined ? metrics.clientHeight : offsetH
-  const borderLeft = Number.isFinite(metrics.clientLeft) ? metrics.clientLeft : 0
-  const borderTop = Number.isFinite(metrics.clientTop) ? metrics.clientTop : 0
+  const rectLeft = Number.isFinite(m.rectLeft) ? m.rectLeft : 0
+  const rectTop = Number.isFinite(m.rectTop) ? m.rectTop : 0
+  const offsetW = Number.isFinite(m.offsetWidth) && m.offsetWidth > 0 ? m.offsetWidth : rectW
+  const offsetH = Number.isFinite(m.offsetHeight) && m.offsetHeight > 0 ? m.offsetHeight : rectH
+  const clientW = m.clientWidth !== undefined ? m.clientWidth : offsetW
+  const clientH = m.clientHeight !== undefined ? m.clientHeight : offsetH
+  const borderLeft = Number.isFinite(m.clientLeft) ? m.clientLeft : 0
+  const borderTop = Number.isFinite(m.clientTop) ? m.clientTop : 0
   if (!Number.isFinite(clientW) || clientW <= 0 || !Number.isFinite(clientH) || clientH <= 0) return null
   const localCssX = ((clientX - rectLeft) * offsetW) / rectW - borderLeft
   const localCssY = ((clientY - rectTop) * offsetH) / rectH - borderTop
@@ -337,7 +379,7 @@ export function screenToWorld(clientX, clientY, cam, zoom, metrics = {}) {
 
 export function backroomShroudAlpha({ playerX = 0, playerY = 0, camX = 0, viewW = 0, reducedMotion = false, panSpan = 160 } = {}) {
   if (playerY < 220) return 0
-  const inBackroom = playerX >= BACKROOM_MIN_X && playerY >= 220 && playerY < 1840
+  const inBackroom = playerX >= BACKROOM_MIN_X && playerX < BACKROOM_MAX_X && playerY >= 220 && playerY < 1840
   if (!inBackroom) return 1
   if (reducedMotion) return 0
   const safeSpan = Number.isFinite(panSpan) && panSpan > 0 ? panSpan : 160
@@ -346,22 +388,26 @@ export function backroomShroudAlpha({ playerX = 0, playerY = 0, camX = 0, viewW 
   return 1 - progress
 }
 
+export function isBackroomShrouded(p, shroudAlpha) {
+  return Boolean(p && shroudAlpha > 0.5 && p.x >= -62 && p.x < 830 && p.y >= 220 && p.y < 1840)
+}
+
 export function gatherNearby(p, tubeObjects = [], hotelObjects = []) {
+  if (!p || typeof p !== 'object') return []
+  const px = Number.isFinite(p.x) ? p.x : 0
+  const py = Number.isFinite(p.y) ? p.y : 0
   const fromHotel = (Array.isArray(hotelObjects) ? hotelObjects : []).filter(
-    o => o && Math.abs(p.x - o.x) < (o.w || 0) / 2 + 170 && Math.abs(p.y - o.y) < (o.h || 0) / 2 + 170
+    o => o && Math.abs(px - o.x) < (o.w || 0) / 2 + 170 && Math.abs(py - o.y) < (o.h || 0) / 2 + 170
   )
   const fromTube = Array.isArray(tubeObjects) ? tubeObjects : []
-  const nearThreshold = Math.abs((p?.y ?? 0) - 220) < 90
-  if (!nearThreshold) return (p?.y ?? 0) < 220 ? fromTube : fromHotel
+  const nearThreshold = Math.abs(py - 220) < 90
+  if (!nearThreshold) return py < 220 ? fromTube : fromHotel
   const seenRefs = new Set()
-  const seenKeys = new Set()
   const merged = []
   for (const list of [fromTube, fromHotel]) {
     for (const o of list) {
       if (!o || seenRefs.has(o)) continue
-      const k = `${o.kind ?? ''}:${o.x}:${o.y}:${o.key ?? ''}`
-      if (seenKeys.has(k)) continue
-      seenRefs.add(o); seenKeys.add(k)
+      seenRefs.add(o)
       merged.push(o)
     }
   }
@@ -369,20 +415,28 @@ export function gatherNearby(p, tubeObjects = [], hotelObjects = []) {
 }
 
 export function computeLabelView(camX, camY, viewW, viewH, zoom = 1, insets = {}) {
+  const cx = Number.isFinite(camX) ? camX : 0
+  const cy = Number.isFinite(camY) ? camY : 0
+  const vw = Number.isFinite(viewW) && viewW > 0 ? viewW : 0
+  const vh = Number.isFinite(viewH) && viewH > 0 ? viewH : 0
   const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1
-  const leftPx = Number.isFinite(insets.left) && insets.left >= 0 ? insets.left : 6
-  const rightPx = Number.isFinite(insets.right) && insets.right >= 0 ? insets.right : 6
-  const topPx = Number.isFinite(insets.top) && insets.top >= 0 ? insets.top : 72
-  const bottomPx = Number.isFinite(insets.bottom) && insets.bottom >= 0 ? insets.bottom : 24
-  const left = camX - viewW / 2 + Math.max(6, leftPx / z)
-  const right = camX + viewW / 2 - Math.max(6, rightPx / z)
-  const top = camY - viewH / 2 + Math.max(4, topPx / z)
-  const bottom = camY + viewH / 2 - Math.max(4, bottomPx / z)
+  const safeInsets = insets && typeof insets === 'object' ? insets : {}
+  const leftPx = Number.isFinite(safeInsets.left) && safeInsets.left >= 0 ? safeInsets.left : 6
+  const rightPx = Number.isFinite(safeInsets.right) && safeInsets.right >= 0 ? safeInsets.right : 6
+  const topPx = Number.isFinite(safeInsets.top) && safeInsets.top >= 0 ? safeInsets.top : 72
+  const bottomPx = Number.isFinite(safeInsets.bottom) && safeInsets.bottom >= 0 ? safeInsets.bottom : 24
+  const vLeft = cx - vw / 2, vRight = cx + vw / 2
+  const vTop = cy - vh / 2, vBottom = cy + vh / 2
+  const cl = clamp(vLeft + Math.max(6, leftPx / z), vLeft, vRight)
+  const cr = clamp(vRight - Math.max(6, rightPx / z), vLeft, vRight)
+  const ct = clamp(vTop + Math.max(4, topPx / z), vTop, vBottom)
+  const cb = clamp(vBottom - Math.max(4, bottomPx / z), vTop, vBottom)
+  const midX = (cl + cr) / 2, midY = (ct + cb) / 2
   return {
-    left: Math.min(left, right),
-    right: Math.max(left, right),
-    top: Math.min(top, bottom),
-    bottom: Math.max(top, bottom),
+    left: cl <= cr ? cl : midX,
+    right: cl <= cr ? cr : midX,
+    top: ct <= cb ? ct : midY,
+    bottom: ct <= cb ? cb : midY,
   }
 }
 
@@ -416,7 +470,7 @@ export function createChatTimestamps(clock = () => performance.now()) {
       const rec = order.length ? entries.get(order[order.length - 1]) : null
       if (!rec) return null
       return {
-        key: rec.key,
+        key: rec.key.length > 64 ? rec.key.slice(0, 64) : rec.key,
         submitToEchoMs: rec.submitTs != null && rec.echoTs != null ? Number((rec.echoTs - rec.submitTs).toFixed(2)) : null,
         echoToPaintMs: rec.echoTs != null && rec.paintTs != null ? Number((rec.paintTs - rec.echoTs).toFixed(2)) : null,
         submitToPaintMs: rec.submitTs != null && rec.paintTs != null ? Number((rec.paintTs - rec.submitTs).toFixed(2)) : null,
@@ -429,10 +483,12 @@ export function createChatTimestamps(clock = () => performance.now()) {
 export const resolveSyncState = (entity, online) => entity?.syncState ?? (online ? 'live' : 'stale')
 
 export function formatReducedMotionIndicator(indicator) {
-  if (!indicator) return ''
+  if (!indicator || typeof indicator !== 'object') return ''
   if (indicator.label === 'heavy_intoxication') return 'Steady view · heavy sway'
   if (indicator.label === 'tipsy') return 'Steady view · tipsy sway'
-  return 'Steady view · mild sway'
+  if (indicator.label === 'mild') return 'Steady view · mild sway'
+  if (Number.isFinite(indicator.level) && indicator.level > 0) return 'Steady view · mild sway'
+  return ''
 }
 
 const HAS_DOM = typeof document !== 'undefined' && typeof window !== 'undefined' && Boolean(document.getElementById?.('world'))
@@ -447,35 +503,52 @@ if (HAS_DOM) {
   const player={...spawn,face:1,emote:'',jump:0,game:'',view:''}
   const keyOwners=createKeyOwners(), joy={x:0,y:0}, bubbles=speech(), chat=[]
   const chatTiming=createChatTimestamps()
-  let pendingSubmitKey=null, submitSeq=0
+  const pendingSubmitQueue=[], bubbleSpeakers=new Set()
+  const SHARED_STATE_KEYS=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e','fridge','pool','chess','ball0','ball1','ball2','cards']
+  const IDLE_POLL_MS=150
+  let submitSeq=0, stickFast=false
   let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false, atmo, tube, travel, session
   let stickControl=null, runControl=null, actControl=null, jumpControl=null
-  let rafId=0, scheduler=null, lastWorkMs=null
+  let rafId=0, idleTimer=0, scheduler=null, lastWorkMs=null, lastIdleVisualSig=''
   const motionMedia=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   let mediaReduced=Boolean(motionMedia?.matches)
-  const isReduced=()=>Boolean(mediaReduced||api.stage?.()?.still)
+  const isReduced=()=>Boolean(mediaReduced||(atmo?.prefs?atmo.prefs.gentle:api.stage?.()?.still))
   function local(k,fallback){try{return JSON.parse(localStorage.getItem(storageKey(scope,place,k)))??fallback}catch{return fallback}}
   function save(k,v){try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
+  function clearIdlePoll(){if(idleTimer){clearTimeout(idleTimer);idleTimer=0}}
+  function scheduleIdlePoll(){
+    if(!idleTimer&&!rafId&&!roomClosed&&!document.hidden&&scheduler){
+      idleTimer=setTimeout(()=>{
+        idleTimer=0
+        if(!roomClosed&&!document.hidden)frame(performance.now())
+      },IDLE_POLL_MS)
+    }
+  }
   function scheduleFrame(){
     if(!rafId&&!roomClosed&&!document.hidden&&scheduler){
+      clearIdlePoll()
       rafId=requestAnimationFrame(frame)
     }
   }
   function wake(){
+    clearIdlePoll()
     scheduler?.markDirty()
     scheduleFrame()
+  }
+  function resetStick(){
+    const had=joy.x!==0||joy.y!==0||stickFast
+    joy.x=joy.y=0;stickFast=false
+    const thumb=$('stick')?.firstElementChild
+    if(thumb)thumb.style.transform=''
+    if(had)log('input',{action:'stick',x:0,y:0})
   }
   function say(text){notice=text;till=performance.now()+2700;wake()}
   function release(){
     const cleared=keyOwners.clear()
     for(const k of cleared)log('input',{key:k,phase:'up'})
-    const hadStick=joy.x!==0||joy.y!==0
-    joy.x=joy.y=0
-    const thumb=$('stick')?.firstElementChild
-    if(thumb)thumb.style.transform=''
-    if(hadStick)log('input',{action:'stick',x:0,y:0})
+    resetStick()
     $('run')?.classList.remove('active')
-    stickControl?.reset();runControl?.reset()
+    stickControl?.reset();runControl?.reset();actControl?.reset();jumpControl?.reset()
   }
   function clean(){for(const fn of exits.splice(0))fn();$('content').replaceChildren();release()}
   function close(){clean();dialog.close();canvas.focus({preventScroll:true});wake()}
@@ -495,11 +568,12 @@ if (HAS_DOM) {
     if(!p||local('mute.'+p.id,false))return
     const now=performance.now()
     bubbles.push(p.id,text,now)
-    const key=seq!=null?'seq:'+seq:(p.id===player.id&&pendingSubmitKey?pendingSubmitKey:'msg:'+(++submitSeq))
-    if(p.id===player.id&&pendingSubmitKey){
-      const pending=chatTiming.get(pendingSubmitKey)
-      if(pending&&key!==pendingSubmitKey)chatTiming.markSubmit(key,pending.submitTs)
-      pendingSubmitKey=null
+    bubbleSpeakers.add(p.id)
+    const pendingKey=p.id===player.id&&pendingSubmitQueue.length?pendingSubmitQueue.shift():null
+    const key=seq!=null?'seq:'+seq:(pendingKey??('msg:'+(++submitSeq)))
+    if(pendingKey){
+      const pending=chatTiming.get(pendingKey)
+      if(pending&&key!==pendingKey)chatTiming.markSubmit(key,pending.submitTs)
     }
     chatTiming.markEcho(key,now)
     $('spoken').textContent=api.contacts.label(p)+' · '+text
@@ -510,6 +584,7 @@ if (HAS_DOM) {
   }
   function clearSpeaker(id){
     bubbles.delete(id)
+    bubbleSpeakers.delete(id)
     if(chat.at(-1)?.id===id)$('spoken').textContent=''
     wake()
   }
@@ -696,7 +771,6 @@ if (HAS_DOM) {
   }
   const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce64']
   function startInput(){
-    let stickFast=false
     function talk(){if(!dialog.open){release();compose.hidden=false;field.focus();wake()}}
     function dismiss(){compose.hidden=true;field.value='';canvas.focus();wake()}
     $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
@@ -705,10 +779,14 @@ if (HAS_DOM) {
       const text=field.value.trim()
       if(!text)return
       const submitKey='local:'+(++submitSeq)
-      pendingSubmitKey=submitKey
+      pendingSubmitQueue.push(submitKey)
+      if(pendingSubmitQueue.length>64)pendingSubmitQueue.shift()
       chatTiming.markSubmit(submitKey,performance.now())
       if(api.chat(text)){log('chat',{action:'send'});dismiss()}
-      else pendingSubmitKey=null
+      else{
+        const idx=pendingSubmitQueue.indexOf(submitKey)
+        if(idx>=0)pendingSubmitQueue.splice(idx,1)
+      }
     }
     const fast=()=>keyOwners.has('shift')||stickFast
     const jump=()=>{travel.jump(fast());log('input',{action:'jump'});wake()}
@@ -737,10 +815,11 @@ if (HAS_DOM) {
       if(released){log('input',{key:released.action,phase:'up'});wake()}
     })
     addEventListener('blur',()=>{release();wake()})
-    addEventListener('pagehide',e=>{release();if(!e.persisted){clean();log('end',{game:'super'});session?.stop();api.stop?.()}})
+    addEventListener('pagehide',e=>{clearIdlePoll();release();if(!e.persisted){clean();atmo?.dispose?.();log('end',{game:'super'});session?.stop();api.stop?.()}})
     addEventListener('resize',wake)
     document.addEventListener('visibilitychange',()=>{
       release()
+      if(document.hidden)clearIdlePoll()
       log(document.hidden?'pause':'resume',{action:'visibility'})
       if(!document.hidden)wake()
     })
@@ -756,27 +835,27 @@ if (HAS_DOM) {
     jumpEl.onclick=e=>{if(e.detail>0&&jumpControl.consumeHandled())return;if(!tube.riding())jump()}
     runControl=bindPointerControl($('run'),{
       onStart:(_e,pid)=>{keyOwners.pressSource(`ptr:${pid}:run`,'shift');log('input',{key:'shift',phase:'down'});$('run').classList.add('active');wake()},
-      onEnd:(_e,pid)=>{keyOwners.releaseSource(`ptr:${pid}:run`);log('input',{key:'shift',phase:'up'});if(!keyOwners.has('shift'))$('run').classList.remove('active');wake()},
+      onEnd:(_e,pid)=>{
+        const released=keyOwners.releaseSource(`ptr:${pid}:run`)
+        if(released&&!keyOwners.has('shift')){
+          log('input',{key:'shift',phase:'up'})
+          $('run').classList.remove('active')
+        }
+        wake()
+      },
     })
     const stick=$('stick')
     function applyStick(e){
       const r=stick.getBoundingClientRect()
       const dx=e.clientX-r.x-r.width/2, dy=e.clientY-r.y-r.height/2
       const out=computeStick(dx,dy)
-      if(!out.active){resetStick();return}
+      if(!out.active){resetStick();wake();return}
       joy.x=out.x;joy.y=out.y;stickFast=out.fast
       stick.firstElementChild.style.transform='translate('+joy.x*32+'px,'+joy.y*32+'px)'
       log('input',{action:'stick',x:joy.x,y:joy.y})
       wake()
     }
-    function resetStick(){
-      const had=joy.x!==0||joy.y!==0||stickFast
-      joy.x=joy.y=0;stickFast=false
-      stick.firstElementChild.style.transform=''
-      if(had)log('input',{action:'stick',x:0,y:0})
-      wake()
-    }
-    stickControl=bindPointerControl(stick,{onStart:applyStick,onMove:applyStick,onEnd:resetStick})
+    stickControl=bindPointerControl(stick,{onStart:applyStick,onMove:applyStick,onEnd:()=>{resetStick();wake()}})
     canvas.onpointerdown=e=>{
       if(!compose.hidden||tube.riding())return
       const r=canvas.getBoundingClientRect()
@@ -802,18 +881,52 @@ if (HAS_DOM) {
     const hudRect=$('hud')?.getBoundingClientRect?.()
     const hintEl=$('hint')
     const hintRect=hintEl&&hintEl.textContent?hintEl.getBoundingClientRect?.():null
+    const motionEl=$('motion-note')
+    const motionRect=motionEl&&!motionEl.hidden&&motionEl.textContent?motionEl.getBoundingClientRect?.():null
     const footEl=document.querySelector('footer')
     const footStyle=footEl&&globalThis.getComputedStyle?getComputedStyle(footEl):null
     const footRect=footEl&&footStyle?.display!=='none'?footEl.getBoundingClientRect?.():null
     const keysEl=$('keys')
     const keysStyle=keysEl&&globalThis.getComputedStyle?getComputedStyle(keysEl):null
     const keysRect=keysEl&&keysStyle?.display!=='none'?keysEl.getBoundingClientRect?.():null
-    return {
-      top:Math.max(hudRect?.bottom??0,hintRect?.bottom??0,12),
-      bottom:Math.max(footRect?.height?innerHeight-footRect.top:0,keysRect?.height?innerHeight-keysRect.top:0,12),
-      left:6,
-      right:6,
+    let top=Math.max(hudRect?.bottom??0,hintRect?.bottom??0,12)
+    let bottom=Math.max(footRect?.height?innerHeight-footRect.top:0,keysRect?.height?innerHeight-keysRect.top:0,12)
+    if(motionRect?.height){
+      if(motionRect.bottom<=innerHeight/2)top=Math.max(top,motionRect.bottom)
+      else bottom=Math.max(bottom,innerHeight-motionRect.top)
     }
+    return {top,bottom,left:6,right:6}
+  }
+  function applyGrayscale(c){
+    if(typeof c?.filter==='string'){
+      try{c.filter='grayscale(1)'}catch{ /* readonly or unsupported filter */ }
+    }
+  }
+  function visualSignature(now){
+    const online=api.online()
+    const parts=[
+      online?1:0,
+      api.validating()?1:0,
+      Math.round(player.x),Math.round(player.y),Math.round(player.jump||0),player.emote,player.game,
+      Math.round((player.drunk||0)*100),
+      $('hint')?.textContent??'',
+      $('motion-note')?.hidden?'':($('motion-note')?.textContent??''),
+      $('room')?.textContent??'',
+      $('status')?.textContent??'',
+    ]
+    for(const p of api.people()){
+      parts.push(p.id,Math.round(p.x),Math.round(p.y),Math.round(p.jump||0),p.emote||'',p.game||'',p.ride?1:0,resolveSyncState(p,online))
+    }
+    for(const id of bubbleSpeakers){
+      const lines=bubbles.lines(id,now)
+      if(!lines?.length){bubbleSpeakers.delete(id);continue}
+      parts.push('b:'+id+':'+lines.map(l=>l.text).join('\0'))
+    }
+    for(const k of SHARED_STATE_KEYS){
+      const v=api.read(k,undefined)
+      if(v!==undefined)parts.push(k+'='+JSON.stringify(v))
+    }
+    return parts.join('|')
   }
   function tag(p,t,offset,accent){
     if(!t)return
@@ -872,7 +985,7 @@ if (HAS_DOM) {
       if(o===player&&tube.riding())continue
       const syncState=o===player?'live':resolveSyncState(o,api.online())
       ctx.save()
-      if(syncState!=='live'&&typeof ctx.filter==='string')ctx.filter='grayscale(1)'
+      if(syncState!=='live')applyGrayscale(ctx)
       if(o!==player&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
       const chair=o===player&&travel.seat()
       sprites.avatar(ctx,chair?{...o,x:chair.x,y:chair.y,syncState}:{...o,syncState});ctx.restore()
@@ -893,7 +1006,7 @@ if (HAS_DOM) {
     for(const p of actors.reverse()){
       if((p===player&&tube.riding())||p.ride)continue
       if(Math.abs(p.x-x)>w/2+14)continue
-      if(p!==player&&shroudAlpha>0.5&&p.x>=-62&&p.y>=220&&p.y<1840)continue
+      if(p!==player&&isBackroomShrouded(p,shroudAlpha))continue
       const syncState=p===player?'live':resolveSyncState(p,api.online())
       const baseLabel=api.contacts.label(p,true)
       const label=syncState==='offline-authored*'?baseLabel+' *':syncState==='stale'?baseLabel+' · stale':baseLabel
@@ -901,17 +1014,23 @@ if (HAS_DOM) {
       visibleActors.push(p)
     }
     // Give every visible speaker a turn before placing older bubbles.
-    let paintedBubble=false
     for(let i=0;i<3;i++)for(const p of visibleActors){
       const line=bubbles.lines(p.id,time)[i]
-      if(line){tag(p,line.text,92,true);paintedBubble=true}
-    }
-    if(paintedBubble&&chat.length){
-      const latest=chat[chat.length-1]
-      if(latest.timingKey){
-        chatTiming.markPaint(latest.timingKey,time)
-        const summary=chatTiming.summary()
-        if(summary)canvas.dataset.chatTiming=JSON.stringify(summary)
+      if(line){
+        tag(p,line.text,92,true)
+        let timingKey=null
+        for(let cIdx=chat.length-1;cIdx>=0;cIdx--){
+          const m=chat[cIdx]
+          if(m.id===p.id&&m.text===line.text&&m.timingKey){timingKey=m.timingKey;break}
+        }
+        if(timingKey){
+          const prev=chatTiming.get(timingKey)?.paintTs ?? null
+          chatTiming.markPaint(timingKey,time)
+          if(prev===null){
+            const summary=chatTiming.summary()
+            if(summary)canvas.dataset.chatTiming=JSON.stringify(summary)
+          }
+        }
       }
     }
     for(const p of visibleActors){
@@ -922,7 +1041,7 @@ if (HAS_DOM) {
       if(!box)continue
       ctx.save()
       const frozen=p!==player&&resolveSyncState(p,api.online())!=='live'
-      if(frozen&&typeof ctx.filter==='string')ctx.filter='grayscale(1)'
+      if(frozen)applyGrayscale(ctx)
       marks.drawMark(ctx,p,box,time,reduced||frozen)
       ctx.restore()
     }
@@ -931,6 +1050,7 @@ if (HAS_DOM) {
   let lastReduced=mediaReduced
   function frame(t){
     rafId=0
+    clearIdlePoll()
     if(roomClosed||document.hidden)return
     const now=performance.now()
     const dt=previous?Math.max(0,Math.min(.05,(t-previous)/1000)):0
@@ -938,9 +1058,6 @@ if (HAS_DOM) {
     const curReduced=isReduced()
     if(curReduced!==lastReduced){lastReduced=curReduced;scheduler?.setReducedMotion(curReduced)}
     const input=directions()
-    const movingInput=Boolean(input.x||input.y||player.moving||player.jump>0||tube.riding())
-    const activeAnim=Boolean(emoteUntil||bubbles.lines(player.id,now)?.length||(!curReduced))
-    const plan=scheduler?scheduler.step(now,lastWorkMs,movingInput||activeAnim):{shouldDraw:true,requestIdleStop:false}
     atmo.step(dt);player.drunk=atmo.drunk()
     const p=player
     nearby=gatherNearby(p,tube.objects(p.x,p.y),hotel.objects)
@@ -964,6 +1081,7 @@ if (HAS_DOM) {
       $('room').textContent=zone
       $('status').textContent=api.validating()?'Checking route…':api.online()?'● Online · '+(api.people().length+1):'○ Offline *'
     }
+    if(till&&now>=till){notice='';till=0}
     const hint=now<till?notice:tube.riding()?'':travel.seat()?'X · Stand':active?'X · '+active.label:''
     if(hint!==$('hint').textContent)$('hint').textContent=hint
     const motionEl=$('motion-note')
@@ -972,9 +1090,20 @@ if (HAS_DOM) {
       motionEl.textContent=motionText
       motionEl.hidden=!motionText
     }
-    if(ctx&&plan.shouldDraw)render(dt)
-    lastWorkMs=Math.max(0,performance.now()-now)
+    const movingInput=Boolean(input.x||input.y||p.moving||p.jump>0||tube.riding())
+    const activeAnim=Boolean((emoteUntil&&now<emoteUntil)||p.drunk>0||(!curReduced))
+    const sig=curReduced?visualSignature(now):''
+    if(curReduced&&sig!==lastIdleVisualSig)scheduler?.markDirty()
+    const plan=scheduler?scheduler.step(now,lastWorkMs,movingInput||activeAnim):{shouldDraw:true,requestIdleStop:false}
+    if(ctx&&plan.shouldDraw){
+      render(dt)
+      if(curReduced)lastIdleVisualSig=sig
+      lastWorkMs=Math.max(0,performance.now()-now)
+    }else{
+      lastWorkMs=null
+    }
     if(!plan.requestIdleStop)scheduleFrame()
+    else scheduleIdlePoll()
   }
   async function boot(){
     // Match the HTML preload's CORS and same-origin credentials defaults.

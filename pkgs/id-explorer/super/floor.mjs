@@ -447,7 +447,7 @@ export function floor(api) {
         }else{
           rect(a,-24,w,5,p.stone);rect(a+9,-15,6,33,p.ivory)
         }
-        // Wall outlet & plugged-in cord on the visible room-facing flank (world x=730..754, clear of east wall x=830..850 and open door y=-56..44).
+        // Wall outlet & plugged-in cord on the visible room-facing flank (world x=730..754, y=1420..1464; clear of east wall x=830..850 and open door world x=732..754, y=1474..1586).
         rect(-62,-120,16,22,p.ivory);rect(-58,-115,3,5,p.ink);rect(-51,-115,3,5,p.ink)
         rect(-58,-108,8,8,p.dark);rect(-55,-100,3,24,p.ink);rect(-55,-79,17,3,p.ink)
         break

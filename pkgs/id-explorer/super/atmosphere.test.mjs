@@ -275,6 +275,7 @@ test('reducedMotionIndicator & server clockOffset oracle (S8.14, S9.5)',t=>{
   assert.equal(reducedMotionIndicator(0.8,false),null)
   assert.equal(reducedMotionIndicator(0.01,true),null)
   assert.equal(reducedMotionIndicator(NaN,true),null)
+  assert.equal(reducedMotionIndicator(Infinity,true),null,'non-finite Infinity intentionally returns null')
   assert.deepEqual(reducedMotionIndicator(0.1,true),{level:0.1,label:'mild',tellLevel:1})
   assert.deepEqual(reducedMotionIndicator(0.4,true),{level:0.4,label:'tipsy',tellLevel:2})
   assert.deepEqual(reducedMotionIndicator(0.8,true),{level:0.8,label:'heavy_intoxication',tellLevel:3})
@@ -309,4 +310,59 @@ test('Warehouse ball draw oracle (#27723) • atmo.draw renders loose ball north
   assert.equal(draws,0)
   env.draw(c,0,120,320,240)
   assert.ok(draws>0)
+})
+
+test('barrier cache hardening oracle • tracks rails1 with open gates, detects push/move/solid/swap, isolates caller mutations, handles Infinity/NaN/±1e9',()=>{
+  const state={gate1w:false,gate1s:false,gate1e:false,rails1:true}
+  const model=floor({catalog:[{id:'rally',title:'Rally'}],read:(k,d)=>state[k]??d})
+  const railCache=createBarrierCache(model.objects)
+  const railSrc={kind:'jukebox',x:1450,y:2150,w:40,h:40}
+  const rListener={x:1450,y:1900}
+  const railObj=model.objects.find(o=>o.kind==='rail'&&o.gateKey==='rails1'&&o.w>500)
+  const throughRail=audible({x:railObj.x,y:railObj.y-50},{x:railObj.x,y:railObj.y+50},railCache)
+  state.rails1=false
+  const railDown=audible({x:railObj.x,y:railObj.y-50},{x:railObj.x,y:railObj.y+50},railCache)
+  assert.ok(railDown>throughRail,'rails1 toggle with all gates open must invalidate cache')
+  // In-place push, wall.solid flip, wall.x move, ref swap, caller mutation.
+  const list=[]
+  const mc=createBarrierCache(list)
+  const open=audible({x:0,y:0},{x:400,y:0},mc)
+  const wall={kind:'wall',x:1000,y:0,w:20,h:100,solid:false}
+  list.push(wall)
+  assert.equal(audible({x:0,y:0},{x:400,y:0},mc),open)
+  wall.x=200
+  assert.equal(audible({x:0,y:0},{x:400,y:0},mc),open)
+  wall.solid=true
+  assert.ok(audible({x:0,y:0},{x:400,y:0},mc)<open,'non-gate wall.solid flip & move must invalidate cache')
+  const leaked=mc.candidates({x:0,y:0},{x:400,y:0})
+  assert.equal(leaked.length,1)
+  leaked.length=0
+  assert.equal(mc.candidates({x:0,y:0},{x:400,y:0}).length,1,'caller mutation must not corrupt cache')
+  const swapped=mc.candidates({x:0,y:0},{x:400,y:0},[])
+  assert.equal(swapped.length,0,'ref swap passed to candidates() must rebuild')
+  // Non-finite & huge spans must return promptly without NaN or hang.
+  assert.deepEqual(mc.candidates({x:Infinity,y:0},{x:0,y:0}),[])
+  assert.deepEqual(mc.candidates({x:NaN,y:0},{x:0,y:0}),[])
+  const huge=mc.candidates({x:-1e9,y:0},{x:1e9,y:0})
+  assert.ok(Array.isArray(huge))
+  assert.equal(audible({x:NaN,y:0},{x:0,y:0},mc),0)
+  assert.equal(audible({x:Infinity,y:0},{x:Infinity,y:0},mc),0)
+  assert.equal(soundField({x:Infinity,y:0},[{x:Infinity,y:0}],mc).size,0)
+  assert.equal(soundField({x:0,y:0},[{x:Infinity,y:0}],mc).size,0)
+  assert.ok(railSrc&&rListener)
+})
+
+test('atmosphere dispose oracle • removes pointerdown and keydown audio unlock listeners',t=>{
+  let audioCtorCalls=0
+  for(const key of ['window','AudioContext']){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key]})
+  }
+  globalThis.window=new EventTarget()
+  globalThis.AudioContext=class{constructor(){audioCtorCalls++};state='running'}
+  const env=atmosphere({player:{x:0,y:0},objects:[],read:(k,d)=>d,local:(k,d)=>d})
+  env.dispose()
+  window.dispatchEvent(new Event('pointerdown'))
+  window.dispatchEvent(new Event('keydown'))
+  assert.equal(audioCtorCalls,0)
 })

@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {art,SCALE_FACTORS} from './art.mjs'
-import {backroomShroudAlpha,BACKROOM_MAX_X,BACKROOM_MIN_X,computeCamera,computeLabelView,createChatTimestamps,createFrameScheduler,formatReducedMotionIndicator,resolveSyncState} from './main.mjs'
+import {backroomShroudAlpha,BACKROOM_MAX_X,BACKROOM_MIN_X,computeCamera,computeLabelView,createChatTimestamps,createFrameScheduler,formatReducedMotionIndicator,isBackroomShrouded,resolveSyncState} from './main.mjs'
 
 function recorder(extra={}) {
   let depth=0
@@ -61,16 +61,27 @@ test('scale & fall oracle (S5.7, S8.9) • small/medium/large/unknown scale spri
   }
 })
 
-test('skin.overrides & syncState oracle • applies optional overrides, renders stale/offline-authored* greyscale safely',()=>{
+test('skin.overrides & syncState oracle • applies optional overrides, renders stale/offline-authored* greyscale safely, clips skinTint & handles throwing filter',()=>{
   const {avatar}=art({player:{id:'me'},online:()=>true,skin:{overrides:{coat:'#223344',trim:'#556677',skinTint:'#ffaa88',ink:'#110022'}}})
-  const styled=recorder()
+  const rects=[]
+  let clipCalls=0
+  const styled=recorder({
+    clip(){clipCalls++},
+    fillRect(x,y,w,h){assert.ok([x,y,w,h].every(Number.isFinite));rects.push({x,y,w,h,fill:this.fillStyle});this.paints?.push?.(this.fillStyle)},
+  })
   avatar(styled.c,{id:'me',x:0,y:0})
   styled.balanced()
-  assert.ok(styled.paints.includes('#223344')&&styled.paints.includes('#556677')&&styled.paints.includes('#ffaa88')&&styled.paints.includes('#110022'))
+  assert.ok(rects.some(r=>r.fill==='#223344')&&rects.some(r=>r.fill==='#556677')&&rects.some(r=>r.fill==='#ffaa88')&&rects.some(r=>r.fill==='#110022'))
+  assert.ok(clipCalls>=1,'skinTint must clip to head ellipse')
+  assert.ok(!rects.some(r=>r.fill==='#110022'&&r.x===-8&&r.y===-22&&r.w===16&&r.h===1),'inkTone must not paint a 1px horizontal rim line')
   const filterCtx=recorder({filter:'none'})
   avatar(filterCtx.c,{id:'peer',x:0,y:0,syncState:'stale'})
   filterCtx.balanced()
   assert.equal(filterCtx.c.filter,'grayscale(1)')
+  const throwing={save(){},restore(){},fillRect(){},beginPath(){},ellipse(){},fill(){},translate(){},scale(){},rotate(){},globalAlpha:1}
+  Object.defineProperty(throwing,'filter',{get:()=>'none',set(){throw new TypeError('readonly filter')}})
+  avatar(throwing,{id:'peerThrow',x:0,y:0,syncState:'stale'})
+  assert.ok(throwing.globalAlpha<1,'throwing filter must fall back to reduced alpha')
   const noFilterCtx=recorder()
   avatar(noFilterCtx.c,{id:'peer2',x:0,y:0,syncState:'offline-authored*'})
   noFilterCtx.balanced()
@@ -125,18 +136,69 @@ test('faceImage retry oracle • transient failure retries after cooldown instea
   assert.equal(drawn.length,1)
 })
 
-test('FrameScheduler oracle (#27766, S3.17) • 60->30->60Hz with 0ms recovery and reduced-motion idle stop',()=>{
+test('faceImage onerror & retry cap oracle • executes head.onerror() branch and stops retrying after 5 failures',t=>{
+  let calls=0,clock=1000
+  const images=[]
+  t.mock.method(Date,'now',()=>clock)
+  const descriptors=['DOMParser','XMLSerializer','Image'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)])
+  t.after(()=>{for(const [k,d] of descriptors){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]}})
+  globalThis.DOMParser=class{
+    parseFromString(){
+      return {documentElement:{
+        querySelector:()=>({previousElementSibling:{localName:'g',hasAttribute:()=>true}}),
+        replaceChildren(){},setAttribute(){},
+      }}
+    }
+  }
+  globalThis.XMLSerializer=class{serializeToString(){return '<svg></svg>'}}
+  globalThis.Image=class{complete=true;naturalWidth=96;src='';onerror=null;constructor(){images.push(this)}}
+  const profiles={
+    decodePortrait:()=>null,
+    portraitFor:()=>({}),
+    portraitSVG(){calls++;return '<svg></svg>'}
+  }
+  const drawn=[]
+  const {avatar}=art({player:{id:'me'},profiles,online:()=>true})
+  const make=()=>recorder({drawImage:()=>drawn.push(1)})
+  avatar(make().c,{id:'u-err',x:0,y:0})
+  assert.equal(calls,1)
+  assert.equal(typeof images[0].onerror,'function')
+  // Trigger async onerror failures 5 times with cooldown elapsed.
+  for(let i=0;i<5;i++){
+    images[i].onerror()
+    clock+=1500
+    avatar(make().c,{id:'u-err',x:0,y:0})
+  }
+  assert.equal(calls,5,'expected retry cap at 5 total attempts')
+  clock+=60000
+  avatar(make().c,{id:'u-err',x:0,y:0})
+  assert.equal(calls,5,'must stay capped after retries>=5')
+})
+
+test('FrameScheduler oracle (#27766, S3.17) • 60->30->60Hz with 0ms recovery, mid-band reset, backward clock & reduced-motion idle stop',()=>{
   const sched=createFrameScheduler()
   assert.equal(sched.step(0,null,true).shouldDraw,true)
   assert.equal(sched.step(17,22,true).effectiveHz,60)
   assert.equal(sched.step(34,25,true).effectiveHz,60)
-  const slowDrop=sched.step(51,21,true)
+  // Mid-band workMs resets slowStreak so 2 slow + 1 mid + 1 slow stays 60Hz.
+  assert.equal(sched.step(51,14,true).effectiveHz,60)
+  assert.equal(sched.getState().slowStreak,0)
+  assert.equal(sched.step(68,25,true).effectiveHz,60)
+  assert.equal(sched.step(85,22,true).effectiveHz,60)
+  const slowDrop=sched.step(102,21,true)
   assert.equal(slowDrop.effectiveHz,30)
   assert.equal(slowDrop.shouldDraw,false)
-  const alt=[67.7,84.4,101.1,117.8].map(t=>sched.step(t,5,true).shouldDraw)
+  const alt=[118.7,135.4,152.1,168.8].map(t=>sched.step(t,5,true).shouldDraw)
   assert.deepEqual(alt,[true,false,true,false])
-  for(let i=1;i<=12;i++)sched.step(117.8+i*16.7,0,true)
+  // Mid-band resets fastStreak too.
+  assert.equal(sched.step(185.5,14,true).effectiveHz,30)
+  assert.equal(sched.getState().fastStreak,0)
+  for(let i=1;i<=12;i++)sched.step(185.5+i*16.7,0,true)
   assert.equal(sched.getState().effectiveHz,60)
+  // Backward clock jump resets lastDrawMs cleanly without stalling.
+  assert.equal(sched.step(5000,5,true).shouldDraw,true)
+  assert.equal(sched.step(4000,5,true).shouldDraw,true)
+  assert.equal(sched.step(4017,5,true).shouldDraw,true)
   const idleSched=createFrameScheduler({prefersReducedMotion:true})
   assert.equal(idleSched.step(0,0,false).shouldDraw,true)
   const quiet=idleSched.step(16.7,0,false)
@@ -147,7 +209,7 @@ test('FrameScheduler oracle (#27766, S3.17) • 60->30->60Hz with 0ms recovery a
   assert.equal(idleSched.step(50.1,0,false).requestIdleStop,true)
 })
 
-test('Camera & shroud oracle (S11.1, S11.10) • edge-pins Backroom on wide viewport, snaps on reduced motion, guards 0 size, shrouds pre-discovery',()=>{
+test('Camera & shroud oracle (S11.1, S11.10) • edge-pins Backroom, snaps on reduced motion, shrouds Hall/Den viewers & preserves Hall/Den remote labels',()=>{
   const b={left:BACKROOM_MIN_X,right:BACKROOM_MAX_X,top:780,bottom:1840}
   const wide=computeCamera({player:{x:100,y:1310},cam:{x:0,y:1310},viewportW:1920,viewportH:1080,bounds:b,reducedMotion:true,dt:1/60})
   assert.equal(wide.valid,true)
@@ -155,23 +217,42 @@ test('Camera & shroud oracle (S11.1, S11.10) • edge-pins Backroom on wide view
   assert.ok(Math.abs((wide.x+wide.w/2)-BACKROOM_MAX_X)<1e-9)
   assert.equal(computeCamera({player:{x:0,y:0},cam:{x:0,y:0},viewportW:0,viewportH:500,bounds:b}).valid,false)
   assert.equal(backroomShroudAlpha({playerX:-100,playerY:1310,camX:-500,viewW:600}),1)
+  assert.equal(backroomShroudAlpha({playerX:840,playerY:1310,camX:840,viewW:660}),1,'Hall east-wall viewer must see Backroom shrouded')
+  assert.equal(backroomShroudAlpha({playerX:900,playerY:1310,camX:900,viewW:1230}),1,'Hall viewer must see Backroom shrouded')
+  assert.equal(backroomShroudAlpha({playerX:2100,playerY:800,camX:2100,viewW:1230}),1,'Den viewer must see Backroom shrouded')
+  assert.equal(backroomShroudAlpha({playerX:839,playerY:1310,camX:839,viewW:660}),0,'Backroom interior viewer unshrouds')
   const mid=backroomShroudAlpha({playerX:-60,playerY:1310,camX:-292,viewW:600})
   assert.ok(mid>0&&mid<1)
   assert.equal(backroomShroudAlpha({playerX:-60,playerY:1310,camX:-292,viewW:600,reducedMotion:true}),0)
   assert.equal(backroomShroudAlpha({playerX:0,playerY:100,camX:0,viewW:600}),0)
+  // Remote label shroud predicate matches fillRect(-62, 230, 892, 1600) => x in [-62, 830).
+  assert.equal(isBackroomShrouded({x:100,y:1310},1),true)
+  assert.equal(isBackroomShrouded({x:829,y:1310},1),true)
+  assert.equal(isBackroomShrouded({x:830,y:1310},1),false)
+  assert.equal(isBackroomShrouded({x:1450,y:1830},1),false,'Hall Pitch 0 peer must remain visible')
+  assert.equal(isBackroomShrouded({x:2480,y:770},1),false,'Den peer must remain visible')
+  assert.equal(isBackroomShrouded({x:100,y:1310},0.4),false)
 })
 
 test('HUD insets, chat timestamps, reduced-motion badge & Warehouse ball gate oracle (#27710, #27795, #27723, S8.14)',()=>{
   const view=computeLabelView(100,200,400,300,1,{top:80,bottom:120,left:10,right:10})
   assert.equal(view.top,200-150+80)
   assert.equal(view.bottom,200+150-120)
+  // Oversized insets clamp inside viewport without inverting/overflowing.
+  const clamped=computeLabelView(100,200,400,300,1,{top:400,bottom:400,left:300,right:300})
+  assert.ok(clamped.left>=100-200&&clamped.right<=100+200&&clamped.left<=clamped.right)
+  assert.ok(clamped.top>=200-150&&clamped.bottom<=200+150&&clamped.top<=clamped.bottom)
+  assert.doesNotThrow(()=>computeLabelView(0,0,400,300,1,null))
   let t=10
   const tracker=createChatTimestamps(()=>t)
   tracker.markSubmit('m1',10)
   t=12;tracker.markEcho('m1')
   t=18;tracker.markPaint('m1')
   assert.deepEqual(tracker.summary(),{key:'m1',submitToEchoMs:2,echoToPaintMs:6,submitToPaintMs:8})
+  tracker.markSubmit('x'.repeat(200),1)
+  assert.equal(tracker.summary().key.length,64)
   assert.equal(formatReducedMotionIndicator(null),'')
+  assert.equal(formatReducedMotionIndicator({}),'')
   assert.match(formatReducedMotionIndicator({label:'heavy_intoxication'}),/heavy/i)
   const mainSrc=readFileSync(new URL('./main.mjs',import.meta.url),'utf8')
   assert.match(mainSrc,/\n\s*atmo\.draw\(\.\.\.scene\)/)

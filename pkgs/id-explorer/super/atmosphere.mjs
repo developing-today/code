@@ -109,6 +109,8 @@ export function trajectory(start, objects) {
   for(let i=1;i<=720;i++) {
     const previous=b.x
     const stepDist=Math.hypot(b.vx*tick,b.vy*tick)
+    // MAX_BALL_SPEED=800 at tick=1/120 yields <=6.67px/step (<7.5), keeping substeps=1
+    // for bit-for-bit parity with world.mjs:191 while staying bounded for direct callers.
     const substeps=Number.isFinite(stepDist)?Math.min(MAX_SUBSTEPS,Math.max(1,Math.ceil(stepDist/7.5))):1
     const subDt=tick/substeps
     for(let s=0;s<substeps;s++) {
@@ -190,30 +192,59 @@ const absorption=new Map([
   ['cabinet',.71],['shelf',.74],['fridge',.68],['bar',.82],['desk',.82],
   ['chair',.94],['table',.91],['cards',.91],['pool',.87],['rail',.94]
 ])
+const MAX_CACHE_SPAN = 256
+const barrierInternals = new WeakMap()
 export function createBarrierCache(objects=[], cellSize=BARRIER_CELL) {
   const size = Number.isFinite(cellSize) && cellSize > 0 ? cellSize : BARRIER_CELL
   let ref = objects
   let stateVersion = 0
-  let dynamic = []
-  let lastSig = ''
+  let lastLen = 0
+  let lastItems = []
+  let snapX = [], snapY = [], snapW = [], snapH = [], snapSolid = [], snapKind = []
   let grid = new Map()
   let all = []
+  let solids = []
+  let oversized = []
+  function sameNum(a, b) { return a === b || (a !== a && b !== b) }
+  function isBarrierKind(kind) { return absorption.has(kind) || kind === 'wall' || kind === 'shutter' || kind === 'gate' || kind === 'rail' }
   function rebuild(list) {
     ref = list
     const safe = Array.isArray(list) ? list : []
-    all = safe.filter(o => o && (absorption.has(o.kind) || ['wall','shutter','gate'].includes(o.kind)))
-    dynamic = all.filter(o => o.kind === 'gate' || o.kind === 'shutter')
-    lastSig = dynamic.map(o => o.solid ? '1' : '0').join('')
+    lastLen = safe.length
+    lastItems = safe.slice()
+    all = safe.filter(o => o && isBarrierKind(o.kind))
+    solids = []
+    oversized = []
+    snapX = new Array(all.length)
+    snapY = new Array(all.length)
+    snapW = new Array(all.length)
+    snapH = new Array(all.length)
+    snapSolid = new Array(all.length)
+    snapKind = new Array(all.length)
     grid = new Map()
-    for (const o of all) {
-      if (!o.solid) continue
-      const w = Number.isFinite(o.w) ? o.w : 0
-      const h = Number.isFinite(o.h) ? o.h : 0
+    for (let i = 0; i < all.length; i++) {
+      const o = all[i]
+      const sol = Boolean(o.solid)
+      snapX[i] = o.x
+      snapY[i] = o.y
+      snapW[i] = o.w
+      snapH[i] = o.h
+      snapSolid[i] = sol
+      snapKind[i] = o.kind
+      if (!sol) continue
+      solids.push(o)
+      const w = Number.isFinite(o.w) ? Math.max(0, o.w) : 0
+      const h = Number.isFinite(o.h) ? Math.max(0, o.h) : 0
       if (!Number.isFinite(o.x) || !Number.isFinite(o.y)) continue
       const x0 = Math.floor((o.x - w / 2) / size)
       const x1 = Math.floor((o.x + w / 2) / size)
       const y0 = Math.floor((o.y - h / 2) / size)
       const y1 = Math.floor((o.y + h / 2) / size)
+      const nx = x1 - x0 + 1, ny = y1 - y0 + 1
+      if (!Number.isFinite(nx) || !Number.isFinite(ny) || nx <= 0 || ny <= 0 || nx > MAX_CACHE_SPAN || ny > MAX_CACHE_SPAN || nx * ny > MAX_CACHE_SPAN) {
+        oversized.push(o)
+        continue
+      }
       for (let gx = x0; gx <= x1; gx++) {
         for (let gy = y0; gy <= y1; gy++) {
           const k = gx + ',' + gy
@@ -225,32 +256,56 @@ export function createBarrierCache(objects=[], cellSize=BARRIER_CELL) {
     }
     stateVersion += 1
   }
+  function isStale(target) {
+    if (target !== ref) return true
+    const safe = Array.isArray(target) ? target : []
+    if (safe.length !== lastLen) return true
+    for (let i = 0; i < lastLen; i++) {
+      if (safe[i] !== lastItems[i]) return true
+    }
+    for (let i = 0; i < all.length; i++) {
+      const o = all[i]
+      if (!sameNum(o.x, snapX[i]) || !sameNum(o.y, snapY[i]) || !sameNum(o.w, snapW[i]) || !sameNum(o.h, snapH[i]) || Boolean(o.solid) !== snapSolid[i] || o.kind !== snapKind[i]) {
+        return true
+      }
+    }
+    return false
+  }
   function sync(nextObjects) {
     const target = nextObjects !== undefined ? nextObjects : ref
-    if (target !== ref) {
-      rebuild(target)
-      return
-    }
-    const sig = dynamic.map(o => o.solid ? '1' : '0').join('')
-    if (sig !== lastSig) rebuild(ref)
+    if (isStale(target)) rebuild(target)
   }
   rebuild(objects)
   const pairCache = new Map()
   let cachedVersion = stateVersion
-  function candidates(listener, source) {
-    sync()
+  function lookup(listener, source, copy) {
     if (cachedVersion !== stateVersion) {
       pairCache.clear()
       cachedVersion = stateVersion
+    }
+    if (!Number.isFinite(listener?.x) || !Number.isFinite(listener?.y) ||
+        !Number.isFinite(source?.x) || !Number.isFinite(source?.y)) {
+      return []
     }
     const x0 = Math.floor(Math.min(listener.x, source.x) / size)
     const x1 = Math.floor(Math.max(listener.x, source.x) / size)
     const y0 = Math.floor(Math.min(listener.y, source.y) / size)
     const y1 = Math.floor(Math.max(listener.y, source.y) / size)
-    if (x0 === x1 && y0 === y1) return grid.get(x0 + ',' + y0) ?? emptyBarriers
+    const nx = x1 - x0 + 1, ny = y1 - y0 + 1
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || nx <= 0 || ny <= 0 || nx > MAX_CACHE_SPAN || ny > MAX_CACHE_SPAN || nx * ny > MAX_CACHE_SPAN) {
+      return copy ? solids.slice() : solids
+    }
+    if (x0 === x1 && y0 === y1) {
+      const bucket = grid.get(x0 + ',' + y0)
+      if (!oversized.length) return bucket ? (copy ? bucket.slice() : bucket) : []
+      const seen = new Set(bucket ?? [])
+      const out = bucket ? bucket.slice() : []
+      for (const o of oversized) if (!seen.has(o)) { seen.add(o); out.push(o) }
+      return out
+    }
     const spanKey = x0 + ',' + y0 + ':' + x1 + ',' + y1
     let cached = pairCache.get(spanKey)
-    if (cached) return cached
+    if (cached) return copy ? cached.slice() : cached
     const seen = new Set()
     cached = []
     for (let gx = x0; gx <= x1; gx++) {
@@ -262,44 +317,75 @@ export function createBarrierCache(objects=[], cellSize=BARRIER_CELL) {
         }
       }
     }
+    for (const o of oversized) {
+      if (!seen.has(o)) { seen.add(o); cached.push(o) }
+    }
     if (pairCache.size >= 512) pairCache.delete(pairCache.keys().next().value)
     pairCache.set(spanKey, cached)
-    return cached
+    return copy ? cached.slice() : cached
   }
-  return {
+  function candidates(listener, source, nextObjects) {
+    sync(nextObjects)
+    return lookup(listener, source, true)
+  }
+  const api = {
     candidates,
     invalidate(nextObjects) { rebuild(nextObjects !== undefined ? nextObjects : ref); pairCache.clear(); cachedVersion = stateVersion },
     version: () => { sync(); return stateVersion },
-    all: () => { sync(); return all },
+    all: () => { sync(); return all.slice() },
   }
+  barrierInternals.set(api, { sync, lookup })
+  return api
 }
-const emptyBarriers = Object.freeze([])
 
-export function audible(listener,source,barriers) {
+function audibleWithList(listener,source,list) {
+  if(!Number.isFinite(listener?.x)||!Number.isFinite(listener?.y)||
+     !Number.isFinite(source?.x)||!Number.isFinite(source?.y))return 0
   const d=distance(listener,source)
-  if(d>=1750)return 0
+  if(!Number.isFinite(d)||d>=1750)return 0
   let level=clamp((1750-d)/300)/(1+(d/390)**2)
-  const list=barriers&&typeof barriers.candidates==='function'?barriers.candidates(listener,source):barriers
+  if(!Array.isArray(list))return level
   for(const o of list) {
-    if(o===source||!crosses(listener,source,o)||!o.solid)continue
+    if(!o||o===source||!crosses(listener,source,o)||!o.solid)continue
     level*=absorption.get(o.kind)??.34
   }
   return level
+}
+
+export function audible(listener,source,barriers) {
+  if(!Number.isFinite(listener?.x)||!Number.isFinite(listener?.y)||
+     !Number.isFinite(source?.x)||!Number.isFinite(source?.y))return 0
+  const d=distance(listener,source)
+  if(!Number.isFinite(d)||d>=1750)return 0
+  const internal=barriers&&barrierInternals.get(barriers)
+  let list
+  if(internal){internal.sync();list=internal.lookup(listener,source,false)}
+  else list=barriers&&typeof barriers.candidates==='function'?barriers.candidates(listener,source):barriers
+  return audibleWithList(listener,source,list)
 }
 
 // Duck quieter sources in a crowded sound field. Direct actions and local
 // previews use dedicated gains and never participate in room masking.
 export function soundField(listener,sources,barriers,gain=()=>1) {
   const audibleSources=new Map()
+  if(!Number.isFinite(listener?.x)||!Number.isFinite(listener?.y)||!Array.isArray(sources))return audibleSources
+  const internal=barriers&&barrierInternals.get(barriers)
+  if(internal)internal.sync()
   let power=0
   for(const source of sources){
-    const direct=audible(listener,source,barriers)
+    const direct=internal
+      ? audibleWithList(listener,source,internal.lookup(listener,source,false))
+      : audible(listener,source,barriers)
     if(direct<.006)continue
-    power+=(direct*gain(source))**2
+    const rawG=gain(source)
+    const g=Number.isFinite(rawG)?rawG:0
+    power+=(direct*g)**2
     audibleSources.set(source,direct)
   }
   for(const [source,direct] of audibleSources){
-    const others=Math.max(0,power-(direct*gain(source))**2)
+    const rawG=gain(source)
+    const g=Number.isFinite(rawG)?rawG:0
+    const others=Math.max(0,power-(direct*g)**2)
     audibleSources.set(source,direct/Math.sqrt(1+others*(1.7-direct)))
   }
   return audibleSources
@@ -1063,6 +1149,6 @@ export function atmosphere(api) {
     mute:a.mute,muted:a.muted,
     reducedMotionIndicator:()=>reducedMotionIndicator(drunk(),a.gentle()),
     setClockOffset,clockOffset:()=>clockOffsetMs,
-    barrierCache:a.barrierCache,dispose:a.dispose,
+    barrierCache:a.barrierCache,prefs:a.prefs,dispose:a.dispose,
   }
 }

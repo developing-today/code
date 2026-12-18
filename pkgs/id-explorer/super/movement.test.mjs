@@ -259,7 +259,7 @@ test('Gate speed oracle (S8.8) • grounded open gate applies 0.72 factor while 
   }finally{delete settings[gate.key]}
 })
 
-test('Takeoff jumpRun oracle • releasing Shift mid-air keeps clearance, pressing Shift mid-air does not',()=>{
+test('Takeoff jumpRun oracle • releasing Shift mid-air keeps clearance, pressing Shift mid-air does not, early/late release trips, dt<=0 preserves takeoff',()=>{
   const released=driver(rail.x,rail.y-75,[rail],60)
   released.jump(true)
   released.step(1,run)
@@ -272,6 +272,46 @@ test('Takeoff jumpRun oracle • releasing Shift mid-air keeps clearance, pressi
   cheated.step(59,run)
   assert.ok(cheated.p.y<=rail.y-15)
   assert.equal(cheated.p.emote,'fall')
+  // Releasing Shift mid-air after running takeoff from too close (rail.y - 26 or -146) must trip, never vault.
+  for(const dist of [26,146]){
+    const rel=driver(rail.x,rail.y-dist,[rail],100)
+    rel.jump(true)
+    rel.step(1,run)
+    for(let i=0;i<55&&rel.p.emote!=='fall';i++)rel.step(1,south)
+    assert.equal(rel.p.emote,'fall','mid-air Shift release at dist='+dist+' must trip')
+    assert.ok(rel.p.y<=rail.y-15)
+    assert.equal(rel.p.jump,0)
+  }
+  // dt=0 and dt=-1 immediately after jump(true) must not swallow pendingTakeoff.
+  for(const badDt of [0,-1]){
+    const p={x:rail.x,y:rail.y-75,face:1,jump:0,emote:'',moving:false}
+    const c=movement(p,{read,sound(){}})
+    c.jump(true)
+    c.step(badDt,{x:0,y:0,fast:false},[rail])
+    for(let i=0;i<60;i++)c.step(1/60,run,[rail])
+    assert.ok(p.y>rail.y+15,'dt='+badDt+' must not swallow jumpRun takeoff')
+    assert.equal(p.emote,'')
+  }
+})
+
+test('Low-drunk chair fall rate independence oracle • drunk 0.05/0.08/0.10 fall consistently across 30/60/120Hz while sober idle stays perched',t=>{
+  t.mock.method(Math,'random',()=>0)
+  for(const buzz of [0.05,0.08,0.10]){
+    for(const hz of [30,60,120]){
+      const tip=driver(chair.x-82,chair.y,[chair],hz,{simTimeSec:0})
+      tip.jump(false)
+      tip.step(Math.round(0.5333*hz),right)
+      tip.p.drunk=buzz
+      let fell=false
+      for(let i=0;i<hz&&!fell;i++){tip.step(1,idle);if(tip.p.emote==='fall')fell=true}
+      assert.equal(fell,true,'buzz='+buzz+' at '+hz+'Hz must fall consistently')
+    }
+  }
+  const sober=driver(chair.x-82,chair.y,[chair],60,{simTimeSec:0})
+  sober.jump(false)
+  sober.step(32,right)
+  sober.step(60,idle)
+  assert.equal(sober.p.emote,'')
 })
 
 test('Scale radius oracle • small/medium/large/unknown map accurately and large clears hotel doorways',()=>{
@@ -358,7 +398,7 @@ test('Fuzz oracle • NaN, Infinity, null and degenerate dt stay finite',()=>{
   assert.equal(near({x:NaN,y:0},objects),undefined)
 })
 
-test('Input owners & guards oracle • ShiftLeft/ShiftRight and W/ArrowUp release independently, editable/button guards work',()=>{
+test('Input owners & guards oracle • ShiftLeft/ShiftRight and W/ArrowUp release independently, editable/button guards handle contenteditable/disabled/a[href]',()=>{
   const ko=createKeyOwners()
   ko.press({code:'ShiftLeft',key:'Shift'})
   ko.press({code:'ShiftRight',key:'Shift'})
@@ -378,33 +418,60 @@ test('Input owners & guards oracle • ShiftLeft/ShiftRight and W/ArrowUp releas
   assert.equal(ko.mapEvent({code:'KeyR',key:'r'}).action,'r')
   assert.equal(isEditableElement({tagName:'INPUT'}),true)
   assert.equal(isEditableElement({tagName:'DIV',isContentEditable:true}),true)
+  assert.equal(isEditableElement({tagName:'DIV',getAttribute:k=>k==='contenteditable'?'':null}),true)
+  assert.equal(isEditableElement({tagName:'DIV',isContentEditable:false,getAttribute:k=>k==='contenteditable'?'false':null,closest:sel=>sel==='[contenteditable]'?{isContentEditable:false,getAttribute:()=> 'false'}:null}),false)
   assert.equal(isEditableElement({tagName:'DIV',getAttribute:k=>k==='role'?'textbox':null}),true)
   assert.equal(isEditableElement({tagName:'CANVAS'}),false)
   assert.equal(isButtonLike({tagName:'BUTTON'}),true)
+  assert.equal(isButtonLike({tagName:'BUTTON',disabled:true}),false)
   assert.equal(isButtonLike({tagName:'SUMMARY'}),true)
+  assert.equal(isButtonLike({tagName:'A',getAttribute:k=>k==='href'?'/try/store/':null}),true)
   assert.equal(isButtonLike({tagName:'DIV',getAttribute:k=>k==='role'?'button':null}),true)
   assert.equal(isButtonLike({tagName:'CANVAS'}),false)
 })
 
-test('Pointer & stick oracle • setPointerCapture failure still tracks/dedups, pointercancel clears handled, stick enforces zones',()=>{
-  const listeners=new Map()
-  const el={
-    addEventListener:(t,fn)=>listeners.set(t,fn),
-    setPointerCapture(){throw new Error('InvalidStateError')},
-    hasPointerCapture(){return false},
+test('Pointer & stick oracle • rejects 2nd pointer & non-primary mouse, attaches window fallback when capture throws, clears handled outside, stick enforces zones',()=>{
+  const listeners=new Map(),winListeners=new Map()
+  const oldAdd=globalThis.addEventListener,oldRem=globalThis.removeEventListener
+  globalThis.addEventListener=(t,fn)=>winListeners.set(t,fn)
+  globalThis.removeEventListener=(t,fn)=>{if(winListeners.get(t)===fn)winListeners.delete(t)}
+  try{
+    const el={
+      addEventListener:(t,fn)=>listeners.set(t,fn),
+      setPointerCapture(){throw new Error('InvalidStateError')},
+      hasPointerCapture(){return false},
+      contains:node=>node===el,
+    }
+    const calls=[]
+    const ctrl=bindPointerControl(el,{onStart:(_e,pid)=>calls.push(['start',pid]),onEnd:(_e,pid,c)=>calls.push(['end',pid,c])})
+    // Non-primary mouse button ignored.
+    listeners.get('pointerdown')({pointerType:'mouse',button:2,pointerId:9,preventDefault(){}})
+    assert.equal(ctrl.activePointer(),null)
+    // Pointer 1 starts; pointer 2 must be ignored (no hijack).
+    listeners.get('pointerdown')({pointerId:1,preventDefault(){}})
+    listeners.get('pointerdown')({pointerId:2,preventDefault(){}})
+    assert.equal(ctrl.activePointer(),1)
+    assert.equal(ctrl.isHandled(),true)
+    assert.equal(winListeners.has('pointerup'),true,'window fallback bound when setPointerCapture throws')
+    // Off-element pointerup via window fallback cleans up and clears pointerHandled.
+    winListeners.get('pointerup')({pointerId:1,target:{}})
+    assert.equal(ctrl.activePointer(),null)
+    assert.equal(ctrl.isHandled(),false)
+    assert.equal(winListeners.has('pointerup'),false,'window fallback removed on finish')
+    // In-element pointerup keeps pointerHandled for click dedup.
+    listeners.get('pointerdown')({pointerId:3,preventDefault(){}})
+    listeners.get('pointerup')({pointerId:3,target:el})
+    assert.equal(ctrl.consumeHandled(),true)
+    assert.equal(ctrl.consumeHandled(),false)
+    listeners.get('pointerdown')({pointerId:7,preventDefault(){}})
+    listeners.get('pointercancel')({pointerId:7})
+    assert.equal(ctrl.isHandled(),false)
+    assert.deepEqual(calls,[['start',1],['end',1,false],['start',3],['end',3,false],['start',7],['end',7,true]])
+  }finally{
+    globalThis.addEventListener=oldAdd
+    globalThis.removeEventListener=oldRem
   }
-  const calls=[]
-  const ctrl=bindPointerControl(el,{onStart:(_e,pid)=>calls.push(['start',pid]),onEnd:(_e,pid,c)=>calls.push(['end',pid,c])})
-  listeners.get('pointerdown')({preventDefault(){}})
-  assert.equal(ctrl.activePointer(),0)
-  assert.equal(ctrl.isHandled(),true)
-  listeners.get('pointerup')({})
-  assert.equal(ctrl.consumeHandled(),true)
-  assert.equal(ctrl.consumeHandled(),false)
-  listeners.get('pointerdown')({pointerId:7,preventDefault(){}})
-  listeners.get('pointercancel')({pointerId:7})
-  assert.equal(ctrl.isHandled(),false)
-  assert.deepEqual(calls,[['start',0],['end',0,false],['start',7],['end',7,true]])
+  assert.deepEqual(computeStick(0,0,{deadZone:0}),{active:false,x:0,y:0,fast:false,distance:0})
   assert.deepEqual(computeStick(5,5),{active:true,x:0,y:0,fast:false,distance:Math.hypot(5,5)})
   const cardinal=computeStick(30,2)
   assert.equal(cardinal.x,1);assert.equal(cardinal.y,0);assert.equal(cardinal.fast,false)
@@ -414,7 +481,7 @@ test('Pointer & stick oracle • setPointerCapture failure still tracks/dedups, 
   assert.equal(computeStick(Infinity,10).active,false)
 })
 
-test('CSS/HTML & threshold oracle • 200% zoom uses capability queries, #recover avoids #hint (#27701), #keys shows R, nearby unions y=220 (#27723)',()=>{
+test('CSS/HTML & threshold oracle • 200% zoom lifts #hint above #keys, resets #motion-note bottom:auto, separates narrow landscape, unions y=220 by identity',()=>{
   const css=readFileSync(new URL('./hotel.css',import.meta.url),'utf8')
   const html=readFileSync(new URL('./index.html',import.meta.url),'utf8')
   assert.match(css,/@media\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{\s*#keys\s*\{\s*display:\s*none/)
@@ -422,14 +489,28 @@ test('CSS/HTML & threshold oracle • 200% zoom uses capability queries, #recove
   assert.doesNotMatch(css,/max-width:\s*849px|min-width:\s*850px/)
   assert.doesNotMatch(css,/#recover\s*\{[^}]*position:\s*absolute/)
   assert.match(css,/#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#hint/)
+  // Desktop short landscape lifts #hint above #keys; touch short landscape keeps bottom: 14px.
+  const landBlock=css.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*\{([\s\S]*?)\n\}/)?.[1]??''
+  assert.match(landBlock,/#hint\s*\{[^}]*bottom:\s*calc\(64px/)
+  assert.match(landBlock,/#motion-note[\s\S]*?bottom:\s*auto/)
+  assert.match(css,/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*and\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?bottom:\s*calc\(14px/)
+  const narrowLand=css.match(/@media\s*\(max-width:\s*570px\)\s*and\s*\(orientation:\s*landscape\)\s*\{([\s\S]*?)\n\}/)?.[1]??''
+  assert.match(narrowLand,/#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#hint\s*\{[^}]*top:\s*calc\(116px/)
+  assert.match(narrowLand,/#hint:not\(:empty\)\s*~\s*#motion-note\s*\{[^}]*top:\s*calc\(100px/)
+  assert.match(narrowLand,/#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#hint:not\(:empty\)\s*~\s*#motion-note\s*\{[^}]*top:\s*calc\(154px/)
+  assert.match(narrowLand,/#motion-note[\s\S]*?bottom:\s*auto/)
+  assert.match(css,/@media\s*\(min-width:\s*501px\)\s*and\s*\(max-width:\s*960px\)\s*and\s*\(min-height:\s*521px\)\s*\{[\s\S]*?#hint:not\(:empty\)\s*~\s*#motion-note/)
   assert.match(html,/R · Read room/)
   const tubeCab={kind:'cabinet',x:0,y:156,w:50,h:48,label:'TubeCab'}
+  const dupCab={kind:'cabinet',x:0,y:156,w:50,h:48,label:'TubeCab2'}
   const hotelProp={kind:'desk',x:0,y:250,w:40,h:40,label:'HotelProp'}
-  const merged=gatherNearby({x:0,y:220},[tubeCab,tubeCab],[hotelProp])
-  assert.equal(merged.length,2)
+  const merged=gatherNearby({x:0,y:220},[tubeCab,tubeCab,dupCab],[hotelProp])
+  assert.equal(merged.length,3,'distinct objects sharing kind/x/y/key must both be preserved')
+  assert.deepEqual(gatherNearby(null,[tubeCab],[hotelProp]),[])
   assert.equal(gatherNearby({x:0,y:400},[tubeCab],[hotelProp]).length,1)
   assert.equal(gatherNearby({x:0,y:50},[tubeCab],[hotelProp]).length,1)
   const pt=screenToWorld(210,160,{x:100,y:200},2,{rectLeft:10,rectTop:10,rectWidth:400,rectHeight:300,offsetWidth:200,offsetHeight:150,clientWidth:196,clientHeight:146,clientLeft:2,clientTop:2})
   assert.ok(pt&&Math.abs(pt.x-100)<1e-9&&Math.abs(pt.y-200)<1e-9)
   assert.equal(screenToWorld(50,50,{x:0,y:0},1,{rectWidth:0,rectHeight:0}),null)
+  assert.equal(screenToWorld(50,50,{x:0,y:0},1,null),null)
 })
