@@ -150,6 +150,9 @@ test("oracle: workerd binds public rankings to real Launchpad sessions and expli
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
   t.after(() => mf.dispose());
   const page = async params => (await mf.dispatchFetch(origin + "/try/player/?app=euchre-table" + params)).text();
+  const reach = async query => (await mf.dispatchFetch(origin + "/try/reach/" + query)).text();
+  assert.match(await reach(""), /data-league="1"/);
+  assert.doesNotMatch(await reach("?offline=1"), /data-league/);
   assert.match(await page(""), /data-league="1"/);
   assert.doesNotMatch(await page("&peer=mine"), /data-league/);
   const post = (data, headers) => mf.dispatchFetch(endpoint + board, send(data, headers));

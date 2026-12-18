@@ -1,3 +1,4 @@
+import {socialPanel} from "./social.mjs";
 import {avatarPicker,presetGallery} from "./portrait-editor.mjs";
 import {formatIdLink} from "./id-links.mjs";
 import {avatarSide,colorCSS,colorPolicy,defaultAlias,displayName,drawAvatar,personID,pickedColor,policyKey,quickHues,savePolicy,shortID,trueColor,validAbout,validName} from "../player/club/identity.mjs";
@@ -29,7 +30,7 @@ const paint=(node,value)=>node.style.backgroundColor=colorCSS(value,policy.palet
 const reduced=id=>shortID(id);
 async function command(body) {
   if(!enabled())throw Error("Profiles are available on Launchpad.");
-  const res=await fetch("/try/community/profiles",{method:"POST",cache:"no-store",credentials:"same-origin",
+  const res=await fetch("/try/community/profiles",{method:"POST",cache:"no-store",credentials:"same-origin",mode:"same-origin",redirect:"error",
     keepalive:body.op==="profile" || body.op==="pet",referrerPolicy:"no-referrer",
     headers:{"content-type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
   const data=await res.json();
@@ -37,7 +38,7 @@ async function command(body) {
     inspector.expired();
     invalidate();
   }
-  if(!res.ok)throw Error(data.error||"Couldn’t load names. Try again.");
+  if(!res.ok)throw Object.assign(Error(data.error||"Couldn’t load names. Try again."),{status:res.status});
   return data;
 }
 export const lookupPeople=ids=>command({op:"lookup",ids});
@@ -212,7 +213,7 @@ function activityLine(item){
   return li;
 }
 
-export async function inspectPerson(id,expected,mount=null){
+export async function inspectPerson(id,expected,mount=null,expanded=false){
   if(!enabled())return;
   init();
   if(dialog?.open)dialog.close();
@@ -283,13 +284,20 @@ export async function inspectPerson(id,expected,mount=null){
   const links=el("div",null,"id-profile-links");
   links.append(share,copyButton("Copy profile link",share.href),
     copyButton("Copy ID link",formatIdLink({kind:"user",target:id})),manual);
-  content.append(summary,links);
+  const social=viewer ? socialPanel({viewer,subject:id,command,personBadge,active,expanded,
+    openProfile:(next,show=false)=>inspectPerson(next,viewer,mount,show)}) : null;
+  content.append(summary);
+  if(social){
+    content.append(social.root);
+    d.addEventListener("close",social.clear,{once:true});
+  }
+  content.append(links);
   const colors=el("div",null,"id-colors");
   function describe(){
     colors.replaceChildren(el("p","Public name · "+(row.alias||fallback+" (generated)")),
       colorLine("True color · "+trueColor(id),trueColor(id)%360));
     if(row.hue!==null)colors.append(colorLine("Chosen hue · "+row.hue+"°",row.hue));
-    colors.append(el("small","The number and pattern come from the ID. Colors and names can repeat. Check the short ID to tell people apart."));
+    colors.append(el("small","The number and pattern come from the ID. Colors and names can repeat. Compare full IDs to confirm who you are talking to."));
   }
   describe();
   const full=el("details"),copy=button("Copy ID",async()=>{
@@ -393,6 +401,7 @@ export async function inspectPerson(id,expected,mount=null){
   let token=0,reconnect;
   function hide(){
     token++;
+    social?.clear();
     content.hidden=true;
     results.replaceChildren();
   }
@@ -432,6 +441,7 @@ export async function inspectPerson(id,expected,mount=null){
         preview();describe();
       }
       content.hidden=false;
+      social?.refresh();
       load();
     }catch{
       if(active()&&attempt===token){
@@ -442,7 +452,7 @@ export async function inspectPerson(id,expected,mount=null){
   }
   inspector={viewer,host:d,hide,expired,verify};
   if(document.hidden)hide();
-  else load();
+  else { social?.refresh(); load(); }
 }
 
 // A player can switch games immediately after tapping Save. Leave a brief
