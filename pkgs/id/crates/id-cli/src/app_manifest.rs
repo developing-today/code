@@ -30,7 +30,7 @@
 //! | `program.kind` | Gated (parse): non-blank only. Vocabulary deliberately ungated: a free string with one checked-in value (`roc-world`); no enumeration until a second kind exists (required disposition 5). |
 //! | `program.source` | Gated (parse): exactly one of `source`/`module_hash`; non-empty relative path, every component a plain name. Gated (discovery): the named path must exist in the folder. |
 //! | `program.module_hash` | Gated (parse): exactly one of `source`/`module_hash`; 1 to 64 plain hex digits (the world-apply shape). |
-//! | `interfaces.cli.commands` | Gated (parse): at least one of `cli`/`web` must be present; a present `cli` needs at least one command; the one entry rule (non-blank, unpadded, no duplicates). |
+//! | `interfaces.cli.commands` | Gated (parse): at least one of `cli`/`web` must be present unless the program explicitly declares only `roc-world` and no web bundle; a present `cli` needs at least one command; the one entry rule (non-blank, unpadded, no duplicates). |
 //! | `interfaces.web.mode` | Gated (parse): exactly `adapter` or `direct`. |
 //! | `interfaces.web.route` | Gated (parse): the web-path shape rule (`is_safe_web_path`); a manifest whose route equals its own socket is rejected (route and socket both bind the path). Gated (discovery): unique across the discovered set in the single route/socket namespace — a route colliding with a registered app's route or socket (and vice versa) is rejected; first folder in sort order wins, the loser is a named error. Host-table collisions are gated at the binding layer (disposition 6). |
 //! | `interfaces.web.socket` | Gated (parse): the web-path shape rule when present; a manifest whose socket equals its own route is rejected (route and socket both bind the path). Gated (discovery): unique across the discovered set in the single route/socket namespace — a socket colliding with a registered app's socket or route (and vice versa) is rejected, same first-wins rule. |
@@ -124,6 +124,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct AppManifest {
     pub app: AppInfo,
+    #[serde(default)]
     pub interfaces: Interfaces,
     #[serde(default)]
     pub program: Option<Program>,
@@ -1011,8 +1012,19 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
         !manifest.app.version.trim().is_empty(),
         "app.version must not be empty"
     );
+    // A native Roc world is already hosted by the world runner. It does not
+    // need a synthetic web route or CLI command in order to be discoverable.
+    let world_only = manifest
+        .program
+        .as_ref()
+        .is_some_and(|program| program.kind == "roc-world")
+        && manifest.platforms.as_ref().is_some_and(|platforms| {
+            platforms.supported.len() == 1
+                && platforms.supported[0] == "roc-world"
+                && platforms.wasm_bundle.is_none()
+        });
     ensure!(
-        manifest.interfaces.cli.is_some() || manifest.interfaces.web.is_some(),
+        world_only || manifest.interfaces.cli.is_some() || manifest.interfaces.web.is_some(),
         "at least one [interfaces.cli] or [interfaces.web] section is required"
     );
     if let Some(cli) = &manifest.interfaces.cli {
@@ -3539,6 +3551,34 @@ commands = ["play"]
         );
         assert_eq!(discovery.apps.len(), 1);
         assert_eq!(discovery.apps[0].manifest.app.id, "tic-tac-toe");
+    }
+
+    #[test]
+    fn only_explicit_roc_world_only_apps_can_omit_interfaces() {
+        let source = r#"
+[app]
+id = "plain-world"
+name = "Plain World"
+version = "1"
+
+[program]
+kind = "roc-world"
+source = "program"
+
+[platforms]
+supported = ["roc-world"]
+"#;
+        let manifest = parse_app_manifest(source, "plain-world").expect("world-only app");
+        assert_eq!(manifest.interfaces, Interfaces::default());
+        for malformed in [
+            source.replace("supported = [\"roc-world\"]", "supported = [\"roc-world\", \"roc-web-wasm\"]"),
+            source.replace("supported = [\"roc-world\"]", "supported = []"),
+            source.replace("kind = \"roc-world\"", "kind = \"some-other-program\""),
+            format!("{source}wasm_bundle = \"web/app.wasm\"\n"),
+        ] {
+            let error = parse_app_manifest(&malformed, "plain-world").unwrap_err();
+            assert!(error.to_string().contains("section is required"), "{error:#}");
+        }
     }
 
     #[test]
