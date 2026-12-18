@@ -143,7 +143,7 @@ export function timingSafeEqualHex(a, b) {
   return diff === 0;
 }
 
-const FORBIDDEN_POOL_RE = /(?:^|[_-])pool(?:[_-]|$)|super-backroom-pool/i;
+const FORBIDDEN_POOL_RE = /pool/i;
 
 function isPoolReference(value) {
   return typeof value === "string" && FORBIDDEN_POOL_RE.test(value);
@@ -341,7 +341,14 @@ export function computeAchievementHmac(secretKey, digest, proofId) {
 
 export function signAchievementProof(fields, secretKey = null) {
   const achievementId = fields?.achievementId;
-  if (isPoolReference(achievementId) || isPoolReference(fields?.appId) || isPoolReference(fields?.sourceApp)) {
+  if (
+    isPoolReference(achievementId) ||
+    isPoolReference(fields?.appId) ||
+    isPoolReference(fields?.sourceApp) ||
+    isPoolReference(fields?.proofId) ||
+    isPoolReference(fields?.runId) ||
+    isPoolReference(fields?.worldProof)
+  ) {
     throw new Error("pool_has_no_score");
   }
   if (!Object.hasOwn(ACHIEVEMENT_CATALOG, achievementId)) {
@@ -394,7 +401,15 @@ export function createProofStore({ proofs = [], secretKey = null } = {}) {
 
   function addProof(record) {
     if (!record || typeof record !== "object") throw new TypeError("proof record required");
-    if (isPoolReference(record.achievementId) || isPoolReference(record.appId) || isPoolReference(record.sourceApp)) {
+    if (
+      isPoolReference(record.achievementId) ||
+      isPoolReference(record.appId) ||
+      isPoolReference(record.sourceApp) ||
+      isPoolReference(record.proofId) ||
+      isPoolReference(record.runId) ||
+      isPoolReference(record.worldProof) ||
+      (Array.isArray(record.achievements) && record.achievements.some(isPoolReference))
+    ) {
       throw new Error("pool_has_no_score");
     }
     const id = String(record.proofId || record.runId || record.worldProof || "");
@@ -460,6 +475,7 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
     isPoolReference(achievementId) ||
     isPoolReference(claim.appId) ||
     isPoolReference(claim.sourceApp) ||
+    isPoolReference(claim.proofId) ||
     isPoolReference(claim.runId) ||
     isPoolReference(claim.worldProof)
   ) {
@@ -481,7 +497,15 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
     return fail("proof_not_found");
   }
 
-  if (isPoolReference(proof.achievementId) || isPoolReference(proof.appId) || isPoolReference(proof.sourceApp)) {
+  if (
+    isPoolReference(proof.achievementId) ||
+    isPoolReference(proof.appId) ||
+    isPoolReference(proof.sourceApp) ||
+    isPoolReference(proof.proofId) ||
+    isPoolReference(proof.runId) ||
+    isPoolReference(proof.worldProof) ||
+    (Array.isArray(proof.achievements) && proof.achievements.some(isPoolReference))
+  ) {
     return fail("pool_has_no_score");
   }
   if (proof.playerId !== playerId) {
@@ -507,15 +531,35 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
   }
 
   const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
-  if (proof.expiresAt != null && (!Number.isFinite(proof.expiresAt) || nowMs > proof.expiresAt)) {
+  if (proof.expiresAt != null && (!Number.isFinite(proof.expiresAt) || nowMs >= proof.expiresAt)) {
     return fail("proof_expired");
+  }
+
+  if (proof.runId !== undefined && proof.runId !== null && typeof proof.runId !== "string") {
+    return fail("run_mismatch");
+  }
+  const proofRunId = typeof proof.runId === "string" ? proof.runId : "";
+  if (proofRunId.length > 0) {
+    if (claim.runId !== proofRunId) return fail("run_mismatch");
+  } else if (claim.runId !== undefined && claim.runId !== null && claim.runId !== "") {
+    return fail("run_mismatch");
+  }
+
+  if (proof.worldProof !== undefined && proof.worldProof !== null && typeof proof.worldProof !== "string") {
+    return fail("world_proof_mismatch");
+  }
+  const proofWorldProof = typeof proof.worldProof === "string" ? proof.worldProof : "";
+  if (proofWorldProof.length > 0) {
+    if (claim.worldProof !== proofWorldProof) return fail("world_proof_mismatch");
+  } else if (claim.worldProof !== undefined && claim.worldProof !== null && claim.worldProof !== "") {
+    return fail("world_proof_mismatch");
   }
 
   const expectedDigest = computeAchievementDigest({
     achievementId,
     playerId,
-    runId: proof.runId ?? claim.runId ?? "",
-    worldProof: proof.worldProof ?? claim.worldProof ?? "",
+    runId: proofRunId,
+    worldProof: proofWorldProof,
     issuedAt: proof.issuedAt,
   });
 
@@ -553,17 +597,29 @@ function finite(v, fallback = 0) {
   return typeof v === "number" && Number.isFinite(v) ? v : fallback;
 }
 
+function cleanBadgeText(value, fallback) {
+  if (typeof value !== "string") return fallback;
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Bidi_Control}\p{Cs}]/u.test(value)) return fallback;
+  if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return fallback;
+  const trimmed = value.trim();
+  return trimmed || fallback;
+}
+
 export function drawAchievementBadge(ctx, avatarState, sx, sy, opts = {}) {
   if (!ctx || !avatarState?.activeAchievement) return null;
+  const ach = avatarState.activeAchievement;
+  if (isPoolReference(ach.id) || isPoolReference(ach.proofId)) return null;
   const mutedIds = opts.mutedIds instanceof Set ? opts.mutedIds : new Set(opts.mutedIds || []);
   const blockedIds = opts.blockedIds instanceof Set ? opts.blockedIds : new Set(opts.blockedIds || []);
   if (mutedIds.has(avatarState.id) || blockedIds.has(avatarState.id)) return null;
 
-  const ach = avatarState.activeAchievement;
   const catalogEntry = Object.hasOwn(ACHIEVEMENT_CATALOG, ach.id) ? ACHIEVEMENT_CATALOG[ach.id] : null;
-  const glyph = String(ach.badgeGlyph || catalogEntry?.badgeGlyph || "🏆");
-  const title = String(ach.title || catalogEntry?.title || ach.id || "Achievement");
-  const color = String(ach.badgeColor || catalogEntry?.badgeColor || "#ffcc58");
+  const glyph = cleanBadgeText(ach.badgeGlyph, catalogEntry?.badgeGlyph || "🏆");
+  const title = cleanBadgeText(ach.title, catalogEntry?.title || cleanBadgeText(ach.id, "Achievement"));
+  const rawColor = typeof ach.badgeColor === "string" ? ach.badgeColor.trim() : "";
+  const color = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(rawColor)
+    ? rawColor
+    : catalogEntry?.badgeColor || "#ffcc58";
 
   const ax = finite(sx, 0);
   const ay = finite(sy, 0);

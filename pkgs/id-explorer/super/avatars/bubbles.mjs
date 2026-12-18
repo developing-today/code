@@ -1,4 +1,5 @@
 import { SCALE_FACTORS } from "./sprites-25d.mjs";
+import { ACHIEVEMENT_CATALOG } from "./achievements.mjs";
 
 export const MAX_CHAT_CODEPOINTS = 180;
 export const MAX_CHAT_BYTES = 2048;
@@ -185,6 +186,97 @@ const PUBLIC_ALLOWLIST = Object.freeze([
   "animation",
 ]);
 
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const UNSAFE_CSS_RE = /url\(|expression\(|javascript:|<|>|;|\\|\{|\}/i;
+const NUM_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+const SIGNED_NUM_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+function parseAlphaTok(tok) {
+  if (tok.endsWith("%")) {
+    const raw = tok.slice(0, -1);
+    if (!NUM_RE.test(raw)) return false;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 && v <= 100;
+  }
+  if (!NUM_RE.test(tok)) return false;
+  const v = Number(tok);
+  return Number.isFinite(v) && v >= 0 && v <= 1;
+}
+
+function parseRgbTok(tok) {
+  if (tok.endsWith("%")) {
+    const raw = tok.slice(0, -1);
+    if (!NUM_RE.test(raw)) return false;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 && v <= 100;
+  }
+  if (!NUM_RE.test(tok)) return false;
+  const v = Number(tok);
+  return Number.isFinite(v) && v >= 0 && v <= 255;
+}
+
+function parsePercentTok(tok) {
+  if (!tok.endsWith("%")) return false;
+  const raw = tok.slice(0, -1);
+  if (!NUM_RE.test(raw)) return false;
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= 0 && v <= 100;
+}
+
+function parseHueTok(tok) {
+  const raw = tok.toLowerCase().endsWith("deg") ? tok.slice(0, -3) : tok;
+  if (!SIGNED_NUM_RE.test(raw)) return false;
+  const v = Number(raw);
+  return Number.isFinite(v) && Math.abs(v) <= 3600;
+}
+
+function isSafeColor(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 64) return false;
+  if (FINAL_FORBIDDEN_RE.test(trimmed) || hasLoneSurrogate(trimmed) || UNSAFE_CSS_RE.test(trimmed)) return false;
+  if (trimmed === "transparent") return true;
+  if (HEX_COLOR_RE.test(trimmed)) return true;
+  const m = /^(rgb|rgba|hsl|hsla)\(\s*([^()]+?)\s*\)$/i.exec(trimmed);
+  if (!m) return false;
+  const fn = m[1].toLowerCase();
+  const inner = m[2].trim();
+  let args;
+  let alpha = null;
+  if (inner.includes(",")) {
+    if (inner.includes("/")) return false;
+    args = inner.split(",").map(s => s.trim());
+    if (args.length !== 3 && args.length !== 4) return false;
+    if (args.length === 4) alpha = args[3];
+  } else {
+    const slashParts = inner.split("/");
+    if (slashParts.length > 2) return false;
+    args = slashParts[0].trim().split(/\s+/).filter(Boolean);
+    if (args.length !== 3) return false;
+    if (slashParts.length === 2) {
+      alpha = slashParts[1].trim();
+      if (!alpha) return false;
+    }
+  }
+  if (alpha !== null && !parseAlphaTok(alpha)) return false;
+  if (fn === "rgb" || fn === "rgba") {
+    return parseRgbTok(args[0]) && parseRgbTok(args[1]) && parseRgbTok(args[2]);
+  }
+  return parseHueTok(args[0]) && parsePercentTok(args[1]) && parsePercentTok(args[2]);
+}
+
+function isSafeTokenString(val, maxLen = 128, allowEmpty = false) {
+  if (typeof val !== "string") return false;
+  if (!allowEmpty && val.length === 0) return false;
+  if (val.length > maxLen) return false;
+  if (hasLoneSurrogate(val)) return false;
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Bidi_Control}\p{Cs}\s]/u.test(val)) return false;
+  return true;
+}
+
+const ACHIEVEMENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const SIMPLE_SLUG_RE = /^[a-z0-9_-]{1,32}$/i;
+
 export function stripPrivateFields(record) {
   if (!record || typeof record !== "object") return {};
   const out = {};
@@ -198,26 +290,50 @@ export function stripPrivateFields(record) {
       out.text = typeof val === "string" ? sanitizeChat(val) : "";
     } else if (key === "title") {
       out.title = typeof val === "string" ? sanitizeChat(val, 64, 512) : "";
-    } else if (key === "room" && typeof val === "string") {
-      out.room = sanitizeChat(val, 48, 256);
-    } else {
-      out[key] = val;
+    } else if (key === "room") {
+      if (typeof val === "string") {
+        const cleanRoom = sanitizeChat(val, 48, 256);
+        if (cleanRoom) out.room = cleanRoom;
+      }
+    } else if (key === "badgeColor" || key === "color") {
+      if (isSafeColor(val)) out[key] = val.trim();
+    } else if (key === "createdAt" || key === "expiresAt" || key === "ttlMs") {
+      if (typeof val === "number" && Number.isFinite(val)) out[key] = val;
+    } else if (key === "targetId") {
+      if (val === null || isSafeActorId(val)) out.targetId = val;
+    } else if (key === "senderId") {
+      if (isSafeActorId(val)) out.senderId = val;
+    } else if (key === "id" || key === "stickerId" || key === "achievementId") {
+      if (isSafeTokenString(val, 128, false) && !FORBIDDEN_IDS.has(val)) out[key] = val;
+    } else if (key === "proofId") {
+      if (isSafeTokenString(val, 128, true)) out.proofId = val;
+    } else if (key === "kind" || key === "mode" || key === "tier" || key === "animation") {
+      if (typeof val === "string" && SIMPLE_SLUG_RE.test(val)) out[key] = val;
+    } else if (key === "badgeGlyph" || key === "glyph" || key === "label") {
+      if (typeof val === "string") {
+        const clean = sanitizeChat(val, 48, 256);
+        if (clean) out[key] = clean;
+      }
     }
   }
   return out;
 }
 
 function createTokenBucket(nowFn, capacity, perSecond) {
+  const safeCap = Number.isFinite(capacity) && capacity > 0 ? capacity : 1;
+  const safeRate = Number.isFinite(perSecond) && perSecond >= 0 ? perSecond : 0;
   const state = new Map();
   return function consume(senderId) {
     const now = nowFn();
+    if (!Number.isFinite(now)) return false;
     let entry = state.get(senderId);
     if (!entry) {
-      entry = { count: capacity, at: now };
+      entry = { count: safeCap, at: now };
       state.set(senderId, entry);
     } else {
-      entry.count = Math.min(capacity, entry.count + (Math.max(0, now - entry.at) * perSecond) / 1000);
-      entry.at = now;
+      const effectiveNow = Math.max(entry.at, now);
+      entry.count = Math.min(safeCap, entry.count + ((effectiveNow - entry.at) * safeRate) / 1000);
+      entry.at = effectiveNow;
     }
     if (entry.count < 1) return false;
     entry.count -= 1;
@@ -252,9 +368,15 @@ export function createBubbleManager(opts = {}) {
 
   const chatRateCfg = opts.chatRate || { capacity: 4, perSecond: 1 };
   const stickerRateCfg = opts.stickerRate || { capacity: 4, perSecond: 0.5 };
+  const achievementRateCfg = opts.achievementRate || { capacity: 3, perSecond: 0.25 };
 
   const consumeChat = createTokenBucket(clockFn, chatRateCfg.capacity ?? 4, chatRateCfg.perSecond ?? 1);
   const consumeSticker = createTokenBucket(clockFn, stickerRateCfg.capacity ?? 4, stickerRateCfg.perSecond ?? 0.5);
+  const consumeAchievement = createTokenBucket(
+    clockFn,
+    achievementRateCfg.capacity ?? 3,
+    achievementRateCfg.perSecond ?? 0.25
+  );
 
   const mutedIds = toIdSet(opts.mutedIds);
   const blockedIds = toIdSet(opts.blockedIds);
@@ -263,6 +385,7 @@ export function createBubbleManager(opts = {}) {
   let seq = 0;
 
   function prune(now = clockFn()) {
+    if (!Number.isFinite(now)) return 0;
     let removed = 0;
     for (const [senderId, list] of speakerBubbles.entries()) {
       const kept = list.filter(b => b.expiresAt > now);
@@ -319,7 +442,7 @@ export function createBubbleManager(opts = {}) {
         senderId: msg.senderId,
         displayName: sanitizeDisplayLabel(msg.displayName, "Guest"),
         text: validated.text,
-        room: msg.room || "Reception",
+        room: msg.room === undefined ? "Reception" : msg.room,
         createdAt: now,
         expiresAt: now + ttlMs,
         ttlMs,
@@ -378,7 +501,7 @@ export function createBubbleManager(opts = {}) {
         displayName: sanitizeDisplayLabel(msg.displayName, "Guest"),
         targetId: hasTarget ? msg.targetId : null,
         text: hasTarget ? `${spec.glyph} → ${sanitizeDisplayLabel(msg.targetName, msg.targetId.slice(0, 12))}` : `${spec.glyph} ${spec.label}`,
-        room: msg.room || "Reception",
+        room: msg.room === undefined ? "Reception" : msg.room,
         createdAt: now,
         expiresAt: now + ttlMs,
         ttlMs,
@@ -394,15 +517,59 @@ export function createBubbleManager(opts = {}) {
     if (!msg || typeof msg !== "object" || !isSafeActorId(msg.senderId)) {
       return { ok: false, reason: "invalid_sender" };
     }
-    if (typeof msg.achievementId !== "string" || !msg.achievementId) {
+    if (
+      typeof msg.achievementId !== "string" ||
+      !ACHIEVEMENT_ID_RE.test(msg.achievementId) ||
+      FORBIDDEN_IDS.has(msg.achievementId)
+    ) {
       return { ok: false, reason: "invalid_achievement" };
     }
+    if (
+      /pool/i.test(msg.achievementId) ||
+      (typeof msg.appId === "string" && /pool/i.test(msg.appId)) ||
+      (typeof msg.sourceApp === "string" && /pool/i.test(msg.sourceApp))
+    ) {
+      return { ok: false, reason: "pool_has_no_score" };
+    }
+
+    let proofId = "";
+    if (msg.proofId !== undefined && msg.proofId !== null && msg.proofId !== "") {
+      if (!isSafeTokenString(msg.proofId, 128, false)) {
+        return { ok: false, reason: "invalid_proof_id" };
+      }
+      if (/pool/i.test(msg.proofId)) {
+        return { ok: false, reason: "pool_has_no_score" };
+      }
+      proofId = msg.proofId;
+    }
+
+    let title;
+    if (msg.title !== undefined && msg.title !== null) {
+      title = typeof msg.title === "string" ? sanitizeChat(msg.title, 64, 512) : "";
+      if (!title) {
+        return { ok: false, reason: "invalid_achievement_title" };
+      }
+    } else {
+      const catalogEntry = Object.hasOwn(ACHIEVEMENT_CATALOG, msg.achievementId)
+        ? ACHIEVEMENT_CATALOG[msg.achievementId]
+        : null;
+      title = catalogEntry ? catalogEntry.title : sanitizeChat(msg.achievementId, 64, 512);
+      if (!title) {
+        return { ok: false, reason: "invalid_achievement_title" };
+      }
+    }
+
     const now = clockFn();
     prune(now);
 
+    if (!consumeAchievement(msg.senderId)) {
+      return { ok: false, reason: "rate_limited" };
+    }
+
     const ttlMs = Number.isFinite(msg.ttlMs) && msg.ttlMs > 0 ? msg.ttlMs : achievementTtlMs;
-    const title = sanitizeChat(String(msg.title || msg.achievementId), 64, 512) || msg.achievementId;
     const glyph = typeof msg.badgeGlyph === "string" ? sanitizeChat(msg.badgeGlyph, 8, 32) || "🏆" : "🏆";
+    const badgeColor = isSafeColor(msg.badgeColor) ? msg.badgeColor.trim() : "#ffcc58";
+    const tier = typeof msg.tier === "string" && SIMPLE_SLUG_RE.test(msg.tier) ? msg.tier : "bronze";
     const bubble = Object.freeze(
       stripPrivateFields({
         id: `ach-${++seq}`,
@@ -411,12 +578,12 @@ export function createBubbleManager(opts = {}) {
         displayName: sanitizeDisplayLabel(msg.displayName, "Guest"),
         achievementId: msg.achievementId,
         title,
-        proofId: typeof msg.proofId === "string" ? msg.proofId : "",
+        proofId,
         badgeGlyph: glyph,
-        badgeColor: typeof msg.badgeColor === "string" ? msg.badgeColor : "#ffcc58",
-        tier: typeof msg.tier === "string" ? msg.tier : "bronze",
+        badgeColor,
+        tier,
         text: `${glyph} ${title}`,
-        room: msg.room || "Reception",
+        room: msg.room === undefined ? "Reception" : msg.room,
         createdAt: now,
         expiresAt: now + ttlMs,
         ttlMs,

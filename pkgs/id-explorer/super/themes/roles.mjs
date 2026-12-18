@@ -55,7 +55,8 @@ export const ROLE_CAPABILITIES = Object.freeze({
 });
 
 const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf"]);
-const NPC_PREFIX_RE = /^(?:npc[-_:]|bot[-_:]|ai[-_:])/i;
+const NPC_PREFIX_RE = /^(?:npc|bot)(?:$|[-_:\d])/i;
+const AI_PREFIX_RE = /^ai[-_:]/i;
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Bidi_Control}\p{Cs}\s]/u;
 
 function isSafeUserId(id) {
@@ -66,9 +67,14 @@ function isSafeUserId(id) {
   return true;
 }
 
+function isNpcId(userId) {
+  return typeof userId === "string" && (NPC_PREFIX_RE.test(userId) || AI_PREFIX_RE.test(userId));
+}
+
 function isNpcTarget(userId, context) {
   if (context?.isNpc === true || context?.kind === "npc" || context?.npc === true) return true;
-  if (typeof userId === "string" && (userId.toLowerCase() === "npc" || NPC_PREFIX_RE.test(userId))) return true;
+  if (isNpcId(userId)) return true;
+  if (context && typeof context === "object" && isNpcId(context.targetId)) return true;
   return false;
 }
 
@@ -82,6 +88,16 @@ export function getCapabilitiesForRole(role) {
 
 export function hasCapability(subjectOrRole, capability) {
   if (typeof capability !== "string" || !CAPABILITY_KEYS.includes(capability)) return false;
+  if (subjectOrRole && typeof subjectOrRole === "object") {
+    if (
+      subjectOrRole.isNpc === true ||
+      subjectOrRole.npc === true ||
+      subjectOrRole.kind === "npc" ||
+      (typeof subjectOrRole.id === "string" && isNpcId(subjectOrRole.id))
+    ) {
+      return false;
+    }
+  }
   const role = typeof subjectOrRole === "string"
     ? subjectOrRole
     : subjectOrRole && typeof subjectOrRole === "object"
@@ -194,8 +210,7 @@ export function createRoleRegistry({ initialAssignments = {}, systemGrant = null
     };
   }
 
-  return {
-    systemToken: internalToken,
+  const registry = {
     npcCount: NPC_COUNT_AT_LAUNCH,
     getRole,
     getCapabilities: userId => getCapabilitiesForRole(getRole(userId)),
@@ -206,6 +221,13 @@ export function createRoleRegistry({ initialAssignments = {}, systemGrant = null
     getNpcActors: () => npcActors,
     listAssignments: () => Object.freeze(Array.from(assignments.entries())),
   };
+  Object.defineProperty(registry, "systemToken", {
+    value: internalToken,
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  });
+  return registry;
 }
 
 export function assignRole(registry, targetUserId, nextRole, context = {}) {

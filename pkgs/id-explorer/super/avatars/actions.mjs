@@ -312,21 +312,40 @@ export function triggerAction(state, actionId, nowMs = 0, opts = {}) {
   };
 }
 
+const RECOVERABLE_TUBE_POSTURES = new Set(["tube_smoosh", "tube_flat", "tube_rise"]);
+const RECOVERABLE_NORMAL_POSTURES = new Set(["stand", "walk", "run", "jump", "sit", "dance", "drunk"]);
+
 export function stepAction(state, nowMs = 0, signals = {}) {
   const safeNow = Math.max(0, finite(nowMs, 0));
   const current = state && typeof state === "object" ? state : { posture: "stand", action: null, actionState: null };
   const activeId = current.actionState?.actionId ?? current.action ?? null;
 
-  const incomingPosture = signals.posture ?? current.posture;
   const stunned = (typeof signals.stunUntilMs === "number" && safeNow < signals.stunUntilMs) || isStunned(current, safeNow);
-  const hardOverride = HARD_LOCKED_POSTURES.has(incomingPosture) || stunned;
+  const explicitPosture = typeof signals.posture === "string" ? signals.posture : null;
+  const effectiveFall = explicitPosture === "fall" || stunned;
+  const effectiveTube = RECOVERABLE_TUBE_POSTURES.has(explicitPosture)
+    ? explicitPosture
+    : (!explicitPosture && RECOVERABLE_TUBE_POSTURES.has(current.posture) ? current.posture : null);
+  const hardOverride = Boolean(effectiveTube || effectiveFall);
 
   if (!activeId || !isValidAction(activeId)) {
-    const nextPosture = HARD_LOCKED_POSTURES.has(incomingPosture)
-      ? incomingPosture
-      : signals.jumping
-        ? "jump"
-        : current.posture || "stand";
+    let nextPosture;
+    if (effectiveTube) {
+      nextPosture = effectiveTube;
+    } else if (effectiveFall) {
+      nextPosture = "fall";
+    } else if (signals.jumping) {
+      nextPosture = "jump";
+    } else if (signals.moving) {
+      nextPosture = signals.run ? "run" : "walk";
+    } else if (explicitPosture && RECOVERABLE_NORMAL_POSTURES.has(explicitPosture)) {
+      nextPosture = explicitPosture;
+    } else if (current.posture === "fall") {
+      // Stun expired (!stunned) and no longer forced to fall: recover cleanly!
+      nextPosture = "stand";
+    } else {
+      nextPosture = current.posture || "stand";
+    }
     return {
       state: { ...current, posture: nextPosture, action: null, actionState: null },
       interrupted: false,
@@ -345,18 +364,18 @@ export function stepAction(state, nowMs = 0, signals = {}) {
   };
 
   if (hardOverride) {
-    const nextPosture = HARD_LOCKED_POSTURES.has(incomingPosture) ? incomingPosture : "fall";
+    const nextPosture = effectiveTube || "fall";
     return {
       state: { ...current, action: null, actionState: null, posture: nextPosture },
       interrupted: true,
       expired: false,
-      reason: stunned && !HARD_LOCKED_POSTURES.has(incomingPosture) ? "stun" : nextPosture,
+      reason: stunned && !effectiveTube ? "stun" : nextPosture,
       frame: null,
     };
   }
 
   if (actionState.expiresAtMs !== null && safeNow >= actionState.expiresAtMs) {
-    const nextPosture = signals.jumping ? "jump" : signals.moving ? "walk" : "stand";
+    const nextPosture = signals.jumping ? "jump" : signals.moving ? (signals.run ? "run" : "walk") : "stand";
     return {
       state: { ...current, action: null, actionState: null, posture: nextPosture },
       interrupted: false,
@@ -368,7 +387,7 @@ export function stepAction(state, nowMs = 0, signals = {}) {
 
   if (signals.moving && entry.interruptOnMove) {
     return {
-      state: { ...current, action: null, actionState: null, posture: signals.jumping ? "jump" : "walk" },
+      state: { ...current, action: null, actionState: null, posture: signals.jumping ? "jump" : (signals.run ? "run" : "walk") },
       interrupted: true,
       expired: false,
       reason: "move",
@@ -414,38 +433,54 @@ export function createActionController(opts = {}) {
     stunUntilMs: 0,
   };
 
+  function trigger(actionId, triggerOpts = {}) {
+    const res = triggerAction(state, actionId, clockFn(), {
+      prefersReducedMotion: opts.prefersReducedMotion,
+      ...triggerOpts,
+    });
+    state = res.state;
+    return res;
+  }
+
+  function step(signals = {}) {
+    const res = stepAction(state, clockFn(), {
+      prefersReducedMotion: opts.prefersReducedMotion,
+      ...signals,
+    });
+    state = res.state;
+    return res;
+  }
+
+  function getFrame(nowMs = clockFn()) {
+    return state.actionState
+      ? computeActionFrame(state.actionState, nowMs, { prefersReducedMotion: opts.prefersReducedMotion })
+      : null;
+  }
+
+  function setHardState({ posture, stunUntilMs } = {}) {
+    state = {
+      ...state,
+      ...(posture !== undefined ? { posture } : {}),
+      ...(stunUntilMs !== undefined ? { stunUntilMs } : {}),
+    };
+    if (posture !== undefined && HARD_LOCKED_POSTURES.has(posture)) {
+      if (state.action || state.actionState) {
+        return step({ posture });
+      }
+      return { state: { ...state }, interrupted: false, expired: false, reason: null, frame: null };
+    }
+    return step({});
+  }
+
+  function getState() {
+    return { ...state };
+  }
+
   return {
-    trigger(actionId, triggerOpts = {}) {
-      const res = triggerAction(state, actionId, clockFn(), {
-        prefersReducedMotion: opts.prefersReducedMotion,
-        ...triggerOpts,
-      });
-      state = res.state;
-      return res;
-    },
-    step(signals = {}) {
-      const res = stepAction(state, clockFn(), {
-        prefersReducedMotion: opts.prefersReducedMotion,
-        ...signals,
-      });
-      state = res.state;
-      return res;
-    },
-    getFrame(nowMs = clockFn()) {
-      return state.actionState
-        ? computeActionFrame(state.actionState, nowMs, { prefersReducedMotion: opts.prefersReducedMotion })
-        : null;
-    },
-    setHardState({ posture, stunUntilMs } = {}) {
-      state = {
-        ...state,
-        ...(posture !== undefined ? { posture } : {}),
-        ...(stunUntilMs !== undefined ? { stunUntilMs } : {}),
-      };
-      return this.step({});
-    },
-    getState() {
-      return { ...state };
-    },
+    trigger,
+    step,
+    getFrame,
+    setHardState,
+    getState,
   };
 }

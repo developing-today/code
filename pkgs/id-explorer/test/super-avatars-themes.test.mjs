@@ -68,6 +68,7 @@ import {
   THEME_REQUIRED_FIELDS,
   THEME_PRESETS,
   validateThemeManifest,
+  isSafeColor,
   createThemeRegistry,
   registerTheme,
   setActiveTheme,
@@ -726,7 +727,7 @@ test("oracle: synced BPM dances match across peers on shared clock, reduced-moti
         const entry = ACTION_CATALOG[aid];
         model.action = aid;
         model.expiresAt = entry.durationMs ? now + entry.durationMs : null;
-        model.posture = entry.posture;
+        model.posture = model.posture === "jump" && !entry.interruptOnJump ? "jump" : entry.posture;
         assert.equal(res.ok, true);
       }
     } else if (op === 1) {
@@ -734,33 +735,40 @@ test("oracle: synced BPM dances match across peers on shared clock, reduced-moti
       clock.advance(dt);
       const res = ctrl.step({});
       const t = clock.now();
-      if (model.action && (t < model.stunUntil || ["fall", "tube_smoosh", "tube_flat", "tube_rise"].includes(model.posture))) {
+      const stunned = t < model.stunUntil;
+      const tubeLocked = ["tube_smoosh", "tube_flat", "tube_rise"].includes(model.posture);
+      if (model.action && (stunned || tubeLocked || model.posture === "fall")) {
         model.action = null;
         model.expiresAt = null;
+        if (model.posture === "fall" && !stunned) model.posture = "stand";
       } else if (model.action && model.expiresAt !== null && t >= model.expiresAt) {
         model.action = null;
         model.expiresAt = null;
         model.posture = "stand";
         assert.equal(res.expired, true);
+      } else if (!model.action && model.posture === "fall" && !stunned) {
+        model.posture = "stand";
       }
     } else if (op === 2 || op === 3) {
       const moving = op === 2;
       const jumping = op === 3;
       const res = ctrl.step({ moving, jumping });
+      const stunned = now < model.stunUntil;
+      const tubeLocked = ["tube_smoosh", "tube_flat", "tube_rise"].includes(model.posture);
       if (model.action) {
         const entry = ACTION_CATALOG[model.action];
-        const stunned = now < model.stunUntil;
-        const locked = ["fall", "tube_smoosh", "tube_flat", "tube_rise"].includes(model.posture);
-        if (stunned || locked || (model.expiresAt !== null && now >= model.expiresAt)) {
+        if (stunned || tubeLocked || (model.expiresAt !== null && now >= model.expiresAt)) {
           model.action = null;
           model.expiresAt = null;
-          model.posture = stunned || locked ? model.posture : jumping ? "jump" : "walk";
+          model.posture = stunned || tubeLocked ? model.posture : jumping ? "jump" : "walk";
         } else if ((moving && entry.interruptOnMove) || (jumping && entry.interruptOnJump)) {
           model.action = null;
           model.expiresAt = null;
           model.posture = jumping ? "jump" : "walk";
           assert.equal(res.interrupted, true);
         }
+      } else if (!tubeLocked) {
+        model.posture = stunned ? "fall" : jumping ? "jump" : moving ? "walk" : model.posture;
       }
     } else {
       const hard = rng.pick(["fall", "tube_smoosh", "stand"]);
@@ -774,6 +782,7 @@ test("oracle: synced BPM dances match across peers on shared clock, reduced-moti
       ctrl.setHardState({ posture: hard, stunUntilMs: stunUntil });
     }
     assert.equal(ctrl.getState().action, model.action);
+    assert.equal(ctrl.getState().posture, model.posture);
   }
 });
 
@@ -1293,8 +1302,8 @@ test("oracle: local avatar, chat, achievement, theme hot-swap, and role checks s
     reg.resolveTileOverride("receptionFloor");
     reg.resolveUiChrome();
   }, 1200);
-  assert.ok(themeStats.p50 < 1, `theme swap+resolve p50=${themeStats.p50}`);
-  assert.ok(themeStats.p99 < 10, `theme swap+resolve p99=${themeStats.p99}`);
+  assert.ok(themeStats.p50 < 0.2, `theme swap+resolve p50=${themeStats.p50}`);
+  assert.ok(themeStats.p99 < 1, `theme swap+resolve p99=${themeStats.p99}`);
 
   const roleReg = createRoleRegistry({ initialAssignments: { [VALID_ID_A]: "curator" } });
   const roleStats = measure(() => {
@@ -1304,3 +1313,342 @@ test("oracle: local avatar, chat, achievement, theme hot-swap, and role checks s
   assert.ok(roleStats.p50 < 1, `role capability p50=${roleStats.p50}`);
   assert.ok(roleStats.p99 < 10, `role capability p99=${roleStats.p99}`);
 });
+
+test("oracle: all 36 species have 36 mutually distinct Canvas 2D geometry signatures in both S and E views (Fox!=Wolf, Robot visor, Octopus tentacles, Shark, Bee)", () => {
+  for (const facing of ["S", "E"]) {
+    const geoSet = new Set();
+    const bySpecies = new Map();
+    for (const base of portraitTraits.base) {
+      const p2 = encodePortrait({ ...BASE_TRAITS, base });
+      const out = recorder();
+      drawAvatar25D(out.c, { id: VALID_ID_A, portraitP2: p2, facing }, 100, 120);
+      out.balanced();
+      const geoSig = JSON.stringify(out.calls);
+      assert.equal(bySpecies.has(geoSig), false, `Facing ${facing}: ${base} collides geometrically with ${bySpecies.get(geoSig)}`);
+      bySpecies.set(geoSig, base);
+      geoSet.add(geoSig);
+    }
+    assert.equal(geoSet.size, 36, `Expected 36 distinct geometry signatures in ${facing} view`);
+  }
+
+  // Verify Robot draws visor + speaker grille and ZERO mammal white/pink snout oval
+  const robotOut = recorder();
+  drawAvatar25D(robotOut.c, { id: VALID_ID_A, portraitP2: encodePortrait({ ...BASE_TRAITS, base: "Robot" }), facing: "S" }, 100, 120);
+  robotOut.balanced();
+  const hasMammalNose = robotOut.calls.some(([fn, cx, cy, rx, ry]) => fn === "ellipse" && Math.abs(cy - -24.8) < 0.05 && Math.abs(rx - 1.6) < 0.05);
+  assert.equal(hasMammalNose, false, "Robot must never render a mammal snout/nose");
+
+  // Verify front-facing Octopus draws curled tentacles
+  const octoOut = recorder();
+  drawAvatar25D(octoOut.c, { id: VALID_ID_A, portraitP2: encodePortrait({ ...BASE_TRAITS, base: "Octopus" }), facing: "S" }, 100, 120);
+  octoOut.balanced();
+  assert.ok(octoOut.calls.some(([fn, x, y]) => fn === "moveTo" && Math.abs(x) === 5 && y === -18), "Front Octopus must draw tentacles");
+});
+
+test("oracle: tube_rise emerges head-first above ground iris clip plane and matches stand at riseProgress=1.0", () => {
+  for (const scaleClass of ["small", "medium", "large"]) {
+    const g25 = computeAvatarGeometry({ id: VALID_ID_A, scaleClass, posture: "tube_rise" }, 100, 120, { riseProgress: 0.25 });
+    const g100 = computeAvatarGeometry({ id: VALID_ID_A, scaleClass, posture: "tube_rise" }, 100, 120, { riseProgress: 1.0 });
+    const gStand = computeAvatarGeometry({ id: VALID_ID_A, scaleClass, posture: "stand" }, 100, 120, { reducedMotion: true });
+
+    assert.ok(g25.riseOffsetPx > 0);
+    assert.equal(g25.bodyY, 120 + g25.riseOffsetPx);
+    assert.equal(g100.riseOffsetPx, 0);
+    assert.equal(g100.bodyY, gStand.bodyY);
+    assert.equal(g100.spriteScaleX, gStand.spriteScaleX);
+    assert.equal(g100.spriteScaleY, gStand.spriteScaleY);
+
+    // Track CTM + world clip bounds during drawAvatar25D at riseProgress=0.25
+    const out = recorder();
+    drawAvatar25D(
+      out.c,
+      { id: VALID_ID_A, scaleClass, posture: "tube_rise", portraitP2: encodePortrait({ ...BASE_TRAITS, hat: "Wizard" }) },
+      100,
+      120,
+      { riseProgress: 0.25 }
+    );
+    out.balanced();
+
+    let clipRect = null;
+    const stack = [];
+    let tx = 0;
+    let ty = 0;
+    let sx = 1;
+    let sy = 1;
+    let insideClip = false;
+    const drawnHeadEllipsesY = [];
+    const drawnFeetRectsY = [];
+
+    for (const call of out.calls) {
+      const [fn, ...args] = call;
+      if (fn === "save") stack.push([tx, ty, sx, sy, insideClip]);
+      else if (fn === "restore") [tx, ty, sx, sy, insideClip] = stack.pop();
+      else if (fn === "translate") {
+        tx += args[0] * sx;
+        ty += args[1] * sy;
+      } else if (fn === "scale") {
+        sx *= args[0];
+        sy *= args[1];
+      } else if (fn === "rect") {
+        const [rx, ry, rw, rh] = args;
+        if (!insideClip && rh > 50) {
+          assert.ok(ry + rh <= 2 + 1e-6, `Clip bottom must never exceed y=2 above iris (got ${ry + rh})`);
+          clipRect = { top: ty + ry * sy, bottom: ty + (ry + rh) * sy };
+        }
+      } else if (fn === "clip") {
+        insideClip = true;
+      } else if (insideClip && fn === "ellipse") {
+        drawnHeadEllipsesY.push(ty + args[1] * sy);
+      } else if (insideClip && fn === "roundRect") {
+        const worldTop = ty + args[1] * sy;
+        const worldBottom = worldTop + args[3] * sy;
+        if (Math.abs(args[1] - -7) < 0.01 && Math.abs(args[3] - 7) < 0.01) {
+          drawnFeetRectsY.push({ worldTop, worldBottom });
+        }
+      }
+    }
+
+    assert.ok(clipRect && clipRect.bottom <= 122 + 1e-6);
+    assert.ok(drawnHeadEllipsesY.some(y => y >= clipRect.top && y <= clipRect.bottom), "Head/ears must appear above iris at riseProgress=0.25");
+    assert.ok(drawnFeetRectsY.length > 0 && drawnFeetRectsY.every(f => f.worldTop > clipRect.bottom), "Feet must remain clipped below iris at riseProgress=0.25");
+  }
+});
+
+test("oracle: offline:true emits zero chromatic pixels and preserves alpha, and APPEARANCE_CACHE handles exotic inputs and theme updates safely", () => {
+  const isGrayscaleColor = c => {
+    if (typeof c !== "string") return false;
+    if (c === "transparent") return true;
+    if (/^hsl\(\d+,0%,\d+%\)$/.test(c)) return true;
+    if (/^hsla\(\d+,0%,\d+%,[0-9.]+\)$/.test(c)) return true;
+    const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})?$/i.exec(c);
+    if (hex) return hex[1].toLowerCase() === hex[2].toLowerCase() && hex[2].toLowerCase() === hex[3].toLowerCase();
+    const rgb = /^rgba?\((\d+), (\d+), (\d+)(?:, ([0-9.]+))?\)$/.exec(c);
+    if (rgb) return rgb[1] === rgb[2] && rgb[2] === rgb[3];
+    return false;
+  };
+
+  for (const gear of ["Star wand", "Lantern", "Crystal"]) {
+    const out = recorder();
+    drawAvatar25D(
+      out.c,
+      {
+        id: VALID_ID_A,
+        portraitP2: encodePortrait({ ...BASE_TRAITS, base: "Fox", hat: "Crown", outfit: "Cape", gear, pose: "Delighted", effect: "Fireflies", palette: "Festival" }),
+        drunkDegree: 0.9,
+        posture: "fall",
+        offline: true,
+      },
+      100,
+      120,
+      { offline: true, theme: THEME_PRESETS.winter_festival, timeMs: 0, showLabel: true }
+    );
+    out.balanced();
+    for (const c of out.colors) {
+      assert.equal(isGrayscaleColor(c), true, `Offline drawAvatar25D leaked chromatic color: ${c}`);
+    }
+    assert.ok([...out.colors].some(c => /^rgba\((\d+), \1, \1, 0\.[0-9]+\)$/.test(c)), "Offline rgba() must preserve alpha");
+  }
+
+  const iconOut = recorder();
+  drawAvatarMapIcon(iconOut.c, { id: VALID_ID_A, offline: true }, 24, 24, 20, {
+    offline: true,
+    theme: THEME_PRESETS.arcade_anniversary,
+    showFacing: true,
+    showName: true,
+  });
+  iconOut.balanced();
+  for (const c of iconOut.colors) {
+    assert.equal(isGrayscaleColor(c), true, `Offline drawAvatarMapIcon leaked chromatic color: ${c}`);
+  }
+
+  // Corrupt Symbol & Object.create(null) inputs must never throw TypeError
+  for (const badHue of [Object.create(null), Symbol("h"), NaN, Infinity]) {
+    for (const badMode of [Object.create(null), Symbol("m"), 123]) {
+      const app = resolveAvatarAppearance({ id: VALID_ID_A, hue: badHue, colorMode: badMode });
+      assert.ok(Number.isInteger(app.hue) && app.hue >= 0 && app.hue < 360);
+      assert.equal(app.colorMode, "standard");
+    }
+  }
+
+  // Theme cache decoupling: re-registering same custom themeId immediately updates colors & drawOverlay
+  const reg = createThemeRegistry();
+  reg.registerTheme({
+    themeId: "live_custom",
+    label: "Live 1",
+    spriteOverrides: { avatarTrim: { primary: "#ff0000", outline: "#111111", glow: "#ff0000", accentColor: "#ff0000" } },
+  });
+  reg.setActiveTheme("live_custom");
+  const otterP2 = encodePortrait({ ...BASE_TRAITS, base: "Otter" });
+  const app1 = resolveAvatarAppearance({ id: VALID_ID_A, portraitP2: otterP2 }, { theme: { themeId: "live_custom", spriteOverrides: { speciesColors: { Otter: "#ff0000" } } } });
+  const app2 = resolveAvatarAppearance({ id: VALID_ID_A, portraitP2: otterP2 }, { theme: { themeId: "live_custom", spriteOverrides: { speciesColors: { Otter: "#00ff00" } } } });
+  assert.equal(app1.coatColor, "#ff0000");
+  assert.equal(app2.coatColor, "#00ff00");
+
+  const reRegOut1 = resolveAvatarAppearance({ id: VALID_ID_A, portraitP2: otterP2 }, { theme: reg.getActiveTheme() });
+  assert.equal(reRegOut1.themeSprite.tintColor, "#ff0000");
+  reg.registerTheme({
+    themeId: "live_custom",
+    label: "Live 2",
+    spriteOverrides: { avatarTrim: { primary: "#00ff00", outline: "#222222", glow: "#00ff00", accentColor: "#00ff00" } },
+  });
+  const reRegOut2 = resolveAvatarAppearance({ id: VALID_ID_A, portraitP2: otterP2 }, { theme: reg.getActiveTheme() });
+  assert.equal(reRegOut2.themeSprite.tintColor, "#00ff00");
+  assert.equal(reRegOut2.outlineColor, "#222222");
+});
+
+test("oracle: bubbles token bucket prevents clock rewind and NaN bypass, flauntAchievement rejects BiDi/pool/floods, and stripPrivateFields drops invalid room/badgeColor", () => {
+  const clock = timeline(10000);
+  const mgr = createBubbleManager({
+    clock,
+    chatRate: { capacity: 3, perSecond: 1 },
+    achievementRate: { capacity: 3, perSecond: 0.25 },
+  });
+
+  // Drain tokens at t=10000
+  for (let i = 0; i < 3; i++) assert.equal(mgr.postChat({ senderId: VALID_ID_A, text: `ok-${i}` }).ok, true);
+  assert.equal(mgr.postChat({ senderId: VALID_ID_A, text: "exhausted" }).reason, "rate_limited");
+
+  // Clock rewind to 5000 then back to 10000 must NOT grant free tokens!
+  clock.set(5000);
+  assert.equal(mgr.postChat({ senderId: VALID_ID_A, text: "rewound" }).reason, "rate_limited");
+  clock.set(10000);
+  assert.equal(mgr.postChat({ senderId: VALID_ID_A, text: "after-rewind" }).reason, "rate_limited");
+
+  // Real forward time still refills properly
+  clock.set(11100);
+  assert.equal(mgr.postChat({ senderId: VALID_ID_A, text: "refilled" }).ok, true);
+
+  // NaN clock fails closed without corrupting bucket or wiping bubbles
+  clock.set(NaN);
+  assert.equal(mgr.postChat({ senderId: VALID_ID_A, text: "nan-chat" }).ok, false);
+  assert.equal(mgr.sendSticker({ senderId: VALID_ID_A, stickerId: "heart" }).ok, false);
+  assert.equal(mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "arcade_debut" }).ok, false);
+  clock.set(11150);
+  assert.ok(mgr.getActiveBubbles(VALID_ID_A).length > 0);
+
+  // flauntAchievement validation: BiDi title must fail (never fall back to achievementId), pool rejected, proofId validated, rate-limited
+  assert.equal(
+    mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "arcade_debut", title: "Bad\u202eTitle" }).reason,
+    "invalid_achievement_title"
+  );
+  assert.equal(
+    mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "arcade_debut", title: "   " }).reason,
+    "invalid_achievement_title"
+  );
+  assert.equal(
+    mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "super-backroom-pool" }).reason,
+    "pool_has_no_score"
+  );
+  assert.equal(
+    mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "arcade_debut", proofId: "pool-1\u202e" }).reason,
+    "invalid_proof_id"
+  );
+  assert.equal(
+    mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "arcade_debut", proofId: "backroomPool-1" }).reason,
+    "pool_has_no_score"
+  );
+  const okAch = mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "arcade_debut" });
+  assert.equal(okAch.ok, true);
+  assert.equal(okAch.bubble.title, "Quarter Up");
+  assert.equal(mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "arcade_champion" }).ok, true);
+  assert.equal(mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "soccer_striker" }).ok, true);
+  assert.equal(mgr.flauntAchievement({ senderId: VALID_ID_A, achievementId: "rave_regular" }).reason, "rate_limited");
+
+  // stripPrivateFields strictly drops non-string room and unsafe colors
+  const scrubbed = stripPrivateFields({
+    text: "hello",
+    room: { secret: 123 },
+    badgeColor: "javascript:alert(1)",
+    color: "url(http://evil)",
+    pet: "hidden",
+  });
+  assert.equal(scrubbed.text, "hello");
+  assert.equal("room" in scrubbed, false);
+  assert.equal("badgeColor" in scrubbed, false);
+  assert.equal("color" in scrubbed, false);
+  assert.equal("pet" in scrubbed, false);
+});
+
+test("oracle: stepAction recovers posture cleanly after fall stun expiry with action:null and destructured controller works", () => {
+  const fallen = { posture: "fall", action: null, actionState: null, stunUntilMs: 2000 };
+  assert.equal(stepAction(fallen, 1999, { moving: true }).state.posture, "fall");
+  assert.equal(stepAction(fallen, 2000, {}).state.posture, "stand");
+  assert.equal(stepAction(fallen, 2500, { moving: true }).state.posture, "walk");
+  assert.equal(stepAction(fallen, 2500, { moving: true, run: true }).state.posture, "run");
+  assert.equal(stepAction(fallen, 2500, { posture: "stand", moving: true }).state.posture, "walk");
+
+  const clock = timeline(1000);
+  const { setHardState, step, getState } = createActionController({ clock });
+  setHardState({ posture: "fall", stunUntilMs: 2000 });
+  assert.equal(getState().posture, "fall");
+  clock.set(2500);
+  step({ moving: true });
+  assert.equal(getState().posture, "walk");
+});
+
+test("oracle: verifyAchievementClaim enforces runId/worldProof parity, expiresAt === nowMs boundary, and /pool/i rejection", () => {
+  const store = createProofStore({ secretKey: "strict-secret" });
+  const { claim } = store.issueSignedProof({
+    proofId: "prf-strict-1",
+    achievementId: "arcade_champion",
+    playerId: VALID_ID_A,
+    runId: "run-legit-1",
+    worldProof: "wp-legit-1",
+    issuedAt: 5000,
+    expiresAt: 10000,
+  });
+
+  assert.equal(verifyAchievementClaim(claim, store, { nowMs: 9999 }).valid, true);
+  assert.equal(verifyAchievementClaim(claim, store, { nowMs: 10000 }).reason, "proof_expired");
+  assert.equal(verifyAchievementClaim({ ...claim, runId: "FORGED-RUN" }, store, { nowMs: 6000 }).reason, "run_mismatch");
+  const missingRun = { ...claim };
+  delete missingRun.runId;
+  assert.equal(verifyAchievementClaim(missingRun, store, { nowMs: 6000 }).reason, "run_mismatch");
+  assert.equal(verifyAchievementClaim({ ...claim, worldProof: "FORGED-WP" }, store, { nowMs: 6000 }).reason, "world_proof_mismatch");
+
+  for (const poolStr of ["backroomPool", "my.pool.game", "poolTable", "super-backroom-pool"]) {
+    assert.throws(() => store.addProof({ proofId: "p-ok", achievementId: poolStr, playerId: VALID_ID_A }), /pool_has_no_score/);
+    assert.equal(verifyAchievementClaim({ ...claim, proofId: poolStr }, store, { nowMs: 6000 }).reason, "pool_has_no_score");
+  }
+});
+
+test("oracle: ThemeRegistry strict isSafeColor, partial sfxOverrides merge, presets.default validation, and roles NPC hardening", () => {
+  // Strict isSafeColor validation
+  for (const good of ["#fff", "#1234", "#121024", "#12102480", "transparent", "rgb(10, 20, 30)", "rgba(18, 22, 46, 0.22)", "rgb(10 20 30 / 50%)", "hsl(210, 78%, 62%)", "hsla(210, 0%, 50%, 0.5)"]) {
+    assert.equal(isSafeColor(good), true, `Expected safe color: ${good}`);
+  }
+  for (const bad of ["rgb(+++++---)", "rgb(300, 0, 0)", "rgba(10, 20, 30, 1.5)", "hsl(10, 200%, 50%)", "javascript:alert(1)", "url(http://evil)", "rgb(10, 20)"]) {
+    assert.equal(isSafeColor(bad), false, `Expected unsafe color rejected: ${bad}`);
+  }
+
+  // Partial sfxOverrides merges with default cue entry + presets.default validation
+  const reg = createThemeRegistry({ presets: { default: { themeId: "evil_id" } } });
+  assert.equal(reg.getActiveTheme().themeId, "default");
+  reg.registerTheme({
+    themeId: "partial_sfx_evt",
+    label: "Partial SFX",
+    sfxOverrides: { goal: { caption: "Frost Click" } },
+  });
+  reg.setActiveTheme("partial_sfx_evt");
+  const goalSfx = reg.resolveSfxOverride("goal");
+  assert.equal(goalSfx.caption, "Frost Click");
+  assert.equal(goalSfx.baseCue, THEME_PRESETS.default.sfxOverrides.goal.baseCue);
+  assert.deepEqual(goalSfx.freqs, THEME_PRESETS.default.sfxOverrides.goal.freqs);
+  assert.equal(goalSfx.duration, THEME_PRESETS.default.sfxOverrides.goal.duration);
+  assert.equal(goalSfx.gain, THEME_PRESETS.default.sfxOverrides.goal.gain);
+
+  // roles.mjs NPC checks + non-enumerable systemToken
+  const roleReg = createRoleRegistry({ initialAssignments: { [VALID_ID_A]: "curator" } });
+  assert.equal(Object.keys(roleReg).includes("systemToken"), false);
+  assert.equal(JSON.stringify(roleReg).includes("systemToken"), false);
+  assert.ok(roleReg.systemToken);
+  for (const npcId of ["npc", "npc1", "bot2", "npc:bob", "npc-1", "ai:helper", "ai_1"]) {
+    assert.equal(assignRole(roleReg, npcId, "curator", { actorId: VALID_ID_A }).reason, "npc_disabled");
+    assert.equal(hasCapability({ role: "curator", id: npcId }, "canCurateArcade"), false);
+  }
+  assert.equal(hasCapability({ role: "curator", isNpc: true }, "canCurateArcade"), false);
+  assert.equal(hasCapability({ role: "curator", npc: true }, "canCurateArcade"), false);
+  assert.equal(hasCapability({ role: "curator", kind: "npc" }, "canCurateArcade"), false);
+  assert.throws(() => assertCapability({ role: "curator", isNpc: true }, "canCurateArcade"), { code: "FORBIDDEN_ROLE_CAPABILITY", status: 403 });
+});
+

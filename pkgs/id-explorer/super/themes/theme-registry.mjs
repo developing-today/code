@@ -12,9 +12,10 @@ const FORBIDDEN_KEYS = new Set([
 
 const THEME_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const FUNC_COLOR_RE = /^(?:rgb|rgba|hsl|hsla)\(\s*[0-9.,%\s+-]+\)$/i;
 const UNSAFE_CSS_RE = /url\(|expression\(|javascript:|<|>|;|\\|\{|\}/i;
 const FORBIDDEN_TEXT_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Bidi_Control}\p{Cs}]/u;
+const NUM_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+const SIGNED_NUM_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
 const TILE_PATTERNS = new Set(["plank", "stone", "tile", "turf", "rave", "snow", "petal", "circuit"]);
 const AUDIO_WAVES = new Set(["sine", "triangle", "square", "sawtooth"]);
@@ -56,13 +57,81 @@ export function sanitizeThemeText(value, maxLen = 64) {
   return cleaned;
 }
 
+function parseAlphaToken(tok) {
+  if (tok.endsWith("%")) {
+    const raw = tok.slice(0, -1);
+    if (!NUM_RE.test(raw)) return false;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 && v <= 100;
+  }
+  if (!NUM_RE.test(tok)) return false;
+  const v = Number(tok);
+  return Number.isFinite(v) && v >= 0 && v <= 1;
+}
+
+function parseRgbChannel(tok) {
+  if (tok.endsWith("%")) {
+    const raw = tok.slice(0, -1);
+    if (!NUM_RE.test(raw)) return false;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 && v <= 100;
+  }
+  if (!NUM_RE.test(tok)) return false;
+  const v = Number(tok);
+  return Number.isFinite(v) && v >= 0 && v <= 255;
+}
+
+function parsePercent0to100(tok) {
+  if (!tok.endsWith("%")) return false;
+  const raw = tok.slice(0, -1);
+  if (!NUM_RE.test(raw)) return false;
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= 0 && v <= 100;
+}
+
+function parseHueToken(tok) {
+  const raw = tok.toLowerCase().endsWith("deg") ? tok.slice(0, -3) : tok;
+  if (!SIGNED_NUM_RE.test(raw)) return false;
+  const v = Number(raw);
+  return Number.isFinite(v) && Math.abs(v) <= 3600;
+}
+
+function isValidFuncColor(trimmed) {
+  const m = /^(rgb|rgba|hsl|hsla)\(\s*([^()]+?)\s*\)$/i.exec(trimmed);
+  if (!m) return false;
+  const fn = m[1].toLowerCase();
+  const inner = m[2].trim();
+  let args;
+  let alpha = null;
+  if (inner.includes(",")) {
+    if (inner.includes("/")) return false;
+    args = inner.split(",").map(s => s.trim());
+    if (args.length !== 3 && args.length !== 4) return false;
+    if (args.length === 4) alpha = args[3];
+  } else {
+    const slashParts = inner.split("/");
+    if (slashParts.length > 2) return false;
+    args = slashParts[0].trim().split(/\s+/).filter(Boolean);
+    if (args.length !== 3) return false;
+    if (slashParts.length === 2) {
+      alpha = slashParts[1].trim();
+      if (!alpha) return false;
+    }
+  }
+  if (alpha !== null && !parseAlphaToken(alpha)) return false;
+  if (fn === "rgb" || fn === "rgba") {
+    return parseRgbChannel(args[0]) && parseRgbChannel(args[1]) && parseRgbChannel(args[2]);
+  }
+  return parseHueToken(args[0]) && parsePercent0to100(args[1]) && parsePercent0to100(args[2]);
+}
+
 export function isSafeColor(value) {
   if (typeof value !== "string") return false;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 64) return false;
-  if (FORBIDDEN_TEXT_RE.test(trimmed) || UNSAFE_CSS_RE.test(trimmed)) return false;
+  if (FORBIDDEN_TEXT_RE.test(trimmed) || hasLoneSurrogate(trimmed) || UNSAFE_CSS_RE.test(trimmed)) return false;
   if (trimmed === "transparent") return true;
-  return HEX_COLOR_RE.test(trimmed) || FUNC_COLOR_RE.test(trimmed);
+  return HEX_COLOR_RE.test(trimmed) || isValidFuncColor(trimmed);
 }
 
 function sanitizeColor(value) {
@@ -323,56 +392,82 @@ export function validateThemeManifest(raw) {
   return { ok: true, theme: normalized, warnings, errors };
 }
 
-function mergeLookup(activeSection, defaultSection, key) {
+function lookupSection(section, key) {
   if (!isSafeKey(key)) return null;
-  if (activeSection && Object.hasOwn(activeSection, key)) return activeSection[key];
-  if (defaultSection && Object.hasOwn(defaultSection, key)) return defaultSection[key];
-  return null;
+  return section && Object.hasOwn(section, key) ? section[key] : null;
 }
 
 export function createThemeRegistry({ presets = THEME_PRESETS, initialThemeId = "default" } = {}) {
   const store = new Map();
+  const resolvedCache = new Map();
   const presetIds = new Set();
   const listeners = new Set();
 
-  // Seed immutable default first
-  const defaultValidated = validateThemeManifest(presets.default || THEME_PRESETS.default);
+  // Seed immutable default first, verifying presets.default has themeId === "default"
+  const safePresets = isPlainObject(presets) ? presets : THEME_PRESETS;
+  const candidateDefault =
+    isPlainObject(safePresets.default) && safePresets.default.themeId === "default"
+      ? validateThemeManifest(safePresets.default)
+      : { ok: false };
+  const defaultValidated = candidateDefault.ok
+    ? candidateDefault
+    : validateThemeManifest(THEME_PRESETS.default);
   if (!defaultValidated.ok) {
     throw new Error("Default preset manifest is invalid");
   }
   store.set("default", defaultValidated.theme);
+  resolvedCache.set("default", defaultValidated.theme);
   presetIds.add("default");
 
-  for (const [id, manifest] of Object.entries(presets || {})) {
-    if (id === "default") continue;
-    const v = validateThemeManifest(manifest);
-    if (v.ok) {
-      store.set(v.theme.themeId, v.theme);
-      presetIds.add(v.theme.themeId);
-    }
-  }
-
-  let activeThemeId = store.has(initialThemeId) ? initialThemeId : "default";
-
-  function buildResolvedTheme(id = activeThemeId) {
+  function buildResolvedTheme(id) {
     const base = store.get("default");
     const active = store.get(id) || base;
     if (active === base) return base;
+    const mergedSfx = { ...base.sfxOverrides };
+    for (const [cueKey, override] of Object.entries(active.sfxOverrides)) {
+      mergedSfx[cueKey] = Object.hasOwn(base.sfxOverrides, cueKey)
+        ? { ...base.sfxOverrides[cueKey], ...override }
+        : { ...override };
+    }
     return deepFreeze({
       themeId: active.themeId,
       label: active.label,
       tilesheetOverrides: { ...base.tilesheetOverrides, ...active.tilesheetOverrides },
       spriteOverrides: { ...base.spriteOverrides, ...active.spriteOverrides },
       audioStems: { ...base.audioStems, ...active.audioStems },
-      sfxOverrides: { ...base.sfxOverrides, ...active.sfxOverrides },
+      sfxOverrides: mergedSfx,
       itemNames: { ...base.itemNames, ...active.itemNames },
       skyboxTint: { ...base.skyboxTint, ...active.skyboxTint },
       uiChrome: { ...base.uiChrome, ...active.uiChrome },
     });
   }
 
+  for (const [id, manifest] of Object.entries(safePresets)) {
+    if (id === "default") continue;
+    const v = validateThemeManifest(manifest);
+    if (v.ok) {
+      store.set(v.theme.themeId, v.theme);
+      resolvedCache.set(v.theme.themeId, buildResolvedTheme(v.theme.themeId));
+      presetIds.add(v.theme.themeId);
+    }
+  }
+
+  let activeThemeId = store.has(initialThemeId) ? initialThemeId : "default";
+  let resolvedSnapshot = resolvedCache.get(activeThemeId) || buildResolvedTheme(activeThemeId);
+  resolvedCache.set(activeThemeId, resolvedSnapshot);
+
+  function getResolved(id) {
+    let snap = resolvedCache.get(id);
+    if (!snap) {
+      snap = buildResolvedTheme(id);
+      resolvedCache.set(id, snap);
+    }
+    return snap;
+  }
+
   function notifyListeners(previousThemeId) {
-    const snapshot = buildResolvedTheme(activeThemeId);
+    if (listeners.size === 0) return;
+    const snapshot = resolvedSnapshot;
     for (const listener of Array.from(listeners)) {
       try {
         listener({
@@ -401,14 +496,17 @@ export function createThemeRegistry({ presets = THEME_PRESETS, initialThemeId = 
     }
     const { themeId } = validated.theme;
     store.set(themeId, validated.theme);
+    const resolved = buildResolvedTheme(themeId);
+    resolvedCache.set(themeId, resolved);
     if (activeThemeId === themeId) {
+      resolvedSnapshot = resolved;
       notifyListeners(themeId);
     }
     return {
       ok: true,
       themeId,
       warnings: validated.warnings,
-      theme: buildResolvedTheme(themeId),
+      theme: resolved,
     };
   }
 
@@ -416,28 +514,30 @@ export function createThemeRegistry({ presets = THEME_PRESETS, initialThemeId = 
     const previousThemeId = activeThemeId;
     if (typeof themeId !== "string" || !isSafeKey(themeId) || !store.has(themeId)) {
       activeThemeId = "default";
+      resolvedSnapshot = getResolved("default");
       if (previousThemeId !== "default") notifyListeners(previousThemeId);
       return {
         ok: false,
         activeThemeId: "default",
         previousThemeId,
         fallbackUsed: true,
-        theme: buildResolvedTheme("default"),
+        theme: resolvedSnapshot,
       };
     }
     activeThemeId = themeId;
+    resolvedSnapshot = getResolved(activeThemeId);
     if (previousThemeId !== activeThemeId) notifyListeners(previousThemeId);
     return {
       ok: true,
       activeThemeId,
       previousThemeId,
       fallbackUsed: false,
-      theme: buildResolvedTheme(activeThemeId),
+      theme: resolvedSnapshot,
     };
   }
 
   function getActiveTheme() {
-    return buildResolvedTheme(activeThemeId);
+    return resolvedSnapshot;
   }
 
   function listThemes() {
@@ -455,45 +555,31 @@ export function createThemeRegistry({ presets = THEME_PRESETS, initialThemeId = 
   }
 
   function resolveTileOverride(tileKey) {
-    const base = store.get("default");
-    const active = store.get(activeThemeId) || base;
-    return mergeLookup(active.tilesheetOverrides, base.tilesheetOverrides, tileKey);
+    return lookupSection(resolvedSnapshot.tilesheetOverrides, tileKey);
   }
 
   function resolveSpriteOverride(spriteKey) {
-    const base = store.get("default");
-    const active = store.get(activeThemeId) || base;
-    return mergeLookup(active.spriteOverrides, base.spriteOverrides, spriteKey);
+    return lookupSection(resolvedSnapshot.spriteOverrides, spriteKey);
   }
 
   function resolveAudioStem(zoneKey) {
-    const base = store.get("default");
-    const active = store.get(activeThemeId) || base;
-    return mergeLookup(active.audioStems, base.audioStems, zoneKey);
+    return lookupSection(resolvedSnapshot.audioStems, zoneKey);
   }
 
   function resolveSfxOverride(cueKey) {
-    const base = store.get("default");
-    const active = store.get(activeThemeId) || base;
-    return mergeLookup(active.sfxOverrides, base.sfxOverrides, cueKey);
+    return lookupSection(resolvedSnapshot.sfxOverrides, cueKey);
   }
 
   function resolveItemName(itemKey) {
-    const base = store.get("default");
-    const active = store.get(activeThemeId) || base;
-    return mergeLookup(active.itemNames, base.itemNames, itemKey);
+    return lookupSection(resolvedSnapshot.itemNames, itemKey);
   }
 
   function resolveSkyboxTint() {
-    const base = store.get("default");
-    const active = store.get(activeThemeId) || base;
-    return Object.freeze({ ...base.skyboxTint, ...active.skyboxTint });
+    return resolvedSnapshot.skyboxTint;
   }
 
   function resolveUiChrome() {
-    const base = store.get("default");
-    const active = store.get(activeThemeId) || base;
-    return Object.freeze({ ...base.uiChrome, ...active.uiChrome });
+    return resolvedSnapshot.uiChrome;
   }
 
   function resolveAudioBridgeParams(zoneKey, opts = {}) {
