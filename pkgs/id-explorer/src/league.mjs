@@ -1,5 +1,6 @@
 // A public score is a player's claim, never proof of a win. Local saves,
 // match inputs, other seats and the list of accounts you follow stay private.
+import { initializeWake, wakeBoard, submitWake, wakeStandings } from "./wake-league.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
@@ -23,6 +24,7 @@ function database(storage) {
     query("CREATE INDEX IF NOT EXISTS league_top ON league_scores(game,difficulty,score DESC,id)");
     query("CREATE TABLE IF NOT EXISTS league_follows(viewer TEXT NOT NULL, player TEXT NOT NULL, PRIMARY KEY(viewer,player))");
     query("CREATE INDEX IF NOT EXISTS league_followers ON league_follows(player)");
+    initializeWake(query);
     ready.add(storage);
   }
   return query;
@@ -85,6 +87,7 @@ function update(query, viewer, game, difficulty, message) {
     case "withdraw":
       only();
       query("DELETE FROM league_follows WHERE viewer=? OR player=?", viewer, viewer);
+      query("DELETE FROM wake_rankings WHERE id=?", viewer);
       query("DELETE FROM league_scores WHERE id=?", viewer);
       query("DELETE FROM league_players WHERE id=?", viewer);
       break;
@@ -120,10 +123,11 @@ export async function leagueResponse(request, storage, actor, admit) {
     const write = request.method === "POST";
     check(write || request.method === "GET", "Use GET or POST.", 405);
     const game = params.get("game"), level = params.get("difficulty"), filter = params.get("following");
-    check([...params.keys()].every(k => ["game", "difficulty", "following"].includes(k) && params.getAll(k).length === 1),
+    const wake = game === "wake-rush" ? wakeBoard(params, check) : null;
+    if (!wake) check([...params.keys()].every(k => ["game", "difficulty", "following"].includes(k) && params.getAll(k).length === 1),
       "Unexpected league parameters.");
-    check(game === "pacifism" || midway.has(game), "Select a Midway game.");
-    const validBoard = game === "pacifism" ? /^2[1-8]$/.test(level ?? "") :
+    check(wake || game === "pacifism" || midway.has(game), "Select a Midway game.");
+    const validBoard = wake ? true : game === "pacifism" ? /^2[1-8]$/.test(level ?? "") :
       level === "2" || (midway.get(game).playhouse && ["1", "3"].includes(level));
     check(validBoard, "Select a league board.");
     check(filter == null || filter === "1" || filter === "0", "Invalid following filter.");
@@ -135,8 +139,11 @@ export async function leagueResponse(request, storage, actor, admit) {
       check(admit(viewer), "Too many updates. Try again in a minute.", 429);
       const message = await command(request);
       const query = database(storage);
-      storage.transactionSync(() => update(query, viewer, game, difficulty, message));
+      if (wake) check(["profile", "withdraw", "result"].includes(message.action), "Select a Wake Rush action.");
+      storage.transactionSync(() => wake && message.action === "result"
+        ? submitWake(query, viewer, wake, message, check) : update(query, viewer, game, difficulty, message));
     }
+    if (wake) return Response.json(wakeStandings(database(storage), viewer, wake), { headers });
     return Response.json(standings(database(storage), viewer, game, difficulty, filter === "1"), { headers });
   } catch (error) {
     if (error instanceof LeagueError) return Response.json({ error: error.message }, { status: error.status, headers });
