@@ -305,3 +305,55 @@ One file grew across all three checkpoints. Each had 2,000 observations per quer
 ### Second public check
 
 Cloudflare served 901ef7230b8a and then ba4024aedd65 on December 18. The [release probe at ba4024aedd65](https://github.com/developing-today-forks/fleet/actions/runs/50315885067) checked the public shell, module types, catalog, guest presence in both directions, departure and service-worker reload while offline. It made no chat posts, scores or furniture edits. Sequential requests took 429 ms for HTML, 180 ms for the entry module, 228 ms for the service worker, 233 ms for CSS, 267 ms for the directory and 77 ms for a non-upgrade 426. These are single requests from a remote runner. #27731 tracks warm and cold samples. Check the [public revision](https://id-launchpad.developing-today.workers.dev/version) separately for later merges.
+
+### Ranked play and account isolation
+
+[Ranked socket run](https://github.com/developing-today-forks/fleet/actions/runs/50319876251) at efb396ff9c04 · [Procedure](bench/ranked-socket.md) · [Test](bench/ranked-socket.mjs) · [#27813](https://github.com/developing-today/code/pull/27813)
+
+Rally ran for 24,006 ms, with 1,440 ticks in 96 ordered input batches. Neither the player nor the Worker had WebRTC. The player submitted zero at release. The server credited 54 from the controls. A second socket saw three matching simulation views, the same final board and the same next turn after a fresh workerd process opened the SQLite database. In-memory test identities replaced the account lookup. This verifies a complete ranked turn in isolation. The run did not post a score to the public board.
+
+[Account and room checks](https://github.com/developing-today-forks/fleet/actions/runs/50318074977) at 2f92352cdad8 passed 251 automated checks without skips plus browser and Worker scenarios. Confirming an account mismatch after an abnormal disconnect now locks the named room and dismisses private panels. A transient profile failure leaves offline recovery possible. The visitor rejoined on a fresh invitation. Two earlier queued builds containing #27805 were canceled before they could publish. [#27809](https://github.com/developing-today/code/pull/27809) contains both feature sets and the correction.
+
+[Replay shelf](https://github.com/developing-today-forks/fleet/actions/runs/50316694821) at [#27803](https://github.com/developing-today/code/pull/27803) passed 242 checks and a Bricks scenario. Explicit save, watch and delete apply to one sanitized IndexedDB replay per profile and matching build. Old binary versions can leave unreachable copies until local storage is cleared. This path does not archive all apps, settings or all user activity on the server.
+
+### Native graph and hosted storage
+
+[Native Rust suite](https://github.com/developing-today-forks/fleet/actions/runs/50319444753) at 1281750e6049 used the pinned toolchain. The tests cover content deduplication, mismatch rejection, nine graph index cases, search parsing, two-hop queries, policy checks against a Cartesian oracle, group and world blob access and the port boundary. Rebuild tests corrupt the index deliberately, detect the damage during verification and rebuild from signed records. The public native graph modules predate this audit. A Super-specific live tag projection and bounded cross-graph intermediates remain open.
+
+[Hosted Worker suite](https://github.com/developing-today-forks/fleet/actions/runs/50319163641) at the same commit ran 676 tests with no failures or skips. This includes the never-central schema guard, denial of a foreign blob by hash, retryable 429s, storage ceilings, migration watermarks, stale jurisdiction checks and reference rechecks before garbage collection. The hosted-worker configuration targets local testing. Tests against fixtures cannot attest to actual bucket locations or deployed tenant retention.
+
+The [public configuration](../../pkgs/id-explorer/wrangler.launchpad.jsonc) uses a Durable Object for room state and has no Workers KV binding. Keep authoritative edits, locks and presence out of eventually consistent caches. The [graph database](../../pkgs/id-explorer/src/graph.mjs) and [tenant data plane](../../pkgs/id/hosted-worker/src/d1-bridge-store.ts) have different responsibilities from the central tenancy schema. The invariant on central metadata does not mean all D1 databases are content-free.
+
+### One hundred million properties
+
+[Capacity, client and latency budgets](capacity.md) · [Single-file design](bench/compact-points.md) · [Directory and movement rules](bench/striped-points.md)
+
+| Layout                                     | Active properties | Bytes including indexes | Verified point p95 / p99 ms | First page p99 ms | Deep page p99 ms |
+| ------------------------------------------ | ----------------: | ----------------------: | --------------------------: | ----------------: | ---------------: |
+| [One file](compact100.json)                |       100,000,000 |          10,860,949,504 |               0.048 / 0.138 |             0.097 |            0.461 |
+| [Ten files and directory](stripes10.json)  |        10,000,000 |           1,645,236,224 |               0.224 / 0.629 |             2.096 |            2.143 |
+| [Ten files and directory](stripes100.json) |       100,000,000 |          16,810,377,216 |               0.705 / 1.082 |             2.846 |            7.478 |
+
+[Single-file Fleet run](https://github.com/dezren39/fleet/actions/runs/50316373620) at 78c448bbe25e completed four checkpoints from 1M through 100M in 640.28 s. The last checkpoint sampled 2,000 observations per query and checked 100,880 rows. SQLite quick check passed. Two indexes consumed 6,115,454,976 bytes. Even this compact workload is over the 10 GB design budget. #27811 tracks index overhead and an isolated 1B experiment.
+
+[Ten million](https://github.com/dezren39/fleet/actions/runs/50317648946) and [one hundred million](https://github.com/dezren39/fleet/actions/runs/50318330268) at 85ad8d66aa0f sampled 500 queries per class and verified 24,269 rows each. At 100M, the import took 635.66 s and indexing took 220.08 s. Each data file used less than 934 MB. The digest directory consumed 8,459,788,288 bytes. #27817 tracks splitting the directory and avoiding repeated ranking work. The global ranking verifies merged results from all shards. The one-file ranking reads a single board. The timings describe the cost of each operation and are not an isolated measure of sharding overhead.
+
+Court 127 moved from file 7 to 8 at 10M. Court 255 moved from 5 to 6 at 100M. The previous ranking cursor stayed valid through activation, reopen and one append. The migration retained 39,062 and 390,624 duplicate rows respectively. The 100M copy, verification and publication took 6.14, 8.92 and 8.80 s. Writers were frozen globally during all three steps. #27807 tracks narrowing the freeze to the affected board and catching up from a watermark.
+
+These are warm local reads on disposable single hosts. The ten-file coordinator uses attached SQLite files and a shared catalog. The measurements cover a homogeneous ID score property and 256 court subjects. They do not establish distributed availability, performance under contention, hosted limits or space for arbitrary graph objects. Compare the [mixed native fixture](native10.json) separately.
+
+### Release verification
+
+[Run 50308102057](https://github.com/developing-today/code/actions/runs/50308102057) uploaded 318b1e78c184. All 282 web IDs matched. Verification still read the preceding version after eight seconds. A later independent read at 14:48:26 UTC returned the expected revision. Subsequent release jobs from that run were skipped. [#27815](https://github.com/developing-today/code/pull/27815) changes the read-only retry window to a maximum of 127 seconds of sleeps and records elapsed time. [Ten release tests](https://github.com/dezren39/fleet/actions/runs/50320158044) exercise the publisher shell with delayed success, persistent drift, transient reads and terminal errors. The ancestry lock, ID and SHA checks are unchanged.
+
+### Hotel acceptance pass
+
+[23 checks](https://github.com/developing-today-forks/fleet/actions/runs/50322638192) on ac2dd6f33535 · [#27818](https://github.com/developing-today/code/pull/27818) · [floor](bench/floor-review.test.mjs) · [weather and music](bench/weather-review.md) · [arcade](bench/arcade-review.test.mjs)
+
+The first scripted walk collided with reception at x = −700. The revised path rounds the west lamp at x = −790 and heads north. It reached and selected 24 distinct machines, tested six seats and walked through the backroom before the warehouse. Twenty-six separate walking paths check space at the cabinet sides and between rows. They do not prove simultaneous crowd clearance. A guest on either threshold prevented closure. An empty arcade rotated its listings using recent visits and fixture editorial choices. Two players completed six turns while a third watched. The server rejected the spectator's controls, replaced a submitted total of 999,999 and retained the real score across reopen.
+
+The floor checks covered recipes, three festival themes, four hall goals, two arcade goals, cross-room ball motion, rails and furniture. Room effects were checked in eight zones at four times. The tests inspect drawing commands, drink-dependent movement and peer rendering, storm effects, jukebox and composition scheduling. They cannot establish speaker quality, player comfort or weather agreement across skewed device clocks.
+
+[Native event library](https://github.com/dezren39/fleet/actions/runs/50322197384) at 816a30e3f7b3 passed 524 tests with two ignored. Fork evidence stayed consistent across header arrival orders. The native and tenant stores preserved the original receipt on retry and released waiting chains after reopening. The hotel does not route all activity through that signed event log.
+
+Cloudflare served 62c3bb2dad8f at 15:12 UTC. [Public verification](https://github.com/developing-today/code/actions/runs/50314794969) passed for that revision. Some intervening uploads hit the same observation delay as #27812. See [the epic](https://github.com/developing-today/code/issues/27657) for subsequent release checks. The [account correction](https://github.com/developing-today/code/actions/runs/50318677719) and [extended verification window](https://github.com/developing-today/code/actions/runs/50320552938) have their own release runs.
